@@ -713,7 +713,8 @@ export const Platform = <
                           // handing it to the RuntimeContext.
                           const key = sanitizeKey(path.join("_"));
                           const node = yield* configProvider.load(path);
-                          if (node) {
+                          // Structured Config reads also visit the root and valueless containers.
+                          if (key.length > 0 && node?.value !== undefined) {
                             const output = Output.literal(Redacted.make(node.value));
                             // The program's own Config: its host keeps the value,
                             // whatever a sandbox gateway does with what bindings bind.
