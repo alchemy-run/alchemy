@@ -89,6 +89,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/boat/src",
   },
   {
+    srcRoot: "packages/braintrust/src",
+    providerPrefix: "Braintrust",
+    sourceDisplayPrefix: "packages/braintrust/src",
+  },
+  {
     srcRoot: "packages/1password/src",
     providerPrefix: "1Password",
     sourceDisplayPrefix: "packages/1password/src",

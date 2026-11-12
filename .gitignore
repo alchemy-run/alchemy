@@ -111,6 +111,7 @@ build:*
 !packages/digitalocean/src/globals.d.ts
 !packages/archil/src/globals.d.ts
 !packages/boat/src/globals.d.ts
+!packages/braintrust/src/globals.d.ts
 !packages/neon/src/globals.d.ts
 !packages/railway/src/globals.d.ts
 !packages/azure/src/globals.d.ts

@@ -9,6 +9,7 @@
     "@alchemy.run/axiom": "workspace:*",
     "@alchemy.run/azure": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
+    "@alchemy.run/braintrust": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/convex": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
