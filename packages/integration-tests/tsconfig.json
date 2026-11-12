@@ -131,6 +131,7 @@
     { "path": "../archil/tsconfig.json" },
     { "path": "../boat/tsconfig.json" },
     { "path": "../pi/tsconfig.json" },
+    { "path": "../braintrust/tsconfig.json" },
     { "path": "../modal/tsconfig.json" },
     { "path": "../planetscale/tsconfig.json" },
     { "path": "../neon/tsconfig.json" },
