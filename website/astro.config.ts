@@ -54,6 +54,7 @@ function providersSidebarEntry() {
       { label: "Prisma", link: "/prisma" },
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
+      { label: "Braintrust", link: "/braintrust" },
       { label: "GitHub", link: "/github" },
       { label: "Discord", link: "/discord" },
       { label: "Stripe", link: "/stripe" },
@@ -2485,6 +2486,14 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Axiom"),
+          ],
+        },
+        {
+          label: "Braintrust",
+          items: [
+            { label: "Overview", link: "/braintrust" },
+            { label: "Setup", link: "/braintrust/setup" },
+            providerResourcesEntry("Braintrust"),
           ],
         },
         {

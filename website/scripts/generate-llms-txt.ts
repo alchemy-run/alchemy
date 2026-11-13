@@ -1055,6 +1055,14 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Braintrust",
+    intro:
+      "Braintrust evals as Stack resources: projects, datasets, experiments, prompts, functions, scores, automations, and roles, groups and ACLs.",
+    pages: {
+      slugs: ["braintrust/index", "braintrust/setup"],
+    },
+  },
+  {
     heading: "Discord",
     intro:
       "Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.",
