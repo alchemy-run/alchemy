@@ -1067,6 +1067,10 @@ const SECTIONS: Section[] = [
     pages: { directory: "braintrust/access" },
   },
   {
+    heading: "Braintrust — Evals",
+    pages: { directory: "braintrust/evals" },
+  },
+  {
     heading: "Discord",
     intro:
       "Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.",
