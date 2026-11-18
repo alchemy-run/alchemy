@@ -149,6 +149,8 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Observability: l("activity"),
   "Google Workspace": l("users"),
   "Self-hosted": l("server-cog"),
+  Evals: l("flask-conical"),
+  "Prompts & functions": l("square-function"),
   Networking: l("globe"),
   Guides: l("map"),
   Resources: l("boxes"),
