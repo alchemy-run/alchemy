@@ -25,7 +25,12 @@ import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
-import { READ_ONLY_STACK, ReadOnlyRole, runAsReadOnlyRole } from "./fixtures/read-only-cli.ts";
+import {
+  READ_ONLY_STACK,
+  ReadOnlyRole,
+  readStateKey,
+  runAsReadOnlyRole,
+} from "./fixtures/read-only-cli.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -1069,6 +1074,7 @@ test.provider(
           });
           const bucket = yield* AWS.S3.Bucket("OverflowBucket", { forceDestroy: true });
           const role = yield* ReadOnlyRole([
+            readStateKey,
             {
               Effect: "Allow",
               Action: ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:Query"],

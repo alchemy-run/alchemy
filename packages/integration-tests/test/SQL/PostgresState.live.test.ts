@@ -70,7 +70,7 @@ const selectOnlyRole = Effect.gen(function* () {
   `;
   yield* sql`grant usage on schema public to alchemy_state_reader`;
   yield* sql`revoke create on schema public from alchemy_state_reader`;
-  yield* sql`grant select on alchemy_resource_state, alchemy_stack_output to alchemy_state_reader`;
+  yield* sql`grant select on alchemy_state_store, alchemy_resource_state, alchemy_stack_output to alchemy_state_reader`;
   const url = new URL(liveUrl!);
   url.username = "alchemy_state_reader";
   url.password = "reader";

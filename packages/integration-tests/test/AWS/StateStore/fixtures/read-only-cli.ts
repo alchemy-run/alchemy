@@ -25,6 +25,18 @@ const FIXTURE = fileURLToPath(new URL("./read-only-state.ts", import.meta.url));
 /** The stack name `read-only-state.ts` declares. */
 export const READ_ONLY_STACK = "ReadOnlyState";
 
+/**
+ * Read the state store's KMS key: stores encrypt at rest and seal secrets
+ * with it, so reading state needs these two actions. The key is found by its
+ * `alias/alchemy-state*` alias.
+ */
+export const readStateKey: IAM.PolicyStatement = {
+  Effect: "Allow",
+  Action: ["kms:DescribeKey", "kms:Decrypt"],
+  Resource: "*",
+  Condition: { "ForAnyValue:StringLike": { "kms:ResourceAliases": "alias/alchemy-state*" } },
+};
+
 /** A role the account can assume, allowed only `statements`. */
 export const ReadOnlyRole = (statements: Input<IAM.PolicyStatement>[]) =>
   Effect.gen(function* () {
@@ -109,7 +121,7 @@ export const runAsReadOnlyRole = Effect.fn(function* (
     Effect.repeat({
       until: ({ exitCode, output }) =>
         exitCode === 0 ||
-        !/not authorized to perform: (s3:(GetObject|ListBucket)|dynamodb:)/.test(output),
+        !/not authorized to perform: (s3:(GetObject|ListBucket)|dynamodb:|kms:)/.test(output),
       schedule: Schedule.spaced("3 seconds"),
       times: 5,
     }),
