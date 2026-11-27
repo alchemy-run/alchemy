@@ -6,6 +6,7 @@ import * as Alchemist from "../../Alchemist/index.ts";
 import * as Interaction from "../../Interaction.ts";
 import { Cli } from "../../Report.ts";
 import { renderApply } from "../../Report.ts";
+import { readOnlyState } from "../../State/State.ts";
 import { planDecisionScreen } from "../components/view/PlanDecision.tsx";
 import { setExitCode } from "./errors.ts";
 import { config, envFile, profile, resolveStage, stage, yes } from "./flags.ts";
@@ -48,6 +49,10 @@ const routeDrift = Effect.fn(function* ({
   yes = false,
 }: SyncArgs) {
   const cli = yield* Cli;
+  const terminal = yield* Interaction.Interaction;
+  // Without --repair, --yes or a terminal to ask, the check only reads state:
+  // it needs only read access to the store and never blocks a deploy.
+  const readOnly = !repair && !yes && !terminal.terminal.input;
   const snapshot = yield* Alchemist.importStack(main).pipe(
     Effect.flatMap((stack) =>
       Alchemist.Drift.scan({
@@ -63,6 +68,7 @@ const routeDrift = Effect.fn(function* ({
       computingLabel: "Checking drift",
       readyLabel: "Drift check complete",
     }),
+    (scan) => (readOnly ? readOnlyState(scan) : scan),
   );
   if (!Alchemist.Drift.hasDrift(snapshot)) {
     yield* cli.displayPlan(snapshot.native);
@@ -74,8 +80,7 @@ const routeDrift = Effect.fn(function* ({
 
   // `--yes` answers the repair prompt, so it repairs like `--repair`.
   if (!repair && !yes) {
-    const terminal = yield* Interaction.Interaction;
-    if (!terminal.terminal.input) {
+    if (readOnly) {
       yield* cli.displayPlan(snapshot.native);
       return yield* setExitCode(EXIT_DRIFT_DETECTED);
     }

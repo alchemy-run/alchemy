@@ -6,7 +6,9 @@ import * as s3 from "@distilled.cloud/aws/s3";
 import { STATE_STORE_VERSION } from "alchemy/State/HttpStateApi";
 import * as Provisioning from "alchemy/State/Provisioning";
 import {
+  ReadOnlyState,
   type PersistedState,
+  readOnlyStateError,
   State,
   type StateService,
   StateStoreError,
@@ -213,7 +215,8 @@ const toError = (cause: unknown) =>
  * conditional put. The second deploy fails immediately instead of mixing
  * rows. The holder refreshes the lease until the store closes. A killed
  * process stops refreshing, the lease expires, and the next deploy can
- * take it.
+ * take it. `alchemy plan` and a drift check read without the lease and
+ * never write, so they need only read access and never block a deploy.
  *
  * The table and overflow bucket are created on the first state operation
  * if they do not already exist, the table with deletion protection and
@@ -353,6 +356,7 @@ export const makeDynamoDBState = (options: DynamoDBStateOptions = {}) =>
 const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   const random = yield* SecureRandom.SecureRandom;
   const leaseScope = yield* Effect.scope;
+  const readOnly = yield* ReadOnlyState;
   // Captured under `withoutSdkDebugLogs` (below), so every store call runs
   // with the raised floor: request payloads are state, and state holds
   // secrets.
@@ -493,7 +497,8 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
             provisionStateBucket(bucket, region, keyArn),
           );
         }
-        yield* convergeAtRest(table, observed, bucket, keyArn, !bucketExists);
+        // A read-only run leaves the table's settings alone.
+        if (!readOnly) yield* convergeAtRest(table, observed, bucket, keyArn, !bucketExists);
       }
       const format = yield* readFormat(table);
       return { table, bucket, region, legacy, keyArn, format };
@@ -963,12 +968,13 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     // Rewrite records the codec calls stale: seal secrets written before the
     // store encrypted them, or open them while encryption is being turned
     // off. A stage converts when it loads, not when each resource changes.
-    // The caller holds the stage's lease.
+    // The caller holds the stage's lease; a read-only run holds none and
+    // writes nothing.
     const scope = { stack, stage };
     const resealed = yield* Effect.forEach(
       records,
       ([fqn, record]) =>
-        codec.stale(record.text)
+        !readOnly && codec.stale(record.text)
           ? Effect.gen(function* () {
               const value = yield* parse<unknown>(scope, record.text, `record '${fqn}'`);
               const text = yield* codec.encode(scope, value);
@@ -993,10 +999,14 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   // Stages this store has entered in the catalog.
   const registered = keyedCache<void>();
 
+  /** A write: under the stage's lease, and refused in a read-only run. */
   const guarded = <A>(
     request: { stack: string; stage: string },
     op: (snapshot: Snapshot, lease: HeldLease) => Effect.Effect<A, StateStoreError>,
   ): Effect.Effect<A, StateStoreError> => {
+    if (readOnly) {
+      return Effect.fail(readOnlyStateError(label, request.stack, request.stage));
+    }
     const key = `${request.stack}/${request.stage}`;
     return leases.get(key, acquireLease(request.stack, request.stage, leaseScope)).pipe(
       Effect.tap((lease) => lease.checkLive),
@@ -1007,6 +1017,17 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       ),
     );
   };
+
+  /** A read: under the stage's lease, or without one in a read-only run. */
+  const guardedRead = <A>(
+    request: { stack: string; stage: string },
+    op: (snapshot: Snapshot) => Effect.Effect<A, StateStoreError>,
+  ): Effect.Effect<A, StateStoreError> =>
+    readOnly
+      ? snapshots
+          .get(`${request.stack}/${request.stage}`, loadStage(request.stack, request.stage))
+          .pipe(Effect.flatMap(op))
+      : guarded(request, op);
 
   const verifyHeldLeases: Effect.Effect<void, StateStoreError> = Effect.suspend(() =>
     Effect.forEach(
@@ -1203,14 +1224,14 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       ),
     listStages: (stack) => verifyHeldLeases.pipe(Effect.andThen(listStages(stack))),
     get: (request) =>
-      guarded(request, ({ records }) => {
+      guardedRead(request, ({ records }) => {
         const record = records.get(request.fqn);
         return record === undefined
           ? Effect.undefined
           : parse<PersistedState>(request, record.text, `record '${request.fqn}'`);
       }),
     getReplacedResources: (request) =>
-      guarded(request, ({ records }) =>
+      guardedRead(request, ({ records }) =>
         Effect.forEach(Array.from(records), ([fqn, record]) =>
           parse<PersistedState>(request, record.text, `record '${fqn}'`),
         ).pipe(Effect.map((values) => values.filter((value) => value.status === "replaced"))),
@@ -1262,7 +1283,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
           )
         : deleteStage(stack, stage),
     list: (request) =>
-      guarded(request, ({ records }) => Effect.succeed(Array.from(records.keys()))),
+      guardedRead(request, ({ records }) => Effect.succeed(Array.from(records.keys()))),
     // Always read fresh, without the lease: cross-stack references read
     // the outputs of stages another deploy may hold.
     getOutput: Effect.fn(function* (request) {

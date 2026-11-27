@@ -4,7 +4,7 @@ import * as storage from "@distilled.cloud/gcp/storage_v1";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { type BucketObjects, makeBucketState } from "alchemy/State/BucketState";
 import * as Provisioning from "alchemy/State/Provisioning";
-import { State, StateStoreError } from "alchemy/State/State";
+import { ReadOnlyState, State, StateStoreError } from "alchemy/State/State";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import { globalLogs } from "alchemy/Util/LogRecord";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -199,8 +199,11 @@ export const makeGcsState = (options: GcsStateOptions = {}) =>
         // an explicitly-configured bucketName is the user's own choice.
         options.bucketName === undefined,
       );
+      // A read-only run leaves an existing bucket's settings alone.
       yield* (yield* stateBucketExists(bucketName))
-        ? ensure
+        ? (yield* ReadOnlyState)
+          ? Effect.void
+          : ensure
         : Provisioning.deployMissing(
             {
               backend: "gcp",
