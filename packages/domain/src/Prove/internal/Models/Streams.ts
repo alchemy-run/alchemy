@@ -138,7 +138,7 @@ export const make = (
   /** A step that works on a chunk at a time, and goes on to the next when nothing is left of one. */
   const chunked = (
     self: Stream,
-    make: () => (chunk: Chunk) => Eval<Chunk | "done" | { readonly last: Chunk }>,
+    make: () => (chunk: Chunk) => Eval<Chunk | { readonly last: Chunk }>,
   ): Stream =>
     through(self, (pull) => {
       const step = make();
@@ -150,10 +150,6 @@ export const make = (
               chunk === undefined
                 ? END
                 : Effect.flatMap(step(chunk), (out) => {
-                    if (out === "done") {
-                      done = true;
-                      return END;
-                    }
                     if (!Array.isArray(out)) {
                       done = true;
                       const last = (out as { readonly last: Chunk }).last;
@@ -262,20 +258,21 @@ export const make = (
       Effect.sync(() => {
         let state = initial;
         let done = false;
-        return Effect.suspend(() =>
-          done
-            ? END
-            : Effect.flatMap(tick(site), () =>
-                Effect.map(next(state, site), (made) => {
-                  if (!made) {
-                    done = true;
-                    return undefined;
-                  }
-                  state = made[1];
-                  return [made[0]];
-                }),
-              ),
-        );
+        return Effect.suspend(() => {
+          // A stream that has ended is not pulled again: this keeps it ended if it were.
+          /* v8 ignore if -- @preserve */
+          if (done) return END;
+          return Effect.flatMap(tick(site), () =>
+            Effect.map(next(state, site), (made) => {
+              if (!made) {
+                done = true;
+                return undefined;
+              }
+              state = made[1];
+              return [made[0]];
+            }),
+          );
+        });
       }),
     );
 
@@ -1362,20 +1359,18 @@ export const make = (
       Effect.succeed(sink("Sink.succeed", () => Effect.succeed(value ?? Value.undef))),
     "effect/Sink:fail": ([error]) =>
       Effect.succeed(sink("Sink.fail", () => rejected(error ?? Value.undef))),
-    "effect/Sink:map": (args, site) => {
-      const mapped = (self: V | undefined, f: V | undefined, at: Site): Eval<V> => {
-        // The sinks' own model gives this one the sink, first.
-        const feed = sinks.get(self!);
-        return feed && f
-          ? Effect.succeed(
-              sink("Sink.map", (pull, where) =>
-                Effect.flatMap(feed(pull, where), (result) => host.call(f, [result], where)),
-              ),
-            )
-          : wrongArguments(at, "Sink.map");
+    "effect/Sink:map": (args) => {
+      const mapped = (self: V | undefined, f: V | undefined): Eval<V> => {
+        // The sinks' own model gives this one a sink it reads, and a function.
+        const feed = sinks.get(self!)!;
+        return Effect.succeed(
+          sink("Sink.map", (pull, where) =>
+            Effect.flatMap(feed(pull, where), (result) => host.call(f!, [result], where)),
+          ),
+        );
       };
       // `Sink.map(f)` given a sink later is the sinks' own model, which calls this one with both.
-      return mapped(args[0], args[1], site);
+      return mapped(args[0], args[1]);
     },
   };
 

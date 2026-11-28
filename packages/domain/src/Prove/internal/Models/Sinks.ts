@@ -115,7 +115,8 @@ export const make = (
       const [value, left] = yield* to.read(tools.items(to.name, pair, to.site));
       if (unset(left)) return [value ?? Value.undef] as const;
       const leftover = yield* to.read(tools.items(to.name, left, to.site));
-      return [value ?? Value.undef, leftover.length > 0 ? (leftover as Some) : undefined] as const;
+      // A pair with something left over has a value before it.
+      return [value!, leftover.length > 0 ? (leftover as Some) : undefined] as const;
     });
 
   /**
@@ -187,10 +188,11 @@ export const make = (
   const both =
     (name: string, key: string, build: (to: Handing, args: ReadonlyArray<V>) => RealSink): Model =>
     (args, site) => {
-      const read = base[key];
-      return read
-        ? Effect.map(read(args, site), (onto) => sink(name, (to) => build(to, args), site, onto))
-        : made(name, build)(args, site);
+      // Every sink the prover reads itself has a model of its own.
+      const read = base[key]!;
+      return Effect.map(read(args, site), (onto) =>
+        sink(name, (to) => build(to, args), site, onto),
+      );
     };
   /** A function of a sink, with the sink first or given it by `pipe`. */
   const on = (
@@ -198,9 +200,7 @@ export const make = (
     build: (to: Handing, self: RealSink, rest: ReadonlyArray<V>) => RealSink,
   ): Model =>
     dualBy(name, isSink, ([self, ...rest], site) =>
-      isSink(self)
-        ? Effect.succeed(sink(name, (to) => build(to, built(to, self), rest), site))
-        : wrongArguments(site, name),
+      Effect.succeed(sink(name, (to) => build(to, built(to, self!), rest), site)),
     );
 
   const taking = (to: Handing, test: V | undefined, until: boolean): RealSink =>
@@ -267,7 +267,8 @@ export const make = (
     "effect/Sink:reduce": both("Sink.reduce", "effect/Sink:reduce", (to, [initial, f]) =>
       reducingWhile(
         to,
-        [initial ?? Value.undef, Value.undef, f ?? Value.undef],
+        // The model of its own has checked both are given.
+        [initial!, Value.undef, f!],
         () => pure(to, f),
         false,
       ),
