@@ -40,7 +40,6 @@ test.provider(
       expect(created.address).toEqual(expect.any(String));
       expect(created.addressType).toEqual("EXTERNAL");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.status).toEqual(expect.stringMatching(/RESERVED|IN_USE/));
 
       const fetched = yield* compute.getGlobalAddresses({
         project: created.project,

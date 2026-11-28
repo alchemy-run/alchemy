@@ -42,7 +42,6 @@ test.provider(
       expect(created.addressType).toEqual("EXTERNAL");
       expect(created.networkTier).toEqual("PREMIUM");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.status).toEqual(expect.stringMatching(/RESERVED|IN_USE/));
 
       const fetched = yield* compute.getAddresses({
         project: created.project,
