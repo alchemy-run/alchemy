@@ -3822,11 +3822,8 @@ export const make = (
   }
   type StoreKind = "TxHashMap" | "TxHashSet" | "TxPriorityQueue";
 
-  /** A function of the library the prover has a model for, by `module:name`. */
-  const lib = (key: string, args: ReadonlyArray<V>, site: Site): Eval<V> => {
-    // Each key asked for is one of the models.
-    return base[key]!(args, site);
-  };
+  /** A function of the library the prover has a model for, by `module:name`: each key asked for is one. */
+  const lib = (key: string, args: ReadonlyArray<V>, site: Site): Eval<V> => base[key]!(args, site);
 
   const storing = (kind: StoreKind, collection: Eval<V>, order?: V): V =>
     lazy(() =>
