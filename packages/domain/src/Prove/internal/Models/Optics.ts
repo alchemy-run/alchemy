@@ -10,6 +10,8 @@ type Got = Value.OpticGot;
 
 const FOUND = (value: V): Got => ({ ok: true, value });
 const MISSED: Got = { ok: false };
+/** What a step that cannot miss puts back: an Iso and a Prism always make a whole value of a focus. */
+const whole = (got: Got): V => (got as Got & { readonly ok: true }).value;
 
 /** What the library's optics have for a focus that is not there: a schema issue, which the prover does not look inside. */
 const ISSUE: V = { _tag: "Opaque", what: "the schema issue of an optic that found nothing" };
@@ -59,11 +61,8 @@ export const make = (kit: Kit) => {
       if (path.length === 1) return yield* path[0]!.set(value, source, site);
       if (sourceFree(kindOf(path))) {
         let made = value;
-        for (const step of path.toReversed()) {
-          const put = yield* step.set(made, Value.undef, site);
-          if (!put.ok) return MISSED;
-          made = put.value;
-        }
+        for (const step of path.toReversed())
+          made = whole(yield* step.set(made, Value.undef, site));
         return FOUND(made);
       }
       const sources: Array<V> = [];
@@ -90,7 +89,8 @@ export const make = (kit: Kit) => {
   const get = (path: ReadonlyArray<OpticStep>, source: V, site: Site): Eval<V> =>
     mayMiss(kindOf(path))
       ? unseen(site, "reads Optic.get of an optic that may not find its focus")
-      : Effect.map(found(path, source, site), (got) => (got.ok ? got.value : Value.undef));
+      : // An Iso and a Lens always find their focus.
+        Effect.map(found(path, source, site), whole);
   const getResult = (path: ReadonlyArray<OpticStep>, source: V, site: Site): Eval<V> =>
     Effect.map(found(path, source, site), asResult);
   const replaceResult = (path: ReadonlyArray<OpticStep>, value: V, source: V, site: Site) =>
@@ -107,9 +107,7 @@ export const make = (kit: Kit) => {
     );
   const set = (path: ReadonlyArray<OpticStep>, value: V, site: Site): Eval<V> =>
     sourceFree(kindOf(path))
-      ? Effect.map(replaced(path, value, Value.undef, site), (got) =>
-          got.ok ? got.value : Value.undef,
-        )
+      ? Effect.map(replaced(path, value, Value.undef, site), whole)
       : unseen(site, "calls Optic.set of an optic that needs the value it replaces in");
 
   // ---- Steps.
@@ -118,8 +116,9 @@ export const make = (kit: Kit) => {
     source._tag === "Obj"
       ? Effect.succeed(source.fields as Record<string, V>)
       : unseen(site, `${name} focuses into a ${source._tag}`);
-  const withField = (source: V, key: string, value: V | undefined): V => {
-    if (source._tag !== "Obj") return source;
+  /** A record, which a key's step has checked it is, with one field put back. */
+  const withField = (record: V, key: string, value: V | undefined): V => {
+    const source = record as V & { readonly _tag: "Obj" };
     const fields: Record<string, V> = { ...source.fields };
     if (value === undefined) delete fields[key];
     else fields[key] = value;

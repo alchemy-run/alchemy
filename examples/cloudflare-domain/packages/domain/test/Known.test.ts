@@ -93,3 +93,16 @@ it("a value the prover knows all of is the real one", () => {
     HashMap.get(Known.real(Brands.hashMap(entries))!.value as HashMap.HashMap<string, number>, "k"),
   ).toEqual(Option.some(2));
 });
+
+it("a function the library calls with what the prover cannot hold is not run at once", () => {
+  const fn: Value.V = { _tag: "Fn", params: [], body: [], effectful: false } as unknown as Value.V;
+  const before = Known.calling.run;
+  Known.calling.run = () => Value.num(1);
+  try {
+    const made = Known.real(fn)?.value as (...args: ReadonlyArray<unknown>) => unknown;
+    expect(made(1)).toBe(1);
+    expect(() => made(Effect.void)).toThrow();
+  } finally {
+    Known.calling.run = before;
+  }
+});

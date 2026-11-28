@@ -597,6 +597,15 @@ const base: ReadonlyArray<Group> = [
       `[Result.isSuccess(Optic.id().tag("A").getResult(a)), Result.isSuccess(Optic.id().tag("A").getResult({ n: a })), Result.isSuccess(Optic.getResult(a, Optic.success()))]`,
       `Optic.entries().replace([["k"]], { x: a })`,
       `[Optic.id().key("n").compose(Optic.some()).modify((n) => n + 1)({ n: Option.none() }), Optic.id().forEach((each) => each.compose(Optic.some())).modifyAll((n) => n + b)([Option.none(), Option.some(a)])]`,
+      `Optic.id().notUndefined().refine((n) => n > 0).replace(a, b)`,
+      `[Optic.id().notUndefined().refine((n) => n > 0).set(a)]`,
+      `Optic.makeLens((s) => s.n, (n, s) => ({ ...s, n })).compose(Optic.makeOptional((n) => Result.succeed(n), () => Result.fail("no"))).replace(5, { n: a })`,
+      `Result.isFailure(Optic.makeLens((s) => s.n, (n, s) => ({ ...s, n })).compose(Optic.makeOptional((n) => Result.succeed(n), () => Result.fail("no"))).replaceResult(5, { n: a }))`,
+      `Optic.id().tag("1").modify((s) => ({ ...s, n: b }))({ _tag: "" + a, n: a })`,
+      `Optic.id().at("xs").forEach((each) => each).replace([1], { n: a })`,
+      `Optic.id().forEach((each) => each.compose(Optic.makeOptional((n) => Result.succeed(n), () => Result.fail("no")))).replace([b], [a])`,
+      `Optic.id().at("xs").forEach((each) => each).modifyAll((n) => n + 1)({ n: a })`,
+      `Optic.id().forEach((each) => each.compose(Optic.makeOptional((n) => Result.succeed(n), () => Result.fail("no")))).modifyAll((n) => n + 1)([a, b])`,
     ],
     misuse: [
       `Optic.id().optionalKey("m").getResult({ n: a })`,
@@ -617,6 +626,10 @@ const base: ReadonlyArray<Group> = [
       `Optic.success().replace(a, Result.fail(b))`,
     ],
     unread: [
+      [
+        `Result.isSuccess(Optic.id().notUndefined().getResult(Optic.id()))`,
+        /asks whether a value an input decides is undefined/,
+      ],
       [`Optic.id().get()`, /is called in a way the prover has no model for/],
       [`Optic.id().getResult()`, /is called in a way the prover has no model for/],
       [`Optic.id().replace()`, /is called in a way the prover has no model for/],
@@ -3960,6 +3973,10 @@ const rest: ReadonlyArray<Group> = [
     ],
     unread: [
       [
+        `Result.isSuccess(Optic.fromChecks(Schema.isGreaterThan(0)).getResult(Optic.id()))`,
+        /that the prover reads no checks of/,
+      ],
+      [
         `Schema.decodeUnknownSync(Schema.Tuple([Schema.Number]))([a])`,
         /with a schema the prover does not read in full/,
       ],
@@ -4782,6 +4799,7 @@ const rest: ReadonlyArray<Group> = [
       `Console.withGroup(Effect.succeed(a), { label: "g" })`,
       `Effect.sync(() => { const cell = MutableRef.make(a); return [MutableRef.compareAndSet(a)(cell), MutableRef.get(cell), MutableRef.compareAndSet()(MutableRef.make(undefined))]; })`,
       `Effect.gen(function* () { const ref = yield* SynchronizedRef.make(a); const one = yield* SynchronizedRef.updateSomeAndGetEffect(ref, () => Effect.succeed(Option.none())); const two = yield* SynchronizedRef.getAndUpdateSomeEffect(ref, () => Effect.succeed(Option.none())); return [one, two]; })`,
+      `Effect.gen(function* () { const ref = yield* Ref.make(a); const one = yield* Ref.updateSomeAndGet(ref, () => Option.none()); return [one, yield* Ref.get(ref)]; })`,
     ],
     misuse: [
       `Ref.get(Metric.counter("c"))`,
@@ -4950,6 +4968,14 @@ const rest: ReadonlyArray<Group> = [
       `Effect.exit(Effect.flatMap(PartitionedSemaphore.make({ permits: 1 }), (p) => PartitionedSemaphore.withPermitsIfAvailable(p, a)(Effect.succeed(1))))`,
     ],
     unread: [
+      [
+        `Effect.gen(function* () { const ref = yield* SynchronizedRef.make(a); return yield* SynchronizedRef.updateSomeAndGetEffect(ref, () => Effect.succeed(5)); })`,
+        /is called in a way the prover has no model for/,
+      ],
+      [
+        `Effect.ensuring(Effect.flatMap(Effect.succeed(a), (n) => Effect.promise(() => Promise.resolve(n))), Effect.log("done"))`,
+        /./,
+      ],
       [
         `Effect.sync(() => MutableRef.incrementAndGet(MutableRef.make(1n)))`,
         /applies \+ to a bigint and a number/,
@@ -5179,6 +5205,7 @@ const shapes: ReadonlyArray<Group> = [
         `switch (shape.kind._tag) { case "Good": return shape.kind.grams; case "Service": return shape.kind.minutes; default: return 0; }`,
       ),
       `Schema.decodeUnknownSync(Schema.Struct({ label: Schema.optionalKey(Schema.String), n: Small }))(shape)`,
+      `Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, label: Schema.optionalKey(Schema.String) }))(shape)`,
     ],
     misuse: [
       `Kind.guards.Good(Option.some(1))`,
@@ -5205,6 +5232,10 @@ const shapes: ReadonlyArray<Group> = [
       `Kind.match({ Good: () => 1, Service: () => 2, Gift: () => 3 })(shape.kind)`,
     ],
     unread: [
+      [
+        `Schema.decodeUnknownSync(Kind)(shape.kind)`,
+        /with a schema the prover does not read in full/,
+      ],
       [`shape.label ?? missingName`, /missingName/],
       [`Option.getOrElse(shape.note, () => missingName)`, /missingName/],
     ],

@@ -584,7 +584,7 @@ export const make = (
           "MutableList.remove",
           items,
           (item) =>
-            Effect.flatMap(host.equal(item, value ?? Value.undef, site), (equal) =>
+            Effect.flatMap(host.equal(item, value!, site), (equal) =>
               Effect.map(host.decide(equal, site), (held) => Value.bool(!held)),
             ),
           site,

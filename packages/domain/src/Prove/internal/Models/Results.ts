@@ -67,7 +67,8 @@ export const make = (kit: Kit) => {
       const generator = { kind, stopped: undefined as V | undefined };
       generators.push(generator);
       return host.call({ ...body, effectful: true }, [], site).pipe(
-        Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
+        // The body is a function: called as an effect, it is one.
+        Effect.flatMap((made) => (made as V & { _tag: "Effect" }).run),
         Effect.map(wrap),
         Effect.catchTag("Rejected", (rejected) =>
           rejected.rejection === SHORT && generator.stopped

@@ -188,10 +188,10 @@ export const make = (
    */
   const subscribed = new WeakSet<object>();
   const published = (made: V): V => {
-    const fields = cellOf(made);
-    if (!fields) return made;
+    // What a cell's constructor makes is a cell, holding a value.
+    const fields = cellOf(made)!;
     subscribed.add(fields);
-    let value = fields.value ?? Value.undef;
+    let value = fields.value!;
     Object.defineProperty(fields, "value", {
       enumerable: true,
       get: () => value,
@@ -438,7 +438,7 @@ export const make = (
       Effect.succeed(Value.obj({ value: value ?? Value.undef }, REDACTED)),
     "effect/Redacted:value": ([self], site) =>
       self?._tag === "Obj" && self.brand?.kind === "Redacted"
-        ? Effect.succeed(self.fields.value ?? Value.undef)
+        ? Effect.succeed(self.fields.value!)
         : wrongArguments(site, "Redacted.value"),
     "effect/Redacted:isRedacted": ([value]) =>
       Effect.succeed(Value.bool(value?._tag === "Obj" && value.brand?.kind === "Redacted")),
@@ -630,26 +630,21 @@ export const make = (
         ? host.arithmetic("-", Value.num(0), ordering, site)
         : wrongArguments(site, "Ordering.reverse"),
     "effect/Ordering:match": dual("Ordering.match", 2, ([ordering, cases], site) =>
-      ordering
-        ? Effect.gen(function* () {
-            const less = yield* host.decide(
-              yield* host.arithmetic("<", ordering, Value.num(0), site),
-              site,
-            );
-            const key = less
-              ? "onLessThan"
-              : (yield* host.decide(
-                    yield* host.arithmetic(">", ordering, Value.num(0), site),
-                    site,
-                  ))
-                ? "onGreaterThan"
-                : "onEqual";
-            const handler = handlerOf(cases, key);
-            return handler
-              ? yield* host.call(handler, [], site)
-              : yield* wrongArguments(site, "Ordering.match");
-          })
-        : wrongArguments(site, "Ordering.match"),
+      Effect.gen(function* () {
+        const less = yield* host.decide(
+          yield* host.arithmetic("<", ordering!, Value.num(0), site),
+          site,
+        );
+        const key = less
+          ? "onLessThan"
+          : (yield* host.decide(yield* host.arithmetic(">", ordering!, Value.num(0), site), site))
+            ? "onGreaterThan"
+            : "onEqual";
+        const handler = handlerOf(cases, key);
+        return handler
+          ? yield* host.call(handler, [], site)
+          : yield* wrongArguments(site, "Ordering.match");
+      }),
     ),
     "effect/UndefinedOr:map": dual("UndefinedOr.map", 2, ([self, fn], site) =>
       !self || self._tag === "Undef"

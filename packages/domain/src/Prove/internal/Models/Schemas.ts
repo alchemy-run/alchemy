@@ -80,15 +80,17 @@ export const make = (kit: Kit) => {
             const key = String(property.name);
             const field = value.fields[key];
             if (field === undefined) continue;
-            const settled = field._tag === "Pending" ? Symbolic.resolve(field, run) : field;
-            fields[key] = settled ? yield* kept(settled, property.type, site) : field;
+            // A library function is given every field chosen: none is left for later.
+            fields[key] = yield* kept(field, property.type, site);
           }
           return Value.obj(fields);
         }
         case "Arrays": {
-          const member = ast.rest[0];
-          const list = value._tag === "List" ? Symbolic.force(value, run) : value;
-          if (list._tag !== "Arr" || !member) return value;
+          // The prover reads only an array of one kind of item, and a value that fits it is one.
+          const member = ast.rest[0]!;
+          const list = (value._tag === "List" ? Symbolic.force(value, run) : value) as V & {
+            readonly _tag: "Arr";
+          };
           const items: Array<V> = [];
           for (const item of list.items) items.push(yield* kept(item, member, site));
           return arr(items);
@@ -100,13 +102,7 @@ export const make = (kit: Kit) => {
               return yield* kept(value, member, site);
           return value;
         }
-        case "Declaration": {
-          const parts = Symbolic.partsOf(ast);
-          const option = parts._tag === "Option" ? Value.optionOf(value) : undefined;
-          return parts._tag === "Option" && option?._tag === "Some"
-            ? Value.some(yield* kept(option.value, parts.value, site))
-            : value;
-        }
+        // An `Option` is a schema that changes the value it reads: `read` turns it down before this.
         default:
           return value;
       }

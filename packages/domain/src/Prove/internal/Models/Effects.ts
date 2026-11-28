@@ -39,9 +39,6 @@ const isEffect = (v: V): boolean => v._tag === "Effect";
 export const make = (kit: Kit): { readonly models: Models; readonly values: Record<string, V> } => {
   const { host, ran } = kit;
 
-  /** What an effect gives, for a value the code may write as an effect or as it is. */
-  const settled = (v: V): Eval<V> => (v._tag === "Effect" ? v.run : Effect.succeed(v));
-
   /** A function of an effect that takes any number of other arguments. */
   const over = (
     name: string,
@@ -85,14 +82,12 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     dualBy(name, isEffect, ([self]) => Effect.succeed(self!));
 
   /** The items a function goes over, in order. */
-  const each = (name: string, items: V | undefined, site: Site): Eval<ReadonlyArray<V>> =>
-    items
-      ? kit
-          .iterate(items, site)
-          .pipe(
-            Effect.flatMap((found) => (found ? Effect.succeed(found) : wrongArguments(site, name))),
-          )
-      : wrongArguments(site, name);
+  const each = (name: string, items: V, site: Site): Eval<ReadonlyArray<V>> =>
+    kit
+      .iterate(items, site)
+      .pipe(
+        Effect.flatMap((found) => (found ? Effect.succeed(found) : wrongArguments(site, name))),
+      );
 
   /** A function of a collection and a function, written with the collection first or last. */
   const overItems = (
@@ -106,7 +101,7 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
         Effect.succeed(
           lazy(() =>
             Effect.suspend(() =>
-              each(name, items, site).pipe(Effect.flatMap((found) => run(found, rest, site))),
+              each(name, items!, site).pipe(Effect.flatMap((found) => run(found, rest, site))),
             ),
           ),
         ),
@@ -142,7 +137,8 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
         lazy(() =>
           Effect.gen(function* () {
             const out: Record<string, V> = {};
-            for (const [key, value] of entries) out[key] = yield* settled(value);
+            for (const [key, value] of entries)
+              out[key] = yield* (value as V & { _tag: "Effect" }).run;
             return discard ? Value.undef : Value.obj(out);
           }),
         ),

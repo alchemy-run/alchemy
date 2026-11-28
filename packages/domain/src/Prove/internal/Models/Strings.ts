@@ -68,22 +68,17 @@ export const make = (kit: Kit) => {
         ? Effect.succeed(Value.str(made))
         : typeof made === "number"
           ? Effect.succeed(Value.num(made))
-          : typeof made === "boolean"
-            ? Effect.succeed(Value.bool(made))
-            : Array.isArray(made)
-              ? Effect.succeed(
-                  arr(
-                    made.map((part) =>
-                      // A group that matched nothing.
-                      part === undefined ? Value.undef : Value.str(String(part)),
-                    ),
+          : Array.isArray(made)
+            ? Effect.succeed(
+                arr(
+                  made.map((part) =>
+                    // A group that matched nothing.
+                    part === undefined ? Value.undef : Value.str(String(part)),
                   ),
-                )
-              : made === undefined
-                ? Effect.succeed(Value.undef)
-                : made === null
-                  ? Effect.succeed(Value.nil)
-                  : unread(site, name);
+                ),
+              )
+            : // The methods give text, a number or a match; `match` gives null where nothing matches.
+              Effect.succeed(Value.nil);
     };
 
   /**
