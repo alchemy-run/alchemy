@@ -1809,6 +1809,26 @@ const base: ReadonlyArray<Group> = [
       `Stream.run(stream, Sink.succeed())`,
       `Effect.flip(Stream.run(stream, Sink.fail()))`,
     ],
+    misuse: [
+      `Stream.runCollect(Stream.catchTag(stream, "X"))`,
+      `Stream.runCollect(Stream.catchTag(stream))`,
+      `Stream.runCollect(Stream.catchTags(stream))`,
+      `Stream.runCollect(Stream.paginate(0, (n) => (n > 2 ? [n, Option.none()] : [n, Option.some(n + 1)])))`,
+      `Stream.runCollect(Stream.paginate(0, (n) => [[], Option.none()]))`,
+      `Stream.runCollect(Stream.paginate(0, () => 5))`,
+      `Stream.runCollect(Stream.paginate(0, (n) => [[n], Option.none()]))`,
+      `Stream.runCollect(Stream.mapAccum(stream, () => 0, (state, n) => [state + n, [n]], { other: 1 }))`,
+      `Stream.runCollect(Stream.mapAccum(stream, () => 0, (state, n) => [state + n, 5]))`,
+      `Stream.runCollect(Stream.range(0, 100000000))`,
+      `Stream.runCollect(Stream.range(0, a))`,
+      `Stream.runCollect(Stream.drop(stream, 1))`,
+      `Stream.runCollect(Stream.dropWhile(stream, () => false))`,
+      `Stream.runCollect(Stream.zip(stream, Stream.empty))`,
+      `Stream.runCollect(Stream.zip(Stream.empty, stream))`,
+      `Stream.runCollect(Stream.takeWhile(stream, () => true))`,
+      `Stream.runCollect(Stream.flatMap(stream, (n) => Stream.flatMap(Stream.make(n), (m) => Stream.make(m))))`,
+      `Stream.run(stream, Sink.map(5)(Sink.count))`,
+    ],
     unread: [
       [
         `Stream.runCollect(Stream.range(1, 3, 2))`,
@@ -3887,6 +3907,7 @@ const rest: ReadonlyArray<Group> = [
     name: "Decodes",
     ...numbers,
     prelude: [
+      `class Spot extends Data.Class {}`,
       `const Ticket = Schema.Struct({ n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10 })), note: Schema.optional(Schema.String) });`,
       `const Kind = Schema.Union([Schema.Struct({ kind: Schema.Literal("count"), n: Schema.Number }), Schema.Struct({ kind: Schema.Literal("text"), s: Schema.String })]);`,
       `const Names = Schema.Array(Schema.String);`,
@@ -3931,6 +3952,11 @@ const rest: ReadonlyArray<Group> = [
       `Schema.decodeUnknownSync(Kind)(a > 0 ? { kind: "text", s: "x" } : { kind: "count", n: a })`,
       `[Schema.is(Ticket)(), a]`,
       `(() => { try { Schema.asserts(Names); return "fine"; } catch (error) { return "thrown"; } })()`,
+    ],
+    misuse: [
+      `Schema.decodeUnknownSync(Schema.Struct({ n: Schema.Number }))(new Spot({ n: a }))`,
+      `Optic.fromChecks(Schema.isGreaterThan(0)).getResult({ n: a })`,
+      `Schema.decodeUnknownSync(Schema.Struct({ n: Schema.Number, note: Schema.optionalKey(Schema.String) }))({ n: a })`,
     ],
     unread: [
       [
@@ -4603,6 +4629,21 @@ const rest: ReadonlyArray<Group> = [
       `Stream.run(four(a, b), Sink.flatMap(Sink.take(1), () => Sink.take(1)))`,
       `Stream.run(Stream.make(a), Sink.orElse(Sink.flatMap(Sink.take(1), () => Sink.fail("no")), () => Sink.collect()))`,
       `Stream.run(four(a, b), Sink.map(Sink.ignoreLeftover(Sink.take(1)), (all) => [all, a]))`,
+    ],
+    misuse: [
+      `Stream.run(four(a, b), Sink.provideService(Sink.count, Rate))`,
+      `Stream.run(four(a, b), Sink.provideService(Sink.count, 5, { percent: a }))`,
+      `Stream.run(four(a, b), Sink.provideService(Sink.provideService(Sink.count, Rate, { percent: a }), Rate, { percent: b }))`,
+      `Stream.run(four(a, b), Sink.reduceArray(0))`,
+      `Stream.run(four(a, b), Sink.reduceArray())`,
+      `Stream.run(four(a, b), Sink.foldUntil(() => 0, 0, (s, n) => s + n))`,
+      `Stream.run(four(a, b), Sink.reduce())`,
+      `Stream.run(four(a, b), Sink.fold())`,
+      `Stream.runCollect(Stream.aggregateWithin(four(a, b), 5, Schedule.spaced("1 millis")))`,
+      `Stream.runCollect(Stream.aggregateWithin(four(a, b), Sink.take(1), Schedule.spaced("1 millis")))`,
+      `Stream.run(four(a, b), Sink.flatMap(Sink.take(2), () => Sink.take(2)))`,
+      `Stream.run(four(a, b), Sink.orElse(Sink.fail(a), () => Sink.take(9)))`,
+      `Stream.run(four(a, b), Sink.mapEnd(Sink.take(1), (end) => end))`,
     ],
     unread: [
       [

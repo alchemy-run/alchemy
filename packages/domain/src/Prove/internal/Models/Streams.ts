@@ -108,9 +108,8 @@ export const make = (
     name: string,
     body: (self: Stream, rest: ReadonlyArray<V>, site: Site) => Eval<V>,
   ): Model =>
-    dualBy(name, isStream, ([self, ...rest], site) =>
-      isStream(self) ? body(self, rest, site) : wrongArguments(site, name),
-    );
+    // `dualBy` gives the body a stream first.
+    dualBy(name, isStream, ([self, ...rest], site) => body(self as Stream, rest, site));
 
   /**
    * A function of two streams, written `f(self, that, ...)` or `f(that, ...)`
