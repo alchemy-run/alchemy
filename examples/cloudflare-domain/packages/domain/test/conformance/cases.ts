@@ -3816,6 +3816,12 @@ const rest: ReadonlyArray<Group> = [
       `Channel.runCollect(Channel.fromIteratorArray(() => (function* () { yield a; yield b; })(), Infinity))`,
     ],
     unread: [
+      [`Effect.map(Channel.toPull(Channel.succeed(a)), () => a)`, /outside Effect.scoped/],
+      [
+        `Effect.map(Stream.toPubSubTake(Stream.make(a), { capacity: 2 }), () => a)`,
+        /outside Effect.scoped/,
+      ],
+      [`Effect.map(Stream.toPull(Stream.make(a)), () => a)`, /outside Effect.scoped/],
       [
         `Channel.runCollect(Channel.pipeTo(Channel.fromIterable([["x" + a]]), Channel.encodeText()))`,
         /an input decides/,
@@ -3850,6 +3856,10 @@ const rest: ReadonlyArray<Group> = [
     ],
     both: [],
     misuse: [
+      `Channel.mkUint8Array(Channel.fromIterable([[a]]))`,
+      `Effect.timeoutOption(Stream.runCollect(Stream.take(Stream.transformPullBracket(Stream.make(a), () => Effect.succeed(Effect.succeed([]))), 2)), "50 millis")`,
+      `Effect.timeoutOption(Stream.runCollect(Stream.take(Stream.combine(Stream.make(a), Stream.make(b), () => 0, () => Effect.succeed([])), 2)), "50 millis")`,
+      `Effect.timeoutOption(Stream.runCollect(Stream.take(Stream.combineArray(Stream.make(a), Stream.make(b), () => 0, () => Effect.succeed([[], 0])), 2)), "50 millis")`,
       `Effect.exit(Take.toPull({ _tag: "Failure", cause: { reasons: [{ _tag: "Die" }] } }))`,
       `Effect.exit(Take.toPull({ _tag: "Failure", cause: { reasons: [{ _tag: "Fail" }] } }))`,
       `Effect.exit(Take.toPull({ _tag: "Success" }))`,

@@ -115,11 +115,8 @@ export const make = (kit: Kit, tools: Tools) => {
           Timeline.real(timeline, pull.run),
           (failed) => failed.defect !== true && isDone(failed.rejection),
           (failed) =>
-            Cause.done(
-              isDone(failed.rejection)
-                ? (failed.rejection.fields.value ?? Value.undef)
-                : Value.undef,
-            ),
+            // What is caught is a `Done`, which holds what it ends with.
+            Cause.done((failed.rejection as V & { readonly _tag: "Obj" }).fields.value!),
         )
       : Timeline.real(timeline, wrongArguments(site, name));
 
@@ -159,8 +156,10 @@ export const make = (kit: Kit, tools: Tools) => {
     const read = <A>(self: Eval<A>): Effect.Effect<A, Held> => Timeline.real(timeline, self);
     /** A cause the library gives, as the code holds one. */
     const cause = (failed: Cause.Cause<unknown>): Effect.Effect<V, Held> =>
-      Effect.map(read(tools.exitOf(timeline, Exit.failCause(failed))), (exit) =>
-        exit._tag === "Obj" ? (exit.fields.cause ?? Value.undef) : Value.undef,
+      // A failure is an exit that holds its cause.
+      Effect.map(
+        read(tools.exitOf(timeline, Exit.failCause(failed))),
+        (exit) => (exit as V & { readonly _tag: "Obj" }).fields.cause!,
       );
     const exit = (ended: Exit.Exit<unknown, unknown>): Effect.Effect<V, Held> =>
       read(tools.exitOf(timeline, ended));
@@ -189,9 +188,7 @@ export const make = (kit: Kit, tools: Tools) => {
     body: (to: Given, self: Real, rest: ReadonlyArray<V>) => Real,
   ): Model =>
     dualBy(name, isChannel, ([self, ...rest], site) =>
-      isChannel(self)
-        ? Effect.succeed(made(name, site, (to) => body(to, to.chan(self), rest)))
-        : wrongArguments(site, name),
+      Effect.succeed(made(name, site, (to) => body(to, to.chan(self), rest))),
     );
 
   /** A function of two channels: it is given both only when its second argument is a channel. */
@@ -239,19 +236,17 @@ export const make = (kit: Kit, tools: Tools) => {
     body: (to: Given, self: Real, rest: ReadonlyArray<V>) => Effect.Effect<V, unknown>,
   ): Model =>
     dualBy(name, isChannel, ([self, ...rest], site) =>
-      isChannel(self)
-        ? Effect.succeed<V>({
-            _tag: "Effect",
-            run: Effect.flatMap(Timeline.current(site, `runs ${name}`), (timeline) => {
-              const to = given(timeline, name, site);
-              return Timeline.back(
-                timeline,
-                Timeline.waiting(timeline, WAIT, site, body(to, counted(to, to.chan(self)), rest)),
-                (value) => value,
-              );
-            }),
-          })
-        : wrongArguments(site, name),
+      Effect.succeed<V>({
+        _tag: "Effect",
+        run: Effect.flatMap(Timeline.current(site, `runs ${name}`), (timeline) => {
+          const to = given(timeline, name, site);
+          return Timeline.back(
+            timeline,
+            Timeline.waiting(timeline, WAIT, site, body(to, counted(to, to.chan(self)), rest)),
+            (value) => value,
+          );
+        }),
+      }),
     );
 
   /** An effect of a channel that leaves something open: it is run in the scope around it. */
@@ -260,23 +255,21 @@ export const make = (kit: Kit, tools: Tools) => {
     body: (to: Given, self: Real, rest: ReadonlyArray<V>) => Effect.Effect<V, unknown, Scope.Scope>,
   ): Model =>
     dualBy(name, isChannel, ([self, ...rest], site) =>
-      isChannel(self)
-        ? Effect.succeed<V>({
-            _tag: "Effect",
-            run: Effect.gen(function* () {
-              const timeline = yield* Timeline.current(site, `calls ${name}`);
-              const scope = yield* Effect.serviceOption(Scope.Scope);
-              if (Option.isNone(scope))
-                return yield* Value.notTranslated(site, `calls ${name} outside Effect.scoped`);
-              const to = given(timeline, name, site);
-              return yield* Timeline.back(
-                timeline,
-                Effect.provideService(body(to, to.chan(self), rest), Scope.Scope, scope.value),
-                (value) => value,
-              );
-            }),
-          })
-        : wrongArguments(site, name),
+      Effect.succeed<V>({
+        _tag: "Effect",
+        run: Effect.gen(function* () {
+          const timeline = yield* Timeline.current(site, `calls ${name}`);
+          const scope = yield* Effect.serviceOption(Scope.Scope);
+          if (Option.isNone(scope))
+            return yield* Value.notTranslated(site, `calls ${name} outside Effect.scoped`);
+          const to = given(timeline, name, site);
+          return yield* Timeline.back(
+            timeline,
+            Effect.provideService(body(to, to.chan(self), rest), Scope.Scope, scope.value),
+            (value) => value,
+          );
+        }),
+      }),
     );
 
   /**
@@ -463,7 +456,7 @@ export const make = (kit: Kit, tools: Tools) => {
     "effect/Pull:catchDone": onEffect("Pull.catchDone", 1, (self, [f], site) =>
       Effect.catchTag(self, "Rejected", (stop) =>
         stop.defect !== true && isDone(stop.rejection) && f
-          ? kit.ran(f, [stop.rejection.fields.value ?? Value.undef], site)
+          ? kit.ran(f, [stop.rejection.fields.value!], site)
           : Effect.fail(stop),
       ),
     ),
@@ -485,7 +478,7 @@ export const make = (kit: Kit, tools: Tools) => {
       const found = doneOf(cause);
       return Effect.succeed(
         found?._tag === "Obj" && !fails(cause)
-          ? Brands.success(found.fields.value ?? Value.undef)
+          ? Brands.success(found.fields.value!)
           : Brands.failure(without(cause)),
       );
     },
@@ -494,7 +487,7 @@ export const make = (kit: Kit, tools: Tools) => {
       const found = doneOf(cause);
       return Effect.succeed(
         found?._tag === "Obj" && !fails(cause)
-          ? Value.obj({ _tag: Value.str("Success"), value: found.fields.value ?? Value.undef })
+          ? Value.obj({ _tag: Value.str("Success"), value: found.fields.value! })
           : failureOf(without(cause)),
       );
     },
@@ -511,16 +504,17 @@ export const make = (kit: Kit, tools: Tools) => {
             const found = doneOf(cause);
             return Effect.succeed(
               found?._tag === "Obj" && !fails(cause)
-                ? Value.obj({ done: found.fields.value ?? Value.undef })
+                ? Value.obj({ done: found.fields.value! })
                 : Value.obj({ cause: without(cause) }),
             );
           },
         ),
         (ended) => {
-          const fields = ended._tag === "Obj" ? ended.fields : {};
+          // What is read is a record of one of the three.
+          const fields = (ended as V & { readonly _tag: "Obj" }).fields;
           if (fields.done) return kit.ran(onDone, [fields.done], site);
           if (fields.cause) return kit.ran(onFailure, [fields.cause], site);
-          return kit.ran(onSuccess, [fields.value ?? Value.undef], site);
+          return kit.ran(onSuccess, [fields.value!], site);
         },
       );
     }),
@@ -607,7 +601,8 @@ export const make = (kit: Kit, tools: Tools) => {
         to,
         to.read(host.call(lazy ?? Value.undef, [], to.site)),
         undefined,
-        ([item]) => item ?? Value.undef,
+        // An iterator read one step at a time gives one item each time.
+        ([item]) => item!,
       ),
     ),
     "effect/Channel:fromIteratorArray": from("Channel.fromIteratorArray", (to, [lazy, size]) => {
@@ -961,7 +956,8 @@ export const make = (kit: Kit, tools: Tools) => {
             const pair = yield* to.fn(f)(before, item);
             const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
             const values = yield* to.read(tools.items(to.name, out, to.site));
-            return [next ?? Value.undef, values] as const;
+            // A pair whose second is an array has a first before it.
+            return [next!, values] as const;
           }),
       );
     }),
@@ -1204,29 +1200,28 @@ export const make = (kit: Kit, tools: Tools) => {
       takes(to, self, options),
     ),
     "effect/Stream:toPubSubTake": dualBy("Stream.toPubSubTake", isFlow, ([self, options], site) =>
-      isFlow(self)
-        ? Effect.succeed<V>({
-            _tag: "Effect",
-            run: Effect.gen(function* () {
-              const timeline = yield* Timeline.current(site, "calls Stream.toPubSubTake");
-              const scope = yield* Effect.serviceOption(Scope.Scope);
-              if (Option.isNone(scope))
-                return yield* Value.notTranslated(
-                  site,
-                  "calls Stream.toPubSubTake outside Effect.scoped",
-                );
-              const to = given(timeline, "Stream.toPubSubTake", site);
-              const arrays = Channel.map(Stream.toChannel(tools.real(timeline, self)), (chunk) =>
-                arr(chunk),
-              );
-              return yield* Timeline.back(
-                timeline,
-                Effect.provideService(takes(to, arrays, options), Scope.Scope, scope.value),
-                (value) => value,
-              );
-            }),
-          })
-        : wrongArguments(site, "Stream.toPubSubTake"),
+      Effect.succeed<V>({
+        _tag: "Effect",
+        run: Effect.gen(function* () {
+          const timeline = yield* Timeline.current(site, "calls Stream.toPubSubTake");
+          const scope = yield* Effect.serviceOption(Scope.Scope);
+          if (Option.isNone(scope))
+            return yield* Value.notTranslated(
+              site,
+              "calls Stream.toPubSubTake outside Effect.scoped",
+            );
+          const to = given(timeline, "Stream.toPubSubTake", site);
+          const arrays = Channel.map(
+            Stream.toChannel(tools.real(timeline, self as Flow)),
+            (chunk) => arr(chunk),
+          );
+          return yield* Timeline.back(
+            timeline,
+            Effect.provideService(takes(to, arrays, options), Scope.Scope, scope.value),
+            (value) => value,
+          );
+        }),
+      }),
     ),
     "effect/Channel:toQueueArray": opens("Channel.toQueueArray", (to, self, [options]) => {
       const read = tools.plainOf(options);
@@ -1536,9 +1531,8 @@ export const make = (kit: Kit, tools: Tools) => {
       self,
       (failed): boolean => failed.defect !== true && isDone(failed.rejection),
       (failed) =>
-        Cause.done(
-          isDone(failed.rejection) ? (failed.rejection.fields.value ?? Value.undef) : Value.undef,
-        ),
+        // What is caught is a `Done`, which holds what it ends with.
+        Cause.done((failed.rejection as V & { readonly _tag: "Obj" }).fields.value!),
     );
   Object.assign(models, {
     "effect/Channel:combine": (args: ReadonlyArray<V>, site: Site) => {
