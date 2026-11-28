@@ -3336,6 +3336,12 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const seen = yield* Ref.make([]); yield* Effect.forEach([5, 1, 2], (n) => Effect.andThen(Effect.sleep(n), log(seen, n)), { concurrency: 2, discard: true }); return yield* Ref.get(seen); })`,
       `Effect.gen(function* () { const seen = yield* Ref.make([]); const made = yield* Effect.zip(Effect.as(Effect.andThen(Effect.sleep(2), log(seen, "left")), a), Effect.as(Effect.andThen(Effect.sleep(1), log(seen, "right")), b), { concurrent: true }); return [made, yield* Ref.get(seen)]; })`,
       `Effect.zipWith(Effect.as(Effect.sleep(2), a), Effect.as(Effect.sleep(1), b), (x, y) => x - y, { concurrent: true })`,
+      `Effect.gen(function* () { const cell = yield* SubscriptionRef.make(a); SubscriptionRef.changes(cell); return yield* Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1)); })`,
+      `Effect.gen(function* () { const cache = yield* Cache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a), timeToLive: "1 second" }); return yield* Cache.get(cache, 1); })`,
+      `Effect.gen(function* () { const cache = yield* Cache.makeWith((n) => Effect.succeed(n + a), { capacity: 2, timeToLive: () => "1 second" }); return yield* Cache.get(cache, 1); })`,
+    ],
+    misuse: [
+      `Effect.scoped(Effect.gen(function* () { const run = yield* FiberSet.makeRuntime(); return run(5); }))`,
     ],
     unread: [
       [
@@ -3544,8 +3550,18 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const Double = Request.tagged("Double"); const doubled = RequestResolver.makeWith({ batchKey: () => "all", preCheck: (entry) => entry.request.n > 1, delay: Effect.yieldNow, collectWhile: () => true, runAll: (entries) => Effect.forEach(entries, (entry) => Request.succeed(entry, entry.request.n * 2 + a), { discard: true }) }); return yield* Effect.all([2, 3].map((n) => Effect.request(Double({ n }), doubled)), { concurrency: 2 }); })`,
       `Effect.gen(function* () { const seen = []; const Double = Request.tagged("Double"); const entry = Request.makeEntry({ request: Double({ n: 2 }), context: Context.make(Rate, { percent: a }), uninterruptible: false, completeUnsafe: (exit) => { seen.push(Exit.isSuccess(exit) ? exit.value : "failed"); } }); yield* Request.succeed(entry, b); return [seen, Context.get(entry.context, Rate).percent]; })`,
       `Effect.gen(function* () { const Ask = Request.tagged("Ask"); const r = RequestResolver.fromEffect((entry) => Effect.succeed([entry.request.flag, entry.request.inner.n, entry.request.none, a])); return yield* Effect.request(Ask({ flag: true, inner: { n: 1 }, none: undefined }), r); })`,
+      `Effect.gen(function* () { const done = yield* TxDeferred.make(); yield* TxDeferred.fail(done, a); return Option.map(yield* TxDeferred.poll(done), Result.isFailure); })`,
+      `Effect.gen(function* () { const Double = Request.tagged("Double"); const doubled = RequestResolver.makeWith({ batchKey: () => true, delay: Effect.yieldNow, collectWhile: () => true, runAll: (entries) => Effect.forEach(entries, (entry) => Request.succeed(entry, entry.request.n * 2 + a), { discard: true }) }); return yield* Effect.request(Double({ n: 1 }), doubled); })`,
+      `Effect.gen(function* () { const Double = Request.tagged("Double"); const doubled = RequestResolver.makeWith({ batchKey: () => 1, delay: Effect.yieldNow, collectWhile: () => true, runAll: (entries) => Effect.forEach(entries, (entry) => Request.succeed(entry, entry.request.n * 2 + a), { discard: true }) }); return yield* Effect.request(Double({ n: 1 }), doubled); })`,
     ],
     misuse: [
+      `Effect.gen(function* () { const Double = Request.tagged("Double"); const doubled = RequestResolver.makeWith({ batchKey: () => ({}), delay: Effect.yieldNow, collectWhile: () => true, runAll: (entries) => Effect.forEach(entries, (entry) => Request.succeed(entry, 1), { discard: true }) }); return yield* Effect.request(Double({ n: 1 }), doubled); })`,
+      `Request.complete(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }), 5)`,
+      `Request.failCause(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }), 5)`,
+      `Request.completeEffect(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }), 5)`,
+      `Request.succeed(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }))`,
+      `Request.fail(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }))`,
+      `Effect.gen(function* () { const chunk = yield* TxChunk.make([a]); return yield* TxChunk.filter(chunk); })`,
       `Effect.contextWith(() => 5)`,
       `Effect.exit(Effect.flatMap(Effect.succeed(Request.makeEntry({ request: Request.tagged("Asked")({ n: 1 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} })), (entry) => Request.succeed(entry)))`,
       `Effect.exit(Request.succeed(5, a))`,
