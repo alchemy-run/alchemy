@@ -79,3 +79,10 @@ it.effect(
       ]);
     }),
 );
+
+it.effect("a number an input holds as text is not a finite number", () =>
+  Effect.gen(function* () {
+    const text = { _tag: "Term", term: { sort: "String", text: "s" } } as Value.V;
+    expect(yield* run("Number:isFinite", [text])).toEqual({ _tag: "Bool", value: false });
+  }),
+);

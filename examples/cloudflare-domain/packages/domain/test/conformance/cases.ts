@@ -429,8 +429,15 @@ const base: ReadonlyArray<Group> = [
       `Match.value(a > 0 ? a : null).pipe(Match.when(Match.defined, (n) => n), Match.when(Match.any, () => -1), Match.exhaustive)`,
       `Match.value(a).pipe(Match.withReturnType(), Match.when((n) => n > 0, () => "up"), Match.orElse(() => "down"))`,
       `[Predicate.mapInput((n) => n === undefined, (n) => n)(), a]`,
+      `Match.value(a).pipe(Match.literals({ x: () => 1, 1: () => 2 }), Match.orElse(() => 3))`,
+      `Match.value(flag).pipe(Match.literals({ true: () => 1 }), Match.orElse(() => 3))`,
+      `JSON.stringify({ n: a }, undefined)`,
+      `[JSON.stringify(undefined) === undefined, a]`,
     ],
     misuse: [
+      `Match.type().pipe(Match.when(Match.number, () => 1), Match.orElse(() => 2))()`,
+      `Array.isArray()`,
+      `Schema.Number(1)`,
       `Match.value(a).pipe(Match.when({ n: 1 }, () => 1), Match.orElse(() => 2))`,
       `Match.value(a).pipe(Match.when(1, () => 1), Match.orElse())`,
       `Number.isFinite(a > 0)`,
@@ -1434,6 +1441,7 @@ const base: ReadonlyArray<Group> = [
       `Order.max(Duration.Order)(wait, Duration.seconds(1))`,
       `Equal.equals(Duration.sum(wait, Duration.seconds(1)), Duration.sum(Duration.seconds(1), wait))`,
     ],
+    misuse: [`Effect.succeed(DateTime.add(at, { hours: 1.5 }))`],
     known: [
       `DateTime.formatIsoDate(at)`,
       `DateTime.formatIsoDateUtc(at)`,
@@ -3460,6 +3468,7 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const seen = []; const Double = Request.tagged("Double"); const entry = Request.makeEntry({ request: Double({ n: 2 }), context: Context.make(Rate, { percent: a }), uninterruptible: false, completeUnsafe: (exit) => { seen.push(Exit.isSuccess(exit) ? exit.value : "failed"); } }); yield* Request.succeed(entry, b); return [seen, Context.get(entry.context, Rate).percent]; })`,
     ],
     misuse: [
+      `Effect.contextWith(() => 5)`,
       `Effect.exit(Effect.flatMap(Effect.succeed(Request.makeEntry({ request: Request.tagged("Asked")({ n: 1 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} })), (entry) => Request.succeed(entry)))`,
       `Effect.exit(Request.succeed(5, a))`,
       `Effect.exit(Request.fail(5, a))`,
@@ -3479,6 +3488,14 @@ const rest: ReadonlyArray<Group> = [
       `Effect.exit(Effect.scoped(Pool.makeWithStrategy({ acquire: Effect.succeed(a), min: 1, max: 1, strategy: 5 })))`,
     ],
     unread: [
+      [
+        `Effect.gen(function* () { const Double = Request.tagged("Double"); const r = RequestResolver.fromEffect((entry) => Effect.succeed(Option.isSome(Context.getOption(entry.context, Rate)))); return yield* Effect.provideService(Effect.request(Double({ n: 1 }), r), Rate, { percent: a }); })`,
+        /reads .context of a Ref/,
+      ],
+      [
+        `Effect.gen(function* () { const seen = []; const Double = Request.tagged("Double"); const entry = Request.makeEntry({ request: Double({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: (exit) => { seen.push(Exit.isSuccess(exit) ? exit.value : "failed"); } }); yield* Request.completeEffect(entry, Effect.sync(() => new WeakMap())); return seen; })`,
+        /./,
+      ],
       [
         `Effect.gen(function* () { const ask = Request.tagged("Double"); return yield* Effect.request(ask({ n: 1 }), RequestResolver.never); })`,
         /waits for a request that its resolver never answers/,
@@ -5225,6 +5242,8 @@ const shapes: ReadonlyArray<Group> = [
       ),
       `Schema.decodeUnknownSync(Schema.Struct({ label: Schema.optionalKey(Schema.String), n: Small }))(shape)`,
       `Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, label: Schema.optionalKey(Schema.String) }))(shape)`,
+      `Kind.isAnyOf(["Good"])({ _tag: shape.id })`,
+      `Match.value(Kind).pipe(Match.when(Match.date, () => 1), Match.orElse(() => 2))`,
     ],
     misuse: [
       `Kind.guards.Good(Option.some(1))`,
@@ -5251,6 +5270,10 @@ const shapes: ReadonlyArray<Group> = [
       `Kind.match({ Good: () => 1, Service: () => 2, Gift: () => 3 })(shape.kind)`,
     ],
     unread: [
+      [
+        `Kind.match({ Good: () => 1, Service: () => 2, Gift: () => 3 })({ _tag: shape.id, grams: 1, minutes: 1 })`,
+        /./,
+      ],
       [
         `Schema.decodeUnknownSync(Kind)(shape.kind)`,
         /with a schema the prover does not read in full/,

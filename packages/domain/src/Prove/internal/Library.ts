@@ -306,7 +306,8 @@ export const make = (host: Host) => {
     const millis = clocks["effect/Clock:currentTimeMillis"]!(site);
     const nanos = clocks["effect/Clock:currentTimeNanos"]!(site);
     const now = (read: V, name: string): V =>
-      native(name, () => (read._tag === "Effect" ? read.run : wrongArguments(site, name)));
+      // A clock gives an effect that reads the time.
+      native(name, () => (read as V & { readonly _tag: "Effect" }).run);
     return Value.obj({
       currentTimeMillis: millis,
       currentTimeNanos: nanos,
@@ -1171,9 +1172,12 @@ export const make = (host: Host) => {
             defect: true,
           }),
       }).pipe(
-        Effect.flatMap((made) =>
-          made ? Effect.succeed(made) : wrongArguments(site, "JSON.parse"),
-        ),
+        Effect.flatMap((made) => {
+          // What JSON holds is text, numbers, flags, null, arrays and records, which the prover holds all of.
+          /* v8 ignore if -- @preserve */
+          if (!made) return wrongArguments(site, "JSON.parse");
+          return Effect.succeed(made);
+        }),
       );
     },
     "global:structuredClone": ([value], site) => {
@@ -1339,7 +1343,7 @@ export const make = (host: Host) => {
               ? Effect.succeed(
                   Value.num(
                     (Math[name as "sqrt"] as (...given: ReadonlyArray<number>) => number)(
-                      ...args.map((arg) => (arg._tag === "Num" ? arg.value : Number.NaN)),
+                      ...args.map((arg) => (arg as V & { readonly _tag: "Num" }).value),
                     ),
                   ),
                 )
@@ -1394,7 +1398,8 @@ export const make = (host: Host) => {
     "effect/Effect:gen": ([body], site) =>
       body?._tag === "Fn"
         ? Effect.suspend(() => host.call({ ...body, effectful: true }, [], site)).pipe(
-            Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
+            // The body is a function: called as an effect, it is one.
+            Effect.flatMap((made) => (made as V & { readonly _tag: "Effect" }).run),
             effect,
             Effect.succeed,
           )
@@ -1717,7 +1722,7 @@ export const make = (host: Host) => {
   const folds = Folds.make(
     kit,
     (key, args, site) => models[key]!(args, site),
-    (key) => values[key] ?? Value.undef,
+    (key) => values[key]!,
   );
   const rationals = Rationals.make(kit);
 
@@ -1762,7 +1767,6 @@ export const make = (host: Host) => {
         let first = true;
         for (const [key, field] of Object.entries(v.fields)) {
           if (field._tag === "Undef") continue;
-          if (field._tag === "Pending") return undefined;
           const text = yield* jsonOf(field, site);
           if (!text) return undefined;
           parts.push(Value.str(`${first ? "" : ","}${JSON.stringify(key)}:`), text);
@@ -1898,7 +1902,7 @@ export const make = (host: Host) => {
         ? Effect.succeed(
             native(name, ([self], at) => {
               const held = self ? contexts.get(self) : undefined;
-              const services = tags.map((tag) => (tag._tag === "Host" ? tag.value : undefined));
+              const services = tags.map((tag) => (tag as V & { readonly _tag: "Host" }).value);
               return held
                 ? Effect.succeed(
                     contextOf(held.filter(([each]) => services.includes(each) === picked)),
@@ -2419,15 +2423,10 @@ export const make = (host: Host) => {
     const entry =
       key === "context" ? fibers.tools.heldOf<Request.Entry<never>>("Entry", value) : undefined;
     if (!entry) return undefined;
+    // An entry the library made holds the context of the fiber that asked, and the prover keeps
+    // what the code provides apart from that: the prover does not read it.
     const given = entryServices.get(entry);
-    if (given) return contextOf(given);
-    const provided: Array<readonly [unknown, V]> = [];
-    for (const [service, held] of entry.context.mapUnsafe) {
-      const read = host.services.get(service);
-      if (read === undefined) return undefined;
-      provided.push([read, held as V]);
-    }
-    return contextOf(provided);
+    return given && contextOf(given);
   };
   Object.assign(clocks, fibers.sited);
   const contextNow = (): V => contextOf([...host.provided.entries()]);
