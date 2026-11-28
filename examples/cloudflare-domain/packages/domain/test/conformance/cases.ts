@@ -375,6 +375,9 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `class Base2 { get v() { return 1; } }`,
+      `class Sub2 extends Base2 { get w() { return super.v + 1; } }`,
+      `class Box { constructor(readonly n?: number) {} }`,
       `const Figure = Data.taggedEnum();`,
       `enum Quoted { "first" = 1, second }`,
       `namespace Outer.Inner { export const deep = 3; }`,
@@ -451,8 +454,29 @@ const base: ReadonlyArray<Group> = [
       `(a > 100 ? { x: { y: 1 } } : undefined)?.x.y`,
       `BigInt(a) === BigInt(b)`,
       `(flag === true) === flag`,
+      `[new Box().n === undefined, a]`,
+      `(() => { let x = 0; [x] = [a]; return x; })()`,
+      `new Sub2().w + a`,
+      `[10, 20, 30][b - b + 1]`,
+      `({ ...null, n: a })`,
+      `({ [a > 0 ? "p" : "q"]: 1 })`,
+      `(() => { let n = BigInt(a); n++; n--; return n; })()`,
+      `(() => { outer: for (const x of [1, 2]) { for (const y of [3, 4]) { if (y === 4) break outer; } } return a; })()`,
+      `(() => { let n = 0; outer: for (const x of [1, 2]) { for (const y of [3, 4]) { if (y === 4) continue outer; n++; } } return n + a; })()`,
+      `BigInt(b) / -2n`,
     ],
     misuse: [
+      `[...(function* () { yield* 5; })()]`,
+      `({ ...5 })`,
+      `"x" in 5`,
+      `true in {}`,
+      `(() => { const o = [1]; delete o[0]; return o; })()`,
+      `(() => { const o = { x: 1 }; delete o?.x; return o; })()`,
+      `Schema.Struct({}) == null`,
+      `(() => { switch (Schema.Struct({})) { case 1: return 1; default: return 2; } })()`,
+      `(() => { let n = 0; for (const x of Schema.Struct({})) n++; return n; })()`,
+      `Schema.Struct({}) ? 1 : 2`,
+      `(() => { const { ...rest } = a; return rest; })()`,
       `Effect.void.foo`,
       `Stream.empty.foo`,
       `Schema.Struct({}).fields`,
@@ -515,6 +539,21 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`a / 2 + 0.5`, /which JavaScript rounds/],
+      [`(() => { try { return BigInt(a) / 0n; } catch { return -1n; } })()`, /divides/],
+      [`(() => { let x = a; x &= 1; return x; })()`, /applies &/],
+      [
+        `(() => { const { [true]: x } = { true: a }; return x; })()`,
+        /destructures by a key the prover cannot see/,
+      ],
+      [
+        `(() => { const o = {}; o[true] = a; return o; })()`,
+        /writes a property by a key the prover cannot see/,
+      ],
+      [
+        `(() => { try { return BigInt(a) ** 2; } catch { return 0; } })()`,
+        /applies \*\* to a bigint and a number/,
+      ],
       [`[new Oops().message, a]`, /of an error, which the prover does not model/],
       [
         `(() => { const g = (function* () { yield a; })(); return [g.next().value, g.next().done, g.next().done]; })()`,
@@ -893,6 +932,7 @@ const base: ReadonlyArray<Group> = [
       `JSON.stringify([text, other])`,
     ],
     unread: [
+      [`(() => { const [h, ...r] = text; return r.length; })()`, /takes the rest/],
       [`text.startsWith("a", 1)`, /calls startsWith on a string an input holds/],
       [`text.charAt(-1)`, /on a string an input holds, in a way the prover does not translate/],
       [`text.charCodeAt(-1)`, /on a string an input holds, in a way the prover does not translate/],
@@ -3873,6 +3913,11 @@ const rest: ReadonlyArray<Group> = [
       `Effect.catchDefect(Effect.tapDefect(Channel.runCollect(Channel.pipeTo(Channel.fromIterable([[new Uint8Array([255])]]), Channel.decodeText("utf-8", { fatal: true }))), () => Effect.void), () => Effect.succeed(a))`,
     ],
     unread: [
+      [
+        `Stream.runCollect(Stream.take(Stream.fromIterable((function* () { let i = 0; while (true) yield i++; })()), 2))`,
+        /./,
+      ],
+      [`Effect.gen(function* () { return yield* Order; })`, /which the prover has no model for/],
       [`Stream.runCollect(Stream.service(Rate))`, /nothing provides/],
       [
         `Stream.runCollect(Stream.updateService(Stream.make(a), Rate, (r) => r))`,
@@ -4213,6 +4258,8 @@ const rest: ReadonlyArray<Group> = [
       `(() => { try { Schema.asserts(Names); return "fine"; } catch (error) { return "thrown"; } })()`,
     ],
     misuse: [
+      `new Spot(5)`,
+      `Object.keys(new Spot()).length`,
       `Schema.decodeUnknownSync(Schema.Struct({ n: Schema.Number }))(new Spot({ n: a }))`,
       `Optic.fromChecks(Schema.isGreaterThan(0)).getResult({ n: a })`,
       `Schema.decodeUnknownSync(Schema.Struct({ n: Schema.Number, note: Schema.optionalKey(Schema.String) }))({ n: a })`,
@@ -5586,6 +5633,8 @@ const shapes: ReadonlyArray<Group> = [
       `nameOf(text) ? 1 : 2`,
     ],
     misuse: [
+      `nameOf(text) + nameOf(text)`,
+      `Math.max(...partsOf(text))`,
       `Option.isSome(nameOf(text))`,
       `Option.map(nameOf(text), (n) => n)`,
       `!nameOf(text)`,
@@ -5597,6 +5646,10 @@ const shapes: ReadonlyArray<Group> = [
       `(() => { let n = 0; for (const x of nameOf(text)) n++; return n; })()`,
     ],
     unread: [
+      [`nameOf(text) ?? "x"`, /does not look inside/],
+      [`(() => { let x = nameOf(text); x ??= "y"; return x; })()`, /does not look inside/],
+      [`nameOf(text) == null`, /compares/],
+      [`((n = "x") => n)(nameOf(text))`, /defaults/],
       [`nameOf(text) instanceof Error`, /instanceof/],
       [`nameOf(text).length`, /reads .length of what nameOf returned/],
       [`nameOf(text) instanceof Error`, /./],
