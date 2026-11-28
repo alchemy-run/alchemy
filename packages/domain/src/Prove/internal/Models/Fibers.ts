@@ -5649,11 +5649,12 @@ export const make = (
   const eachTurn =
     <A>(body: (turn: V) => Eval<A>) =>
     (meta: Schedule.Metadata<unknown, unknown>): Effect.Effect<A, Held> =>
-      Effect.flatMap(Effect.service(Timeline.Current), (timeline) =>
-        timeline
-          ? Timeline.real(timeline, body(turnOf(meta)))
-          : Effect.die("a schedule is run on the timeline of a handler"),
-      );
+      Effect.flatMap(Effect.service(Timeline.Current), (timeline) => {
+        // Every schedule is run by a model, on the timeline of the handler that runs it.
+        /* v8 ignore if -- @preserve */
+        if (!timeline) return Effect.die("a schedule is run on the timeline of a handler");
+        return Timeline.real(timeline, body(turnOf(meta)));
+      });
   const anyInput = (self: Schedule.Schedule<unknown, unknown>) =>
     self as Schedule.Schedule<unknown, unknown, Held>;
   /** A schedule changed by a function of the code: a failure of the function is the effect's that runs it. */
@@ -5892,13 +5893,11 @@ export const make = (
         : wrongArguments(site, name);
 
   const yetMore: Models = {
+    // The same models as the ones that are not eager, which this file has.
     "effect/Effect:matchCauseEager": (args, site) =>
-      (models["effect/Effect:matchCause"] ?? alias("effect/Effect:matchCause"))(args, site),
+      models["effect/Effect:matchCause"]!(args, site),
     "effect/Effect:matchCauseEffectEager": (args, site) =>
-      (models["effect/Effect:matchCauseEffect"] ?? alias("effect/Effect:matchCauseEffect"))(
-        args,
-        site,
-      ),
+      models["effect/Effect:matchCauseEffect"]!(args, site),
     // What the function gives for how the effect ended is run after it, where it gives an effect.
     "effect/Effect:onExitPrimitive": ([self, f], site) =>
       self?._tag === "Effect" && f

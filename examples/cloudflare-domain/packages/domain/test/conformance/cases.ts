@@ -3944,8 +3944,15 @@ const rest: ReadonlyArray<Group> = [
       `Effect.catchDefect(Effect.tapDefect(Channel.runCollect(Channel.pipeTo(Channel.fromIterable([[new Uint8Array([255])]]), Channel.decodeText("utf-8", { fatal: true }))), () => Effect.void), () => Effect.succeed(a))`,
       `Effect.map(Effect.repeat(Effect.succeed(a), Schedule.upTo(Schedule.recurs(2), { duration: "1 second" })), () => a)`,
       `Effect.all({ x: Effect.succeed(a) }, { concurrency: 2, discard: true })`,
+      `Effect.catchReasons(Effect.fail(new Call({ reason: new Slow() })), "Call", { Lost: () => Effect.succeed(1) }, () => Effect.succeed(2))`,
+      `Effect.map(Effect.exit(Effect.catchReasons(Effect.fail(new Call({ reason: new Slow() })), "Call", { Lost: () => Effect.succeed(1) })), Exit.isFailure)`,
+      `Effect.map(Effect.exit(Effect.catchReasons(Effect.fail(new Call({ reason: a })), "Call", { Lost: () => Effect.succeed(1) })), Exit.isFailure)`,
+      `Effect.scoped(Effect.gen(function* () { const hub = yield* PubSub.unbounded(); const sub = yield* PubSub.subscribe(hub); return Option.isSome(PubSub.remainingUnsafe(sub)); }))`,
+      `Effect.map(Effect.exit(Effect.retry(Effect.fail(a), Schedule.while(Schedule.recurs(2), (meta) => meta.input === a))), Exit.isFailure)`,
+      `Effect.matchCauseEager(Effect.succeed(a), { onSuccess: (n) => n + 1, onFailure: () => 0 })`,
     ],
     unread: [
+      [`Effect.scoped(Effect.updateServiceScoped(Rate, (r) => r))`, /./],
       [
         `Stream.runCollect(Stream.take(Stream.fromIterable((function* () { let i = 0; while (true) yield i++; })()), 2))`,
         /./,
@@ -4005,6 +4012,12 @@ const rest: ReadonlyArray<Group> = [
     ],
     both: [],
     misuse: [
+      `Queue.into(Effect.succeed(a), 5)`,
+      `Effect.repeat(Effect.succeed(a), Schedule.tapOutput(Schedule.recurs(1), () => 5))`,
+      `Effect.uninterruptibleMask((restore) => restore(5))`,
+      `Effect.provideService(Effect.updateServiceScoped(Rate, (r) => r, { x: 1 }), Rate, { percent: a })`,
+      `Fiber.interruptAllAs([], 5)`,
+      `PubSub.make({ atomicPubSub: () => 5, strategy: () => 5 })`,
       `Effect.all([Effect.succeed(a)], { concurrency: 2, mode: "result" })`,
       `Effect.forEach([a], undefined, { concurrency: 2 })`,
       `Effect.all([Effect.succeed(a)], { concurrent: true })`,
