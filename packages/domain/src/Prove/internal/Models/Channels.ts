@@ -875,16 +875,7 @@ export const make = (kit: Kit, tools: Tools) => {
           );
     }),
     "effect/Channel:catchDefect": over("Channel.catchDefect", (to, self, [f]) =>
-      Channel.catchDefect(self, (defect) =>
-        // What stopped the prover is not a defect of the code.
-        typeof defect === "object" &&
-        defect !== null &&
-        "_tag" in defect &&
-        defect._tag === "Defect" &&
-        "defect" in defect
-          ? to.inner(f)(defect.defect as V)
-          : Channel.die(defect),
-      ),
+      Channel.catchDefect(self, (defect) => to.inner(f)(tools.defectOf(defect))),
     ),
     "effect/Channel:tapCause": over("Channel.tapCause", (to, self, [f]) =>
       ours(

@@ -60,7 +60,7 @@ export interface Tools {
   /** A cause of the code, as one the library holds. */
   readonly realCause: (cause: V | undefined) => Cause.Cause<Held> | undefined;
   /** What the code died with, of a defect the library holds. */
-  readonly defectOf: (defect: unknown) => V | undefined;
+  readonly defectOf: (defect: unknown) => V;
 }
 
 /**
@@ -992,16 +992,10 @@ export const make = (
       ),
     ),
     "effect/Stream:catchDefect": lift("Stream.catchDefect", (to, self, [f]) =>
-      Stream.catchDefect(self, (defect): Stream.Stream<V, unknown> => {
-        const held = tools.defectOf(defect);
-        return held ? to.inner(f)(held) : Stream.die(defect);
-      }),
+      Stream.catchDefect(self, (defect) => to.inner(f)(tools.defectOf(defect))),
     ),
     "effect/Stream:tapDefect": lift("Stream.tapDefect", (to, self, [f]) =>
-      Stream.tapDefect(self, (defect) => {
-        const held = tools.defectOf(defect);
-        return held ? to.fn(f)(held) : Effect.succeed(Value.undef);
-      }),
+      Stream.tapDefect(self, (defect) => to.fn(f)(tools.defectOf(defect))),
     ),
     "effect/Stream:tapErrorTag": lift("Stream.tapErrorTag", (to, self, [tags, f]) =>
       Stream.tapError(
@@ -1204,11 +1198,12 @@ export const make = (
     ),
     // Each item the filter passes on, as the filter gives it, until one it turns away.
     "effect/Stream:takeWhileFilter": lift("Stream.takeWhileFilter", (to, self, [filter]) =>
-      Stream.mapEffect(Stream.takeWhileEffect(self, passes(to, filter)), (item) =>
-        Effect.flatMap(
-          Effect.flatMap(straight(to, filter)(item), (made) => sorted(to, made)),
-          (made) => (Result.isSuccess(made) ? Effect.succeed(made.success) : to.wrong<V>()),
-        ),
+      // The filter is called once for each item, as the library calls it.
+      Stream.mapEffect(self, (item) =>
+        Effect.flatMap(straight(to, filter)(item), (made) => sorted(to, made)),
+      ).pipe(
+        Stream.takeWhile(Result.isSuccess),
+        Stream.map((made) => made.success),
       ),
     ),
     "effect/Stream:dropWhileFilter": lift("Stream.dropWhileFilter", (to, self, [filter]) =>

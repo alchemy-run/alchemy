@@ -86,3 +86,22 @@ it.effect("a number an input holds as text is not a finite number", () =>
     expect(yield* run("Number:isFinite", [text])).toEqual({ _tag: "Bool", value: false });
   }),
 );
+
+it.effect("globals and schemas called with what they do not take", () =>
+  Effect.gen(function* () {
+    expect(yield* run("Array:isArray", [])).toMatch(
+      /is called in a way the prover has no model for/,
+    );
+    // A schema that is not a function, called: the prover does not look inside what it gives.
+    expect(yield* run("effect/Schema:Number", [num(1)])).toMatchObject({ _tag: "Opaque" });
+    expect(yield* run("effect/Schema:Number.ast", [])).toMatchObject({ _tag: "Opaque" });
+  }),
+);
+
+it.effect("a take the code writes as a success with no value ends the channel", () =>
+  Effect.gen(function* () {
+    const effect = yield* make("effect/Effect:succeed", [obj({ _tag: str("Success") })]);
+    const channel = yield* make("effect/Channel:fromEffectTake", [effect]);
+    expect(yield* run("effect/Channel:runCollect", [channel])).toEqual(arr());
+  }),
+);

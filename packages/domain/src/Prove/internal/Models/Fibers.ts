@@ -5046,6 +5046,9 @@ export const make = (
   });
   const isOurDefect = (defect: unknown): defect is Timeline.Defect =>
     typeof defect === "object" && defect !== null && "_tag" in defect && defect._tag === "Defect";
+  /** A defect, as the code holds it: one the code made is its value, one the library made is the library's. */
+  const defectOf = (defect: unknown): V =>
+    isOurDefect(defect) ? defect.defect : Timeline.errorOf(defect);
 
   const more: Models = {
     "effect/Effect:mapEager": alias("effect/Effect:map"),
@@ -5184,20 +5187,14 @@ export const make = (
     "effect/Effect:catchDefect": onEffect("Effect.catchDefect", 1, (timeline, self, [f], site) =>
       Timeline.back(
         timeline,
-        Effect.catchDefect(self, (defect) =>
-          isOurDefect(defect) ? called(timeline, f, site)(defect.defect) : Effect.die(defect),
-        ),
+        Effect.catchDefect(self, (defect) => called(timeline, f, site)(defectOf(defect))),
         same,
       ),
     ),
     "effect/Effect:tapDefect": onEffect("Effect.tapDefect", 1, (timeline, self, [f], site) =>
       Timeline.back(
         timeline,
-        Effect.tapDefect(self, (defect) =>
-          isOurDefect(defect)
-            ? called(timeline, f, site)(defect.defect)
-            : Effect.succeed(Value.undef),
-        ),
+        Effect.tapDefect(self, (defect) => called(timeline, f, site)(defectOf(defect))),
         same,
       ),
     ),
@@ -7166,7 +7163,7 @@ export const make = (
     outputOf,
     sure,
     realCause,
-    defectOf: (defect: unknown): V | undefined => (isOurDefect(defect) ? defect.defect : undefined),
+    defectOf,
     plainOf: (v: V | undefined): unknown => {
       const read = plainOf(v);
       return read === NOT_PLAIN ? undefined : read;
