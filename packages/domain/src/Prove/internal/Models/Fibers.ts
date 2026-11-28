@@ -3824,8 +3824,8 @@ export const make = (
 
   /** A function of the library the prover has a model for, by `module:name`. */
   const lib = (key: string, args: ReadonlyArray<V>, site: Site): Eval<V> => {
-    const model = base[key];
-    return model ? model(args, site) : wrongArguments(site, key);
+    // Each key asked for is one of the models.
+    return base[key]!(args, site);
   };
 
   const storing = (kind: StoreKind, collection: Eval<V>, order?: V): V =>
@@ -4039,8 +4039,9 @@ export const make = (
                   const held = yield* Timeline.back(timeline, TxRef.get(store.ref), same);
                   const all = yield* lib("effect/HashMap:toEntries", [held], site);
                   for (const entry of itemsOf_(all)) {
+                    // An entry of a map is a key and a value.
                     const [key, value] = itemsOf_(entry);
-                    yield* ran(f, [value ?? Value.undef, key ?? Value.undef], site);
+                    yield* ran(f, [value!, key!], site);
                   }
                   return Value.undef;
                 }),
@@ -4063,10 +4064,7 @@ export const make = (
                   let made_ = yield* lib("effect/HashMap:empty", [], site);
                   for (const entry of itemsOf_(all)) {
                     const [key, value] = itemsOf_(entry);
-                    const other = heldOf<Store>(
-                      "TxHashMap",
-                      yield* ran(f, [value ?? Value.undef, key ?? Value.undef], site),
-                    );
+                    const other = heldOf<Store>("TxHashMap", yield* ran(f, [value!, key!], site));
                     if (!other) return yield* wrongArguments(site, "TxHashMap.flatMap");
                     const more = yield* Timeline.back(timeline, TxRef.get(other.ref), same);
                     made_ = yield* lib("effect/HashMap:union", [made_, more], site);
@@ -4997,8 +4995,10 @@ export const make = (
     timeline: Timeline.Timeline,
     cause: Cause.Cause<unknown>,
   ): Effect.Effect<V, Held> =>
-    Effect.map(Timeline.real(timeline, exitOf(timeline, Exit.failCause(cause))), (exit) =>
-      exit._tag === "Obj" ? (exit.fields.cause ?? Value.undef) : Value.undef,
+    // A failure is an exit that holds its cause.
+    Effect.map(
+      Timeline.real(timeline, exitOf(timeline, Exit.failCause(cause))),
+      (exit) => (exit as V & { readonly _tag: "Obj" }).fields.cause!,
     );
   /** Whether a function of the code holds of a value, as the library asks. */
   const holding = (
@@ -5007,9 +5007,8 @@ export const make = (
     value: V,
     site: Site,
   ): Effect.Effect<boolean, Held> =>
-    test
-      ? Timeline.real(timeline, kit.holds(test, [value], site))
-      : Timeline.real(timeline, wrongArguments(site, "a test"));
+    // The models that ask this are given every argument they take.
+    Timeline.real(timeline, kit.holds(test!, [value], site));
   /** A function of the code that gives a value, where the library takes one that gives an effect. */
   const plainly = (
     timeline: Timeline.Timeline,
@@ -5029,7 +5028,8 @@ export const make = (
     dualBy(
       name,
       (v) => v._tag === "Effect",
-      ([self], site) => (self ? Effect.succeed(self) : wrongArguments(site, name)),
+      // `dualBy` gives the body an effect first.
+      ([self]) => Effect.succeed(self!),
     );
   const field = (cases: V | undefined, key: string): V | undefined =>
     cases?._tag === "Obj" ? cases.fields[key] : undefined;
