@@ -1515,7 +1515,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     env: Env,
   ) {
     const site: Site = { module: env.module, node };
-    const members = (node.body?.members ?? node.members ?? []) as ReadonlyArray<Node>;
+    const members = node.body.members as ReadonlyArray<Node>;
     const scope = child(env.scope);
     const fields: Record<string, V> = {};
     let next: number | undefined = 0;
@@ -1538,13 +1538,17 @@ export const make = (given: Loader, run: Run): Interpreter => {
     return Value.obj(fields);
   });
 
+  /** The name a namespace declares: `Outer` of `namespace Outer.Inner`. */
+  const spaceName = (id: Node): string =>
+    id.type === "TSQualifiedName" ? spaceName(id.left) : (id.name as string);
+
   /** `namespace Space { export const n = 1 }`: its statements are run, and it is an object of what it exports. */
   const spaceOf: (node: Node, env: Env) => Eval<V> = Effect.fnUntraced(function* (
     node: Node,
     env: Env,
   ) {
     const site: Site = { module: env.module, node };
-    const body = (node.body?.body ?? []) as ReadonlyArray<Node>;
+    const body = node.body.body as ReadonlyArray<Node>;
     const scope = child(env.scope);
     const inner: Env = { ...env, scope };
     const fields: Record<string, V> = {};
@@ -1558,7 +1562,11 @@ export const make = (given: Loader, run: Run): Interpreter => {
       if (exported)
         for (const [name, value] of scope.variables) if (!before.has(name)) fields[name] = value;
     }
-    return Value.obj(fields);
+    // `namespace Outer.Inner { ... }` is `Outer`, holding `Inner`, which holds what the body exports.
+    let made = Value.obj(fields);
+    for (let id: Node = node.id; id.type === "TSQualifiedName"; id = id.left)
+      made = Value.obj({ [id.right.name]: made });
+    return made;
   });
 
   /** A regular expression the code writes: what it is asked of text the code writes. */
@@ -3482,7 +3490,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
             env.scope.variables.set(statement.id.name, yield* enumOf(statement, env));
             break;
           case "TSModuleDeclaration":
-            env.scope.variables.set(statement.id.name, yield* spaceOf(statement, env));
+            env.scope.variables.set(spaceName(statement.id), yield* spaceOf(statement, env));
             break;
           case "ForOfStatement":
           case "ForInStatement": {

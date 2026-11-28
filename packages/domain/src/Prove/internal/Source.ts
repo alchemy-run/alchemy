@@ -131,7 +131,10 @@ const nameOf = (node: Node | undefined): string | undefined =>
       ? (node.name as string)
       : node.type === "Literal" && typeof node.value === "string"
         ? node.value
-        : undefined;
+        : // `namespace Outer.Inner { ... }` declares `Outer`.
+          node.type === "TSQualifiedName"
+          ? nameOf(node.left)
+          : undefined;
 
 /** The names a pattern binds, wherever in it they are. */
 const boundBy = (pattern: Node | null | undefined): ReadonlyArray<string> => {

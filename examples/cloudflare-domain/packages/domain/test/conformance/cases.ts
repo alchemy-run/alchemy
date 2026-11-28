@@ -374,7 +374,13 @@ const base: ReadonlyArray<Group> = [
   {
     name: "Function",
     ...numbers,
-    prelude: [`const Figure = Data.taggedEnum();`],
+    prelude: [
+      `const Figure = Data.taggedEnum();`,
+      `enum Quoted { "first" = 1, second }`,
+      `namespace Outer.Inner { export const deep = 3; }`,
+      `class Oops extends Data.TaggedError("Oops")<{}> {}`,
+      `class Holder { static get two() { return 2; } }`,
+    ],
     both: [
       `identity(a)`,
       `constant(a)()`,
@@ -438,8 +444,21 @@ const base: ReadonlyArray<Group> = [
       `[a instanceof Error, a]`,
       `[...(function* () { yield; yield a; })()]`,
       `(() => { let n = 0; for (const x of (function* () { yield; yield a; })()) n++; return n; })()`,
+      `Quoted.first + Quoted.second + a`,
+      `Outer.Inner.deep + a`,
+      `/a/g.lastIndex + a`,
+      `Holder.two + a`,
+      `(a > 100 ? { x: { y: 1 } } : undefined)?.x.y`,
+      `BigInt(a) === BigInt(b)`,
+      `(flag === true) === flag`,
     ],
     misuse: [
+      `Effect.void.foo`,
+      `Stream.empty.foo`,
+      `Schema.Struct({}).fields`,
+      `a.foo`,
+      `(new Map()).add`,
+      `(new Set()).set`,
       `Equal.equals(Schema.Struct({ n: Schema.Number }), Schema.Struct({ n: Schema.Number }))`,
       `[Schema.Struct({})].includes(Schema.Struct({}))`,
       `[Schema.Struct({})].indexOf(Schema.Struct({}))`,
@@ -496,6 +515,7 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`[new Oops().message, a]`, /of an error, which the prover does not model/],
       [
         `(() => { const g = (function* () { yield a; })(); return [g.next().value, g.next().done, g.next().done]; })()`,
         /reads .next of an effect/,
@@ -866,6 +886,7 @@ const base: ReadonlyArray<Group> = [
       `["ab".replace(/a/), "aba".replaceAll(/a/g)]`,
       `[text.slice(undefined, 2), text.substring(undefined, 1), text.charCodeAt(), text.slice(-1)]`,
       `[text.slice(undefined, text.indexOf("a")), text.substring(undefined, text.indexOf("a"))]`,
+      `text.length > 0 ? text[0] : ""`,
     ],
     misuse: [
       `Match.value({ _tag: text }).pipe(Match.tagStartsWith("A", () => 1), Match.orElse(() => 2))`,
@@ -1457,7 +1478,7 @@ const base: ReadonlyArray<Group> = [
       `Order.max(Duration.Order)(wait, Duration.seconds(1))`,
       `Equal.equals(Duration.sum(wait, Duration.seconds(1)), Duration.sum(Duration.seconds(1), wait))`,
     ],
-    misuse: [`Effect.succeed(DateTime.add(at, { hours: 1.5 }))`],
+    misuse: [`Effect.succeed(at.foo)`, `Effect.succeed(DateTime.add(at, { hours: 1.5 }))`],
     known: [
       `DateTime.formatIsoDate(at)`,
       `DateTime.formatIsoDateUtc(at)`,
