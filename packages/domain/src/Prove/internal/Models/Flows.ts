@@ -26,6 +26,8 @@ const isFlow = (v: V | undefined): v is Flow => v?._tag === "Stream";
 
 /** What `Fibers` gives to read durations, counts, schedules and functions of the code. */
 export interface Tools {
+  /** What a schedule gives each time it goes on, as the code holds it. */
+  readonly outputOf: (output: unknown) => V;
   readonly span: (name: string, v: V | undefined, site: Site) => Eval<Timeline.Time>;
   readonly written: (name: string, v: V | undefined, site: Site) => Eval<Duration.Duration>;
   readonly count: (name: string, v: V | undefined, site: Site) => Eval<number>;
@@ -192,11 +194,9 @@ export const make = (
     ) => Eval<Flow>,
   ): Model =>
     dualBy(name, isFlow, ([self, ...rest], site) =>
-      isFlow(self)
-        ? Effect.succeed(
-            timed(name, site, (timeline) => body(timeline, real(timeline, self), rest, site)),
-          )
-        : wrongArguments(site, name),
+      Effect.succeed(
+        timed(name, site, (timeline) => body(timeline, real(timeline, self as Flow), rest, site)),
+      ),
     );
 
   /** A function of two streams, with either first. */
@@ -249,11 +249,7 @@ export const make = (
       return held
         ? Effect.succeed(
             timed("Stream.fromSchedule", site, (timeline) =>
-              Effect.succeed(
-                flow(timeline, Stream.fromSchedule(held), site, (output) =>
-                  typeof output === "number" ? Value.num(output) : Value.undef,
-                ),
-              ),
+              Effect.succeed(flow(timeline, Stream.fromSchedule(held), site, tools.outputOf)),
             ),
           )
         : wrongArguments(site, "Stream.fromSchedule");
@@ -512,8 +508,10 @@ export const make = (
       (...args: ReadonlyArray<V>): Real =>
         Stream.unwrap(Effect.map(fn(f)(...args), sub));
     const cause = (failed: Cause.Cause<unknown>): Effect.Effect<V, Held> =>
-      Effect.map(Timeline.real(timeline, tools.exitOf(timeline, Exit.failCause(failed))), (exit) =>
-        exit._tag === "Obj" ? (exit.fields.cause ?? Value.undef) : Value.undef,
+      // A failure is an exit that holds its cause.
+      Effect.map(
+        Timeline.real(timeline, tools.exitOf(timeline, Exit.failCause(failed))),
+        (exit) => (exit as V & { readonly _tag: "Obj" }).fields.cause!,
       );
     const exit = (ended: Exit.Exit<unknown, unknown>): Effect.Effect<V, Held> =>
       Timeline.real(timeline, tools.exitOf(timeline, ended));
@@ -565,18 +563,16 @@ export const make = (
     body: (to: Handing, self: Real, rest: ReadonlyArray<V>) => Effect.Effect<V, unknown>,
   ): Model =>
     dualBy(name, isFlow, ([self, ...rest], site) =>
-      isFlow(self)
-        ? Effect.succeed<V>({
-            _tag: "Effect",
-            run: Effect.flatMap(Timeline.current(site, `runs ${name}`), (timeline) =>
-              Timeline.back(
-                timeline,
-                body(handing(timeline, name, site), real(timeline, self), rest),
-                same,
-              ),
-            ),
-          })
-        : wrongArguments(site, name),
+      Effect.succeed<V>({
+        _tag: "Effect",
+        run: Effect.flatMap(Timeline.current(site, `runs ${name}`), (timeline) =>
+          Timeline.back(
+            timeline,
+            body(handing(timeline, name, site), real(timeline, self as Flow), rest),
+            same,
+          ),
+        ),
+      }),
     );
   const failing = (rejection: V): Stream.Stream<never, Held> =>
     Stream.fail(new Value.Rejected({ rejection }));
@@ -712,7 +708,8 @@ export const make = (
                 Effect.gen(function* () {
                   const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
                   const values = yield* to.read(tools.items(to.name, out, to.site));
-                  return [next ?? Value.undef, values] as const;
+                  // A pair whose second is an array has a first before it.
+                  return [next!, values] as const;
                 }),
               ),
           ),
@@ -888,7 +885,8 @@ export const make = (
     Effect.gen(function* () {
       const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
       const values = yield* to.read(tools.items(to.name, out, to.site));
-      return [next ?? Value.undef, values] as const;
+      // A pair whose second is an array has a first before it.
+      return [next!, values] as const;
     });
   const unset = (v: V | undefined): boolean => v === undefined || v._tag === "Undef";
   const tagged = (rejection: V, tags: V | undefined): boolean => {
@@ -906,26 +904,24 @@ export const make = (
     ) => Effect.Effect<V, unknown, Scope.Scope>,
   ): Model =>
     dualBy(name, isFlow, ([self, ...rest], site) =>
-      isFlow(self)
-        ? Effect.succeed<V>({
-            _tag: "Effect",
-            run: Effect.gen(function* () {
-              const timeline = yield* Timeline.current(site, `calls ${name}`);
-              const scope = yield* Effect.serviceOption(Scope.Scope);
-              if (Option.isNone(scope))
-                return yield* Value.notTranslated(site, `calls ${name} outside Effect.scoped`);
-              return yield* Timeline.back(
-                timeline,
-                Effect.provideService(
-                  body(handing(timeline, name, site), real(timeline, self), rest),
-                  Scope.Scope,
-                  scope.value,
-                ),
-                same,
-              );
-            }),
-          })
-        : wrongArguments(site, name),
+      Effect.succeed<V>({
+        _tag: "Effect",
+        run: Effect.gen(function* () {
+          const timeline = yield* Timeline.current(site, `calls ${name}`);
+          const scope = yield* Effect.serviceOption(Scope.Scope);
+          if (Option.isNone(scope))
+            return yield* Value.notTranslated(site, `calls ${name} outside Effect.scoped`);
+          return yield* Timeline.back(
+            timeline,
+            Effect.provideService(
+              body(handing(timeline, name, site), real(timeline, self as Flow), rest),
+              Scope.Scope,
+              scope.value,
+            ),
+            same,
+          );
+        }),
+      }),
     );
 
   const interleaveWith = lift2("Stream.interleaveWith", (to, self, that, [decider]) =>
@@ -1287,7 +1283,7 @@ export const make = (
     held: (rest: ReadonlyArray<V>, site: Site) => Eval<Provided>,
   ): Model =>
     dualBy(name, isFlow, ([self, ...rest], site) =>
-      isFlow(self) ? Effect.succeed(within(self, held(rest, site))) : wrongArguments(site, name),
+      Effect.succeed(within(self as Flow, held(rest, site))),
     );
   const reasonOf = (rejection: V, tag: V | undefined): V | undefined =>
     tag?._tag === "Str" && tagOf(rejection) === tag.value && rejection._tag === "Obj"

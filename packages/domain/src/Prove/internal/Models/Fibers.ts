@@ -1512,9 +1512,7 @@ export const make = (
       Timeline.back(timeline, Effect.interruptible(self), same),
     ),
     "effect/Effect:onExit": onEffect("Effect.onExit", 1, (timeline, self, [f], site) =>
-      f
-        ? Timeline.back(timeline, Effect.onExit(self, exits(timeline, f, site)), same)
-        : wrongArguments(site, "Effect.onExit"),
+      Timeline.back(timeline, Effect.onExit(self, exits(timeline, f, site)), same),
     ),
     "effect/Effect:onInterrupt": onEffect("Effect.onInterrupt", 1, (timeline, self, [f], site) => {
       const finalizer = effectOf(timeline, f, site);
@@ -5059,90 +5057,78 @@ export const make = (
     "effect/Effect:fnUntracedEager": alias("effect/Effect:fnUntraced"),
     "effect/Effect:provideContext": alias("effect/Effect:provide"),
     "effect/Effect:catchCause": onEffect("Effect.catchCause", 1, (timeline, self, [f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.catchCause(self, (cause) =>
-              Effect.flatMap(causeTo(timeline, cause), called(timeline, f, site)),
-            ),
-            same,
-          )
-        : wrongArguments(site, "Effect.catchCause"),
+      Timeline.back(
+        timeline,
+        Effect.catchCause(self, (cause) =>
+          Effect.flatMap(causeTo(timeline, cause), called(timeline, f, site)),
+        ),
+        same,
+      ),
     ),
     "effect/Effect:catchCauseIf": onEffect(
       "Effect.catchCauseIf",
       2,
       (timeline, self, [test, f], site) =>
-        f
-          ? Timeline.back(
-              timeline,
-              Effect.catchCause(self, (cause) =>
-                Effect.flatMap(causeTo(timeline, cause), (held) =>
-                  Effect.flatMap(holding(timeline, test, held, site), (holds) =>
-                    holds ? called(timeline, f, site)(held) : Effect.failCause(cause),
-                  ),
-                ),
+        Timeline.back(
+          timeline,
+          Effect.catchCause(self, (cause) =>
+            Effect.flatMap(causeTo(timeline, cause), (held) =>
+              Effect.flatMap(holding(timeline, test, held, site), (holds) =>
+                holds ? called(timeline, f, site)(held) : Effect.failCause(cause),
               ),
-              same,
-            )
-          : wrongArguments(site, "Effect.catchCauseIf"),
+            ),
+          ),
+          same,
+        ),
     ),
     "effect/Effect:tapCause": onEffect("Effect.tapCause", 1, (timeline, self, [f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.tapCause(self, (cause) =>
-              Effect.flatMap(causeTo(timeline, cause), called(timeline, f, site)),
-            ),
-            same,
-          )
-        : wrongArguments(site, "Effect.tapCause"),
+      Timeline.back(
+        timeline,
+        Effect.tapCause(self, (cause) =>
+          Effect.flatMap(causeTo(timeline, cause), called(timeline, f, site)),
+        ),
+        same,
+      ),
     ),
     "effect/Effect:tapCauseIf": onEffect(
       "Effect.tapCauseIf",
       2,
       (timeline, self, [test, f], site) =>
-        f
-          ? Timeline.back(
-              timeline,
-              Effect.tapCause(self, (cause) =>
-                Effect.flatMap(causeTo(timeline, cause), (held) =>
-                  Effect.flatMap(holding(timeline, test, held, site), (holds) =>
-                    holds ? called(timeline, f, site)(held) : Effect.succeed(Value.undef),
-                  ),
-                ),
+        Timeline.back(
+          timeline,
+          Effect.tapCause(self, (cause) =>
+            Effect.flatMap(causeTo(timeline, cause), (held) =>
+              Effect.flatMap(holding(timeline, test, held, site), (holds) =>
+                holds ? called(timeline, f, site)(held) : Effect.succeed(Value.undef),
               ),
-              same,
-            )
-          : wrongArguments(site, "Effect.tapCauseIf"),
+            ),
+          ),
+          same,
+        ),
     ),
     "effect/Effect:onError": onEffect("Effect.onError", 1, (timeline, self, [f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.onError(self, (cause) =>
-              sure(Effect.flatMap(causeTo(timeline, cause), called(timeline, f, site))),
-            ),
-            same,
-          )
-        : wrongArguments(site, "Effect.onError"),
+      Timeline.back(
+        timeline,
+        Effect.onError(self, (cause) =>
+          sure(Effect.flatMap(causeTo(timeline, cause), called(timeline, f, site))),
+        ),
+        same,
+      ),
     ),
     "effect/Effect:onErrorIf": onEffect("Effect.onErrorIf", 2, (timeline, self, [test, f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.onError(self, (cause) =>
-              sure(
-                Effect.flatMap(causeTo(timeline, cause), (held) =>
-                  Effect.flatMap(holding(timeline, test, held, site), (holds) =>
-                    holds ? called(timeline, f, site)(held) : Effect.succeed(Value.undef),
-                  ),
-                ),
+      Timeline.back(
+        timeline,
+        Effect.onError(self, (cause) =>
+          sure(
+            Effect.flatMap(causeTo(timeline, cause), (held) =>
+              Effect.flatMap(holding(timeline, test, held, site), (holds) =>
+                holds ? called(timeline, f, site)(held) : Effect.succeed(Value.undef),
               ),
             ),
-            same,
-          )
-        : wrongArguments(site, "Effect.onErrorIf"),
+          ),
+        ),
+        same,
+      ),
     ),
     "effect/Effect:matchCause": onEffect("Effect.matchCause", 1, (timeline, self, [cases], site) =>
       Timeline.back(
@@ -5196,28 +5182,24 @@ export const make = (
       ),
     ),
     "effect/Effect:catchDefect": onEffect("Effect.catchDefect", 1, (timeline, self, [f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.catchDefect(self, (defect) =>
-              isOurDefect(defect) ? called(timeline, f, site)(defect.defect) : Effect.die(defect),
-            ),
-            same,
-          )
-        : wrongArguments(site, "Effect.catchDefect"),
+      Timeline.back(
+        timeline,
+        Effect.catchDefect(self, (defect) =>
+          isOurDefect(defect) ? called(timeline, f, site)(defect.defect) : Effect.die(defect),
+        ),
+        same,
+      ),
     ),
     "effect/Effect:tapDefect": onEffect("Effect.tapDefect", 1, (timeline, self, [f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.tapDefect(self, (defect) =>
-              isOurDefect(defect)
-                ? called(timeline, f, site)(defect.defect)
-                : Effect.succeed(Value.undef),
-            ),
-            same,
-          )
-        : wrongArguments(site, "Effect.tapDefect"),
+      Timeline.back(
+        timeline,
+        Effect.tapDefect(self, (defect) =>
+          isOurDefect(defect)
+            ? called(timeline, f, site)(defect.defect)
+            : Effect.succeed(Value.undef),
+        ),
+        same,
+      ),
     ),
     // Run again with nothing to stop it: it ends when it fails.
     "effect/Effect:forever": onEffect("Effect.forever", 0, (timeline, self, _, site) =>
@@ -6123,21 +6105,19 @@ export const make = (
         ),
     ),
     "effect/Effect:onExitIf": onEffect("Effect.onExitIf", 2, (timeline, self, [test, f], site) =>
-      f
-        ? Timeline.back(
-            timeline,
-            Effect.onExit(self, (exit) =>
-              sure(
-                Effect.flatMap(Timeline.real(timeline, exitOf(timeline, exit)), (held) =>
-                  Effect.flatMap(holding(timeline, test, held, site), (holds) =>
-                    holds ? called(timeline, f, site)(held) : Effect.succeed(Value.undef),
-                  ),
-                ),
+      Timeline.back(
+        timeline,
+        Effect.onExit(self, (exit) =>
+          sure(
+            Effect.flatMap(Timeline.real(timeline, exitOf(timeline, exit)), (held) =>
+              Effect.flatMap(holding(timeline, test, held, site), (holds) =>
+                holds ? called(timeline, f, site)(held) : Effect.succeed(Value.undef),
               ),
             ),
-            same,
-          )
-        : wrongArguments(site, "Effect.onExitIf"),
+          ),
+        ),
+        same,
+      ),
     ),
     "effect/Effect:awaitAllChildren": onEffect("Effect.awaitAllChildren", 0, (timeline, self) =>
       Timeline.back(timeline, Effect.awaitAllChildren(self), same),
@@ -7036,71 +7016,63 @@ export const make = (
       "Effect.catchCauseFilter",
       2,
       (timeline, self, [filter, f], site) =>
-        f
-          ? Timeline.back(
-              timeline,
-              Effect.catchCause(self, (cause) =>
-                Effect.flatMap(causeTo(timeline, cause), (held) =>
-                  Effect.flatMap(
-                    sortedCause(timeline, "Effect.catchCauseFilter", filter, held, site),
-                    (made): Effect.Effect<V, unknown> =>
-                      made._tag === "Success"
-                        ? called(timeline, f, site)(made.success, held)
-                        : Effect.failCause(realCause(made.failure) ?? cause),
-                  ),
-                ),
+        Timeline.back(
+          timeline,
+          Effect.catchCause(self, (cause) =>
+            Effect.flatMap(causeTo(timeline, cause), (held) =>
+              Effect.flatMap(
+                sortedCause(timeline, "Effect.catchCauseFilter", filter, held, site),
+                (made): Effect.Effect<V, unknown> =>
+                  made._tag === "Success"
+                    ? called(timeline, f, site)(made.success, held)
+                    : Effect.failCause(realCause(made.failure) ?? cause),
               ),
-              same,
-            )
-          : wrongArguments(site, "Effect.catchCauseFilter"),
+            ),
+          ),
+          same,
+        ),
     ),
     "effect/Effect:onErrorFilter": onEffect(
       "Effect.onErrorFilter",
       2,
       (timeline, self, [filter, f], site) =>
-        f
-          ? Timeline.back(
-              timeline,
-              Effect.onError(self, (cause) =>
-                cause.pipe(onPassed(timeline, "Effect.onErrorFilter", filter, f, site), sure),
-              ),
-              same,
-            )
-          : wrongArguments(site, "Effect.onErrorFilter"),
+        Timeline.back(
+          timeline,
+          Effect.onError(self, (cause) =>
+            cause.pipe(onPassed(timeline, "Effect.onErrorFilter", filter, f, site), sure),
+          ),
+          same,
+        ),
     ),
     "effect/Effect:tapCauseFilter": onEffect(
       "Effect.tapCauseFilter",
       2,
       (timeline, self, [filter, f], site) =>
-        f
-          ? Timeline.back(
-              timeline,
-              Effect.tapCause(self, onPassed(timeline, "Effect.tapCauseFilter", filter, f, site)),
-              same,
-            )
-          : wrongArguments(site, "Effect.tapCauseFilter"),
+        Timeline.back(
+          timeline,
+          Effect.tapCause(self, onPassed(timeline, "Effect.tapCauseFilter", filter, f, site)),
+          same,
+        ),
     ),
     "effect/Effect:onExitFilter": onEffect(
       "Effect.onExitFilter",
       2,
       (timeline, self, [filter, f], site) =>
-        f
-          ? Timeline.back(
-              timeline,
-              Effect.onExit(self, (exit) =>
-                Effect.flatMap(Timeline.real(timeline, exitOf(timeline, exit)), (held) =>
-                  Effect.flatMap(
-                    sortedCause(timeline, "Effect.onExitFilter", filter, held, site),
-                    (made) =>
-                      made._tag === "Success"
-                        ? called(timeline, f, site)(made.success, held)
-                        : Effect.succeed(Value.undef),
-                  ),
-                ),
+        Timeline.back(
+          timeline,
+          Effect.onExit(self, (exit) =>
+            Effect.flatMap(Timeline.real(timeline, exitOf(timeline, exit)), (held) =>
+              Effect.flatMap(
+                sortedCause(timeline, "Effect.onExitFilter", filter, held, site),
+                (made) =>
+                  made._tag === "Success"
+                    ? called(timeline, f, site)(made.success, held)
+                    : Effect.succeed(Value.undef),
               ),
-              same,
-            )
-          : wrongArguments(site, "Effect.onExitFilter"),
+            ),
+          ),
+          same,
+        ),
     ),
     // An error that holds a reason: handled by the reason, where the error has the tag.
     "effect/Effect:catchReason": optional(
