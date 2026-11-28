@@ -3543,6 +3543,7 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const seen = yield* Ref.make([]); const Double = Request.tagged("Double"); const cache = yield* RequestResolver.asCache(RequestResolver.fromEffect((entry) => Effect.as(log(seen, entry.request.n), entry.request.n * 2 + a)), { capacity: 4, timeToLive: () => "1 second" }); const first = yield* Cache.get(cache, Double({ n: 1 })); yield* Effect.sleep("2 seconds"); const again = yield* Cache.get(cache, Double({ n: 1 })); return [first, again, (yield* Ref.get(seen)).length]; })`,
       `Effect.gen(function* () { const Double = Request.tagged("Double"); const doubled = RequestResolver.makeWith({ batchKey: () => "all", preCheck: (entry) => entry.request.n > 1, delay: Effect.yieldNow, collectWhile: () => true, runAll: (entries) => Effect.forEach(entries, (entry) => Request.succeed(entry, entry.request.n * 2 + a), { discard: true }) }); return yield* Effect.all([2, 3].map((n) => Effect.request(Double({ n }), doubled)), { concurrency: 2 }); })`,
       `Effect.gen(function* () { const seen = []; const Double = Request.tagged("Double"); const entry = Request.makeEntry({ request: Double({ n: 2 }), context: Context.make(Rate, { percent: a }), uninterruptible: false, completeUnsafe: (exit) => { seen.push(Exit.isSuccess(exit) ? exit.value : "failed"); } }); yield* Request.succeed(entry, b); return [seen, Context.get(entry.context, Rate).percent]; })`,
+      `Effect.gen(function* () { const Ask = Request.tagged("Ask"); const r = RequestResolver.fromEffect((entry) => Effect.succeed([entry.request.flag, entry.request.inner.n, entry.request.none, a])); return yield* Effect.request(Ask({ flag: true, inner: { n: 1 }, none: undefined }), r); })`,
     ],
     misuse: [
       `Effect.contextWith(() => 5)`,
@@ -3911,6 +3912,8 @@ const rest: ReadonlyArray<Group> = [
       `Stream.runCollect(Stream.catchDefect(Stream.tapDefect(Stream.fromChannel(Channel.pipeTo(Channel.fromIterable([[new Uint8Array([255])]]), Channel.decodeText("utf-8", { fatal: true }))), () => Effect.void), () => Stream.make(a)))`,
       `Effect.catchDefect(Channel.runCollect(Channel.pipeTo(Channel.fromIterable([[new Uint8Array([255])]]), Channel.decodeText("utf-8", { fatal: true }))), () => Effect.succeed(a))`,
       `Effect.catchDefect(Effect.tapDefect(Channel.runCollect(Channel.pipeTo(Channel.fromIterable([[new Uint8Array([255])]]), Channel.decodeText("utf-8", { fatal: true }))), () => Effect.void), () => Effect.succeed(a))`,
+      `Effect.map(Effect.repeat(Effect.succeed(a), Schedule.upTo(Schedule.recurs(2), { duration: "1 second" })), () => a)`,
+      `Effect.all({ x: Effect.succeed(a) }, { concurrency: 2, discard: true })`,
     ],
     unread: [
       [
@@ -3954,6 +3957,7 @@ const rest: ReadonlyArray<Group> = [
     ...numbers,
     effectful: true,
     prelude: [
+      `import * as FiberSet from "effect/FiberSet";`,
       `import * as Context from "effect/Context";`,
       `import * as Layer from "effect/Layer";`,
       `export class Rate extends Context.Service<Rate, { readonly percent: number }>()("test/Rate") {}`,
@@ -3971,6 +3975,13 @@ const rest: ReadonlyArray<Group> = [
     ],
     both: [],
     misuse: [
+      `Effect.all([Effect.succeed(a)], { concurrency: 2, mode: "result" })`,
+      `Effect.forEach([a], undefined, { concurrency: 2 })`,
+      `Effect.all([Effect.succeed(a)], { concurrent: true })`,
+      `Effect.timeoutOption(Effect.repeat(Effect.succeed(a), Schedule.fromStep(Effect.succeed((now, input) => [1, "1 millis"]))), "50 millis")`,
+      `Effect.timeoutOption(Effect.repeat(Effect.succeed(a), Schedule.fromStep(Effect.succeed((now, input) => Effect.succeed([1])))), "50 millis")`,
+      `Effect.timeoutOption(Effect.repeat(Effect.succeed(a), Schedule.fromStep(Effect.succeed((now, input) => Effect.succeed(5)))), "50 millis")`,
+      `Effect.scoped(Effect.gen(function* () { const set = yield* FiberSet.make(); yield* FiberSet.run(set, Effect.succeed(a), { propagateInterruption: () => 1 }); return 1; }))`,
       `Stream.runCollect(Stream.catchCauseFilter(Stream.fail(a), () => Result.fail(5), () => Stream.make(1)))`,
       `Stream.runCollect(Stream.catchCauseFilter(Stream.fail(a), (cause) => Result.fail(cause), () => Stream.make(1)))`,
       `Stream.runCollect(Stream.catchReason(Stream.fail(new Call({ reason: new Slow() })), "Call", 5, () => Stream.make(1)))`,

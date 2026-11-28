@@ -222,11 +222,8 @@ export const make = (
    */
   const timed = (name: string, body: (timeline: Timeline.Timeline) => Eval<V>, site: Site): V => {
     void name;
-    const inside = Effect.flatMap(Effect.service(Timeline.Current), (timeline) =>
-      timeline
-        ? body(timeline)
-        : Effect.die("a timeline is provided to every effect that is run on one"),
-    );
+    // `Timeline.run` gives what it runs a timeline.
+    const inside = Effect.flatMap(Effect.service(Timeline.Current), (timeline) => body(timeline!));
     return lazy(() =>
       Effect.flatMap(Effect.service(Timeline.Current), (timeline) =>
         timeline
@@ -410,7 +407,8 @@ export const make = (
         return delay === undefined
           ? wrongArguments(site, name)
           : Effect.map(written(name, delay, site), (duration): [V, Duration.Duration] => [
-              output ?? Value.undef,
+              // A pair with a delay has an output before it.
+              output!,
               duration,
             ]);
       };
@@ -428,11 +426,8 @@ export const make = (
             ),
             Effect.flatMap(pairOf),
             Effect.catchIf(ending, (stop) =>
-              Cause.done(
-                stop.rejection._tag === "Obj"
-                  ? (stop.rejection.fields.value ?? Value.undef)
-                  : Value.undef,
-              ),
+              // What ends the schedule is a `Done`, which holds what it ends with.
+              Cause.done((stop.rejection as V & { readonly _tag: "Obj" }).fields.value!),
             ),
           );
       const step = Effect.map(given_.run, stepOf);
@@ -1140,15 +1135,14 @@ export const make = (
           ? Value.str(value)
           : typeof value === "boolean"
             ? Value.bool(value)
-            : Array.isArray(value)
-              ? arr(value.map(read))
-              : typeof value === "object" && value !== null
-                ? Value.obj(
-                    Object.fromEntries(
-                      Object.entries(value).map(([name, each]) => [name, read(each)]),
-                    ),
-                  )
-                : Value.undef;
+            : // What a request is made of is plain: text, numbers, flags and records of them.
+              typeof value === "object" && value !== null
+              ? Value.obj(
+                  Object.fromEntries(
+                    Object.entries(value).map(([name, each]) => [name, read(each)]),
+                  ),
+                )
+              : Value.undef;
     return read({ ...request });
   };
 
@@ -1190,8 +1184,8 @@ export const make = (
             )
           : wrongArguments(site, name);
       }
-      const found = member(self!, key, site);
-      if (!found) return wrongArguments(site, name);
+      // A latch, a semaphore and the like have every member their models read.
+      const found = member(self!, key, site)!;
       if (calls === 0) return Effect.succeed(found);
       // The member is called with its own arguments, and what it gives with the rest.
       return Effect.flatMap(
@@ -1299,19 +1293,19 @@ export const make = (
     dualBy(
       name,
       (v) => v._tag === "Effect",
+      // `dualBy` gives the body an effect first.
       ([self], site) =>
-        self?._tag === "Effect"
-          ? Effect.succeed(
-              timed(
-                name,
-                (timeline) =>
-                  Effect.map(fork(Timeline.real(timeline, self.run)), (fiber) =>
-                    wrap("Fiber", fiber),
-                  ),
-                site,
+        Effect.succeed(
+          timed(
+            name,
+            (timeline) =>
+              Effect.map(
+                fork(Timeline.real(timeline, (self as V & { _tag: "Effect" }).run)),
+                (fiber) => wrap("Fiber", fiber),
               ),
-            )
-          : wrongArguments(site, name),
+            site,
+          ),
+        ),
     );
 
   const fibersOf = (name: string, given_: V | undefined, site: Site): Eval<ReadonlyArray<F>> =>
