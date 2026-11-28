@@ -112,10 +112,11 @@ const numbers = {
 /**
  * A call, made in a scope with a value of the module's own first: what it
  * gives is called when it is a function, with nothing and then with that
- * value, and run when it is an effect.
+ * value, and run when it is an effect. A stream or a channel it gives is run
+ * too, for a few items and a moment, since one may never end.
  */
 const ran = (self: string | undefined, call: string): string =>
-  `Effect.scoped(Effect.gen(function* () { ${self ? `const self = ${self}; ` : ""}const made = ${call}; const out = typeof made === "function" ? made() : made; ${self ? `const last = typeof out === "function" ? out(self) : out; ` : "const last = out; "}if (Effect.isEffect(last)) yield* Effect.exit(last); return 1; }))`;
+  `Effect.scoped(Effect.gen(function* () { ${self ? `const self = ${self}; ` : ""}const made = ${call}; const out = typeof made === "function" ? made() : made; ${self ? `const last = typeof out === "function" ? out(self) : out; ` : "const last = out; "}if (Effect.isEffect(last)) yield* Effect.exit(last); else if (Stream.isStream(last)) yield* Effect.exit(Effect.timeoutOption(Stream.runDrain(Stream.take(last, 4)), "50 millis")); else if (Channel.isChannel(last)) yield* Effect.exit(Effect.timeoutOption(Channel.runDrain(last), "50 millis")); return 1; }))`;
 
 /** One table for each module the prover has models of, named after it. */
 export const misuseGroups = (only?: ReadonlyArray<string>): ReadonlyArray<Group> => {
@@ -152,7 +153,10 @@ export const misuseGroups = (only?: ReadonlyArray<string>): ReadonlyArray<Group>
         name: `Misuse${name}${parts > 1 ? index + 1 : ""}`,
         ...numbers,
         effectful: true,
-        prelude: [`import * as Under from "${module}";`],
+        prelude: [
+          `import * as Under from "${module}";`,
+          `import * as Channel from "effect/Channel";`,
+        ],
         both: [],
         misuse: calls.slice(index * PART, (index + 1) * PART),
       }));
