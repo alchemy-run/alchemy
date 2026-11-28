@@ -88,10 +88,11 @@ export interface StateSpec<S extends Schema.Top> {
   readonly initial: S["Type"];
 }
 
-/** One session's value of a state: read it, replace it, or change it. */
-export interface StateOf<A, E = never, R = never> {
-  /** The session's value, or `initial` when it never wrote one. */
-  readonly get: Effect.Effect<A, E, R | RuntimeContext>;
+/**
+ * One session's value of a state. Yield it to read the value, or `initial`
+ * when the session never wrote one; `set` replaces it and `update` changes it.
+ */
+export interface StateOf<A, E = never, R = never> extends Effect.Effect<A, E, R | RuntimeContext> {
   /** Replace the value. */
   readonly set: (value: A) => Effect.Effect<void, E, R | RuntimeContext>;
   /**
@@ -102,8 +103,18 @@ export interface StateOf<A, E = never, R = never> {
 }
 
 /**
- * A declared state. Inside a tool call it is the value of the session whose
- * model made the call; outside one, name the session:
+ * A state's handle: the Effect that reads it, with `set` and `update` on it.
+ *
+ * @internal
+ */
+export const stateOf = <A, E = never, R = never>(
+  read: Effect.Effect<A, E, NoInfer<R> | RuntimeContext>,
+  write: Pick<StateOf<A, E, NoInfer<R>>, "set" | "update">,
+): StateOf<A, E, R> => Object.assign(Object.create(read), write);
+
+/**
+ * A declared state. Yielded inside a tool call it is the value of the session
+ * whose model made the call; outside one, name the session:
  * `engineer.get(taskId).state(Phase)`.
  */
 export interface StateClass<Name extends string, S extends Schema.Top> extends StateOf<
@@ -165,7 +176,7 @@ export const isState = (u: unknown): u is AnyState =>
  * // src/Publish.tool.ts
  * export const PublishLive = Publish.make(
  *   Effect.fn(function* ({ title }) {
- *     const { phase } = yield* Phase.get;
+ *     const { phase } = yield* Phase;
  *     if (phase !== "publish") return yield* new NotReady({ phase });
  *     return { url: `https://example.com/${title}` };
  *   }),
@@ -177,7 +188,7 @@ export const isState = (u: unknown): u is AnyState =>
  * const engineer = yield* Engineer;
  * const phase = engineer.get(taskId).state(Phase);
  *
- * const { phase: now } = yield* phase.get;
+ * const { phase: now } = yield* phase;
  * yield* phase.update((state) => ({ ...state, phase: "publish" }));
  * ```
  */
@@ -205,22 +216,25 @@ export const State = <const Name extends string, S extends Schema.Top>(
         // Someone else wrote it in between: change what they wrote.
         return swapped ? next : yield* update(change);
       });
-    return {
-      get: Effect.flatMap(store.get(name), valueOf),
+    return stateOf(Effect.flatMap(store.get(name), valueOf), {
       set: (value) =>
         Effect.flatMap(Effect.orDie(encode(value)), (encoded) => store.put(name, encoded)),
       update,
-    };
+    });
   };
-  return class {
+  class Declared {
     static readonly [StateTypeId] = true;
     static readonly stateName = name;
     static readonly spec = spec;
     static readonly in = over;
-    static readonly get = Effect.flatMap(StateStore, (store) => over(store).get);
     static readonly set = (value: A) =>
       Effect.flatMap(StateStore, (store) => over(store).set(value));
     static readonly update = (change: (value: A) => A) =>
       Effect.flatMap(StateStore, (store) => over(store).update(change));
-  } as unknown as StateClass<Name, S>;
+  }
+  // Yielding the class reads the state of the session being answered.
+  return Object.setPrototypeOf(
+    Declared,
+    Effect.flatMap(StateStore, (store) => over(store)),
+  ) as unknown as StateClass<Name, S>;
 };

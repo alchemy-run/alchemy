@@ -79,7 +79,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         /** The conversation's phase, read from outside it. */
         phase: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);
-          return yield* conversation.state(Phase).get;
+          return yield* conversation.state(Phase);
         }),
         /** Move the conversation to a phase, from outside it. */
         setPhase: Effect.fn(function* (name: string, phase: "research" | "draft" | "publish") {

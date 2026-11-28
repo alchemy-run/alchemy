@@ -33,7 +33,7 @@ export class Phases extends Pi.Extension<Phases>()(
     return {
       sections: {
         phase: Effect.fn(function* () {
-          return `This conversation is in the ${(yield* Phase.get).phase.toUpperCase()} phase.`;
+          return `This conversation is in the ${(yield* Phase).phase.toUpperCase()} phase.`;
         }),
       },
     };

@@ -21,7 +21,7 @@ import {
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
 import { isModel, type AnyModel, type ModelClass } from "./Model.ts";
 import type { SessionState } from "./Session.ts";
-import { stateStoreOf, type AnyState, type StateOf, type StateStore } from "./State.ts";
+import { stateOf, stateStoreOf, type AnyState, type StateOf, type StateStore } from "./State.ts";
 import {
   isToolGroup,
   ownTool,
@@ -934,11 +934,14 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
 const stateIn = <S extends AnyState, E>(
   declared: S,
   store: Effect.Effect<StateStore["Service"], E, RuntimeContext>,
-): StateOf<S["spec"]["initial"], E> => ({
-  get: Effect.flatMap(store, (found) => declared.in(found).get),
-  set: (value) => Effect.flatMap(store, (found) => declared.in(found).set(value)),
-  update: (change) => Effect.flatMap(store, (found) => declared.in(found).update(change)),
-});
+): StateOf<S["spec"]["initial"], E> =>
+  stateOf(
+    Effect.flatMap(store, (found) => declared.in(found)),
+    {
+      set: (value) => Effect.flatMap(store, (found) => declared.in(found).set(value)),
+      update: (change) => Effect.flatMap(store, (found) => declared.in(found).update(change)),
+    },
+  );
 
 /** Where a session nobody sent anything stands. */
 const IDLE: SessionState = { status: "idle", queued: [] };

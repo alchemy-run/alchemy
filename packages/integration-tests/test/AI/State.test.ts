@@ -52,7 +52,7 @@ const Publish = AI.Tool(
     success: Schema.Struct({ published: Schema.Boolean }),
   },
   Effect.fn(function* () {
-    return { published: (yield* Phase.get).phase === "publish" };
+    return { published: (yield* Phase).phase === "publish" };
   }),
 );
 
@@ -124,9 +124,9 @@ describe("a session's state", { tags: ["unit"] }, () => {
         yield* writer.get("a").send("Write about owls.");
         const phase = writer.get("a").state(Phase);
 
-        expect(yield* phase.get).toEqual({ phase: "research", moves: 0 });
+        expect(yield* phase).toEqual({ phase: "research", moves: 0 });
         yield* harness.call("advance", {}, "call-1", "Writer/a");
-        expect(yield* phase.get).toEqual({ phase: "draft", moves: 1 });
+        expect(yield* phase).toEqual({ phase: "draft", moves: 1 });
 
         // What is written from outside is what the session's next tool call reads.
         yield* phase.set({ phase: "publish", moves: 7 });
@@ -153,7 +153,7 @@ describe("a session's state", { tags: ["unit"] }, () => {
           () => phase.update((state) => ({ ...state, moves: state.moves + 1 })),
           { concurrency: "unbounded" },
         );
-        expect((yield* phase.get).moves).toBe(25);
+        expect((yield* phase).moves).toBe(25);
       }),
     ),
   );
@@ -167,7 +167,7 @@ describe("a session's state", { tags: ["unit"] }, () => {
         const at = Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2027-03-04T05:06:07Z");
 
         yield* deadline.set({ at });
-        expect(yield* deadline.get).toEqual({ at });
+        expect(yield* deadline).toEqual({ at });
         expect(harness.values.get("state:Writer/a:deadline")).toBe(
           JSON.stringify({ at: "2027-03-04T05:06:07.000Z" }),
         );
@@ -181,7 +181,7 @@ describe("a session's state", { tags: ["unit"] }, () => {
       const phase = writer.get("a").state(Phase);
 
       expect((yield* writer.get("a").prompt("one")).text).toBe("one: 1");
-      expect(yield* phase.get).toEqual({ phase: "research", moves: 1 });
+      expect(yield* phase).toEqual({ phase: "research", moves: 1 });
 
       yield* phase.set({ phase: "draft", moves: 10 });
       expect((yield* writer.get("a").prompt("two")).text).toBe("two: 11");
@@ -190,9 +190,9 @@ describe("a session's state", { tags: ["unit"] }, () => {
         () => phase.update((state) => ({ ...state, moves: state.moves + 1 })),
         { concurrency: "unbounded" },
       );
-      expect(yield* phase.get).toEqual({ phase: "draft", moves: 21 });
+      expect(yield* phase).toEqual({ phase: "draft", moves: 21 });
       // Another session's is its own.
-      expect(yield* writer.get("b").state(Phase).get).toEqual({ phase: "research", moves: 0 });
+      expect(yield* writer.get("b").state(Phase)).toEqual({ phase: "research", moves: 0 });
     }).pipe(
       // Each session in an instance of its own: every call crosses to it.
       Effect.provide(AI.layerInMemory(WriterPlayed)),

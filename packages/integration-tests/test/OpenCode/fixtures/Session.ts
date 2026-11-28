@@ -210,7 +210,7 @@ const session = Effect.gen(function* () {
       phase: Effect.fn(function* (name: string, phase?: "research" | "draft" | "publish") {
         const state = harness.session(name).state(Phase);
         if (phase !== undefined) yield* state.set({ phase });
-        return yield* state.get;
+        return yield* state;
       }),
       /** Prompt with exactly `tools` as direct calls and `programs` from programs; answers with the reply's text. */
       prompt: Effect.fn(function* (

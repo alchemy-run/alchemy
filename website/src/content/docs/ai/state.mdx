@@ -48,7 +48,7 @@ A tool is where the model decides something, so it is where a decision becomes s
 
 ## Read it in a tool
 
-`Phase.get` is the value of the calling session. A tool that only works in one phase checks it:
+Yielding `Phase` gives the value of the calling session. A tool that only works in one phase checks it:
 
 ```typescript title="src/Publish.tool.ts"
 import * as AI from "@alchemy.run/ai";
@@ -69,7 +69,7 @@ export class Publish extends AI.Tool<Publish>()("publish", {
 
 export const PublishLive = Publish.make(
   Effect.fn(function* ({ title }) {
-    const { phase } = yield* Phase.get;
+    const { phase } = yield* Phase;
     if (phase !== "publish") return yield* new NotReady({ phase });
     return { url: `https://example.com/${title}` };
   }),
@@ -121,7 +121,7 @@ export const approve = Effect.fn(function* (pieceId: string) {
   const writer = yield* Writer;
   const phase = writer.get(pieceId).state(Phase);
 
-  const { phase: now } = yield* phase.get;
+  const { phase: now } = yield* phase;
   if (now === "draft") yield* phase.set({ phase: "publish" });
 });
 ```

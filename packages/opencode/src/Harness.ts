@@ -174,7 +174,7 @@ export interface Session {
   readonly sandboxKey: string;
   /**
    * The session's value of a declared state (`AI.State`): what its tools
-   * read and write as `Phase.get` and `Phase.set`.
+   * read and write as `yield* Phase` and `Phase.set`.
    */
   readonly state: <S extends AnyState>(state: S) => StateOf<S["spec"]["initial"]>;
   /** OpenCode's id for the session. */

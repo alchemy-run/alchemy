@@ -90,7 +90,7 @@ A field set to `null` goes back to the harness's default.
 const conversation = yield* harness.conversationByName("pr-142");
 const phase = conversation.state(Phase);
 
-const { phase: now } = yield* phase.get;
+const { phase: now } = yield* phase;
 if (now === "draft") {
   yield* phase.set({ phase: "publish" });
   yield* conversation.configure({ tools: { add: [Publish] } });

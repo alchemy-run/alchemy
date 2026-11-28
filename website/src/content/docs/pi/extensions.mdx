@@ -87,12 +87,12 @@ export class Phases extends Pi.Extension<Phases>()(
     return {
       sections: {
         phase: Effect.fn(function* () {
-          return `You are in the ${(yield* Phase.get).phase} phase.`;
+          return `You are in the ${(yield* Phase).phase} phase.`;
         }),
       },
       hooks: {
         beforeTool: Effect.fn(function* (call) {
-          const { phase } = yield* Phase.get;
+          const { phase } = yield* Phase;
           return call.name === "publish" && phase !== "publish"
             ? Pi.block(`Finish the ${phase} phase first.`)
             : undefined;

@@ -248,7 +248,7 @@ export interface Conversation {
   /**
    * The conversation's value of a declared state (`AI.State`): what its
    * tools, and an extension's sections and hooks, read and write as
-   * `Phase.get` and `Phase.set`.
+   * `yield* Phase` and `Phase.set`.
    */
   readonly state: <S extends AnyState>(state: S) => StateOf<S["spec"]["initial"]>;
   /** Pi's own handle, for what this view doesn't cover. */
