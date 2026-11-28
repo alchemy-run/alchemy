@@ -618,14 +618,16 @@ export const make = (given: Loader, run: Run): Interpreter => {
    * `effect/Array`. `undefined` when there is nothing to take another way.
    */
   const reshaped = (fn: V, args: ReadonlyArray<V>): Eval<ReadonlyArray<V>> | undefined => {
-    const [self, ...rest] = args;
-    if (self?._tag !== "Applied") return undefined;
+    // `retaken` asks this only of a library function or a native one, given an opaque result first.
+    const [first, ...rest] = args;
+    const self = first as V & { readonly _tag: "Applied" };
     const family =
       fn._tag === "Lib"
         ? fn.module.replace(/^effect\//, "")
-        : fn._tag === "Native"
-          ? fn.name.slice(0, Math.max(0, fn.name.indexOf(".")))
-          : "";
+        : (fn as V & { readonly _tag: "Native" }).name.slice(
+            0,
+            Math.max(0, (fn as V & { readonly _tag: "Native" }).name.indexOf(".")),
+          );
     return family === "Option"
       ? optionOf(self).pipe(Effect.map((option) => [option, ...rest]))
       : family === "Array"
@@ -721,7 +723,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
             bind(declaration.pattern, made, bound, { ...env, scope: bound }),
           ),
           Effect.ensuring(Effect.sync(() => void frames.pop())),
-          Effect.map(() => bound.variables.get(name) ?? Value.undef),
+          // The pattern binds every name it declares.
+          Effect.map(() => bound.variables.get(name)!),
           Effect.catchTag("NotTranslated", (error) =>
             name in module.exports
               ? Effect.succeed(fromHost(module.exports[name], name))
@@ -745,7 +748,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
         if (host !== undefined && (node.superClass || typeof host !== "function"))
           return fromHost(host, name);
         // A class a file keeps to itself is read where it only extends one of `effect/Data`'s.
-        const body: ReadonlyArray<Node> = node.body?.body ?? [];
+        const body: ReadonlyArray<Node> = node.body.body;
         if (node.superClass && body.length === 0) {
           const base = yield* evaluate(node.superClass, moduleEnv(module));
           const made = library.subclass(base, name);
@@ -913,7 +916,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
       kept.set(self, { kind: "Set", entries: items.map((item): [V, V] => [item, item]) });
       return self;
     },
-    keptOf: (value) => (typeof value === "object" ? kept.get(value) : undefined),
+    keptOf: (value) => kept.get(value),
     services,
     stepper: (value) => stepper(value),
     array: (name, items, fn, initial, site) => arrayMethods[name]!(items, fn, initial, site),
@@ -1353,8 +1356,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     return { ...fn, env: { ...fn.env, scope } };
   };
 
-  const membersOf = (read: Read): ReadonlyArray<Node> =>
-    (read.node.body?.body ?? []) as ReadonlyArray<Node>;
+  const membersOf = (read: Read): ReadonlyArray<Node> => read.node.body.body as ReadonlyArray<Node>;
 
   /** The method, getter or setter a class gives under a name, in the class or one it extends. */
   const methodOf = (
