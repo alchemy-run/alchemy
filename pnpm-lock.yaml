@@ -2171,6 +2171,33 @@ importers:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  examples/cloudflare-ai-git-push:
+    dependencies:
+      '@alchemy.run/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@alchemy.run/e2b':
+        specifier: workspace:*
+        version: link:../../packages/e2b
+      '@alchemy.run/github':
+        specifier: workspace:*
+        version: link:../../packages/github
+      '@alchemy.run/opencode':
+        specifier: workspace:*
+        version: link:../../packages/opencode
+      '@cloudflare/workers-types':
+        specifier: 5.20261117.1
+        version: 5.20261117.1
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+
   examples/cloudflare-ai-issues:
     dependencies:
       '@alchemy.run/ai':

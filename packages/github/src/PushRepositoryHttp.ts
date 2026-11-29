@@ -1,5 +1,7 @@
 import * as Gateway from "alchemy/Gateway";
+import { GrantTypeId } from "alchemy/Sandbox";
 import { Self } from "alchemy/Self";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -7,20 +9,60 @@ import { PersonalAccessToken } from "./PersonalAccessToken.ts";
 import { PushRepository, type GitRemote } from "./PushRepository.ts";
 import type { Repository } from "./Repository.ts";
 
-/** The `GIT_CONFIG_*` variables that send `headers` to `url` only. */
-const gitEnv = (url: string, headers: Readonly<Record<string, string>>) => {
-  const entries = Object.entries(headers);
+/** A binding was asked to give a sandbox its credential with no gateway to keep it in. */
+export class SandboxNeedsGateway extends Data.TaggedError("SandboxNeedsGateway")<{
+  readonly binding: string;
+  readonly message: string;
+}> {}
+
+/** `GIT_CONFIG_*` variables for the entries, in order. A key may repeat. */
+const gitConfig = (entries: ReadonlyArray<readonly [key: string, value: string]>) => ({
+  GIT_CONFIG_COUNT: String(entries.length),
+  ...Object.fromEntries(
+    entries.flatMap(([key, value], index) => [
+      [`GIT_CONFIG_KEY_${index}`, key],
+      [`GIT_CONFIG_VALUE_${index}`, value],
+    ]),
+  ),
+  // Never fall back to asking for a password.
+  GIT_TERMINAL_PROMPT: "0",
+});
+
+/** The entries that send `headers` to `url` only. */
+const headerEntries = (url: string, headers: Readonly<Record<string, string>>) =>
+  Object.entries(headers).map(
+    ([name, value]) => [`http.${url}.extraHeader`, `${name}: ${value}`] as const,
+  );
+
+/** The ways a repository's URL is written: with and without `.git`, over HTTPS and SSH. */
+const spellings = (cloneUrl: string) => {
+  const { host, pathname } = new URL(cloneUrl);
+  const path = pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
   return {
-    GIT_CONFIG_COUNT: String(entries.length),
-    ...Object.fromEntries(
-      entries.flatMap(([name, value], index) => [
-        [`GIT_CONFIG_KEY_${index}`, `http.${url}.extraHeader`],
-        [`GIT_CONFIG_VALUE_${index}`, `${name}: ${value}`],
-      ]),
-    ),
-    // Never fall back to asking for a password.
-    GIT_TERMINAL_PROMPT: "0",
+    web: `https://${host}/${path}`,
+    all: [
+      `https://${host}/${path}`,
+      `https://${host}/${path}.git`,
+      `git@${host}:${path}`,
+      `git@${host}:${path}.git`,
+      `ssh://git@${host}/${path}`,
+      `ssh://git@${host}/${path}.git`,
+    ],
   };
+};
+
+/** git's smart HTTP protocol: what a clone, a fetch and a push send. */
+const gitRequests = (request: {
+  readonly method: string;
+  readonly path: string;
+  readonly search: string;
+}) => {
+  const service = new URLSearchParams(request.search).get("service");
+  return request.method === "GET"
+    ? request.path === "info/refs" &&
+        (service === "git-upload-pack" || service === "git-receive-pack")
+    : request.method === "POST" &&
+        (request.path === "git-upload-pack" || request.path === "git-receive-pack");
 };
 
 /**
@@ -59,12 +101,36 @@ export const PushRepositoryHttp = Layer.effect(
             // GitHub's git endpoints take a token as a basic-auth password.
             authorization: `Basic ${btoa(`x-access-token:${Redacted.value(secret)}`)}`,
           },
+          allow: gitRequests,
         })),
       );
+      const origin = Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream);
       return {
-        remote: Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream).pipe(
-          Effect.map(({ url, headers }): GitRemote => ({ url, env: gitEnv(url, headers) })),
-        ),
+        remote: Effect.map(origin, ({ url, headers }): GitRemote => ({
+          url,
+          env: gitConfig(headerEntries(url, headers)),
+        })),
+        [GrantTypeId]: {
+          mention: Effect.map(cloneUrl, (url) => `\`git push ${spellings(url).web}\``),
+          sandbox: globalThis.__ALCHEMY_GATEWAY__
+            ? // git reaches the repository by the URL anyone would write for it.
+              Effect.map(Effect.all([origin, cloneUrl]), ([{ url, headers }, cloned]) => ({
+                env: gitConfig([
+                  ...spellings(cloned).all.map(
+                    (written) => [`url.${url}.insteadOf`, written] as const,
+                  ),
+                  ...headerEntries(url, headers),
+                ]),
+              }))
+            : // Here the remote's credential is the GitHub token itself.
+              Effect.die(
+                new SandboxNeedsGateway({
+                  binding: "GitHub.PushRepository",
+                  message:
+                    "GitHub.PushRepository gives a sandbox its repository only through a gateway: provide a SandboxGateway Layer beneath GitHub.PushRepositoryHttp.",
+                }),
+              ),
+        },
       };
     });
   }),

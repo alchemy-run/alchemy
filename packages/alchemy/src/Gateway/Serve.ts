@@ -26,8 +26,10 @@ import {
   clients,
   decode,
   encode,
+  originOf,
   origins,
   PROXY_PATH,
+  sameText,
   serving,
   STREAM_ARG_HEADER,
   STREAM_FIELD_HEADER,
@@ -45,14 +47,6 @@ import {
 import { runtimeConfigProvider } from "../Runtime.ts";
 import { entrypointLayer, stackFromEnv } from "../Runtime/Bootstrap.ts";
 import { unpackEnvValue } from "../RuntimeContext.ts";
-
-const sameText = (a: string, b: string) => {
-  const left = new TextEncoder().encode(a);
-  const right = new TextEncoder().encode(b);
-  let diff = left.length ^ right.length;
-  for (let i = 0; i < left.length; i++) diff |= left[i]! ^ (right[i % right.length] ?? 0);
-  return diff === 0;
-};
 
 const reply = (value: unknown, status = 200) =>
   new Response(encode(value), { status, headers: { "content-type": "application/json" } });
@@ -105,8 +99,17 @@ const HOP = [
  * Forward a request under {@link PROXY_PATH} to the origin a binding
  * registered, with that origin's credential, streaming both bodies.
  */
-const forward = async (request: Request, url: URL, services: Context.Context<never>) => {
+const forward = async (
+  request: Request,
+  url: URL,
+  services: Context.Context<never>,
+  /** The one origin the request's token opens; `undefined` for the gateway's own. */
+  granted: string | undefined,
+) => {
   const [id = "", ...rest] = url.pathname.slice(PROXY_PATH.length).split("/");
+  if (granted !== undefined && granted !== decodeURIComponent(id)) {
+    return new Response("forbidden", { status: 403 });
+  }
   const upstream = origins.get(decodeURIComponent(id));
   if (upstream === undefined) {
     return new Response(`the gateway forwards no origin ${id}`, { status: 404 });
@@ -114,6 +117,14 @@ const forward = async (request: Request, url: URL, services: Context.Context<nev
   const exit = await Effect.runPromiseExit(upstream.pipe(Effect.provideContext(services)));
   if (!Exit.isSuccess(exit)) {
     return new Response(String(Cause.squash(exit.cause)), { status: 502 });
+  }
+  const allowed =
+    exit.value.allow?.({ method: request.method, path: rest.join("/"), search: url.search }) ??
+    true;
+  if (!allowed) {
+    return new Response(`the gateway does not forward this request to ${decodeURIComponent(id)}`, {
+      status: 403,
+    });
   }
   const headers = new Headers(request.headers);
   // The request's own encoding is forwarded as sent; only the hop's is dropped.
@@ -196,15 +207,22 @@ export const serve = (
         ? expected
         : "";
     const presented = request.headers.get(TOKEN_HEADER);
-    if (secret === "" || presented === null || !sameText(presented, secret)) {
-      return new Response("forbidden", { status: 403 });
+    if (secret === "" || presented === null) return new Response("forbidden", { status: 403 });
+    const url = new URL(request.url);
+    // The gateway's own token opens everything it holds. A token it made
+    // for one origin opens that origin, until it expires.
+    let granted: string | undefined;
+    if (!sameText(presented, secret)) {
+      granted = url.pathname.startsWith(PROXY_PATH)
+        ? await originOf(secret, presented, Date.now())
+        : undefined;
+      if (granted === undefined) return new Response("forbidden", { status: 403 });
     }
     const services = await (construction ??= construct(env));
-    const url = new URL(request.url);
     serving.url = options?.url?.(request) ?? url.origin;
     serving.token = secret;
     if (url.pathname.startsWith(PROXY_PATH)) {
-      return forward(request, url, services);
+      return forward(request, url, services, granted);
     }
     const key = decodeURIComponent(url.pathname.slice(1));
     if (!clients.has(key)) {

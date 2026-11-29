@@ -106,6 +106,15 @@ const acquisitionTargets = (
     return [];
   });
 
+/** The key under which the Effect a binding's call returns names its binding. */
+export const BoundTypeId = "~alchemy/Binding/Bound" as const;
+
+/** Whether `u` is what calling a binding returned: `S3.GetObject(bucket)`, not yet yielded. */
+export const isBound = (
+  u: unknown,
+): u is Effect.Effect<unknown> & { readonly [BoundTypeId]: string } =>
+  typeof u === "object" && u !== null && BoundTypeId in u;
+
 /**
  * Build a combined tag+callable binding (see {@link Service}). The returned
  * value forwards the Effect/Tag protocol to its Context tag (via `taggedFunction`)
@@ -131,6 +140,10 @@ export const Service = <
   // oxlint-disable-next-line effecttsgo/service-not-as-class
   const tag = Context.Service<Self, (...args: any[]) => Effect.Effect<any>>(id);
   const callable = (...args: any[]) =>
+    // Marked, so what is handed one unyielded (an `AI.Process`'s prose) knows it for a bind.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- binding services are generic over any capability; clients are typed per Self
+    Object.assign(acquire(...args), { [BoundTypeId]: id });
+  const acquire = (...args: any[]) =>
     tag.use((f: (...a: any[]) => Effect.Effect<any>) =>
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- binding services are generic over any capability; clients are typed per Self
       Effect.forEach(args, (arg) => (Effect.isEffect(arg) ? arg : Effect.succeed(arg)), {

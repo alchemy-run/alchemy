@@ -69,6 +69,7 @@ export {
   Sandboxes,
   type ExecOptions,
   type ExecResult,
+  type SandboxGrant,
   type SandboxHandle,
 } from "./Sandbox.ts";
 export {

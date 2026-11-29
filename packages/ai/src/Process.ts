@@ -1,5 +1,7 @@
-import { framed, refer } from "alchemy/CapabilityGraph";
+import { BoundTypeId, isBound } from "alchemy/Binding";
+import { calling, framed, refer } from "alchemy/CapabilityGraph";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { GrantTypeId, type Grant, type Grantable } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -20,6 +22,7 @@ import {
 } from "./Harness.ts";
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
 import { isModel, type AnyModel, type ModelClass } from "./Model.ts";
+import type { SandboxGrant, Sandboxes } from "./Sandbox.ts";
 import type { SessionState } from "./Session.ts";
 import {
   isToolGroup,
@@ -308,9 +311,11 @@ export type Requires<M> = M extends Self | string | number
               readonly [MentionTypeId]: { readonly tools: Effect.Effect<any, any, infer R> };
             }
           ? R
-          : M extends () => infer Mentioned
-            ? Requires<Mentioned>
-            : ToolRequires<M>;
+          : M extends Effect.Effect<Grantable, any, infer R>
+            ? R | Sandboxes
+            : M extends () => infer Mentioned
+              ? Requires<Mentioned>
+              : ToolRequires<M>;
 
 /** What a session of a process that mentions `M` must be started as. */
 export type Acts<M> = M extends { readonly "~acts": infer As }
@@ -641,6 +646,12 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     let service: ProcessService<any> | undefined;
     /** How each term that acts as someone stores who that is. */
     const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
+    /** What each mentioned binding gives the sandbox of this process's sessions. */
+    const grants: Array<SandboxGrant> = [];
+    /** What the model reads for each, once it has been read. */
+    const granted = new Map<unknown, Grant["mention"]>();
+    // A grant is used for the process, whichever tool's command it is read for.
+    const asProcess = calling("Process", definition.name);
     /** A tool of such a term, given what its session acts as. */
     const acting = (tool: AnyTool): AnyTool => {
       const inline = tool as InlineTool<string, any, any>;
@@ -691,6 +702,35 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
               });
               if (local !== undefined) yield* gather(local);
             }
+          } else if (isBound(ref)) {
+            if (granted.has(ref)) continue;
+            // Bound here, under the process's frame: a plan lists it under the process.
+            const grant = ((yield* ref) as Partial<Grantable>)[GrantTypeId];
+            if (grant === undefined) {
+              return yield* Effect.die(
+                new HarnessError({
+                  message: `${prose.name} mentions the binding ${ref[BoundTypeId]}, which gives a sandbox nothing. Use it from a tool instead.`,
+                }),
+              );
+            }
+            // A client the gateway holds is a stand-in: its members are read by yielding them.
+            granted.set(
+              ref,
+              asProcess(
+                // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- a stand-in answers `yield*`, and is not itself an Effect to return
+                Effect.gen(function* () {
+                  return yield* grant.mention;
+                }),
+              ),
+            );
+            grants.push(
+              asProcess(
+                // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- a stand-in answers `yield*`, and is not itself an Effect to return
+                Effect.gen(function* () {
+                  return yield* grant.sandbox;
+                }),
+              ),
+            );
           } else if (isModel(ref)) {
             models.push(ref);
           } else if (isMentionable(ref)) {
@@ -723,6 +763,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       if (ref === Self) return definition.name;
       if (isProcess(ref)) return ref.processName;
       if (isModel(ref)) return `\`${ref.modelName}\``;
+      if (isBound(ref)) return names.get(ref) ?? "";
       if (isMentionable(ref)) return names.get(ref) ?? ref[MentionTypeId].name;
       const each = (tool: unknown): ReadonlyArray<string> =>
         isCodeMode(tool) || isToolGroup(tool)
@@ -754,6 +795,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             },
             Effect.fn(function* ({ process }: { readonly process: string }) {
               const engine = yield* harness.open.pipe(Effect.orDie);
+              yield* naming;
               const child = followable.find((each) => each.name === process)!;
               return { instructions: render(engine, child.definition!) };
             }),
@@ -789,7 +831,24 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       (name) => refer("uses", "Process", name),
       { discard: true },
     );
-    yield* harness.add({ models, tools: every, context });
+    yield* harness.add({
+      models,
+      tools: every,
+      context,
+      ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
+    });
+
+    /** What the model reads for each mentioned binding, read once, before any prose is rendered. */
+    let named = granted.size === 0;
+    const naming: Effect.Effect<void, never, RuntimeContext> = Effect.suspend(() =>
+      named
+        ? Effect.void
+        : Effect.forEach(
+            granted,
+            ([ref, mention]) => Effect.map(mention, (text) => void names.set(ref, text)),
+            { discard: true },
+          ).pipe(Effect.tap(() => Effect.sync(() => (named = true)))),
+    );
 
     let instructions: string | undefined;
     const instructionsOn = (engine: Engine): string => {
@@ -818,7 +877,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     };
 
     const sessionOf = (key: string) =>
-      Effect.map(harness.open, (engine) =>
+      Effect.map(Effect.tap(harness.open, naming), (engine) =>
         engine.session(`${definition.name}/${key}`, {
           instructions: instructionsOn(engine),
           tools: every,

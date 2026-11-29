@@ -1,7 +1,9 @@
 import * as AI from "@alchemy.run/ai";
+import { mergeEnv } from "@alchemy.run/ai/Sandbox";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Binding from "alchemy/Binding";
 import {
   CapabilityGraph,
   makeCapabilityGraph,
@@ -11,6 +13,7 @@ import {
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { GrantTypeId, type Grantable } from "alchemy/Sandbox";
 import { LanguageModel } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -483,6 +486,110 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       );
     }),
   );
+
+  it.effect("a mentioned binding is given to the sandbox of the process's sessions", () =>
+    Effect.suspend(() => {
+      /** A binding a sandbox's own programs use: it gives them an environment. */
+      interface Reach extends Binding.Service<
+        Reach,
+        "Test.Reach",
+        (name: string) => Effect.Effect<Grantable>
+      > {}
+      const Reach = Binding.Service<Reach>("Test.Reach");
+      let read = 0;
+      const ReachLive = Layer.succeed(Reach, (name: string) =>
+        Effect.succeed({
+          [GrantTypeId]: {
+            mention: Effect.succeed(`\`reach ${name}\``),
+            // A credential that is new each time it is read.
+            sandbox: Effect.sync(() => ({
+              env: {
+                [`REACH_${name.toUpperCase()}`]: `token-${++read}`,
+                GIT_CONFIG_COUNT: "1",
+                GIT_CONFIG_KEY_0: `http.https://${name}.example/.extraHeader`,
+                GIT_CONFIG_VALUE_0: "x: y",
+              },
+            })),
+          },
+        }),
+      );
+
+      class Shipping extends (AI.Process<Shipping>()("Shipping", { description: "Ship it." })`
+        Ship with ${Reach("api")} and ${Reach("web")}.
+      `) {}
+      class Talking extends (AI.Process<Talking>()("Talking", { description: "Talk." })`
+        Answer in one sentence.
+      `) {}
+
+      const harness = recording();
+      /** A sandbox that reports the environment each command ran with. */
+      const ran: Array<Record<string, string> | undefined> = [];
+      const sandbox = {
+        exec: (_command: string | ReadonlyArray<string>, options?: AI.ExecOptions) =>
+          Effect.sync(() => {
+            ran.push(options?.env);
+            return { exitCode: 0, stdout: "", stderr: "" };
+          }),
+      } as unknown as AI.Sandbox["Service"];
+
+      return Effect.gen(function* () {
+        const shipping = yield* Shipping;
+        yield* Talking;
+        yield* shipping.get("a").prompt("Go");
+
+        // The model reads what each binding lets the sandbox do.
+        expect(harness.sessions.get("Shipping/a")!.instructions).toBe(
+          "Ship with `reach api` and `reach web`.",
+        );
+
+        // Every command of the session's sandbox runs with what both gave, git's entries kept apart.
+        const granted = harness.sandboxOf("Shipping/a", sandbox);
+        yield* granted.exec("git push");
+        expect(ran[0]).toEqual({
+          REACH_API: "token-1",
+          REACH_WEB: "token-2",
+          GIT_CONFIG_COUNT: "2",
+          GIT_CONFIG_KEY_0: "http.https://api.example/.extraHeader",
+          GIT_CONFIG_VALUE_0: "x: y",
+          GIT_CONFIG_KEY_1: "http.https://web.example/.extraHeader",
+          GIT_CONFIG_VALUE_1: "x: y",
+        });
+        // Each is read again for the next command, and what the command sets wins.
+        yield* granted.exec("git push", { env: { REACH_API: "mine", OTHER: "1" } });
+        expect(ran[1]).toMatchObject({ REACH_API: "mine", REACH_WEB: "token-4", OTHER: "1" });
+
+        // A process that mentions no binding gives its sandbox nothing.
+        expect(harness.sandboxOf("Talking/a", sandbox)).toBe(sandbox);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            RuntimeContext.phantom,
+            ReachLive,
+            Layer.succeed(AI.Sandboxes, undefined as never),
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
+  it("git's numbered configuration from several environments is one list", () => {
+    expect(
+      mergeEnv([
+        { A: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "c" },
+        undefined,
+        { A: "2", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "d.e", GIT_CONFIG_VALUE_0: "f" },
+      ]),
+    ).toEqual({
+      A: "2",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "a.b",
+      GIT_CONFIG_VALUE_0: "c",
+      GIT_CONFIG_KEY_1: "d.e",
+      GIT_CONFIG_VALUE_1: "f",
+    });
+  });
 
   it.effect("a session that acts as nobody needs no start", () =>
     Effect.suspend(() => {

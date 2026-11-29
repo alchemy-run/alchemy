@@ -20,6 +20,36 @@ import type { RuntimeContext } from "./RuntimeContext.ts";
  * provider fills in its own errors, options and results.
  */
 
+/** The key under which a binding's client says what it gives a sandbox. */
+export const GrantTypeId = "~alchemy/Sandbox/Grant" as const;
+
+/** What a command in a sandbox runs with to use a binding from a CLI. */
+export interface Granted {
+  /** Environment for the command, and everything it starts. */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/**
+ * A binding as something a sandbox's own programs use: `git`, a cloud's
+ * CLI, an SDK reading its environment. A binding's client carries it under
+ * {@link GrantTypeId}, and whatever runs commands in a sandbox (a harness
+ * that runs an `AI.Process`) reads it.
+ */
+export interface Grant {
+  /** What a model is told the sandbox may do: `git push https://github.com/acme/app`. */
+  readonly mention: Effect.Effect<string, never, RuntimeContext>;
+  /**
+   * What one command runs with. Read for each command: behind a gateway it
+   * carries a token that stops working minutes later.
+   */
+  readonly sandbox: Effect.Effect<Granted, never, RuntimeContext>;
+}
+
+/** A binding's client that a sandbox's programs may use. */
+export interface Grantable {
+  readonly [GrantTypeId]: Grant;
+}
+
 /** A command: a shell line (run with the platform's shell) or an argument vector (no shell). */
 export type Command = string | readonly [string, ...string[]];
 

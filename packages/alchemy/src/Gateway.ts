@@ -20,8 +20,10 @@
  * A host Layer (`Cloudflare.Workers.SandboxGateway`, …) deploys the gateway
  * and installs the phase on the sandbox's `RuntimeContext` with {@link make}.
  */
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -144,6 +146,16 @@ export interface Origin {
   /** The base URL, without a trailing slash. */
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
+  /**
+   * The requests a gateway forwards to the origin: `path` is what follows
+   * the origin's URL, without a leading slash. Without it, every request
+   * is forwarded.
+   */
+  readonly allow?: (request: {
+    readonly method: string;
+    readonly path: string;
+    readonly search: string;
+  }) => boolean;
 }
 
 /** The origins a gateway forwards to, by id. */
@@ -155,14 +167,82 @@ export const PROXY_PATH = "/~proxy/";
 /** What the gateway is serving as: set by its request handler. */
 export const serving: { url: string; token: string } = { url: "", token: "" };
 
+/** How long a token for one origin is accepted after it is made. */
+export const ORIGIN_TOKEN_TTL = Duration.minutes(15);
+
+const ORIGIN_TOKEN = "agt1";
+
+const base64Url = (bytes: Uint8Array) =>
+  toBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+
+const sign = async (secret: string, text: string) => {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return base64Url(
+    new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text))),
+  );
+};
+
+/**
+ * A token for one of a gateway's origins, good until `expires` (epoch
+ * milliseconds). It is the gateway's signature over both, so the gateway
+ * checks it without storing it, and it opens nothing else the gateway holds.
+ */
+export const originToken = async (secret: string, origin: string, expires: number) => {
+  const claims = base64Url(new TextEncoder().encode(JSON.stringify({ o: origin, e: expires })));
+  return `${ORIGIN_TOKEN}.${claims}.${await sign(secret, `${ORIGIN_TOKEN}.${claims}`)}`;
+};
+
+/** The origin an {@link originToken} is for, if the gateway signed it and it has not expired. */
+export const originOf = async (
+  secret: string,
+  token: string,
+  now: number,
+): Promise<string | undefined> => {
+  const [version, claims, signature, ...rest] = token.split(".");
+  if (version !== ORIGIN_TOKEN || claims === undefined || signature === undefined) return undefined;
+  if (rest.length > 0) return undefined;
+  if (!sameText(signature, await sign(secret, `${ORIGIN_TOKEN}.${claims}`))) return undefined;
+  try {
+    const { o, e } = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(atob(claims.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
+          char.charCodeAt(0),
+        ),
+      ),
+    ) as { o?: unknown; e?: unknown };
+    return typeof o === "string" && typeof e === "number" && now < e ? o : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Whether two strings are equal, in time that does not depend on where they differ. */
+export const sameText = (a: string, b: string) => {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  let diff = left.length ^ right.length;
+  for (let i = 0; i < left.length; i++) diff |= left[i]! ^ (right[i % right.length] ?? 0);
+  return diff === 0;
+};
+
 /**
  * An origin for something that speaks HTTP by itself: a CLI (`git`), an SDK
  * the binding does not wrap. A binding's client returns it.
  *
  * On an ordinary host it is `upstream`: the real URL and its credential. In
- * a sandbox's gateway it is the gateway's own URL and the sandbox's token,
- * and the gateway forwards requests under it to `upstream` with the real
+ * a sandbox's gateway it is the gateway's own URL and a token, and the
+ * gateway forwards requests under it to `upstream` with the real
  * credential. The sandbox only ever sees the second form.
+ *
+ * The token is made for each read, opens this origin alone, and stops
+ * working after {@link ORIGIN_TOKEN_TTL}: read the origin again for each
+ * command that uses it.
  */
 export const proxy = <E>(
   id: string,
@@ -172,10 +252,18 @@ export const proxy = <E>(
   // Registered while the binding is constructed, so every instance of the
   // gateway forwards it, whichever one answered the sandbox's first call.
   origins.set(id, upstream);
-  return Effect.sync(() => ({
-    url: `${serving.url}${PROXY_PATH}${encodeURIComponent(id)}`,
-    headers: { [TOKEN_HEADER]: serving.token },
-  }));
+  return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.promise(async () => ({
+      url: `${serving.url}${PROXY_PATH}${encodeURIComponent(id)}`,
+      headers: {
+        [TOKEN_HEADER]: await originToken(
+          serving.token,
+          id,
+          now + Duration.toMillis(ORIGIN_TOKEN_TTL),
+        ),
+      },
+    })),
+  );
 };
 
 /** A gateway a host Layer deployed. */
@@ -388,14 +476,14 @@ const unreachable =
 const BYTES = "~alchemy/gateway/bytes";
 
 /** JSON with bytes kept. A `Redacted` value never crosses: it encodes as `<redacted>`. */
-const toBase64 = (bytes: Uint8Array) => {
+function toBase64(bytes: Uint8Array) {
   // In pieces: one `fromCharCode` call takes a bounded number of arguments.
   let text = "";
   for (let at = 0; at < bytes.length; at += 0x8000) {
     text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   }
   return btoa(text);
-};
+}
 
 /** JSON with bytes kept. A `Redacted` value never crosses: it encodes as `<redacted>`. */
 export const encode = (value: unknown): string =>

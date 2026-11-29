@@ -154,11 +154,23 @@ Pass both to `git`:
 yield* ChildProcess.make("git", ["clone", url, "work"], { env, extendEnv: true });
 ```
 
-In a sandbox, `url` is the gateway and `env` carries the sandbox's gateway
-token. The gateway forwards git's requests to GitHub and adds the GitHub
-token, so `git clone`, `git fetch` and `git push` work and the token never
-enters the sandbox. On a Worker or a Lambda with no gateway, the same code
-gets GitHub's URL and the token directly.
+In a sandbox, `url` is the gateway and `env` carries a token for it. The
+gateway forwards git's requests to GitHub and adds the GitHub token, so
+`git clone`, `git fetch` and `git push` work and the token never enters the
+sandbox. On a Worker or a Lambda with no gateway, the same code gets
+GitHub's URL and the token directly.
+
+## What a command's token opens
+
+The token in `env` is not the gateway's own. The gateway signs one each time
+`repo.remote` is read:
+
+- It opens that repository's origin and nothing else the gateway holds.
+- It stops working 15 minutes after it was made. A request that began in time finishes.
+- The gateway forwards git's fetch and push requests under it, and refuses any other path.
+
+Read `repo.remote` for each command, and a token that leaks from a sandbox
+is soon worth nothing.
 
 ## Lock the sandbox to its gateway
 
@@ -202,8 +214,41 @@ const sandbox = yield* sandboxes.create();
 yield* sandbox.exec(`git clone ${url} work`, { env });
 ```
 
-`url` and `env` name the gateway and its token. The GitHub token stays in
-the gateway.
+`url` and `env` name the gateway and a token for that repository. The
+GitHub token stays in the gateway.
+
+## An agent's sandbox
+
+An agent with a shell runs `git` by itself, so no code of yours is there to
+pass `env`. Mention the binding in the [process](/ai/processes#mention-a-binding)
+and its harness passes it to every command the session runs:
+
+```typescript
+export class Engineer extends AI.Process<Engineer>()("Engineer", {
+  description: "Fix an issue and push a branch.",
+})`
+  Fix the issue you are given with ${AI.CodingTools}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+` {}
+```
+
+The agent clones and pushes `https://github.com/acme/app`. git rewrites that
+URL to the gateway for the length of one command, with a token made for that
+command. Give the process's Layers the gateway the same way:
+
+```typescript
+export const EngineerLive = Layer.mergeAll(OpenCode.HarnessLive, OpenCode.CodingTools).pipe(
+  Layer.provideMerge(AIE2B.Sandboxes(Base)),
+  Layer.provideMerge(GitHub.PushRepositoryHttp),
+  Layer.provide(
+    Gateway.only(GitHub.PushRepository).pipe(Layer.provide(Cloudflare.Workers.SandboxGateway)),
+  ),
+);
+```
+
+The plan lists the binding under the process, and only that process's
+sessions get it. Without a gateway beneath it, the binding refuses to give a
+sandbox anything.
 
 ## Bindings that stay in the sandbox
 

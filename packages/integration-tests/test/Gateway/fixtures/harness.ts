@@ -1,9 +1,9 @@
 import * as AI from "@alchemy.run/ai";
-import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
-import * as Boat from "@alchemy.run/boat";
+import * as AIModal from "@alchemy.run/ai/Modal";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as GitHub from "@alchemy.run/github";
+import * as Modal from "@alchemy.run/modal";
 import * as OpenCode from "@alchemy.run/opencode";
 import * as OpenCodeCloudflare from "@alchemy.run/opencode/Cloudflare";
 import * as Gateway from "alchemy/Gateway";
@@ -13,7 +13,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { owner, Repo, repository } from "./e2b-git.ts";
+import { Repo } from "./e2b-git.ts";
 
 export const AIGateway = Cloudflare.AI.Gateway("GatewayHarnessAIGateway", { collectLogs: true });
 
@@ -49,86 +49,74 @@ const PushLive = Push.make(
   Effect.gen(function* () {
     const repo = yield* GitHub.PushRepository(Repo);
 
-    return Effect.fn(function* ({ branch }) {
-      const sandbox = yield* AI.Sandbox;
-      const { url, env } = yield* repo.remote;
-      const pushed = yield* sandbox
-        .exec(
-          [
-            "sh",
-            "-c",
+    return Effect.fn(
+      function* ({ branch }) {
+        const sandbox = yield* AI.Sandbox;
+        const { url, env } = yield* repo.remote;
+        const pushed = yield* sandbox
+          .exec(
             [
-              "rm -rf pushed",
-              `git clone -q --depth 1 "$REMOTE" pushed`,
-              "cd pushed",
-              `echo "pushed to $BRANCH" > from-a-tool.txt`,
-              "git add from-a-tool.txt",
-              `git -c user.name=alchemy -c user.email=alchemy@example.com commit -q -m "pushed by a tool"`,
-              `git push -q --force "$REMOTE" "HEAD:refs/heads/$BRANCH"`,
-              "git rev-parse HEAD",
-            ].join(" && "),
-          ],
-          // Boat stops a command after 30 seconds unless told otherwise.
-          { env: { ...env, REMOTE: url, BRANCH: branch }, timeout: 120_000 },
-        )
-        .pipe(Effect.orDie);
-      // Everything the sandbox was given, and what git kept of it.
-      const seen = yield* sandbox
-        .exec(["sh", "-c", "env; cat pushed/.git/config ~/.gitconfig 2>/dev/null"], { env })
-        .pipe(Effect.orDie);
-      return {
-        exitCode: pushed.exitCode,
-        sha: pushed.stdout.trim().split("\n").at(-1) ?? "",
-        stderr: pushed.stderr,
-        remote: new URL(url).host,
-        token: /gh[opsu]_|github_pat_|x-access-token/.test(seen.stdout),
-      };
-    });
+              "sh",
+              "-c",
+              [
+                "rm -rf pushed",
+                `git clone -q --depth 1 "$REMOTE" pushed`,
+                "cd pushed",
+                `echo "pushed to $BRANCH" > from-a-tool.txt`,
+                "git add from-a-tool.txt",
+                `git -c user.name=alchemy -c user.email=alchemy@example.com commit -q -m "pushed by a tool"`,
+                `git push -q --force "$REMOTE" "HEAD:refs/heads/$BRANCH"`,
+                "git rev-parse HEAD",
+              ].join(" && "),
+            ],
+            { env: { ...env, REMOTE: url, BRANCH: branch }, timeout: 120_000 },
+          )
+          .pipe(Effect.orDie);
+        // Everything the sandbox was given, and what git kept of it.
+        const seen = yield* sandbox
+          .exec(["sh", "-c", "env; cat pushed/.git/config ~/.gitconfig 2>/dev/null"], { env })
+          .pipe(Effect.orDie);
+        return {
+          exitCode: pushed.exitCode,
+          sha: pushed.stdout.trim().split("\n").at(-1) ?? "",
+          stderr: pushed.stderr,
+          remote: new URL(url).host,
+          token: /gh[opsu]_|github_pat_|x-access-token/.test(seen.stdout),
+        };
+        // A failure is the tool's answer, so the test can say what went wrong.
+      },
+      Effect.catchCause((cause) =>
+        Effect.succeed({
+          exitCode: -1,
+          sha: "",
+          stderr: Cause.pretty(cause),
+          remote: "",
+          token: false,
+        }),
+      ),
+    );
   }),
 );
 
+/** Pushes through a tool: the handler gives git the remote for its one command. */
+export class Pusher extends (AI.Process<Pusher>()("Pusher", {
+  description: "Push a commit to a branch with a tool.",
+})`
+  Call ${Push} with the branch you are given, then say which commit it pushed.
+`) {}
+
 /**
- * The session sandboxes, each with git set up to reach the repository
- * through the gateway when it opens. The agent clones and pushes the
- * repository's GitHub URL with its own shell; git rewrites it to the
- * gateway and sends the gateway's header, so the GitHub token never
- * enters the sandbox.
+ * Pushes with git itself. Mentioning the binding gives every command of the
+ * session's sandbox the repository, through the gateway: the model runs
+ * `git clone` and `git push` with the repository's own GitHub URL.
  */
-const GitSandboxes = Layer.effect(
-  AI.Sandboxes,
-  Effect.gen(function* () {
-    const sandboxes = yield* AI.Sandboxes;
-    const repo = yield* GitHub.PushRepository(Repo);
-    return {
-      ...sandboxes,
-      open: Effect.fn(function* (key: string) {
-        const sandbox = yield* sandboxes.open(key);
-        const { url, env } = yield* repo.remote;
-        const config = [
-          [`url.${url}.insteadOf`, `https://github.com/${owner}/${repository}`],
-          ["user.name", "alchemy"],
-          ["user.email", "alchemy@example.com"],
-          // The gateway's header, as `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` name it.
-          ...Array.from({ length: Number(env.GIT_CONFIG_COUNT ?? 0) }, (_, index) => [
-            env[`GIT_CONFIG_KEY_${index}`]!,
-            env[`GIT_CONFIG_VALUE_${index}`]!,
-          ]),
-        ];
-        const configured = yield* sandbox.exec([
-          "sh",
-          "-c",
-          'while [ $# -gt 0 ]; do git config --global --replace-all "$1" "$2" || exit 1; shift 2; done',
-          "sh",
-          ...config.flat(),
-        ]);
-        if (configured.exitCode !== 0) {
-          return yield* Effect.die(new Error(`git config failed: ${configured.stderr}`));
-        }
-        return sandbox;
-      }),
-    };
-  }),
-);
+export class Engineer extends (AI.Process<Engineer>()("Engineer", {
+  description: "Commit a file and push it to a branch with git.",
+})`
+  You work in a sandbox with ${AI.Bash}. It may run ${GitHub.PushRepository(Repo)}:
+  clone that repository and push to it with plain git commands, with no
+  credentials of your own. Do exactly what you are asked and nothing else.
+`) {}
 
 /**
  * The object's gateway, for `GitHub.PushRepository` alone: the model and
@@ -139,15 +127,31 @@ const GatewayLive = Gateway.only(GitHub.PushRepository).pipe(
   Layer.provide(Cloudflare.Workers.SandboxGateway),
 );
 
-const Base = Boat.Snapshot("GatewayHarnessBase", { run: ["git --version"] });
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("GatewayHarnessApp", {});
+  return yield* Modal.Image("GatewayHarnessBase", { app, image: "node:22-bookworm" });
+});
 
-const HarnessLive = Layer.mergeAll(
-  FastLive,
+/** Every sandbox a session opened, so a test can delete them. */
+const opened = new Set<string>();
+
+/** `AIModal.Sandboxes`, remembering each key it opened. */
+const Sandboxes = Layer.effect(
+  AI.Sandboxes,
+  Effect.map(AI.Sandboxes, (sandboxes) => ({
+    ...sandboxes,
+    open: (key: string) =>
+      Effect.tap(sandboxes.open(key), () => Effect.sync(() => opened.add(key))),
+  })),
+).pipe(Layer.provide(AIModal.Sandboxes(Base)));
+
+const AgentsLive = Layer.mergeAll(
+  OpenCode.HarnessLive,
   PushLive,
   OpenCode.CodingTools,
-  OpenCodeCloudflare.DurableObjectStorage,
+  AI.DefaultModel(Fast),
 ).pipe(
-  Layer.provideMerge(GitSandboxes.pipe(Layer.provide(AIBoat.Sandboxes(Base)))),
+  Layer.provideMerge(Layer.mergeAll(FastLive, Sandboxes, OpenCodeCloudflare.DurableObjectStorage)),
   Layer.provideMerge(GitHub.PushRepositoryHttp),
   Layer.provide(GatewayLive),
 );
@@ -155,39 +159,42 @@ const HarnessLive = Layer.mergeAll(
 export class HarnessSession extends Cloudflare.DurableObject<HarnessSession>()(
   "GatewayHarnessSession",
   Effect.gen(function* () {
-    const harness = yield* OpenCode.Harness({ models: [Fast], tools: [AI.CodingTools, Push] });
+    const processes: Record<string, AI.ProcessClient> = {
+      Pusher: yield* Pusher,
+      Engineer: yield* Engineer,
+    };
+    // Outside any process: what a sandbox is handed, for the test to try by hand.
+    const repo = yield* GitHub.PushRepository(Repo);
+    const sandboxes = yield* AI.Sandboxes;
 
     return Effect.succeed({
-      prompt: Effect.fn(function* (name: string, text: string, tools: "push" | "shell") {
-        const reply = yield* harness
-          .session(name)
-          .prompt(text, { tools: tools === "push" ? [Push] : [AI.Bash], requestId: name });
+      prompt: Effect.fn(function* (process: string, key: string, text: string) {
+        const reply = yield* processes[process]!.get(key).prompt(text, { requestId: "first" });
         return reply.text;
       }),
-      /** Every tool call the session made, as OpenCode names and reports it. */
-      toolsUsed: Effect.fn(function* (name: string) {
-        const messages = yield* harness.session(name).messages;
-        return messages.flatMap((message) =>
-          message.type === "assistant"
-            ? (message as OpenCode.AssistantMessage).content.flatMap((content) =>
-                content.type === "tool"
-                  ? [
-                      {
-                        tool: content.name,
-                        status: content.state?.status,
-                        output:
-                          content.state?.error?.message ??
-                          (content.state?.content ?? []).map((item) => item.text ?? "").join(""),
-                      },
-                    ]
-                  : [],
-              )
+      /** Every tool call the session made: its name, and what it answered. */
+      toolsUsed: Effect.fn(function* (process: string, key: string) {
+        const page = yield* processes[process]!.get(key).history({ take: 200 });
+        return page.items.flatMap(({ item }) =>
+          item.type === "tool"
+            ? [
+                {
+                  tool: item.name,
+                  status: item.isError ? "error" : "completed",
+                  output: item.output,
+                },
+              ]
             : [],
         );
       }),
-      kill: (name: string) => harness.session(name).removeSandbox,
+      /** The remote a command is given: the gateway's URL and a token for this repository. */
+      remote: () => repo.remote,
+      kill: Effect.fn(function* () {
+        yield* Effect.forEach([...opened], (key) => Effect.ignore(sandboxes.remove(key)));
+        opened.clear();
+      }),
     });
-  }).pipe(Effect.provide(HarnessLive)),
+  }).pipe(Effect.provide(AgentsLive)),
 ) {}
 
 export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
@@ -199,19 +206,21 @@ export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
-        const [, name, action] = new URL(request.url, "http://api").pathname.split("/");
+        const [, process, key, action] = new URL(request.url, "http://api").pathname.split("/");
         const session = sessions.getByName("main");
         switch (action) {
           case "prompt": {
-            const body = (yield* request.json) as { text: string; tools?: "push" | "shell" };
+            const body = (yield* request.json) as { text: string };
             return yield* HttpServerResponse.json({
-              text: yield* session.prompt(name!, body.text, body.tools ?? "push"),
+              text: yield* session.prompt(process!, key!, body.text),
             });
           }
           case "tools":
-            return yield* HttpServerResponse.json(yield* session.toolsUsed(name!));
+            return yield* HttpServerResponse.json(yield* session.toolsUsed(process!, key!));
+          case "remote":
+            return yield* HttpServerResponse.json(yield* session.remote());
           case "kill":
-            yield* session.kill(name!);
+            yield* session.kill();
             return yield* HttpServerResponse.json({ ok: true });
           default:
             return HttpServerResponse.text("not found", { status: 404 });

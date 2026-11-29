@@ -1,5 +1,6 @@
 import { CodeModeConvention, isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import type { JsonSchema } from "@alchemy.run/ai/Declarations";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import {
   isMcpServer,
   type AnyMcpServer,
@@ -7,7 +8,7 @@ import {
   type McpServerService,
 } from "@alchemy.run/ai/McpServer";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { mergeEnv, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -41,6 +42,7 @@ import {
   type Tx,
   type Wake,
 } from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import * as Alchemy from "alchemy";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
@@ -115,6 +117,13 @@ export interface HarnessOptions<
   readonly extensions?: Extensions;
   /** Pi's run policy: retries, compaction, tool execution, queue modes. */
   readonly settings?: Omit<HarnessSettings, "extensions">;
+  /**
+   * What the sandboxes of conversations are given, by the start of the
+   * conversation's name. `Pi.HarnessLive` sets it from the bindings each
+   * process mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
 
 /** What a conversation enables: a tool, an MCP server, or a code mode group of them. */
@@ -501,6 +510,42 @@ export const Harness = <
     );
     const sandboxes = sandbox;
     const envFor = sandboxes === undefined ? undefined : makeEnvFor(sandboxes);
+    /**
+     * A conversation's environment whose every command runs with what the
+     * conversation's process was granted, read for each command.
+     */
+    const granting = (
+      env: ExecutionEnv,
+      conversationId: number | string,
+      run: <A>(effect: Effect.Effect<A, unknown, RuntimeContext>) => Promise<A>,
+    ): ExecutionEnv => {
+      const all = options.grants ?? [];
+      if (all.length === 0) return env;
+      const granted = Effect.gen(function* () {
+        const harness = yield* Effect.promise(() => opened!);
+        const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+        const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+        return yield* Effect.forEach(
+          name === undefined ? [] : grantsOf(all, name),
+          (grant) => grant,
+        );
+      });
+      return new Proxy(env, {
+        get: (target, prop) => {
+          const member = Reflect.get(target, prop, target);
+          if (prop !== "exec") return typeof member === "function" ? member.bind(target) : member;
+          return async (...[command, execOptions, context]: Parameters<ExecutionEnv["exec"]>) =>
+            target.exec(
+              command,
+              {
+                ...execOptions,
+                env: mergeEnv([...(await run(granted)).map((each) => each.env), execOptions?.env]),
+              },
+              context,
+            );
+        },
+      });
+    };
     const captured = yield* Effect.context<never>();
 
     let opened: Promise<PiHarness> | undefined;
@@ -767,6 +812,9 @@ export const Harness = <
                             Effect.runPromiseWith(base)(
                               envFor({ ...target, instanceId: storage.id }).pipe(
                                 Effect.catch((error) => Effect.die(new Error(error.message))),
+                                Effect.map((env) =>
+                                  granting(env, target.conversationId, Effect.runPromiseWith(base)),
+                                ),
                               ),
                             ),
                         }),
