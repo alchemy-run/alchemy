@@ -485,7 +485,7 @@ const base: ReadonlyArray<Group> = [
       `Nest.In.Deep.v + a`,
       `(() => { const m = new Map(); const f = () => m.set(1, a); f(); return m.size; })()`,
       `(a > 100 ? { o: { p: Option.some(1) } } : undefined)?.o.p.pipe(Option.map((n) => n))`,
-      `(() => { let x = a; x **= 2; x <<= 1; return x; })()`,
+      `(() => { let x = 2; x **= 2; x <<= 1; return x + a; })()`,
     ],
     misuse: [
       `(() => { try { return null.x; } catch { return 1; } })()`,
