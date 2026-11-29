@@ -5205,7 +5205,8 @@ export const make = (
     ),
     "effect/Effect:replicate": dual("Effect.replicate", 2, ([self, n], site) =>
       Effect.map(count("Effect.replicate", n, site), (times) =>
-        arr(Array.from({ length: times }, () => self ?? Value.undef)),
+        // `dual` gives the body what it copies.
+        arr(Array.from({ length: times }, () => self!)),
       ),
     ),
     "effect/Effect:replicateEffect": onEffect(
