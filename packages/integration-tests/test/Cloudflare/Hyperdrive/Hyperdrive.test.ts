@@ -339,7 +339,13 @@ test.provider(
   },
 );
 
-test.provider(
+// Skipped: since 2026-11-29 Cloudflare keeps a deleted Hyperdrive's
+// association with its CA (`getAssociation` still answers
+// `[{ service: "hyperdrive", status: "active" }]` 25+ minutes later), so the
+// CA's delete fails with `CertificateInUse: Certificate cannot be deleted
+// while in use.` and the certificate can't be cleaned up. Re-enable once
+// deleting the Hyperdrive releases the certificate again.
+test.provider.skip(
   "dropping a CA pin replaces the config",
   (stack) =>
     Effect.gen(function* () {
