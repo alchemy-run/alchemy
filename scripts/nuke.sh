@@ -48,7 +48,9 @@ fi
 # AWS.KMS.Key "Alchemy state store key": the state stores' own keys. They
 # encrypt the alchemy-state table and buckets, and every secret in the
 # account's state is sealed under one; scheduling one for deletion makes the
-# state table INACCESSIBLE and its secrets unreadable.
+# state table INACCESSIBLE and its secrets unreadable. Their aliases
+# (alias/alchemy-state*) go with them: deleting one makes the next state-store
+# bootstrap mint a new key instead of reusing the existing one.
 pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --exclude 'AWS.BackupSearch.SearchJob' \
   --exclude 'Cloudflare.Zone*' \
@@ -87,5 +89,6 @@ pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --filter 'resource.Type === "AWS.Logs.LogGroup" && String(resource.logGroupName).startsWith("/aws-glue/")' \
   --filter 'resource.Type === "GCP.Storage.Bucket" && String(resource.bucketName).startsWith("alchemy-state-")' \
   --filter 'resource.Type === "AWS.KMS.Key" && String(resource.description).startsWith("Alchemy state store key")' \
+  --filter 'resource.Type === "AWS.KMS.Alias" && String(resource.aliasName).startsWith("alias/alchemy-state")' \
   --filter 'resource.Type === "Daytona.ApiKey" && ["alchemy"].includes(resource.name)' \
   "$@"
