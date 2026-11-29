@@ -3394,6 +3394,7 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const cache = yield* Cache.makeWith((n) => Effect.succeed(n + a), { capacity: 2 }); return yield* Cache.get(cache, 1); })`,
       `Effect.gen(function* () { const cell = yield* SubscriptionRef.make(a); const one = yield* Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1)); const two = yield* Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1)); return [one, two]; })`,
       `Effect.gen(function* () { const cache = yield* Cache.make({ capacity: 2, lookup: (k) => Effect.succeed(k ? a : 0) }); return yield* Cache.get(cache, true); })`,
+      `Effect.gen(function* () { const cell = yield* SubscriptionRef.make(a); return yield* Effect.all([Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1)), Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1))], { concurrency: 2 }); })`,
     ],
     misuse: [
       `Effect.scoped(Effect.gen(function* () { const set = yield* FiberSet.make(); return FiberSet.run(Effect.succeed(a))(5); }))`,
@@ -3407,6 +3408,10 @@ const rest: ReadonlyArray<Group> = [
       `Effect.scoped(Effect.gen(function* () { const run = yield* FiberSet.makeRuntime(); return run(5); }))`,
     ],
     unread: [
+      [
+        `Effect.gen(function* () { const cache = yield* Cache.makeWith((n) => Effect.succeed(n + a), { capacity: 2, timeToLive: () => "bad" }); return yield* Cache.get(cache, 1); })`,
+        /./,
+      ],
       [
         `Effect.gen(function* () { const cache = yield* Cache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a), timeToLive: () => "1 second" }); return yield* Cache.get(cache, 1); })`,
         /a duration the prover cannot see/,
@@ -4035,8 +4040,12 @@ const rest: ReadonlyArray<Group> = [
       `Effect.repeat(Effect.succeed(a), Schedule.map(Schedule.recurs(2), () => Effect.succeed(1)))`,
       `Effect.scoped(Effect.gen(function* () { const hub = yield* PubSub.unbounded(); const sub = yield* PubSub.subscribe(hub); yield* PubSub.shutdown(hub); return Option.isNone(PubSub.remainingUnsafe(sub)); }))`,
       `Effect.map(Stream.runCollect(Stream.take(Stream.fromSchedule(Schedule.concatResult(Schedule.recurs(1), Schedule.recurs(1))), 3)), (all) => all.map(Result.isSuccess))`,
+      `Effect.map(Schedule.toStep(Schedule.cron(Cron.parseUnsafe("*/5 * * * *", "UTC"))), () => a)`,
+      `Effect.map(Effect.exit(Effect.failCauseSync(() => Cause.interrupt())), Exit.isFailure)`,
+      `Effect.map(Effect.exit(Effect.failCauseSync(() => Cause.die(a))), Exit.isFailure)`,
     ],
     unread: [
+      [`Effect.map(Schedule.toStep(Schedule.cron(Cron.parseUnsafe("*/5 * * * *"))), () => a)`, /./],
       [
         `Effect.map(Effect.exit(Effect.failCause(Cause.interrupt())), Exit.isFailure)`,
         /is called in a way the prover has no model for/,
@@ -4114,6 +4123,7 @@ const rest: ReadonlyArray<Group> = [
     ],
     both: [],
     misuse: [
+      `Effect.failCauseSync(() => 5)`,
       `Effect.failCause(5)`,
       `Effect.filterMap([a])`,
       `Effect.filterMapEffect([a])`,
