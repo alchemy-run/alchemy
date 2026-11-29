@@ -4335,6 +4335,9 @@ const rest: ReadonlyArray<Group> = [
       `[Number.ReducerMax.combine(a, Number.ReducerMax.initialValue), Number.ReducerMin.combine(b, Number.ReducerMin.initialValue)]`,
       `(() => { const list = MutableList.make(a, b, undefined); MutableList.remove(list); return [list.length, a]; })()`,
     ],
+    misuse: [
+      `(() => { const list = MutableList.make(a, b); MutableList.remove(list, Schema.Struct({})); return list.length; })()`,
+    ],
     unread: [
       [`Combiner.first().combine(a)`, /is called in a way the prover has no model for/],
       [
@@ -5900,6 +5903,11 @@ const shapes: ReadonlyArray<Group> = [
       `(() => { let n = 0; for (const x of nameOf(text)) n++; return n; })()`,
     ],
     unread: [
+      [
+        `(() => { const list = MutableList.make("x"); MutableList.remove(list, nameOf(text)); return list.length; })()`,
+        /./,
+      ],
+      [`Array.map(partsOf(text), async (x) => x)`, /async/],
       [`Array.contains([nameOf(text)], "x")`, /./],
       [`nameOf(text) ?? "x"`, /does not look inside/],
       [`(() => { let x = nameOf(text); x ??= "y"; return x; })()`, /does not look inside/],

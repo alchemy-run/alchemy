@@ -22,6 +22,10 @@ export const files: Readonly<Record<string, string>> = {
     `export const { left, right: renamed } = { left: 13, right: 14 };`,
     `export class Fault extends Data.TaggedError("Fault")<{ readonly n: number }> {}`,
     `export class Point extends Data.Class<{ readonly x: number }> {}`,
+    `import * as Schema from "effect/Schema";`,
+    `import * as Domain from "@alchemy.run/domain";`,
+    `export class Boxed extends Schema.Class<Boxed>("Boxed")({ n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })), text: Schema.declare((u): u is string => typeof u === "string") }) {}`,
+    `export class Pinged extends Domain.Event("Pinged", { n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) }) {}`,
     `export type Alias = number;`,
     `export interface Shape { readonly n: number }`,
     `export enum Level { Low, High }`,
@@ -30,6 +34,7 @@ export const files: Readonly<Record<string, string>> = {
     `export default function byDefault(n: number) { return n - 1; }`,
     `export const { length: stamp } = new Intl.NumberFormat("en-US").format(1234);`,
     `export const { format: grouped } = new Intl.NumberFormat("en-US");`,
+    `export const { format: formatted } = new Intl.NumberFormat("en-US");`,
     `export const { p: truth, q: whole, r: empty, s: absent } = Object.fromEntries([["p", true], ["q", 1n], ["r", null], ["s", undefined]]);`,
     `export let unset;`,
     `export namespace Inner { const hidden = 20; export const shown = hidden + 1; }`,
@@ -70,7 +75,7 @@ export const files: Readonly<Record<string, string>> = {
 /** What the aggregate's own file imports. */
 export const imports: ReadonlyArray<string> = [
   `import { one, viaHidden, double, triple, usesLocal, five, half, counter, legacy } from "./lib.ts";`,
-  `import { first, second, left, renamed, Fault, Point, Level, Space } from "./lib.ts";`,
+  `import { first, second, left, renamed, Fault, Point, Level, Space, Boxed, Pinged } from "./lib.ts";`,
   `import { one as uno2 } from "./lib.ts";`,
   `import * as Lib from "./lib.ts";`,
   `import byDefault from "./lib.ts";`,
@@ -85,7 +90,7 @@ export const imports: ReadonlyArray<string> = [
   `import { deeper } from "./barrel.ts";`,
   `import { Option as EffectOption } from "effect";`,
   `import { round } from "./loop-a.ts";`,
-  `import { stamp, grouped, truth, whole, empty, absent, unset, Inner } from "./lib.ts";`,
+  `import { stamp, grouped, formatted, truth, whole, empty, absent, unset, Inner } from "./lib.ts";`,
   `import data from "./data.json" with { type: "json" };`,
   `import * as NodePath from "node:path";`,
   `import * as NodeOs from "os";`,
@@ -117,6 +122,12 @@ export interface Case {
   readonly expression: string;
   /** What the report has to say, for a name the prover is not to read. */
   readonly unread?: RegExp;
+  /**
+   * A value a schema's class refuses: the prover takes the path that makes it
+   * to be one no input takes, where the real constructor throws. It is proved,
+   * on no path that is run.
+   */
+  readonly pruned?: true;
 }
 
 const read = (name: string, expression: string): Case => ({ name, expression });
@@ -197,6 +208,16 @@ export const cases: ReadonlyArray<Case> = [
   unread("ImportedBareBuiltin", `NodeOs.EOL.length + a`, /./),
   unread("ImportedNodeModule", `NodePath.basename("x/y") + a`, /./),
   read("StarAfterAStar", `deeper + a`),
+  // A function of the module the test names opaque: what it gives is an input the real function decides.
+  read("OpaqueFunctionOfTheModule", `Lib.formatted(1234) === "1,234" ? a : 0`),
+  unread("ExportedDataClassFromANumber", `new Point(a).x`, /./),
+  read("ExportedDataClassFromNothing", `new Point().x === undefined ? a : 0`),
+  {
+    name: "ExportedSchemaClassThatDoesNotFit",
+    expression: `new Boxed({ n: 100, text: "1" }).n`,
+    pruned: true,
+  },
+  { name: "ExportedEventThatDoesNotFit", expression: `new Pinged({ n: 100 }).n`, pruned: true },
   read("NamespaceAlias", `Lib.half + a`),
   read("NamespaceReExportedDefault", `Barrel.theDefault + a`),
   read("NamespaceDestructured", `Lib.renamed + Lib.first + a`),

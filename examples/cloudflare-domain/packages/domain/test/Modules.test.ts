@@ -31,7 +31,10 @@ it.effect(
       const fixture: { readonly Bench: Parameters<typeof Prove.report>[0] } = yield* Effect.promise(
         () => import(/* @vite-ignore */ url.href),
       );
-      const report = yield* Prove.report(fixture.Bench, { source: url });
+      const lib: { readonly formatted: (n: number) => string } = yield* Effect.promise(
+        () => import(/* @vite-ignore */ url.href.replace("Bench.aggregate.ts", "lib.ts")),
+      );
+      const report = yield* Prove.report(fixture.Bench, { source: url, opaque: [lib.formatted] });
       const verdicts = new Map(report.commands.map((command) => [command.command, command.schema]));
       const reasonOf = (name: string) => {
         const verdict = verdicts.get(name);
@@ -49,7 +52,7 @@ it.effect(
       expect(report.agreement.differs).toEqual([]);
       expect(report.agreement.uncompared).toBe(0);
       expect(report.agreement.compared).toBeGreaterThanOrEqual(
-        cases.filter((each) => !each.unread).length,
+        cases.filter((each) => !each.unread && !each.pruned).length,
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   120_000,

@@ -1433,7 +1433,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
     args: ReadonlyArray<V>,
     site: Site,
   ) {
+    // A class is made only of a class the prover read, and so is what it extends.
     const read = classes.get(cls);
+    /* v8 ignore if -- @preserve */
     if (!read) return yield* fail(site, "extends a class the prover cannot read");
     const constructor = membersOf(read).find(
       (each) => each.type === "MethodDefinition" && each.kind === "constructor",
@@ -2689,8 +2691,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
     if (Symbolic.typeOf(cls.value) !== undefined && typeof declared === "object" && declared) {
       // A schema's class refuses fields its schema does not allow, and knows its own tag.
       for (const [key, schema] of Object.entries(declared)) {
-        const ast = Symbolic.typeOf(schema);
-        if (!ast) continue;
+        // Every field a schema's class declares is a schema.
+        const ast = Symbolic.typeOf(schema)!;
         if (key === "_tag" && ast._tag === "Literal" && typeof ast.literal === "string")
           fields._tag = Value.str(ast.literal);
         const field = fields[key];
@@ -3003,6 +3005,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
       case "CallExpression": {
         if (node.callee.type === "Super") {
           const parent = thisOf(env, "~super");
+          // `super()` is written in a class that extends another, which the prover read to read this one.
+          /* v8 ignore if -- @preserve */
           if (!parent) return yield* fail(site, "calls super where the prover cannot read it");
           const given: Array<V> = [];
           for (const argument of node.arguments as ReadonlyArray<Node>)
