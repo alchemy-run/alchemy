@@ -375,6 +375,9 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `class Tick extends Domain.Event("Tick", { n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) }) {}`,
+      `class SchemaBox extends Schema.Class("SchemaBox")({ n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })), any: Schema.Unknown }) {}`,
+      `class DataBox extends Data.Class {}`,
       `class WithBody extends Data.Class { get two() { return 2; } }`,
       `namespace NSa { export const y = 1; } namespace NSb { import Z = NSa.y; export const z = Z + 1; }`,
       `class Plain2 {}`,
@@ -500,6 +503,9 @@ const base: ReadonlyArray<Group> = [
       `(() => { class Local {} return new Local() ? a : 0; })()`,
     ],
     misuse: [
+      `new Tick({ n: 100 })`,
+      `new SchemaBox({ n: 100, any: 1 })`,
+      `new DataBox(5)`,
       `Array.contains([Schema.Struct({})], 1)`,
       `[...Trie.make(["k", 1])].length + a`,
       `[...Iterable.range(1, 3)].length + a`,
@@ -604,6 +610,8 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`a / 2 < 0.5`, /compares a division/],
+      [`0.5 < a / 2`, /compares a division/],
       [`new WithBody({}).two + a`, /./],
       [`NSb.z + a`, /uses a TSImportEqualsDeclaration/],
       [`new S5().k() + a`, /uses a Super/],
