@@ -709,10 +709,12 @@ const judged = (
   run: Run,
   condition: string,
   replay: (model: Model) => Effect.Effect<Verdict, Verdict>,
+  /** Terms to read back with the inputs, for the replay. */
+  reads: ReadonlyArray<Smt.Term> = [],
 ): Effect.Effect<Verdict, Smt.SolverError> =>
   condition === "true"
     ? Effect.succeed<Verdict>({ _tag: "Proved" })
-    : solve(solver, run, condition).pipe(
+    : solve(solver, run, condition, reads).pipe(
         Effect.flatMap((answer): Effect.Effect<Verdict> =>
           answer._tag === "Unsat"
             ? Effect.succeed({ _tag: "Proved" })
@@ -943,7 +945,16 @@ export const checkDecision = (
   run: Run,
   step: DecisionStep,
   condition: string,
-): Effect.Effect<Verdict, Smt.SolverError> =>
-  judged(solver, run, condition, (model) =>
-    replayDecision(decision, aggregates, kept, run, step, model),
+): Effect.Effect<Verdict, Smt.SolverError> => {
+  // An id `keyOf` computes is a term of its own, not an input: read it back with the inputs,
+  // so the replay names the stream the real `keyOf` reads.
+  const ids = new Map<string, Smt.Term>();
+  for (const slot of step.slots) computed(slot.id, ids);
+  return judged(
+    solver,
+    run,
+    condition,
+    (model) => replayDecision(decision, aggregates, kept, run, step, model),
+    [...ids.values()].filter((term) => !run.declarations.has(term.text)),
   );
+};
