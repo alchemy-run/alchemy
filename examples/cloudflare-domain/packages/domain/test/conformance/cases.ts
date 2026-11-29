@@ -3994,6 +3994,10 @@ const rest: ReadonlyArray<Group> = [
       `Effect.provideService(Effect.provideServiceEffect(Effect.map(Rate, (r) => r.percent), Rate, Effect.succeed({ percent: 1 })), Rate, { percent: a })`,
     ],
     unread: [
+      [
+        `Effect.timeoutOption(Effect.whileLoop({ while: () => true, body: () => Effect.void, step: () => {} }), "50 millis")`,
+        /more than/,
+      ],
       [`Effect.updateService(Effect.succeed(a), Rate, (r) => r)`, /./],
       [
         `Stream.runCollect(Stream.fromIterable((function* () { yield; yield a; })()))`,

@@ -2182,6 +2182,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
               );
               continue;
             }
+            // A pattern of an object has properties and a rest, and nothing else.
+            /* v8 ignore if -- @preserve */
             if (property.type !== "Property")
               return yield* fail(site, "destructures in a way the prover does not read");
             const named = property.computed
@@ -2455,14 +2457,16 @@ export const make = (given: Loader, run: Run): Interpreter => {
     if (generator) {
       const items: Array<V> = [];
       return Effect.as(
-        through(generator, (item) =>
-          items.length >= MAX_TURNS
-            ? fail(site, `goes over a generator that has not ended after ${MAX_TURNS} values`)
-            : Effect.sync(() => {
-                items.push(item);
-                return true;
-              }),
-        ),
+        through(generator, (item) => {
+          // A generator gone over to its end that does not end does not end in the code either.
+          /* v8 ignore if -- @preserve */
+          if (items.length >= MAX_TURNS)
+            return fail(site, `goes over a generator that has not ended after ${MAX_TURNS} values`);
+          return Effect.sync(() => {
+            items.push(item);
+            return true;
+          });
+        }),
         items,
       );
     }
@@ -3494,6 +3498,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
             break;
           case "ForOfStatement":
           case "ForInStatement": {
+            // `for await` is written only in an async function, which the prover does not read.
+            /* v8 ignore if -- @preserve */
             if (statement.await) return yield* reaches(site, "loops with for await");
             const subject = forced(yield* evaluate(statement.right, env));
             const generator =
