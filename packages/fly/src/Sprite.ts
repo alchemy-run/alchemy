@@ -155,7 +155,8 @@ export type SpriteRuntimeContext = FlyHostRuntimeContext;
  *
  * `main: import.meta.url` is the bundle entrypoint. Alchemy bundles
  * this file with Rolldown, writes it onto the Sprite, and runs it as
- * a Sprite service on {@link port}. Auth is `FLY_API_TOKEN`.
+ * a Sprite service on {@link port}. Auth is a Sprites token (`SPRITES_TOKEN`,
+ * or `spritesToken` in the Fly profile): the Sprites API rejects a Fly token.
  *
  * **Example:** Class + main
  * ```typescript
