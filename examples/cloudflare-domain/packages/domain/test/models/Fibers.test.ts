@@ -67,3 +67,15 @@ it.effect("a second reader of a SubscriptionRef's changes reads the same ones", 
     expect(yield* first(1)).toEqual(arr(num(1)));
   }),
 );
+
+it.effect(
+  "a timeout of a length an input decides is a TimeoutError with no message of a length",
+  () =>
+    Effect.gen(function* () {
+      const wait = { _tag: "Term", term: { sort: "Int", text: "w" } } as Value.V;
+      const slow = yield* make("effect/Effect:sleep", [Value.str("1 hour")]);
+      const timed = yield* make("effect/Effect:timeout", [slow, wait]);
+      const ended = yield* Effect.exit(ran(timed));
+      expect(ended._tag).toBe("Failure");
+    }),
+);

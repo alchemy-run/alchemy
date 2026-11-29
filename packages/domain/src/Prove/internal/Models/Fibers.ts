@@ -5960,6 +5960,8 @@ export const make = (
                   Effect.sync(() => void host.provided.set(tag.value, updated)),
                   Effect.addFinalizer(() =>
                     Effect.sync(() => {
+                      // A scope's finalizers run last in, first out: what changed it since is put back first.
+                      /* v8 ignore else -- @preserve */
                       if (host.provided.get(tag.value) === updated)
                         host.provided.set(tag.value, before);
                     }),
