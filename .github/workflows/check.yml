@@ -17,6 +17,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The Domain prover's conformance, misuse and model tests, with its gate of
+  # every function and branch. Its own job: it runs for over ten minutes.
+  prover:
+    name: Domain prover
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - name: Setup pnpm, Node.js, Bun and install dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      # Emits distilled's `lib/`, which the packages the tests import resolve under Node.
+      - name: Build
+        run: pnpm typecheck
+
+      - name: Run Domain prover tests
+        run: pnpm -C examples/cloudflare-domain/packages/domain test:coverage
+
   check:
     name: Check
     runs-on: blacksmith-8vcpu-ubuntu-2404
