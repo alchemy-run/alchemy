@@ -35,5 +35,9 @@ export const makeDurableObjectBridge = (
     // doesn't, and its call starts a trace of its own.
     rpcArgs: takeRpcTraceContext,
   });
-  return (className: string) => bridge(className);
+  // Cloudflare's native RPC requires methods to exist on the Durable Object
+  // instance. The proxy dispatch mode only synthesizes methods from its `get`
+  // trap, which Cloudflare may reject as an unimplemented RPC method. Static
+  // dispatch materializes the Effect shape onto the instance after it builds.
+  return (className: string) => bridge(className, { dispatch: "static" });
 };
