@@ -111,11 +111,11 @@ const forward = async (
   if (granted !== undefined && granted !== decodeURIComponent(id)) {
     return new Response("forbidden", { status: 403 });
   }
-  const upstream = held.origins.get(decodeURIComponent(id));
-  if (upstream === undefined) {
+  const upstream = await Effect.runPromise(held.origin(decodeURIComponent(id)));
+  if (Option.isNone(upstream)) {
     return new Response(`the gateway forwards no origin ${id}`, { status: 404 });
   }
-  const exit = await Effect.runPromiseExit(upstream.pipe(Effect.provideContext(services)));
+  const exit = await Effect.runPromiseExit(upstream.value.pipe(Effect.provideContext(services)));
   if (!Exit.isSuccess(exit)) {
     return new Response(String(Cause.squash(exit.cause)), { status: 502 });
   }
@@ -165,7 +165,7 @@ export const serve = (
 ) => {
   let construction: Promise<Context.Context<never>> | undefined;
   // What this instance's Construction builds for the sandbox.
-  const held = makeHeld();
+  const held = Effect.runSync(makeHeld);
 
   const construct = (env: Record<string, unknown>) => {
     globalThis.__ALCHEMY_RUNTIME__ = true;
@@ -231,11 +231,12 @@ export const serve = (
       return forward(request, url, held, services, granted);
     }
     const key = decodeURIComponent(url.pathname.slice(1));
-    if (!held.clients.has(key)) {
+    const kept = await Effect.runPromise(held.client(key));
+    if (Option.isNone(kept)) {
       return new Response(`the gateway holds no binding ${key}`, { status: 404 });
     }
     const { path, args } = await readCall(request);
-    let target: any = held.clients.get(key);
+    let target: any = kept.value;
     let owner: unknown;
     for (const name of path) {
       // A name like `constructor` or `__proto__` must not reach a prototype.

@@ -38,6 +38,7 @@ import type { Rpc } from "./Rpc.ts";
 import { ServerHost, type ProcessContext } from "./Runtime/Process.ts";
 import {
   CurrentRuntimeContext,
+  gatewayOf,
   RuntimeContext,
   sanitizeKey,
   type BaseRuntimeContext,
@@ -630,9 +631,10 @@ export const Platform = <
                             const output = Output.literal(Redacted.make(node.value));
                             // Under a sandbox gateway the program's Construction also
                             // runs in the gateway, which reads the same config.
+                            const gateway = yield* gatewayOf(ctx);
                             yield* (
-                              (ctx?.gateway?.phase === "plan"
-                                ? ctx.gateway.set(key, output, { sandbox: true })
+                              (gateway?.phase === "plan"
+                                ? gateway.set(key, output, { sandbox: true })
                                 : ctx?.set(key, output)) ?? Effect.void
                             );
                           }

@@ -721,7 +721,7 @@ Write gateway code in a binding only for these cases:
 
 `globalThis.__ALCHEMY_GATEWAY__` is a bundler define like `__ALCHEMY_RUNTIME__`: `true` in a gateway's bundle, `false` in every other, `undefined` in unbundled source. Put everything only a gateway runs behind **one** `if (globalThis.__ALCHEMY_GATEWAY__)` at the top of the binding's function, and return the gateway's client from it, so that code and its helpers are removed from every other bundle. Never test the flag inside a nested expression or a helper, and never assign it.
 
-A gateway keeps no module-level state. What an instance holds is the `Gateway.Held` service its entry provides to Construction: a binding reaches it through `Gateway.bind` and `Gateway.proxy`, and a Layer that keeps something of its own for the sandbox calls `gateway.register(key, client)` on the runtime context's gateway. The request being answered is `Gateway.Serving`.
+A gateway keeps no module-level state, and what must change lives in an Effect `Ref`, never in an exported `Map`, a mutable object, or a field assigned on the runtime context. What an instance holds is the `Gateway.Held` service its entry provides to Construction: a binding reaches it through `Gateway.bind` and `Gateway.proxy`, and a Layer that keeps something of its own for the sandbox calls `gateway.register(key, client)`. What gateway Layers decide about a host (its gateway, `Gateway.only`'s scope, `Gateway.Unprotected`) is one `Ref` on the host's context: read it with `gatewayOf(ctx)` and `gatewayStateOf(ctx)` from `alchemy/RuntimeContext`, and change it with `Ref.update` on `gatewayStateRef(ctx)`. The request being answered is `Gateway.Serving`.
 
 ```ts
 return Effect.fn(function* (repo: Repository) {

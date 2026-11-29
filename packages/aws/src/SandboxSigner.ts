@@ -3,11 +3,12 @@ import { Region, type RegionName } from "@distilled.cloud/aws/Region";
 import { Signer, unsignedCredentials, type SignRequest } from "@distilled.cloud/aws/Signer";
 import * as SigV4 from "@distilled.cloud/aws/SigV4";
 import * as Gateway from "alchemy/Gateway";
-import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
+import { CurrentRuntimeContext, gatewayOf } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 
 /** The gateway's signer, as the sandbox calls it. */
 const SIGNER = "AWS.SandboxSigner";
@@ -57,7 +58,7 @@ export const SandboxSigner: Layer.Layer<never, never, Gateway.Gateway> = Layer.e
     // The gateway is installed on the sandbox before this Layer is built.
     yield* Gateway.Gateway;
     if (!globalThis.__ALCHEMY_RUNTIME__) return;
-    const gateway = (yield* CurrentRuntimeContext)?.gateway;
+    const gateway = yield* gatewayOf(yield* CurrentRuntimeContext);
     if (globalThis.__ALCHEMY_GATEWAY__) {
       if (gateway?.phase !== "gateway") return;
       // Kept beside the bindings' clients, for the sandbox to call.
@@ -86,6 +87,6 @@ export const SandboxSigner: Layer.Layer<never, never, Gateway.Gateway> = Layer.e
     );
     // Every AWS binding is built in the sandbox, with its requests signed
     // by the gateway.
-    gateway.direct = (id) => (id.startsWith("AWS.") ? signed : undefined);
+    yield* Ref.set(gateway.direct, (id: string) => (id.startsWith("AWS.") ? signed : undefined));
   }),
 );

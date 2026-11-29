@@ -7,7 +7,7 @@ import type { Input } from "./Input.ts";
 import * as Output from "./Output.ts";
 import { describeDataPlane, type DataPlaneResolution } from "./Provider.ts";
 import { isResource, type ResourceLike } from "./Resource.ts";
-import { CurrentRuntimeContext } from "./RuntimeContext.ts";
+import { CurrentRuntimeContext, gatewayOf } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
 import { taggedFunction } from "./Util/effect.ts";
 
@@ -301,12 +301,12 @@ const describeResolution = (plane: DataPlaneResolution): string => {
  * both reject `undefined`.
  */
 export const Host: Effect.Effect<ResourceLike | undefined> = Effect.flatMap(
-  CurrentRuntimeContext,
-  (ctx) =>
+  Effect.flatMap(CurrentRuntimeContext, gatewayOf),
+  (gateway) =>
     // A sandbox's bindings attach to its gateway, not to the sandbox, and
     // are built there under the same host.
-    ctx?.gateway?.phase === "plan" || ctx?.gateway?.phase === "gateway"
-      ? Effect.succeed(ctx.gateway.self as ResourceLike)
+    gateway?.phase === "plan" || gateway?.phase === "gateway"
+      ? Effect.succeed(gateway.self as ResourceLike)
       : Effect.serviceOption(Self as unknown as Context.Service<ResourceLike, ResourceLike>).pipe(
           Effect.map(Option.getOrUndefined),
         ),

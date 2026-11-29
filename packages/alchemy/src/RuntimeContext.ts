@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import type { HttpEffect } from "./Http.ts";
 import type { Output } from "./Output.ts";
 
@@ -56,11 +57,16 @@ export interface BaseRuntimeContext {
    */
   inputGate?: boolean;
   /**
-   * Set during Construction by a sandbox gateway Layer (see `Gateway.ts`):
-   * every binding of this host is built with the gateway as its host, and
-   * the sandbox gets a client that calls it there.
+   * What sandbox gateway Layers decide about this host during Construction
+   * (see `Gateway.ts`). Read with {@link gatewayOf} and
+   * {@link gatewayStateOf}, changed through {@link gatewayStateRef}.
    */
-  gateway?: GatewayContext;
+  readonly gatewayState?: Ref.Ref<GatewayState>;
+  /**
+   * On a context one binding is built with: the gateway as that binding
+   * sees it, in place of the host's.
+   */
+  readonly gatewayView?: { readonly gateway: GatewayContext | undefined };
   /**
    * Set by a sandbox platform whose network policy can add a header to
    * requests leaving the sandbox. Its gateway is then bound onto it
@@ -83,14 +89,6 @@ export interface BaseRuntimeContext {
   trusted?: boolean;
   /** The host's own context, on a context one binding is built with. */
   root?: BaseRuntimeContext;
-  /** Set by `Gateway.Unprotected`: bindings may keep their secrets in this sandbox. */
-  unprotected?: boolean;
-  /** Set by `Gateway.only`: the bindings (by id) that run in the gateway. */
-  gatewayScope?: ReadonlySet<string>;
-  /** Which binding bound each value (by key), kept during Construction. */
-  boundBy?: Map<string, string>;
-  /** What a gateway took over from this host (by key), as it was bound. */
-  adopted?: Map<string, Output>;
   /**
    * Mint an OIDC ID token for `audience`, signed by the host's platform
    * (a Fly Machine's `/.fly/api`). Present only on hosts whose platform
@@ -99,6 +97,60 @@ export interface BaseRuntimeContext {
    */
   oidcToken?: (audience: string) => Effect.Effect<Redacted.Redacted<string>, OidcTokenError>;
 }
+
+/** What sandbox gateway Layers have decided about a host. */
+export interface GatewayState {
+  /**
+   * The host's gateway, once a gateway Layer installed it: every binding of
+   * the host is built with the gateway as its host, and the sandbox gets a
+   * client that calls it there.
+   */
+  readonly gateway: GatewayContext | undefined;
+  /** Set by `Gateway.Unprotected`: bindings may keep their secrets in this sandbox. */
+  readonly unprotected: boolean;
+  /** Set by `Gateway.only`: the bindings (by id) that run in the gateway. */
+  readonly scope: ReadonlySet<string> | undefined;
+  /** Which binding bound each value (by key). */
+  readonly boundBy: ReadonlyMap<string, string>;
+  /** What a gateway took over from this host (by key), as it was bound. */
+  readonly adopted: ReadonlyMap<string, Output>;
+}
+
+/** A host no gateway Layer has touched. */
+export const emptyGatewayState: GatewayState = {
+  gateway: undefined,
+  unprotected: false,
+  scope: undefined,
+  boundBy: new Map(),
+  adopted: new Map(),
+};
+
+/**
+ * The host's gateway state, to change. A platform builds its context as a
+ * plain object, so the `Ref` is made here the first time a gateway Layer
+ * needs it, and kept on the host's context.
+ */
+export const gatewayStateRef = (ctx: BaseRuntimeContext): Effect.Effect<Ref.Ref<GatewayState>> =>
+  Effect.sync(() => {
+    const host = (ctx.root ?? ctx) as { gatewayState?: Ref.Ref<GatewayState> };
+    return (host.gatewayState ??= Ref.makeUnsafe(emptyGatewayState));
+  });
+
+/** What gateway Layers have decided about the host this context belongs to. */
+export const gatewayStateOf = (ctx: BaseRuntimeContext): Effect.Effect<GatewayState> => {
+  const state = (ctx.root ?? ctx).gatewayState;
+  return state === undefined ? Effect.succeed(emptyGatewayState) : Ref.get(state);
+};
+
+/** The gateway as this context's Construction sees it. */
+export const gatewayOf = (
+  ctx: BaseRuntimeContext | undefined,
+): Effect.Effect<GatewayContext | undefined> =>
+  ctx === undefined
+    ? Effect.succeed(undefined)
+    : ctx.gatewayView !== undefined
+      ? Effect.succeed(ctx.gatewayView.gateway)
+      : Effect.map(gatewayStateOf(ctx), (state) => state.gateway);
 
 /**
  * A sandbox's gateway, as the phase a program's Construction is running in
@@ -141,7 +193,7 @@ export type GatewayContext =
        * lets the sandbox send a request itself with something the gateway
        * hands it (a signature), such as `AWS.SandboxSigner`.
        */
-      direct?: (id: string) => Layer.Layer<any> | undefined;
+      readonly direct: Ref.Ref<((id: string) => Layer.Layer<any> | undefined) | undefined>;
       /** Call `path` on the client the gateway holds under `key`. */
       readonly call: (
         key: string,
@@ -164,23 +216,21 @@ export const secretInSandbox = (
   ctx: BaseRuntimeContext,
   key: string,
   value: unknown,
-): SecretInSandbox | undefined => {
+): Effect.Effect<SecretInSandbox | undefined> => {
   const host = ctx.root ?? ctx;
-  if (
-    !Redacted.isRedacted(value) ||
-    host.sandbox !== true ||
-    ctx.trusted === true ||
-    host.gateway !== undefined ||
-    host.unprotected === true
-  ) {
-    return undefined;
+  if (!Redacted.isRedacted(value) || host.sandbox !== true || ctx.trusted === true) {
+    return Effect.succeed(undefined);
   }
-  return new SecretInSandbox({
-    message:
-      `${host.boundBy?.get(key) ?? "A binding"} would put a credential (${key}) in the sandbox ${host.id}, where the code it runs can read it. ` +
-      "Provide a gateway Layer to the sandbox's binding Layers (Cloudflare.Workers.SandboxGateway, AWS.Lambda.SandboxGateway, …), " +
-      "or Gateway.Unprotected if the sandbox only runs your own code.",
-  });
+  return Effect.map(gatewayStateOf(ctx), (state) =>
+    state.gateway !== undefined || state.unprotected
+      ? undefined
+      : new SecretInSandbox({
+          message:
+            `${state.boundBy.get(key) ?? "A binding"} would put a credential (${key}) in the sandbox ${host.id}, where the code it runs can read it. ` +
+            "Provide a gateway Layer to the sandbox's binding Layers (Cloudflare.Workers.SandboxGateway, AWS.Lambda.SandboxGateway, …), " +
+            "or Gateway.Unprotected if the sandbox only runs your own code.",
+        }),
+  );
 };
 
 /** The host's platform did not issue an OIDC token. */
