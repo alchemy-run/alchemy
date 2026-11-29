@@ -375,6 +375,7 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `namespace Nest { export namespace In.Deep { export const v = 2; } }`,
       `const Anon = class { constructor(n) { this.n = n; } };`,
       `class FromAnon extends Anon { twice() { return this.n * 2; } }`,
       `class Boxed { constructor(readonly n = 1) {} }`,
@@ -481,8 +482,12 @@ const base: ReadonlyArray<Group> = [
       `(() => { let x = 0; for (x of (function* () { yield a; })()) {} return x; })()`,
       `(() => { ; return a; })()`,
       `(() => { const o = { x: 1 }; const f = () => { delete o.x; }; f(); return [o, a]; })()`,
+      `Nest.In.Deep.v + a`,
+      `(() => { const m = new Map(); const f = () => m.set(1, a); f(); return m.size; })()`,
     ],
     misuse: [
+      `(() => { try { return null.x; } catch { return 1; } })()`,
+      `(() => { try { return undefined.x; } catch { return 1; } })()`,
       `/a/g.sticky`,
       `Math.max(...5)`,
       `[...5]`,
@@ -568,6 +573,14 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [
+        `(() => { const make = () => new Map(); const m = make(); m.set(1, a); return m.size; })()`,
+        /changes a value it was given/,
+      ],
+      [
+        `(() => { const make = () => ({ x: 1 }); const o = make(); delete o.x; return [o, a]; })()`,
+        /changes a value it was given/,
+      ],
       [`(() => { const o = {}; [o.x] = [a]; return o; })()`, /./],
       [`(() => { let x = 0; (x as number) = a; return x; })()`, /./],
       [`a ^ 1`, /./],
@@ -5669,6 +5682,7 @@ const shapes: ReadonlyArray<Group> = [
       `shape.note.pipe(Option.getOrElse(() => 0))`,
     ],
     misuse: [
+      `Kind.make({ _tag: "Bad" })`,
       `Option.match(shape.note, 5)`,
       `new Kind()`,
       `Kind.match({ Good: () => 1 })({ _tag: "Other" })`,

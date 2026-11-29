@@ -197,6 +197,7 @@ export const cases: ReadonlyArray<Case> = [
   unread("ImportedBareBuiltin", `NodeOs.EOL.length + a`, /./),
   unread("ImportedNodeModule", `NodePath.basename("x/y") + a`, /./),
   read("StarAfterAStar", `deeper + a`),
+  read("NamespaceExportReadFromTheModule", `Lib.stamp + a`),
   read("ImportedFromEffect", `EffectOption.getOrElse(EffectOption.some(a), () => 0)`),
   read("OwnEmptySubclass", `new Bare(a).n`),
   unread("OwnUnreadable", `unreadable.length + a`, /./),

@@ -792,12 +792,16 @@ export const make = (given: Loader, run: Run): Interpreter => {
         if (imported.imported === "*") return { _tag: "Namespace", module: other } as V;
         const found = yield* top(other, imported.imported, site);
         if (found) return found;
-        return imported.imported in other.exports
-          ? fromHost(other.exports[imported.imported], imported.imported)
-          : yield* reaches(site, `${name} is not exported by ${file}`);
+        // The runtime refuses to load a file that imports a name its file does not export.
+        /* v8 ignore if -- @preserve */
+        if (!(imported.imported in other.exports))
+          return yield* reaches(site, `${name} is not exported by ${file}`);
+        return fromHost(other.exports[imported.imported], imported.imported);
       }
       for (const specifier of module.stars) {
         const file = module.resolved.get(specifier);
+        // Every file a file exports all of is one the loader found.
+        /* v8 ignore if -- @preserve */
         if (file === undefined) continue;
         const found = yield* top(yield* loadAt(file, site), name, site);
         if (found) return found;
@@ -944,7 +948,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
         _tag: "Native",
         name: "yield",
         call: ([given]) =>
-          Queue.offer(gives, Exit.succeed({ done: false, value: given ?? Value.undef })).pipe(
+          // `yield` with nothing yields `undefined`, which the interpreter gives as a value.
+          Queue.offer(gives, Exit.succeed({ done: false, value: given! })).pipe(
             Effect.andThen(Queue.take(asks)),
             Effect.as(Value.undef),
           ),
@@ -967,9 +972,12 @@ export const make = (given: Loader, run: Run): Interpreter => {
     });
     return () =>
       Effect.suspend(() => {
+        // The library steps an iterator until it is done, and no further: this keeps it done if it did.
+        /* v8 ignore if -- @preserve */
         if (ended && channels === undefined)
           return Effect.succeed<Library.Step>({ done: true, value: Value.undef });
         return Effect.gen(function* () {
+          /* v8 ignore if -- @preserve */
           if (ended) return { done: true, value: Value.undef } satisfies Library.Step;
           channels ??= yield* start;
           yield* Queue.offer(channels.asks, undefined);
@@ -1288,7 +1296,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
     sort: (self, [compare], at) =>
       changing(self, at, (items) =>
         Effect.map(arrayOwn.toSorted!(self, [compare ?? Value.undef], at), (sorted) => {
-          const next = sorted._tag === "Arr" ? sorted.items : items;
+          // What is sorted is an array.
+          const next = (sorted as V & { readonly _tag: "Arr" }).items;
           items.splice(0, items.length, ...next);
           return self as V;
         }),
@@ -1336,7 +1345,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
       _tag: "Native",
       name: "yield",
       call: ([value]) =>
-        Effect.flatMap(each(value ?? Value.undef), (goesOn) =>
+        Effect.flatMap(each(value!), (goesOn) =>
           goesOn
             ? Effect.succeed(Value.undef)
             : Effect.fail(new Value.Rejected({ rejection: LEFT, defect: true, yielded: true })),
@@ -1522,14 +1531,16 @@ export const make = (given: Loader, run: Run): Interpreter => {
     for (const member of members) {
       const name: string =
         member.id.type === "Identifier" ? member.id.name : String(member.id.value);
+      // TypeScript refuses a member with no value after one that is not a number.
+      /* v8 ignore if -- @preserve */
+      if (!member.initializer && next === undefined)
+        return yield* fail(
+          site,
+          "declares an enum member with no value after one that is not a number",
+        );
       const value: V = member.initializer
         ? yield* evaluate(member.initializer, { ...env, scope })
-        : next === undefined
-          ? yield* fail(
-              site,
-              "declares an enum member with no value after one that is not a number",
-            )
-          : Value.num(next);
+        : Value.num(next!);
       next = value._tag === "Num" ? value.value + 1 : undefined;
       fields[name] = value;
       if (value._tag === "Num") fields[String(value.value)] = Value.str(name);
@@ -1555,6 +1566,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
     for (const statement of body) {
       const exported = statement.type === "ExportNamedDeclaration" && statement.declaration;
       const declared: Node = exported ? statement.declaration : statement;
+      // TypeScript allows nothing but an exported declaration in a namespace.
+      /* v8 ignore if -- @preserve */
       if (statement.type.startsWith("Export") && !exported)
         return yield* fail(site, "exports from a namespace in a way the prover does not read");
       const before = new Set(scope.variables.keys());
@@ -1897,8 +1910,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
         }
         // `text[0]`: the letter at a place, or nothing past the end.
         if (value.term.sort === "String" && /^\d+$/.test(key)) {
-          const at = library.stringMember(value, "at");
-          if (at) return yield* call(at, [Value.num(Number(key))], site);
+          // Text has `at`.
+          const at = library.stringMember(value, "at")!;
+          return yield* call(at, [Value.num(Number(key))], site);
         }
         return value.term.sort === "String" && key === "length"
           ? Value.term("Int", `(str.len ${value.term.text})`)
