@@ -1,7 +1,8 @@
+import * as Kit from "@alchemy.run/domain/Prove/internal/Kit";
 import * as Value from "@alchemy.run/domain/Prove/internal/Value";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { call, make, num, obj, outcome, ran, site } from "./harness.ts";
+import { arr, call, make, num, obj, outcome, ran, site } from "./harness.ts";
 
 // Models of fibers, effects and transactional cells, given what a table
 // cannot write: a curried call given nothing, and a value of the wrong kind.
@@ -32,4 +33,23 @@ it.effect("a permit taken if there is one, given what is not an effect, is repor
     );
     expect(yield* outcome(guarded.call([num(5)], site))).toMatch(W);
   }),
+);
+
+it.effect(
+  "a lock given what is not a lock, and a map made of what is not a map, are reported",
+  () =>
+    Effect.gen(function* () {
+      const locked = native(yield* make("effect/TxReentrantLock:withLock", [yield* succeed(1)]));
+      expect(yield* outcome(locked.call([num(5)], site))).toMatch(W);
+      const map = yield* call("effect/TxHashMap:make", [arr(num(1), num(2))]);
+      const five = Kit.native(
+        "five",
+        () => make("effect/Effect:succeed", [num(5)]) as Value.Eval<Value.V>,
+      );
+      expect(yield* run("effect/TxHashMap:flatMap", [map, five])).toMatch(W);
+      // A key left out comes with no hash: that is no hash of the key.
+      expect(yield* run("effect/TxHashMap:getHash", [map])).toMatch(
+        /a hash that is not the key's own/,
+      );
+    }),
 );

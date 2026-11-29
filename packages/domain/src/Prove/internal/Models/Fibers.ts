@@ -3971,14 +3971,16 @@ export const make = (
     // By a key and its hash: the prover finds a key by what it is, so the hash has to be the key's.
     "effect/TxHashMap:getHash": stored("TxHashMap", "getHash", (before, [key, hash], site) =>
       Effect.flatMap(sameHash("TxHashMap.getHash", key, hash, site), () =>
-        Effect.map(lib("effect/HashMap:get", [before, key ?? Value.undef], site), (gives) => ({
+        // `sameHash` has checked the key, which has a hash.
+        Effect.map(lib("effect/HashMap:get", [before, key!], site), (gives) => ({
           gives,
         })),
       ),
     ),
     "effect/TxHashMap:hasHash": stored("TxHashMap", "hasHash", (before, [key, hash], site) =>
       Effect.flatMap(sameHash("TxHashMap.hasHash", key, hash, site), () =>
-        Effect.map(lib("effect/HashMap:has", [before, key ?? Value.undef], site), (gives) => ({
+        // `sameHash` has checked the key, which has a hash.
+        Effect.map(lib("effect/HashMap:has", [before, key!], site), (gives) => ({
           gives,
         })),
       ),
