@@ -490,7 +490,6 @@ const base: ReadonlyArray<Group> = [
       `(() => { const m = new Map(); const f = () => m.set(1, a); f(); return m.size; })()`,
       `(a > 100 ? { o: { p: Option.some(1) } } : undefined)?.o.p.pipe(Option.map((n) => n))`,
       `(() => { let x = 2; x **= 2; x <<= 1; return x + a; })()`,
-      `new S5().k() + a`,
     ],
     misuse: [
       `new Plain3({}).m()`,
@@ -581,6 +580,7 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`new S5().k() + a`, /uses a Super/],
       [`({ m() { return super.toString; } }).m() === undefined ? a : a`, /uses super/],
       [`new Sup3().w2 + a`, /uses super/],
       [`new DataWithCtor(a).n`, /./],
