@@ -60,6 +60,7 @@ packages/cloudflare-runtime/src/rolldown/out/
 .cache
 .turbo
 coverage
+.vitest
 test-results
 .bundle-benchmark
 packages/alchemy/docs

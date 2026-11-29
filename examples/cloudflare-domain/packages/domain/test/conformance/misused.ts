@@ -13,5 +13,7 @@ export const misused = (part: number, parts: number) => {
     ...misuseGroups(process.env.MISUSE_MODULES?.split(",")),
     ...(process.env.MISUSE_MODULES ? [] : libraryRunGroups()),
   ];
-  check(groups.filter((_, index) => index % parts === part));
+  const mine = groups.filter((_, index) => index % parts === part);
+  if (mine.length === 0) return it.skip("no misuse table falls in this part", () => {});
+  check(mine);
 };

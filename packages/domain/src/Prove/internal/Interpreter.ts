@@ -499,7 +499,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     now: undefined,
     models: new Map(),
   };
-  const tops = new Map<string, V>();
+  const tops = new Map<string, Map<string, V>>();
   const roots = new Map<Module, Env>();
   /**
    * The calls being run, innermost last. `0` stands for a file's own
@@ -678,16 +678,20 @@ export const make = (given: Loader, run: Run): Interpreter => {
   };
 
   /** A top-level name of a module: a declaration, an import, or a runtime export. */
-  const top: (module: Module, name: string, site: Site) => Eval<V | undefined> = Effect.fnUntraced(
-    function* (module: Module, name: string, site: Site) {
-      const key = `${module.path}#${name}`;
-      const known = tops.get(key);
-      if (known) return known;
-      const resolved = yield* resolveTop(module, name, site);
-      if (resolved) tops.set(key, resolved);
-      return resolved;
-    },
-  );
+  // Every name the code reads that no scope holds comes here: one it found before is given at once.
+  const top = (module: Module, name: string, site: Site): Eval<V | undefined> => {
+    const known = tops.get(module.path)?.get(name);
+    if (known) return Effect.succeed(known);
+    return resolveTop(module, name, site).pipe(
+      Effect.map((resolved) => {
+        if (!resolved) return resolved;
+        const names = tops.get(module.path) ?? new Map<string, V>();
+        names.set(name, resolved);
+        tops.set(module.path, names);
+        return resolved;
+      }),
+    );
+  };
 
   const resolveTop: (module: Module, name: string, site: Site) => Eval<V | undefined> =
     Effect.fnUntraced(function* (module: Module, name: string, site: Site) {
