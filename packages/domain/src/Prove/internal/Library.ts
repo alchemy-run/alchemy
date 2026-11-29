@@ -2402,8 +2402,10 @@ export const make = (host: Host) => {
         completeUnsafe: (exit) => {
           const held = fibers.tools.exitOf(timeline, exit).pipe(Effect.exit, Effect.runSync);
           try {
-            if (Exit.isSuccess(held)) host.atOnce(complete, [held.value], site);
-            else throw held;
+            // A request is completed with an exit of values: what stops the prover ends the handler first.
+            /* v8 ignore if -- @preserve */
+            if (Exit.isFailure(held)) throw held;
+            host.atOnce(complete, [held.value], site);
           } catch {
             timeline.fatal ??= Value.notTranslated(
               site,
@@ -2646,7 +2648,8 @@ export const make = (host: Host) => {
                 native(`${name}.isAnyOf`, ([value], at) =>
                   seen(value)
                     ? Effect.forEach(names, (tag) => tagged(value, tag, at)).pipe(
-                        Effect.map((parts) => Compare.fromTruth(Compare.any(parts) ?? false)),
+                        // Each part is known, true, false or a formula: so is any of them.
+                        Effect.map((parts) => Compare.fromTruth(Compare.any(parts)!)),
                       )
                     : wrongArguments(at, `${name}.isAnyOf`),
                 ),

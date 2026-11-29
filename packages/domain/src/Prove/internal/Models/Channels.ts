@@ -92,14 +92,19 @@ export const make = (kit: Kit, tools: Tools) => {
     made.pipe(Channel.map(tools.outputOf), Channel.mapDone(tools.outputOf));
 
   /** An error a channel failed with, as the code sees it. */
-  const seen = (error: unknown): V =>
-    tagOf(error as V) === undefined &&
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "Rejected"
-      ? (error as Held).rejection
-      : Timeline.errorOf(error);
+  const seen = (error: unknown): V => {
+    // A channel fails with what the code fails with: `Timeline.real` makes anything else a defect.
+    /* v8 ignore if -- @preserve */
+    if (
+      tagOf(error as V) !== undefined ||
+      typeof error !== "object" ||
+      error === null ||
+      !("_tag" in error) ||
+      error._tag !== "Rejected"
+    )
+      return Timeline.errorOf(error);
+    return (error as Held).rejection;
+  };
 
   const failing = (rejection: V): Real => Channel.fail(new Value.Rejected({ rejection }));
 

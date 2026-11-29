@@ -576,10 +576,18 @@ export const make = (
     );
   const failing = (rejection: V): Stream.Stream<never, Held> =>
     Stream.fail(new Value.Rejected({ rejection }));
-  const rejectionOf = (error: unknown): V =>
-    typeof error === "object" && error !== null && "_tag" in error && error._tag === "Rejected"
-      ? (error as Held).rejection
-      : Timeline.errorOf(error);
+  const rejectionOf = (error: unknown): V => {
+    // A stream fails with what the code fails with: `Timeline.real` makes anything else a defect.
+    /* v8 ignore if -- @preserve */
+    if (
+      typeof error !== "object" ||
+      error === null ||
+      !("_tag" in error) ||
+      error._tag !== "Rejected"
+    )
+      return Timeline.errorOf(error);
+    return (error as Held).rejection;
+  };
   /** A function of an error of the code, given the error the library holds. */
   const failed =
     <A>(use: (rejection: V) => A) =>

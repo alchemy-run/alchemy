@@ -539,6 +539,7 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`JSON.stringify({ n: a, f: Option.some })`, /cannot see/],
       [`a / 2 + 0.5`, /which JavaScript rounds/],
       [`(() => { try { return BigInt(a) / 0n; } catch { return -1n; } })()`, /divides/],
       [`(() => { let x = a; x &= 1; return x; })()`, /applies &/],
@@ -3950,6 +3951,9 @@ const rest: ReadonlyArray<Group> = [
       `Effect.scoped(Effect.gen(function* () { const hub = yield* PubSub.unbounded(); const sub = yield* PubSub.subscribe(hub); return Option.isSome(PubSub.remainingUnsafe(sub)); }))`,
       `Effect.map(Effect.exit(Effect.retry(Effect.fail(a), Schedule.while(Schedule.recurs(2), (meta) => meta.input === a))), Exit.isFailure)`,
       `Effect.matchCauseEager(Effect.succeed(a), { onSuccess: (n) => n + 1, onFailure: () => 0 })`,
+      `Effect.gen(function* () { const q = yield* Queue.unbounded(); yield* Queue.fail(q, a); return yield* Stream.runCollect(Stream.catch(Stream.fromQueue(q), (e) => Stream.make(e))); })`,
+      `Effect.gen(function* () { const q = yield* Queue.unbounded(); yield* Queue.fail(q, a); return yield* Channel.runCollect(Channel.catch(Channel.fromQueue(q), (e) => Channel.succeed(e))); })`,
+      `Stream.runCollect(Stream.flatMap(Stream.groupBy(Stream.make(a), () => Effect.succeed(["k"])), ([k, s]) => Stream.map(s, (v) => [k, v])))`,
     ],
     unread: [
       [`Effect.scoped(Effect.updateServiceScoped(Rate, (r) => r))`, /./],
@@ -4012,6 +4016,8 @@ const rest: ReadonlyArray<Group> = [
     ],
     both: [],
     misuse: [
+      `Effect.timeoutOption(Effect.scoped(Effect.flatMap(Stream.partitionQueue(Stream.make(a), () => 5), ([pass, fail]) => Queue.take(fail))), "50 millis")`,
+      `Effect.timeoutOption(Effect.scoped(Effect.flatMap(Stream.partitionQueue(Stream.make(a), () => { throw new Error("no"); }), ([pass, fail]) => Queue.take(fail))), "50 millis")`,
       `Queue.into(Effect.succeed(a), 5)`,
       `Effect.repeat(Effect.succeed(a), Schedule.tapOutput(Schedule.recurs(1), () => 5))`,
       `Effect.uninterruptibleMask((restore) => restore(5))`,
@@ -4029,7 +4035,7 @@ const rest: ReadonlyArray<Group> = [
       `Stream.runCollect(Stream.catchCauseFilter(Stream.fail(a), (cause) => Result.fail(cause), () => Stream.make(1)))`,
       `Stream.runCollect(Stream.catchReason(Stream.fail(new Call({ reason: new Slow() })), "Call", 5, () => Stream.make(1)))`,
       `Stream.runCollect(Stream.catchReasons(Stream.fail(new Call({ reason: new Slow() })), "Call", 5))`,
-      `Stream.runCollect(Stream.groupBy(Stream.make(a), (n) => Effect.succeed([n])))`,
+      `Stream.runCollect(Stream.groupBy(Stream.make(a), () => Effect.succeed(["k"])))`,
       `Stream.runCollect(Stream.flatMap(Stream.make(a), (n) => Stream.make(n), { bufferSize: 1 }))`,
       `Effect.scoped(Effect.map(Stream.partitionQueue(Stream.make(a), () => { throw new Error("no"); }), () => 1))`,
       `Stream.runCollect(Stream.merge(Stream.make(a), Stream.make(b), { haltStrategy: "left" }))`,
@@ -5568,6 +5574,7 @@ const shapes: ReadonlyArray<Group> = [
       `Kind.isAnyOf(["Good"])({ _tag: shape.id })`,
       `Match.value(Kind).pipe(Match.when(Match.date, () => 1), Match.orElse(() => 2))`,
       `Kind.isAnyOf([])(shape.kind)`,
+      `Kind.matchOrElse({ _tag: "Other" }, { Good: (good) => good.grams }, () => -1)`,
     ],
     misuse: [
       `Kind.match({ Good: () => 1 })({ _tag: "Other" })`,
