@@ -2460,6 +2460,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
       const items: Array<V> = [];
       for (const item of value.value) {
         const made_ = Known.known(item, value.name);
+        // A pure module's value is made of what the code gave it, so the prover holds each item, and
+        // none the tables can make runs past MAX_TURNS in the time a test has: this guards a loop that never ends.
+        /* v8 ignore if -- @preserve */
         if (!made_ || items.length >= MAX_TURNS)
           return fail(site, `goes over ${value.name}, whose items the prover cannot see`);
         items.push(made_);
