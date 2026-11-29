@@ -1,7 +1,8 @@
-import type * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Kit from "@alchemy.run/domain/Prove/internal/Kit";
+import * as Value from "@alchemy.run/domain/Prove/internal/Value";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { arr, lib, make, num, obj, outcome, ran, str } from "./harness.ts";
+import { arr, callWithOpaque, lib, make, num, obj, outcome, ran, str } from "./harness.ts";
 
 const run = (key: string, args: ReadonlyArray<Value.V>) =>
   outcome(Effect.flatMap(make(key, args), ran));
@@ -103,5 +104,37 @@ it.effect("a take the code writes as a success with no value ends the channel", 
     const effect = yield* make("effect/Effect:succeed", [obj({ _tag: str("Success") })]);
     const channel = yield* make("effect/Channel:fromEffectTake", [effect]);
     expect(yield* run("effect/Channel:runCollect", [channel])).toEqual(arr());
+  }),
+);
+
+it.effect("a value the prover does not model is not compared", () =>
+  Effect.gen(function* () {
+    const unseen = { _tag: "Opaque", what: "a schema" } as Value.V;
+    const list = yield* make("effect/MutableList:make", []);
+    yield* run("effect/MutableList:append", [list, num(1)]);
+    expect(yield* run("effect/MutableList:remove", [list, unseen])).toMatch(/compares/);
+  }),
+);
+
+it.effect(
+  "an opaque result given to a call that stops where it stands is not taken another way",
+  () =>
+    Effect.gen(function* () {
+      const opaque = Value.applied("f", () => [1], [], "is opaque");
+      const reaches = Kit.native("reaches", (_, at) =>
+        Effect.fail(Value.notTranslated(at, "stops where it stands", true)),
+      );
+      expect(yield* run("effect/Function:pipe", [opaque, reaches])).toMatch(
+        /stops where it stands/,
+      );
+    }),
+);
+
+it.effect("a function of the library's the loader names opaque is called as one", () =>
+  Effect.gen(function* () {
+    const double = (n: number) => n * 2;
+    const host = { _tag: "Host", value: double, name: "lib.double" } as Value.V;
+    const made = yield* callWithOpaque([double], "effect/Function:pipe", [num(1), host]);
+    expect(made._tag).toBe("Applied");
   }),
 );

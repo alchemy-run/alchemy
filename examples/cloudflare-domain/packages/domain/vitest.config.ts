@@ -17,20 +17,8 @@ export default defineConfig({
         "**/packages/domain/src/Prove/internal/Value.ts",
       ],
       reporter: ["text-summary"],
-      // Every function, and every branch of the files whose every branch a test takes.
-      thresholds: {
-        functions: 100,
-        ...Object.fromEntries(
-          [
-            "Models/Decimals",
-            "Models/Rationals",
-            "Models/Hashes",
-            "Models/Numbers",
-            "Timeline",
-            "Value",
-          ].map((file) => [`**/packages/domain/src/Prove/internal/${file}.ts`, { branches: 100 }]),
-        ),
-      },
+      // Every function and every branch: a branch the code cannot take says why with a v8 ignore hint.
+      thresholds: { functions: 100, branches: 100 },
     },
   },
 });

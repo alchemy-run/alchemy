@@ -54,3 +54,22 @@ export const str = Value.str;
 export const undef = Value.undef;
 export const arr = (...items: ReadonlyArray<Value.V>): Value.V => ({ _tag: "Arr", items });
 export const obj = Value.obj;
+
+/** A call on an interpreter whose loader names these functions opaque. */
+export const callWithOpaque = (
+  opaque: ReadonlyArray<(...args: ReadonlyArray<never>) => unknown>,
+  key: string,
+  args: ReadonlyArray<Value.V>,
+): Effect.Effect<Value.V, unknown> => {
+  const named = Interpreter.make(
+    {
+      opaque: (host: unknown, name: string | undefined) =>
+        opaque.includes(host as never)
+          ? { name: name ?? "opaque", call: host as (...args: ReadonlyArray<unknown>) => unknown }
+          : undefined,
+      assume: () => undefined,
+    } as unknown as Loader,
+    new Value.Run([]),
+  );
+  return named.call(lib(key), args, site);
+};
