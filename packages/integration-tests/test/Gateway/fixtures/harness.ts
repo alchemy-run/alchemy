@@ -13,7 +13,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Repo } from "./e2b-git.ts";
+import { owner, Repo, repository } from "./e2b-git.ts";
 
 export const AIGateway = Cloudflare.AI.Gateway("GatewayHarnessAIGateway", { collectLogs: true });
 
@@ -88,6 +88,49 @@ const PushLive = Push.make(
 );
 
 /**
+ * The session sandboxes, each with git set up to reach the repository
+ * through the gateway when it opens. The agent clones and pushes the
+ * repository's GitHub URL with its own shell; git rewrites it to the
+ * gateway and sends the gateway's header, so the GitHub token never
+ * enters the sandbox.
+ */
+const GitSandboxes = Layer.effect(
+  AI.Sandboxes,
+  Effect.gen(function* () {
+    const sandboxes = yield* AI.Sandboxes;
+    const repo = yield* GitHub.PushRepository(Repo);
+    return {
+      ...sandboxes,
+      open: Effect.fn(function* (key: string) {
+        const sandbox = yield* sandboxes.open(key);
+        const { url, env } = yield* repo.remote;
+        const config = [
+          [`url.${url}.insteadOf`, `https://github.com/${owner}/${repository}`],
+          ["user.name", "alchemy"],
+          ["user.email", "alchemy@example.com"],
+          // The gateway's header, as `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` name it.
+          ...Array.from({ length: Number(env.GIT_CONFIG_COUNT ?? 0) }, (_, index) => [
+            env[`GIT_CONFIG_KEY_${index}`]!,
+            env[`GIT_CONFIG_VALUE_${index}`]!,
+          ]),
+        ];
+        const configured = yield* sandbox.exec([
+          "sh",
+          "-c",
+          'while [ $# -gt 0 ]; do git config --global --replace-all "$1" "$2" || exit 1; shift 2; done',
+          "sh",
+          ...config.flat(),
+        ]);
+        if (configured.exitCode !== 0) {
+          return yield* Effect.die(new Error(`git config failed: ${configured.stderr}`));
+        }
+        return sandbox;
+      }),
+    };
+  }),
+);
+
+/**
  * The object's gateway, for `GitHub.PushRepository` alone: the model and
  * the sandboxes keep their bindings on the Worker. Provided beneath every
  * other Layer, so each binding is built knowing which side it is on.
@@ -104,7 +147,7 @@ const HarnessLive = Layer.mergeAll(
   OpenCode.CodingTools,
   OpenCodeCloudflare.DurableObjectStorage,
 ).pipe(
-  Layer.provideMerge(AIBoat.Sandboxes(Base)),
+  Layer.provideMerge(GitSandboxes.pipe(Layer.provide(AIBoat.Sandboxes(Base)))),
   Layer.provideMerge(GitHub.PushRepositoryHttp),
   Layer.provide(GatewayLive),
 );
@@ -115,8 +158,10 @@ export class HarnessSession extends Cloudflare.DurableObject<HarnessSession>()(
     const harness = yield* OpenCode.Harness({ models: [Fast], tools: [AI.CodingTools, Push] });
 
     return Effect.succeed({
-      prompt: Effect.fn(function* (name: string, text: string) {
-        const reply = yield* harness.session(name).prompt(text, { tools: [Push], requestId: name });
+      prompt: Effect.fn(function* (name: string, text: string, tools: "push" | "shell") {
+        const reply = yield* harness
+          .session(name)
+          .prompt(text, { tools: tools === "push" ? [Push] : [AI.Bash], requestId: name });
         return reply.text;
       }),
       /** Every tool call the session made, as OpenCode names and reports it. */
@@ -158,9 +203,9 @@ export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
         const session = sessions.getByName("main");
         switch (action) {
           case "prompt": {
-            const body = (yield* request.json) as { text: string };
+            const body = (yield* request.json) as { text: string; tools?: "push" | "shell" };
             return yield* HttpServerResponse.json({
-              text: yield* session.prompt(name!, body.text),
+              text: yield* session.prompt(name!, body.text, body.tools ?? "push"),
             });
           }
           case "tools":

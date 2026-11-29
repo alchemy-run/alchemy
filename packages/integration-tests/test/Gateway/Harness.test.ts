@@ -23,15 +23,21 @@ const gh = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 type ToolUse = { readonly tool: string; readonly status: string; readonly output: string };
 
 test.provider(
-  "a harness tool pushes from the session's sandbox through the gateway",
+  "an agent pushes to GitHub from its sandbox through the gateway",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const branch = `harness-${stack.stage}`.replaceAll(/[^a-zA-Z0-9-]/g, "-");
       const ref = { owner, repo: repository, ref: `heads/${branch}` };
-      yield* gh(Git.deleteRef(ref)).pipe(
-        Effect.catchTag(["NotFound", "UnprocessableEntity"], () => Effect.void),
-      );
+      // The branch the agent pushes with its own shell.
+      const shellBranch = `${branch}-shell`;
+      const shellRef = { ...ref, ref: `heads/${shellBranch}` };
+      const deleteRef = (ref: typeof shellRef) =>
+        gh(Git.deleteRef(ref)).pipe(
+          Effect.catchTag(["NotFound", "UnprocessableEntity"], () => Effect.void),
+        );
+      yield* deleteRef(ref);
+      yield* deleteRef(shellRef);
       const worker = yield* stack.deploy(
         Effect.gen(function* () {
           yield* Repo;
@@ -109,7 +115,39 @@ test.provider(
         expect((yield* gh(Git.getRef(ref))).object.sha).toBe(pushed.sha);
       }).pipe(Effect.ensuring(Effect.ignore(call("/push/kill", {}))));
 
+      // The agent runs git itself, with the repository's GitHub URL.
+      yield* Effect.gen(function* () {
+        yield* call("/shell/prompt", {
+          tools: "shell",
+          text: [
+            `Use your bash tool to clone https://github.com/${owner}/${repository} into /tmp/repo with git,`,
+            `add a file named from-the-agent.txt containing "hello", commit it,`,
+            `push the commit to the branch "${shellBranch}" with git push --force,`,
+            "and finally run `git rev-parse HEAD` in /tmp/repo.",
+          ].join(" "),
+        }).pipe(
+          Effect.timeout("5 minutes"),
+          Effect.catch((error) =>
+            Effect.flatMap(Effect.result(call("/shell/tools")), (tools) =>
+              Effect.fail(new Error(`${error.message}\ntools: ${JSON.stringify(tools)}`)),
+            ),
+          ),
+        );
+        const uses = (yield* call("/shell/tools")) as ReadonlyArray<ToolUse>;
+        const pushed = yield* gh(Git.getRef(shellRef)).pipe(
+          Effect.catchTag("NotFound", () =>
+            Effect.fail(new Error(`the agent never pushed: ${JSON.stringify(uses)}`)),
+          ),
+        );
+        // GitHub has the commit the agent made in its sandbox.
+        const output = uses.map((use) => use.output).join("\n");
+        expect(output).toContain(pushed.object.sha);
+        // Nothing the agent ran showed it a GitHub token.
+        expect(output).not.toMatch(/gh[opsu]_|github_pat_|x-access-token/);
+      }).pipe(Effect.ensuring(Effect.ignore(call("/shell/kill", {}))));
+
       yield* gh(Git.deleteRef(ref));
+      yield* gh(Git.deleteRef(shellRef));
       yield* stack.destroy();
     }),
   {
