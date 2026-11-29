@@ -484,6 +484,8 @@ const base: ReadonlyArray<Group> = [
       `(() => { const o = { x: 1 }; const f = () => { delete o.x; }; f(); return [o, a]; })()`,
       `Nest.In.Deep.v + a`,
       `(() => { const m = new Map(); const f = () => m.set(1, a); f(); return m.size; })()`,
+      `(a > 100 ? { o: { p: Option.some(1) } } : undefined)?.o.p.pipe(Option.map((n) => n))`,
+      `(() => { let x = a; x **= 2; x <<= 1; return x; })()`,
     ],
     misuse: [
       `(() => { try { return null.x; } catch { return 1; } })()`,
@@ -573,6 +575,7 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`({ get ["v"]() { return a; } }).v`, /declares a getter under a name it cannot see/],
       [
         `(() => { const make = () => new Map(); const m = make(); m.set(1, a); return m.size; })()`,
         /changes a value it was given/,

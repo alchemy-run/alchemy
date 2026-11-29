@@ -3228,8 +3228,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
             Object.hasOwn((forced(right) as typeof right).fields, String(left.value)),
           );
         }
-        if (node.operator === "instanceof") return yield* instanceOf(left, right, site);
-        return yield* fail(site, `uses ${node.operator}, which the prover does not translate`);
+        // The last of the language's binary operators.
+        return yield* instanceOf(left, right, site);
       }
       case "TaggedTemplateExpression": {
         // The function is given the text between the values, and then each value.
@@ -3336,10 +3336,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
         else if (["+", "-", "*", "/", "%"].includes(operator))
           value = yield* arithmetic(operator, before, yield* evaluate(node.right, env), site);
         else {
-          const more = beyond(operator, before, yield* evaluate(node.right, env), site);
-          if (!more)
-            return yield* fail(site, `uses ${node.operator}, which the prover does not translate`);
-          value = yield* more;
+          // The rest of the language's operators that assign: `**=` and the bitwise ones.
+          value = yield* beyond(operator, before, yield* evaluate(node.right, env), site)!;
         }
         yield* assign(node.left, value, env, site);
         return value;
