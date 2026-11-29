@@ -8,7 +8,7 @@ import {
   type McpServerService,
 } from "@alchemy.run/ai/McpServer";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { mergeEnv, Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { grantedEnv, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -521,14 +521,12 @@ export const Harness = <
     ): ExecutionEnv => {
       const all = options.grants ?? [];
       if (all.length === 0) return env;
-      const granted = Effect.gen(function* () {
+      /** The grants of the conversation's process, found by the conversation's name. */
+      const grants = Effect.gen(function* () {
         const harness = yield* Effect.promise(() => opened!);
         const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
         const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
-        return yield* Effect.forEach(
-          name === undefined ? [] : grantsOf(all, name),
-          (grant) => grant,
-        );
+        return name === undefined ? [] : grantsOf(all, name);
       });
       return new Proxy(env, {
         get: (target, prop) => {
@@ -539,7 +537,11 @@ export const Harness = <
               command,
               {
                 ...execOptions,
-                env: mergeEnv([...(await run(granted)).map((each) => each.env), execOptions?.env]),
+                env: {
+                  ...(await run(
+                    Effect.flatMap(grants, (found) => grantedEnv(found, execOptions?.env)),
+                  )),
+                },
               },
               context,
             );

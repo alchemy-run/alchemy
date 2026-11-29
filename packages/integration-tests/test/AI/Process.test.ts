@@ -1,5 +1,4 @@
 import * as AI from "@alchemy.run/ai";
-import { mergeEnv } from "@alchemy.run/ai/Sandbox";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
@@ -501,15 +500,17 @@ describe("AI.Process", { tags: ["unit"] }, () => {
         Effect.succeed({
           [GrantTypeId]: {
             mention: Effect.succeed(`\`reach ${name}\``),
-            // A credential that is new each time it is read.
-            sandbox: Effect.sync(() => ({
-              env: {
-                [`REACH_${name.toUpperCase()}`]: `token-${++read}`,
-                GIT_CONFIG_COUNT: "1",
-                GIT_CONFIG_KEY_0: `http.https://${name}.example/.extraHeader`,
-                GIT_CONFIG_VALUE_0: "x: y",
-              },
-            })),
+            // A credential that is new each time it is read. A variable the
+            // bindings share is the binding's to combine: each adds to `REACHES`.
+            sandbox: (env: Readonly<Record<string, string>>) =>
+              Effect.sync(() => ({
+                env: {
+                  ...env,
+                  [`REACH_${name.toUpperCase()}`]:
+                    env[`REACH_${name.toUpperCase()}`] ?? `token-${++read}`,
+                  REACHES: [env.REACHES, name].filter(Boolean).join(","),
+                },
+              })),
           },
         }),
       );
@@ -542,21 +543,13 @@ describe("AI.Process", { tags: ["unit"] }, () => {
           "Ship with `reach api` and `reach web`.",
         );
 
-        // Every command of the session's sandbox runs with what both gave, git's entries kept apart.
+        // Every command of the session's sandbox runs with what both gave, in the order they are mentioned.
         const granted = harness.sandboxOf("Shipping/a", sandbox);
         yield* granted.exec("git push");
-        expect(ran[0]).toEqual({
-          REACH_API: "token-1",
-          REACH_WEB: "token-2",
-          GIT_CONFIG_COUNT: "2",
-          GIT_CONFIG_KEY_0: "http.https://api.example/.extraHeader",
-          GIT_CONFIG_VALUE_0: "x: y",
-          GIT_CONFIG_KEY_1: "http.https://web.example/.extraHeader",
-          GIT_CONFIG_VALUE_1: "x: y",
-        });
-        // Each is read again for the next command, and what the command sets wins.
-        yield* granted.exec("git push", { env: { REACH_API: "mine", OTHER: "1" } });
-        expect(ran[1]).toMatchObject({ REACH_API: "mine", REACH_WEB: "token-4", OTHER: "1" });
+        expect(ran[0]).toEqual({ REACH_API: "token-1", REACH_WEB: "token-2", REACHES: "api,web" });
+        // Each is read again for the next command, on top of what the command sets.
+        yield* granted.exec("git push", { env: { REACH_API: "mine", REACHES: "cli" } });
+        expect(ran[1]).toEqual({ REACH_API: "mine", REACH_WEB: "token-3", REACHES: "cli,api,web" });
 
         // A process that mentions no binding gives its sandbox nothing.
         expect(harness.sandboxOf("Talking/a", sandbox)).toBe(sandbox);
@@ -573,23 +566,6 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       );
     }),
   );
-
-  it("git's numbered configuration from several environments is one list", () => {
-    expect(
-      mergeEnv([
-        { A: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "c" },
-        undefined,
-        { A: "2", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "d.e", GIT_CONFIG_VALUE_0: "f" },
-      ]),
-    ).toEqual({
-      A: "2",
-      GIT_CONFIG_COUNT: "2",
-      GIT_CONFIG_KEY_0: "a.b",
-      GIT_CONFIG_VALUE_0: "c",
-      GIT_CONFIG_KEY_1: "d.e",
-      GIT_CONFIG_VALUE_1: "f",
-    });
-  });
 
   it.effect("a session that acts as nobody needs no start", () =>
     Effect.suspend(() => {

@@ -299,47 +299,34 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
   };
 };
 
-/** What a session's sandbox is given, read for each command it runs. */
-export type SandboxGrant = Effect.Effect<Granted, never, RuntimeContext>;
-
-const GIT_ENTRY = /^GIT_CONFIG_(KEY|VALUE)_\d+$/;
+/**
+ * What a session's sandbox is given by one binding: the environment a
+ * command runs with, from the one it has so far. Read for each command.
+ */
+export type SandboxGrant = (
+  env: Readonly<Record<string, string>>,
+) => Effect.Effect<Granted, never, RuntimeContext>;
 
 /**
- * Several environments as one. Later ones win, except git's numbered
- * configuration (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`),
- * which is a list: every environment's entries are kept, in order.
+ * The environment a command runs with: what it set itself, then what each
+ * grant adds to that, in the order the process mentions them.
  *
  * @internal
  */
-export const mergeEnv = (
-  environments: ReadonlyArray<Readonly<Record<string, string>> | undefined>,
-): Record<string, string> => {
-  const merged: Record<string, string> = {};
-  const git: Array<readonly [string, string]> = [];
-  for (const env of environments) {
-    if (env === undefined) continue;
-    for (const [name, value] of Object.entries(env)) {
-      if (name !== "GIT_CONFIG_COUNT" && !GIT_ENTRY.test(name)) merged[name] = value;
-    }
-    for (let at = 0; at < Number(env.GIT_CONFIG_COUNT ?? 0); at++) {
-      const key = env[`GIT_CONFIG_KEY_${at}`];
-      if (key !== undefined) git.push([key, env[`GIT_CONFIG_VALUE_${at}`] ?? ""]);
-    }
-  }
-  if (git.length > 0) {
-    merged.GIT_CONFIG_COUNT = String(git.length);
-    git.forEach(([key, value], at) => {
-      merged[`GIT_CONFIG_KEY_${at}`] = key;
-      merged[`GIT_CONFIG_VALUE_${at}`] = value;
-    });
-  }
-  return merged;
-};
+export const grantedEnv = (
+  grants: ReadonlyArray<SandboxGrant>,
+  env: Readonly<Record<string, string>> | undefined,
+): Effect.Effect<Readonly<Record<string, string>>, never, RuntimeContext> =>
+  Effect.gen(function* () {
+    let so = env ?? {};
+    for (const grant of grants) so = (yield* grant(so)).env;
+    return so;
+  });
 
 /**
  * A session's sandbox whose every command runs with what the session's
  * process was granted: each grant is read for each command, so a credential
- * that expires is always a fresh one. What a command sets itself wins.
+ * that expires is always a fresh one.
  *
  * @internal
  */
@@ -354,13 +341,7 @@ export const granting = (
         exec: (command, options) =>
           Effect.flatMap(
             // A harness runs this where the platform's runtime context is provided.
-            Effect.forEach(grants, (grant) => grant) as unknown as Effect.Effect<
-              ReadonlyArray<Granted>
-            >,
-            (granted) =>
-              sandbox.exec(command, {
-                ...options,
-                env: mergeEnv([...granted.map((each) => each.env), options?.env]),
-              }),
+            grantedEnv(grants, options?.env) as unknown as Effect.Effect<Record<string, string>>,
+            (env) => sandbox.exec(command, { ...options, env }),
           ),
       };

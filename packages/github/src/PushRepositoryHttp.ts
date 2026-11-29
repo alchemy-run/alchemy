@@ -15,18 +15,30 @@ export class SandboxNeedsGateway extends Data.TaggedError("SandboxNeedsGateway")
   readonly message: string;
 }> {}
 
-/** `GIT_CONFIG_*` variables for the entries, in order. A key may repeat. */
-const gitConfig = (entries: ReadonlyArray<readonly [key: string, value: string]>) => ({
-  GIT_CONFIG_COUNT: String(entries.length),
-  ...Object.fromEntries(
-    entries.flatMap(([key, value], index) => [
-      [`GIT_CONFIG_KEY_${index}`, key],
-      [`GIT_CONFIG_VALUE_${index}`, value],
-    ]),
-  ),
-  // Never fall back to asking for a password.
-  GIT_TERMINAL_PROMPT: "0",
-});
+/**
+ * `env` with the entries added to git's configuration. git reads it from
+ * numbered variables (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`,
+ * `GIT_CONFIG_VALUE_n`), so entries already there keep their numbers and
+ * these follow them. A key may repeat.
+ */
+const gitConfig = (
+  entries: ReadonlyArray<readonly [key: string, value: string]>,
+  env: Readonly<Record<string, string>> = {},
+) => {
+  const count = Number(env.GIT_CONFIG_COUNT ?? 0);
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(count + entries.length),
+    ...Object.fromEntries(
+      entries.flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${count + index}`, key],
+        [`GIT_CONFIG_VALUE_${count + index}`, value],
+      ]),
+    ),
+    // Never fall back to asking for a password.
+    GIT_TERMINAL_PROMPT: "0",
+  };
+};
 
 /** The entries that send `headers` to `url` only. */
 const headerEntries = (url: string, headers: Readonly<Record<string, string>>) =>
@@ -114,22 +126,27 @@ export const PushRepositoryHttp = Layer.effect(
           mention: Effect.map(cloneUrl, (url) => `\`git push ${spellings(url).web}\``),
           sandbox: globalThis.__ALCHEMY_GATEWAY__
             ? // git reaches the repository by the URL anyone would write for it.
-              Effect.map(Effect.all([origin, cloneUrl]), ([{ url, headers }, cloned]) => ({
-                env: gitConfig([
-                  ...spellings(cloned).all.map(
-                    (written) => [`url.${url}.insteadOf`, written] as const,
+              (env: Readonly<Record<string, string>>) =>
+                Effect.map(Effect.all([origin, cloneUrl]), ([{ url, headers }, cloned]) => ({
+                  env: gitConfig(
+                    [
+                      ...spellings(cloned).all.map(
+                        (written) => [`url.${url}.insteadOf`, written] as const,
+                      ),
+                      ...headerEntries(url, headers),
+                    ],
+                    env,
                   ),
-                  ...headerEntries(url, headers),
-                ]),
-              }))
+                }))
             : // Here the remote's credential is the GitHub token itself.
-              Effect.die(
-                new SandboxNeedsGateway({
-                  binding: "GitHub.PushRepository",
-                  message:
-                    "GitHub.PushRepository gives a sandbox its repository only through a gateway: provide a SandboxGateway Layer beneath GitHub.PushRepositoryHttp.",
-                }),
-              ),
+              () =>
+                Effect.die(
+                  new SandboxNeedsGateway({
+                    binding: "GitHub.PushRepository",
+                    message:
+                      "GitHub.PushRepository gives a sandbox its repository only through a gateway: provide a SandboxGateway Layer beneath GitHub.PushRepositoryHttp.",
+                  }),
+                ),
         },
       };
     });

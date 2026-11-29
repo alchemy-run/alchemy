@@ -25,7 +25,7 @@ export const GrantTypeId = "~alchemy/Sandbox/Grant" as const;
 
 /** What a command in a sandbox runs with to use a binding from a CLI. */
 export interface Granted {
-  /** Environment for the command, and everything it starts. */
+  /** The command's whole environment, and that of everything it starts. */
   readonly env: Readonly<Record<string, string>>;
 }
 
@@ -39,10 +39,16 @@ export interface Grant {
   /** What a model is told the sandbox may do: `git push https://github.com/acme/app`. */
   readonly mention: Effect.Effect<string, never, RuntimeContext>;
   /**
-   * What one command runs with. Read for each command: behind a gateway it
-   * carries a token that stops working minutes later.
+   * The environment one command runs with, given the one it has so far:
+   * what the command set itself, and what the bindings before this one
+   * added. The binding returns it with its own variables added, so a
+   * variable several bindings share (git's numbered configuration) is the
+   * binding's to combine. Read for each command: behind a gateway it carries
+   * a token that stops working minutes later.
    */
-  readonly sandbox: Effect.Effect<Granted, never, RuntimeContext>;
+  readonly sandbox: (
+    env: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Granted, never, RuntimeContext>;
 }
 
 /** A binding's client that a sandbox's programs may use. */

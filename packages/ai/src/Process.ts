@@ -723,11 +723,11 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
                 }),
               ),
             );
-            grants.push(
+            grants.push((env) =>
               asProcess(
                 // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- a stand-in answers `yield*`, and is not itself an Effect to return
                 Effect.gen(function* () {
-                  return yield* grant.sandbox;
+                  return yield* grant.sandbox(env);
                 }),
               ),
             );
