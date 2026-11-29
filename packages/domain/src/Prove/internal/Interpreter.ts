@@ -2559,7 +2559,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
               name !== "updateServiceScoped" &&
               // Written to be given the effect by `pipe`, the service is what comes first.
               !(
-                ["provideService", "updateService", "provideServiceEffect"].includes(name ?? "") &&
+                // `served` has checked the path has a name.
+                ["provideService", "updateService", "provideServiceEffect"].includes(name!) &&
                 given.length < 3
               )
               ? [

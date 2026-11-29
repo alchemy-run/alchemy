@@ -375,6 +375,7 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `const Bare = Data.Class;`,
       `class Base5 { m() { return 2; } } class S5 extends Base5 { k() { const g = super.m; return g.call(this) + 1; } }`,
       `class Base4 { get v() { return 1; } } class Sup3 extends Base4 { get w2() { return super["v"]; } }`,
       `class DataWithCtor extends Data.Class { constructor(n) { super({ n }); } }`,
@@ -490,8 +491,14 @@ const base: ReadonlyArray<Group> = [
       `(() => { const m = new Map(); const f = () => m.set(1, a); f(); return m.size; })()`,
       `(a > 100 ? { o: { p: Option.some(1) } } : undefined)?.o.p.pipe(Option.map((n) => n))`,
       `(() => { let x = 2; x **= 2; x <<= 1; return x + a; })()`,
+      `(() => { let i = 0; do { i++; } while (i < 2); return i + a; })()`,
     ],
     misuse: [
+      `new Set([1]).get(1)`,
+      `((x) => x).foo`,
+      `new (a)()`,
+      `new Bare(5)`,
+      `Object.keys(new Bare()).length`,
       `new Plain3({}).m()`,
       `(() => { try { return null.x; } catch { return 1; } })()`,
       `(() => { try { return undefined.x; } catch { return 1; } })()`,
@@ -5836,6 +5843,7 @@ const shapes: ReadonlyArray<Group> = [
       `upper(text)`,
     ],
     misuse: [
+      `Effect.runPromise(nameOf(text))`,
       `nameOf(text) === true`,
       `Effect.runSync(nameOf(text))`,
       `[...partsOf(text)].length`,
