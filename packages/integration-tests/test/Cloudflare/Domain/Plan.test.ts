@@ -50,5 +50,31 @@ describe(
         }),
       { timeout: 180_000 },
     );
+
+    test.provider(
+      "a Worker yielded twice still exports its models' classes (#3856)",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          // Each `yield*` evaluates the Worker's construction on the same
+          // resource, and the bundle exports what the last evaluation declared.
+          yield* stack.plan(
+            Effect.gen(function* () {
+              yield* Worker;
+              const worker = yield* Worker;
+              expect(Object.keys(worker.Props.exports ?? {})).toEqual(
+                expect.arrayContaining([
+                  "Counters.Domain",
+                  "AlchemyDomainMigration",
+                  "Counters.DomainBackfill",
+                ]),
+              );
+              return { worker };
+            }),
+          );
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
   },
 );
