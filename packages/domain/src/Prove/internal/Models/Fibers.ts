@@ -1960,7 +1960,8 @@ export const make = (
             ? (held as { readonly pubsub?: PubSub.PubSub<V> }).pubsub!
             : yield* PubSub.unbounded<V>({ replay: 1 });
         if (held?._tag !== "Host") {
-          PubSub.publishUnsafe(pubsub, fields.value ?? Value.undef);
+          // A cell holds a value.
+          PubSub.publishUnsafe(pubsub, fields.value!);
           fields[CHANGES] = Object.assign(
             {
               _tag: "Host" as const,
@@ -6954,10 +6955,9 @@ export const make = (
       (self, [filter, orElse], site) =>
         Effect.flatMap(self, (value) =>
           Effect.flatMap(filteredBy("Effect.filterMapOrElse", filter, [value], site), (made) => {
+            // `onEffect` gives every argument it takes.
             if (made._tag === "Success") return Effect.succeed(made.success);
-            return orElse
-              ? ran(orElse, [made.failure], site)
-              : wrongArguments(site, "Effect.filterMapOrElse");
+            return ran(orElse!, [made.failure], site);
           }),
         ),
     ),

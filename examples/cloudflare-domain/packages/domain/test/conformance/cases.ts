@@ -3378,8 +3378,11 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const cache = yield* Cache.makeWith((n) => Effect.succeed(n + a), { capacity: 2, timeToLive: () => "1 second" }); return yield* Cache.get(cache, 1); })`,
       `Effect.gen(function* () { const cache = yield* Cache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a) }); return yield* Cache.invalidateWhen(cache, 99, () => true); })`,
       `Effect.gen(function* () { const cache = yield* Cache.makeWith((n) => Effect.succeed(n + a), { capacity: 2 }); return yield* Cache.get(cache, 1); })`,
+      `Effect.gen(function* () { const cell = yield* SubscriptionRef.make(a); const one = yield* Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1)); const two = yield* Stream.runCollect(Stream.take(SubscriptionRef.changes(cell), 1)); return [one, two]; })`,
+      `Effect.gen(function* () { const cache = yield* Cache.make({ capacity: 2, lookup: (k) => Effect.succeed(k ? a : 0) }); return yield* Cache.get(cache, true); })`,
     ],
     misuse: [
+      `Effect.scoped(Effect.gen(function* () { const set = yield* FiberSet.make(); return FiberSet.run(Effect.succeed(a))(5); }))`,
       `Effect.replicate(2)()`,
       `Fiber.interruptAllAs()([])`,
       `Effect.transposeOption(5)`,
@@ -3537,6 +3540,7 @@ const rest: ReadonlyArray<Group> = [
     ...numbers,
     effectful: true,
     prelude: [
+      `class GetPrice extends Request.TaggedClass("GetPrice")<{}> {}`,
       `export class Rate extends Context.Service<Rate, { readonly percent: number }>()("test/Rate") {}`,
       `import * as Fiber from "effect/Fiber";`,
       `import * as Cache from "effect/Cache";`,
@@ -3606,8 +3610,12 @@ const rest: ReadonlyArray<Group> = [
       `Effect.scoped(Effect.gen(function* () { const cache = yield* ScopedCache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a), timeToLive: "1 second" }); return yield* ScopedCache.get(cache, 1); }))`,
       `Effect.scoped(Effect.gen(function* () { const cache = yield* ScopedCache.makeWith({ capacity: 2, lookup: (n) => Effect.succeed(n + a) }); return yield* ScopedCache.get(cache, 1); }))`,
       `Effect.scoped(Effect.gen(function* () { const cache = yield* ScopedCache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a) }); return yield* ScopedCache.invalidateWhen(cache, 99, () => true); }))`,
+      `Effect.succeed(Request.isRequest(new GetPrice()))`,
     ],
     misuse: [
+      `new GetPrice([1])`,
+      `Request.complete(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }), { _tag: "Failure", cause: { reasons: [{ _tag: "Interrupt" }] } })`,
+      `Effect.gen(function* () { const ref = yield* TxSubscriptionRef.make(a); return yield* TxSubscriptionRef.modify(ref, () => []); })`,
       `Request.succeed()(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }))`,
       `Request.fail()(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }))`,
       `Effect.gen(function* () { const chunk = yield* TxChunk.make([a]); return yield* TxChunk.filter()(chunk); })`,
@@ -4006,8 +4014,15 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const q = yield* Queue.unbounded(); yield* Queue.fail(q, a); return yield* Channel.runCollect(Channel.catch(Channel.fromQueue(q), (e) => Channel.succeed(e))); })`,
       `Stream.runCollect(Stream.flatMap(Stream.groupBy(Stream.make(a), () => Effect.succeed(["k"])), ([k, s]) => Stream.map(s, (v) => [k, v])))`,
       `Effect.provideService(Effect.provideServiceEffect(Effect.map(Rate, (r) => r.percent), Rate, Effect.succeed({ percent: 1 })), Rate, { percent: a })`,
+      `Effect.findFirstFilter([1, 2], (n) => Effect.succeed(Result.fail(n)))`,
+      `Effect.repeat(Effect.succeed(a), Schedule.map(Schedule.recurs(2), () => Effect.succeed(1)))`,
+      `Effect.scoped(Effect.gen(function* () { const hub = yield* PubSub.unbounded(); const sub = yield* PubSub.subscribe(hub); yield* PubSub.shutdown(hub); return Option.isNone(PubSub.remainingUnsafe(sub)); }))`,
     ],
     unread: [
+      [
+        `Effect.map(Effect.exit(Effect.failCause(Cause.interrupt())), Exit.isFailure)`,
+        /is called in a way the prover has no model for/,
+      ],
       [
         `Effect.timeoutOption(Effect.whileLoop({ while: () => true, body: () => Effect.void, step: () => {} }), "50 millis")`,
         /more than/,
@@ -4081,6 +4096,10 @@ const rest: ReadonlyArray<Group> = [
     ],
     both: [],
     misuse: [
+      `Effect.failCause(5)`,
+      `Effect.filterMap([a])`,
+      `Effect.filterMapEffect([a])`,
+      `Effect.transposeOption(Option.some(5))`,
       `Effect.timeoutOption(Effect.scoped(Effect.flatMap(Stream.partitionQueue(Stream.make(a), () => 5), ([pass, fail]) => Queue.take(fail))), "50 millis")`,
       `Effect.timeoutOption(Effect.scoped(Effect.flatMap(Stream.partitionQueue(Stream.make(a), () => { throw new Error("no"); }), ([pass, fail]) => Queue.take(fail))), "50 millis")`,
       `Queue.into(Effect.succeed(a), 5)`,
@@ -4291,7 +4310,10 @@ const rest: ReadonlyArray<Group> = [
       `Effect.gen(function* () { const turns = yield* Ref.make(a); return yield* Effect.scoped(Effect.gen(function* () { const resource = yield* Resource.manual(Ref.updateAndGet(turns, (n) => n + 1)); const first = yield* Resource.get(resource); yield* Resource.refresh(resource); return [first, yield* Resource.get(resource), Resource.isResource(resource), Resource.isResource(a)]; })); })`,
       `Effect.gen(function* () { const turns = yield* Ref.make(b); return yield* Effect.scoped(Effect.gen(function* () { const resource = yield* Resource.auto(Ref.updateAndGet(turns, (n) => n + 1), Schedule.spaced("1 second")); const first = yield* Resource.get(resource); yield* Effect.sleep("2500 millis"); return [first, yield* Resource.get(resource)]; })); })`,
     ],
-    misuse: [`Effect.scoped(Resource.auto(5, Schedule.spaced("1 second")))`],
+    misuse: [
+      `Effect.scoped(RcMap.make({ lookup: (k) => Effect.succeed(k), idleTimeToLive: () => "1 second" }))`,
+      `Effect.scoped(Resource.auto(5, Schedule.spaced("1 second")))`,
+    ],
   },
   {
     // Random numbers are the library's own, drawn from the seed the code gives.
