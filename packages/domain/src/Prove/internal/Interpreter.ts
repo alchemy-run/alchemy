@@ -3558,9 +3558,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
           case "DoWhileStatement": {
             const inner = { ...env, scope: child(env.scope) };
             const init: Node | null = statement.init ?? null;
+            // A declaration gives nothing to return.
             if (init?.type === "VariableDeclaration") {
-              const returned = yield* execute([init], inner);
-              if (returned) return returned;
+              yield* execute([init], inner);
             } else if (init) yield* evaluate(init, inner);
             let turns = 0;
             const decided = { turns: 0 };
