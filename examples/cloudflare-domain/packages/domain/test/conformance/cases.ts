@@ -3635,8 +3635,10 @@ const rest: ReadonlyArray<Group> = [
       `Effect.scoped(Effect.gen(function* () { const cache = yield* ScopedCache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a) }); return yield* ScopedCache.invalidateWhen(cache, 99, () => true); }))`,
       `Effect.succeed(Request.isRequest(new GetPrice()))`,
       `Effect.succeed(Request.isRequest(new AskFor()))`,
+      `Effect.scoped(Effect.gen(function* () { let kept; const pool = yield* Pool.makeWithStrategy({ acquire: Effect.succeed(a), min: 1, max: 2, strategy: { run: () => Effect.void, onAcquire: (item) => Effect.sync(() => { kept = item; }), reclaim: () => Effect.sync(() => { const back = kept; kept = undefined; return back; }) } }); const first = yield* Pool.get(pool); const second = yield* Effect.timeoutOption(Effect.scoped(Pool.get(pool)), "50 millis"); return [first, second]; }))`,
     ],
     misuse: [
+      `Effect.scoped(Effect.gen(function* () { let kept; const pool = yield* Pool.makeWithStrategy({ acquire: Effect.succeed(a), min: 1, max: 1, strategy: { run: () => Effect.void, onAcquire: (item) => Effect.sync(() => { kept = item; }), reclaim: () => Effect.succeed(5) } }); const first = yield* Effect.scoped(Pool.get(pool)); const second = yield* Effect.scoped(Pool.get(pool)); return [first, second]; }))`,
       `new AskFor([1])`,
       `new GetPrice([1])`,
       `Request.complete(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }), { _tag: "Failure", cause: { reasons: [{ _tag: "Interrupt" }] } })`,
