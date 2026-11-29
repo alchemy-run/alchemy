@@ -18,7 +18,10 @@ const Harness = Layer.mergeAll(
   OpenCode.HarnessLive,
   OpenCode.CodingTools,
   AI.DefaultModel(Fast),
-).pipe(Layer.provide(Layer.mergeAll(FastLive, Sandbox, OpenCodeCloudflare.DurableObjectStorage)));
+).pipe(
+  // Merged, because the Engineer's prose needs the sandboxes too: it mentions a binding.
+  Layer.provideMerge(Layer.mergeAll(FastLive, Sandbox, OpenCodeCloudflare.DurableObjectStorage)),
+);
 
 /** A Durable Object for each session of the Engineer. */
 const EngineerSessions = AICloudflare.ProcessSessions(EngineerLive.pipe(Layer.provide(Harness)));
