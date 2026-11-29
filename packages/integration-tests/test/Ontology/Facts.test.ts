@@ -1,0 +1,215 @@
+import * as Domain from "@alchemy.run/domain";
+import { InMemory } from "@alchemy.run/domain/InMemory";
+import * as Ontology from "@alchemy.run/ontology";
+import * as Facts from "@alchemy.run/ontology/Facts";
+import { describe, expect, it } from "@alchemy.run/test";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+// ---------------------------------------------------------------- a small bank
+
+const AccountId = Schema.String.pipe(Schema.brand("AccountId"));
+const CustomerId = Schema.String.pipe(Schema.brand("CustomerId"));
+const Cents = Schema.Int;
+
+class CustomerRegistered extends Domain.Event("CustomerRegistered", { name: Schema.String }) {}
+class RegisterCustomer extends Domain.Command("RegisterCustomer", {
+  input: { customerId: CustomerId, name: Schema.String },
+  events: [CustomerRegistered],
+}) {}
+class Customer extends Domain.Aggregate("Customer", {
+  id: CustomerId,
+  state: Schema.Struct({}),
+  initial: {},
+  commands: [RegisterCustomer],
+  keyOf: (command) => command.customerId,
+  decide: { RegisterCustomer: (_, { name }) => [new CustomerRegistered({ name })] },
+  evolve: { CustomerRegistered: (s) => s },
+}) {}
+
+class AccountOpened extends Domain.Event("AccountOpened", { customerId: CustomerId }) {}
+class MoneyMoved extends Domain.Event("MoneyMoved", { amount: Cents, balanceAfter: Cents }) {}
+class AccountClosed extends Domain.Event("AccountClosed") {}
+class OpenAccount extends Domain.Command("OpenAccount", {
+  input: { accountId: AccountId, customerId: CustomerId },
+  events: [AccountOpened],
+}) {}
+class MoveMoney extends Domain.Command("MoveMoney", {
+  input: { accountId: AccountId, amount: Cents },
+  events: [MoneyMoved],
+}) {}
+class CloseAccount extends Domain.Command("CloseAccount", {
+  input: { accountId: AccountId },
+  events: [AccountClosed],
+}) {}
+class Account extends Domain.Aggregate("Account", {
+  id: AccountId,
+  state: Schema.Struct({ balance: Cents }),
+  initial: { balance: 0 },
+  commands: [OpenAccount, MoveMoney, CloseAccount],
+  keyOf: (command) => command.accountId,
+  decide: {
+    OpenAccount: (_, { customerId }) => [new AccountOpened({ customerId })],
+    MoveMoney: (account, { amount }) => [
+      new MoneyMoved({ amount, balanceAfter: account.balance + amount }),
+    ],
+    CloseAccount: () => [new AccountClosed()],
+  },
+  evolve: {
+    AccountOpened: (s) => s,
+    MoneyMoved: (_, event) => ({ balance: event.balanceAfter }),
+    AccountClosed: (s) => s,
+  },
+}) {}
+
+/** Money out of an account, in total: something only a view can add up. */
+class Outflow extends Domain.View("Outflow", {
+  from: [Account],
+  key: Account,
+  state: Schema.Struct({ total: Cents }),
+  initial: { total: 0 },
+  evolve: {
+    MoneyMoved: (s, event) => ({ total: s.total + (event.amount < 0 ? -event.amount : 0) }),
+  },
+}) {}
+
+// ---------------------------------------------------------------- its ontology
+
+const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
+  Ontology.functional,
+  Facts.assertedBy(AccountOpened, (event) => event.customerId),
+  Facts.assertedBy(AccountClosed, () => undefined),
+);
+const Balance = Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+  Facts.assertedBy(MoneyMoved, (event) => event.balanceAfter),
+);
+const Named = Ontology.Property("Named", Customer, Schema.String).pipe(
+  Facts.assertedBy(CustomerRegistered, (event) => event.name),
+);
+const TotalOutflow = Ontology.Property("TotalOutflow", Account, Cents).pipe(
+  Ontology.functional,
+  Facts.readFrom(Outflow, (state) => state.total),
+);
+
+const Overdrawn = Ontology.Class("Overdrawn").pipe(
+  Ontology.equivalentTo(
+    Ontology.and(Account, Ontology.some(Balance, Cents.check(Schema.isLessThan(0)))),
+  ),
+);
+const HighOutflow = Ontology.Class("HighOutflow").pipe(
+  Ontology.equivalentTo(
+    Ontology.and(
+      Account,
+      Ontology.some(TotalOutflow, Cents.check(Schema.isGreaterThanOrEqualTo(500))),
+    ),
+  ),
+);
+const Busy = Ontology.Class("Busy").pipe(
+  Ontology.equivalentTo(Ontology.and(Customer, Ontology.min(Ontology.inverse(HeldBy), 2, Account))),
+);
+
+const BankOntology = Ontology.make("Bank", {
+  namespace: "https://acme.example/bank#",
+  classes: [Overdrawn, HighOutflow, Busy],
+  properties: [HeldBy, Balance, Named, TotalOutflow],
+});
+
+class AccountFacts extends Facts.Projection("AccountFacts", {
+  from: Account,
+  properties: [HeldBy, Balance],
+}) {}
+class CustomerFacts extends Facts.Projection("CustomerFacts", {
+  from: Customer,
+  properties: [Named],
+}) {}
+class OutflowFacts extends Facts.Projection("OutflowFacts", {
+  from: Outflow,
+  properties: [TotalOutflow],
+}) {}
+
+class Bank extends Domain.Model("Bank", {
+  aggregates: [Customer, Account],
+  views: [Outflow],
+  projections: [AccountFacts, CustomerFacts, OutflowFacts],
+}) {}
+
+const BankLive = Bank.layer(
+  Layer.mergeAll(
+    Facts.toLayer(AccountFacts, BankOntology),
+    Facts.toLayer(CustomerFacts, BankOntology),
+    Facts.toLayer(OutflowFacts, BankOntology),
+  ),
+).pipe(Layer.provideMerge(Layer.mergeAll(InMemory, Ontology.MemoryStore(BankOntology))));
+
+const sam = CustomerId.make("sam");
+const a1 = AccountId.make("a-1");
+const a2 = AccountId.make("a-2");
+const sorted = <A>(items: ReadonlyArray<A>) => [...items].map(String).sort();
+
+describe("Ontology facts from a Domain model", { tags: ["unit", "local"] }, () => {
+  it.live("an aggregate is a class, and its events state its properties", () =>
+    Effect.gen(function* () {
+      const customers = yield* Customer;
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      yield* CustomerFacts.caughtUp(
+        yield* customers.send(new RegisterCustomer({ customerId: sam, name: "Sam" })),
+      );
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* accounts.send(new OpenAccount({ accountId: a2, customerId: sam }));
+      yield* AccountFacts.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: -20 })),
+      );
+      yield* AccountFacts.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a2, amount: 75 })),
+      );
+
+      expect(yield* store.values(HeldBy, a1)).toEqual([sam]);
+      expect(yield* store.values(Named, sam)).toEqual(["Sam"]);
+      expect(yield* store.members(Overdrawn)).toEqual([a1]);
+      expect(yield* store.members(Busy)).toEqual([sam]);
+
+      // A later event changes what is true.
+      yield* AccountFacts.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: 50 })),
+      );
+      expect(yield* store.members(Overdrawn)).toEqual([]);
+
+      // An event that states `undefined` takes the value back.
+      yield* AccountFacts.caughtUp(yield* accounts.send(new CloseAccount({ accountId: a2 })));
+      expect(yield* store.values(HeldBy, a2)).toEqual([]);
+      expect(yield* store.members(Busy)).toEqual([]);
+    }).pipe(Effect.provide(BankLive)),
+  );
+
+  it.live("a property read from a view follows the view's state", () =>
+    Effect.gen(function* () {
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* OutflowFacts.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: -300 })),
+      );
+      expect(yield* store.values(TotalOutflow, a1)).toEqual([300]);
+      expect(yield* store.members(HighOutflow)).toEqual([]);
+      yield* OutflowFacts.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: -250 })),
+      );
+      expect(yield* store.values(TotalOutflow, a1)).toEqual([550]);
+      expect(sorted(yield* store.members(HighOutflow))).toEqual(["a-1"]);
+    }).pipe(Effect.provide(BankLive)),
+  );
+
+  it("a value outside the property's range is a type error", () => {
+    Ontology.Property("HeldBy", Account, Customer).pipe(
+      // @ts-expect-error an amount is not a customer
+      Facts.assertedBy(MoneyMoved, (event) => event.amount),
+    );
+    Ontology.Property("Balance", Account, Cents).pipe(
+      // @ts-expect-error a customer id is not an amount
+      Facts.readFrom(Outflow, () => sam),
+    );
+  });
+});

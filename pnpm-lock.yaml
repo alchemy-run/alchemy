@@ -11304,6 +11304,9 @@ importers:
       '@alchemy.run/neon':
         specifier: workspace:*
         version: link:../neon
+      '@alchemy.run/ontology':
+        specifier: workspace:*
+        version: link:../ontology
       '@alchemy.run/opencode':
         specifier: workspace:*
         version: link:../opencode
@@ -11830,6 +11833,27 @@ importers:
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
+  packages/ontology:
+    devDependencies:
+      '@alchemy.run/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
       effect:
         specifier: 4.1.4
         version: 4.1.4

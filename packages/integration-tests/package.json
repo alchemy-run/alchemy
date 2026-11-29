@@ -36,6 +36,7 @@
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/modal": "workspace:*",
     "@alchemy.run/neon": "workspace:*",
+    "@alchemy.run/ontology": "workspace:*",
     "@alchemy.run/opencode": "workspace:*",
     "@alchemy.run/pi": "workspace:*",
     "@alchemy.run/planetscale": "workspace:*",
