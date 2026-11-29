@@ -1567,6 +1567,7 @@ const base: ReadonlyArray<Group> = [
       `Duration.Equivalence(wait, Duration.zero)`,
       `Order.max(Duration.Order)(wait, Duration.seconds(1))`,
       `Equal.equals(Duration.sum(wait, Duration.seconds(1)), Duration.sum(Duration.seconds(1), wait))`,
+      `Effect.map(Effect.exit(Effect.timeout(Effect.sleep("1 millis"), wait)), Exit.isFailure)`,
     ],
     misuse: [`Effect.succeed(at.foo)`, `Effect.succeed(DateTime.add(at, { hours: 1.5 }))`],
     known: [
@@ -3553,6 +3554,7 @@ const rest: ReadonlyArray<Group> = [
     ...numbers,
     effectful: true,
     prelude: [
+      `export class AskFor extends Request.TaggedClass("AskFor")<{}> {}`,
       `class GetPrice extends Request.TaggedClass("GetPrice")<{}> {}`,
       `export class Rate extends Context.Service<Rate, { readonly percent: number }>()("test/Rate") {}`,
       `import * as Fiber from "effect/Fiber";`,
@@ -3624,8 +3626,10 @@ const rest: ReadonlyArray<Group> = [
       `Effect.scoped(Effect.gen(function* () { const cache = yield* ScopedCache.makeWith({ capacity: 2, lookup: (n) => Effect.succeed(n + a) }); return yield* ScopedCache.get(cache, 1); }))`,
       `Effect.scoped(Effect.gen(function* () { const cache = yield* ScopedCache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a) }); return yield* ScopedCache.invalidateWhen(cache, 99, () => true); }))`,
       `Effect.succeed(Request.isRequest(new GetPrice()))`,
+      `Effect.succeed(Request.isRequest(new AskFor()))`,
     ],
     misuse: [
+      `new AskFor([1])`,
       `new GetPrice([1])`,
       `Request.complete(Request.makeEntry({ request: Request.tagged("Double")({ n: 2 }), context: Context.empty(), uninterruptible: false, completeUnsafe: () => {} }), { _tag: "Failure", cause: { reasons: [{ _tag: "Interrupt" }] } })`,
       `Effect.gen(function* () { const ref = yield* TxSubscriptionRef.make(a); return yield* TxSubscriptionRef.modify(ref, () => []); })`,
@@ -4030,6 +4034,7 @@ const rest: ReadonlyArray<Group> = [
       `Effect.findFirstFilter([1, 2], (n) => Effect.succeed(Result.fail(n)))`,
       `Effect.repeat(Effect.succeed(a), Schedule.map(Schedule.recurs(2), () => Effect.succeed(1)))`,
       `Effect.scoped(Effect.gen(function* () { const hub = yield* PubSub.unbounded(); const sub = yield* PubSub.subscribe(hub); yield* PubSub.shutdown(hub); return Option.isNone(PubSub.remainingUnsafe(sub)); }))`,
+      `Effect.map(Stream.runCollect(Stream.take(Stream.fromSchedule(Schedule.concatResult(Schedule.recurs(1), Schedule.recurs(1))), 3)), (all) => all.map(Result.isSuccess))`,
     ],
     unread: [
       [
