@@ -234,12 +234,14 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 
 The agent clones and pushes `https://github.com/acme/app`. git rewrites that
 URL to the gateway for the length of one command, with a token made for that
-command. Give the process's Layers the gateway the same way:
+command. Give the Layer that hosts the process's sessions the gateway the
+same way:
 
 ```typescript
-export const EngineerLive = Layer.mergeAll(OpenCode.HarnessLive, OpenCode.CodingTools).pipe(
-  Layer.provideMerge(AIE2B.Sandboxes(Base)),
-  Layer.provideMerge(GitHub.PushRepositoryHttp),
+const EngineerSessions = AICloudflare.ProcessSessions(EngineerLive.pipe(Layer.provide(Harness)));
+
+export const Live = EngineerSessions.pipe(
+  Layer.provide(GitHub.PushRepositoryHttp),
   Layer.provide(
     Gateway.only(GitHub.PushRepository).pipe(Layer.provide(Cloudflare.Workers.SandboxGateway)),
   ),

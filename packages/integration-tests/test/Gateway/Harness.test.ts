@@ -188,7 +188,7 @@ test.provider(
             "POST",
           ),
         ).toBe(403);
-      }).pipe(Effect.ensuring(Effect.ignore(call("/x/x/kill", {}))));
+      });
 
       yield* gh(Git.deleteRef(ref));
       yield* gh(Git.deleteRef(gitRef));

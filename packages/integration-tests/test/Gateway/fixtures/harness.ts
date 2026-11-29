@@ -99,27 +99,55 @@ const PushLive = Push.make(
 );
 
 /** Pushes through a tool: the handler gives git the remote for its one command. */
-export class Pusher extends (AI.Process<Pusher>()("Pusher", {
-  description: "Push a commit to a branch with a tool.",
-})`
+export class Pusher extends AI.Process<Pusher>()("Pusher", {}) {}
+
+const PusherLive = Pusher.toLayer({ description: "Push a commit to a branch with a tool." })`
   Call ${Push} with the branch you are given, then say which commit it pushed.
-`) {}
+`;
 
 /**
  * Pushes with git itself. Mentioning the binding gives every command of the
  * session's sandbox the repository, through the gateway: the model runs
  * `git clone` and `git push` with the repository's own GitHub URL.
  */
-export class Engineer extends (AI.Process<Engineer>()("Engineer", {
+export class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
+
+const EngineerLive = Engineer.toLayer({
   description: "Commit a file and push it to a branch with git.",
 })`
   You work in a sandbox with ${AI.Bash}. It may run ${GitHub.PushRepository(Repo)}:
   clone that repository and push to it with plain git commands, with no
   credentials of your own. Do exactly what you are asked and nothing else.
-`) {}
+`;
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("GatewayHarnessApp", {});
+  return yield* Modal.Image("GatewayHarnessBase", { app, image: "node:22-bookworm" });
+});
+
+/** What a session runs on. Modal ends a sandbox the test is done with two minutes later. */
+const Harness = Layer.mergeAll(
+  OpenCode.HarnessLive,
+  PushLive,
+  OpenCode.CodingTools,
+  AI.DefaultModel(Fast),
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      FastLive,
+      AIModal.Sandboxes(Base, { idleTimeout: "2 minutes" }),
+      OpenCodeCloudflare.DurableObjectStorage,
+    ),
+  ),
+);
+
+/** A Durable Object for each session of each process. */
+const Sessions = AICloudflare.ProcessSessions(
+  Layer.mergeAll(PusherLive, EngineerLive).pipe(Layer.provide(Harness)),
+);
 
 /**
- * The object's gateway, for `GitHub.PushRepository` alone: the model and
+ * The Worker's gateway, for `GitHub.PushRepository` alone: the model and
  * the sandboxes keep their bindings on the Worker. Provided beneath every
  * other Layer, so each binding is built knowing which side it is on.
  */
@@ -127,37 +155,14 @@ const GatewayLive = Gateway.only(GitHub.PushRepository).pipe(
   Layer.provide(Cloudflare.Workers.SandboxGateway),
 );
 
-const Base = Effect.gen(function* () {
-  const app = yield* Modal.App("GatewayHarnessApp", {});
-  return yield* Modal.Image("GatewayHarnessBase", { app, image: "node:22-bookworm" });
-});
-
-/** Every sandbox a session opened, so a test can delete them. */
-const opened = new Set<string>();
-
-/** `AIModal.Sandboxes`, remembering each key it opened. */
-const Sandboxes = Layer.effect(
-  AI.Sandboxes,
-  Effect.map(AI.Sandboxes, (sandboxes) => ({
-    ...sandboxes,
-    open: (key: string) =>
-      Effect.tap(sandboxes.open(key), () => Effect.sync(() => opened.add(key))),
-  })),
-).pipe(Layer.provide(AIModal.Sandboxes(Base)));
-
-const AgentsLive = Layer.mergeAll(
-  OpenCode.HarnessLive,
-  PushLive,
-  OpenCode.CodingTools,
-  AI.DefaultModel(Fast),
-).pipe(
-  Layer.provideMerge(Layer.mergeAll(FastLive, Sandboxes, OpenCodeCloudflare.DurableObjectStorage)),
+const Live = Sessions.pipe(
   Layer.provideMerge(GitHub.PushRepositoryHttp),
   Layer.provide(GatewayLive),
 );
 
-export class HarnessSession extends Cloudflare.DurableObject<HarnessSession>()(
-  "GatewayHarnessSession",
+export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
+  "GatewayHarnessWorker",
+  { main: import.meta.url },
   Effect.gen(function* () {
     const processes: Record<string, AI.ProcessClient> = {
       Pusher: yield* Pusher,
@@ -165,63 +170,38 @@ export class HarnessSession extends Cloudflare.DurableObject<HarnessSession>()(
     };
     // Outside any process: what a sandbox is handed, for the test to try by hand.
     const repo = yield* GitHub.PushRepository(Repo);
-    const sandboxes = yield* AI.Sandboxes;
-
-    return Effect.succeed({
-      prompt: Effect.fn(function* (process: string, key: string, text: string) {
-        const reply = yield* processes[process]!.get(key).prompt(text, { requestId: "first" });
-        return reply.text;
-      }),
-      /** Every tool call the session made: its name, and what it answered. */
-      toolsUsed: Effect.fn(function* (process: string, key: string) {
-        const page = yield* processes[process]!.get(key).history({ take: 200 });
-        return page.items.flatMap(({ item }) =>
-          item.type === "tool"
-            ? [
-                {
-                  tool: item.name,
-                  status: item.isError ? "error" : "completed",
-                  output: item.output,
-                },
-              ]
-            : [],
-        );
-      }),
-      /** The remote a command is given: the gateway's URL and a token for this repository. */
-      remote: () => repo.remote,
-      kill: Effect.fn(function* () {
-        yield* Effect.forEach([...opened], (key) => Effect.ignore(sandboxes.remove(key)));
-        opened.clear();
-      }),
-    });
-  }).pipe(Effect.provide(AgentsLive)),
-) {}
-
-export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
-  "GatewayHarnessWorker",
-  { main: import.meta.url },
-  Effect.gen(function* () {
-    const sessions = yield* HarnessSession;
 
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const [, process, key, action] = new URL(request.url, "http://api").pathname.split("/");
-        const session = sessions.getByName("main");
+        const session = processes[process ?? ""]?.get(key ?? "");
         switch (action) {
           case "prompt": {
             const body = (yield* request.json) as { text: string };
-            return yield* HttpServerResponse.json({
-              text: yield* session.prompt(process!, key!, body.text),
-            });
+            const reply = yield* session!.prompt(body.text, { requestId: "first" });
+            return yield* HttpServerResponse.json({ text: reply.text });
           }
-          case "tools":
-            return yield* HttpServerResponse.json(yield* session.toolsUsed(process!, key!));
+          // Every tool call the session made: its name, and what it answered.
+          case "tools": {
+            const page = yield* session!.history({ take: 200 });
+            return yield* HttpServerResponse.json(
+              page.items.flatMap(({ item }) =>
+                item.type === "tool"
+                  ? [
+                      {
+                        tool: item.name,
+                        status: item.isError ? "error" : "completed",
+                        output: item.output,
+                      },
+                    ]
+                  : [],
+              ),
+            );
+          }
+          // The remote a command is given: the gateway's URL and a token for this repository.
           case "remote":
-            return yield* HttpServerResponse.json(yield* session.remote());
-          case "kill":
-            yield* session.kill();
-            return yield* HttpServerResponse.json({ ok: true });
+            return yield* HttpServerResponse.json(yield* repo.remote);
           default:
             return HttpServerResponse.text("not found", { status: 404 });
         }
@@ -231,5 +211,5 @@ export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
         ),
       ),
     };
-  }),
+  }).pipe(Effect.provide(Live)),
 ) {}

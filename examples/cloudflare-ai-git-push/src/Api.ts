@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as GitHub from "@alchemy.run/github";
 import * as OpenCode from "@alchemy.run/opencode";
@@ -8,9 +9,19 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import { Engineer } from "./Engineer.process.ts";
+import { Engineer, EngineerLive } from "./Engineer.process.ts";
 import { Fast, FastLive } from "./Models.ts";
 import { Sandbox } from "./Sandbox.ts";
+
+/** What a session runs on: OpenCode, its model, and the sandbox its commands run in. */
+const Harness = Layer.mergeAll(
+  OpenCode.HarnessLive,
+  OpenCode.CodingTools,
+  AI.DefaultModel(Fast),
+).pipe(Layer.provide(Layer.mergeAll(FastLive, Sandbox, OpenCodeCloudflare.DurableObjectStorage)));
+
+/** A Durable Object for each session of the Engineer. */
+const EngineerSessions = AICloudflare.ProcessSessions(EngineerLive.pipe(Layer.provide(Harness)));
 
 /**
  * The gateway that holds the GitHub token. Only `GitHub.PushRepository`
@@ -20,31 +31,10 @@ const GatewayLive = Gateway.only(GitHub.PushRepository).pipe(
   Layer.provide(Cloudflare.Workers.SandboxGateway),
 );
 
-const EngineerLive = Layer.mergeAll(
-  OpenCode.HarnessLive,
-  OpenCode.CodingTools,
-  AI.DefaultModel(Fast),
-).pipe(
-  Layer.provideMerge(Layer.mergeAll(FastLive, Sandbox, OpenCodeCloudflare.DurableObjectStorage)),
-  Layer.provideMerge(GitHub.PushRepositoryHttp),
+const Live = EngineerSessions.pipe(
+  Layer.provide(GitHub.PushRepositoryHttp),
   Layer.provide(GatewayLive),
 );
-
-/** Hosts the Engineer's sessions: OpenCode, and the sandbox each session works in. */
-export class Engineers extends Cloudflare.DurableObject<Engineers>()(
-  "Engineers",
-  Effect.gen(function* () {
-    const engineer = yield* Engineer;
-
-    return Effect.succeed({
-      /** Give a session a task and return once it is stored. */
-      send: (key: string, text: string) =>
-        engineer.get(key).send(text, { requestId: "task" }).pipe(Effect.orDie),
-      /** What the session has done so far. */
-      history: (key: string) => engineer.get(key).history({ take: 200 }).pipe(Effect.orDie),
-    });
-  }).pipe(Effect.provide(EngineerLive)),
-) {}
 
 /**
  * `POST /tasks/<name>` with the task as its body starts a session.
@@ -54,7 +44,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const engineers = yield* Engineers;
+    const engineer = yield* Engineer;
 
     return {
       fetch: Effect.gen(function* () {
@@ -63,13 +53,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (area !== "tasks" || name === undefined) {
           return HttpServerResponse.text("not found", { status: 404 });
         }
-        const sessions = engineers.getByName("main");
+        const session = engineer.get(name);
         if (request.method === "POST") {
-          yield* sessions.send(name, yield* request.text);
+          // Returns once the task is stored: the session works on in its own object.
+          yield* session.send(yield* request.text, { requestId: "task" });
           return HttpServerResponse.text("started", { status: 202 });
         }
-        return yield* HttpServerResponse.json(yield* sessions.history(name));
+        return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));
       }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Live)),
 ) {}
