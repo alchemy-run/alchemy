@@ -42,7 +42,6 @@ import {
   type Tx,
   type Wake,
 } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import * as Alchemy from "alchemy";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
@@ -511,43 +510,19 @@ export const Harness = <
     const sandboxes = sandbox;
     const envFor = sandboxes === undefined ? undefined : makeEnvFor(sandboxes);
     /**
-     * A conversation's environment whose every command runs with what the
-     * conversation's process was granted, read for each command.
+     * What a conversation's commands run with: what the bindings its process
+     * mentions give a sandbox. Pi asks for the environment before each tool
+     * call, so this is read again for each one.
      */
-    const granting = (
-      env: ExecutionEnv,
-      conversationId: number | string,
-      run: <A>(effect: Effect.Effect<A, unknown, RuntimeContext>) => Promise<A>,
-    ): ExecutionEnv => {
+    const shellEnvOf = Effect.fn(function* (conversationId: number | string) {
       const all = options.grants ?? [];
-      if (all.length === 0) return env;
-      /** The grants of the conversation's process, found by the conversation's name. */
-      const grants = Effect.gen(function* () {
-        const harness = yield* Effect.promise(() => opened!);
-        const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
-        const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
-        return name === undefined ? [] : grantsOf(all, name);
-      });
-      return new Proxy(env, {
-        get: (target, prop) => {
-          const member = Reflect.get(target, prop, target);
-          if (prop !== "exec") return typeof member === "function" ? member.bind(target) : member;
-          return async (...[command, execOptions, context]: Parameters<ExecutionEnv["exec"]>) =>
-            target.exec(
-              command,
-              {
-                ...execOptions,
-                env: {
-                  ...(await run(
-                    Effect.flatMap(grants, (found) => grantedEnv(found, execOptions?.env)),
-                  )),
-                },
-              },
-              context,
-            );
-        },
-      });
-    };
+      if (all.length === 0) return undefined;
+      // A conversation is its process's session, by name.
+      const harness = yield* Effect.promise(() => opened!);
+      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+      const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+      return name === undefined ? undefined : yield* grantedEnv(grantsOf(all, name), undefined);
+    });
     const captured = yield* Effect.context<never>();
 
     let opened: Promise<PiHarness> | undefined;
@@ -812,12 +787,9 @@ export const Harness = <
                       : {
                           env: (target) =>
                             Effect.runPromiseWith(base)(
-                              envFor({ ...target, instanceId: storage.id }).pipe(
-                                Effect.catch((error) => Effect.die(new Error(error.message))),
-                                Effect.map((env) =>
-                                  granting(env, target.conversationId, Effect.runPromiseWith(base)),
-                                ),
-                              ),
+                              Effect.flatMap(shellEnvOf(target.conversationId), (shellEnv) =>
+                                envFor({ ...target, instanceId: storage.id }, shellEnv),
+                              ).pipe(Effect.catch((error) => Effect.die(new Error(error.message)))),
                             ),
                         }),
                     // With `onWake`, Pi arms no timers of its own: the
