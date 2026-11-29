@@ -261,9 +261,10 @@ test.provider(
 
                 // Instant allows only one write per namespace per second.
                 yield* Effect.sleep("1 second");
-                yield* kv.delete("greeting");
+                yield* kv.delete("greeting").pipe(whileFresh);
 
                 const afterDelete = yield* kv.get("greeting").pipe(
+                  whileFresh,
                   Effect.flatMap((v) =>
                     v === null ? Effect.succeed(v) : Effect.fail("not yet deleted" as const),
                   ),
