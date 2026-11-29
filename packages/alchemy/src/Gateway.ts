@@ -301,6 +301,15 @@ export const programPlugin = (sandbox: unknown) => {
   const { main, handler } = programOf(sandbox);
   return {
     name: "alchemy:gateway-program",
+    // This bundle is the gateway's: the code guarded by the flag ships here,
+    // and is removed from every other bundle (see `Bundle.ts`).
+    options: (options: { transform?: { define?: Record<string, string> } }) => ({
+      ...options,
+      transform: {
+        ...options.transform,
+        define: { ...options.transform?.define, "globalThis.__ALCHEMY_GATEWAY__": "true" },
+      },
+    }),
     resolveId: (id: string) => (id === PROGRAM ? `\0${PROGRAM}` : null),
     load: (id: string) =>
       id === `\0${PROGRAM}`

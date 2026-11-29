@@ -29,9 +29,13 @@ declare global {
    */
   var __ALCHEMY_HOST_IDENTITY__: string | undefined;
   /**
-   * Set by a sandbox gateway's entry before it runs the sandbox's program:
-   * this Construction is the gateway's, so bindings are built for real and
-   * kept for the sandbox to call. `undefined` everywhere else.
+   * Whether this bundle is a sandbox gateway's: its Construction builds the
+   * sandbox's bindings for real and keeps them for the sandbox to call.
+   *
+   * A bundler define, like `__ALCHEMY_RUNTIME__`: `true` in a gateway's
+   * bundle, `false` in every other, `undefined` in unbundled source. Guard
+   * what only a gateway runs with `if (globalThis.__ALCHEMY_GATEWAY__)` at
+   * the top of the binding, so it is removed from every other bundle.
    */
   var __ALCHEMY_GATEWAY__: boolean | undefined;
 }

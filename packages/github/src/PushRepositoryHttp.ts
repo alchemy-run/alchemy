@@ -113,40 +113,56 @@ export const PushRepositoryHttp = Layer.effect(
             // GitHub's git endpoints take a token as a basic-auth password.
             authorization: `Basic ${btoa(`x-access-token:${Redacted.value(secret)}`)}`,
           },
-          allow: gitRequests,
         })),
       );
-      const origin = Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream);
+      const mention = Effect.map(cloneUrl, (url) => `\`git push ${spellings(url).web}\``);
+      // What only a gateway runs is behind this one check, which every other
+      // bundle folds to `false` and drops.
+      if (globalThis.__ALCHEMY_GATEWAY__) {
+        const origin = Gateway.proxy(
+          `GitHub.PushRepository(${repo.LogicalId})`,
+          // The gateway forwards git's own requests for the repository, and nothing else.
+          Effect.map(upstream, (origin) => ({ ...origin, allow: gitRequests })),
+        );
+        return {
+          remote: Effect.map(origin, ({ url, headers }): GitRemote => ({
+            url,
+            env: gitConfig(headerEntries(url, headers)),
+          })),
+          [GrantTypeId]: {
+            mention,
+            // git reaches the repository by the URL anyone would write for it.
+            sandbox: (env: Readonly<Record<string, string>>) =>
+              Effect.map(Effect.all([origin, cloneUrl]), ([{ url, headers }, cloned]) => ({
+                env: gitConfig(
+                  [
+                    ...spellings(cloned).all.map(
+                      (written) => [`url.${url}.insteadOf`, written] as const,
+                    ),
+                    ...headerEntries(url, headers),
+                  ],
+                  env,
+                ),
+              })),
+          },
+        };
+      }
       return {
-        remote: Effect.map(origin, ({ url, headers }): GitRemote => ({
+        remote: Effect.map(upstream, ({ url, headers }): GitRemote => ({
           url,
           env: gitConfig(headerEntries(url, headers)),
         })),
         [GrantTypeId]: {
-          mention: Effect.map(cloneUrl, (url) => `\`git push ${spellings(url).web}\``),
-          sandbox: globalThis.__ALCHEMY_GATEWAY__
-            ? // git reaches the repository by the URL anyone would write for it.
-              (env: Readonly<Record<string, string>>) =>
-                Effect.map(Effect.all([origin, cloneUrl]), ([{ url, headers }, cloned]) => ({
-                  env: gitConfig(
-                    [
-                      ...spellings(cloned).all.map(
-                        (written) => [`url.${url}.insteadOf`, written] as const,
-                      ),
-                      ...headerEntries(url, headers),
-                    ],
-                    env,
-                  ),
-                }))
-            : // Here the remote's credential is the GitHub token itself.
-              () =>
-                Effect.die(
-                  new SandboxNeedsGateway({
-                    binding: "GitHub.PushRepository",
-                    message:
-                      "GitHub.PushRepository gives a sandbox its repository only through a gateway: provide a SandboxGateway Layer beneath GitHub.PushRepositoryHttp.",
-                  }),
-                ),
+          mention,
+          // Here the remote's credential is the GitHub token itself.
+          sandbox: () =>
+            Effect.die(
+              new SandboxNeedsGateway({
+                binding: "GitHub.PushRepository",
+                message:
+                  "GitHub.PushRepository gives a sandbox its repository only through a gateway: provide a SandboxGateway Layer beneath GitHub.PushRepositoryHttp.",
+              }),
+            ),
         },
       };
     });

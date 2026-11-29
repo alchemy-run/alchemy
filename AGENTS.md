@@ -709,6 +709,31 @@ The same order applies when one runtime calls another. Authorize the caller by a
 
 Scope every trust to the one workload: match the token's subject, App, or role, never just the issuer or the organization. An account-level trust anchor that many stacks share (one IAM OIDC provider per issuer per account) is declared with `RemovalPolicy.retain()`, so destroying one stack never breaks another. Before writing a key path for a new host or provider, check the platform's docs for workload identity, OIDC, or signed-request support, and record the answer in the catalog.
 
+### Sandbox gateways
+
+A sandbox's bindings run in a **gateway** beside it, so no credential enters the sandbox ([Gateway.ts](./packages/alchemy/src/Gateway.ts)). The sandbox's program is unchanged: its Construction runs at deploy, in the gateway, and in the sandbox, and `Binding.Service` decides what each run does. A binding written as this file describes needs nothing more: at deploy what it binds lands on the gateway, in the gateway it is built for real, and in the sandbox it is a stand-in that calls the gateway.
+
+Write gateway code in a binding only for these cases:
+
+- **It configures the sandbox itself and holds no credential** (a mount): declare it `Binding.Service(id, { local: true })`, so it is built on the sandbox.
+- **A program in the sandbox speaks to the service by itself** (a CLI such as `git`, an SDK that reads its environment): return an origin from `Gateway.proxy(id, upstream)`. In a gateway it is the gateway's URL and a token that opens that origin alone for 15 minutes; set `allow` on the upstream to the requests the gateway may forward.
+- **An agent's sandbox should use it without a tool**: put a `Grant` on the client under `GrantTypeId` (`alchemy/Sandbox`). `mention` is what the model reads; `sandbox(env)` returns the command's environment with the binding's variables added. A variable several bindings share is the binding's to combine. Without a gateway it must refuse: there its credential is the real one.
+
+`globalThis.__ALCHEMY_GATEWAY__` is a bundler define like `__ALCHEMY_RUNTIME__`: `true` in a gateway's bundle, `false` in every other, `undefined` in unbundled source. Put everything only a gateway runs behind **one** `if (globalThis.__ALCHEMY_GATEWAY__)` at the top of the binding's function, and return the gateway's client from it, so that code and its helpers are removed from every other bundle. Never test the flag inside a nested expression or a helper, and never assign it.
+
+```ts
+return Effect.fn(function* (repo: Repository) {
+  const upstream = /* the real URL and its credential */;
+  if (globalThis.__ALCHEMY_GATEWAY__) {
+    const origin = Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream);
+    return { remote: /* from origin */, [GrantTypeId]: { mention, sandbox: /* from origin */ } };
+  }
+  return { remote: /* from upstream */, [GrantTypeId]: { mention, sandbox: /* refuse */ } };
+});
+```
+
+A binding that reads its credential when its Layer is built must not fail there in a gateway: a gateway builds the host's whole program, and holds the credentials only of the bindings it serves (`Gateway.only`). Fail when the binding is called. Reference: [GitHub PushRepositoryHttp.ts](./packages/github/src/PushRepositoryHttp.ts), [ModalBindings.ts](./packages/modal/src/ModalBindings.ts).
+
 ### Isolate scope vs request scope (runtime bridges)
 
 **Layer construction is isolate-scoped; the effects built services expose are request-scoped.**
