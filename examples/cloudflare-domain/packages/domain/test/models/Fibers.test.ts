@@ -53,3 +53,17 @@ it.effect(
       );
     }),
 );
+
+it.effect("a second reader of a SubscriptionRef's changes reads the same ones", () =>
+  Effect.gen(function* () {
+    const cell = yield* call("effect/SubscriptionRef:make", [num(1)]);
+    const first = (n: number) =>
+      Effect.flatMap(make("effect/SubscriptionRef:changes", [cell]), (changes) =>
+        Effect.flatMap(make("effect/Stream:take", [changes, num(n)]), (taken) =>
+          call("effect/Stream:runCollect", [taken]),
+        ),
+      );
+    expect(yield* first(1)).toEqual(arr(num(1)));
+    expect(yield* first(1)).toEqual(arr(num(1)));
+  }),
+);

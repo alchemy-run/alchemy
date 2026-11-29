@@ -1944,6 +1944,26 @@ export const make = (
 
   // ---- A stream of what a `SubscriptionRef` held: its value now, then each one it is given.
 
+  /** The library's own PubSub of a cell's changes: it keeps the last value for one who subscribes later. */
+  const changesOf = (fields: Record<string, V>): Effect.Effect<PubSub.PubSub<V>> => {
+    const held = fields[CHANGES];
+    if (held?._tag === "Host")
+      return Effect.succeed((held as { readonly pubsub?: PubSub.PubSub<V> }).pubsub!);
+    return Effect.map(PubSub.unbounded<V>({ replay: 1 }), (pubsub) => {
+      // A cell holds a value.
+      PubSub.publishUnsafe(pubsub, fields.value!);
+      fields[CHANGES] = Object.assign(
+        {
+          _tag: "Host" as const,
+          name: "SubscriptionRef.changes",
+          value: (value: V) => void PubSub.publishUnsafe(pubsub, value),
+        },
+        { pubsub },
+      );
+      return pubsub;
+    });
+  };
+
   const changes: Models = {
     "effect/SubscriptionRef:changes": ([cell], site) => {
       const fields =
@@ -1953,24 +1973,7 @@ export const make = (
       if (!fields) return wrongArguments(site, "SubscriptionRef.changes");
       const open = Effect.gen(function* () {
         const timeline = yield* Timeline.current(site, "reads SubscriptionRef.changes");
-        // The library's own: it keeps the last value for one who subscribes later.
-        const held = fields[CHANGES];
-        const pubsub =
-          held?._tag === "Host"
-            ? (held as { readonly pubsub?: PubSub.PubSub<V> }).pubsub!
-            : yield* PubSub.unbounded<V>({ replay: 1 });
-        if (held?._tag !== "Host") {
-          // A cell holds a value.
-          PubSub.publishUnsafe(pubsub, fields.value!);
-          fields[CHANGES] = Object.assign(
-            {
-              _tag: "Host" as const,
-              name: "SubscriptionRef.changes",
-              value: (value: V) => void PubSub.publishUnsafe(pubsub, value),
-            },
-            { pubsub },
-          );
-        }
+        const pubsub = yield* changesOf(fields);
         const scope = yield* Scope.make();
         const subscription = yield* Effect.provideService(
           PubSub.subscribe(pubsub),
