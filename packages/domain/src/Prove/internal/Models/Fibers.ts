@@ -1734,7 +1734,8 @@ export const make = (
       return Effect.flatMap(together("Effect.all", options, site), (concurrency) => {
         if (concurrency === undefined) return base["effect/Effect:all"]!(args, site);
         const discard = flag(options, "discard");
-        const fields = options?._tag === "Obj" ? Object.keys(options.fields) : [];
+        // Options that say how many run together are a record.
+        const fields = Object.keys((options as V & { readonly _tag: "Obj" }).fields);
         if (!given_ || !fields.every((key) => key === "concurrency" || key === "discard"))
           return wrongArguments(site, "Effect.all");
         const keyed =
@@ -1767,8 +1768,8 @@ export const make = (
       (args, site) => {
         const [given_, f, options] = args;
         return Effect.flatMap(together("Effect.forEach", options, site), (concurrency) => {
+          // Options come after the function, so there is one.
           if (concurrency === undefined) return base["effect/Effect:forEach"]!(args, site);
-          if (!f) return wrongArguments(site, "Effect.forEach");
           const discard = flag(options, "discard");
           return Effect.succeed(
             timed(
@@ -1827,7 +1828,7 @@ export const make = (
                     ),
                     (pair) => arr(pair),
                   ),
-                  (pair) => host.call(f, kit.itemsOf(pair) ?? [], site),
+                  (pair) => host.call(f, kit.itemsOf(pair)!, site),
                 ),
               site,
             ),
