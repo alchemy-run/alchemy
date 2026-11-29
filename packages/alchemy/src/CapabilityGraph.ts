@@ -944,17 +944,17 @@ const held = (
   if (Effect.isEffect(client)) {
     // An Effect client may carry members too (a secret's `get` and `raw`):
     // copy each onto the held Effect, held the same way.
-    const effect = guard(client) as Record<string, unknown>;
-    for (const key of Object.keys(client)) {
+    const effect = guard(client);
+    const members: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(client)) {
       // The Effect's own fields belong to the held Effect, not the client.
-      if (key in effect) continue;
-      const value = (client as Record<string, unknown>)[key];
-      effect[key] =
+      if (typeof effect === "object" && effect !== null && key in effect) continue;
+      members[key] =
         typeof value === "function"
           ? (...args: Array<unknown>) => guard(Reflect.apply(value, client, args))
           : guard(value);
     }
-    return effect;
+    return Object.assign(effect as object, members);
   }
   if (typeof client !== "function" && (typeof client !== "object" || client === null)) {
     return client;
