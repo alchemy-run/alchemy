@@ -23,7 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
-import { DEFAULT_LOCAL_ENDPOINT } from "./AuthProvider.ts";
+import { DEFAULT_LOCAL_ENDPOINT } from "./AuthConstants.ts";
 import { Credentials, makeAssumeRoleResolver } from "./Credentials.ts";
 import { AWSEnvironment } from "./Environment.ts";
 import { AccessKey } from "./IAM/AccessKey.ts";
