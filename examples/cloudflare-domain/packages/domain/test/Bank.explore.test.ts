@@ -133,7 +133,8 @@ it.effect(
       expect(report.disagreements).toEqual([]);
       expect(report.unread).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
-  300_000,
+  // About two and a half minutes on its own; longer beside the other tables under coverage.
+  600_000,
 );
 
 it.effect(
