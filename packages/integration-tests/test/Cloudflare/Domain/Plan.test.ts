@@ -3,7 +3,9 @@ import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import Worker from "./fixtures/unrestricted-worker.ts";
 
 const { test } = Test.make({
@@ -45,6 +47,63 @@ describe(
           expect(named.filter((sid) => !model?.resources?.includes(sid))).toEqual([]);
           expect(terms.find((term) => term.id === "Policy:StartMirror")?.host).toBe(
             "Counters.StartMirrorPolicy",
+          );
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
+      "a Worker yielded twice still exports its models' classes (#3856)",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          // Each `yield*` evaluates the Worker's construction on the same
+          // resource, and the bundle exports what the last evaluation declared.
+          yield* stack.plan(
+            Effect.gen(function* () {
+              yield* Worker;
+              const worker = yield* Worker;
+              expect(Object.keys(worker.Props.exports ?? {})).toEqual(
+                expect.arrayContaining([
+                  "Counters.Domain",
+                  "AlchemyDomainMigration",
+                  "Counters.DomainBackfill",
+                ]),
+              );
+              return { worker };
+            }),
+          );
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
+      "a Worker yielded and bound in another Worker's env still exports its models' classes (#3856)",
+      (stack) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-domain-front-" });
+          const main = path.join(dir, "front.ts");
+          yield* fs.writeFileString(main, `export default { fetch: () => new Response("ok") };\n`);
+          yield* stack.destroy();
+          // Binding the class, not the yielded instance, evaluates its
+          // construction a second time.
+          yield* stack.plan(
+            Effect.gen(function* () {
+              const worker = yield* Worker;
+              yield* Cloudflare.Worker("DomainCounterFront", { main, env: { API: Worker } });
+              expect(Object.keys(worker.Props.exports ?? {})).toEqual(
+                expect.arrayContaining([
+                  "Counters.Domain",
+                  "AlchemyDomainMigration",
+                  "Counters.DomainBackfill",
+                ]),
+              );
+              return { worker };
+            }),
           );
           yield* stack.destroy();
         }),
