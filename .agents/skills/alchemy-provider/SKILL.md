@@ -567,7 +567,7 @@ gateway code only where AGENTS.md "Sandbox gateways" says to:
 - a mount, or anything that configures the sandbox and holds no
   credential, is `Binding.Service(id, { local: true })`;
 - a binding a CLI or an SDK in the sandbox uses directly returns
-  `Gateway.proxy(id, upstream)`, with `allow` set to the requests the
+  `yield* Gateway.proxy(id, upstream)`, with `allow` set to the requests the
   gateway may forward, and carries a `Grant` (`alchemy/Sandbox`) so an
   `AI.Process` can mention it;
 - everything only a gateway runs sits behind one

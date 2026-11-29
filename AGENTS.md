@@ -716,16 +716,18 @@ A sandbox's bindings run in a **gateway** beside it, so no credential enters the
 Write gateway code in a binding only for these cases:
 
 - **It configures the sandbox itself and holds no credential** (a mount): declare it `Binding.Service(id, { local: true })`, so it is built on the sandbox.
-- **A program in the sandbox speaks to the service by itself** (a CLI such as `git`, an SDK that reads its environment): return an origin from `Gateway.proxy(id, upstream)`. In a gateway it is the gateway's URL and a token that opens that origin alone for 15 minutes; set `allow` on the upstream to the requests the gateway may forward.
+- **A program in the sandbox speaks to the service by itself** (a CLI such as `git`, an SDK that reads its environment): return the origin `yield* Gateway.proxy(id, upstream)` gives. In a gateway it is the gateway's URL and a token that opens that origin alone for 15 minutes; set `allow` on the upstream to the requests the gateway may forward.
 - **An agent's sandbox should use it without a tool**: put a `Grant` on the client under `GrantTypeId` (`alchemy/Sandbox`). `mention` is what the model reads; `sandbox(env)` returns the command's environment with the binding's variables added. A variable several bindings share is the binding's to combine. Without a gateway it must refuse: there its credential is the real one.
 
 `globalThis.__ALCHEMY_GATEWAY__` is a bundler define like `__ALCHEMY_RUNTIME__`: `true` in a gateway's bundle, `false` in every other, `undefined` in unbundled source. Put everything only a gateway runs behind **one** `if (globalThis.__ALCHEMY_GATEWAY__)` at the top of the binding's function, and return the gateway's client from it, so that code and its helpers are removed from every other bundle. Never test the flag inside a nested expression or a helper, and never assign it.
+
+A gateway keeps no module-level state. What an instance holds is the `Gateway.Held` service its entry provides to Construction: a binding reaches it through `Gateway.bind` and `Gateway.proxy`, and a Layer that keeps something of its own for the sandbox calls `gateway.register(key, client)` on the runtime context's gateway. The request being answered is `Gateway.Serving`.
 
 ```ts
 return Effect.fn(function* (repo: Repository) {
   const upstream = /* the real URL and its credential */;
   if (globalThis.__ALCHEMY_GATEWAY__) {
-    const origin = Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream);
+    const origin = yield* Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream);
     return { remote: /* from origin */, [GrantTypeId]: { mention, sandbox: /* from origin */ } };
   }
   return { remote: /* from upstream */, [GrantTypeId]: { mention, sandbox: /* refuse */ } };

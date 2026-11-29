@@ -138,9 +138,6 @@ export const TOKEN_KEY = "ALCHEMY_GATEWAY_TOKEN";
 export const SANDBOX_URL_KEY = "ALCHEMY_GATEWAY_URL";
 export const SANDBOX_TOKEN_KEY = "ALCHEMY_GATEWAY_SANDBOX_TOKEN";
 
-/** The clients the gateway's Construction built, by binding key. */
-export const clients = new Map<string, unknown>();
-
 /** An HTTP origin and the headers that authenticate a request to it. */
 export interface Origin {
   /** The base URL, without a trailing slash. */
@@ -158,14 +155,48 @@ export interface Origin {
   }) => boolean;
 }
 
-/** The origins a gateway forwards to, by id. */
-export const origins = new Map<string, Effect.Effect<Origin, unknown>>();
-
-/** The path a gateway serves its {@link origins} under. */
+/** The path a gateway serves its origins under. */
 export const PROXY_PATH = "/~proxy/";
 
-/** What the gateway is serving as: set by its request handler. */
-export const serving: { url: string; token: string } = { url: "", token: "" };
+/**
+ * What one instance of a gateway holds for its sandbox: the clients its
+ * Construction built, and the origins it forwards to. The gateway's entry
+ * makes one with {@link makeHeld} and provides it to the program's
+ * Construction, which fills it; the entry then answers requests from it.
+ */
+export class Held extends Context.Service<
+  Held,
+  {
+    /** Keep a binding's client under its key, for the sandbox to call. */
+    readonly keep: (key: string, client: unknown) => Effect.Effect<void>;
+    /** Forward requests under `id` to `upstream`. */
+    readonly forward: (id: string, upstream: Effect.Effect<Origin, unknown>) => Effect.Effect<void>;
+    readonly clients: ReadonlyMap<string, unknown>;
+    readonly origins: ReadonlyMap<string, Effect.Effect<Origin, unknown>>;
+  }
+>()("Alchemy.Gateway.Held") {}
+
+/** An empty {@link Held}, for one instance of a gateway. */
+export const makeHeld = (): Held["Service"] => {
+  const clients = new Map<string, unknown>();
+  const origins = new Map<string, Effect.Effect<Origin, unknown>>();
+  return {
+    keep: (key, client) => Effect.sync(() => void clients.set(key, client)),
+    forward: (id, upstream) => Effect.sync(() => void origins.set(id, upstream)),
+    clients,
+    origins,
+  };
+};
+
+/**
+ * The request a gateway is answering: its own URL as the sandbox reached
+ * it, and its secret. Provided around each call the gateway runs.
+ */
+export const Serving: Context.Reference<
+  { readonly url: string; readonly secret: string } | undefined
+> = Context.Reference("Alchemy.Gateway.Serving", {
+  defaultValue: (): { readonly url: string; readonly secret: string } | undefined => undefined,
+});
 
 /** How long a token for one origin is accepted after it is made. */
 export const ORIGIN_TOKEN_TTL = Duration.minutes(15);
@@ -233,7 +264,8 @@ export const sameText = (a: string, b: string) => {
 
 /**
  * An origin for something that speaks HTTP by itself: a CLI (`git`), an SDK
- * the binding does not wrap. A binding's client returns it.
+ * the binding does not wrap. Yield it where the binding is built; what it
+ * gives is the origin, which the binding's client returns.
  *
  * On an ordinary host it is `upstream`: the real URL and its credential. In
  * a sandbox's gateway it is the gateway's own URL and a token, and the
@@ -247,23 +279,28 @@ export const sameText = (a: string, b: string) => {
 export const proxy = <E>(
   id: string,
   upstream: Effect.Effect<Origin, E>,
-): Effect.Effect<Origin, E> => {
-  if (!globalThis.__ALCHEMY_GATEWAY__) return upstream;
-  // Registered while the binding is constructed, so every instance of the
-  // gateway forwards it, whichever one answered the sandbox's first call.
-  origins.set(id, upstream);
-  return Effect.flatMap(Clock.currentTimeMillis, (now) =>
-    Effect.promise(async () => ({
-      url: `${serving.url}${PROXY_PATH}${encodeURIComponent(id)}`,
-      headers: {
-        [TOKEN_HEADER]: await originToken(
-          serving.token,
-          id,
-          now + Duration.toMillis(ORIGIN_TOKEN_TTL),
-        ),
-      },
-    })),
-  );
+): Effect.Effect<Effect.Effect<Origin, E>> => {
+  if (!globalThis.__ALCHEMY_GATEWAY__) return Effect.succeed(upstream);
+  return Effect.gen(function* () {
+    // Registered while the binding is constructed, so every instance of the
+    // gateway forwards it, whichever one answered the sandbox's first call.
+    const held = yield* Effect.serviceOption(Held);
+    if (Option.isSome(held)) yield* held.value.forward(id, upstream);
+    return Effect.gen(function* () {
+      const serving = yield* Serving;
+      if (serving === undefined) {
+        return yield* Effect.die(
+          new GatewayError({ binding: id, cause: "read outside a request" }),
+        );
+      }
+      const expires = (yield* Clock.currentTimeMillis) + Duration.toMillis(ORIGIN_TOKEN_TTL);
+      const token = yield* Effect.promise(() => originToken(serving.secret, id, expires));
+      return {
+        url: `${serving.url}${PROXY_PATH}${encodeURIComponent(id)}`,
+        headers: { [TOKEN_HEADER]: token },
+      };
+    });
+  });
 };
 
 /** A gateway a host Layer deployed. */
@@ -399,6 +436,17 @@ export const make = <R>(
         }),
       };
     } else if (globalThis.__ALCHEMY_GATEWAY__) {
+      // What this instance holds: its entry made it, and answers from it.
+      const provided = yield* Effect.serviceOption(Held);
+      if (Option.isNone(provided)) {
+        return yield* Effect.die(
+          new GatewayError({
+            binding: sandbox.id,
+            cause: "a gateway's entry provides Gateway.Held",
+          }),
+        );
+      }
+      const held = provided.value;
       // The program is the sandbox's, so its context reads the sandbox
       // platform's environment (a Worker's bindings, …). Here the values are
       // the gateway's, which its entry put in the process environment.
@@ -408,7 +456,7 @@ export const make = <R>(
       sandbox.gateway = {
         phase: "gateway",
         self: { Type: options.type, LogicalId: gatewayId(sandbox.id) },
-        register: (key, built) => Effect.sync(() => void clients.set(key, built)),
+        register: held.keep,
       };
     } else {
       sandbox.gateway = {

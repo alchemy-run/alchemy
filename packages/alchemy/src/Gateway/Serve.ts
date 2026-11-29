@@ -23,14 +23,14 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import {
-  clients,
   decode,
   encode,
+  Held,
+  makeHeld,
   originOf,
-  origins,
   PROXY_PATH,
   sameText,
-  serving,
+  Serving,
   STREAM_ARG_HEADER,
   STREAM_FIELD_HEADER,
   TOKEN_HEADER,
@@ -102,6 +102,7 @@ const HOP = [
 const forward = async (
   request: Request,
   url: URL,
+  held: Held["Service"],
   services: Context.Context<never>,
   /** The one origin the request's token opens; `undefined` for the gateway's own. */
   granted: string | undefined,
@@ -110,7 +111,7 @@ const forward = async (
   if (granted !== undefined && granted !== decodeURIComponent(id)) {
     return new Response("forbidden", { status: 403 });
   }
-  const upstream = origins.get(decodeURIComponent(id));
+  const upstream = held.origins.get(decodeURIComponent(id));
   if (upstream === undefined) {
     return new Response(`the gateway forwards no origin ${id}`, { status: 404 });
   }
@@ -163,6 +164,8 @@ export const serve = (
   },
 ) => {
   let construction: Promise<Context.Context<never>> | undefined;
+  // What this instance's Construction builds for the sandbox.
+  const held = makeHeld();
 
   const construct = (env: Record<string, unknown>) => {
     globalThis.__ALCHEMY_RUNTIME__ = true;
@@ -180,6 +183,7 @@ export const serve = (
           : (options?.services ?? Layer.empty),
       ),
       Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, runtimeConfigProvider())),
+      Layer.provideMerge(Layer.succeed(Held, held)),
     ) as unknown as Layer.Layer<never>;
     // The scope lives as long as the gateway instance.
     return Effect.runPromise(
@@ -218,18 +222,20 @@ export const serve = (
         : undefined;
       if (granted === undefined) return new Response("forbidden", { status: 403 });
     }
-    const services = await (construction ??= construct(env));
-    serving.url = options?.url?.(request) ?? url.origin;
-    serving.token = secret;
+    // Each call runs knowing the request it answers.
+    const services = Context.add(await (construction ??= construct(env)), Serving, {
+      url: options?.url?.(request) ?? url.origin,
+      secret,
+    });
     if (url.pathname.startsWith(PROXY_PATH)) {
-      return forward(request, url, services, granted);
+      return forward(request, url, held, services, granted);
     }
     const key = decodeURIComponent(url.pathname.slice(1));
-    if (!clients.has(key)) {
+    if (!held.clients.has(key)) {
       return new Response(`the gateway holds no binding ${key}`, { status: 404 });
     }
     const { path, args } = await readCall(request);
-    let target: any = clients.get(key);
+    let target: any = held.clients.get(key);
     let owner: unknown;
     for (const name of path) {
       // A name like `constructor` or `__proto__` must not reach a prototype.

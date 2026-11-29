@@ -119,7 +119,7 @@ export const PushRepositoryHttp = Layer.effect(
       // What only a gateway runs is behind this one check, which every other
       // bundle folds to `false` and drops.
       if (globalThis.__ALCHEMY_GATEWAY__) {
-        const origin = Gateway.proxy(
+        const origin = yield* Gateway.proxy(
           `GitHub.PushRepository(${repo.LogicalId})`,
           // The gateway forwards git's own requests for the repository, and nothing else.
           Effect.map(upstream, (origin) => ({ ...origin, allow: gitRequests })),

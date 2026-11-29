@@ -57,15 +57,16 @@ export const SandboxSigner: Layer.Layer<never, never, Gateway.Gateway> = Layer.e
     // The gateway is installed on the sandbox before this Layer is built.
     yield* Gateway.Gateway;
     if (!globalThis.__ALCHEMY_RUNTIME__) return;
+    const gateway = (yield* CurrentRuntimeContext)?.gateway;
     if (globalThis.__ALCHEMY_GATEWAY__) {
+      if (gateway?.phase !== "gateway") return;
       // Kept beside the bindings' clients, for the sandbox to call.
-      Gateway.clients.set(SIGNER, {
+      yield* gateway.register(SIGNER, {
         sign: signAsHost,
         region: Effect.flatMap(Region, (region) => region),
       });
       return;
     }
-    const gateway = (yield* CurrentRuntimeContext)?.gateway;
     if (gateway?.phase !== "sandbox") return;
     const call = gateway.call;
     const region = yield* Effect.cached(
