@@ -959,9 +959,13 @@ for (const dev of [true, false]) {
                 getJson<RunResult>(url, `/run?box=${box}`).pipe(
                   // A Durable Object can run the deploy's placeholder for
                   // minutes after its Worker serves the new code. The
-                  // placeholder runs none of the real code, so retry it.
+                  // placeholder runs none of the real code, so retry it. A
+                  // fresh workers.dev URL can also still 404 on an edge
+                  // that has not seen it, after another one answered /ready.
                   Effect.retry({
-                    while: (error) => String(error).includes("Alchemy worker is being deployed"),
+                    while: (error) =>
+                      String(error).includes("Alchemy worker is being deployed") ||
+                      String(error).includes("failed (404)"),
                     schedule: Schedule.spaced("10 seconds"),
                     times: 18,
                   }),
