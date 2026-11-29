@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { userStage } from "alchemy/Cli/commands/flags";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,6 +30,15 @@ export const worktreeName = Effect.fn(function* (cwd: string) {
 });
 
 /**
+ * The longest worktree component a stage keeps as is. Tests derive physical
+ * names from the stage, and many clouds cap a name near 54–63 characters,
+ * so a longer worktree name (a T3 worktree is `t3-<8 hex>-<16 hex>`) becomes
+ * its first two characters plus a 6-character hash: still unique per
+ * worktree and the same on every run.
+ */
+const MAX_WORKTREE_COMPONENT = 8;
+
+/**
  * The default test stage for a linked worktree: `test_$USER_<worktree>`, so
  * concurrent runs from two worktrees of one developer never share
  * deployments. `undefined` in a main checkout, which keeps `test_$USER`.
@@ -41,5 +51,11 @@ export const worktreeStage = Effect.fn(function* (cwd: string) {
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
   if (safe === "") return undefined;
-  return `${yield* userStage("test")}_${safe}`;
+  const component =
+    safe.length <= MAX_WORKTREE_COMPONENT
+      ? safe
+      : `${safe.slice(0, 2)}${yield* Effect.sync(() =>
+          createHash("sha256").update(safe).digest("hex").slice(0, 6),
+        )}`;
+  return `${yield* userStage("test")}_${component}`;
 });
