@@ -375,6 +375,7 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `class WithBody extends Data.Class { get two() { return 2; } }`,
       `namespace NSa { export const y = 1; } namespace NSb { import Z = NSa.y; export const z = Z + 1; }`,
       `class Plain2 {}`,
       `const Bare = Data.Class;`,
@@ -499,6 +500,7 @@ const base: ReadonlyArray<Group> = [
       `(() => { class Local {} return new Local() ? a : 0; })()`,
     ],
     misuse: [
+      `Array.contains([Schema.Struct({})], 1)`,
       `[...Trie.make(["k", 1])].length + a`,
       `[...Iterable.range(1, 3)].length + a`,
       `[...Iterable.makeBy((n) => Effect.void, { length: 2 })].length + a`,
@@ -602,6 +604,7 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`new WithBody({}).two + a`, /./],
       [`NSb.z + a`, /uses a TSImportEqualsDeclaration/],
       [`new S5().k() + a`, /uses a Super/],
       [`({ m() { return super.toString; } }).m() === undefined ? a : a`, /uses super/],
@@ -5881,6 +5884,7 @@ const shapes: ReadonlyArray<Group> = [
       `(() => { let n = 0; for (const x of nameOf(text)) n++; return n; })()`,
     ],
     unread: [
+      [`Array.contains([nameOf(text)], "x")`, /./],
       [`nameOf(text) ?? "x"`, /does not look inside/],
       [`(() => { let x = nameOf(text); x ??= "y"; return x; })()`, /does not look inside/],
       [`nameOf(text) == null`, /compares/],
