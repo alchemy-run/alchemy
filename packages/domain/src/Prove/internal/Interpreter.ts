@@ -2267,9 +2267,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
           const inner: Node = parameter.parameter;
           yield* bind(inner, args[index] ?? Value.undef, scope, env);
           const name: string = inner.type === "AssignmentPattern" ? inner.left.name : inner.name;
-          const self = thisOf(env);
-          if (self?._tag === "Obj")
-            (self.fields as Record<string, V>)[name] = scope.variables.get(name)!;
+          // A parameter property is written only in a constructor, which is called on the object it makes.
+          const self = thisOf(env) as V & { readonly _tag: "Obj" };
+          (self.fields as Record<string, V>)[name] = scope.variables.get(name)!;
         } else yield* bind(parameter, args[index] ?? Value.undef, scope, env);
       }
       const body: Node = fn.node.body;

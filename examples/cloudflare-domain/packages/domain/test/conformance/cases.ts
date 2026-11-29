@@ -375,6 +375,7 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `class Plain3 extends Data.Class { m() { return super.toString(); } }`,
       `namespace Nest { export namespace In.Deep { export const v = 2; } }`,
       `const Anon = class { constructor(n) { this.n = n; } };`,
       `class FromAnon extends Anon { twice() { return this.n * 2; } }`,
@@ -488,6 +489,7 @@ const base: ReadonlyArray<Group> = [
       `(() => { let x = 2; x **= 2; x <<= 1; return x + a; })()`,
     ],
     misuse: [
+      `new Plain3({}).m()`,
       `(() => { try { return null.x; } catch { return 1; } })()`,
       `(() => { try { return undefined.x; } catch { return 1; } })()`,
       `/a/g.sticky`,
@@ -5700,6 +5702,7 @@ const shapes: ReadonlyArray<Group> = [
       `shape.inner.flag ?? shape.n > 1`,
       `Option.match(shape.note, { onSome: (x) => x, onNone: () => 0 })`,
       `shape.note.pipe(Option.getOrElse(() => 0))`,
+      `shape.label ?? { x: 1 }`,
     ],
     misuse: [
       `Kind.make({ _tag: "Bad" })`,
@@ -5747,6 +5750,8 @@ const shapes: ReadonlyArray<Group> = [
     name: "Opaque",
     input: `text: Schema.String, a: Small`,
     prelude: [
+      `import { capitalize as upper } from "effect/String";`,
+      `export { upper };`,
       `export const nameOf = (ref) => ref.slice(0, ref.indexOf("@"));`,
       `export const versionOf = (ref) => { const at = ref.lastIndexOf("@"); const n = +ref.slice(at + 1); return at < 0 || n % 1 !== 0 || ref.slice(at + 1) === "" ? Option.none() : Option.some(n); };`,
       `export const partsOf = (list) => (list === "" ? [] : list.split(","));`,
@@ -5754,7 +5759,7 @@ const shapes: ReadonlyArray<Group> = [
       `export const isBlank = (text) => text.trim() === "";`,
       `export const flagOf = (text) => text.startsWith("a");`,
     ],
-    opaque: ["nameOf", "versionOf", "partsOf", "countOf", "isBlank", "flagOf"],
+    opaque: ["nameOf", "versionOf", "partsOf", "countOf", "isBlank", "flagOf", "upper"],
     pins: pinned(
       [
         { text: "", a: 0 },
@@ -5820,6 +5825,7 @@ const shapes: ReadonlyArray<Group> = [
       `Array.length(partsOf(text))`,
       `[[nameOf(text)].includes("x"), [nameOf(text)].indexOf("x"), [nameOf(text)].lastIndexOf("x"), new Map([["k", a]]).get(nameOf(text))]`,
       `nameOf(text) ? 1 : 2`,
+      `upper(text)`,
     ],
     misuse: [
       `nameOf(text) === true`,
