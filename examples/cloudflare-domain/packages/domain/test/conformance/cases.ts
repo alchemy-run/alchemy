@@ -492,6 +492,8 @@ const base: ReadonlyArray<Group> = [
       `(a > 100 ? { o: { p: Option.some(1) } } : undefined)?.o.p.pipe(Option.map((n) => n))`,
       `(() => { let x = 2; x **= 2; x <<= 1; return x + a; })()`,
       `(() => { let i = 0; do { i++; } while (i < 2); return i + a; })()`,
+      `[((s) => s[0] === undefined)\`\\unicode\`, a]`,
+      `[((s) => s[0])\`plain\`, a]`,
     ],
     misuse: [
       `new Set([1]).get(1)`,

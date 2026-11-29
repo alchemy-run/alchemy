@@ -602,9 +602,12 @@ export const make = (given: Loader, run: Run): Interpreter => {
     const list: V = {
       _tag: "Arr",
       items: Array.from({ length: count }, (_, index) =>
-        Value.derived(applied, `item ${index} of`, (value) =>
-          Array.isArray(value) ? (value as ReadonlyArray<unknown>)[index] : undefined,
-        ),
+        Value.derived(applied, `item ${index} of`, (value) => {
+          // An item is read of a result whose length was read, which only an array has.
+          /* v8 ignore if -- @preserve */
+          if (!Array.isArray(value)) return undefined;
+          return (value as ReadonlyArray<unknown>)[index];
+        }),
       ),
     };
     run.lists.set(key, list);
@@ -974,11 +977,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
       Effect.suspend(() => {
         // The library steps an iterator until it is done, and no further: this keeps it done if it did.
         /* v8 ignore if -- @preserve */
-        if (ended && channels === undefined)
-          return Effect.succeed<Library.Step>({ done: true, value: Value.undef });
+        if (ended) return Effect.succeed<Library.Step>({ done: true, value: Value.undef });
         return Effect.gen(function* () {
-          /* v8 ignore if -- @preserve */
-          if (ended) return { done: true, value: Value.undef } satisfies Library.Step;
           channels ??= yield* start;
           yield* Queue.offer(channels.asks, undefined);
           const exit = yield* Queue.take(channels.gives);
@@ -2928,14 +2928,14 @@ export const make = (given: Loader, run: Run): Interpreter => {
             value: new RegExp(node.regex.pattern, node.regex.flags),
             name: "a regular expression",
           } satisfies V;
-        return value === null && node.raw === "null"
-          ? Value.nil
-          : yield* fail(site, "uses a literal the prover does not read");
+        // What is left of the language's literals is `null`.
+        return Value.nil;
       }
       case "TemplateLiteral": {
         let out: V = Value.str("");
         for (const [index, quasi] of (node.quasis as ReadonlyArray<Node>).entries()) {
-          out = yield* arithmetic("+", out, Value.str(quasi.value.cooked ?? ""), site);
+          // A template with no tag is text: an escape it cannot read is a syntax error.
+          out = yield* arithmetic("+", out, Value.str(quasi.value.cooked!), site);
           const expression = node.expressions[index] as Node | undefined;
           if (expression) out = yield* arithmetic("+", out, yield* evaluate(expression, env), site);
         }
@@ -3238,8 +3238,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
         const quasi: Node = node.quasi;
         const texts: V = made<V>({
           _tag: "Arr",
+          // A tag is given `undefined` for text with an escape the language cannot read.
           items: (quasi.quasis as ReadonlyArray<Node>).map((each) =>
-            Value.str(each.value.cooked ?? ""),
+            typeof each.value.cooked === "string" ? Value.str(each.value.cooked) : Value.undef,
           ),
         });
         const values: Array<V> = [];
