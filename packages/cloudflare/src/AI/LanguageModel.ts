@@ -91,7 +91,23 @@ export const makeLanguageModel = ({
             returnRawResponse: true,
           }),
         catch: (cause) => toAiError(cause, method),
-      });
+      }).pipe(
+        // A raw response carries Workers AI's errors (a deprecated model
+        // answers 410) as a non-2xx body instead of a rejection. Fail with
+        // its message, or the stream would end as an empty answer.
+        Effect.flatMap((resp) =>
+          resp.ok
+            ? Effect.succeed(resp)
+            : Effect.tryPromise({
+                try: () => resp.text(),
+                catch: (cause) => toAiError(cause, method),
+              }).pipe(
+                Effect.flatMap((text) =>
+                  Effect.fail(toAiError(new Error(errorMessageOf(resp.status, text)), method)),
+                ),
+              ),
+        ),
+      );
 
     return yield* AiLanguageModel.make({
       generateText: (options) =>
@@ -1197,6 +1213,22 @@ const parseStreamText = (
 // ---------------------------------------------------------------------------
 // Error mapping
 // ---------------------------------------------------------------------------
+
+/** The message of a Workers AI error body (`{ message }` or `{ errors: [{ message }] }`). */
+const errorMessageOf = (status: number, text: string): string => {
+  let message: string | undefined;
+  try {
+    const json = JSON.parse(text) as {
+      message?: unknown;
+      errors?: ReadonlyArray<{ message?: unknown }>;
+    };
+    const candidate = json.message ?? json.errors?.[0]?.message;
+    if (typeof candidate === "string") message = candidate;
+  } catch {
+    // not JSON: fall through to the raw text
+  }
+  return `Workers AI responded ${status}: ${message ?? text.slice(0, 500)}`;
+};
 
 const toAiError = (cause: unknown, method: "generateText" | "streamText"): AiError.AiError =>
   AiError.AiError.make({
