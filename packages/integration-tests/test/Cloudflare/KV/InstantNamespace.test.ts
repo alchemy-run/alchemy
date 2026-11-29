@@ -220,19 +220,29 @@ test.provider(
               const namespaceId = yield* namespace.namespaceId;
 
               return Effect.fn(function* () {
-                // A fresh namespace can 404 on the data plane for a few seconds.
-                yield* kv.put("greeting", "hello world").pipe(
-                  Effect.retry({
-                    schedule: Schedule.spaced("1 second"),
-                    while: (error) =>
-                      error._tag === "NamespaceError" &&
-                      error.message.includes("namespace not found"),
-                    times: 10,
-                  }),
-                );
+                // A fresh namespace can 404 on the data plane for a few
+                // seconds, on each edge a call lands on.
+                const whileFresh = <
+                  A,
+                  E extends { readonly _tag: string; readonly message: string },
+                  R,
+                >(
+                  effect: Effect.Effect<A, E, R>,
+                ) =>
+                  effect.pipe(
+                    Effect.retry({
+                      schedule: Schedule.spaced("1 second"),
+                      while: (error) =>
+                        error._tag === "NamespaceError" &&
+                        error.message.includes("namespace not found"),
+                      times: 15,
+                    }),
+                  );
+                yield* kv.put("greeting", "hello world").pipe(whileFresh);
 
                 // Retry only propagation mismatches; surface API errors immediately.
                 const value = yield* kv.get("greeting").pipe(
+                  whileFresh,
                   Effect.flatMap((v) =>
                     v === "hello world"
                       ? Effect.succeed(v)
@@ -245,7 +255,7 @@ test.provider(
                   }),
                 );
 
-                const listed = yield* kv.list();
+                const listed = yield* kv.list().pipe(whileFresh);
                 expect(listed.list_complete).toBe(true);
                 const names = listed.keys.map((k) => k.name);
 
