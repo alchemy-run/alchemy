@@ -123,8 +123,8 @@ export const make = (
   ): Flow => ({
     _tag: "Stream",
     open: Effect.gen(function* () {
-      const ambient = yield* Effect.serviceOption(Scope.Scope);
-      const scope = Option.isSome(ambient) ? ambient.value : yield* Scope.make();
+      // A stream is opened in a scope: each that runs one gives it one, or turns the code down first.
+      const scope = Option.getOrThrow(yield* Effect.serviceOption(Scope.Scope));
       const pull = yield* Effect.provideService(Stream.toPull(made), Scope.Scope, scope);
       return Timeline.back(
         timeline,

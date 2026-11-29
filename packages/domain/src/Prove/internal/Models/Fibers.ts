@@ -3936,9 +3936,11 @@ export const make = (
   const not = (v: V, site: Site): Eval<V> =>
     Effect.map(host.decide(v, site), (held) => bool(!held));
 
-  const itemsOf_ = (v: V): ReadonlyArray<V> => kit.itemsOf(v) ?? [];
+  /** What a store holds, which is always a list. */
+  const itemsOf_ = (v: V): ReadonlyArray<V> => kit.itemsOf(v)!;
   const sorted = (itemsNow: ReadonlyArray<V>, store: Store, site: Site): Eval<V> =>
-    lib("effect/Array:sort", [arr(itemsNow), store.order ?? Value.undef], site);
+    // A priority queue is made with an order.
+    lib("effect/Array:sort", [arr(itemsNow), store.order!], site);
 
   const queueOf = (
     name: string,
@@ -6067,7 +6069,8 @@ export const make = (
               timeline,
               Effect.scheduleFrom(
                 turn("Effect.scheduleFrom", timeline, self, site),
-                initial ?? Value.undef,
+                // `onEffect` gives every argument it takes.
+                initial!,
                 held,
               ),
               outputOf,

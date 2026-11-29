@@ -94,12 +94,14 @@ export const make = (kit: Kit) => {
       const zero = Brands.isFraction(b)
         ? Rational.isZero(b)
         : yield* host.decide(Value.term("Bool", `(= ${b.text} 0.0)`), site);
-      if (zero) return undefined;
-      const known = both(a, b);
-      return known
-        ? from(() => Rational.divideUnsafe(known[0], known[1]))
-        : Brands.rational(real(`(/ ${textOf(a)} ${textOf(b)})`));
+      return zero ? undefined : divided(a, b);
     });
+  const divided = (a: Fraction, b: Fraction): V => {
+    const known = both(a, b);
+    return known
+      ? from(() => Rational.divideUnsafe(known[0], known[1]))
+      : Brands.rational(real(`(/ ${textOf(a)} ${textOf(b)})`));
+  };
 
   /** A division by zero throws: the code stops there, and nothing after handles it. */
   const thrown = (_site: Site, name: string): Eval<never> =>
