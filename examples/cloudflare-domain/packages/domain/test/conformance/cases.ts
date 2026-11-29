@@ -375,6 +375,9 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `const Anon = class { constructor(n) { this.n = n; } };`,
+      `class FromAnon extends Anon { twice() { return this.n * 2; } }`,
+      `class Boxed { constructor(readonly n = 1) {} }`,
       `class Base2 { get v() { return 1; } }`,
       `class Sub2 extends Base2 { get w() { return super.v + 1; } }`,
       `class Box { constructor(readonly n?: number) {} }`,
@@ -464,8 +467,25 @@ const base: ReadonlyArray<Group> = [
       `(() => { outer: for (const x of [1, 2]) { for (const y of [3, 4]) { if (y === 4) break outer; } } return a; })()`,
       `(() => { let n = 0; outer: for (const x of [1, 2]) { for (const y of [3, 4]) { if (y === 4) continue outer; n++; } } return n + a; })()`,
       `BigInt(b) / -2n`,
+      `new Boxed().n + a`,
+      `(a > 100 ? { f: () => 1 } : undefined)?.f()`,
+      `(() => { lbl: { if (a > 0) break lbl; return 1; } return 2; })()`,
+      `(() => { let x = 0; for (x of [1, a]) {} return x; })()`,
+      `(() => { let k = ""; for (k in { p: 1 }) {} return [k, a]; })()`,
+      `(() => { let i; for (i = 0; i < 3; i++) { if (i === 1) return i + a; } return 0; })()`,
+      `flag === (a > 0)`,
+      `new FromAnon(a).twice()`,
+      `(() => { debugger; return a; })()`,
     ],
     misuse: [
+      `Schema.Struct({}) instanceof Error`,
+      `HashSet.has(HashSet.make(Schema.Struct({})), 1)`,
+      `/a/.source`,
+      `new Map([[Schema.Struct({}), 1]]).get(1)`,
+      `flag.foo`,
+      `(() => { const o = Option.some(1); delete o.value; return 1; })()`,
+      `(() => { const o = {}; delete o[true]; return o; })()`,
+      `(() => { let n = 0; for (const x of 5) n++; return n; })()`,
       `[...(function* () { yield* 5; })()]`,
       `({ ...5 })`,
       `"x" in 5`,
@@ -539,6 +559,8 @@ const base: ReadonlyArray<Group> = [
       `structuredClone({ f: () => a })`,
     ],
     unread: [
+      [`(() => { try { return 1n / 0n; } catch { return -1n; } })()`, /divides a bigint by zero/],
+      [`0.5 + a / 2`, /which JavaScript rounds/],
       [`JSON.stringify({ n: a, f: Option.some })`, /cannot see/],
       [`a / 2 + 0.5`, /which JavaScript rounds/],
       [`(() => { try { return BigInt(a) / 0n; } catch { return -1n; } })()`, /divides/],
@@ -3956,6 +3978,14 @@ const rest: ReadonlyArray<Group> = [
       `Stream.runCollect(Stream.flatMap(Stream.groupBy(Stream.make(a), () => Effect.succeed(["k"])), ([k, s]) => Stream.map(s, (v) => [k, v])))`,
     ],
     unread: [
+      [
+        `Stream.runCollect(Stream.fromIterable((function* () { yield; yield a; })()))`,
+        /is called in a way the prover has no model for/,
+      ],
+      [
+        `Effect.gen(function* () { const g = (function* () { yield a; })(); const s = Stream.fromIterable(g); return [yield* Stream.runCollect(s), yield* Stream.runCollect(s)]; })`,
+        /is called in a way the prover has no model for/,
+      ],
       [`Effect.scoped(Effect.updateServiceScoped(Rate, (r) => r))`, /./],
       [
         `Stream.runCollect(Stream.take(Stream.fromIterable((function* () { let i = 0; while (true) yield i++; })()), 2))`,
@@ -5577,6 +5607,7 @@ const shapes: ReadonlyArray<Group> = [
       `Kind.matchOrElse({ _tag: "Other" }, { Good: (good) => good.grams }, () => -1)`,
     ],
     misuse: [
+      `new Kind()`,
       `Kind.match({ Good: () => 1 })({ _tag: "Other" })`,
       `Kind.guards.Good(Option.some(1))`,
       `Kind.isAnyOf(["Good"])(Option.some(1))`,
@@ -5694,6 +5725,9 @@ const shapes: ReadonlyArray<Group> = [
       `nameOf(text) ? 1 : 2`,
     ],
     misuse: [
+      `nameOf(text) === true`,
+      `Effect.runSync(nameOf(text))`,
+      `[...partsOf(text)].length`,
       `nameOf(text) + nameOf(text)`,
       `Math.max(...partsOf(text))`,
       `Option.isSome(nameOf(text))`,

@@ -43,7 +43,7 @@ const isContextTag = (u: unknown): u is ContextTag =>
   Symbolic.typeOf((u as { schema?: unknown }).schema) !== undefined;
 
 /** Whether a class is one of `effect/Data`'s or `effect/Schema`'s: its instances are their fields. */
-const extendsOneOf = (cls: unknown, bases: ReadonlyArray<unknown>): boolean => {
+export const extendsOneOf = (cls: unknown, bases: ReadonlyArray<unknown>): boolean => {
   if (typeof cls !== "function") return false;
   for (
     let parent: unknown = Object.getPrototypeOf(cls);
@@ -57,7 +57,7 @@ const extendsOneOf = (cls: unknown, bases: ReadonlyArray<unknown>): boolean => {
 const isDataClass = (cls: unknown): boolean => extendsOneOf(cls, [Data.Class, Data.Error]);
 
 /** Whether a class is an error: `yield*` on an instance fails with it. */
-const isError = (cls: unknown): boolean =>
+export const isError = (cls: unknown): boolean =>
   typeof cls === "function"
     ? extendsOneOf(cls, [Data.Error])
     : (cls as { readonly error?: unknown } | null)?.error === true;
@@ -65,7 +65,7 @@ const isError = (cls: unknown): boolean =>
 const tags = new WeakMap<object, string | undefined>();
 
 /** The `_tag` a class of `Data.TaggedError` or `Data.TaggedClass` gives its instances. */
-const tagOfClass = (cls: unknown): string | undefined => {
+export const tagOfClass = (cls: unknown): string | undefined => {
   if (typeof cls !== "function") return undefined;
   if (tags.has(cls)) return tags.get(cls);
   let tag: string | undefined;
@@ -91,7 +91,7 @@ const dataBrand = (cls: unknown): Brand => {
   return made;
 };
 
-const fromHost = (value: unknown, name: string): V =>
+export const fromHost = (value: unknown, name: string): V =>
   typeof value === "number"
     ? Value.num(value)
     : typeof value === "string"
@@ -193,7 +193,7 @@ const COMPUTES = new Set(["+", "-", "*", "===", "!==", "<", "<=", ">", ">="]);
  * nothing, calls nothing and writes nothing, so it may be evaluated on a path
  * the code would not evaluate it on.
  */
-const isPlain = (node: Node): boolean =>
+export const isPlain = (node: Node): boolean =>
   node.type === "Literal" ||
   node.type === "Identifier" ||
   (node.type === "TemplateLiteral" && (node.expressions as ReadonlyArray<Node>).every(isPlain)) ||
@@ -313,7 +313,7 @@ const instances = new WeakMap<object, V>();
 /** What an object answers with when a property is read or written: a getter, a setter. */
 const accessors = new WeakMap<object, Record<string, { get?: V; set?: V }>>();
 /** The name a class body or a property gives: `#count` for a private one. */
-const keyNameOf = (key: Node): string | undefined =>
+export const keyNameOf = (key: Node): string | undefined =>
   key.type === "PrivateIdentifier"
     ? `#${key.name}`
     : key.type === "Identifier"
@@ -2253,7 +2253,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
           const name: string = inner.type === "AssignmentPattern" ? inner.left.name : inner.name;
           const self = thisOf(env);
           if (self?._tag === "Obj")
-            (self.fields as Record<string, V>)[name] = scope.variables.get(name) ?? Value.undef;
+            (self.fields as Record<string, V>)[name] = scope.variables.get(name)!;
         } else yield* bind(parameter, args[index] ?? Value.undef, scope, env);
       }
       const body: Node = fn.node.body;
@@ -2332,7 +2332,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
       const object = yield* evaluate(target.object, env);
       const key = target.computed
         ? yield* evaluate(target.property, env)
-        : Value.str(keyNameOf(target.property) ?? target.property.name);
+        : Value.str(keyNameOf(target.property)!);
       return yield* write(object, key, value, site);
     },
   );
@@ -2969,7 +2969,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
         if (node.optional && (object._tag === "Null" || object._tag === "Undef")) return SHORT;
         const key = node.computed
           ? yield* evaluate(node.property, env)
-          : Value.str(keyNameOf(node.property) ?? node.property.name);
+          : Value.str(keyNameOf(node.property)!);
         if (key._tag === "Term" && key.term.sort === "Int" && key.big !== true) {
           const list = forced(object);
           if (list._tag === "Arr") return yield* placed(list.items, key.term.text, false);
@@ -3117,7 +3117,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
           const object = yield* evaluate(target.object, env);
           const key = target.computed
             ? yield* evaluate(target.property, env)
-            : Value.str(keyNameOf(target.property) ?? target.property.name);
+            : Value.str(keyNameOf(target.property)!);
           if (object._tag !== "Obj" || object.brand || (key._tag !== "Str" && key._tag !== "Num"))
             return yield* fail(site, "deletes a property of a value the prover cannot see into");
           if (!mine(object))
