@@ -161,8 +161,10 @@ export class Fog extends Domain.Aggregate("Fog", {
       );
       return [new Seen({ n })];
     }),
-    // The real Schema.Struct throws on undefined fields, where the prover reads on.
+    // A schema of fields an input holds is one the prover does not look inside. The real
+    // Schema.Struct throws on undefined fields, where the prover reads on.
     Shape: (_fog, command) => {
+      Schema.Struct(command.text as never);
       Schema.Struct((command.n > 0 ? undefined : {}) as never);
       return [new Seen({ n: 1 })];
     },
