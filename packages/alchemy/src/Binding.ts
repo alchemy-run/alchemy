@@ -9,6 +9,7 @@ import { describeDataPlane, type DataPlaneResolution } from "./Provider.ts";
 import { isResource, type ResourceLike } from "./Resource.ts";
 import { CurrentRuntimeContext, gatewayOf } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
+import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
 import { taggedFunction } from "./Util/effect.ts";
 
 export interface ServiceLike {
@@ -254,7 +255,7 @@ const routeClientDataPlane = (
           );
         }
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- data-plane layers are provider-registered Layer<any, any, never>
-        return Gateway.wrapClientInvocations(client, local[0]!);
+        return wrapClientInvocations(client, local[0]!);
       }
       // Live-mode / `Alchemy.remote()`: ambient in a `dev` run is the
       // emulator, so provide the registration-captured live environment
@@ -266,7 +267,7 @@ const routeClientDataPlane = (
         ),
       ];
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- data-plane layers are provider-registered Layer<any, any, never>
-      if (live.length === 1) return Gateway.wrapClientInvocations(client, live[0]!);
+      if (live.length === 1) return wrapClientInvocations(client, live[0]!);
       return client;
     });
   });

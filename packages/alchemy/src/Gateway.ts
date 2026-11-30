@@ -25,24 +25,17 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64Url } from "effect/encoding";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import * as Scope from "effect/Scope";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
 import * as Output from "./Output.ts";
-import {
-  asEffectOrStream,
-  decodeRpcResponseStream,
-  decodeRpcResult,
-  encodeRpcResponseStream,
-  RPC_STREAM_HEADER,
-} from "./Rpc.ts";
+import { asEffectOrStream, decodeRpcResponse, decodeRpcResult, rpcRequestBody } from "./Rpc.ts";
 import {
   CurrentRuntimeContext,
   gatewayOf,
@@ -54,6 +47,7 @@ import {
   type GatewayContext,
 } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
+import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
 
 /** The gateway of the sandbox a Layer is provided on. */
 export class Gateway extends Context.Service<
@@ -65,74 +59,6 @@ export class Gateway extends Context.Service<
     readonly token: Effect.Effect<Redacted.Redacted<string>>;
   }
 >()("Alchemy.Gateway") {}
-
-/**
- * Names the argument that is streamed after the call: its index, or
- * `0.<field>` for a field of the first argument (a request's `Body`).
- */
-export const STREAM_ARG_HEADER = "x-alchemy-gateway-stream-arg";
-
-/** Where a call's one `Stream` argument is, if it has one. */
-export const streamArgument = (args: ReadonlyArray<unknown>): string | undefined => {
-  const index = args.findIndex((arg) => Stream.isStream(arg) && !Effect.isEffect(arg));
-  if (index >= 0) return String(index);
-  const first = args[0];
-  if (first === null || typeof first !== "object") return undefined;
-  const field = Object.keys(first).find((name) => Stream.isStream((first as any)[name]));
-  return field === undefined ? undefined : `0.${field}`;
-};
-
-/** `args` with the argument at `location` replaced. */
-export const withStreamArgument = (
-  args: ReadonlyArray<unknown>,
-  location: string,
-  value: unknown,
-): unknown[] => {
-  const [index = "0", ...field] = location.split(".");
-  return args.map((arg, at) =>
-    at !== Number(index)
-      ? arg
-      : field.length === 0
-        ? value
-        : { ...(arg as object), [field.join(".")]: value },
-  );
-};
-
-/**
- * A call as a request body. A `Stream` argument (an upload's body) is sent
- * after the call, as it is produced: the call is the first line, the
- * stream's chunks the rest.
- */
-const requestBody = (path: ReadonlyArray<string>, args: ReadonlyArray<unknown> | undefined) => {
-  const location = args === undefined ? undefined : streamArgument(args);
-  if (args === undefined || location === undefined) {
-    return HttpClientRequest.bodyText(
-      encode({ path, ...(args === undefined ? {} : { args }) }),
-      "application/json",
-    );
-  }
-  const [index = "0", ...field] = location.split(".");
-  const holder = args[Number(index)] as any;
-  const body = (field.length === 0 ? holder : holder[field.join(".")]) as Stream.Stream<
-    unknown,
-    unknown
-  >;
-  const head = JSON.parse(encode({ path, args: withStreamArgument(args, location, null) }));
-  return (request: HttpClientRequest.HttpClientRequest) =>
-    request.pipe(
-      HttpClientRequest.setHeader(STREAM_ARG_HEADER, location),
-      HttpClientRequest.bodyStream(
-        encodeRpcResponseStream(Stream.concat(Stream.succeed(head), body)) as Stream.Stream<
-          Uint8Array,
-          never
-        >,
-        { contentType: "application/x-ndjson" },
-      ),
-    );
-};
-
-/** Names the field of a result that is streamed after it. */
-export const STREAM_FIELD_HEADER = "x-alchemy-gateway-stream-field";
 
 /** The header a sandbox proves itself to its gateway with. */
 export const TOKEN_HEADER = "x-alchemy-gateway-token";
@@ -212,9 +138,6 @@ export const ORIGIN_TOKEN_TTL = Duration.minutes(15);
 
 const ORIGIN_TOKEN = "agt1";
 
-const base64Url = (bytes: Uint8Array) =>
-  toBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-
 const sign = async (secret: string, text: string) => {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -223,7 +146,7 @@ const sign = async (secret: string, text: string) => {
     false,
     ["sign"],
   );
-  return base64Url(
+  return Base64Url.encode(
     new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text))),
   );
 };
@@ -234,7 +157,7 @@ const sign = async (secret: string, text: string) => {
  * checks it without storing it, and it opens nothing else the gateway holds.
  */
 export const originToken = async (secret: string, origin: string, expires: number) => {
-  const claims = base64Url(new TextEncoder().encode(JSON.stringify({ o: origin, e: expires })));
+  const claims = Base64Url.encode(JSON.stringify({ o: origin, e: expires }));
   return `${ORIGIN_TOKEN}.${claims}.${await sign(secret, `${ORIGIN_TOKEN}.${claims}`)}`;
 };
 
@@ -248,14 +171,10 @@ export const originOf = async (
   if (version !== ORIGIN_TOKEN || claims === undefined || signature === undefined) return undefined;
   if (rest.length > 0) return undefined;
   if (!sameText(signature, await sign(secret, `${ORIGIN_TOKEN}.${claims}`))) return undefined;
+  const text = Base64Url.decodeString(claims);
+  if (Result.isFailure(text)) return undefined;
   try {
-    const { o, e } = JSON.parse(
-      new TextDecoder().decode(
-        Uint8Array.from(atob(claims.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
-          char.charCodeAt(0),
-        ),
-      ),
-    ) as { o?: unknown; e?: unknown };
+    const { o, e } = JSON.parse(text.success) as { o?: unknown; e?: unknown };
     return typeof o === "string" && typeof e === "number" && now < e ? o : undefined;
   } catch {
     return undefined;
@@ -323,7 +242,7 @@ export interface Deployed {
 }
 
 /** The sandbox program a gateway runs: the sandbox's own `main` and export. */
-export const programOf = (sandbox: unknown) => {
+const programOf = (sandbox: unknown) => {
   const props = (sandbox as { Props?: { main?: string; handler?: string } }).Props ?? {};
   return {
     // A URL (`import.meta.url`), an absolute path, or a path relative to the
@@ -479,59 +398,59 @@ export const make = <R>(
         direct: yield* Ref.make<((id: string) => Layer.Layer<any> | undefined) | undefined>(
           undefined,
         ),
-        call: (key, path, args) =>
-          asEffectOrStream(
-            Effect.gen(function* () {
-              const response = yield* HttpClientRequest.post(
-                `${(yield* url).replace(/\/+$/, "")}/${encodeURIComponent(key)}`,
-              ).pipe(
-                HttpClientRequest.setHeader(TOKEN_HEADER, Redacted.value(yield* token)),
-                requestBody(path, args),
-                ((yield* options.client ?? Effect.succeed(undefined)) ?? client).execute,
-                // A gateway's hostname can take a few seconds to answer after
-                // a deploy. A transport failure never reached the binding,
-                // so sending the call again cannot run it twice.
-                Effect.retry({
-                  while: (error) => error.reason._tag === "TransportError",
-                  schedule: Schedule.exponential("250 millis"),
-                  times: 6,
-                }),
-                unreachable(key),
-              );
-              if (response.status !== 200) {
-                return yield* Effect.die(
-                  new GatewayError({
-                    binding: key,
-                    cause: `HTTP ${response.status}: ${yield* Effect.orElseSucceed(response.text, () => "")}`,
-                  }),
-                );
-              }
-              if (response.headers[RPC_STREAM_HEADER] !== undefined) {
-                return decodeRpcResponseStream(response.stream) as Stream.Stream<unknown, unknown>;
-              }
-              const field = response.headers[STREAM_FIELD_HEADER];
-              if (field !== undefined) {
-                // The first line is the value; the rest is its stream field,
-                // read as the caller consumes it. The response stays open
-                // until that stream ends.
-                const scope = Scope.makeUnsafe();
-                const [head, rest] = yield* Stream.peel(
-                  decodeRpcResponseStream(response.stream),
-                  Sink.head(),
-                ).pipe(Effect.provideService(Scope.Scope, scope), unreachable(key));
-                return {
-                  ...(Option.getOrUndefined(head) as object),
-                  [field]: rest.pipe(Stream.onExit((exit) => Scope.close(scope, exit))),
-                };
-              }
-              const text = yield* response.text.pipe(unreachable(key));
-              return yield* decodeRpcResult(decode(text));
-            }),
-          ),
+        call: caller({
+          url,
+          token,
+          client: Effect.map(options.client ?? Effect.succeed(undefined), (own) => own ?? client),
+        }),
       });
     }
     return { url, token };
   });
+
+/**
+ * How a sandbox calls its gateway: the client is at the binding's key, and
+ * what is called on it follows. A call (`args`) sends its arguments; a
+ * member that is read sends none. Requests and responses are `Rpc.ts`'s.
+ */
+const caller =
+  (gateway: {
+    readonly url: Effect.Effect<string>;
+    readonly token: Effect.Effect<Redacted.Redacted<string>>;
+    readonly client: Effect.Effect<HttpClient.HttpClient>;
+  }): Call =>
+  (key, path, args) =>
+    Effect.gen(function* () {
+      const target = [key, ...path].map(encodeURIComponent).join("/");
+      const address = `${(yield* gateway.url).replace(/\/+$/, "")}/${target}`;
+      const request =
+        args === undefined
+          ? HttpClientRequest.get(address)
+          : HttpClientRequest.post(address).pipe(rpcRequestBody(args));
+      const response = yield* request.pipe(
+        HttpClientRequest.setHeader(TOKEN_HEADER, Redacted.value(yield* gateway.token)),
+        (yield* gateway.client).execute,
+        // A gateway's hostname can take a few seconds to answer after
+        // a deploy. A transport failure never reached the binding,
+        // so sending the call again cannot run it twice.
+        Effect.retry({
+          while: (error) => error.reason._tag === "TransportError",
+          schedule: Schedule.exponential("250 millis"),
+          times: 6,
+        }),
+        unreachable(key),
+      );
+      if (response.status !== 200) {
+        return yield* Effect.die(
+          new GatewayError({
+            binding: key,
+            cause: `HTTP ${response.status}: ${yield* Effect.orElseSucceed(response.text, () => "")}`,
+          }),
+        );
+      }
+      // The binding's own failure is the call's; anything else is the gateway's.
+      return yield* decodeRpcResult(yield* decodeRpcResponse(response).pipe(unreachable(key)));
+    });
 
 /** The gateway could not be reached, or holds no such binding. */
 export class GatewayError extends Data.TaggedError("GatewayError")<{
@@ -547,33 +466,6 @@ const unreachable =
   (binding: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, never, R> =>
     Effect.catch(effect, (cause) => Effect.die(new GatewayError({ binding, cause })));
-
-const BYTES = "~alchemy/gateway/bytes";
-
-/** JSON with bytes kept. A `Redacted` value never crosses: it encodes as `<redacted>`. */
-function toBase64(bytes: Uint8Array) {
-  // In pieces: one `fromCharCode` call takes a bounded number of arguments.
-  let text = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return btoa(text);
-}
-
-/** JSON with bytes kept. A `Redacted` value never crosses: it encodes as `<redacted>`. */
-export const encode = (value: unknown): string =>
-  JSON.stringify(value, (_key, item) =>
-    item instanceof Uint8Array ? { _tag: BYTES, b64: toBase64(item) } : item,
-  ) ?? "null";
-
-export const decode = (text: string): unknown =>
-  text === ""
-    ? undefined
-    : JSON.parse(text, (_key, item) =>
-        item !== null && typeof item === "object" && item._tag === BYTES
-          ? Uint8Array.from(atob(item.b64), (char) => char.charCodeAt(0))
-          : item,
-      );
 
 /** Names one `Binding(...args)` call the same way in every phase. */
 const keyOf = (id: string, args: ReadonlyArray<unknown>) =>
@@ -667,41 +559,6 @@ const bindIn = <A, E, R>(
 };
 
 /**
- * Wrap every invocation surface of a binding client so its returned Effects
- * run with `layer` provided closest. Handles the client shapes bindings
- * return: a callable (the common per-operation client), an object of
- * methods/Effects (multi-method clients), or a bare Effect. Anything else
- * passes through untouched. Proxies preserve identity, extra properties,
- * and method names.
- */
-export const wrapClientInvocations = (
-  client: unknown,
-  layer: Layer.Layer<any, any, never>,
-): unknown => {
-  const provide = (value: unknown): unknown =>
-    // Client Effects come in any shape; each binding's own types carry them.
-    Effect.isEffect(value) ? Effect.provide(value as Effect.Effect<any, any, any>, layer) : value;
-  if (Effect.isEffect(client)) return provide(client);
-  if (typeof client === "function") {
-    return new Proxy(client, {
-      apply: (target, thisArg, argArray) => provide(Reflect.apply(target, thisArg, argArray)),
-    });
-  }
-  if (typeof client === "object" && client !== null) {
-    return new Proxy(client, {
-      get: (target, prop, receiver) => {
-        const value = Reflect.get(target, prop, receiver);
-        if (typeof value === "function") {
-          return (...args: any[]) => provide(Reflect.apply(value, target, args));
-        }
-        return provide(value);
-      },
-    });
-  }
-  return client;
-};
-
-/**
  * Lets a sandbox's bindings keep their credentials in the sandbox, where
  * the code it runs can read them. Without it, and without a gateway, a
  * binding that binds a secret into a sandbox fails the deploy.
@@ -786,7 +643,8 @@ const remoteClient = (call: Call, key: string, path: ReadonlyArray<string>): unk
     return typeof member === "function" ? member.bind(read) : member;
   };
   return new Proxy((..._args: unknown[]) => undefined, {
-    apply: (_target, _self, args) => call(key, path, args),
+    // A method's result may be a `Stream`: what a call returns is both.
+    apply: (_target, _self, args) => asEffectOrStream(call(key, path, args)),
     has: (_target, prop) => Reflect.has(read, prop),
     get: (_target, prop) =>
       // Not a thenable: `await` and Promise resolution must not call it.
