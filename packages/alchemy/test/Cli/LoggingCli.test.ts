@@ -92,6 +92,27 @@ it.effect(
 );
 
 it.effect(
+  "prints long strings and arrays in full",
+  () => {
+    const output = capturePresented();
+    return Effect.gen(function* () {
+      const cli = yield* Cli;
+      const session = yield* cli.startApplySession(planWith([]), { dev: true });
+      yield* session.setOutput!({
+        items: [...Array.from({ length: 100 }, (_, index) => index), "last array item"],
+        text: `${"x".repeat(10_000)}last string characters`,
+      });
+      const rendered = output.lines.join("\n");
+      expect({
+        arrayTail: rendered.includes("last array item"),
+        stringTail: rendered.includes("last string characters"),
+      }).toEqual({ arrayTail: true, stringTail: true });
+    }).pipe(Effect.provide(Layer.provide(LoggingCli, PlatformServices)), output.provide);
+  },
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
   "streams apply notes as they arrive",
   () => {
     const output = capturePresented();
