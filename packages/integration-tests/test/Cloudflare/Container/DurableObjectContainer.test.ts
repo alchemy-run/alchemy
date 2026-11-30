@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
 import * as Workers from "@distilled.cloud/cloudflare/workers";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
@@ -88,16 +89,27 @@ const expectSettingsConflict = (exit: Exit.Exit<unknown, unknown>) => {
   }
 };
 
-/** GET a route; a non-2xx response fails with its status and body. */
-const getText = (baseUrl: string, path: string) =>
-  Effect.gen(function* () {
-    const response = yield* HttpClient.get(new URL(path, baseUrl));
-    const body = yield* response.text;
-    if (response.status < 200 || response.status >= 300) {
-      return yield* Effect.fail(new Error(`GET ${path} failed (${response.status}): ${body}`));
-    }
-    return body;
-  });
+/** A fixture route answered outside 2xx. */
+class RouteFailed extends Data.TaggedError("RouteFailed")<{
+  readonly method: "GET" | "PUT";
+  readonly path: string;
+  readonly status: number;
+  readonly body: string;
+}> {
+  override get message() {
+    return `${this.method} ${this.path} failed (${this.status}): ${this.body}`;
+  }
+}
+
+/** GET a route; a non-2xx response fails with {@link RouteFailed}. */
+const getText = Effect.fn(function* (baseUrl: string, path: string) {
+  const response = yield* HttpClient.get(new URL(path, baseUrl));
+  const body = yield* response.text;
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new RouteFailed({ method: "GET", path, status: response.status, body });
+  }
+  return body;
+});
 
 /** PUT a text body to a route; a non-2xx response fails with its status and body. */
 const putText = (baseUrl: string, path: string, body: string) =>
@@ -106,9 +118,12 @@ const putText = (baseUrl: string, path: string, body: string) =>
       HttpClientRequest.put(new URL(path, baseUrl)).pipe(HttpClientRequest.bodyText(body)),
     );
     if (response.status < 200 || response.status >= 300) {
-      return yield* Effect.fail(
-        new Error(`PUT ${path} failed (${response.status}): ${yield* response.text}`),
-      );
+      return yield* new RouteFailed({
+        method: "PUT",
+        path,
+        status: response.status,
+        body: yield* response.text,
+      });
     }
   });
 
@@ -157,9 +172,11 @@ const waitUntilReady = (url: string) =>
  */
 const probe = (url: string, query = "") =>
   getJson<Probe>(url, `/probe${query}`).pipe(
-    // A Container the request just started can still be booting under load.
+    // A Container the request just started can still be booting under load:
+    // workerd's `exec` rejects with this message, which the fixture returns.
     Effect.retry({
-      while: (error) => String(error).includes("requires a running container"),
+      while: (error) =>
+        error._tag === "RouteFailed" && error.body.includes("requires a running container"),
       schedule: Schedule.spaced("2 seconds"),
       times: 15,
     }),
@@ -972,8 +989,9 @@ for (const dev of [true, false]) {
                   // that has not seen it, after another one answered /ready.
                   Effect.retry({
                     while: (error) =>
-                      String(error).includes("Alchemy worker is being deployed") ||
-                      String(error).includes("failed (404)"),
+                      error._tag === "RouteFailed" &&
+                      (error.status === 404 ||
+                        error.body.includes("Alchemy worker is being deployed")),
                     schedule: Schedule.spaced("10 seconds"),
                     times: 18,
                   }),

@@ -242,8 +242,12 @@ export const RegistryLive = Layer.effect(
                       JSON.stringify(current.value, null, 2) === serialized
                       ? MutableHashMap.remove(map, entry.scriptName)
                       : map;
-                  }).pipe(updateLock.withPermits(1)),
+                  }),
                 ),
+                // One step under the lock `publish` and `refresh` hold: a
+                // replacement's publish can't land between the check and the
+                // removal, and a refresh either sees the file or the drop.
+                updateLock.withPermits(1),
               ),
             ),
           ),

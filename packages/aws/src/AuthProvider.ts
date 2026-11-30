@@ -57,12 +57,10 @@ import * as Stream from "effect/Stream";
 import * as Endpoint from "./Endpoint.ts";
 import * as Region from "./Region.ts";
 
-export {
-  AWS_AUTH_PROVIDER_NAME,
-  DEFAULT_LOCAL_ENDPOINT,
-  LOCAL_ACCOUNT_ID,
-} from "./AuthConstants.ts";
-import { AWS_AUTH_PROVIDER_NAME, LOCAL_ACCOUNT_ID } from "./AuthConstants.ts";
+export { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
+export { DEFAULT_LOCAL_ENDPOINT, LOCAL_ACCOUNT_ID } from "./Local/FlociConstants.ts";
+import { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
+import { LOCAL_ACCOUNT_ID } from "./Local/FlociConstants.ts";
 
 /**
  * distilled's SSO credential loader `Console.log`s its expired-token

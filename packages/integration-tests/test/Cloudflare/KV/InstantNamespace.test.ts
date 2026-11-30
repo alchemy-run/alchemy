@@ -9,6 +9,7 @@ import * as Provider from "alchemy/Provider";
 import { State } from "alchemy/State";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -221,10 +222,11 @@ test.provider(
 
               return Effect.fn(function* () {
                 // A fresh namespace can 404 on the data plane for a few
-                // seconds, on each edge a call lands on.
+                // seconds, on each edge a call lands on. The HTTP client
+                // wraps distilled's typed `NamespaceNotFound` as the cause.
                 const whileFresh = <
                   A,
-                  E extends { readonly _tag: string; readonly message: string },
+                  E extends { readonly _tag: string; readonly cause?: unknown },
                   R,
                 >(
                   effect: Effect.Effect<A, E, R>,
@@ -234,7 +236,7 @@ test.provider(
                       schedule: Schedule.spaced("1 second"),
                       while: (error) =>
                         error._tag === "NamespaceError" &&
-                        error.message.includes("namespace not found"),
+                        Predicate.isTagged(error.cause, "NamespaceNotFound"),
                       times: 15,
                     }),
                   );

@@ -133,18 +133,21 @@ const makeInstance = Effect.fn(function* (options: InstanceOptions) {
         Effect.orDie,
       ) as Effect.Effect<TestWorker>,
     dispose: Scope.close(scope, Exit.void),
-    startScoped: (name, script, bindings) =>
-      Effect.gen(function* () {
-        const workerScope = yield* Scope.fork(scope);
-        const worker = yield* startTestWorker({
-          name,
-          compatibilityDate,
-          compatibilityFlags: [],
-          modules: [{ name: "main.js", type: "ESModule", content: script }],
-          bindings: [...bindings],
-        }).pipe(Effect.provide(context), Scope.provide(workerScope), Effect.orDie);
-        return { worker, stop: Scope.close(workerScope, Exit.void) };
-      }) as Effect.Effect<{ readonly worker: TestWorker; readonly stop: Effect.Effect<void> }>,
+    startScoped: Effect.fn(function* (
+      name: string,
+      script: string,
+      bindings: ReadonlyArray<BindingHook<any>>,
+    ) {
+      const workerScope = yield* Scope.fork(scope);
+      const worker = (yield* startTestWorker({
+        name,
+        compatibilityDate,
+        compatibilityFlags: [],
+        modules: [{ name: "main.js", type: "ESModule", content: script }],
+        bindings: [...bindings],
+      }).pipe(Effect.provide(context), Scope.provide(workerScope), Effect.orDie)) as TestWorker;
+      return { worker, stop: Scope.close(workerScope, Exit.void) };
+    }),
   } satisfies Instance;
 });
 

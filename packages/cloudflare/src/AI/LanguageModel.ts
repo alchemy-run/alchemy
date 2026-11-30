@@ -85,29 +85,23 @@ export const makeLanguageModel = ({
       method: "generateText" | "streamText",
     ): Effect.Effect<Response, AiError.AiError> =>
       Effect.tryPromise({
-        try: () =>
-          ai.run(model as keyof AiModels, body as unknown as AiModels[keyof AiModels]["inputs"], {
-            ...(gatewayId === undefined ? {} : { gateway: { id: gatewayId } }),
-            returnRawResponse: true,
-          }),
-        catch: (cause) => toAiError(cause, method),
-      }).pipe(
         // A raw response carries Workers AI's errors (a deprecated model
         // answers 410) as a non-2xx body instead of a rejection. Fail with
         // its message, or the stream would end as an empty answer.
-        Effect.flatMap((resp) =>
-          resp.ok
-            ? Effect.succeed(resp)
-            : Effect.tryPromise({
-                try: () => resp.text(),
-                catch: (cause) => toAiError(cause, method),
-              }).pipe(
-                Effect.flatMap((text) =>
-                  Effect.fail(toAiError(new Error(errorMessageOf(resp.status, text)), method)),
-                ),
-              ),
-        ),
-      );
+        try: async () => {
+          const resp = await ai.run(
+            model as keyof AiModels,
+            body as unknown as AiModels[keyof AiModels]["inputs"],
+            {
+              ...(gatewayId === undefined ? {} : { gateway: { id: gatewayId } }),
+              returnRawResponse: true,
+            },
+          );
+          if (resp.ok) return resp;
+          return Promise.reject(new Error(errorMessageOf(resp.status, await resp.text())));
+        },
+        catch: (cause) => toAiError(cause, method),
+      });
 
     return yield* AiLanguageModel.make({
       generateText: (options) =>

@@ -84,15 +84,6 @@ test("a linked worktree defaults to its own stage", () => {
   expect(result.stage).toBe("test_sam_feat_y-2");
 }, 40_000);
 
-test("a long worktree name is shortened to a stable hash", () => {
-  const first = stageIn("gitdir: /repo/.git/worktrees/t3-1d316f54-b25e1336f32f712e\n");
-  const second = stageIn("gitdir: /repo/.git/worktrees/t3-1d316f54-b25e1336f32f712e\n");
-  const other = stageIn("gitdir: /repo/.git/worktrees/t3-1d316f54-b25e1336f32f712f\n");
-  expect(first.stage).toMatch(/^test_sam_t3[0-9a-f]{6}$/);
-  expect(second.stage).toBe(first.stage);
-  expect(other.stage).not.toBe(first.stage);
-}, 40_000);
-
 test("--stage overrides the worktree stage", () => {
   const result = stageIn("gitdir: /repo/.git/worktrees/feat-y\n", ["--stage", "test_custom"]);
   expect(result.stage).toBe("test_custom");

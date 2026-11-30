@@ -940,22 +940,6 @@ const held = (
     }
     return value;
   };
-  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
-  if (Effect.isEffect(client)) {
-    // An Effect client may carry members too (a secret's `get` and `raw`):
-    // copy each onto the held Effect, held the same way.
-    const effect = guard(client);
-    const members: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(client)) {
-      // The Effect's own fields belong to the held Effect, not the client.
-      if (typeof effect === "object" && effect !== null && key in effect) continue;
-      members[key] =
-        typeof value === "function"
-          ? (...args: Array<unknown>) => guard(Reflect.apply(value, client, args))
-          : guard(value);
-    }
-    return Object.assign(effect as object, members);
-  }
   if (typeof client !== "function" && (typeof client !== "object" || client === null)) {
     return client;
   }
@@ -978,6 +962,17 @@ const held = (
     methods.set(prop, { from: value, to });
     return to;
   };
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
+  if (Effect.isEffect(client)) {
+    // An Effect client may carry members too (a secret's `get` and `raw`).
+    // The held Effect answers for its own fields; the rest are the client's,
+    // held like any other client's members.
+    const effect = guard(client) as object;
+    return new Proxy(effect, {
+      get: (target, prop, receiver) =>
+        prop in target ? Reflect.get(target, prop, receiver) : member(client, prop, client),
+    });
+  }
   return new Proxy(
     client,
     typeof client === "function"

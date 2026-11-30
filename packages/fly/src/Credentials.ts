@@ -99,16 +99,15 @@ export const fromAuthProvider = () =>
  * Sprites counterpart of {@link bindFlyApiToken}. The deployed host reads it
  * back as `SPRITES_TOKEN` with {@link SpritesCredentialsFromEnv}.
  */
-export const bindSpritesToken = (): Effect.Effect<void, never, SpritesCredentials> =>
-  Effect.gen(function* () {
-    const token = globalThis.__ALCHEMY_RUNTIME__
-      ? Redacted.make("")
-      : yield* SpritesCredentials.pipe(
-          Effect.flatMap((resolve) => resolve),
-          Effect.map((cfg) => cfg.token),
-        );
-    yield* Output.named(Output.literal(token), "SPRITES_TOKEN").asEffect().pipe(Effect.asVoid);
-  });
+export const bindSpritesToken = Effect.fn(function* () {
+  const token = globalThis.__ALCHEMY_RUNTIME__
+    ? Redacted.make("")
+    : yield* SpritesCredentials.pipe(
+        Effect.flatMap((resolve) => resolve),
+        Effect.map((cfg) => cfg.token),
+      );
+  yield* Output.named(Output.literal(token), "SPRITES_TOKEN").asEffect().pipe(Effect.asVoid);
+});
 
 /**
  * `SpritesCredentials` for the Sprite HTTP binding layers (`ExecHttp`,
