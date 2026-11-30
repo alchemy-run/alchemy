@@ -15,6 +15,7 @@ import {
   getUrl,
   getWorkspaceDomainOwnerships,
 } from "@distilled.cloud/prisma/unstable/management";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as DNS from "alchemy/DNS/Adapter";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
@@ -28,12 +29,13 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 // The upgrade test declares what a site's domain was before this release, which included this resource.
-import { DomainVerification } from "../../../../prisma/src/internal/DomainVerification.ts";
+import { DomainOwnershipRecord } from "../../../../prisma/src/internal/DomainOwnershipRecord.ts";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import {
   checkOnceThenPollUntilActive,
   expectGone,
   expectProjectGone,
+  failureOf,
   switchboardOf,
   waitForAuthoritativeCnames,
 } from "../fixtures/Live.ts";
@@ -338,7 +340,7 @@ test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true")(
       // 2026-10-24; it stays declared in both deploys, outside the site.
       const ownershipTxt = (site: Prisma.Website.Website) =>
         Effect.gen(function* () {
-          const verification = yield* DomainVerification("Verification", {
+          const verification = yield* DomainOwnershipRecord("Verification", {
             project: site.project as Prisma.Project,
             domain: hostname,
           });
@@ -382,23 +384,23 @@ test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true")(
       const [recorded] = yield* rowsFor;
       expect(recorded?.logicalId).toBe(null);
 
-      const upgraded = yield* stack.deploy(
-        Effect.gen(function* () {
-          const site = yield* Prisma.Website.StaticSite("Site", {
-            ...siteProps,
-            domain: {
-              name: hostname,
-              dns: Cloudflare.DNS.Adapter(),
-              ownership: Prisma.DomainOwnership.lookup({
-                project: { projectId: released.site.compute!.projectId },
-                domain: hostname,
-              }),
-            },
-          });
-          yield* ownershipTxt(site);
-          return site;
-        }),
-      );
+      // The upgrade the pull request tells users to do: the same `domain`,
+      // adopted once, because Prisma made a domain ownership for the custom
+      // domain that this stack did not create.
+      const upgrade = Effect.gen(function* () {
+        const site = yield* Prisma.Website.StaticSite("Site", {
+          ...siteProps,
+          domain: { name: hostname, dns: Cloudflare.DNS.Adapter() },
+        });
+        yield* ownershipTxt(site);
+        return site;
+      });
+      const refused = yield* failureOf(stack.deploy(upgrade));
+      expect(refused.errors.some((error) => error instanceof OwnedBySomeoneElse)).toBe(true);
+      expect((yield* rowsFor).map((row) => row.id)).toEqual([recorded!.id]);
+
+      const upgraded = yield* stack.deploy(upgrade.pipe(adopt(true)));
+      expect(upgraded.domainOwnership!.domain).toBe(hostname);
 
       expect(upgraded.domain!.routingUrlId).toBe(recorded!.id);
       expect((yield* rowsFor).map((row) => row.id)).toEqual([recorded!.id]);

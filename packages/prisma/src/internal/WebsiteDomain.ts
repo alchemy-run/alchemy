@@ -8,11 +8,15 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Compute } from "../Compute.ts";
 import { DomainOwnership } from "../DomainOwnership.ts";
-import { RoutingUrl, type RoutingUrlInvalidProps } from "../RoutingUrl.ts";
+import {
+  RoutingUrl,
+  type RoutingUrlInvalidHostname,
+  type RoutingUrlInvalidProps,
+} from "../RoutingUrl.ts";
 import type { WebsiteDomain } from "../Website/FrameworkSite.ts";
 import { coveringDomainsOf, notVerifiedWarning, type ProjectReference } from "./DomainOwnership.ts";
 import { normalizeHostname } from "./Hostname.ts";
-import { cnameTarget, requiredRecords } from "./RoutingUrlRequiredRecords.ts";
+import { switchboardTarget } from "./Switchboard.ts";
 
 /** Id of the RoutingUrl a site declares for its custom hostname. */
 export const WEBSITE_ROUTING_URL_ID = "Url";
@@ -41,8 +45,9 @@ export class WebsiteDomainOwnershipDoesNotCover extends Data.TaggedError(
  * as `DNS.resolve` does for a bad DNS configuration.
  */
 const invalidConfiguration = <A, R>(
-  effect: Effect.Effect<A, RoutingUrlInvalidProps, R>,
-): Effect.Effect<A, never, R> => effect.pipe(Effect.catchTag("RoutingUrlInvalidProps", Effect.die));
+  effect: Effect.Effect<A, RoutingUrlInvalidHostname | RoutingUrlInvalidProps, R>,
+): Effect.Effect<A, never, R> =>
+  effect.pipe(Effect.catchTag(["RoutingUrlInvalidHostname", "RoutingUrlInvalidProps"], Effect.die));
 
 const doesNotCover = (hostname: string, ownershipDomain: string) => {
   const covering = coveringDomainsOf(hostname)
@@ -143,7 +148,6 @@ export const websiteDomain = Effect.fn(function* (
   const url = yield* RoutingUrl(WEBSITE_ROUTING_URL_ID, { app, hostname, dns }).pipe(
     invalidConfiguration,
   );
-  const required = yield* requiredRecords(WEBSITE_ROUTING_URL_ID, app, normalizeHostname(hostname));
   // Sites deployed before this release published their CNAME through this
   // alias, so it stays declared to keep that record through their upgrade,
   // and can be removed once they have all redeployed with this release.
@@ -156,8 +160,8 @@ export const websiteDomain = Effect.fn(function* (
       name: hostname,
       target: {
         hostname: Output.map(
-          Output.all(Output.of(url as ResourceLike), required.records),
-          ([, records]) => cnameTarget(records),
+          Output.all(Output.of(url as ResourceLike), compute.appEndpointDomain),
+          ([, endpoint]) => switchboardTarget(endpoint),
         ),
       },
     })

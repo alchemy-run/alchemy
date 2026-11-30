@@ -47,18 +47,18 @@ const madeElsewhere = (workspaceId: string, domain: string) =>
   );
 
 test.provider(
-  "saves a domain ownership unverified with the record to publish while the TXT record is absent, and destroy deletes it",
+  "saves a domain ownership unverified with the record to publish, plans an update while unverified, replaces it for another domain, and destroy deletes it",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const domain = domainFor(stack, "do-absent");
-      const deployed = yield* stack.deploy(
+      const declare = (domain: string) =>
         Effect.gen(function* () {
           const owner = yield* project;
           const ownership = yield* Prisma.DomainOwnership("Ownership", { project: owner, domain });
           return { project: owner, ownership };
-        }),
-      );
+        });
+      const deployed = yield* stack.deploy(declare(domain));
       const workspaceId = yield* workspaceOf(deployed.project.projectId);
 
       expect(deployed.ownership.status).toBe("unverified");
@@ -68,8 +68,21 @@ test.provider(
         deployed.ownership.domainOwnershipId,
       ]);
 
-      yield* stack.destroy();
+      // Prisma verifies a domain ownership on its own, so an unverified one is
+      // read again on every deploy.
+      const plan = yield* stack.plan(declare(domain));
+      expect(plan.resources["Ownership/Ownership"]?.action).toBe("update");
+
+      const moved = domainFor(stack, "do-moved");
+      const replaced = yield* stack.deploy(declare(moved));
+      expect(replaced.ownership.domainOwnershipId).not.toBe(deployed.ownership.domainOwnershipId);
       expect(yield* ownershipsOf(workspaceId, domain)).toEqual([]);
+      expect((yield* ownershipsOf(workspaceId, moved)).map((row) => row.id)).toEqual([
+        replaced.ownership.domainOwnershipId,
+      ]);
+
+      yield* stack.destroy();
+      expect(yield* ownershipsOf(workspaceId, moved)).toEqual([]);
     }),
   { tags, timeout: 300_000 },
 );
@@ -83,6 +96,9 @@ test.provider(
       const { projectId } = yield* stack.deploy(project);
       const workspaceId = yield* workspaceOf(projectId);
       const existing = yield* madeElsewhere(workspaceId, domain);
+      // A create resent after its reply was lost returns the row the first one made.
+      const resent = yield* createWorkspaceDomainOwnership({ workspaceId, domain });
+      expect(resent.data.id).toBe(existing.id);
       const declare = Effect.gen(function* () {
         const owner = yield* project;
         return yield* Prisma.DomainOwnership("Ownership", { project: owner, domain });

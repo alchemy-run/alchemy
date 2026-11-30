@@ -124,6 +124,7 @@ const publicExports = [
   "CustomDomainProvider",
   "PrismaDomainOwnershipRequired",
   "DomainOwnership",
+  "DomainOwnershipOperationFailed",
   "RoutingUrl",
   "RoutingUrlProvider",
   "RoutingUrlResources",

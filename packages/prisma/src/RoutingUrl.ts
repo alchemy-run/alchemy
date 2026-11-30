@@ -11,6 +11,7 @@ import {
   getUrl,
   getWorkspaceDomainOwnerships,
   getWorkspaceDomainOwnershipsVerification,
+  RoutingUrlInvalidHostname,
   updateUrl,
 } from "@distilled.cloud/prisma/unstable/management";
 import { Unowned } from "alchemy/AdoptPolicy";
@@ -65,10 +66,7 @@ export class RoutingUrlHostnameTaken extends Data.TaggedError("RoutingUrlHostnam
   readonly routingUrlId: string;
 }> {}
 
-/**
- * With `dns`, the hostname must be a plain string, and not a wildcard: dot-separated
- * labels of letters, digits and hyphens. Nothing is published.
- */
+/** With `dns`, the hostname must be a plain string, not an output. Nothing is published. */
 export class RoutingUrlInvalidProps extends Data.TaggedError("RoutingUrlInvalidProps")<{
   readonly message: string;
 }> {}
@@ -195,7 +193,7 @@ export interface RoutingUrl extends Resource<
      * provider then waits for it to appear before Prisma first looks at a
      * new hostname.
      */
-    publishesRecords?: boolean;
+    publishesRecord?: boolean;
     /** Ask Prisma to create a domain ownership for the exact hostname. */
     createDomainOwnership?: boolean;
   },
@@ -412,28 +410,24 @@ export const RoutingUrl = (id: string, props: RoutingUrlProps) =>
     }
     const hostname = normalizeHostname(requested);
     if (hostname.startsWith("*.")) {
-      return yield* new RoutingUrlInvalidProps({
+      return yield* new RoutingUrlInvalidHostname({
         message: `'${requested}' is a wildcard, which a RoutingUrl cannot serve; nothing was published.`,
       });
     }
     if (!isPlainHostname(hostname)) {
-      return yield* new RoutingUrlInvalidProps({
+      return yield* new RoutingUrlInvalidHostname({
         message: `'${requested}' is not a hostname such as api.example.com: use dot-separated labels of letters, digits and hyphens. Nothing was published.`,
       });
     }
     const required = yield* requiredRecords(id, props.app, hostname);
     const adapter = yield* DNS.resolve(dns);
     const published = yield* adapter
-      .records(publishedRecordsId(hostname), {
-        records: Output.map(required.records, (records) =>
-          records.filter((record) => record.type === "CNAME"),
-        ),
-      })
+      .records(publishedRecordsId(hostname), { records: required.records })
       .pipe(Namespace.push(id));
     return yield* RoutingUrlRow(id, {
       ...rowProps,
       hostname: Output.map(Output.of(published as ResourceLike), () => requested),
-      publishesRecords: true,
+      publishesRecord: true,
     });
   });
 
@@ -546,9 +540,9 @@ const checksAfterSave = (
   olds: RoutingUrl["Props"] | undefined,
   hostnameWritten: boolean,
 ) =>
-  news.publishesRecords === true &&
+  news.publishesRecord === true &&
   (hostnameWritten ||
-    olds?.publishesRecords !== true ||
+    olds?.publishesRecord !== true ||
     normalizeHostname(olds.hostname) !== normalizeHostname(news.hostname));
 
 const noDomainOwnershipWarning = (hostname: string) =>
@@ -722,7 +716,7 @@ const ProviderLive = () =>
           const serviceId = yield* resolveServiceId(news.app);
           const hostname = normalizeHostname(news.hostname);
           const logicalId = news.logicalId ?? defaultLogicalId(fqn);
-          const publishes = news.publishesRecords === true;
+          const publishes = news.publishesRecord === true;
           const createDomainOwnership = news.createDomainOwnership ?? false;
           const service = yield* serviceOf(serviceId);
           const urls = yield* branchUrls(service);
@@ -748,6 +742,9 @@ const ProviderLive = () =>
               createDomainOwnership,
             }).pipe(
               Effect.map((created) => created.data),
+              Effect.catchTag("RoutingUrlServiceNotOnABranch", (refused) =>
+                Effect.fail(notOnABranch(serviceId, refused)),
+              ),
               Effect.catchTag(["RoutingUrlLogicalIdTaken", "RoutingUrlQuotaExceeded"], (refused) =>
                 rowMadeByResentCreate(service, serviceId, hostname, logicalId).pipe(
                   Effect.flatMap((own) => (own ? Effect.succeed(own) : Effect.fail(refused))),
@@ -791,8 +788,7 @@ const ProviderLive = () =>
               ),
             { concurrency: 8 },
           );
-          // Rows without a logicalId were made by Prisma, the Console or a custom domain.
-          return urls.flat().filter(hasLogicalId).map(attrsFrom);
+          return urls.flat().map(attrsFrom);
         }),
         read: Effect.fn(function* ({ fqn, output, olds }) {
           const routingUrlId = concreteIdOf(output?.routingUrlId);

@@ -20,6 +20,7 @@ import {
 } from "@distilled.cloud/prisma/unstable/management";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -87,6 +88,15 @@ const expectNoOwnerships = (workspaceId: string, domains: ReadonlyArray<string>)
     ),
   );
 
+/** A row made outside the stack, deleted when the test's scope closes. */
+const madeByHand = (request: Parameters<typeof createServiceUrl>[0]) =>
+  Effect.acquireRelease(createServiceUrl(request).pipe(Effect.map(({ data }) => data)), (row) =>
+    deleteUrl({ id: row.id }).pipe(
+      Effect.catchTag("NotFound", () => Effect.void),
+      Effect.orDie,
+    ),
+  );
+
 const twoApps = Effect.gen(function* () {
   const project = yield* Prisma.Project("Project", { createDatabase: false });
   const web = yield* Prisma.App("Web", { project });
@@ -115,6 +125,9 @@ live.test.provider(
       expect(created.logicalId).toBe("Url");
       expect(created.firstUnmetCondition).not.toBe(null);
       expect(created.records.map((record) => record.type).sort()).toEqual(["CNAME", "TXT"]);
+      // Account cleanup finds rows through the provider's list.
+      const listed = yield* (yield* Provider.findProvider(Prisma.RoutingUrlResources[0])).list!();
+      expect(listed.map((row) => row.routingUrlId)).toContain(first.url.routingUrlId);
 
       yield* stack.deploy(declare("web"));
       expect((yield* observeUrl(first.url.routingUrlId)).updatedAt).toBe(created.updatedAt);
@@ -193,11 +206,11 @@ live.test.provider(
           yield* twoApps;
         }),
       );
-      const otherStage = (yield* createServiceUrl({
+      const otherStage = yield* madeByHand({
         serviceId: first.admin.appId,
         hostname: otherHostname,
         logicalId: "Url",
-      })).data;
+      });
 
       const refused = yield* failureOf(
         stack.deploy(
@@ -212,10 +225,9 @@ live.test.provider(
       expect(untouched.serviceId).toBe(first.admin.appId);
       expect(untouched.hostname).toBe(otherHostname);
 
-      yield* deleteUrl({ id: otherStage.id });
       yield* stack.destroy();
       yield* expectNoOwnerships(workspaceId, [hostname, otherHostname]);
-    }),
+    }).pipe(Effect.scoped),
   { tags: liveTags, timeout: 300_000 },
 );
 
@@ -268,6 +280,11 @@ live.test.provider(
       expect(taken.errors.some((error) => error instanceof RoutingUrlHostnameTaken)).toBe(true);
 
       // Prisma's own answers, read through the SDK, match the generated errors.
+      // A create resent after its reply was lost is refused this way, and the
+      // provider then finds the row the first one made.
+      expect(
+        yield* tagOf(createServiceUrl({ serviceId: web.appId, hostname, logicalId: "Url" })),
+      ).toBe("RoutingUrlLogicalIdTaken");
       expect(
         yield* tagOf(
           createServiceUrl({ serviceId: admin.appId, hostname: second, logicalId: "Url" }),
@@ -279,21 +296,53 @@ live.test.provider(
       expect(yield* tagOf(updateUrl({ id: url.routingUrlId, hostname: `*.${second}` }))).toBe(
         "RoutingUrlInvalidHostname",
       );
-      const other = (yield* createServiceUrl({
+      const other = yield* madeByHand({
         serviceId: admin.appId,
         hostname: second,
         logicalId: "Other",
-      })).data;
+      });
       expect(yield* tagOf(updateUrl({ id: other.id, logicalId: "Url" }))).toBe(
         "RoutingUrlLogicalIdTaken",
       );
-      yield* deleteUrl({ id: other.id });
       expect(web.appId).not.toBe(admin.appId);
 
       yield* stack.destroy();
       yield* expectUrlGone(url.routingUrlId);
       yield* expectNoOwnerships(workspaceId, [hostname, second]);
-    }),
+    }).pipe(Effect.scoped),
+  { tags: liveTags, timeout: 300_000 },
+);
+
+live.test.provider(
+  "takes over a row with no logicalId on its own App and hostname without --adopt, as Prisma's backfill of a custom domain leaves",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const hostname = liveHostname(stack, "rul-backfill");
+      const apps = Effect.gen(function* () {
+        const project = yield* Prisma.Project("Project", { createDatabase: false });
+        const web = yield* Prisma.App("Web", { project });
+        return { project, web };
+      });
+      const { project, web } = yield* stack.deploy(apps);
+      const backfilled = yield* madeByHand({ serviceId: web.appId, hostname });
+      expect(backfilled.logicalId).toBe(null);
+
+      const { url } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { web } = yield* apps;
+          const url = yield* Prisma.RoutingUrl("Url", { app: web, hostname });
+          return { url };
+        }),
+      );
+      expect(url.routingUrlId).toBe(backfilled.id);
+      expect((yield* observeUrl(backfilled.id)).logicalId).toBe("Url");
+
+      const { workspaceId } = yield* ownershipsFor(project.projectId, hostname);
+      yield* stack.destroy();
+      yield* expectUrlGone(backfilled.id);
+      yield* expectNoOwnerships(workspaceId, [hostname]);
+    }).pipe(Effect.scoped),
   { tags: liveTags, timeout: 300_000 },
 );
 

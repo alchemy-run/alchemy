@@ -17,7 +17,7 @@ import {
 import { normalizeHostname } from "./Hostname.ts";
 import { isInputObject } from "./Refs.ts";
 
-export interface DomainVerificationProps {
+export interface DomainOwnershipRecordProps {
   /** Project (or project ID) whose workspace proves ownership. */
   project: ProjectReference;
   /** An exact hostname such as `app.example.com`, or a wildcard such as `*.example.com`. */
@@ -26,9 +26,9 @@ export interface DomainVerificationProps {
 }
 
 /** The `TXT` record that proves a domain ownership; unowned while a domain ownership this stack did not record shares it. */
-export interface DomainVerification extends Resource<
-  "Prisma.DomainVerification",
-  DomainVerificationProps,
+export interface DomainOwnershipRecord extends Resource<
+  "Prisma.DomainOwnershipRecord",
+  DomainOwnershipRecordProps,
   {
     /** Workspace the record proves ownership for. */
     workspaceId: string;
@@ -43,11 +43,13 @@ export interface DomainVerification extends Resource<
   Providers
 > {}
 
-export const DomainVerification = Resource<DomainVerification>("Prisma.DomainVerification");
+export const DomainOwnershipRecord = Resource<DomainOwnershipRecord>(
+  "Prisma.DomainOwnershipRecord",
+);
 
 const ProviderLive = () =>
   Provider.effect(
-    DomainVerification,
+    DomainOwnershipRecord,
     Effect.gen(function* () {
       return {
         diff: Effect.fn(function* ({ news, output }) {
@@ -96,15 +98,15 @@ const ProviderLive = () =>
   );
 
 const ProviderLocal = () =>
-  devProvider(DomainVerification, [], ({ news }) => ({
+  devProvider(DomainOwnershipRecord, [], ({ news }) => ({
     workspaceId: "dev:workspace:local",
     domain: String(news.domain),
     recordName: `_prisma-verification.${recordDomainOf(String(news.domain))}`,
     recordValue: "prisma-verification=dev",
   }));
 
-export const DomainVerificationProvider = () =>
-  ProviderLayer.dual(DomainVerification, {
+export const DomainOwnershipRecordProvider = () =>
+  ProviderLayer.dual(DomainOwnershipRecord, {
     local: () => ProviderLocal(),
     live: () => ProviderLive(),
   });

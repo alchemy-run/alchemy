@@ -22,8 +22,11 @@ import { Database, DatabaseProvider } from "./Database.ts";
 import { Deployment, DeploymentProvider } from "./Deployment.ts";
 import { EnvironmentVariable, EnvironmentVariableProvider } from "./EnvironmentVariable.ts";
 import * as Credentials from "./internal/Credentials.ts";
+import {
+  DomainOwnershipRecord,
+  DomainOwnershipRecordProvider,
+} from "./internal/DomainOwnershipRecord.ts";
 import { DomainOwnershipRow, DomainOwnershipRowProvider } from "./internal/DomainOwnershipRow.ts";
-import { DomainVerification, DomainVerificationProvider } from "./internal/DomainVerification.ts";
 import { PrismaHttpClientLive, PrismaUploadClientLive } from "./internal/HttpClient.ts";
 import { Contract, ContractProvider } from "./ORM/Contract.ts";
 import { Migrate, MigrateProvider } from "./ORM/Migrate.ts";
@@ -185,7 +188,7 @@ export const providers = () =>
       App,
       Deployment,
       CustomDomain,
-      DomainVerification,
+      DomainOwnershipRecord,
       DomainOwnershipRow,
       ...RoutingUrlResources,
       EnvironmentVariable,
@@ -208,7 +211,7 @@ export const providers = () =>
         AppProvider(),
         DeploymentProvider(),
         CustomDomainProvider(),
-        DomainVerificationProvider(),
+        DomainOwnershipRecordProvider(),
         DomainOwnershipRowProvider(),
         RoutingUrlProvider(),
         EnvironmentVariableProvider(),

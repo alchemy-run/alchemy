@@ -5,13 +5,16 @@ import * as Output from "alchemy/Output";
 import type { ResourceLike } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { type ProjectReference, recordDomainOf } from "./internal/DomainOwnership.ts";
+import { DomainOwnershipRecord } from "./internal/DomainOwnershipRecord.ts";
 import { type DomainOwnershipLookup, DomainOwnershipRow } from "./internal/DomainOwnershipRow.ts";
-import { DomainVerification } from "./internal/DomainVerification.ts";
 import { normalizeHostname } from "./internal/Hostname.ts";
 import { publishesDns } from "./internal/PublishesDns.ts";
 import { publishedRecordsId } from "./internal/RoutingUrlRequiredRecords.ts";
 
-export { PrismaDomainOwnershipRequired } from "./internal/DomainOwnership.ts";
+export {
+  DomainOwnershipOperationFailed,
+  PrismaDomainOwnershipRequired,
+} from "./internal/DomainOwnership.ts";
 export type { DomainOwnershipLookup } from "./internal/DomainOwnershipRow.ts";
 
 const recordSetId = (domain: string) =>
@@ -77,7 +80,7 @@ export interface DomainOwnershipProps {
  * RoutingUrl with `createDomainOwnership: true`, by Prisma for an older
  * custom domain, or by another stack, needs `--adopt`, or better `adopt(true)`
  * on this resource alone; to use one without managing it, use `lookup`. With
- * `dns`, the refusal can name `Prisma.DomainVerification`, the resource that
+ * `dns`, the refusal can name `Prisma.DomainOwnershipRecord`, the resource that
  * checks for an existing domain ownership of this domain or of the wildcard
  * or apex that shares its record,
  * before the record is published. Adopting in
@@ -150,7 +153,7 @@ export const DomainOwnership = Object.assign(
   (id: string, props: DomainOwnershipProps) =>
     Effect.gen(function* () {
       const dns = props.dns !== undefined && (yield* publishesDns) ? props.dns : undefined;
-      const verification = yield* DomainVerification("Verification", {
+      const verification = yield* DomainOwnershipRecord("Record", {
         project: props.project,
         domain: props.domain,
         ...(dns === undefined ? {} : { publishesRecord: true }),
