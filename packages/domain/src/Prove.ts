@@ -80,6 +80,19 @@ export interface DecisionReport {
    */
   readonly accepted: boolean | undefined;
   /**
+   * Inputs on which `decide` dies, the real one as the prover read it to: a
+   * schema's class it builds refuses a field, or it throws. Every state is
+   * what it was, so the rules stand.
+   */
+  readonly dies: Death | undefined;
+  /**
+   * How far the prover's reading was held against the real code: on inputs
+   * picked for each path through the decision, the real `decide` and each
+   * instance's `evolve` were run. `differs` names each path where they did
+   * something else.
+   */
+  readonly agreement: Agreement;
+  /**
    * Every rule the decision must keep: the invariants and transitions of the
    * aggregates it reads, named `Account.NeverOverdrawn`, then its own
    * transitions.
@@ -95,6 +108,21 @@ export interface DecisionReport {
   readonly unkept: ReadonlyArray<string>;
   /** What the proof takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
+}
+
+/** How far a report's reading was held against the real code. */
+export interface Agreement {
+  /** The paths inputs were picked and run for. */
+  readonly compared: number;
+  /** The paths inputs take that could not be run on the real code. */
+  readonly uncompared: number;
+  /**
+   * How many of those take the items of a hash set or a hash map in an
+   * order the real one did not give for the items picked. The prover reads
+   * every order, and the order the real one gives is compared on its own path.
+   */
+  readonly unordered: number;
+  readonly differs: ReadonlyArray<string>;
 }
 
 /** The prover could not start: a file did not load, or the solver is missing. */
@@ -184,19 +212,7 @@ export interface Report {
    * picked for each path through a command, the real `decide` and `evolve`
    * were run. `differs` names each path where they did something else.
    */
-  readonly agreement: {
-    /** The paths inputs were picked and run for. */
-    readonly compared: number;
-    /** The paths inputs take that could not be run on the real code. */
-    readonly uncompared: number;
-    /**
-     * How many of those take the items of a hash set or a hash map in an
-     * order the real one did not give for the items picked. The prover reads
-     * every order, and the order the real one gives is compared on its own path.
-     */
-    readonly unordered: number;
-    readonly differs: ReadonlyArray<string>;
-  };
+  readonly agreement: Agreement;
   /** What the proof takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
 }
@@ -333,12 +349,7 @@ export const report = (
       outside: aggregate.definition.events
         .map((event) => event.tag)
         .filter((tag) => !recorded.has(tag)),
-      agreement: {
-        compared: own.reduce((sum, row) => sum + row.compared, 0),
-        uncompared: own.reduce((sum, row) => sum + row.uncompared, 0),
-        unordered: own.reduce((sum, row) => sum + row.unordered, 0),
-        differs: own.flatMap((row) => row.differs),
-      },
+      agreement: agreementOf(rows),
       assumptions: [...ASSUMPTIONS, ...pure(loader.opaques())],
     };
     return made;
@@ -401,6 +412,18 @@ const inputsOf = (c: Counterexample): ReadonlyArray<readonly [string, string]> =
   ...c.context.map((entry) => [entry.name, Symbolic.show(entry.value)] as const),
   ...(c.now === undefined ? [] : [["now", DateTime.formatIso(c.now)] as const]),
 ];
+
+/** Where a handler dies, and what it throws, as lines of a report. */
+const died = (death: Death): ReadonlyArray<string> =>
+  table([...inputsOf(death.counterexample), ["throws", death.defect]]);
+
+/** How far a set of rows was held against the real code, summed. */
+const agreementOf = (rows: ReadonlyArray<Induction.Row>): Agreement => ({
+  compared: rows.reduce((sum, row) => sum + row.compared, 0),
+  uncompared: rows.reduce((sum, row) => sum + row.uncompared, 0),
+  unordered: rows.reduce((sum, row) => sum + row.unordered, 0),
+  differs: rows.flatMap((row) => row.differs),
+});
 
 const table = (rows: ReadonlyArray<readonly [string, string]>): ReadonlyArray<string> => {
   const width = Math.max(...rows.map(([label]) => label.length));
@@ -490,14 +513,7 @@ export const render = (report: Report): string => {
   for (const transition of report.transitions)
     section(transition.name, undefined, transition.commands, open, transition.suggested);
   for (const c of report.commands)
-    if (c.dies)
-      lines.push(
-        `✗ ${c.command} dies`,
-        ...table([...inputsOf(c.dies.counterexample), ["throws", c.dies.defect]]).map(
-          (line) => `    ${line}`,
-        ),
-        "",
-      );
+    if (c.dies) lines.push(`✗ ${c.command} dies`, ...died(c.dies).map((line) => `    ${line}`), "");
   for (const c of report.commands.filter((c) => c.accepted === false))
     lines.push(
       `✗ ${c.command} is never accepted: no state the invariants allow lets it record an event`,
@@ -537,15 +553,18 @@ const unrun = (uncompared: number, unordered: number): string => {
 };
 
 /** How far a report's reading was held against the real code, as a line. */
-export const agreed = (agreement: {
-  readonly compared: number;
-  readonly uncompared: number;
-  readonly unordered?: number;
-  readonly differs: ReadonlyArray<string>;
-}): string =>
+export const agreed = (
+  agreement: {
+    readonly compared: number;
+    readonly uncompared: number;
+    readonly unordered?: number;
+    readonly differs: ReadonlyArray<string>;
+  },
+  through = "the commands",
+): string =>
   agreement.differs.length > 0
     ? `✗ The real code does something else on ${agreement.differs.length} of the ${agreement.compared} paths compared`
-    : `Agreed with the real code: inputs picked for each of ${agreement.compared} paths through the commands did what the prover read${unrun(
+    : `Agreed with the real code: inputs picked for each of ${agreement.compared} paths through ${through} did what the prover read${unrun(
         agreement.uncompared,
         agreement.unordered ?? 0,
       )}`;
@@ -636,6 +655,8 @@ export const decisionReport = (
       paths: row.paths,
       schema: row.fits,
       accepted: row.accepted,
+      dies: row.dies,
+      agreement: agreementOf([row]),
       rules: [
         ...aggregates.flatMap((read) => [
           ...Paths.invariantNames(read.definition).map((name) => ({
@@ -675,6 +696,7 @@ export const decisionReport = (
 export const decisionProved = (report: DecisionReport): boolean =>
   report.schema._tag === "Proved" &&
   report.accepted !== false &&
+  report.dies === undefined &&
   report.rules.every((rule) => rule.verdict._tag === "Proved");
 
 /**
@@ -722,11 +744,13 @@ export const renderDecision = (report: DecisionReport): string => {
   };
   line("Every state stays in its schema", report.schema);
   for (const rule of report.rules) line(rule.name, rule.verdict);
+  if (report.dies)
+    lines.push(`✗ ${report.decision} dies`, ...died(report.dies).map((line) => `    ${line}`));
   if (report.accepted === false)
     lines.push(
       `✗ ${report.decision} is never accepted: no states the invariants allow let it record an event`,
     );
-  lines.push("", ...notes(report));
+  lines.push("", agreed(report.agreement, "the decision"), "", ...notes(report));
   return lines.join("\n");
 };
 

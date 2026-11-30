@@ -331,6 +331,11 @@ export const decisionRow = Effect.fn(function* (
   let fits: Verdict = { _tag: "Proved" };
   const unkept = new Set<string>();
   let accepted: boolean | undefined = false;
+  let dies: Check.Death | undefined;
+  let compared = 0;
+  let uncompared = 0;
+  let unordered = 0;
+  const differs: Array<string> = [];
   let paths = 0;
   let prefix: ReadonlyArray<number> | undefined = [];
   while (prefix) {
@@ -415,8 +420,27 @@ export const decisionRow = Effect.fn(function* (
       fits = worse(fits, unread);
       accepted ||= undefined;
     }
-    if (taken._tag !== "Ran" || taken.step.applied._tag !== "Changed") continue;
+    if (taken._tag !== "Ran") continue;
     const sorted = taken.step.slots.map((slot) => read.find((one) => one.slot === slot)!.cls);
+    // The same inputs on the real code: a proof is about what the prover read.
+    if (compared < MAX_COMPARED) {
+      const agreement = yield* Check.agreeDecision(solver, impl.cls, sorted, run, taken.step);
+      // A decision that dies keeps every rule and leaves each state as it was: the report says it dies.
+      if (agreement._tag === "Dies")
+        dies ??= { counterexample: agreement.counterexample, defect: agreement.defect };
+      if (agreement._tag !== "Skipped") compared++;
+      else if (agreement.taken) {
+        uncompared++;
+        if (agreement.order) unordered++;
+      }
+      if (agreement._tag === "Differs") {
+        differs.push(agreement.reason);
+        const misread: Verdict = { _tag: "Misread", reason: agreement.reason };
+        all(misread);
+        fits = worse(fits, misread);
+      }
+    }
+    if (taken.step.applied._tag !== "Changed") continue;
     for (const check of taken.checks) {
       const verdict: Verdict = Result.isFailure(check.condition)
         ? notRead(check.condition.failure)
@@ -453,14 +477,13 @@ export const decisionRow = Effect.fn(function* (
     paths,
     verdicts,
     fits,
-    // A decision's paths are not run on the real code, so none is confirmed to die.
-    dies: undefined,
+    dies,
     accepted,
     unkept: [...unkept],
-    compared: 0,
-    uncompared: 0,
-    unordered: 0,
-    differs: [],
+    compared,
+    uncompared,
+    unordered,
+    differs,
     own,
   };
   return row;

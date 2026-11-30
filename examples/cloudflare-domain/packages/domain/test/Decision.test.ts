@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Charge, Move, Overdraw, Payout, Purse, Skim } from "./fixtures/Purse.decision.ts";
+import { Capped, Tipping } from "./fixtures/Slip.decision.ts";
 import { Leaky, LeakyApi, Tills, TillsApi, TitheLive } from "./fixtures/Till.model.ts";
 
 // A decision is decided against several instances at once. It has to keep
@@ -27,7 +28,62 @@ it.effect(
         { name: "MoneyIsConserved", kind: "decision", verdict: { _tag: "Proved" } },
       ]);
       expect(report.accepted).toBe(true);
-      expect(Prove.renderDecision(report)).toContain("✓ Purse.NeverNegative");
+      // Refused, moved between two purses, and moved within one: each path run on the real code.
+      expect(report.agreement).toEqual({ compared: 4, uncompared: 0, unordered: 0, differs: [] });
+      expect(report.dies).toBeUndefined();
+      const rendered = Prove.renderDecision(report);
+      expect(rendered).toContain("✓ Purse.NeverNegative");
+      expect(rendered).toContain(
+        "Agreed with the real code: inputs picked for each of 4 paths through the decision did what the prover read",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+const slips = new URL("./fixtures/Slip.decision.ts", import.meta.url);
+
+it.effect(
+  "a decision that builds a value its schema may refuse dies, and is not proved",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Prove.decision(Tipping, { source: slips }).pipe(Effect.flip);
+      expect(failed._tag).toBe("DecisionNotProved");
+      if (failed._tag !== "DecisionNotProved") return;
+      // A decision that dies records nothing: every rule holds of it.
+      expect(failed.report.rules).toMatchObject([
+        { name: "Purse.NeverNegative", verdict: { _tag: "Proved" } },
+      ]);
+      const dies = failed.report.dies;
+      expect(dies?.defect).toBe("Error: Schema validation failed");
+      // The real decide, run on the same inputs, throws: a tip of a dollar or more.
+      expect((dies?.counterexample.command as { amount: number }).amount).toBeGreaterThanOrEqual(
+        100,
+      );
+      expect(failed.message).toMatch(/✗ TipMoney dies\n {4}state +\{/);
+      expect(failed.message).toContain("throws   Error: Schema validation failed");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a decision the prover reads wrongly is not proved",
+  () =>
+    Effect.gen(function* () {
+      // The file raises the limit as it loads: the prover reads 100, and the real code takes 1000.
+      const failed = yield* Prove.decision(Capped, { source: slips }).pipe(Effect.flip);
+      expect(failed._tag).toBe("DecisionNotProved");
+      if (failed._tag !== "DecisionNotProved") return;
+      expect(failed.report.rules).toMatchObject([
+        { name: "Purse.NeverNegative", verdict: { _tag: "Misread" } },
+      ]);
+      expect(failed.report.agreement.differs).toEqual([
+        expect.stringMatching(
+          /^the prover read TopUp \{ .*amount: \d+ \} on \{ to: \{ balance: -?\d+ \} \} as rejected with \{ _tag: "NotEnough" \}, and the real code records Received/,
+        ),
+      ]);
+      expect(failed.message).toContain(
+        "✗ The real code does something else on 1 of the 2 paths compared",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

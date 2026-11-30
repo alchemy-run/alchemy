@@ -345,7 +345,8 @@ export interface Part {
 }
 
 export type Decided =
-  | { readonly _tag: "Rejected"; readonly rejection: V }
+  /** With `defect`, `decide` died: what it threw, and not a rejection the command declares. */
+  | { readonly _tag: "Rejected"; readonly rejection: V; readonly defect?: true }
   /** The decision recorded nothing: every state is what it was. */
   | { readonly _tag: "Unchanged" }
   | {
@@ -484,7 +485,11 @@ export const decided = (
         decidedAt(interpreter, now, site),
       );
     if (decision_._tag === "Rejected")
-      return done({ _tag: "Rejected", rejection: decision_.rejection });
+      return done({
+        _tag: "Rejected",
+        rejection: decision_.rejection,
+        ...(decision_.defect === true ? { defect: true } : {}),
+      });
     if (decision_._tag === "Obj" && decision_.brand?.kind === "Rejection")
       return done({ _tag: "Rejected", rejection: decision_ });
     const items = decision_._tag === "List" ? Symbolic.force(decision_, run) : decision_;
