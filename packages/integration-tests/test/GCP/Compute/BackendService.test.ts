@@ -94,3 +94,48 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
 );
+
+test.provider(
+  "a backend service over a serverless NEG sends no timeout",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Google rejects any `timeoutSec` on a backend service whose backends
+      // are serverless NEGs, its own default of 30 included.
+      const deployed = (description: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const neg = yield* GCP.Compute.RegionNetworkEndpointGroup("Neg", {
+              region: "us-central1",
+              networkEndpointType: "SERVERLESS",
+              cloudRun: { urlMask: "<service>" },
+            });
+            return yield* GCP.Compute.BackendService("Serverless", {
+              protocol: "HTTPS",
+              loadBalancingScheme: "EXTERNAL_MANAGED",
+              description,
+              backends: [{ group: neg.selfLink.as<string>() }],
+            });
+          }),
+        );
+
+      const created = yield* deployed("serverless");
+      expect(created.loadBalancingScheme).toEqual("EXTERNAL_MANAGED");
+      const fetched = yield* compute.getBackendServices({
+        project: created.project,
+        backendService: created.name,
+      });
+      expect(fetched.backends?.length).toEqual(1);
+
+      // An update that leaves `timeoutSec` unset must not send one either.
+      const updated = yield* deployed("serverless updated");
+      expect(updated.description).toEqual("serverless updated");
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.project, created.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
+);
