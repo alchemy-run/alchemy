@@ -59,7 +59,7 @@ export const TAB_ICONS: Record<string, string | undefined> = {
   Modal: b("modal"),
   Archil: b("archil"),
   Boat: b("boat"),
-  AI: l("sparkles"),
+  AI: l("bot"),
   // The Sandboxes dropdown's link to the AWS hub's Nitro Sandboxes page.
   "AWS Nitro": b("aws"),
   Prisma: b("prisma"),
@@ -113,7 +113,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   "Messaging & Events": l("send"),
   "Messaging & events": l("send"),
   Email: l("mail"),
-  AI: l("sparkles"),
+  AI: l("bot"),
   Conversations: l("messages-square"),
   Sessions: l("messages-square"),
   Tools: l("wrench"),
