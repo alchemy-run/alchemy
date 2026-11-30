@@ -24,7 +24,11 @@ const deployBox = (workdir: string) =>
     });
   });
 
-test.provider.skipIf(entitled)(
+// Skipped: since 2026-11-29 Modal answers `CreatePersistentSandbox` with gRPC
+// UNIMPLEMENTED ("Unexpected <class 'NotImplementedError'>: Method not
+// implemented!", surfaced as `InternalServerError`) instead of
+// PERMISSION_DENIED, so the beta's gate can no longer be probed.
+test.provider.skip(
   "a workspace outside the beta gets PersistentSandboxesNotAvailable",
   (stack) =>
     Effect.gen(function* () {
