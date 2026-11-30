@@ -126,7 +126,10 @@ live.test.provider(
       expect(created.firstUnmetCondition).not.toBe(null);
       expect(created.records.map((record) => record.type).sort()).toEqual(["CNAME", "TXT"]);
       // Account cleanup finds rows through the provider's list.
-      const listed = yield* (yield* Provider.findProvider(Prisma.RoutingUrlResources[0])).list!();
+      const routingUrlType = Prisma.RoutingUrlResources.find(
+        (resource) => resource.Type === "Prisma.RoutingUrl",
+      )!;
+      const listed = yield* (yield* Provider.findProvider(routingUrlType)).list!();
       expect(listed.map((row) => row.routingUrlId)).toContain(first.url.routingUrlId);
 
       yield* stack.deploy(declare("web"));
@@ -311,6 +314,26 @@ live.test.provider(
       yield* expectNoOwnerships(workspaceId, [hostname, second]);
     }).pipe(Effect.scoped),
   { tags: liveTags, timeout: 300_000 },
+);
+
+live.test.provider(
+  "with dns, refuses a wildcard or malformed hostname before anything is published",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      for (const hostname of ["*.example.com", "not a hostname"]) {
+        const refused = yield* failureOf(
+          stack.deploy(
+            Prisma.RoutingUrl("Url", { app: "svc-1", hostname, dns: Cloudflare.DNS.Adapter() }),
+          ),
+        );
+        expect(refused.errors.some((error) => error instanceof RoutingUrlInvalidHostname)).toBe(
+          true,
+        );
+      }
+      yield* stack.destroy();
+    }),
+  { tags: liveTags, timeout: 120_000 },
 );
 
 live.test.provider(

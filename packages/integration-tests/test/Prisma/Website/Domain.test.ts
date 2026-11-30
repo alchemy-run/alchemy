@@ -28,7 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-// The upgrade test declares what a site's domain was before this release, which included this resource.
+// The upgrade test reads the ownership TXT that a custom domain needed before this release.
 import { DomainOwnershipRecord } from "../../../../prisma/src/internal/DomainOwnershipRecord.ts";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import {
@@ -383,6 +383,14 @@ test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true")(
       );
       const [recorded] = yield* rowsFor;
       expect(recorded?.logicalId).toBe(null);
+      const workspaceId = (yield* getProject({ id: released.site.compute!.projectId })).data
+        .workspace.id;
+      const ownershipsOf = getWorkspaceDomainOwnerships({ workspaceId, domain: hostname }).pipe(
+        Effect.map(({ data }) => data.filter((row) => row.domain === hostname)),
+      );
+      // Prisma made this domain ownership for the custom domain.
+      const [prismaMade] = yield* ownershipsOf;
+      expect(prismaMade).toBeDefined();
 
       // The upgrade the pull request tells users to do: the same `domain`,
       // adopted once, because Prisma made a domain ownership for the custom
@@ -400,7 +408,8 @@ test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true")(
       expect((yield* rowsFor).map((row) => row.id)).toEqual([recorded!.id]);
 
       const upgraded = yield* stack.deploy(upgrade.pipe(adopt(true)));
-      expect(upgraded.domainOwnership!.domain).toBe(hostname);
+      expect(upgraded.domainOwnership!.domainOwnershipId).toBe(prismaMade!.id);
+      expect((yield* ownershipsOf).map((row) => row.id)).toEqual([prismaMade!.id]);
 
       expect(upgraded.domain!.routingUrlId).toBe(recorded!.id);
       expect((yield* rowsFor).map((row) => row.id)).toEqual([recorded!.id]);
