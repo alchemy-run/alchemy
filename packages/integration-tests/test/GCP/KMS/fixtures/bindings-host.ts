@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
 import { KEY_RING_ID, kmsTestId } from "../common.ts";
 
@@ -35,7 +36,7 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
           return {
             plaintext,
             ciphertext: encrypted.ciphertext,
-            decrypted: decrypted.plaintext,
+            decrypted: reveal(decrypted.plaintext ?? ""),
           };
         }),
       }),
