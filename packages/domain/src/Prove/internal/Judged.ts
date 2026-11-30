@@ -156,7 +156,11 @@ export const JUDGED: ReadonlyMap<string, string> = new Map([
     ],
     INTERNAL,
   ),
-  ...each("Context", ["getOrUndefinedUnsafe", "hasSameCache"], INTERNAL),
+  ...each(
+    "Context",
+    ["getOrUndefinedUnsafe", "hasSameCache", "getReferenceUnsafe", "shareDefaultValue"],
+    INTERNAL,
+  ),
   ...each("Hash", ["random"], "gives each object a random hash: no two runs give the same"),
   ...each(
     "Hash",

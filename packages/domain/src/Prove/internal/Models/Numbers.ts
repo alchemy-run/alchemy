@@ -587,12 +587,13 @@ export const make = (kit: Kit) => {
     ),
     "effect/Order:min": comparing("Order.min", chosen(false)),
     "effect/Order:max": comparing("Order.max", chosen(true)),
-    // As the library does it: the larger of the least and the value, then the smaller of the most and that.
+    // As the library does it: the larger of the value and the least, then the smaller of that and the most.
+    // On a tie each keeps the value it was given first.
     "effect/Order:clamp": comparing("Order.clamp", (by, self, options, site) => {
       const ends = bounds(options);
       return ends
-        ? Effect.flatMap(chosen(true)(by, ends[0], self, site), (raised) =>
-            chosen(false)(by, ends[1], raised, site),
+        ? Effect.flatMap(chosen(true)(by, self, ends[0], site), (raised) =>
+            chosen(false)(by, raised, ends[1], site),
           )
         : wrongArguments(site, "Order.clamp");
     }),
