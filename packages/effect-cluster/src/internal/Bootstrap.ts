@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { createServer } from "node:http";
+import { BlockList, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
 import { NodeClusterHttp, NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { PgClient } from "@effect/sql-pg";
@@ -63,14 +64,18 @@ const clusterDatabase = Layer.unwrap(
   ),
 );
 
-/** Whether an IPv4 address is in a CIDR range (`10.46.0.0/16`). */
-const inIpv4Range = (address: string, range: string) => {
-  const [base, bits] = range.split("/");
-  const toNumber = (ip: string) =>
-    ip.split(".").reduce((total, part) => total * 256 + Number(part), 0);
-  if (!/^\d+\.\d+\.\d+\.\d+$/.test(address) || base === undefined) return false;
-  const size = 2 ** (32 - Number(bits ?? 32));
-  return Math.floor(toNumber(address) / size) === Math.floor(toNumber(base) / size);
+/** Whether an address is in a CIDR range (`10.46.0.0/16`, `fd12::/16`). */
+const inCidrRange = (address: string, range: string) => {
+  const [base = "", bits] = range.split("/");
+  const family = isIPv6(base) ? "ipv6" : "ipv4";
+  if (isIPv6(address) !== (family === "ipv6")) return false;
+  try {
+    const list = new BlockList();
+    list.addSubnet(base, Number(bits ?? (family === "ipv6" ? 128 : 32)), family);
+    return list.check(address, family);
+  } catch {
+    return false;
+  }
 };
 
 /**
@@ -91,7 +96,7 @@ const runnerHost = Effect.gen(function* () {
   // On a private network with a known range, the address in it.
   const range = env("CLUSTER_RUNNER_NETWORK");
   if (range) {
-    const inRange = local.find((address) => inIpv4Range(address, range));
+    const inRange = local.find((address) => inCidrRange(address, range));
     if (inRange) return inRange;
   }
   // On Fly, the Machine's name on the App's private network.
@@ -368,8 +373,13 @@ export const bootstrap = (
     );
   }).pipe(Effect.provide(platform), Effect.scoped);
 
+  // `CLUSTER_SHUTDOWN_TIMEOUT_MS`: on SIGTERM or SIGINT, the runner stops
+  // within this budget, handing its shards back and unregistering. Unset, it
+  // has no signal handler, as any process.
+  const shutdown = env("CLUSTER_SHUTDOWN_TIMEOUT_MS");
   return runProcess(
     "Effect Cluster runner",
     Effect.andThen(Effect.sync(loadSecretEnv), program) as Effect.Effect<never, unknown, never>,
+    { managedHttpShutdownTimeoutMs: shutdown ? Number(shutdown) : undefined },
   );
 };

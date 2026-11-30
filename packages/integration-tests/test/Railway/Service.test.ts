@@ -735,7 +735,7 @@ const placedRegions = (config: unknown, serviceId: string) =>
   activeReplicaRegions(serviceRegionPlacement(config, serviceId)).map((row) => row.region);
 
 test.provider(
-  "pin a service to a region and move it",
+  "pin a service to a region, move it, and change its replica count in place",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -787,6 +787,31 @@ test.provider(
       );
       expect(placedRegions(updatedConfig.config, updated.api.serviceId)).toEqual([moved]);
 
+      const scaled = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Region", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            region: moved,
+            replicas: 2,
+          });
+          return { api };
+        }),
+      );
+
+      expect(scaled.api.serviceId).toEqual(created.api.serviceId);
+      const scaledConfig = yield* readEnvironmentConfig(
+        scaled.api.environmentId,
+        scaled.api.projectId,
+      );
+      expect(
+        serviceRegionPlacement(scaledConfig.config, scaled.api.serviceId)[moved]?.numReplicas,
+      ).toEqual(2);
+
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.api.serviceId);
@@ -800,7 +825,7 @@ test.provider(
       "provider:railway:service",
       "live",
     ],
-    timeout: 180_000,
+    timeout: 300_000,
   },
 );
 

@@ -16,12 +16,28 @@ export class ServiceRegionNotApplied extends Data.TaggedError("Railway.ServiceRe
   environmentId: string;
   region: string;
   observed: string | undefined;
+  replicas?: number | undefined;
 }> {
   override get message() {
     const where = this.observed ?? "no region";
-    return `Railway service ${this.serviceId} is in ${where} after requesting ${this.region}`;
+    const requested =
+      this.replicas === undefined ? this.region : `${this.replicas} replica(s) in ${this.region}`;
+    return `Railway service ${this.serviceId} is in ${where} after requesting ${requested}`;
   }
 }
+
+/** `replicas` is not a whole number of at least 1. */
+export class ServiceInvalidReplicas extends Data.TaggedError("Railway.ServiceInvalidReplicas")<{
+  resourceName: string;
+  replicas: number;
+}> {
+  override get message() {
+    return `Railway service ${this.resourceName}: replicas must be a whole number of at least 1, not ${this.replicas}`;
+  }
+}
+
+/** Whether `replicas` is a count Railway can run: a whole number of at least 1. */
+export const isReplicaCount = (replicas: number) => Number.isSafeInteger(replicas) && replicas >= 1;
 
 class ServiceRegionPending extends Data.TaggedError("Railway.ServiceRegionPending")<{
   serviceId: string;
@@ -63,17 +79,24 @@ export const observedRegion = (
 
 /**
  * Patch that leaves `desired` as the only region with replicas.
- * `undefined` when that is already true. An existing count on `desired`
- * is kept; otherwise the current replicas move with the service.
+ * `undefined` when that is already true. With `replicas`, the region runs
+ * exactly that many. Without it, an existing count on `desired` is kept;
+ * otherwise the current replicas move with the service.
  */
 export const regionPlacementPatch = (
   desired: string,
   placement: RegionPlacement,
   fallbackReplicas?: number,
+  replicas?: number,
 ): Record<string, { numReplicas: number } | null> | undefined => {
   const active = activeReplicaRegions(placement);
   const only = active[0];
-  if (active.length === 1 && only !== undefined && only.region === desired) {
+  if (
+    active.length === 1 &&
+    only !== undefined &&
+    only.region === desired &&
+    (replicas === undefined || only.replicas === replicas)
+  ) {
     return undefined;
   }
 
@@ -81,7 +104,7 @@ export const regionPlacementPatch = (
   const moved = active.reduce((sum, row) => sum + row.replicas, 0);
   const fallback =
     typeof fallbackReplicas === "number" && fallbackReplicas >= 1 ? fallbackReplicas : 1;
-  const numReplicas = current ?? (moved > 0 ? moved : fallback);
+  const numReplicas = replicas ?? current ?? (moved > 0 ? moved : fallback);
   const patch: Record<string, { numReplicas: number } | null> = {
     [desired]: { numReplicas },
   };
@@ -155,10 +178,21 @@ const waitUntilRegion = (input: {
   serviceId: string;
   region: string;
   legacy?: string | null;
-}) =>
-  readServiceRegion(input).pipe(
-    Effect.flatMap((observed) =>
-      observed === input.region
+  replicas?: number | undefined;
+}) => {
+  /** The observed region, and whether it runs `replicas` there when set. */
+  const observe = readPlacement(input).pipe(
+    Effect.map((placement) => {
+      const observed = observedRegion(placement, input.legacy);
+      const count = activeReplicaRegions(placement).find(
+        (row) => row.region === observed,
+      )?.replicas;
+      return { observed, applied: input.replicas === undefined || count === input.replicas };
+    }),
+  );
+  return observe.pipe(
+    Effect.flatMap(({ observed, applied }) =>
+      observed === input.region && applied
         ? Effect.succeed(input.region)
         : Effect.fail(
             new ServiceRegionPending({
@@ -173,9 +207,9 @@ const waitUntilRegion = (input: {
       times: 10,
     }),
     Effect.catchTag("Railway.ServiceRegionPending", () =>
-      readServiceRegion(input).pipe(
-        Effect.flatMap((observed) =>
-          observed === input.region
+      observe.pipe(
+        Effect.flatMap(({ observed, applied }) =>
+          observed === input.region && applied
             ? Effect.succeed(input.region)
             : Effect.fail(
                 new ServiceRegionNotApplied({
@@ -183,16 +217,19 @@ const waitUntilRegion = (input: {
                   environmentId: input.environmentId,
                   region: input.region,
                   observed,
+                  replicas: input.replicas,
                 }),
               ),
         ),
       ),
     ),
   );
+};
 
 /**
  * Make `region` the only replica placement, or read the current one when
- * `region` is omitted. Replica moves go through `environmentPatchCommit`
+ * `region` is omitted. With `replicas`, also run exactly that many there;
+ * without `region`, in the service's current single region. Replica moves go through `environmentPatchCommit`
  * (`services[id].deploy.multiRegionConfig`), the same patch Railway's CLI
  * applies for `railway scale`.
  */
@@ -203,14 +240,24 @@ export const syncServiceRegion = Effect.fn(function* (input: {
   region: string | undefined;
   legacy?: string | null;
   fallbackReplicas?: number | null;
+  replicas?: number | undefined;
 }) {
-  if (input.region === undefined) return yield* readServiceRegion(input);
-  const desired = input.region;
+  if (input.region === undefined && input.replicas === undefined) {
+    return yield* readServiceRegion(input);
+  }
+  const desired = input.region ?? (yield* readServiceRegion(input));
+  // Not yet placed, or spread over several regions: nowhere to count replicas.
+  if (desired === undefined) return desired;
   const patched = yield* withEnvironmentConfigLock(
     input.environmentId,
     Effect.gen(function* () {
       const placement = yield* readPlacement(input);
-      const patch = regionPlacementPatch(desired, placement, input.fallbackReplicas ?? undefined);
+      const patch = regionPlacementPatch(
+        desired,
+        placement,
+        input.fallbackReplicas ?? undefined,
+        input.replicas,
+      );
       if (patch === undefined) return false;
       yield* environmentPatchCommit({
         environmentId: input.environmentId,

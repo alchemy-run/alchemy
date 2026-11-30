@@ -51,7 +51,12 @@ import {
   findServiceDomainById,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
-import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
+import {
+  isReplicaCount,
+  readServiceRegion,
+  ServiceInvalidReplicas,
+  syncServiceRegion,
+} from "./ServiceRegion.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
@@ -1064,6 +1069,12 @@ export const ServiceProvider = () =>
             });
           }
           const name = yield* resolveName(id, props.name, output?.name);
+          if (props.replicas !== undefined && !isReplicaCount(props.replicas)) {
+            return yield* new ServiceInvalidReplicas({
+              resourceName: name,
+              replicas: props.replicas,
+            });
+          }
           const source = yield* resolveRailwayServiceSource(props);
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
@@ -1262,6 +1273,7 @@ export const ServiceProvider = () =>
               region: props.region,
               legacy: instance?.region,
               fallbackReplicas: instance?.numReplicas,
+              replicas: props.replicas,
             });
           let region = yield* placeRegion();
 
