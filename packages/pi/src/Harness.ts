@@ -569,7 +569,7 @@ export const Harness = <
                 model.modelName,
                 Context.get(built, LanguageModel.LanguageModel),
                 runModel,
-                model.options,
+                languageModel.options,
               ),
             );
           }
