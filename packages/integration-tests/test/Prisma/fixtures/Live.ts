@@ -152,3 +152,10 @@ export const waitForAuthoritativeCnames = (
       ),
     );
   });
+
+/** The regional switchboard a custom hostname CNAMEs to, from the app's endpoint. */
+export const switchboardOf = (endpoint: string | undefined) => {
+  const host = (endpoint ?? "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const dot = host.indexOf(".");
+  return dot < 0 ? host : `switchboard${host.slice(dot)}`;
+};
