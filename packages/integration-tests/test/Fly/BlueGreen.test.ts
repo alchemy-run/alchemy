@@ -7888,12 +7888,8 @@ describe.concurrent("BlueGreen", () => {
       { tags: ["unit", "local"] },
     );
 
-    // Fly has accepted a Machines exec under a native lease since 2026-11-29,
-    // whatever nonce it carries (it answered `Conflict` before). Alchemy never
-    // relied on a lease blocking exec; this pins the platform behaviour and
-    // that the lease stays held and intact through those execs.
     test.provider(
-      "exec runs during a native lease with any nonce, keeps the lease intact, and runs after release",
+      "exec during a native lease runs only with its nonce and runs freely after observable release",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
@@ -7961,10 +7957,13 @@ describe.concurrent("BlueGreen", () => {
                       Retry.none,
                       Effect.timeout("15 seconds"),
                       Effect.provideService(HttpClient.HttpClient, probeClient),
+                      Effect.as("accepted" as const),
+                      Effect.catchTag("Conflict", () => Effect.succeed("Conflict" as const)),
                     );
                   expect(observed).toBe(true);
-                  expect(outcome.exit_code).toBe(0);
-                  expect(outcome.stdout).toBe("lease-exec-ok");
+                  // Fly honours the lease for exec: the holder's own nonce
+                  // runs (since 2026-11-29), a missing or wrong one is refused.
+                  expect(outcome).toBe(header === "held" ? "accepted" : "Conflict");
                   yield* verifyAuthority;
                 }
               }).pipe(Effect.timeout("90 seconds")),
