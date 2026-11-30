@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import type * as Aggregate from "./Aggregate.ts";
 import type * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
-import type { Verdict } from "./Prove/internal/Check.ts";
+import type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
 import * as Check from "./Prove/internal/Check.ts";
 import * as History from "./Prove/internal/History.ts";
 import * as Induction from "./Prove/internal/Induction.ts";
@@ -29,7 +29,7 @@ import * as Symbolic from "./Prove/internal/Symbolic.ts";
 import * as Value from "./Prove/internal/Value.ts";
 import type * as Rewrite from "./Rewrite.ts";
 
-export type { Counterexample, Verdict } from "./Prove/internal/Check.ts";
+export type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
 export type { Suggestion } from "./Prove/internal/Suggest.ts";
 export type { Reading } from "./Prove/internal/Source.ts";
 
@@ -120,6 +120,12 @@ export interface Report {
      * another only when every command keeps the state there.
      */
     readonly schema: Verdict;
+    /**
+     * Inputs on which the command's handler dies, the real one as the prover
+     * read it to: a schema's class it builds refuses a field, or it throws.
+     * The state is what it was, so the invariants stand.
+     */
+    readonly dies: Death | undefined;
     /**
      * Whether some state lets the command record an event. `false` when none
      * does: the command is proved to keep every invariant only because it
@@ -286,6 +292,7 @@ export const report = (
         command: row.command,
         paths: row.paths,
         schema: row.fits,
+        dies: row.dies,
         accepted: row.accepted,
       })),
       invariants: yield* Effect.forEach(names, (name) =>
@@ -354,7 +361,7 @@ const closed = (report: Report): boolean =>
 export const proved = (report: Report): boolean =>
   closed(report) &&
   report.outside.length === 0 &&
-  report.commands.every((c) => c.accepted !== false) &&
+  report.commands.every((c) => c.accepted !== false && c.dies === undefined) &&
   report.invariants.every(
     (invariant) =>
       invariant.initial && invariant.commands.every((c) => c.verdict._tag === "Proved"),
@@ -387,22 +394,30 @@ export const invariants = (
     ),
   );
 
+/** What a counterexample starts from: the state, the command, and what the command read. */
+const inputsOf = (c: Counterexample): ReadonlyArray<readonly [string, string]> => [
+  ["state", Symbolic.show(c.state)],
+  ["command", Symbolic.show(c.command)],
+  ...c.context.map((entry) => [entry.name, Symbolic.show(entry.value)] as const),
+  ...(c.now === undefined ? [] : [["now", DateTime.formatIso(c.now)] as const]),
+];
+
+const table = (rows: ReadonlyArray<readonly [string, string]>): ReadonlyArray<string> => {
+  const width = Math.max(...rows.map(([label]) => label.length));
+  return rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`);
+};
+
 const detail = (verdict: Verdict): ReadonlyArray<string> => {
   switch (verdict._tag) {
     case "Proved":
       return [];
     case "Violated": {
       const c = verdict.counterexample;
-      const rows: ReadonlyArray<readonly [string, string]> = [
-        ["state", Symbolic.show(c.state)],
-        ["command", Symbolic.show(c.command)],
-        ...c.context.map((entry) => [entry.name, Symbolic.show(entry.value)] as const),
-        ...(c.now === undefined ? [] : [["now", DateTime.formatIso(c.now)] as const]),
+      return table([
+        ...inputsOf(c),
         ["events", c.events.map(Symbolic.show).join(", ")],
         ["after", Symbolic.show(c.after)],
-      ];
-      const width = Math.max(...rows.map(([label]) => label.length));
-      return rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`);
+      ]);
     }
     case "NotTranslated":
       return [`${verdict.file}:${verdict.line}`, verdict.reason];
@@ -474,6 +489,15 @@ export const render = (report: Report): string => {
     section(invariant.name, invariant.initial, invariant.commands, open, invariant.suggested);
   for (const transition of report.transitions)
     section(transition.name, undefined, transition.commands, open, transition.suggested);
+  for (const c of report.commands)
+    if (c.dies)
+      lines.push(
+        `✗ ${c.command} dies`,
+        ...table([...inputsOf(c.dies.counterexample), ["throws", c.dies.defect]]).map(
+          (line) => `    ${line}`,
+        ),
+        "",
+      );
   for (const c of report.commands.filter((c) => c.accepted === false))
     lines.push(
       `✗ ${c.command} is never accepted: no state the invariants allow lets it record an event`,

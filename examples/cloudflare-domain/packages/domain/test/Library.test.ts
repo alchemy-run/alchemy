@@ -251,6 +251,10 @@ it.effect(
         // the command records nothing, so the rule holds of it.
         Plain: "Proved",
       });
+      // It dies on every input, as the real code does: the report says so.
+      expect(report.commands.flatMap((c) => (c.dies ? [[c.command, c.dies.defect]] : []))).toEqual([
+        ["Plain", expect.stringContaining("Not a valid effect")],
+      ]);
       // The real code threw where the prover read on. That is reported, and does not stop the report.
       expect(report.agreement.differs).toEqual([
         expect.stringMatching(/^the prover read Shape .*, and the real code threw: TypeError/),

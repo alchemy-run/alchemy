@@ -40,19 +40,25 @@ it.effect(
         const verdict = verdicts.get(name);
         return verdict && "reason" in verdict ? verdict.reason : "";
       };
-      // A name the prover reads is proved, and one it does not is reported with the reason given.
-      const wrong = cases.flatMap(({ name, unread }) => {
+      // A name the prover reads is proved, or dies where the real code does, and one it does not is
+      // reported with the reason given.
+      const dying = new Set(report.commands.flatMap((c) => (c.dies ? [c.command] : [])));
+      const wrong = cases.flatMap(({ name, unread, dies }) => {
         const tag = verdicts.get(name)?._tag;
         const fine = unread
           ? tag === "NotTranslated" && unread.test(reasonOf(name))
-          : tag === "Proved";
-        return fine ? [] : [`${name}: ${tag} ${reasonOf(name)}`];
+          : tag === "Proved" && dying.has(name) === (dies === true);
+        return fine ? [] : [`${name}: ${tag} ${reasonOf(name)}${dying.has(name) ? " dies" : ""}`];
       });
       expect(wrong).toEqual([]);
+      // Where a handler dies, the report says on which inputs, and what the real one threw.
+      expect(Prove.render(report)).toMatch(
+        /✗ ExportedEventThatMayNotFit dies\n {4}state +\{ runs: \d+ \}\n {4}command +ExportedEventThatMayNotFit \{ id: ".*", a: (-\d+|[6-9]|1\d|20) \}\n(.*\n)* {4}throws +Error: Schema validation failed/,
+      );
       expect(report.agreement.differs).toEqual([]);
       expect(report.agreement.uncompared).toBe(0);
       expect(report.agreement.compared).toBeGreaterThanOrEqual(
-        cases.filter((each) => !each.unread && !each.pruned).length,
+        cases.filter((each) => !each.unread).length,
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   120_000,

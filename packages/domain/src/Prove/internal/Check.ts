@@ -52,6 +52,13 @@ export type Verdict =
   /** The prover read the code as doing one thing, and the real code does another on the same inputs. */
   | { readonly _tag: "Misread"; readonly reason: string };
 
+/** Inputs on which a command's handler dies, the real one as the prover read it to. */
+export interface Death {
+  readonly counterexample: Counterexample;
+  /** What the real handler threw. */
+  readonly defect: string;
+}
+
 export type Model = ReadonlyMap<string, number | bigint | string | boolean>;
 
 const SAFE = Number.MAX_SAFE_INTEGER;
@@ -547,11 +554,15 @@ export type Agreement =
    * one does not give for the items the solver found.
    */
   | { readonly _tag: "Skipped"; readonly taken: boolean; readonly order?: boolean }
-  | { readonly _tag: "Differs"; readonly reason: string };
+  | { readonly _tag: "Differs"; readonly reason: string }
+  /** The real code dies on the path's inputs, as the prover read it to. */
+  | ({ readonly _tag: "Dies" } & Death);
 
 /** What the prover read a command to do on one path. */
 export type Read =
   | { readonly _tag: "Rejected"; readonly rejection: V }
+  /** The handler died. */
+  | { readonly _tag: "Died" }
   | { readonly _tag: "Unchanged" }
   | { readonly _tag: "Changed"; readonly events: ReadonlyArray<V>; readonly after: V };
 
@@ -623,15 +634,45 @@ export const agree = Effect.fn(function* (
     ) => { readonly _tag: string };
     const command = yield* Effect.try(() => new cls(fields)).pipe(Effect.mapError(() => skipped));
     let context = Context.empty() as Context.Context<unknown>;
-    for (const entry of run.contexts.values())
-      context = Context.add(
-        context,
-        entry.tag as Context.Key<unknown, unknown>,
-        yield* build(entry.value),
-      );
+    const shown: Array<{ readonly name: string; readonly value: unknown }> = [];
+    for (const [key, entry] of run.contexts) {
+      const value = yield* build(entry.value);
+      context = Context.add(context, entry.tag as Context.Key<unknown, unknown>, value);
+      shown.push({ name: key.slice(key.lastIndexOf("/") + 1), value });
+    }
     const now = (yield* build(inputs.now)) as DateTime.Utc;
     const version = (yield* build(inputs.version)) as number;
     const commandId = (yield* build(inputs.commandId)) as string;
+    // A handler the prover read to die: the real one throws on the same inputs too.
+    if (read._tag === "Died") {
+      const thrown = yield* Effect.try(() =>
+        Aggregate.predict(aggregate, state, command, {
+          now,
+          version,
+          commandId,
+          context: context as Context.Context<never>,
+        }),
+      ).pipe(
+        // An effect that dies is one `predict` cannot finish: it gives the cause, and does not throw.
+        Effect.map((prediction) =>
+          prediction._tag === "Unpredictable" && Cause.hasDies(prediction.cause)
+            ? Cause.squash(prediction.cause)
+            : undefined,
+        ),
+        Effect.catch((cause) => Effect.succeed(cause.cause)),
+      );
+      if (thrown === undefined)
+        return {
+          _tag: "Differs",
+          reason: `the prover read ${Symbolic.show(command)} on ${Symbolic.show(state)} as dying, and the real code does not`,
+        } as const;
+      return {
+        _tag: "Dies",
+        counterexample: { state, command, context: shown, now, events: [], after: state },
+        // The first line of what it threw, as Effect prints a defect: the error, without its stack.
+        defect: Cause.pretty(Cause.die(thrown)).split("\n")[0]!,
+      } as const;
+    }
     // Real code that throws where the prover read none of that is a difference, not a crash.
     const prediction = yield* Effect.try({
       try: () =>

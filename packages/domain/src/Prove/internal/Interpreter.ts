@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as Brands from "./Brands.ts";
 import * as Compare from "./Compare.ts";
 import { fromTruth, isQuotient, same, textual, truth } from "./Compare.ts";
@@ -1981,10 +1982,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
           return {
             _tag: "Native",
             name: `${value.name}.make`,
-            call: ([made]) =>
-              made && Symbolic.assumeFits(made, ast, current.run)
-                ? Effect.succeed(made)
-                : Effect.fail(new Value.Infeasible()),
+            call: ([made = Value.undef]) => Effect.as(refuses([[made, ast]]), made),
           };
         }
         return (
@@ -2681,6 +2679,24 @@ export const make = (given: Loader, run: Run): Interpreter => {
     return reaches(site, "yields a value the prover has no model for");
   };
 
+  /**
+   * A schema's class, and a schema's `make`, throw where a value does not fit
+   * the schema: the path splits there, as the real constructor does. What it
+   * throws is an `Error` whose message the prover does not write.
+   */
+  const refuses = (values: ReadonlyArray<readonly [V | undefined, SchemaAST.AST]>): Eval<void> =>
+    Effect.gen(function* () {
+      const formula = Symbolic.fitAll(values, current.run);
+      if (formula === "true") return;
+      if (formula !== "false" && (yield* branch(formula))) return;
+      const error = Value.obj({
+        name: Value.str("Error"),
+        message: { _tag: "Opaque", what: "the message of a schema's refusal" },
+      });
+      errorNames.set(error, "Error");
+      return yield* new Value.Rejected({ rejection: error, defect: true });
+    });
+
   /** An instance of a class of `effect/Data` or `effect/Schema`: its fields, and its tag. */
   const constructData = (
     cls: V & { readonly _tag: "Host" },
@@ -2691,6 +2707,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     if (input !== undefined && input._tag !== "Obj" && input._tag !== "Undef")
       return fail(site, `constructs ${cls.name} from a value the prover cannot see into`);
     const fields: Record<string, V> = { ...(input?._tag === "Obj" ? input.fields : {}) };
+    const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
     const declared = (cls.value as { readonly fields?: unknown }).fields;
     if (Symbolic.typeOf(cls.value) !== undefined && typeof declared === "object" && declared) {
       // A schema's class refuses fields its schema does not allow, and knows its own tag.
@@ -2699,15 +2716,13 @@ export const make = (given: Loader, run: Run): Interpreter => {
         const ast = Symbolic.typeOf(schema)!;
         if (key === "_tag" && ast._tag === "Literal" && typeof ast.literal === "string")
           fields._tag = Value.str(ast.literal);
-        const field = fields[key];
-        if (field && !Symbolic.assumeFits(field, ast, current.run))
-          return Effect.fail(new Value.Infeasible());
+        checked.push([fields[key], ast]);
       }
     } else {
       const tag = tagOfClass(cls.value);
       if (tag !== undefined) fields._tag = Value.str(tag);
     }
-    return Effect.succeed(Value.obj(fields, dataBrand(cls.value)));
+    return Effect.as(refuses(checked), Value.obj(fields, dataBrand(cls.value)));
   };
 
   const construct: (cls: V, args: ReadonlyArray<V>, site: Site) => Eval<V> = Effect.fnUntraced(
@@ -2745,12 +2760,11 @@ export const make = (given: Loader, run: Run): Interpreter => {
         ...(input?._tag === "Obj" ? input.fields : {}),
         _tag: Value.str(domain.tag),
       };
-      for (const [key, schema] of Object.entries(domain.fields)) {
-        const ast = Symbolic.typeOf(schema);
-        const field = fields[key];
-        if (ast && field && !Symbolic.assumeFits(field, ast, current.run))
-          return yield* new Value.Infeasible();
-      }
+      const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
+      // Every field a domain class declares is a schema.
+      for (const [key, schema] of Object.entries(domain.fields))
+        checked.push([fields[key], Symbolic.typeOf(schema)!]);
+      yield* refuses(checked);
       const brand: Brand = { kind: domain.kind, cls: domain };
       return Value.obj(fields, brand);
     },

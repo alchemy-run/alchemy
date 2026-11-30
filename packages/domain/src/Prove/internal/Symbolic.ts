@@ -705,53 +705,6 @@ export const symbolic = (ast: SchemaAST.AST, name: string, run: Run, brand?: Bra
   }
 };
 
-/**
- * Assume a value passes a schema's checks, where the prover reads them: a
- * domain class refuses to construct otherwise, so nothing is committed.
- * Returns `false` when the value can never pass.
- */
-export const assumeFits = (value: V, ast: SchemaAST.AST, run: Run): boolean => {
-  if (ast._tag === "Objects" && value._tag === "Obj") {
-    return ast.propertySignatures.every((property) => {
-      const held = value.fields[String(property.name)];
-      // A field no code looked at is the one the input held: it fits where it came from.
-      if (held?._tag === "Pending" && alike(held.ast as SchemaAST.AST, property.type)) return true;
-      const field = held?._tag === "Pending" ? resolve(held, run) : held;
-      return field === undefined || assumeFits(field, property.type, run);
-    });
-  }
-  if (isOption(ast) && ast.typeParameters[0]) {
-    const option = Value.optionOf(value);
-    return option?._tag !== "Some" || assumeFits(option.value, ast.typeParameters[0], run);
-  }
-  if (ast._tag === "Arrays" && value._tag === "Arr") {
-    const checks = checksOf(ast);
-    return (
-      long(checks, value.items.length) &&
-      value.items.every((item, index) => {
-        const member = ast.elements[index] ?? ast.rest[0];
-        return member === undefined || assumeFits(item, member, run);
-      })
-    );
-  }
-  if (isDecimal(ast)) {
-    const decimal = Brands.decimalOf(value);
-    if (!decimal) return true;
-    if (Brands.isKnown(decimal)) return within(checksOf(ast), decimal);
-    for (const formula of checkFormulas(checksOf(ast), "Real", decimal.text)) run.assume(formula);
-    return true;
-  }
-  if (ast._tag !== "Number" && ast._tag !== "BigInt" && ast._tag !== "String") return true;
-  const checks = checksOf(ast);
-  if (value._tag === "Num" || value._tag === "Big") return passes(checks, value.value);
-  if (value._tag === "Str") return long(checks, value.value.length);
-  if (value._tag !== "Term" || value.term.sort === "Bool") return true;
-  if (checks.integer && value.term.sort === "Real") run.assume(`(is_int ${value.term.text})`);
-  for (const formula of checkFormulas(checks, value.term.sort, value.term.text))
-    run.assume(formula);
-  return true;
-};
-
 const all = (parts: ReadonlyArray<string>): string => {
   if (parts.includes("false")) return "false";
   const open = parts.filter((part) => part !== "true");
@@ -887,6 +840,26 @@ export const fits = (value: V, ast: SchemaAST.AST, run?: Run): string => {
       return "true";
   }
 };
+
+/**
+ * That each value fits its schema, as one formula: what a schema's class asks
+ * of the fields it is made from, and a schema's `make` of its value.
+ */
+export const fitAll = (
+  values: ReadonlyArray<readonly [value: V | undefined, ast: SchemaAST.AST]>,
+  run: Run,
+): string =>
+  all(
+    values.map(([value, ast]) => {
+      // A field that is not there fits when it may be left out, or may be `undefined`.
+      if (value === undefined) return isOptional(ast) ? "true" : fits(Value.undef, ast, run);
+      if (value._tag !== "Pending") return fits(value, ast, run);
+      // A field no code looked at is the one the input held: it fits where it came from.
+      if (alike(value.ast as SchemaAST.AST, ast)) return "true";
+      const made = resolve(value, run);
+      return made === undefined ? "true" : fits(made, ast, run);
+    }),
+  );
 
 /**
  * Whether `fits` says exactly which values a schema allows: every part of it

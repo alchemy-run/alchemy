@@ -22,6 +22,8 @@ export interface Row {
    * another only when every command keeps it.
    */
   readonly fits: Verdict;
+  /** Inputs on which the command's handler dies, where one does. */
+  readonly dies: Check.Death | undefined;
   /**
    * Whether some state the invariants allow lets the command record an event:
    * `false` when none does, so the proofs say nothing about it, and
@@ -114,6 +116,7 @@ export const rows = Effect.fn(function* (
       for (const name of names) verdicts.set(name, worse(verdicts.get(name)!, verdict));
     };
     let fits: Verdict = { _tag: "Proved" };
+    let dies: Check.Death | undefined;
     const unkept = new Set<string>();
     let accepted: boolean | undefined = false;
     let paths = 0;
@@ -166,10 +169,15 @@ export const rows = Effect.fn(function* (
           taken.inputs,
           outcome._tag === "Changed"
             ? outcome
-            : outcome.rejection
-              ? { _tag: "Rejected", rejection: outcome.rejection }
-              : { _tag: "Unchanged" },
+            : outcome.defect
+              ? { _tag: "Died" }
+              : outcome.rejection
+                ? { _tag: "Rejected", rejection: outcome.rejection }
+                : { _tag: "Unchanged" },
         );
+        // A handler that dies keeps every rule and leaves the state as it was: the report says it dies.
+        if (agreement._tag === "Dies")
+          dies ??= { counterexample: agreement.counterexample, defect: agreement.defect };
         if (agreement._tag !== "Skipped") compared++;
         else if (agreement.taken) {
           uncompared++;
@@ -221,6 +229,7 @@ export const rows = Effect.fn(function* (
       paths,
       verdicts,
       fits,
+      dies,
       accepted,
       unkept: [...unkept],
       compared,
@@ -444,6 +453,8 @@ export const decisionRow = Effect.fn(function* (
     paths,
     verdicts,
     fits,
+    // A decision's paths are not run on the real code, so none is confirmed to die.
+    dies: undefined,
     accepted,
     unkept: [...unkept],
     compared: 0,

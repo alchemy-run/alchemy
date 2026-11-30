@@ -36,8 +36,11 @@ export interface Inputs {
 }
 
 export type Outcome =
-  /** The command was rejected, or recorded nothing: the state is what it was. */
-  | { readonly _tag: "Unchanged"; readonly rejection?: V }
+  /**
+   * The command was rejected, or recorded nothing: the state is what it was.
+   * With `defect`, its handler died, and `rejection` is what it threw.
+   */
+  | { readonly _tag: "Unchanged"; readonly rejection?: V; readonly defect?: true }
   /** The state after the command's events, and each invariant on it as a formula. */
   | {
       readonly _tag: "Changed";
@@ -127,7 +130,8 @@ export const keyOf = (interpreter: Interpreter, definition: Definition, command:
 
 /** What one command does to a state. */
 export type Applied =
-  | { readonly _tag: "Rejected"; readonly rejection: V }
+  /** With `defect`, the handler died: what it threw, and not a rejection the command declares. */
+  | { readonly _tag: "Rejected"; readonly rejection: V; readonly defect?: true }
   /** The command recorded nothing: the state is what it was. */
   | { readonly _tag: "Unchanged" }
   | { readonly _tag: "Changed"; readonly events: ReadonlyArray<V>; readonly state: V };
@@ -193,7 +197,14 @@ export const step = (
         decidedAt(interpreter, now, site),
       );
     if (decision._tag === "Rejected")
-      return { inputs, applied: { _tag: "Rejected", rejection: decision.rejection } } as const;
+      return {
+        inputs,
+        applied: {
+          _tag: "Rejected",
+          rejection: decision.rejection,
+          ...(decision.defect === true ? { defect: true } : {}),
+        },
+      } as const;
     if (decision._tag === "Obj" && decision.brand?.kind === "Rejection")
       return { inputs, applied: { _tag: "Rejected", rejection: decision } } as const;
     const events = decision._tag === "Arr" ? decision.items : [decision];
@@ -891,7 +902,11 @@ export const path = (
     );
     inputs = stepped.inputs;
     if (stepped.applied._tag === "Rejected")
-      return { _tag: "Unchanged", rejection: stepped.applied.rejection } as const;
+      return {
+        _tag: "Unchanged",
+        rejection: stepped.applied.rejection,
+        ...(stepped.applied.defect ? { defect: true } : {}),
+      } as const;
     if (stepped.applied._tag !== "Changed") return { _tag: "Unchanged" } as const;
     const after = stepped.applied.state;
     return {

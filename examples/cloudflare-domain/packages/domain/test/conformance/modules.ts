@@ -26,6 +26,9 @@ export const files: Readonly<Record<string, string>> = {
     `import * as Domain from "@alchemy.run/domain";`,
     `export class Boxed extends Schema.Class<Boxed>("Boxed")({ n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })), text: Schema.declare((u): u is string => typeof u === "string") }) {}`,
     `export class Pinged extends Domain.Event("Pinged", { n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) }) {}`,
+    `export const Digit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));`,
+    `export class Noted extends Schema.Class<Noted>("Noted")({ n: Schema.Int, note: Schema.optional(Schema.String) }) {}`,
+    `export class Remarked extends Domain.Event("Remarked", { n: Schema.Int, note: Schema.optional(Schema.String) }) {}`,
     `export type Alias = number;`,
     `export interface Shape { readonly n: number }`,
     `export enum Level { Low, High }`,
@@ -75,7 +78,7 @@ export const files: Readonly<Record<string, string>> = {
 /** What the aggregate's own file imports. */
 export const imports: ReadonlyArray<string> = [
   `import { one, viaHidden, double, triple, usesLocal, five, half, counter, legacy } from "./lib.ts";`,
-  `import { first, second, left, renamed, Fault, Point, Level, Space, Boxed, Pinged } from "./lib.ts";`,
+  `import { first, second, left, renamed, Fault, Point, Level, Space, Boxed, Pinged, Digit, Noted, Remarked } from "./lib.ts";`,
   `import { one as uno2 } from "./lib.ts";`,
   `import * as Lib from "./lib.ts";`,
   `import byDefault from "./lib.ts";`,
@@ -122,15 +125,12 @@ export interface Case {
   readonly expression: string;
   /** What the report has to say, for a name the prover is not to read. */
   readonly unread?: RegExp;
-  /**
-   * A value a schema's class refuses: the prover takes the path that makes it
-   * to be one no input takes, where the real constructor throws. It is proved,
-   * on no path that is run.
-   */
-  readonly pruned?: true;
+  /** The handler dies on some inputs, as the real one does: the report says so. */
+  readonly dies?: true;
 }
 
 const read = (name: string, expression: string): Case => ({ name, expression });
+const dies = (name: string, expression: string): Case => ({ name, expression, dies: true });
 const unread = (name: string, expression: string, reason: RegExp): Case => ({
   name,
   expression,
@@ -212,12 +212,27 @@ export const cases: ReadonlyArray<Case> = [
   read("OpaqueFunctionOfTheModule", `Lib.formatted(1234) === "1,234" ? a : 0`),
   unread("ExportedDataClassFromANumber", `new Point(a).x`, /./),
   read("ExportedDataClassFromNothing", `new Point().x === undefined ? a : 0`),
-  {
-    name: "ExportedSchemaClassThatDoesNotFit",
-    expression: `new Boxed({ n: 100, text: "1" }).n`,
-    pruned: true,
-  },
-  { name: "ExportedEventThatDoesNotFit", expression: `new Pinged({ n: 100 }).n`, pruned: true },
+  // A schema's class, and a schema's make, throw on a value that does not fit, as the real ones do.
+  dies("ExportedSchemaClassThatDoesNotFit", `new Boxed({ n: 100, text: "1" }).n`),
+  dies("ExportedEventThatDoesNotFit", `new Pinged({ n: 100 }).n`),
+  dies("ExportedEventThatMayNotFit", `new Pinged({ n: a }).n`),
+  dies("ExportedEventMadeThatMayNotFit", `Pinged.make({ n: a + 3 }).n`),
+  dies("ExportedSchemaThatMayNotFit", `Digit.make(a)`),
+  dies("ExportedSchemaMadeOfNothing", `Digit.make()`),
+  // A field left out: the class throws where the field is required, and not where it may be left out.
+  dies("ExportedSchemaClassMissingAField", `new Boxed({ text: "t" }).text`),
+  dies("ExportedEventMissingAField", `new Pinged({}).n ?? a`),
+  read("ExportedSchemaClassLeavingOutAnOptional", `new Noted({ n: a }).n`),
+  read("ExportedEventLeavingOutAnOptional", `new Remarked({ n: a }).n`),
+  read(
+    "ExportedEventCaught",
+    `(() => { try { return new Pinged({ n: a }).n; } catch (thrown) { return thrown instanceof Error ? -1 : -2; } })()`,
+  ),
+  read(
+    "ExportedSchemaClassCaught",
+    `(() => { try { return new Boxed({ n: a, text: "t" }).n; } catch { return -1; } })()`,
+  ),
+  read("ExportedSchemaCaught", `(() => { try { return Digit.make(a); } catch { return -1; } })()`),
   read("NamespaceAlias", `Lib.half + a`),
   read("NamespaceReExportedDefault", `Barrel.theDefault + a`),
   read("NamespaceDestructured", `Lib.renamed + Lib.first + a`),
