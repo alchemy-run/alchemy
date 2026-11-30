@@ -21,6 +21,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -38,6 +39,80 @@ const webFunctionMain = fileURLToPath(new URL("./fixtures/web-function.ts", impo
 // measured ~570s — right at the old 600s cap, so attempts timed out
 // mid-teardown. 15 min covers the platform floor with headroom.
 const DEPLOY_DELETE_TIMEOUT = 900_000;
+
+// Floci can issue a certificate for an isolated test domain; a live account
+// would require control of a real public domain and DNS validation.
+test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
+  "switches between default and ACM viewer certificates on the same distribution",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const domain = `${testName("cloudfront-certificate")}.example.com`;
+      const program = (custom: boolean) =>
+        Effect.gen(function* () {
+          const zone = yield* AWS.Route53.HostedZone("CertificateZone", {
+            name: domain,
+            forceDestroy: true,
+          });
+          const certificate = yield* AWS.ACM.Certificate("Certificate", {
+            domainName: domain,
+            region: "us-east-1",
+            hostedZoneId: zone.id,
+          });
+          const distribution = yield* Distribution("CertificateDistribution", {
+            origins: [{ id: "site", domainName: "example.com" }],
+            defaultCacheBehavior: {
+              targetOriginId: "site",
+              viewerProtocolPolicy: "redirect-to-https",
+              cachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
+            },
+            aliases: custom ? [domain] : [],
+            viewerCertificate: custom
+              ? {
+                  acmCertificateArn: certificate.certificateArn,
+                  sslSupportMethod: "sni-only",
+                  minimumProtocolVersion: "TLSv1.2_2021",
+                }
+              : undefined,
+          });
+          return { distribution, certificate };
+        });
+
+      const created = yield* stack.deploy(program(false));
+      const id = created.distribution.distributionId;
+      const initial = yield* cloudfront.getDistributionConfig({ Id: id });
+      expect(initial.DistributionConfig?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(
+        true,
+      );
+
+      const updated = yield* stack.deploy(program(true));
+      expect(updated.distribution.distributionId).toBe(id);
+      const attached = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
+      expect(attached?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(false);
+      expect(attached?.ViewerCertificate?.ACMCertificateArn).toBe(
+        updated.certificate.certificateArn,
+      );
+      expect(attached?.Aliases?.Items).toContain(domain);
+      expect(attached?.DefaultCacheBehavior?.CachePolicyId).toBe(
+        MANAGED_CACHING_DISABLED_POLICY_ID,
+      );
+
+      const restored = yield* stack.deploy(program(false));
+      expect(restored.distribution.distributionId).toBe(id);
+      const current = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
+      expect(current?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(true);
+      expect(current?.ViewerCertificate?.ACMCertificateArn).toBeUndefined();
+      expect(current?.Aliases?.Quantity).toBe(0);
+      expect(current?.DefaultCacheBehavior?.CachePolicyId).toBe(MANAGED_CACHING_DISABLED_POLICY_ID);
+
+      yield* stack.destroy();
+      yield* assertDistributionDeleted(id);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:cloudfront", "provider:aws:acm", "local"],
+    timeout: DEPLOY_DELETE_TIMEOUT,
+  },
+);
 
 describe(
   "AWS.CloudFront.Distribution",

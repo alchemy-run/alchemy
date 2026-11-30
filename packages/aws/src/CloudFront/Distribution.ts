@@ -266,12 +266,14 @@ export interface DistributionBehavior {
 export interface DistributionViewerCertificate {
   /**
    * Serve HTTPS with the default `*.cloudfront.net` certificate (no custom
-   * domains).
+   * domains). Selecting this certificate replaces any previously configured
+   * ACM or IAM certificate.
    */
   cloudFrontDefaultCertificate?: boolean;
   /**
    * ARN of an ACM certificate (must live in `us-east-1`) covering the
-   * distribution's aliases.
+   * distribution's aliases. Selecting an ACM certificate replaces any
+   * previously configured default or IAM certificate.
    */
   acmCertificateArn?: string;
   /**
@@ -283,15 +285,20 @@ export interface DistributionViewerCertificate {
    */
   minimumProtocolVersion?: cloudfront.MinimumProtocolVersion;
   /**
-   * Legacy IAM certificate ID.
+   * Legacy IAM certificate ID. Selecting an IAM certificate replaces any
+   * previously configured default or ACM certificate.
    */
   iamCertificateId?: string;
   /**
    * Legacy certificate identifier (IAM/ACM raw value).
+   * @deprecated Use `acmCertificateArn`, `iamCertificateId` or
+   * `cloudFrontDefaultCertificate` instead.
    */
   certificate?: string;
   /**
    * Source of the legacy certificate.
+   * @deprecated Use `acmCertificateArn`, `iamCertificateId` or
+   * `cloudFrontDefaultCertificate` instead.
    */
   certificateSource?: cloudfront.CertificateSource;
 }
@@ -395,7 +402,9 @@ export interface DistributionProps {
    */
   enabled?: boolean;
   /**
-   * Viewer certificate configuration.
+   * Viewer certificate configuration. Selecting a certificate source replaces
+   * the previous source without replacing the distribution. Omitted source
+   * fields in a TLS-only update preserve the observed certificate.
    */
   viewerCertificate?: Input<DistributionViewerCertificate>;
   /**
@@ -749,6 +758,30 @@ const withWebFunctionOrigins = (
  *   },
  * });
  * ```
+ *
+ * ### Changing viewer certificates
+ * An existing distribution can switch between the CloudFront default
+ * certificate, ACM and IAM certificates in place. Select exactly one source;
+ * Alchemy does not carry over the previous source's identifiers when a new
+ * certificate is selected. For a custom certificate, specify the SSL support
+ * method and minimum TLS protocol. Other distribution settings are preserved
+ * when they are not managed by the desired configuration.
+ *
+ * **Example:** Attach a custom domain to an existing distribution
+ * ```typescript
+ * const distribution = yield* Distribution("WebsiteCdn", {
+ *   aliases: ["www.example.com"],
+ *   origins: [{ id: "site", domainName: "origin.example.com" }],
+ *   defaultCacheBehavior: { targetOriginId: "site" },
+ *   viewerCertificate: {
+ *     acmCertificateArn: certificate.certificateArn,
+ *     sslSupportMethod: "sni-only",
+ *     minimumProtocolVersion: "TLSv1.2_2021",
+ *   },
+ * });
+ * ```
+ * To return to the CloudFront domain, set `aliases: []` and select
+ * `viewerCertificate: { cloudFrontDefaultCertificate: true }`.
  *
  * ### Lambda Web Function Origins
  * Set `webFunction` on an origin to serve an `AWS.Lambda.WebFunction` (or a
@@ -1612,7 +1645,9 @@ const fillUndefined = <T>(desired: T, observed: T): T => {
  * declared props still fully control drift — and only `undefined` members
  * are carried over from the observed config. `Origins` and `CacheBehaviors`
  * items are additionally merged by identity (`Id` / `PathPattern`) so their
- * nested unexpressed members carry over too.
+ * nested unexpressed members carry over too. Mutually exclusive members,
+ * such as the viewer certificate source, must not inherit incompatible
+ * values from the previous selection.
  *
  * Exported for unit tests.
  */
@@ -1648,6 +1683,33 @@ export const mergeWithObservedConfig = (
   observed: cloudfront.DistributionConfig,
 ): cloudfront.DistributionConfig => {
   const merged = fillUndefined(desired, observed);
+  const certificate = desired.ViewerCertificate;
+  if (
+    certificate?.CloudFrontDefaultCertificate === true ||
+    certificate?.ACMCertificateArn !== undefined ||
+    certificate?.IAMCertificateId !== undefined
+  ) {
+    // The three certificate selectors are mutually exclusive. Do not
+    // inherit the observed selector or its deprecated aliases (which may
+    // refer to a different certificate even when replacing ACM with ACM).
+    const {
+      CloudFrontDefaultCertificate: _default,
+      ACMCertificateArn: _acm,
+      IAMCertificateId: _iam,
+      Certificate: _certificate,
+      CertificateSource: _source,
+      ...tls
+    } = observed.ViewerCertificate ?? {};
+    // The default certificate does not use custom SSL support settings.
+    // Custom certificates retain TLS settings the desired config omits.
+    merged.ViewerCertificate = fillUndefined<cloudfront.ViewerCertificate>(
+      {
+        ...certificate,
+        CloudFrontDefaultCertificate: certificate.CloudFrontDefaultCertificate ?? false,
+      },
+      certificate.CloudFrontDefaultCertificate === true ? {} : tls,
+    );
+  }
   if (merged.Origins?.Items && observed.Origins?.Items) {
     const observedOrigins = observed.Origins.Items;
     merged.Origins = {
