@@ -470,9 +470,14 @@ export const updateIamMembership = (options: {
         // A just-created service account the policy service can't see yet.
         error._tag === "IamMemberNotFound" ||
         (error._tag === "BadRequest" && /does not exist/i.test(error.message ?? "")),
-      // ~60s total: long enough for a new service account to propagate.
-      times: 6,
-      schedule: Schedule.exponential("1 second"),
+      // Parallel grants on one policy conflict in step: jitter spreads their
+      // retries apart. ~75s in all (1s doubling, capped at 15s), also long
+      // enough for a new service account to propagate.
+      times: 8,
+      schedule: Schedule.min([
+        Schedule.exponential("1 second"),
+        Schedule.spaced("15 seconds"),
+      ]).pipe(Schedule.jittered),
     }),
   );
   // Don't report success until GCP reads the change back: callers (and
