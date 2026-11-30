@@ -38,9 +38,6 @@ export class GatewayedEcs extends AWS.ECS.Task<GatewayedEcs>()(
   {
     main: import.meta.filename,
     handler: "GatewayedEcs",
-    // Docker Hub's `oven/bun` image; the public.ecr.aws default mirror
-    // rate-limits anonymous pulls (429) during local builds.
-    image: "oven/bun:1",
     port: 3000,
     cpu: 1024,
     memory: 2048,
