@@ -38,7 +38,6 @@ export type Op =
 export const ops = (shown: Story): ReadonlyArray<Op> => {
   const story = whole(shown);
   const made: Array<Op> = [];
-  const timed = new Set(story.map((step) => DateTime.toEpochMillis(step.now))).size > 1;
   const provided = new Map<string, string>();
   let clock: number | undefined;
   let at = 0;
@@ -65,7 +64,9 @@ export const ops = (shown: Story): ReadonlyArray<Op> => {
           value: context.value,
         });
       }
-      if (timed && clock !== now) {
+      // A `Story` starts its clock at a time of its own: the first command sets the clock the
+      // search ran it at, even when every command of the sequence shares that time.
+      if (clock !== now) {
         made.push({ _tag: "Clock", at: head.now });
         clock = now;
       }

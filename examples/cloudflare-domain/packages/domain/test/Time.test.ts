@@ -1,10 +1,12 @@
 import * as Domain from "@alchemy.run/domain";
 import * as Prove from "@alchemy.run/domain/Prove";
 import { Story } from "@alchemy.run/domain/Story";
+import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { Diaries, DiaryApi } from "./fixtures/Diary.model.ts";
 import { Late } from "./fixtures/Late.aggregate.ts";
 import { Cut, Granted, Lapsed, Lease, Renew, Trim } from "./fixtures/Lease.aggregate.ts";
 
@@ -107,4 +109,23 @@ it.effect("a command reads the clock as the time it is handled at", () =>
     when(new Trim({ id: lease.id })),
     state(lease, { until: at("2100-01-01T00:00:00Z") }),
   ),
+);
+
+it.effect(
+  "a sequence the search found runs as a story at the time the search ran it",
+  () =>
+    Effect.gen(function* () {
+      // `WriteEntry` records the day it read from `now`. The search runs it at
+      // the solver's time; a story starts its clock at a time of its own.
+      const report = yield* Verify.report(Diaries, {
+        apis: [DiaryApi],
+        story: Story.make(Diaries),
+        source: new URL("./fixtures/Diary.model.ts", import.meta.url),
+        depth: 1,
+      });
+      const said = Verify.render(report);
+      expect(report.undone, said).toEqual([]);
+      expect(Verify.verified(report), said).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );
