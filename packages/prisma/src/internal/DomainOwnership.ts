@@ -69,11 +69,9 @@ export const resolveWorkspaceId = (project: ProjectReference) =>
     const workspaceId =
       typeof project === "string" || !("workspaceId" in project)
         ? undefined
-        : concreteIdOf(project.workspaceId as unknown);
+        : concreteIdOf(project.workspaceId);
     if (workspaceId !== undefined) return workspaceId;
-    const projectId = concreteIdOf(
-      typeof project === "string" ? project : (project.projectId as unknown),
-    );
+    const projectId = concreteIdOf(typeof project === "string" ? project : project.projectId);
     if (projectId === undefined) {
       return yield* new DomainOwnershipOperationFailed({
         message: "Unable to resolve the Prisma project that owns the domain.",

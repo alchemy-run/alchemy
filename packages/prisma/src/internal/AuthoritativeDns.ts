@@ -77,7 +77,7 @@ const queryFailed = (error: unknown) =>
         : undefined,
   });
 
-/** The DNS queries the checks send: `node:dns/promises` outside tests. */
+/** The DNS queries the checks send, through `node:dns/promises` by default. */
 export interface DnsLookups {
   /** Asks this machine's resolver. */
   readonly recursive: (
@@ -357,18 +357,3 @@ export const checkSwitchboardDns = (
       options.waitFor,
     );
   });
-
-/**
- * The record check domain ownerships, custom domains and a RoutingUrl's
- * hostname change run before Prisma looks the record up; tests replace it.
- */
-export const AuthoritativeRecordCheck = Context.Reference<typeof checkAuthoritativeRecord>(
-  "@alchemy.run/prisma/AuthoritativeRecordCheck",
-  { defaultValue: () => checkAuthoritativeRecord },
-);
-
-/** The `dnsPointsAtSwitchboard` check `Prisma.RoutingUrl` runs; tests replace it. */
-export const SwitchboardDnsCheck = Context.Reference<typeof checkSwitchboardDns>(
-  "@alchemy.run/prisma/SwitchboardDnsCheck",
-  { defaultValue: () => checkSwitchboardDns },
-);

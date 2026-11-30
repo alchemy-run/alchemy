@@ -59,7 +59,7 @@ const ProviderLive = () =>
             : ({ action: "replace" } as const);
         }),
         read: Effect.fn(function* ({ output, olds, previous }) {
-          if (output !== undefined) return output;
+          if (output) return output;
           if (olds?.publishesRecord !== true || typeof olds.domain !== "string") return undefined;
           const workspaceId = yield* resolveWorkspaceId(olds.project);
           const domain = normalizeHostname(olds.domain);

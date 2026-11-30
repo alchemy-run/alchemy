@@ -8,7 +8,6 @@ import {
   getDomain,
   getServiceDomains,
   getServiceUrls,
-  getServices,
 } from "@distilled.cloud/prisma/unstable/management";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -21,13 +20,13 @@ import * as Schedule from "effect/Schedule";
 import type { App } from "./App.ts";
 import type { Compute } from "./Compute.ts";
 import type { DomainOwnership } from "./DomainOwnership.ts";
-import { AuthoritativeRecordCheck } from "./internal/AuthoritativeDns.ts";
+import { checkAuthoritativeRecord } from "./internal/AuthoritativeDns.ts";
 import { DEV_TIMESTAMP, attrOrString, devId, devProvider } from "./internal/DevStub.ts";
 import { ownershipRequiredOf } from "./internal/DomainOwnership.ts";
 import { normalizeHostname, sameHostname } from "./internal/Hostname.ts";
-import { PrismaPaginationError } from "./internal/Pagination.ts";
 import { concreteIdOf, concreteIdsChanged, isInputObject, isPrismaDevId } from "./internal/Refs.ts";
 import { hostnameHasLogicalId } from "./internal/RoutingUrl.ts";
+import { listAllApps } from "./internal/Services.ts";
 import type { Providers } from "./Providers.ts";
 
 /** A custom domain as the Management API returns it. */
@@ -236,27 +235,10 @@ const getCustomDomain = (domainId: string) =>
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
-const listAllApps = Effect.gen(function* () {
-  const apps: { readonly id: string }[] = [];
-  let cursor: string | undefined;
-  while (true) {
-    const page = yield* getServices({ limit: 100, ...(cursor === undefined ? {} : { cursor }) });
-    apps.push(...page.data);
-    if (!page.pagination.hasMore) return apps;
-    if (page.pagination.nextCursor === null) {
-      return yield* new PrismaPaginationError({
-        message: "Prisma listed more apps without a next cursor.",
-      });
-    }
-    cursor = page.pagination.nextCursor;
-  }
-});
-
 const ProviderLive = () =>
   Provider.effect(
     CustomDomain,
     Effect.gen(function* () {
-      const checkRecord = yield* AuthoritativeRecordCheck;
       return {
         stables: ["customDomainId"],
         list: Effect.fn(function* () {
@@ -335,7 +317,7 @@ const ProviderLive = () =>
             return yield* adoptionRequiredError(hostname, appId, "already exists");
           }
           if (!domain) {
-            yield* checkRecord(
+            yield* checkAuthoritativeRecord(
               { type: "CNAME", name: hostname },
               { margin: "if-unseen", nameservers: "parent" },
             );

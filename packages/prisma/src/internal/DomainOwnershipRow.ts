@@ -14,7 +14,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
-import { AuthoritativeRecordCheck } from "./AuthoritativeDns.ts";
+import { checkAuthoritativeRecord } from "./AuthoritativeDns.ts";
 import { DEV_TIMESTAMP, devId, devProvider } from "./DevStub.ts";
 import {
   type ApiDomainOwnership,
@@ -138,8 +138,6 @@ const ProviderLive = () =>
   Provider.effect(
     DomainOwnershipRow,
     Effect.gen(function* () {
-      const checkRecord = yield* AuthoritativeRecordCheck;
-
       // Prisma's create looks the record up, and its resolver caches a miss.
       const ensureWithPublishedRecord = (
         workspaceId: string,
@@ -150,7 +148,7 @@ const ProviderLive = () =>
           const record =
             existing?.verification ??
             (yield* getWorkspaceDomainOwnershipsVerification({ workspaceId, domain })).data;
-          const visibility = yield* checkRecord(
+          const visibility = yield* checkAuthoritativeRecord(
             { type: "TXT", name: record.name, value: record.value },
             {
               margin: "always",
@@ -169,7 +167,7 @@ const ProviderLive = () =>
       const verifyIfRecordSeen = (ownership: ApiDomainOwnership) =>
         Effect.gen(function* () {
           const { name, value } = ownership.verification;
-          const visibility = yield* checkRecord(
+          const visibility = yield* checkAuthoritativeRecord(
             { type: "TXT", name, value },
             { margin: "always", nameservers: "parent", attempts: "once" },
           );

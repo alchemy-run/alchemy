@@ -1,13 +1,5 @@
-import type { Conflict, UnprocessableEntity } from "@distilled.cloud/prisma";
 import { getProject } from "@distilled.cloud/prisma/management";
 import * as Retry from "@distilled.cloud/prisma/Retry";
-import type {
-  RoutingUrlInvalidHostname as PrismaInvalidHostname,
-  RoutingUrlLogicalIdTaken as PrismaLogicalIdTaken,
-  RoutingUrlQuotaExceeded as PrismaQuotaExceeded,
-  RoutingUrlServiceNotOnABranch as PrismaServiceNotOnABranch,
-  RoutingUrlServiceOnAnotherBranch as PrismaServiceOnAnotherBranch,
-} from "@distilled.cloud/prisma/unstable/management";
 import {
   type GetUrlResponseData,
   createServiceUrl,
@@ -15,6 +7,7 @@ import {
   deleteUrl,
   getProjectBranchUrls,
   getService,
+  getServiceUrls,
   getUrl,
   getWorkspaceDomainOwnerships,
   getWorkspaceDomainOwnershipsVerification,
@@ -33,7 +26,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AuthoritativeRecordCheck, SwitchboardDnsCheck } from "./internal/AuthoritativeDns.ts";
+import { checkAuthoritativeRecord, checkSwitchboardDns } from "./internal/AuthoritativeDns.ts";
 import { attrOrString, devId, devProvider } from "./internal/DevStub.ts";
 import { coveringDomainsOf } from "./internal/DomainOwnership.ts";
 import { isPlainHostname, normalizeHostname } from "./internal/Hostname.ts";
@@ -45,7 +38,6 @@ import {
   hasLogicalId,
   notOnABranch,
   resolveServiceId,
-  RoutingUrlOperationFailed,
 } from "./internal/RoutingUrl.ts";
 import {
   publishedRecordsId,
@@ -53,22 +45,18 @@ import {
   RoutingUrlRequiredRecords,
   RoutingUrlRequiredRecordsProvider,
 } from "./internal/RoutingUrlRequiredRecords.ts";
-
-export { RoutingUrlOperationFailed, RoutingUrlServiceNotOnABranch } from "./internal/RoutingUrl.ts";
+import { listAllApps } from "./internal/Services.ts";
 import { switchboardTarget } from "./internal/Switchboard.ts";
 import type { Providers } from "./Providers.ts";
 
-/** The service already serves as many hostnames as Prisma allows. */
-export class RoutingUrlQuotaExceeded extends Data.TaggedError("RoutingUrlQuotaExceeded")<{
-  readonly message: string;
-  readonly cause?: unknown;
-}> {}
-
-/** Another RoutingUrl on the Branch has the same `logicalId`. */
-export class RoutingUrlLogicalIdTaken extends Data.TaggedError("RoutingUrlLogicalIdTaken")<{
-  readonly message: string;
-  readonly cause?: unknown;
-}> {}
+export { RoutingUrlOperationFailed, RoutingUrlServiceNotOnABranch } from "./internal/RoutingUrl.ts";
+/** Prisma's refusals of a RoutingUrl create or update. */
+export {
+  RoutingUrlInvalidHostname,
+  RoutingUrlLogicalIdTaken,
+  RoutingUrlQuotaExceeded,
+  RoutingUrlServiceOnAnotherBranch,
+} from "@distilled.cloud/prisma/unstable/management";
 
 /** Another RoutingUrl on the Branch has the hostname. */
 export class RoutingUrlHostnameTaken extends Data.TaggedError("RoutingUrlHostnameTaken")<{
@@ -77,28 +65,12 @@ export class RoutingUrlHostnameTaken extends Data.TaggedError("RoutingUrlHostnam
   readonly routingUrlId: string;
 }> {}
 
-/** The props cannot be used as given, e.g. `dns` with a hostname that is not a plain string. */
+/**
+ * With `dns`, the hostname must be a plain string, and not a wildcard: dot-separated
+ * labels of letters, digits and hyphens. Nothing is published.
+ */
 export class RoutingUrlInvalidProps extends Data.TaggedError("RoutingUrlInvalidProps")<{
   readonly message: string;
-  readonly cause?: unknown;
-}> {}
-
-/**
- * The hostname cannot be served by a RoutingUrl: Prisma refused it, or `dns`
- * is set and it is a wildcard or not dot-separated labels of letters, digits
- * and hyphens.
- */
-export class RoutingUrlInvalidHostname extends Data.TaggedError("RoutingUrlInvalidHostname")<{
-  readonly message: string;
-  readonly cause?: unknown;
-}> {}
-
-/** The new service is on a different Branch from the RoutingUrl. */
-export class RoutingUrlServiceOnAnotherBranch extends Data.TaggedError(
-  "RoutingUrlServiceOnAnotherBranch",
-)<{
-  readonly message: string;
-  readonly cause?: unknown;
 }> {}
 
 /**
@@ -440,12 +412,12 @@ export const RoutingUrl = (id: string, props: RoutingUrlProps) =>
     }
     const hostname = normalizeHostname(requested);
     if (hostname.startsWith("*.")) {
-      return yield* new RoutingUrlInvalidHostname({
+      return yield* new RoutingUrlInvalidProps({
         message: `'${requested}' is a wildcard, which a RoutingUrl cannot serve; nothing was published.`,
       });
     }
     if (!isPlainHostname(hostname)) {
-      return yield* new RoutingUrlInvalidHostname({
+      return yield* new RoutingUrlInvalidProps({
         message: `'${requested}' is not a hostname such as api.example.com: use dot-separated labels of letters, digits and hyphens. Nothing was published.`,
       });
     }
@@ -539,42 +511,6 @@ const ownRow = (
       normalizeHostname(url.hostname) === hostname,
   );
 
-/** Prisma's refusals of a RoutingUrl create or update, told apart by their error code. */
-const refusals = (hostname: string, logicalId: string, serviceId: string) => ({
-  RoutingUrlQuotaExceeded: (error: PrismaQuotaExceeded) =>
-    Effect.fail(
-      new RoutingUrlQuotaExceeded({
-        message: `Prisma service '${serviceId}' already serves as many hostnames as its plan allows; '${hostname}' was not added.`,
-        cause: error,
-      }),
-    ),
-  RoutingUrlLogicalIdTaken: (error: PrismaLogicalIdTaken) =>
-    Effect.fail(
-      new RoutingUrlLogicalIdTaken({
-        message: `Another Prisma RoutingUrl on the Branch has logicalId '${logicalId}'. Choose another logicalId.`,
-        cause: error,
-      }),
-    ),
-  RoutingUrlInvalidHostname: (error: PrismaInvalidHostname) =>
-    Effect.fail(new RoutingUrlInvalidHostname({ message: error.message, cause: error })),
-  Conflict: (error: Conflict) =>
-    Effect.fail(new RoutingUrlOperationFailed({ message: error.message, cause: error })),
-  UnprocessableEntity: (error: UnprocessableEntity) =>
-    Effect.fail(new RoutingUrlOperationFailed({ message: error.message, cause: error })),
-});
-
-const createRefusals = (hostname: string, logicalId: string, serviceId: string) => ({
-  ...refusals(hostname, logicalId, serviceId),
-  RoutingUrlServiceNotOnABranch: (error: PrismaServiceNotOnABranch) =>
-    Effect.fail(notOnABranch(serviceId, error)),
-});
-
-const updateRefusals = (hostname: string, logicalId: string, serviceId: string) => ({
-  ...refusals(hostname, logicalId, serviceId),
-  RoutingUrlServiceOnAnotherBranch: (error: PrismaServiceOnAnotherBranch) =>
-    Effect.fail(new RoutingUrlServiceOnAnotherBranch({ message: error.message, cause: error })),
-});
-
 /** How long a deploy with `dns` waits for its published `CNAME` to reach every authoritative nameserver. */
 const RECORDS_WAIT = Duration.minutes(3);
 
@@ -622,9 +558,6 @@ const ProviderLive = () =>
   Provider.effect(
     RoutingUrlRow,
     Effect.gen(function* () {
-      const checkSwitchboardDns = yield* SwitchboardDnsCheck;
-      const checkRecord = yield* AuthoritativeRecordCheck;
-
       /** Refuse a hostname change the new hostname cannot serve yet. */
       const ensureCanServe = (
         service: Service,
@@ -633,7 +566,8 @@ const ProviderLive = () =>
         createsDomainOwnership: boolean,
       ) =>
         Effect.gen(function* () {
-          const workspaceId = (yield* getProject({ id: service.projectId })).data.workspace.id;
+          const project = yield* getProject({ id: service.projectId });
+          const workspaceId = project.data.workspace.id;
           const covering = coveringDomainsOf(to);
           const rows = (yield* Effect.forEach(covering, (domain) =>
             getWorkspaceDomainOwnerships({ workspaceId, domain }).pipe(
@@ -643,19 +577,17 @@ const ProviderLive = () =>
           const verified = rows.some((row) => row.status === "verified");
           const createsExact =
             createsDomainOwnership && !rows.some((row) => normalizeHostname(row.domain) === to);
+          const exactProof =
+            !verified && createsExact
+              ? yield* getWorkspaceDomainOwnershipsVerification({ workspaceId, domain: to }).pipe(
+                  Effect.map((response) => response.data),
+                )
+              : undefined;
           const proofs = verified
             ? []
-            : [
-                ...rows.map((row) => row.verification),
-                ...(createsExact
-                  ? [
-                      (yield* getWorkspaceDomainOwnershipsVerification({ workspaceId, domain: to }))
-                        .data,
-                    ]
-                  : []),
-              ];
+            : [...rows.map((row) => row.verification), ...(exactProof ? [exactProof] : [])];
           const visibilities = yield* Effect.forEach(proofs, (proof) =>
-            checkRecord(
+            checkAuthoritativeRecord(
               { type: "TXT", name: proof.name, value: proof.value },
               { margin: "if-unseen", nameservers: "name", serversOf: to, attempts: "once" },
             ),
@@ -816,7 +748,6 @@ const ProviderLive = () =>
               createDomainOwnership,
             }).pipe(
               Effect.map((created) => created.data),
-              Effect.catchTags(createRefusals(hostname, logicalId, serviceId)),
               Effect.catchTag(["RoutingUrlLogicalIdTaken", "RoutingUrlQuotaExceeded"], (refused) =>
                 rowMadeByResentCreate(service, serviceId, hostname, logicalId).pipe(
                   Effect.flatMap((own) => (own ? Effect.succeed(own) : Effect.fail(refused))),
@@ -838,11 +769,7 @@ const ProviderLive = () =>
           } else if (change.hostname !== undefined && publishes) {
             yield* awaitPublishedRecords(service, hostname, "hostnameChange");
           }
-          const updated = yield* updateUrl({
-            id: observed.id,
-            ...change,
-            createDomainOwnership,
-          }).pipe(Effect.catchTags(updateRefusals(hostname, logicalId, serviceId)));
+          const updated = yield* updateUrl({ id: observed.id, ...change, createDomainOwnership });
           return {
             url: updated.data,
             service,
@@ -853,6 +780,20 @@ const ProviderLive = () =>
 
       return {
         stables: ["routingUrlId", "branchId"],
+        list: Effect.fn(function* () {
+          const apps = yield* listAllApps;
+          const urls = yield* Effect.forEach(
+            apps,
+            (app) =>
+              getServiceUrls({ serviceId: app.id }).pipe(
+                Effect.map((response) => response.data),
+                Effect.catchTag("NotFound", () => Effect.succeed([])),
+              ),
+            { concurrency: 8 },
+          );
+          // Rows without a logicalId were made by Prisma, the Console or a custom domain.
+          return urls.flat().filter(hasLogicalId).map(attrsFrom);
+        }),
         read: Effect.fn(function* ({ fqn, output, olds }) {
           const routingUrlId = concreteIdOf(output?.routingUrlId);
           const stored =
@@ -866,12 +807,8 @@ const ProviderLive = () =>
           );
           if (service === undefined) return undefined;
           const logicalId = olds.logicalId ?? defaultLogicalId(fqn);
-          const found = ownRow(
-            yield* branchUrls(service),
-            serviceId,
-            normalizeHostname(olds.hostname),
-            logicalId,
-          );
+          const urls = yield* branchUrls(service);
+          const found = ownRow(urls, serviceId, normalizeHostname(olds.hostname), logicalId);
           if (found) return attrsFrom(found);
           const [claimed] = yield* branchUrls(service, logicalId);
           return claimed ? Unowned(attrsFrom(claimed)) : undefined;
@@ -881,11 +818,9 @@ const ProviderLive = () =>
           const hostname = normalizeHostname(news.hostname);
           const current =
             news.createDomainOwnership === true && url.state === "no_domain_ownership"
-              ? (yield* updateUrl({ id: url.id, createDomainOwnership: true }).pipe(
-                  Effect.catchTags(
-                    updateRefusals(hostname, news.logicalId ?? defaultLogicalId(fqn), service.id),
-                  ),
-                )).data
+              ? yield* updateUrl({ id: url.id, createDomainOwnership: true }).pipe(
+                  Effect.map((response) => response.data),
+                )
               : url;
           if (current.state === "no_domain_ownership") {
             yield* Effect.logWarning(noDomainOwnershipWarning(current.hostname));
@@ -894,7 +829,8 @@ const ProviderLive = () =>
             return attrsFrom(current);
           }
           if (!recordsSeen) yield* awaitPublishedRecords(service, hostname, "check");
-          return attrsFrom(yield* checkOnce(current));
+          const checked = yield* checkOnce(current);
+          return attrsFrom(checked);
         }),
         delete: Effect.fn(function* ({ output }) {
           if (isPrismaDevId(output.routingUrlId)) return;

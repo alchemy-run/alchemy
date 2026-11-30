@@ -8,11 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Compute } from "../Compute.ts";
 import { DomainOwnership } from "../DomainOwnership.ts";
-import {
-  RoutingUrl,
-  type RoutingUrlInvalidHostname,
-  type RoutingUrlInvalidProps,
-} from "../RoutingUrl.ts";
+import { RoutingUrl, type RoutingUrlInvalidProps } from "../RoutingUrl.ts";
 import type { WebsiteDomain } from "../Website/FrameworkSite.ts";
 import { coveringDomainsOf, notVerifiedWarning, type ProjectReference } from "./DomainOwnership.ts";
 import { normalizeHostname } from "./Hostname.ts";
@@ -45,14 +41,8 @@ export class WebsiteDomainOwnershipDoesNotCover extends Data.TaggedError(
  * as `DNS.resolve` does for a bad DNS configuration.
  */
 const invalidConfiguration = <A, R>(
-  effect: Effect.Effect<A, RoutingUrlInvalidHostname | RoutingUrlInvalidProps, R>,
-): Effect.Effect<A, never, R> =>
-  effect.pipe(
-    Effect.catchTags({
-      RoutingUrlInvalidHostname: (error) => Effect.die(error),
-      RoutingUrlInvalidProps: (error) => Effect.die(error),
-    }),
-  );
+  effect: Effect.Effect<A, RoutingUrlInvalidProps, R>,
+): Effect.Effect<A, never, R> => effect.pipe(Effect.catchTag("RoutingUrlInvalidProps", Effect.die));
 
 const doesNotCover = (hostname: string, ownershipDomain: string) => {
   const covering = coveringDomainsOf(hostname)
