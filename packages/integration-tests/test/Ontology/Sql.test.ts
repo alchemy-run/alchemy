@@ -1,0 +1,156 @@
+import * as Docker from "@alchemy.run/docker";
+import * as Ontology from "@alchemy.run/ontology";
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import { describe, expect, it } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import { LibsqlClient } from "@effect/sql-libsql";
+import { PgClient } from "@effect/sql-pg";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import { SqlClient } from "effect/sql/SqlClient";
+import { Account, account, Balance, Bank, Cents, customer, HeldBy, Overdrawn } from "./bank.ts";
+import { sorted, storeCases } from "./storeCases.ts";
+
+const { test } = Test.make({ providers: Docker.providers() });
+
+const Sqlite = LibsqlClient.layer({ url: ":memory:" });
+
+describe("Ontology in SQL", { tags: ["unit"] }, () => {
+  it("lays an ontology out as tables, columns and views", () => {
+    const statements = OntologySql.ddl(Bank, "postgres");
+    expect(statements).toContain(
+      `CREATE TABLE IF NOT EXISTS "account" ("id" TEXT NOT NULL, "_declared" INTEGER NOT NULL DEFAULT 0, "balance" BIGINT, "held_by" TEXT, PRIMARY KEY ("id"))`,
+    );
+    // A property that is not functional is a table of pairs.
+    expect(statements.some((s) => s.startsWith(`CREATE TABLE IF NOT EXISTS "sent_by"`))).toBe(true);
+    expect(statements.some((s) => s.startsWith(`CREATE OR REPLACE VIEW "overdrawn" AS`))).toBe(
+      true,
+    );
+    expect(OntologySql.ddl(Bank, "sqlite")).toContain(
+      `CREATE TABLE IF NOT EXISTS "account" ("id" TEXT NOT NULL, "_declared" INTEGER NOT NULL DEFAULT 0, "balance" INTEGER, "held_by" TEXT, PRIMARY KEY ("id"))`,
+    );
+  });
+
+  it.effect("a computed class is a view anyone can query", () =>
+    Effect.gen(function* () {
+      const store = yield* Bank.Store;
+      const sql = yield* SqlClient;
+      yield* store.assert(HeldBy, account("a-1"), customer("sam"));
+      yield* store.assert(Balance, account("a-1"), -20);
+      yield* store.assert(Balance, account("a-2"), 5);
+      const overdrawn = yield* sql.unsafe<{ id: string }>(`SELECT id FROM "overdrawn"`);
+      expect(overdrawn.map((row) => row.id)).toEqual(["a-1"]);
+      // The tables are plain: a join needs nothing of the ontology.
+      const joined = yield* sql.unsafe<{ customer: string; balance: number }>(
+        `SELECT a.held_by AS customer, a.balance AS balance FROM account a JOIN overdrawn o ON o.id = a.id`,
+      );
+      expect(joined.map((row) => [row.customer, row.balance])).toEqual([["sam", -20]]);
+    }).pipe(Effect.provide(OntologySql.Store(Bank).pipe(Layer.provideMerge(Sqlite)))),
+  );
+
+  it.effect("a property added later is a column added to the table", () => {
+    const Nickname = Ontology.Property("Nickname", Account, Schema.String).pipe(
+      Ontology.functional,
+    );
+    const Before = Ontology.make("Bank", { properties: [Balance] });
+    const After = Ontology.make("Bank", { properties: [Balance, Nickname] });
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const before = yield* Before.Store;
+        yield* before.assert(Balance, account("a-1"), 40);
+      }).pipe(Effect.provide(OntologySql.Store(Before)));
+      yield* Effect.gen(function* () {
+        const after = yield* After.Store;
+        yield* after.assert(Nickname, account("a-1"), "rainy day");
+        expect(yield* after.values(Balance, account("a-1"))).toEqual([40]);
+        expect(yield* after.values(Nickname, account("a-1"))).toEqual(["rainy day"]);
+      }).pipe(Effect.provide(OntologySql.Store(After)));
+    }).pipe(Effect.provide(Sqlite));
+  });
+
+  it.effect("a check SQL cannot state fails the read, and names it", () => {
+    const Even = Cents.check(
+      Schema.makeFilter((n: number) => n % 2 === 0, { expected: "an even amount" }),
+    );
+    const EvenBalance = Ontology.Class("EvenBalance").pipe(
+      Ontology.equivalentTo(Ontology.and(Account, Ontology.some(Balance, Even))),
+    );
+    const Odd = Ontology.make("Odd", { classes: [EvenBalance], properties: [Balance] });
+    return Effect.gen(function* () {
+      const store = yield* Odd.Store;
+      const error = yield* store.members(EvenBalance).pipe(Effect.flip);
+      expect(error._tag).toBe("StoreError");
+      expect(String((error as { message: string }).message)).toContain("an even amount");
+      expect(OntologySql.select(Odd, EvenBalance, "sqlite")).toBeUndefined();
+    }).pipe(Effect.provide(OntologySql.Store(Odd).pipe(Layer.provide(Sqlite))));
+  });
+});
+
+const PASSWORD = "ontology";
+
+describe("Ontology in Postgres", { tags: ["provider:docker", "local"] }, () => {
+  test.provider(
+    "answers every store case as the in-memory store does",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const db = yield* stack.deploy(
+          Docker.Container("Postgres", {
+            image: "postgres:17-alpine",
+            environment: { POSTGRES_PASSWORD: PASSWORD },
+            ports: [{ external: 0, internal: 5432 }],
+            start: true,
+          }),
+        );
+        const Postgres = PgClient.layer({
+          url: Redacted.make(
+            `postgres://postgres:${PASSWORD}@127.0.0.1:${db.ports["5432/tcp"]}/postgres`,
+          ),
+          maxConnections: 2,
+        });
+        // The image restarts the server once while it initializes the database.
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient;
+          yield* sql`SELECT 1`;
+        }).pipe(
+          Effect.provide(Postgres),
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
+        );
+        // Each case starts with no facts: an empty schema.
+        const reset = Effect.gen(function* () {
+          const sql = yield* SqlClient;
+          yield* sql.unsafe(`DROP SCHEMA public CASCADE`);
+          yield* sql.unsafe(`CREATE SCHEMA public`);
+        }).pipe(Effect.provide(Postgres));
+        const failed: Array<string> = [];
+        for (const [name, run] of Object.entries(storeCases)) {
+          yield* reset;
+          const exit = yield* Effect.exit(
+            run((ontology) => OntologySql.Store(ontology).pipe(Layer.provide(Postgres))),
+          );
+          if (exit._tag === "Failure") failed.push(`${name}: ${String(exit.cause)}`);
+        }
+        expect(failed).toEqual([]);
+
+        // A view, queried with nothing of the ontology.
+        yield* reset;
+        yield* Effect.gen(function* () {
+          const store = yield* Bank.Store;
+          const sql = yield* SqlClient;
+          yield* store.assert(Balance, account("a-1"), -20);
+          yield* store.assert(Balance, account("a-2"), 5);
+          expect(
+            sorted(
+              (yield* sql.unsafe<{ id: string }>(`SELECT id FROM "overdrawn"`)).map((r) => r.id),
+            ),
+          ).toEqual(["a-1"]);
+          expect(sorted(yield* store.members(Overdrawn))).toEqual(["a-1"]);
+        }).pipe(Effect.provide(OntologySql.Store(Bank).pipe(Layer.provideMerge(Postgres))));
+        yield* stack.destroy();
+      }),
+    { timeout: 240_000 },
+  );
+});

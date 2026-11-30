@@ -2,10 +2,13 @@ import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Ontology from "@alchemy.run/ontology";
 import * as Facts from "@alchemy.run/ontology/Facts";
+import * as OntologySql from "@alchemy.run/ontology/Sql";
 import { describe, expect, it } from "@alchemy.run/test";
+import { LibsqlClient } from "@effect/sql-libsql";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { SqlClient } from "effect/sql/SqlClient";
 
 // ---------------------------------------------------------------- a small bank
 
@@ -135,13 +138,20 @@ class Bank extends Domain.Model("Bank", {
   projections: [AccountFacts, CustomerFacts, OutflowFacts],
 }) {}
 
-const BankLive = Bank.layer(
-  Layer.mergeAll(
-    Facts.toLayer(AccountFacts, BankOntology),
-    Facts.toLayer(CustomerFacts, BankOntology),
-    Facts.toLayer(OutflowFacts, BankOntology),
-  ),
-).pipe(Layer.provideMerge(Layer.mergeAll(InMemory, Ontology.MemoryStore(BankOntology))));
+/** The bank, with its ontology's facts kept in `store`. */
+const bankOn = <A, E>(store: Layer.Layer<A | Ontology.StoreKey<"Bank">, E>) =>
+  Bank.layer(
+    Layer.mergeAll(
+      Facts.toLayer(AccountFacts, BankOntology),
+      Facts.toLayer(CustomerFacts, BankOntology),
+      Facts.toLayer(OutflowFacts, BankOntology),
+    ),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(InMemory, store)));
+
+const BankLive = bankOn(Ontology.MemoryStore(BankOntology));
+/** The same bank, with its facts in the tables of a SQLite database. */
+const Sqlite = LibsqlClient.layer({ url: ":memory:" });
+const BankInSql = bankOn(OntologySql.Store(BankOntology).pipe(Layer.provideMerge(Sqlite)));
 
 const sam = CustomerId.make("sam");
 const a1 = AccountId.make("a-1");
@@ -200,6 +210,36 @@ describe("Ontology facts from a Domain model", { tags: ["unit", "local"] }, () =
       expect(yield* store.values(TotalOutflow, a1)).toEqual([550]);
       expect(sorted(yield* store.members(HighOutflow))).toEqual(["a-1"]);
     }).pipe(Effect.provide(BankLive)),
+  );
+
+  it.live("events fill tables any SQL can query", () =>
+    Effect.gen(function* () {
+      const customers = yield* Customer;
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      const sql = yield* SqlClient;
+      yield* CustomerFacts.caughtUp(
+        yield* customers.send(new RegisterCustomer({ customerId: sam, name: "Sam" })),
+      );
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* accounts.send(new OpenAccount({ accountId: a2, customerId: sam }));
+      yield* accounts.send(new MoveMoney({ accountId: a2, amount: 75 }));
+      yield* AccountFacts.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: -20 })),
+      );
+
+      // The ontology's own reads, answered by queries.
+      expect(yield* store.members(Overdrawn)).toEqual([a1]);
+      expect(yield* store.members(Busy)).toEqual([sam]);
+
+      // The same facts, with nothing of the ontology: tables, and a view per computed class.
+      const rows = yield* sql.unsafe<{ id: string; balance: number; name: string }>(
+        `SELECT a.id AS id, a.balance AS balance, n.value AS name
+           FROM account a JOIN named n ON n.subject = a.held_by
+          WHERE a.id IN (SELECT id FROM overdrawn)`,
+      );
+      expect(rows.map((row) => [row.id, row.balance, row.name])).toEqual([["a-1", -20, "Sam"]]);
+    }).pipe(Effect.provide(BankInSql)),
   );
 
   it("a value outside the property's range is a type error", () => {

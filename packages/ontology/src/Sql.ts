@@ -1,0 +1,417 @@
+/**
+ * An ontology in a SQL database: a table per kind of thing, a column or a
+ * pair table per property, a view per computed class, and every expression
+ * answered by a query.
+ *
+ * ```typescript
+ * import * as OntologySql from "@alchemy.run/ontology/Sql";
+ * ```
+ *
+ * @module
+ */
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { SqlClient } from "effect/sql/SqlClient";
+import type { Violation } from "./Evaluate.ts";
+import {
+  type ClassExpression,
+  domainOf,
+  type NamedProperty,
+  type PropertyExpression,
+  rangeOf,
+  satisfies,
+} from "./Expression.ts";
+import {
+  columnType,
+  compile,
+  type Compiled,
+  type Dialect,
+  type Query,
+  quoted,
+  statements,
+  type ValueType,
+} from "./SqlCompile.ts";
+import { NotListable, type Store as OntologyStore, StoreError } from "./Store.ts";
+import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
+
+export type { Dialect } from "./SqlCompile.ts";
+
+/**
+ * The ontology cannot be kept in this database: its client speaks a dialect
+ * there is no compiler for, or two of its terms would share a table.
+ */
+export class NotCompilable extends Data.TaggedError("NotCompilable")<{
+  readonly message: string;
+}> {}
+
+/**
+ * The statements that make an ontology's tables, indexes and views, for a
+ * migration file. Every one is safe to run again.
+ *
+ * **Example:** The bank's schema for Postgres
+ * ```typescript
+ * OntologySql.ddl(BankOntology, "postgres");
+ * // CREATE TABLE IF NOT EXISTS "account" ("id" TEXT NOT NULL, "_declared" INTEGER NOT NULL DEFAULT 0,
+ * //   "held_by" TEXT, "balance" BIGINT, PRIMARY KEY ("id"))
+ * // CREATE OR REPLACE VIEW "overdrawn" AS SELECT …
+ * ```
+ */
+export const ddl = (ontology: Terms, dialect: Dialect): ReadonlyArray<string> =>
+  statements(compile(ontology, dialect));
+
+/**
+ * The query that lists a class's individuals, as rows of one column, `id`.
+ * `undefined` when they cannot be listed, or SQL cannot state the class.
+ *
+ * **Example:** The overdrawn accounts, as SQL
+ * ```typescript
+ * OntologySql.select(BankOntology, Overdrawn, "postgres");
+ * ```
+ */
+export const select = (
+  ontology: Terms,
+  expression: ClassExpression,
+  dialect: Dialect,
+): string | undefined => {
+  const query = compile(ontology, dialect).members(expression);
+  return query === undefined || query.problems.length > 0 ? undefined : query.sql;
+};
+
+/** A value as it comes back from a column, as the value that was stated. */
+const decode = (value: unknown, type: ValueType): unknown => {
+  switch (type) {
+    case "integer":
+    case "decimal":
+      // Postgres hands a BIGINT back as text.
+      return typeof value === "string" || typeof value === "bigint" ? Number(value) : value;
+    case "boolean":
+      return value === true || value === 1 || value === "t" || value === "true";
+    case "json":
+      return typeof value === "string" ? JSON.parse(value) : value;
+    case "string":
+      return value;
+  }
+};
+
+/**
+ * A store that keeps an ontology's facts in the SQL database of the
+ * `SqlClient` it is given, and answers every expression with a query. It
+ * speaks Postgres and SQLite, so it runs on any database either reaches:
+ * Neon, PlanetScale Postgres, RDS, Cloud SQL, D1, Turso, a Durable Object.
+ *
+ * On first use it makes the tables and views that are missing and adds the
+ * columns of properties added since. It never drops or changes a column.
+ * Pass `setup: false` to manage the schema with migrations made from
+ * `OntologySql.ddl`.
+ *
+ * ### Keeping an ontology in a database
+ * **Example:** The bank's facts in Postgres
+ * ```typescript
+ * import * as OntologySql from "@alchemy.run/ontology/Sql";
+ * import * as SQL from "@alchemy.run/sql/Postgres";
+ *
+ * const BankStore = OntologySql.Store(BankOntology).pipe(
+ *   Layer.provide(SQL.PostgresLayer({ url: hyperdrive.connectionString })),
+ * );
+ * ```
+ *
+ * ### What a query cannot state
+ * A schema check with no SQL form (a `Schema.filter` over a function, a
+ * pattern) fails the read with a `StoreError` that names it. Nothing is
+ * answered approximately.
+ *
+ * @layer
+ * @provides Ontology.Store
+ */
+export const Store = <Name extends string>(
+  ontology: Ontology<Name, any>,
+  options: {
+    /**
+     * Make missing tables, columns and views on first use.
+     * @default true
+     */
+    readonly setup?: boolean;
+  } = {},
+): Layer.Layer<StoreKey<Name>, NotCompilable, SqlClient> =>
+  Layer.effect(
+    ontology.Store,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const dialect = sql.onDialectOrElse({
+        pg: (): Dialect | undefined => "postgres",
+        sqlite: (): Dialect | undefined => "sqlite",
+        orElse: (): Dialect | undefined => undefined,
+      });
+      if (dialect === undefined) {
+        return yield* new NotCompilable({
+          message: `The ontology ${ontology.name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
+        });
+      }
+      const compiled = compile(ontology, dialect);
+      if (compiled.problems.length > 0) {
+        return yield* new NotCompilable({
+          message: `The ontology ${ontology.name} cannot be laid out in tables: ${compiled.problems.join("; ")}.`,
+        });
+      }
+      return yield* make(compiled, sql, options.setup ?? true);
+    }),
+  );
+
+const failed = (message: string) => (cause: unknown) => new StoreError({ message, cause });
+const refusedTransaction = failed("The database refused a transaction.");
+
+const make = Effect.fn(function* (compiled: Compiled, sql: SqlClient, withSetup: boolean) {
+  const { dialect } = compiled;
+  type Row = Record<string, unknown>;
+  const run = (text: string) =>
+    sql.unsafe<Row>(text).pipe(Effect.mapError(failed(`The database refused: ${text}`)));
+
+  /** Run a query, unless SQL could not state part of it. */
+  const ask = (query: Query) =>
+    query.problems.length > 0
+      ? Effect.fail(new StoreError({ message: `SQL cannot state ${query.problems.join(", ")}.` }))
+      : run(query.sql);
+
+  // Tables, columns added since, and views: each statement is safe to run again.
+  const setup = yield* Effect.cached(
+    withSetup
+      ? Effect.gen(function* () {
+          for (const statement of statements(compiled)) yield* run(statement);
+          for (const table of compiled.tables) {
+            const present =
+              dialect === "sqlite"
+                ? new Set(
+                    (yield* run(
+                      `SELECT name FROM pragma_table_info(${`'${table.name.replaceAll("'", "''")}'`})`,
+                    )).map((row) => String(row.name)),
+                  )
+                : undefined;
+            for (const column of table.columns) {
+              if (column.name === "_declared" || present?.has(column.name)) continue;
+              yield* run(
+                `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect)}`,
+              );
+            }
+          }
+        })
+      : Effect.void,
+  );
+  const ready = <A, E>(effect: Effect.Effect<A, E>) => Effect.andThen(setup, effect);
+
+  const literal = (value: unknown, type: ValueType) =>
+    Effect.suspend(() => {
+      const made = compiled.literal(value, type);
+      return made.problems.length > 0
+        ? Effect.fail(new StoreError({ message: `SQL cannot keep ${made.problems.join(", ")}.` }))
+        : Effect.succeed(made.sql);
+    });
+
+  const assert = Effect.fn(function* (property: NamedProperty, subject: unknown, value: unknown) {
+    const storage = compiled.storageOf(property);
+    if (storage._tag === "Column") {
+      const column = quoted(storage.column.name);
+      const id = yield* literal(subject, storage.id);
+      const v = yield* literal(value, storage.column.type);
+      yield* run(
+        `INSERT INTO ${quoted(storage.table)} ("id", ${column}) VALUES (${id}, ${v}) ON CONFLICT ("id") DO UPDATE SET ${column} = excluded.${column}`,
+      );
+      return;
+    }
+    const table = quoted(storage.table.table);
+    const s = yield* literal(subject, storage.table.subject);
+    const v = yield* literal(value, storage.table.value);
+    const insert = run(
+      `INSERT INTO ${table} (subject, value) VALUES (${s}, ${v}) ON CONFLICT (subject, value) DO NOTHING`,
+    );
+    // A functional property kept as pairs has one value: the new one replaces the rest.
+    yield* property.characteristics.includes("Functional")
+      ? sql
+          .withTransaction(
+            Effect.andThen(
+              run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
+              insert,
+            ),
+          )
+          .pipe(Effect.mapError(refusedTransaction))
+      : insert;
+  });
+
+  const retract = Effect.fn(function* (property: NamedProperty, subject: unknown, value?: unknown) {
+    const storage = compiled.storageOf(property);
+    if (storage._tag === "Column") {
+      const column = quoted(storage.column.name);
+      const id = yield* literal(subject, storage.id);
+      const only =
+        value === undefined ? "" : ` AND ${column} = ${yield* literal(value, storage.column.type)}`;
+      yield* run(`UPDATE ${quoted(storage.table)} SET ${column} = NULL WHERE "id" = ${id}${only}`);
+      return;
+    }
+    const s = yield* literal(subject, storage.table.subject);
+    const only =
+      value === undefined ? "" : ` AND value = ${yield* literal(value, storage.table.value)}`;
+    yield* run(`DELETE FROM ${quoted(storage.table.table)} WHERE subject = ${s}${only}`);
+  });
+
+  const declare = (said: boolean) =>
+    Effect.fn(function* (cls: Parameters<OntologyStore["declare"]>[0], individual: unknown) {
+      const where = compiled.declaredIn(cls);
+      if (where === undefined) {
+        return yield* new StoreError({
+          message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
+        });
+      }
+      const id = yield* literal(individual, where.id);
+      const table = quoted(where.table);
+      if (where._tag === "Kind") {
+        yield* run(
+          said
+            ? `INSERT INTO ${table} ("id", "_declared") VALUES (${id}, 1) ON CONFLICT ("id") DO UPDATE SET "_declared" = 1`
+            : `UPDATE ${table} SET "_declared" = 0 WHERE "id" = ${id}`,
+        );
+      } else {
+        yield* run(
+          said
+            ? `INSERT INTO ${table} ("id") VALUES (${id}) ON CONFLICT ("id") DO NOTHING`
+            : `DELETE FROM ${table} WHERE "id" = ${id}`,
+        );
+      }
+    });
+
+  const members = Effect.fn(function* (expression: ClassExpression) {
+    const query = compiled.members(expression);
+    if (query === undefined) return yield* NotListable.make({});
+    const type = compiled.typeOf(expression);
+    return (yield* ask(query)).map((row) => decode(row.id, type));
+  });
+
+  const pairsWhere = Effect.fn(function* (
+    property: PropertyExpression,
+    column: "subject" | "value",
+    is: unknown,
+  ) {
+    const types = {
+      subject: compiled.typeOf(domainOf(property)),
+      value: compiled.typeOf(rangeOf(property)),
+    };
+    const other = column === "subject" ? "value" : "subject";
+    const pairs = compiled.pairs(property);
+    const rows = yield* ask({
+      sql: `SELECT DISTINCT q.${other} AS found FROM (${pairs.sql}) q WHERE q.${column} = ${yield* literal(is, types[column])}`,
+      problems: pairs.problems,
+    });
+    return rows.map((row) => decode(row.found, types[other]));
+  });
+
+  const violations = Effect.gen(function* () {
+    const found: Array<Violation> = [];
+    const ontology = compiled.ontology;
+    for (const cls of ontology.classes.values()) {
+      const listed = compiled.members(cls);
+      if (listed === undefined) continue;
+      const type = compiled.typeOf(cls);
+      const breaking = Effect.fn(function* (expression: ClassExpression, holds: boolean) {
+        const condition = compiled.condition(expression, "v.id");
+        const rows = yield* ask({
+          sql: `SELECT v.id AS id FROM (${listed.sql}) v WHERE ${holds ? "" : "NOT "}(${condition.sql})`,
+          problems: [...listed.problems, ...condition.problems],
+        });
+        return rows.map((row) => decode(row.id, type));
+      });
+      for (const required of cls.subClassOf) {
+        for (const individual of yield* breaking(required, false)) {
+          found.push({ term: cls.name, rule: "SubClassOf", individual, detail: [required] });
+        }
+      }
+      for (const other of cls.disjointWith) {
+        for (const individual of yield* breaking(other, true)) {
+          found.push({ term: cls.name, rule: "DisjointClasses", individual, detail: [other] });
+        }
+      }
+    }
+    for (const property of ontology.properties.values()) {
+      const pairs = compiled.pairs(property);
+      const types = {
+        subject: compiled.typeOf(property.domain),
+        value: compiled.typeOf(property.range),
+      };
+      const rowsOf = Effect.fn(function* (rest: string) {
+        const rows = yield* ask({
+          sql: `SELECT v.subject AS subject, v.value AS value FROM (${pairs.sql}) v ${rest}`,
+          problems: pairs.problems,
+        });
+        return rows.map(
+          (row) => [decode(row.subject, types.subject), decode(row.value, types.value)] as const,
+        );
+      });
+      const said = (rule: Violation["rule"], individual: unknown, detail: ReadonlyArray<unknown>) =>
+        found.push({ term: property.name, rule, individual, detail });
+      const range = property.range;
+      if (range._tag === "Datatype") {
+        const condition = compiled.condition(range, "v.value");
+        // A check SQL cannot state is made here, on every pair.
+        const breaking =
+          condition.problems.length === 0
+            ? yield* rowsOf(`WHERE NOT (${condition.sql})`)
+            : (yield* rowsOf("")).filter(([, value]) => !satisfies(range.schema, value));
+        for (const [subject, value] of breaking) said("Range", subject, [value]);
+      }
+      const grouped = (rows: ReadonlyArray<readonly [unknown, unknown]>, by: 0 | 1) => {
+        const groups = new Map<string, { key: unknown; rest: Array<unknown> }>();
+        for (const row of rows) {
+          const key = JSON.stringify(row[by]);
+          const group = groups.get(key) ?? { key: row[by], rest: [] };
+          group.rest.push(row[by === 0 ? 1 : 0]);
+          groups.set(key, group);
+        }
+        return [...groups.values()];
+      };
+      for (const characteristic of property.characteristics) {
+        if (characteristic === "Functional" || characteristic === "InverseFunctional") {
+          const [key, other] =
+            characteristic === "Functional" ? ["subject", "value"] : ["value", "subject"];
+          const rows = yield* rowsOf(
+            `WHERE v.${key} IN (SELECT w.${key} FROM (${pairs.sql}) w GROUP BY w.${key} HAVING COUNT(DISTINCT w.${other}) > 1)`,
+          );
+          for (const group of grouped(rows, characteristic === "Functional" ? 0 : 1)) {
+            said(characteristic, group.key, group.rest);
+          }
+        } else if (characteristic === "Irreflexive") {
+          for (const [subject, value] of yield* rowsOf("WHERE v.subject = v.value")) {
+            said("Irreflexive", subject, [value]);
+          }
+        } else if (characteristic === "Asymmetric") {
+          const rows = yield* rowsOf(
+            `WHERE EXISTS (SELECT 1 FROM (${pairs.sql}) w WHERE w.subject = v.value AND w.value = v.subject)`,
+          );
+          for (const [subject, value] of rows) said("Asymmetric", subject, [value]);
+        }
+      }
+    }
+    return found as ReadonlyArray<Violation>;
+  });
+
+  const store: OntologyStore = {
+    assert: (property, subject, value) => ready(assert(property, subject, value)),
+    retract: (property, subject, value) => ready(retract(property, subject, value)),
+    declare: (cls, individual) => ready(declare(true)(cls, individual)),
+    undeclare: (cls, individual) => ready(declare(false)(cls, individual)),
+    members: (expression) => {
+      const asked = members(expression);
+      return ready(asked);
+    },
+    has: (expression, individual) =>
+      expression._tag === "Datatype"
+        ? Effect.sync(() => satisfies(expression.schema, individual))
+        : ready(
+            Effect.map(
+              ask(compiled.has(expression, individual)),
+              (rows) => Number(rows[0]?.ok ?? 0) === 1,
+            ),
+          ),
+    values: (property, subject) => ready(pairsWhere(property, "subject", subject)),
+    subjects: (property, value) => ready(pairsWhere(property, "value", value)),
+    violations: ready(violations),
+  };
+  return store;
+});
