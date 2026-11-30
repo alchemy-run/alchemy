@@ -3,14 +3,20 @@ import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import type { PolicyDocument } from "@alchemy.run/aws/IAM/Policy";
 import { normalizePolicyDocument } from "@alchemy.run/aws/IAM/Policy";
 import { Secret } from "@alchemy.run/aws/SecretsManager/Secret";
-import { expect } from "@alchemy.run/test";
+import { assert, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
+import { adopt } from "alchemy/AdoptPolicy";
+import { apply } from "alchemy/Apply";
 import * as Provider from "alchemy/Provider";
+import { State, StateStoreError } from "alchemy/State";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import { driftOf, repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -77,6 +83,10 @@ const unwrapBinary = (
   value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined,
 ): Uint8Array | undefined =>
   value === undefined ? undefined : value instanceof Uint8Array ? value : Redacted.value(value);
+
+const decodeGeneratedSecret = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ username: Schema.String, password: Schema.String })),
+);
 
 // Typed wait-until-gone: the provider deletes with
 // `ForceDeleteWithoutRecovery`, which completes asynchronously — poll
@@ -157,6 +167,272 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:secretsmanager", "live"] },
 );
 
+test.provider(
+  "generated password changes only when its generation configuration changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (description: string, passwordLength = 32) =>
+        Secret("GeneratedSecret", {
+          description,
+          generateSecretString: {
+            secretStringTemplate: '{"username":"app"}',
+            generateStringKey: "password",
+            PasswordLength: passwordLength,
+          },
+          tags: { Environment: "test", description },
+        });
+      const created = yield* stack.deploy(program("initial"));
+      expect(created.versionId).toBeTruthy();
+      const { value: initial, described: initialDescription } = yield* readCurrentSecret(
+        created.secretArn,
+        created.versionId!,
+        "initial",
+      );
+      expect(Object.keys(initialDescription.VersionIdsToStages ?? {})).toEqual([created.versionId]);
+
+      const updated = yield* stack.deploy(program("updated metadata"));
+      expect(updated.secretArn).toBe(created.secretArn);
+      expect(updated.versionId).toBe(created.versionId);
+      const { value: afterMetadata, described } = yield* readCurrentSecret(
+        updated.secretArn,
+        created.versionId!,
+        "updated metadata",
+      );
+      expect(unwrapString(afterMetadata.SecretString)).toBe(unwrapString(initial.SecretString));
+      expect(described.Tags).toContainEqual({ Key: "description", Value: "updated metadata" });
+      expect(Object.keys(described.VersionIdsToStages ?? {})).toEqual([created.versionId]);
+
+      const forced = yield* stack.deploy(program("updated metadata"), { force: true });
+      expect(forced.versionId).toBe(created.versionId);
+
+      yield* secretsmanager.tagResource({
+        SecretId: created.secretArn,
+        Tags: [{ Key: "description", Value: "out-of-band" }],
+      });
+      expect((yield* waitForDrift(stack, "GeneratedSecret", "drifted"))?.action).toBe("drifted");
+      const repaired = yield* repairDrift(stack);
+      expect(repaired.resources.GeneratedSecret?.action).toBe("repaired");
+      expect((yield* waitForDrift(stack, "GeneratedSecret", "unchanged"))?.action).toBe(
+        "unchanged",
+      );
+      const { value: afterRepair } = yield* readCurrentSecret(
+        created.secretArn,
+        created.versionId!,
+        "updated metadata",
+      );
+      expect(unwrapString(afterRepair.SecretString)).toBe(unwrapString(initial.SecretString));
+
+      const rotated = yield* stack.deploy(program("new password length", 40));
+      expect(rotated.secretArn).toBe(created.secretArn);
+      expect(rotated.versionId).toBeTruthy();
+      expect(rotated.versionId).not.toBe(created.versionId);
+      const { value: next, described: afterRotation } = yield* readCurrentSecret(
+        rotated.secretArn,
+        rotated.versionId!,
+        "new password length",
+      );
+      expect(unwrapString(next.SecretString)).not.toBe(unwrapString(initial.SecretString));
+      const payload = yield* decodeGeneratedSecret(unwrapString(next.SecretString));
+      expect(payload.password).toHaveLength(40);
+      expect(payload.username).toBe("app");
+      expect(afterRotation.VersionIdsToStages?.[created.versionId!]).toContain("AWSPREVIOUS");
+
+      const redeployed = yield* stack.deploy(program("new password length", 40), { force: true });
+      expect(redeployed.versionId).toBe(rotated.versionId);
+
+      // An external rotation also has an authoritative AWSCURRENT version.
+      // Drift repair must not generate a third password to replace it.
+      const external = yield* secretsmanager.putSecretValue({
+        SecretId: created.secretArn,
+        SecretString: '{"username":"app","password":"externally-rotated-test-value"}',
+      });
+      expect((yield* waitForDrift(stack, "GeneratedSecret", "drifted"))?.action).toBe("drifted");
+      expect((yield* repairDrift(stack)).resources.GeneratedSecret?.action).toBe("repaired");
+      expect((yield* waitForDrift(stack, "GeneratedSecret", "unchanged"))?.action).toBe(
+        "unchanged",
+      );
+      const { value: externalValue } = yield* readCurrentSecret(
+        created.secretArn,
+        external.VersionId!,
+        "new password length",
+      );
+      expect(externalValue.VersionId).toBe(external.VersionId);
+
+      // Missing resources are still recreated with a value, rather than
+      // treating a previously managed version as proof of existence.
+      yield* secretsmanager.deleteSecret({
+        SecretId: created.secretArn,
+        ForceDeleteWithoutRecovery: true,
+      });
+      yield* assertSecretDeleted(created.secretArn);
+      expect((yield* repairDrift(stack)).resources.GeneratedSecret?.action).toBe("recreated");
+      const recreated = yield* stack.deploy(program("new password length", 40));
+      expect(recreated.secretName).toBe(created.secretName);
+      expect(recreated.versionId).toBeTruthy();
+      expect(recreated.versionId).not.toBe(external.VersionId);
+      const { value: recreatedValue, described: recreatedDescription } = yield* readCurrentSecret(
+        recreated.secretArn,
+        recreated.versionId!,
+        "new password length",
+      );
+      expect(Object.keys(recreatedDescription.VersionIdsToStages ?? {})).toEqual([
+        recreated.versionId,
+      ]);
+      expect(
+        (yield* decodeGeneratedSecret(unwrapString(recreatedValue.SecretString))).password,
+      ).toHaveLength(40);
+
+      yield* stack.destroy();
+      yield* assertSecretDeleted(recreated.secretArn);
+    }),
+  { tags: ["provider:aws", "provider:aws:secretsmanager", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "adopting a populated secret preserves its generated value; an empty secret is initialized",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = `alchemy-test-generated-adoption-${stack.stage}`;
+      const populated = yield* secretsmanager.createSecret({
+        Name: name,
+        SecretString: '{"username":"app","password":"existing-test-value"}',
+      });
+      const desired = { secretStringTemplate: '{"username":"app"}', PasswordLength: 32 };
+      const adopted = yield* stack.deploy(
+        Secret("AdoptedSecret", {
+          name,
+          description: "adopted",
+          generateSecretString: desired,
+        }).pipe(adopt(true)),
+      );
+      expect(adopted.secretArn).toBe(populated.ARN);
+      expect(adopted.versionId).toBe(populated.VersionId);
+      const { value } = yield* readCurrentSecret(
+        adopted.secretArn,
+        populated.VersionId!,
+        "adopted",
+      );
+      expect(unwrapString(value.SecretString)).toBe(
+        '{"username":"app","password":"existing-test-value"}',
+      );
+
+      const program = (generate: boolean) =>
+        Effect.gen(function* () {
+          const retained = yield* Secret("AdoptedSecret", {
+            name,
+            description: "adopted",
+            generateSecretString: desired,
+          });
+          const empty = yield* Secret("EmptySecret", {
+            description: "empty then initialized",
+            generateSecretString: generate ? desired : undefined,
+          });
+          return { retained, empty };
+        });
+      const { empty } = yield* stack.deploy(program(false));
+      // AWS permits a secret without a value; Floci's CreateSecret currently
+      // assigns AWSCURRENT even when neither value field was supplied. Use
+      // the observed version inventory as the baseline on both backends.
+      const beforeInitialization = yield* secretsmanager.describeSecret({
+        SecretId: empty.secretArn,
+      });
+      const initialized = yield* stack.deploy(program(true));
+      expect(initialized.retained.versionId).toBe(populated.VersionId);
+      expect(initialized.empty.secretArn).toBe(empty.secretArn);
+      expect(initialized.empty.versionId).toBeTruthy();
+      expect(initialized.empty.versionId).not.toBe(empty.versionId);
+      const { value: initializedValue, described } = yield* readCurrentSecret(
+        empty.secretArn,
+        initialized.empty.versionId!,
+        "empty then initialized",
+      );
+      expect(Object.keys(described.VersionIdsToStages ?? {}).sort()).toEqual(
+        [
+          ...Object.keys(beforeInitialization.VersionIdsToStages ?? {}),
+          initialized.empty.versionId!,
+        ].sort(),
+      );
+      const payload = yield* decodeGeneratedSecret(unwrapString(initializedValue.SecretString));
+      expect(payload.username).toBe("app");
+      expect(payload.password).toHaveLength(32);
+
+      yield* stack.destroy();
+      yield* assertSecretDeleted(adopted.secretArn);
+      yield* assertSecretDeleted(empty.secretArn);
+    }),
+  { tags: ["provider:aws", "provider:aws:secretsmanager", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "retrying an interrupted generated-password update does not create another version",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const program = (length: number) =>
+        Secret("InterruptedSecret", {
+          description: "recoverable rotation",
+          generateSecretString: { PasswordLength: length },
+        });
+      const initial = yield* stack.deploy(program(32));
+      const plan = yield* stack.plan(program(40));
+      const state = yield* yield* State;
+      // Interrupt the actual engine at its terminal state commit, after the
+      // real provider has successfully created the next secret version.
+      const interrupted = yield* apply(plan).pipe(
+        Effect.provideService(
+          State,
+          Effect.succeed({
+            ...state,
+            set: (request) =>
+              request.fqn === "InterruptedSecret" && request.value.status === "updated"
+                ? Effect.fail(new StateStoreError({ message: "Injected terminal commit failure" }))
+                : state.set(request),
+          }),
+        ),
+        Effect.exit,
+      );
+      assert(Exit.isFailure(interrupted));
+      expect(Cause.pretty(interrupted.cause)).toContain("Injected terminal commit failure");
+      const pending = yield* state.get({
+        stack: stack.name,
+        stage: stack.stage,
+        fqn: "InterruptedSecret",
+      });
+      expect(pending?.status).toBe("updating");
+      const observed = yield* secretsmanager.describeSecret({ SecretId: initial.secretArn }).pipe(
+        Effect.repeat({
+          until: (secret) =>
+            !secret.VersionIdsToStages?.[initial.versionId!]?.includes("AWSCURRENT"),
+          schedule: Schedule.spaced("1 second"),
+          times: 10,
+        }),
+      );
+      const rotatedVersion = Object.entries(observed.VersionIdsToStages ?? {}).find(([, stages]) =>
+        stages?.includes("AWSCURRENT"),
+      )?.[0];
+      expect(rotatedVersion).toBeTruthy();
+      expect(rotatedVersion).not.toBe(initial.versionId);
+
+      const resumed = yield* stack.deploy(program(40));
+      expect(resumed.versionId).toBe(rotatedVersion);
+      const { described } = yield* readCurrentSecret(
+        initial.secretArn,
+        rotatedVersion!,
+        "recoverable rotation",
+      );
+      expect(Object.keys(described.VersionIdsToStages ?? {}).sort()).toEqual(
+        Object.keys(observed.VersionIdsToStages ?? {}).sort(),
+      );
+
+      yield* stack.destroy();
+      yield* assertSecretDeleted(initial.secretArn);
+    }),
+  { tags: ["provider:aws", "provider:aws:secretsmanager", "live"], timeout: 180_000 },
+);
+
 // `recoveryWindowInDays` opts out of force deletion: removing the secret
 // schedules it for deletion (still describable, `DeletedDate` set), and
 // re-adding the same `Secret` restores that secret rather than failing on a
@@ -179,7 +455,13 @@ test.provider(
             secretString: Redacted.make("recoverable-value"),
             recoveryWindowInDays: 7,
           });
-          return { secret };
+          const generated = yield* Secret("RecoverableGeneratedSecret", {
+            name: `alchemy-test-recoverable-generated-${stack.stage}`,
+            description: "recoverable",
+            generateSecretString: { PasswordLength: 32 },
+            recoveryWindowInDays: 7,
+          });
+          return { secret, generated };
         });
 
       // DescribeSecret is eventually consistent after DeleteSecret /
@@ -193,35 +475,56 @@ test.provider(
           }),
         );
 
-      const created = (yield* stack.deploy(program(true))).secret!;
+      const initial = yield* stack.deploy(program(true));
+      const created = initial.secret!;
+      const generated = initial.generated!;
+      const { value: generatedValue } = yield* readCurrentSecret(
+        generated.secretArn,
+        generated.versionId!,
+        "recoverable",
+      );
 
       // Removal schedules deletion instead of force-deleting.
       yield* stack.deploy(program(false));
       const scheduled = yield* describeUntil(created.secretArn, true);
       expect(scheduled.DeletedDate).toBeDefined();
+      expect((yield* describeUntil(generated.secretArn, true)).DeletedDate).toBeDefined();
 
       // Re-adding restores the same secret.
-      const restored = (yield* stack.deploy(program(true))).secret!;
+      const readded = yield* stack.deploy(program(true));
+      const restored = readded.secret!;
       expect(restored.secretArn).toBe(created.secretArn);
       const live = yield* describeUntil(created.secretArn, false);
       expect(live.DeletedDate).toBeUndefined();
       expect(live.Description).toBe("recoverable");
+      expect(readded.generated!.secretArn).toBe(generated.secretArn);
+      expect(readded.generated!.versionId).toBe(generated.versionId);
+      const { value: restoredValue } = yield* readCurrentSecret(
+        generated.secretArn,
+        generated.versionId!,
+        "recoverable",
+      );
+      expect(unwrapString(restoredValue.SecretString)).toBe(
+        unwrapString(generatedValue.SecretString),
+      );
 
       // Destroy schedules it again; then force-delete so nothing lingers.
       yield* stack.destroy();
-      const afterDestroy = yield* describeUntil(created.secretArn, true);
-      expect(afterDestroy.DeletedDate).toBeDefined();
-      yield* secretsmanager
-        .deleteSecret({ SecretId: created.secretArn, ForceDeleteWithoutRecovery: true })
-        .pipe(
-          // Briefly unfindable right after being scheduled; retry (bounded).
-          Effect.retry({
-            while: (e) => e._tag === "ResourceNotFoundException",
-            schedule: Schedule.spaced("1 second"),
-            times: 10,
-          }),
-        );
-      yield* assertSecretDeleted(created.secretArn);
+      for (const resource of [created, generated]) {
+        const afterDestroy = yield* describeUntil(resource.secretArn, true);
+        expect(afterDestroy.DeletedDate).toBeDefined();
+        yield* secretsmanager
+          .deleteSecret({ SecretId: resource.secretArn, ForceDeleteWithoutRecovery: true })
+          .pipe(
+            // Briefly unfindable right after being scheduled; retry (bounded).
+            Effect.retry({
+              while: (e) => e._tag === "ResourceNotFoundException",
+              schedule: Schedule.spaced("1 second"),
+              times: 10,
+            }),
+          );
+        yield* assertSecretDeleted(resource.secretArn);
+      }
     }),
   { tags: ["provider:aws", "provider:aws:secretsmanager", "live"] },
 );

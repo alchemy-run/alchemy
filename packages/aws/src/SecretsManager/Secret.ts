@@ -1,10 +1,11 @@
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import { OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -55,6 +56,9 @@ export interface SecretProps {
   secretBinary?: Redacted.Redacted<Uint8Array<ArrayBufferLike>>;
   /**
    * Generate a password and store it inside a JSON secret string.
+   * An existing generated value is preserved during metadata updates, forced
+   * reconciliations, drift repair and adoption. Changing the generation
+   * configuration of a managed secret generates a new password.
    */
   generateSecretString?: GenerateSecretStringProps;
   /**
@@ -219,6 +223,18 @@ const toTagRecord = (
       .map((tag) => [tag.Key, tag.Value]),
   );
 
+const currentVersionId = (described: secretsmanager.DescribeSecretResponse) =>
+  Object.entries(described.VersionIdsToStages ?? {}).find(([, stages]) =>
+    stages?.includes("AWSCURRENT"),
+  )?.[0];
+
+// Explicit binary and string inputs take precedence over password generation,
+// just as in createValue. Compare the effective generator, not ignored props.
+const generationConfig = (props: SecretProps | undefined) =>
+  props?.secretBinary === undefined && props?.secretString === undefined
+    ? props?.generateSecretString
+    : undefined;
+
 /**
  * Bounded retry through the async `ForceDeleteWithoutRecovery` window
  * (`InvalidRequestException` "already scheduled for deletion"; force
@@ -335,9 +351,7 @@ export const SecretProvider = () =>
         return {
           secretArn: described.ARN,
           secretName: described.Name,
-          versionId: Object.entries(described.VersionIdsToStages ?? {}).find(([, stages]) =>
-            stages?.includes("AWSCURRENT"),
-          )?.[0],
+          versionId: currentVersionId(described),
           description: described.Description,
           kmsKeyId: described.KmsKeyId,
           tags: toTagRecord(described.Tags),
@@ -361,11 +375,11 @@ export const SecretProvider = () =>
       // `CreateSecret` may return before `DescribeSecret` can observe the new
       // secret. Keep this wait provider-local so every caller (including nuke
       // recovery and adoption) gets the same bounded consistency handling.
-      const readSecretAfterCreate = (secretId: string) =>
+      const readSecretAfterCreate = (secretId: string, expectValue = false) =>
         Effect.retry(
           readSecret(secretId).pipe(
             Effect.flatMap((secret) =>
-              secret?.ARN && secret.Name
+              secret?.ARN && secret.Name && (!expectValue || currentVersionId(secret) !== undefined)
                 ? Effect.succeed(secret)
                 : Effect.fail(new SecretNotVisible({ secretId })),
             ),
@@ -447,15 +461,28 @@ export const SecretProvider = () =>
             Name: described.Name,
           });
         }),
-        reconcile: Effect.fn(function* ({ id, news, output, session }) {
+        reconcile: Effect.fn(function* ({ id, instanceId, olds, news, output, session }) {
           yield* validateRecoveryWindow(news.recoveryWindowInDays);
           const secretName = output?.secretName ?? (yield* toSecretName(id, news));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
-          const hasNewValue =
+          const hasValue =
             news.secretString !== undefined ||
             news.secretBinary !== undefined ||
             news.generateSecretString !== undefined;
+          const generator = generationConfig(news);
+          const generationChanged =
+            generator !== undefined &&
+            olds !== undefined &&
+            !deepEqual(generator, generationConfig(olds));
+
+          // The engine retains the previous successful props and version during
+          // an interrupted update. A token scoped to that transition lets us
+          // recognize a rotation that succeeded before state was committed,
+          // without persisting or reading the generated password.
+          const rotationToken = generationChanged
+            ? yield* sha256Object({ instanceId, previousVersionId: output?.versionId, generator })
+            : undefined;
 
           // Observe — describe the secret using whichever identifier we
           // have (ARN preferred, name as fallback).
@@ -473,16 +500,18 @@ export const SecretProvider = () =>
             observed = yield* readSecret(secretName);
           }
 
+          let created: secretsmanager.CreateSecretResponse | undefined;
           if (!observed?.ARN) {
             // Data-FIRST `Effect.retry(self, options)`: the data-last form
             // infers `Retry.Options<E>`'s `E` from BOTH `while` and the
             // schedule's input slot (`unknown` for `Schedule.fixed`), and the
             // unioned candidates collapse this provider's layer to an
             // `unknown` R that then poisons all of `AWS.providers()`.
-            yield* retryThroughDeletionWindow(
+            created = yield* retryThroughDeletionWindow(
               secretsmanager
                 .createSecret({
                   Name: secretName,
+                  ClientRequestToken: rotationToken,
                   Description: news.description,
                   KmsKeyId: news.kmsKeyId,
                   Tags: Object.entries(desiredTags).map(([Key, Value]) => ({
@@ -491,9 +520,9 @@ export const SecretProvider = () =>
                   })),
                   ...(yield* createValue(news)),
                 })
-                .pipe(Effect.catchTag("ResourceExistsException", () => Effect.void)),
+                .pipe(Effect.catchTag("ResourceExistsException", () => Effect.undefined)),
             );
-            observed = yield* readSecretAfterCreate(secretName);
+            observed = yield* readSecretAfterCreate(secretName, created !== undefined && hasValue);
           }
 
           if (!observed?.ARN || !observed.Name) {
@@ -504,19 +533,38 @@ export const SecretProvider = () =>
 
           const secretArn = observed.ARN;
 
-          // Sync metadata + value. `updateSecret` accepts description,
-          // KMS key, and the secret value in one call. We always send
-          // metadata (idempotent) and only send a new value if the user
-          // provided one — `updateSecret` requires SecretString or
-          // SecretBinary to actually rotate, but is fine to call without
-          // them to update description/kmsKeyId only.
-          const valuePayload = yield* createValue(news);
-          const updated = yield* secretsmanager.updateSecret({
-            SecretId: secretArn,
-            Description: news.description,
-            KmsKeyId: news.kmsKeyId,
-            ...valuePayload,
-          });
+          // A successful CreateSecret already initialized the value. When
+          // adopting or restoring a secret without prior props, retain an
+          // existing generated password. Explicit values still converge on
+          // every reconcile: drift repair hands us observed attributes, not
+          // the previous version, and must be able to restore a declared value.
+          const rotationApplied =
+            rotationToken !== undefined &&
+            observed.VersionIdsToStages?.[rotationToken] !== undefined;
+          const writeValue =
+            created === undefined &&
+            hasValue &&
+            (generator === undefined ||
+              (!rotationApplied &&
+                (currentVersionId(observed) === undefined || generationChanged)));
+          let writtenVersionId = hasValue ? created?.VersionId : undefined;
+
+          // Metadata-only UpdateSecret requests do not create a version.
+          if (
+            writeValue ||
+            (news.description !== undefined && news.description !== observed.Description) ||
+            (news.kmsKeyId !== undefined && news.kmsKeyId !== observed.KmsKeyId)
+          ) {
+            const valuePayload = writeValue ? yield* createValue(news) : {};
+            const updated = yield* secretsmanager.updateSecret({
+              SecretId: secretArn,
+              Description: news.description,
+              KmsKeyId: news.kmsKeyId,
+              ClientRequestToken: writeValue ? rotationToken : undefined,
+              ...valuePayload,
+            });
+            if (writeValue) writtenVersionId = updated.VersionId;
+          }
 
           // Sync tags — diff observed cloud tags against desired.
           const observedTags = toTagRecord(observed.Tags);
@@ -593,9 +641,7 @@ export const SecretProvider = () =>
           return {
             ...attributes,
             // DescribeSecret can lag a just-written value.
-            versionId: hasNewValue
-              ? (updated.VersionId ?? attributes.versionId)
-              : attributes.versionId,
+            versionId: writtenVersionId ?? attributes.versionId,
             tags: desiredTags,
           };
         }),
