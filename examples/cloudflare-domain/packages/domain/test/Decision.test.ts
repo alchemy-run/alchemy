@@ -4,6 +4,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { WritingCard } from "./fixtures/Card.decision.ts";
 import { Charge, Move, Overdraw, Payout, Purse, Skim } from "./fixtures/Purse.decision.ts";
 import { Leaky, LeakyApi, Tills, TillsApi, TitheLive } from "./fixtures/Till.model.ts";
 
@@ -213,4 +214,21 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+it.effect(
+  "a rule a decision breaks is violated when keyOf builds the id from two fields",
+  () =>
+    Effect.gen(function* () {
+      // The solver may leave both fields empty. The counterexample is replayed
+      // on the stream the real `keyOf` reads, `Card//`, not on `Card/`.
+      const report = yield* Prove.decisionReport(WritingCard, {
+        source: new URL("./fixtures/Card.decision.ts", import.meta.url),
+      });
+      const said = Prove.renderDecision(report);
+      expect(said).toContain("✗ Card.ACardKeepsItsAuthor: violated");
+      expect(said).toMatch(/state\s+\{ card: \{ by: "[^"]+" \} \}/);
+      expect(said).toMatch(/command\s+WriteCard \{/);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );
