@@ -55,6 +55,23 @@ export interface WebsiteServiceProps {
    */
   ingress?: ServiceProps["ingress"];
   /**
+   * The Cloud Run service's id. If omitted, a unique name is generated from
+   * the stack, stage, and logical id. Immutable — changing it replaces the
+   * service.
+   */
+  serviceId?: string;
+  /**
+   * Put Identity-Aware Proxy in front of the site. Pair it with
+   * `public: false` and grant readers `roles/iap.httpsResourceAccessor`.
+   */
+  iapEnabled?: boolean;
+  /**
+   * Disable public resolution of the default `*.run.app` URI, e.g. when the
+   * site is served only behind a load balancer.
+   * @default false
+   */
+  defaultUriDisabled?: boolean;
+  /**
    * Revision scaling. Set `minInstanceCount: 1` to avoid cold starts.
    */
   scaling?: RevisionScaling;
@@ -212,6 +229,9 @@ export const websiteServiceProps = (
   env: props.env,
   labels: props.tags,
   ingress: props.ingress,
+  serviceId: props.serviceId,
+  iapEnabled: props.iapEnabled,
+  defaultUriDisabled: props.defaultUriDisabled,
   invokerIamDisabled: props.public ?? true,
   template: {
     timeout: props.timeout,
