@@ -49,6 +49,7 @@ import type * as Read from "./Read.ts";
 import { nameOf, readRpcs } from "./ReadRpcs.ts";
 import * as RequestContext from "./RequestContext.ts";
 import type * as DomainStream from "./Stream.ts";
+import { isThunk, memo, type Thunk, withLateClass } from "./Thunk.ts";
 import type * as View from "./View.ts";
 import * as Watch from "./Watch.ts";
 
@@ -142,13 +143,14 @@ export interface ViewClient<V extends View.Any> {
     },
   ) => Effect.Effect<View.StateOf<V> | null, ReadError<V["definition"]> | View.ConsistencyTimeout>;
   /**
-   * The key's state with its cursor, then every change. Ends with a rejection
-   * when `validate` stops allowing it.
+   * The key's state with its cursor and `position`, then every change, each
+   * frame read from one stored snapshot like {@link ViewClient.snapshot}'s.
+   * Ends with a rejection when `validate` stops allowing it.
    */
   readonly watch: (
     key: Key.IdOf<View.KeyOf<V>>,
     options?: CallOptions & { readonly where?: Filter<View.StateOf<V>> },
-  ) => Stream.Stream<Read.Snapshot<View.StateOf<V> | null>, ReadError<V["definition"]>>;
+  ) => Stream.Stream<Read.ViewSnapshot<View.StateOf<V> | null>, ReadError<V["definition"]>>;
   /**
    * The events the key emitted, each with the state after it: history from
    * `after` (a cursor), a {@link Read.CaughtUp} frame, then live events.
@@ -185,7 +187,15 @@ export interface ViewClient<V extends View.Any> {
   /**
    * The key's state and the cursor it is valid at, read together. Render the
    * state, then follow `events(key, { after: cursor })`: every later change
-   * arrives once, and none is missed.
+   * arrives once, and none is missed. `position` is the address of the last
+   * fact the key applied, read with the state (`null` before it applied one);
+   * each `watch` frame carries it too.
+   *
+   * **Example:** Say which fact a balance reflects
+   * ```typescript
+   * const { state, position } = yield* bank.AccountSummary.snapshot(accountId);
+   * return { accountId, balance: state?.balance ?? 0, asOf: position };
+   * ```
    */
   readonly snapshot: (
     key: Key.IdOf<View.KeyOf<V>>,
@@ -199,7 +209,7 @@ export interface ViewClient<V extends View.Any> {
       readonly where?: Filter<View.StateOf<V>>;
     },
   ) => Effect.Effect<
-    Read.Snapshot<View.StateOf<V> | null>,
+    Read.ViewSnapshot<View.StateOf<V> | null>,
     ReadError<V["definition"]> | View.ConsistencyTimeout
   >;
 }
@@ -892,7 +902,11 @@ const handlersOf = (
                 "watch",
                 refOf(id),
               )(state).pipe(
-                Effect.map(() => ({ state: visible(state, where), cursor: snapshot.seq })),
+                Effect.map(() => ({
+                  state: visible(state, where),
+                  cursor: snapshot.seq,
+                  position: snapshot.last ?? null,
+                })),
               );
             }),
           ),
@@ -922,7 +936,11 @@ const handlersOf = (
         });
         handlers[`${name}.snapshot`] = effect(rpcs.snapshot!, ({ key: id, atLeast, where }) =>
           judgedSnapshot(id, "get", atLeast).pipe(
-            Effect.map(({ state, cursor }) => ({ state: visible(state, where), cursor })),
+            Effect.map(({ state, cursor, position }) => ({
+              state: visible(state, where),
+              cursor,
+              position,
+            })),
           ),
         );
         handlers[`${name}.list`] = effect(
@@ -1444,9 +1462,15 @@ export const make = <
   const Q extends ReadonlyArray<QueryName<M>> = ReadonlyArray<QueryName<M>>,
 >(
   name: Name,
-  options: Options<M, C, V, S, Q>,
+  options: Thunk<Options<M, C, V, S, Q>>,
   annotations: Annotations = {},
 ): ApiClass<Name, ReadonlyArray<ServedBy<M, C, V, S, Q>>> => {
+  // Options given as a thunk name a model that may not have loaded yet:
+  // the Api is made the first time it is used.
+  if (isThunk(options)) {
+    const made = memo(() => make(name, options(), annotations));
+    return withLateClass(made) as ApiClass<Name, ReadonlyArray<ServedBy<M, C, V, S, Q>>>;
+  }
   const { model } = options;
   // What the Api lists but cannot serve, as the message it dies with when served.
   const unresolved: Array<Unservable> = [];
