@@ -22,12 +22,14 @@ export class SecretUnexpectedResponse extends Data.TaggedError("SecretUnexpected
 
 export interface GenerateSecretStringProps extends secretsmanager.GetRandomPasswordRequest {
   /**
-   * JSON template merged with the generated password.
+   * JSON object template merged with the generated password. Changing the
+   * template of a managed generated secret generates a new value.
    * @default "{}"
    */
   secretStringTemplate?: string;
   /**
-   * Key written into the generated secret payload.
+   * Property in the JSON template that receives the generated password.
+   * Changing this key generates a new value for a managed generated secret.
    * @default "password"
    */
   generateStringKey?: string;
@@ -55,10 +57,13 @@ export interface SecretProps {
    */
   secretBinary?: Redacted.Redacted<Uint8Array<ArrayBufferLike>>;
   /**
-   * Generate a password and store it inside a JSON secret string.
-   * An existing generated value is preserved during metadata updates, forced
-   * reconciliations, drift repair and adoption. Changing the generation
-   * configuration of a managed secret generates a new password.
+   * Generate a password and store it inside a JSON secret string when no
+   * explicit `secretBinary` or `secretString` is supplied.
+   *
+   * Initialize a missing value, preserve an existing current value during
+   * metadata updates, forced reconciliations, drift repair, adoption and
+   * restoration, and generate a new password when the effective generation
+   * configuration of a managed secret changes.
    */
   generateSecretString?: GenerateSecretStringProps;
   /**
@@ -107,6 +112,7 @@ export interface Secret extends Resource<
     secretName: string;
     /**
      * Version ID of the `AWSCURRENT` secret value, if a value has been set.
+     * Metadata-only reconciliations do not create a new generated version.
      */
     versionId: string | undefined;
     /**
@@ -174,6 +180,40 @@ export type SecretLookup =
  *   },
  * });
  * ```
+ *
+ * ### Generated password lifecycle
+ * Alchemy initializes a generated password when the secret has no current
+ * value. Subsequent changes to its description, tags, KMS key, resource policy
+ * or recovery window preserve the existing password and do not create a new
+ * secret version. Forced deploys and drift repair also preserve the current
+ * generated value, including a password rotated outside Alchemy.
+ *
+ * Changing the effective `generateSecretString` configuration of a managed
+ * secret (for example, its `PasswordLength`, `secretStringTemplate` or
+ * `generateStringKey`) generates a new password. Coordinate such changes with
+ * any database or other consumer that needs the new credential.
+ *
+ * Adopting a populated secret or restoring it from pending deletion preserves
+ * its current generated value. Recreating a physically deleted secret
+ * initializes a fresh value. Explicit `secretBinary` or `secretString` inputs
+ * take precedence over generation and retain their declared-value
+ * reconciliation behavior, including repair of out-of-band value changes.
+ *
+ * **Example:** Change the description without rotating the password
+ * ```typescript
+ * const secret = yield* Secret("DbSecret", {
+ *   description: "Application database credentials",
+ *   generateSecretString: {
+ *     secretStringTemplate: JSON.stringify({ username: "app" }),
+ *     generateStringKey: "password",
+ *     PasswordLength: 32,
+ *   },
+ *   tags: { Environment: "production" },
+ * });
+ * ```
+ * When deploying this resource again with the same generation configuration,
+ * changing only its description or tags leaves the generated password and
+ * its `AWSCURRENT` version unchanged.
  *
  * ### Resource Policies
  * **Example:** Typed Resource Policy
