@@ -667,9 +667,7 @@ export const makeKvSite = Effect.fn("AWS.Website.KvSite")(function* (
         });
 
     distribution = yield* Distribution("Distribution", {
-      aliases: domain
-        ? [domain.name, ...(domain.aliases ?? []), ...(domain.redirects ?? [])]
-        : undefined,
+      aliases: domain ? [domain.name, ...(domain.aliases ?? []), ...(domain.redirects ?? [])] : [],
       origins: [
         server
           ? {

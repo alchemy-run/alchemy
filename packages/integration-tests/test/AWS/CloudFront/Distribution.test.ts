@@ -22,6 +22,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../../names.ts";
+import { repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -48,7 +49,7 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
     Effect.gen(function* () {
       yield* stack.destroy();
       const domain = `${testName("cloudfront-certificate")}.example.com`;
-      const program = (custom: boolean) =>
+      const program = (certificateSource: "default" | "acm" | "observed") =>
         Effect.gen(function* () {
           const zone = yield* AWS.Route53.HostedZone("CertificateZone", {
             name: domain,
@@ -66,26 +67,32 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
               viewerProtocolPolicy: "redirect-to-https",
               cachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
             },
-            aliases: custom ? [domain] : [],
-            viewerCertificate: custom
-              ? {
-                  acmCertificateArn: certificate.certificateArn,
-                  sslSupportMethod: "sni-only",
-                  minimumProtocolVersion: "TLSv1.2_2021",
-                }
-              : undefined,
+            aliases:
+              certificateSource === "acm"
+                ? [domain]
+                : certificateSource === "default"
+                  ? []
+                  : undefined,
+            viewerCertificate:
+              certificateSource === "acm"
+                ? {
+                    acmCertificateArn: certificate.certificateArn,
+                    sslSupportMethod: "sni-only",
+                    minimumProtocolVersion: "TLSv1.2_2021",
+                  }
+                : undefined,
           });
           return { distribution, certificate };
         });
 
-      const created = yield* stack.deploy(program(false));
+      const created = yield* stack.deploy(program("default"));
       const id = created.distribution.distributionId;
       const initial = yield* cloudfront.getDistributionConfig({ Id: id });
       expect(initial.DistributionConfig?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(
         true,
       );
 
-      const updated = yield* stack.deploy(program(true));
+      const updated = yield* stack.deploy(program("acm"));
       expect(updated.distribution.distributionId).toBe(id);
       const attached = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
       expect(attached?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(false);
@@ -97,7 +104,39 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
         MANAGED_CACHING_DISABLED_POLICY_ID,
       );
 
-      const restored = yield* stack.deploy(program(false));
+      // An out-of-band change to the certificate and aliases is repaired
+      // from the stored desired props, not from the previous source.
+      const live = yield* cloudfront.getDistributionConfig({ Id: id });
+      yield* cloudfront.updateDistribution({
+        Id: id,
+        IfMatch: live.ETag,
+        DistributionConfig: {
+          ...live.DistributionConfig!,
+          Aliases: { Quantity: 0 },
+          ViewerCertificate: { CloudFrontDefaultCertificate: true },
+        },
+      });
+      expect((yield* waitForDrift(stack, "CertificateDistribution", "drifted"))?.action).toBe(
+        "drifted",
+      );
+      yield* repairDrift(stack);
+      const repaired = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
+      expect(repaired?.ViewerCertificate?.ACMCertificateArn).toBe(
+        updated.certificate.certificateArn,
+      );
+      expect(repaired?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(false);
+      expect(repaired?.Aliases?.Items).toEqual([domain]);
+
+      // With neither source nor aliases declared, a forced update must not
+      // manufacture a default certificate for the observed custom domain.
+      const preserved = yield* stack.deploy(program("observed"), { force: true });
+      expect(preserved.distribution.distributionId).toBe(id);
+      const observedConfig = (yield* cloudfront.getDistributionConfig({ Id: id }))
+        .DistributionConfig;
+      expect(observedConfig?.ViewerCertificate).toEqual(repaired?.ViewerCertificate);
+      expect(observedConfig?.Aliases?.Items).toEqual([domain]);
+
+      const restored = yield* stack.deploy(program("default"));
       expect(restored.distribution.distributionId).toBe(id);
       const current = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
       expect(current?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(true);

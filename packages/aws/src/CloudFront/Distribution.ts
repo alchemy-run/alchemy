@@ -278,10 +278,14 @@ export interface DistributionViewerCertificate {
   acmCertificateArn?: string;
   /**
    * How CloudFront serves HTTPS to viewers (`sni-only` for modern clients).
+   * Required when first selecting a custom certificate. A subsequent
+   * custom-certificate update can retain the observed value.
    */
   sslSupportMethod?: cloudfront.SSLSupportMethod;
   /**
-   * Minimum TLS protocol version viewers must support.
+   * Minimum TLS protocol version viewers must support. Required when first
+   * selecting a custom certificate; omitted values are preserved when
+   * switching between custom certificates.
    */
   minimumProtocolVersion?: cloudfront.MinimumProtocolVersion;
   /**
@@ -362,7 +366,9 @@ const isFunctionAssociationPending = (error: cloudfront.InvalidArgument) => {
 
 export interface DistributionProps {
   /**
-   * Alternate domain names routed to this distribution.
+   * Alternate domain names routed to this distribution. Set `[]` to clear
+   * the declared aliases (bound aliases still apply). When neither aliases
+   * nor alias bindings are declared, updates preserve observed aliases.
    */
   aliases?: string[];
   /**
@@ -404,7 +410,9 @@ export interface DistributionProps {
   /**
    * Viewer certificate configuration. Selecting a certificate source replaces
    * the previous source without replacing the distribution. Omitted source
-   * fields in a TLS-only update preserve the observed certificate.
+   * fields in a TLS-only update preserve the observed certificate. If both
+   * the certificate and aliases are omitted, an existing custom domain
+   * retains its certificate.
    */
   viewerCertificate?: Input<DistributionViewerCertificate>;
   /**
@@ -764,8 +772,11 @@ const withWebFunctionOrigins = (
  * certificate, ACM and IAM certificates in place. Select exactly one source;
  * Alchemy does not carry over the previous source's identifiers when a new
  * certificate is selected. For a custom certificate, specify the SSL support
- * method and minimum TLS protocol. Other distribution settings are preserved
- * when they are not managed by the desired configuration.
+ * method and minimum TLS protocol. When updating an existing custom
+ * certificate, omitted TLS settings are retained. Settings reported for the
+ * CloudFront default certificate are not carried into a custom certificate.
+ * Other distribution settings are preserved when they are not managed by
+ * the desired configuration.
  *
  * **Example:** Attach a custom domain to an existing distribution
  * ```typescript
@@ -781,7 +792,9 @@ const withWebFunctionOrigins = (
  * });
  * ```
  * To return to the CloudFront domain, set `aliases: []` and select
- * `viewerCertificate: { cloudFrontDefaultCertificate: true }`.
+ * `viewerCertificate: { cloudFrontDefaultCertificate: true }`, or omit
+ * `viewerCertificate` to use the default certificate automatically.
+ * Website composites manage their own aliases when a domain is removed.
  *
  * ### Lambda Web Function Origins
  * Set `webFunction` on an origin to serve an `AWS.Lambda.WebFunction` (or a
@@ -1292,7 +1305,7 @@ export const DistributionProvider = () =>
               Id: observed.distribution.Id,
               IfMatch: observed.etag,
               DistributionConfig: mergeWithObservedConfig(
-                toConfig(observed.config.CallerReference, news),
+                toConfig(observed.config.CallerReference, news, observed.config),
                 observed.config,
               ),
             })
@@ -1692,22 +1705,25 @@ export const mergeWithObservedConfig = (
     // The three certificate selectors are mutually exclusive. Do not
     // inherit the observed selector or its deprecated aliases (which may
     // refer to a different certificate even when replacing ACM with ACM).
-    const {
-      CloudFrontDefaultCertificate: _default,
-      ACMCertificateArn: _acm,
-      IAMCertificateId: _iam,
-      Certificate: _certificate,
-      CertificateSource: _source,
-      ...tls
-    } = observed.ViewerCertificate ?? {};
-    // The default certificate does not use custom SSL support settings.
-    // Custom certificates retain TLS settings the desired config omits.
+    const current = observed.ViewerCertificate;
+    // Only carry TLS settings from an existing custom certificate. Values
+    // reported for the default certificate are not a chosen custom TLS
+    // policy (in particular, vip would incur a separate charge).
+    const preserveTls =
+      certificate.CloudFrontDefaultCertificate !== true &&
+      current?.CloudFrontDefaultCertificate !== true &&
+      (current?.ACMCertificateArn !== undefined || current?.IAMCertificateId !== undefined);
     merged.ViewerCertificate = fillUndefined<cloudfront.ViewerCertificate>(
       {
         ...certificate,
         CloudFrontDefaultCertificate: certificate.CloudFrontDefaultCertificate ?? false,
       },
-      certificate.CloudFrontDefaultCertificate === true ? {} : tls,
+      preserveTls
+        ? {
+            SSLSupportMethod: current?.SSLSupportMethod,
+            MinimumProtocolVersion: current?.MinimumProtocolVersion,
+          }
+        : {},
     );
   }
   if (merged.Origins?.Items && observed.Origins?.Items) {
@@ -1754,6 +1770,7 @@ export const mergeWithObservedConfig = (
 const toConfig = (
   callerReference: string,
   props: DistributionProps,
+  observed?: cloudfront.DistributionConfig,
 ): cloudfront.DistributionConfig => ({
   CallerReference: callerReference,
   Aliases: props.aliases
@@ -1833,7 +1850,9 @@ const toConfig = (
         CertificateSource: (props.viewerCertificate as DistributionViewerCertificate)
           .certificateSource,
       }
-    : props.aliases && props.aliases.length > 0
+    : // Omitted aliases are filled from observation on update, so the default
+      // certificate must not be inferred when those aliases still exist.
+      (props.aliases?.length ?? observed?.Aliases?.Quantity ?? 0) > 0
       ? undefined
       : {
           CloudFrontDefaultCertificate: true,

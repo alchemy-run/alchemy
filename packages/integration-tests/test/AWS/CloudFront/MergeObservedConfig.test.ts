@@ -238,6 +238,17 @@ describe(
       );
     });
 
+    test("selecting a custom certificate does not inherit the default certificate's TLS settings", () => {
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: acmArn } },
+        observed,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        ACMCertificateArn: acmArn,
+        CloudFrontDefaultCertificate: false,
+      });
+    });
+
     test("selecting the default certificate does not retain a custom certificate or its TLS settings", () => {
       const updated = mergeWithObservedConfig(
         { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
