@@ -107,6 +107,11 @@ export const makeLocalState = () =>
     // test reading shared `.alchemy/state`) never observes a truncated,
     // mid-write file — which would otherwise surface as `JSON.parse("")` →
     // "Unexpected end of JSON input".
+    //
+    // Mode 0600: a state file holds resource attributes in the clear unless a
+    // StateEncryption is configured, so it must not be world- or group-readable
+    // on a shared machine. The state directories are restricted to 0700 in
+    // `ensure`.
     const writeAtomic = (file: string, contents: string) =>
       writeFileAtomic(fs, file, contents, 0o600);
 
