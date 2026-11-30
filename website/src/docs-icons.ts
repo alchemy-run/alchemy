@@ -60,8 +60,6 @@ export const TAB_ICONS: Record<string, string | undefined> = {
   Archil: b("archil"),
   Boat: b("boat"),
   AI: l("sparkles"),
-  Pi: b("pi"),
-  OpenCode: b("opencode"),
   // The Sandboxes dropdown's link to the AWS hub's Nitro Sandboxes page.
   "AWS Nitro": b("aws"),
   Prisma: b("prisma"),
@@ -155,6 +153,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Patterns: l("puzzle"),
   Operations: l("gauge"),
   Platforms: l("cloud"),
+  Harnesses: l("bot"),
   "Building Actors": l("boxes"),
   "Running Rivet": l("server-cog"),
   Building: l("boxes"),
