@@ -1,13 +1,16 @@
+import type { DurableObjectJurisdiction } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import {
   declareHostClass,
   type DurableObjectHostImpl,
   type DurableObjectHostNamespace,
   hostObjectState,
+  type ObjectPlacement,
   onDurableObject,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import { Workflow, type WorkflowImpl } from "@alchemy.run/cloudflare/Workflows/Workflow";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,7 +19,7 @@ import { type Stub as DomainStub } from "../DurableObjects.ts";
 import type { Delivery } from "../Platform.ts";
 import { MIGRATION_ROUTE, migration, migrationObject } from "./Migration.ts";
 import { legacyObject, router } from "./Router.ts";
-import { MIGRATION_WORKFLOW } from "./Version.ts";
+import { migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 
 /**
  * A Domain model's one Durable Object class on a Worker, named after the
@@ -25,7 +28,7 @@ import { MIGRATION_WORKFLOW } from "./Version.ts";
  * `Router.ts`). A Worker declares one class per model however many
  * definitions it has, so removing a model deletes its class.
  *
- * `domainClass(random, "Billing")` declares the class the first time a model
+ * `domainClass(random, "Billing", placement)` declares the class the first time a model
  * is provided on a Worker and hands back the same one after: its definitions
  * add their routes to it, and the deploy's migration reaches it (see
  * `Migration.ts`) while a Worker upgraded from an older layout still has
@@ -72,6 +75,11 @@ export interface Classes {
   /** The binding of each route's old class, while the code still moves its objects. */
   readonly movers: Map<string, string>;
   readonly namespace: Namespace;
+  /**
+   * The jurisdiction the model's objects are kept in: a migration run's own
+   * objects, which hold pages of object ids, are kept there too.
+   */
+  readonly jurisdiction: DurableObjectJurisdiction | undefined;
   /** The migration Workflow's name, as deployed. */
   readonly workflowName: unknown;
   readonly env: Record<string, any> | undefined;
@@ -115,15 +123,35 @@ export interface Resolver {
 /** What makes job tokens: the platform's secure random source. */
 export type Random = SecureRandom.SecureRandom["Service"];
 
-/** Each model's class, per Worker. */
+/**
+ * Each model's class, per evaluation of a Worker's construction. Keyed by the
+ * evaluation's `RuntimeContext`, not the Worker: a stack that yields a Worker
+ * twice evaluates it twice on the same resource, and each evaluation collects
+ * the exports its bundle is built from, so each must declare the classes
+ * again (#3856).
+ */
 const workers = new WeakMap<object, Map<string, Classes>>();
 
-/** The migration Workflow of each Worker: one moves every model's objects. */
-const migrationWorkflows = new WeakMap<object, { readonly workflowName: unknown }>();
+/**
+ * The migration Workflows of each evaluation, by jurisdiction: one moves the
+ * objects of every model kept there, and runs and stores its instances there.
+ */
+const migrationWorkflows = new WeakMap<object, Map<string, { readonly workflowName: unknown }>>();
 
-/** The class of `modelName` on the host Worker, declared on first use. */
-export const domainClass = Effect.fn(function* (random: Random, modelName: string) {
-  const host = yield* CloudflareWorker;
+/**
+ * The class of `modelName` on the host Worker, declared on first use.
+ * `placement.jurisdiction` is where the model's objects are kept.
+ */
+export const domainClass = Effect.fn(function* (
+  random: Random,
+  modelName: string,
+  placement: Pick<ObjectPlacement, "jurisdiction"> = {},
+) {
+  const jurisdiction = placement.jurisdiction;
+  const worker = yield* CloudflareWorker;
+  // The Worker always runs its construction with one; the Worker is the
+  // fallback for a caller that provides only the host.
+  const host: object = Option.getOrElse(yield* Effect.serviceOption(RuntimeContext), () => worker);
   let models = workers.get(host);
   if (models === undefined) workers.set(host, (models = new Map()));
   let classes = models.get(modelName);
@@ -136,19 +164,27 @@ export const domainClass = Effect.fn(function* (random: Random, modelName: strin
       {},
       router(routes, movers, () => classes!),
     );
-    let workflow = migrationWorkflows.get(host);
+    let workflows = migrationWorkflows.get(host);
+    if (workflows === undefined) migrationWorkflows.set(host, (workflows = new Map()));
+    const workflowClass = migrationWorkflowClass(jurisdiction);
+    let workflow = workflows.get(workflowClass);
     if (workflow === undefined) {
       workflow = (yield* Workflow(
-        MIGRATION_WORKFLOW,
-        Effect.succeed(migration) as unknown as Effect.Effect<WorkflowImpl<any, any, unknown>>,
+        workflowClass,
+        // Its params carry object ids, so its instances stay in the jurisdiction too.
+        { jurisdiction: workflowJurisdictionOf(jurisdiction) },
+        Effect.succeed(migration(jurisdiction)) as unknown as Effect.Effect<
+          WorkflowImpl<any, any, unknown>
+        >,
       )) as { readonly workflowName: unknown };
-      migrationWorkflows.set(host, workflow);
+      workflows.set(workflowClass, workflow);
     }
     classes = {
       className,
       routes,
       movers,
       namespace,
+      jurisdiction,
       workflowName: workflow.workflowName,
       // The Worker's bindings, at runtime: the old classes' among them.
       env: Option.getOrUndefined(yield* Effect.serviceOption(WorkerEnvironment)),
