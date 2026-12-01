@@ -171,7 +171,7 @@ const check = Effect.fn(function* (file: string) {
 
     // The formula for "the rule holds", and whether an input on this path makes it false.
     const holds = yield* interpreter.truth(result, site);
-    const answer = yield* Solve.solve(solver, run, String(holds));
+    const answer = yield* Solve.solve(solver, run, holds);
     answers.push(answer._tag === "Sat" ? Object.fromEntries(answer.model) : answer._tag);
 
     // The next path flips the last choice this one made.

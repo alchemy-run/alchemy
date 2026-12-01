@@ -68,7 +68,7 @@ it.effect("the solver proves a rule on a path, or gives the input that breaks it
       Effect.gen(function* () {
         // The formula for "the rule holds", and whether any input on this path makes it false.
         const holds = yield* interpreter.truth(result, site);
-        const answer = yield* Solve.solve(solver, run, String(holds));
+        const answer = yield* Solve.solve(solver, run, holds);
         return answer._tag === "Sat" ? Object.fromEntries(answer.model) : answer._tag;
       }),
     );

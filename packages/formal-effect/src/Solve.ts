@@ -78,7 +78,8 @@ export const safe = (run: Run, declarations: ReadonlyArray<string>): ReadonlyArr
 export const solve = Effect.fn(function* (
   solver: Smt.Solver,
   run: Run,
-  condition: string,
+  /** A formula, or what `Interpreter.truth` gave: a condition the code already knows is a boolean. */
+  condition: string | boolean,
   /** Terms to read back with the inputs: the model then has each by its text. */
   reads: ReadonlyArray<Smt.Term> = [],
 ) {
@@ -104,7 +105,7 @@ export const solve = Effect.fn(function* (
   const declarations = [...run.declarations.values()];
   const base = [
     ...run.conditions,
-    Smt.not(condition),
+    Smt.not(String(condition)),
     ...safe(run, declarations),
     ...named.map((read) => `(= ${read.name} ${read.term.text})`),
   ];
