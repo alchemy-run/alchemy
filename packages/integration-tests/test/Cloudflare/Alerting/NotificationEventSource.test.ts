@@ -75,7 +75,8 @@ test.provider(
         accountId,
         webhookId: webhookIds[0]!,
       });
-      expect(webhook.url).toEqual(deliveryUrl);
+      // Cloudflare masks the URL in responses, keeping only its origin.
+      expect(webhook.url).toEqual(`${new URL(deliveryUrl).origin}/...`);
 
       // A delivery without the secret is rejected.
       yield* getWhenReady(base);
