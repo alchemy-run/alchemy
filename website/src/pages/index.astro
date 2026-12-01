@@ -24,7 +24,7 @@ const alchemySpec = installSpec("alchemy");
 // The hero terminal covers the code card's empty bottom-right corner: it
 // starts below the last line that reaches TERM_COL, so no code is hidden.
 // The code changes per host, so measure every host's version.
-const TERM_COL = 45;
+const TERM_COL = 50;
 const HOST_LINES = HOSTS.map((h) => hostSource(h.values).split("\n"));
 const TERM_LINE = Math.max(
   ...HOST_LINES.map(
@@ -942,9 +942,9 @@ const PROVIDERS = [
   }
   /* The terminal sits over the code card's empty bottom-right corner.
      --term-line / --term-col come from the host sources (see TERM_LINE) and are
-     in the code font's units (11px mono, 1.65 line-height). */
+     in the code font's units (11px mono, 1.45 line-height). */
   .v2-hero__visual {
-    --code-lh: 18.15px;
+    --code-lh: 15.95px;
     --code-header: 36px;
     /* Code and terminal share one grid cell, so the box grows to fit the
        terminal's overhang below the code card. */
@@ -967,7 +967,7 @@ const PROVIDERS = [
   }
   .v2-hero__visual :global(.v2-hero__code .alc-code-block__pre) {
     font-size: 11px;
-    line-height: 1.65;
+    line-height: 1.45;
   }
   .v2-hero__visual :global(.v2-hero__code),
   .v2-hero__visual :global(.v2-hero__term) {
