@@ -894,6 +894,7 @@ export const providers = () =>
         S3Tables.TableBucket,
         S3Tables.Namespace,
         S3Tables.Table,
+        S3Tables.StorageLensConfiguration,
         S3Vectors.VectorBucket,
         S3Vectors.Index,
         SageMaker.Model,
@@ -1752,6 +1753,9 @@ export const providers = () =>
           flociDual(S3Tables.TableBucket, () => S3Tables.TableBucketProvider()),
           flociDual(S3Tables.Namespace, () => S3Tables.NamespaceProvider()),
           flociDual(S3Tables.Table, () => S3Tables.TableProvider()),
+          flociDual(S3Tables.StorageLensConfiguration, () =>
+            S3Tables.StorageLensConfigurationProvider(),
+          ),
           flociDual(S3Vectors.VectorBucket, () => S3Vectors.VectorBucketProvider()),
           flociDual(S3Vectors.Index, () => S3Vectors.IndexProvider()),
           flociDual(SageMaker.Model, () => SageMaker.ModelProvider()),

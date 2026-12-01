@@ -13,6 +13,7 @@ export * from "./ListTablesHttp.ts";
 export * from "./Namespace.ts";
 export * from "./PutRows.ts";
 export * from "./PutRowsHttp.ts";
+export * from "./StorageLensConfiguration.ts";
 export * from "./Table.ts";
 export * from "./TableBucket.ts";
 export * from "./UpdateTableMetadataLocation.ts";
