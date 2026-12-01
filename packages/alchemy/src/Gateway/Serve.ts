@@ -11,11 +11,11 @@
  *
  * Only a gateway's bundle imports this module.
  */
-import { createHash, timingSafeEqual } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import { Mac } from "effect/crypto";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -59,13 +59,11 @@ const HOP = [
   TOKEN_HEADER,
 ];
 
-/** Whether `presented` is `secret`, compared by Node in constant time. */
-const sameSecret = (presented: string, secret: string) =>
-  Effect.sync(() => {
-    // Hashed first, so both sides are the length `timingSafeEqual` requires.
-    const digest = (value: string) => createHash("sha256").update(value).digest();
-    return timingSafeEqual(digest(presented), digest(secret));
-  });
+/** Whether `presented` is `secret`, compared in constant time. */
+const sameSecret = (presented: string, secret: string) => {
+  const bytes = new TextEncoder();
+  return Mac.timingSafeEqual(bytes.encode(presented), bytes.encode(secret));
+};
 
 const text = (body: string, status: number) => HttpServerResponse.text(body, { status });
 
@@ -227,9 +225,9 @@ export const serve = Effect.fnUntraced(function* (
     // The gateway's own token opens everything it holds. A token it made
     // for one origin opens that origin, until it expires.
     let granted: string | undefined;
-    if (!(yield* sameSecret(presented, secret))) {
+    if (!sameSecret(presented, secret)) {
       granted = url.pathname.startsWith(PROXY_PATH)
-        ? yield* originOf(secret, presented, yield* Clock.currentTimeMillis)
+        ? yield* originOf(secret, presented)
         : undefined;
       if (granted === undefined) return text("forbidden", 403);
     }

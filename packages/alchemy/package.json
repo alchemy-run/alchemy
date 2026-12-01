@@ -151,7 +151,6 @@
     "@alchemy.run/sigil": "catalog:",
     "capnweb": "catalog:",
     "fflate": "catalog:",
-    "jose": "6.2.8",
     "pathe": "catalog:",
     "picomatch": "catalog:",
     "rolldown": "catalog:",

@@ -105,7 +105,8 @@ const Bindings = Layer.mergeAll(
   ),
 );
 
-const SECRET = "the-gateway-secret";
+// As long as a real one: 32 random bytes in hex.
+const SECRET = "the-gateway-secret".padEnd(64, "0");
 const GATEWAY = "http://gateway";
 
 const flags = (runtime: boolean | undefined, gateway: boolean | undefined) =>
