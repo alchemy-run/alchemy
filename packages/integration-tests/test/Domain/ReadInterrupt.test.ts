@@ -10,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -18,6 +19,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import type * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import { simHost } from "./sim-host.ts";
@@ -191,9 +193,16 @@ const reads: ReadonlyArray<{
   { name: "refused view get", read: (api, key, atLeast) => api.HiddenTotals.get(key, { atLeast }) },
 ];
 
+/** Checks `done` until it holds, failing the test if it never does. */
+const until = (done: () => boolean) =>
+  Effect.sync(done).pipe(
+    Effect.repeat({ until: (holds) => holds, schedule: Schedule.spaced("5 millis") }),
+    Effect.timeout("5 seconds"),
+  );
+
 /**
- * Commit a write the platform never delivers, read `atLeast` it, give up
- * after 200ms, and check on the server that the read's wait stopped.
+ * Commit a write the platform never delivers, read `atLeast` it, give up once
+ * the server is waiting on it, and check on the server that the wait stopped.
  */
 const givesUp = Effect.fn(function* (
   key: string,
@@ -205,15 +214,17 @@ const givesUp = Effect.fn(function* (
   const receipt = yield* api.Increment({ id: key, by: 1 });
   const atLeast = { stream: receipt.stream, version: receipt.version };
   const before = polls.get(key) ?? 0;
-  const result = yield* read(atLeast).pipe(Effect.timeout("200 millis"), Effect.flip);
-  expect(result).toMatchObject({ _tag: "TimeoutError" });
-  const atGiveUp = polls.get(key) ?? 0;
-  // The server was waiting: it polled the key while the client did.
-  expect(atGiveUp - before).toBeGreaterThan(2);
-  yield* Effect.sleep("600 millis");
-  // A poll may be in flight as the client gives up; none start after.
-  expect((polls.get(key) ?? 0) - atGiveUp).toBeLessThanOrEqual(1);
+  const reading = yield* Effect.forkChild(read(atLeast));
+  // The server is waiting: it polls the key while the client does.
+  yield* until(() => (polls.get(key) ?? 0) - before > 2);
+  yield* Fiber.interrupt(reading);
+  expect(Exit.hasInterrupts(yield* Fiber.await(reading))).toBe(true);
+  yield* until(() => ended.has(key));
   expect(ended.get(key)).toEqual({ interrupted: true });
+  const atEnd = polls.get(key) ?? 0;
+  yield* Effect.sleep("600 millis");
+  // A poll may be in flight as the handler ends; none start after.
+  expect((polls.get(key) ?? 0) - atEnd).toBeLessThanOrEqual(1);
 });
 
 const InProcess = (platform: ReturnType<typeof held>["layer"]) =>
