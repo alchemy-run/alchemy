@@ -46,7 +46,6 @@ export interface KmsReceiptKeyOptions extends KeptKeyOptions {}
  * import * as GCP from "@alchemy.run/gcp";
  * import * as Effect from "effect/Effect";
  * import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
  *
  * export const ReceiptRootKey = Effect.gen(function* () {
  *   const keyRing = yield* GCP.KMS.KeyRing("Receipts", { location: "us-central1" });
@@ -103,11 +102,10 @@ export const KmsReceiptKey = <E = never, R = never>(
               additionalAuthenticatedData: PURPOSE,
             }).pipe(Effect.mapError(failed));
             if (opened.plaintext === undefined) return yield* missing();
-            // The SDK redacts a decrypted plaintext.
+            // Cloud KMS decodes the plaintext as a secret (`Redacted`).
+            const plaintext: string | Redacted.Redacted<string> = opened.plaintext;
             return fromBase64(
-              Redacted.isRedacted(opened.plaintext)
-                ? Redacted.value(opened.plaintext)
-                : opened.plaintext,
+              Redacted.isRedacted(plaintext) ? Redacted.value(plaintext) : plaintext,
             );
           })) as unknown as (
           wrapped: Uint8Array<ArrayBuffer>,

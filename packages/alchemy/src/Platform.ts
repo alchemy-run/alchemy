@@ -36,7 +36,7 @@ import type { Provider, ProviderCollectionLike } from "./Provider.ts";
 import { omitRenamePolicy } from "./Rename.ts";
 import { Resource, type ResourceLike } from "./Resource.ts";
 import type { Rpc } from "./Rpc.ts";
-import { ServerHost, type ProcessContext } from "./Runtime/Process.ts";
+import { ServerHost, type ProcessContext } from "./Runtime/ServerHost.ts";
 import {
   CurrentRuntimeContext,
   RuntimeContext,

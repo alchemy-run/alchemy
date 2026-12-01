@@ -940,8 +940,6 @@ const held = (
     }
     return value;
   };
-  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
-  if (Effect.isEffect(client)) return guard(client);
   if (typeof client !== "function" && (typeof client !== "object" || client === null)) {
     return client;
   }
@@ -964,6 +962,18 @@ const held = (
     methods.set(prop, { from: value, to });
     return to;
   };
+  if (Effect.isEffect(client)) {
+    // An Effect client may carry members too (a secret's `get` and `raw`).
+    // The held Effect answers for its own fields; the rest are the client's,
+    // held like any other client's members.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
+    const effect = guard(client) as object;
+    return new Proxy(effect, {
+      get: (target, prop, receiver) =>
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
+        prop in target ? Reflect.get(target, prop, receiver) : member(client, prop, client),
+    });
+  }
   return new Proxy(
     client,
     typeof client === "function"

@@ -109,9 +109,9 @@ catalog:
   # npm `latest` (v1): what create-cloudflare templates and framework docs
   # install. The examples and Website fixtures use it as their users do.
   "@cloudflare/vite-plugin": "^1.70.0"
-  "@flue/runtime": "^2.3.0"
-  "@flue/sdk": "^2.3.0"
-  "@flue/vite": "^2.3.0"
+  "@flue/runtime": "^2.3.1"
+  "@flue/sdk": "^2.3.1"
+  "@flue/vite": "^2.3.1"
   # examples/cloudflare-agents; the MCP SDK is an exact peer of `agents`.
   agents: "^0.29.0"
   "@modelcontextprotocol/sdk": "1.32.1"
@@ -206,7 +206,7 @@ catalog:
   miniflare: "^4.20260730.0"
   mongodb: "^6.10.0"
   mysql2: "^3.24.2"
-  next: "16.4.3"
+  next: "16.4.6"
   nitro: "^3.0.260415-beta"
   nitropack: "2.13.5"
   npm-run-all2: "^8.0.4"
