@@ -540,6 +540,7 @@ export const providers = () =>
         ECR.Image,
         ECR.RegistryPolicy,
         ECR.Repository,
+        ECRPublic.PremiumRepository,
         ECRPublic.PublicRepository,
         ECS.CapacityProvider,
         ECS.Cluster,
@@ -1766,6 +1767,7 @@ export const providers = () =>
           flociDual(Amplify.App, () => Amplify.AppProvider()),
           flociDual(Amplify.Branch, () => Amplify.BranchProvider()),
           flociDual(ECRPublic.PublicRepository, () => ECRPublic.PublicRepositoryProvider()),
+          flociDual(ECRPublic.PremiumRepository, () => ECRPublic.PremiumRepositoryProvider()),
           flociDual(VpcLattice.ServiceNetwork, () => VpcLattice.ServiceNetworkProvider()),
           flociDual(VpcLattice.Service, () => VpcLattice.ServiceProvider()),
           flociDual(VpcLattice.ServiceNetworkVpcAssociation, () =>
