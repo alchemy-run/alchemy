@@ -10,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -18,6 +19,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import type * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import { simHost } from "./sim-host.ts";
@@ -193,7 +195,7 @@ const reads: ReadonlyArray<{
 
 /**
  * Commit a write the platform never delivers, read `atLeast` it, give up
- * after 200ms, and check on the server that the read's wait stopped.
+ * once the server has polled for it a few times, and check on the server that the read's wait stopped.
  */
 const givesUp = Effect.fn(function* (
   key: string,
@@ -205,11 +207,16 @@ const givesUp = Effect.fn(function* (
   const receipt = yield* api.Increment({ id: key, by: 1 });
   const atLeast = { stream: receipt.stream, version: receipt.version };
   const before = polls.get(key) ?? 0;
-  const result = yield* read(atLeast).pipe(Effect.timeout("200 millis"), Effect.flip);
-  expect(result).toMatchObject({ _tag: "TimeoutError" });
+  const pending = yield* Effect.forkChild(read(atLeast));
+  // Give up once the server has polled the key a few times: proof it was
+  // waiting. A fixed timeout instead raced the server's first polls on a busy machine.
+  const polled = yield* Effect.sync(() => (polls.get(key) ?? 0) - before).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("5 millis"), until: (n) => n > 2, times: 1_000 }),
+  );
+  expect(polled).toBeGreaterThan(2);
+  const exit = yield* Fiber.interrupt(pending).pipe(Effect.andThen(Fiber.await(pending)));
+  expect(Exit.hasInterrupts(exit)).toBe(true);
   const atGiveUp = polls.get(key) ?? 0;
-  // The server was waiting: it polled the key while the client did.
-  expect(atGiveUp - before).toBeGreaterThan(2);
   yield* Effect.sleep("600 millis");
   // A poll may be in flight as the client gives up; none start after.
   expect((polls.get(key) ?? 0) - atGiveUp).toBeLessThanOrEqual(1);
