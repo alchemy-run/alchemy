@@ -18,11 +18,9 @@ export default S3TablesBindingsFunction.make(
     functionUrl: true,
   },
   Effect.gen(function* () {
-    // Deterministic names so a crashed previous run is reconciled (observed
-    // and reused) instead of orphaned by a fresh random instance suffix.
-    const bucket = yield* S3Tables.TableBucket("BindingsTableBucket", {
-      name: "alchemy-s3tables-bindings",
-    });
+    // The engine names the bucket: S3 keeps the name of a deleted bucket that
+    // PutRows wrote to for several minutes, so a fixed one fails the next run.
+    const bucket = yield* S3Tables.TableBucket("BindingsTableBucket", {});
     const namespace = yield* S3Tables.Namespace("BindingsNamespace", {
       tableBucket: bucket.tableBucketArn,
       namespace: "bindings",
