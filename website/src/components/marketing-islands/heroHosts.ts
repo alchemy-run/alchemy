@@ -17,10 +17,7 @@
  */
 export const HOST_TEMPLATE = `export default ⟨0⟩(
   "Api", { main: import.meta.url⟨1⟩ },
-  Effect.gen(function* () {
-    const bank = yield* CustomerApi;
-    return { fetch: bank.fetch };
-  }).pipe(Effect.provide(⟨2⟩)),
+  CustomerApi.pipe(Effect.provide(⟨2⟩)),
 );
 
 export class FraudReview extends AI.Process("FraudReview")\`
@@ -127,10 +124,7 @@ export const HOST_TEMPLATE_COMPACT = `export default ⟨0⟩(
     main: import.meta.url,
     ⟨1⟩
   },
-  Effect.gen(function* () {
-    const bank = yield* CustomerApi;
-    return { fetch: bank.fetch };
-  }).pipe(Effect.provide(⟨2⟩)),
+  CustomerApi.pipe(Effect.provide(⟨2⟩)),
 );
 
 export class FraudReview extends
