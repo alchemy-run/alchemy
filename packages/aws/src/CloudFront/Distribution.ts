@@ -511,8 +511,13 @@ export interface Distribution extends Resource<
     url: string;
     /**
      * Route 53 hosted zone ID for alias records that target this
-     * distribution. It depends on the partition: `Z2FDTNDATAQYW2` in `aws`,
-     * `Z3RFFRIM2A3IF5` in `aws-cn` and `Z02010231DDS20FNRTLEC` in `aws-eusc`.
+     * distribution. It depends on the partition:
+     * [`Z2FDTNDATAQYW2`](https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html)
+     * in `aws`,
+     * [`Z3RFFRIM2A3IF5`](https://docs.amazonaws.cn/en_us/aws/latest/userguide/route53.html)
+     * in `aws-cn` and
+     * [`Z02010231DDS20FNRTLEC`](https://docs.aws.eu/esc/latest/userguide/route53.html)
+     * in `aws-eusc`.
      */
     hostedZoneId: string;
     /**

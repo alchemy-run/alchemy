@@ -62,10 +62,13 @@ export const managedPolicyArn = (partition: Partition, name: string) =>
 export const cloudFrontHostedZoneId = (partition: Partition): string => {
   switch (partition) {
     case "aws-cn":
+      // https://docs.amazonaws.cn/en_us/aws/latest/userguide/route53.html
       return "Z3RFFRIM2A3IF5";
     case "aws-eusc":
+      // https://docs.aws.eu/esc/latest/userguide/route53.html
       return "Z02010231DDS20FNRTLEC";
     default:
+      // https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html
       return "Z2FDTNDATAQYW2";
   }
 };
