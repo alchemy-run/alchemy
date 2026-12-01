@@ -19,17 +19,7 @@ const stack = beforeAll(deploy(Stack), { timeout: 600_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
 
 const { executeWhenReady } = Test;
-/** A short hash of the stage: a worktree's stage is too long for a sandbox name. */
-const stageHash = (stage: string) => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < stage.length; i++) {
-    hash ^= stage.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6);
-};
-
-const user = `user-${stageHash(Test.defaultStage())}`;
+const user = `user-${Test.defaultStage()}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
 
 const run = (url: string, command: string) =>
   executeWhenReady(
