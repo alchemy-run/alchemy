@@ -24,10 +24,19 @@ import * as View from "./View.ts";
 export interface AtLeast {
   readonly stream: string;
   readonly version: number;
+  /**
+   * The Api's signature of this write, when it signs receipts (`Domain.ReceiptKey`).
+   * A caller `validate` refuses waits only for writes with a valid signature.
+   */
+  readonly sig?: string;
 }
 
 /** A receipt on the wire. */
-const Receipt = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+const Receipt = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 
 /** `atLeast` on the wire: one receipt, or several. @internal */
 export const AtLeastJson = Schema.Union([Receipt, Schema.Array(Receipt)]);
