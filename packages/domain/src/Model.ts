@@ -1,3 +1,4 @@
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,7 +44,6 @@ import {
   type Json,
   type ListRange,
   type ModelHost,
-  fingerprintOf,
   Platform,
   type PolicyStore,
   type ProjectionStore,
@@ -1398,7 +1398,7 @@ const aggregateClient = (
           // before sealing (a fresh IV per send), counting sealed values by subject.
           const fingerprint =
             options?.commandId !== undefined
-              ? yield* fingerprintOf(Vault.withoutSealed(unsealed))
+              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
               : undefined;
           const encoded = yield* settle(unsealed);
           const result = yield* store.send(
