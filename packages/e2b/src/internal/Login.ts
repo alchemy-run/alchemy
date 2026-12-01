@@ -208,7 +208,7 @@ const Me = Schema.Struct({
       projects: Schema.Array(
         Schema.Struct({
           id: Schema.String,
-          public_id: Schema.optional(Schema.NullOr(Schema.String)),
+          public_id: Schema.String.pipe(Schema.NullOr, Schema.optional),
           control_plane_domain: Schema.String,
         }),
       ),
