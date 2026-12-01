@@ -4,6 +4,7 @@ import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
@@ -23,8 +24,11 @@ const entry = new URL(
  * Function's URL and a token, and its bindings call the ones it holds.
  *
  * A Web Function streams requests and responses in both directions, so it
- * suits large bodies. Its environment is capped at 4 KB, which bounds how
- * many credentials one gateway can hold.
+ * suits large bodies. In our measurements Lambda sent each response at about
+ * 8 MiB/s, however many were in flight. One request lasts at most 15
+ * minutes, and Lambda ends a longer one without an error, so a transfer
+ * through `Gateway.proxy` that takes longer arrives short. Its environment
+ * is capped at 4 KB, which bounds how many credentials one gateway can hold.
  *
  * @layer
  * @product WebFunction
@@ -49,6 +53,11 @@ export const SandboxGateway = Layer.effect(
               main: entry,
               // The gateway checks the sandbox's token itself.
               authType: "ApplicationManaged",
+              // A forwarded transfer (a clone, an upload) is one request, and
+              // Lambda ends a request at its timeout without an error: the
+              // sandbox reads a short body as a whole one. The longest
+              // Lambda allows.
+              timeout: Duration.minutes(15),
               // Packed like every bound value, so the secret survives the
               // function's plain-string environment.
               env: { [Gateway.TOKEN_KEY]: secret.text.pipe(Output.map(packEnvValue)) },

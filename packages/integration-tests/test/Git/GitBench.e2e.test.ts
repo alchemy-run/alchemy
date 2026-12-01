@@ -1291,6 +1291,53 @@ test.skipIf(skipBench || !process.env.GIT_TEST_GATEWAY)(
       }
     }
 
+    // The same pack as one raw request, so the host's time to its first
+    // byte and the transfer after it are told apart; then four at once, to
+    // tell a limit on each response from one on the path.
+    const fetchPack = (remote: string) => `
+      printf '0032want %s\\n00000009done\\n' "$(git -C seed rev-parse HEAD)" > want.bin
+      curl -sS -o /dev/null --data-binary @want.bin \\
+        -H 'content-type: application/x-git-upload-pack-request' \\
+        \${GIT_CONFIG_VALUE_0:+-H "$GIT_CONFIG_VALUE_0"} \\
+        -w '%{http_code} %{time_starttransfer} %{time_total} %{size_download}\\n' \\
+        '${remote}/git-upload-pack'`;
+    const transfer = (line: string) => {
+      const [status, first, total, bytes] = line.trim().split(" ").map(Number) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      const size = bytes / 1024 / 1024;
+      return `${status}: first byte ${first.toFixed(2)}s, then ${size.toFixed(0)} MiB in ${(total - first).toFixed(2)}s (${(size / (total - first)).toFixed(1)} MiB/s)`;
+    };
+    for (const [path, remote] of Object.entries(repos)) {
+      yield* measure(`pack, one request — ${path}`, mustSh(tmp, fetchPack(remote)), (result) =>
+        transfer(result.stdout),
+      );
+      yield* measure(
+        `pack, four requests at once — ${path}`,
+        mustSh(tmp, `for i in 1 2 3 4; do (${fetchPack(remote)}) & done; wait`),
+        (result) => result.stdout.trim().split("\n").map(transfer).join(" | "),
+      );
+    }
+
+    // A reader slower than the host, so the response outlasts a gateway
+    // host's default request timeout (a Lambda Web Function's is 30
+    // seconds, and it ends the body there without an error). The pack must
+    // still arrive whole.
+    yield* measure(
+      "pack, read at 1 MiB/s — gateway",
+      mustSh(
+        tmp,
+        `
+        ${fetchPack(repos.gateway).replace("-o /dev/null", "-o slow.bin --limit-rate 1M")}
+        git init -q slow && tail -c +9 slow.bin | git -C slow index-pack --stdin >/dev/null
+        `,
+      ),
+      (result) => transfer(result.stdout),
+    );
+
     // Small clones in parallel, three rounds each: the first round through
     // the gateway includes any instances it has to start.
     const small = {
