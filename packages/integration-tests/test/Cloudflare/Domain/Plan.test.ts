@@ -6,6 +6,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import EuWorker from "./fixtures/eu-worker.ts";
+import MixedWorker from "./fixtures/mixed-jurisdiction-worker.ts";
 import Worker from "./fixtures/unrestricted-worker.ts";
 
 const { test } = Test.make({
@@ -48,6 +50,42 @@ describe(
           expect(terms.find((term) => term.id === "Policy:StartMirror")?.host).toBe(
             "Counters.StartMirrorPolicy",
           );
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
+      "a model's migration Workflow is in the model's jurisdiction (#3871)",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          /** Each migration Workflow the plan creates, and the jurisdiction it is created in. */
+          const migrations = (worker: typeof Worker | typeof EuWorker | typeof MixedWorker) =>
+            Effect.map(
+              stack.plan(
+                Effect.gen(function* () {
+                  return { worker: yield* worker };
+                }),
+              ),
+              (plan) =>
+                Object.fromEntries(
+                  Object.values(plan.resources).flatMap((node) =>
+                    node.action === "create" &&
+                    node.resource.Type === "Cloudflare.Workflow" &&
+                    node.resource.LogicalId.startsWith("AlchemyDomainMigration")
+                      ? [[node.resource.LogicalId, node.props.jurisdiction ?? "none"]]
+                      : [],
+                  ),
+                ),
+            );
+          expect(yield* migrations(Worker)).toEqual({ AlchemyDomainMigration: "none" });
+          expect(yield* migrations(EuWorker)).toEqual({ AlchemyDomainMigrationEu: "eu" });
+          // One Workflow per jurisdiction: each model's object ids stay in its own.
+          expect(yield* migrations(MixedWorker)).toEqual({
+            AlchemyDomainMigration: "none",
+            AlchemyDomainMigrationEu: "eu",
+          });
           yield* stack.destroy();
         }),
       { timeout: 180_000 },
