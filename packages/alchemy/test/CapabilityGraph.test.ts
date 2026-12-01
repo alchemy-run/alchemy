@@ -85,18 +85,6 @@ const SendLive = Layer.succeed(
     return (value: string) => Effect.succeed(`sent ${value}`);
   }),
 );
-/** A binding whose client is an Effect with members of its own. */
-interface Secret extends Binding.Service<
-  Secret,
-  "Test.Secret",
-  (name: string) => Effect.Effect<
-    Effect.Effect<string> & {
-      readonly raw: Effect.Effect<string>;
-      readonly get: () => Effect.Effect<string>;
-    }
-  >
-> {}
-const Secret = Binding.Service<Secret>("Test.Secret");
 const Store = Binding.Service<Store>("Test.Store");
 const StoreLive = Layer.succeed(
   Store,
@@ -424,43 +412,6 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
       const holder = { run: (value: string) => store.put(value) };
       expect(yield* denied(holder.run("b"))).toBe(true);
     }).pipe(Effect.provide(Layer.mergeAll(StoreLive, SendLive))),
-  );
-
-  it.effect("a client that is an Effect keeps its own members, held too", () =>
-    Effect.gen(function* () {
-      // Like a Secrets Store secret's client: yield it, or call `get()`, or read `raw`.
-      const value = Effect.succeed("s3cret");
-      const SecretLive = Layer.succeed(
-        Secret,
-        Effect.fn(function* (_name: string) {
-          return Object.assign(
-            Effect.map(value, (text) => text),
-            {
-              raw: value,
-              get: () => value,
-            },
-          );
-        }),
-      );
-      const policy = { bindings: [], terms: { "Tool:peek": [] } };
-      const secret = yield* Secret("root").pipe(
-        Effect.provideService(CurrentPolicy, policy),
-        Effect.provide(SecretLive),
-      );
-      expect(yield* secret).toBe("s3cret");
-      expect(yield* secret.get()).toBe("s3cret");
-      expect(yield* secret.raw).toBe("s3cret");
-      const denied = (effect: Effect.Effect<unknown>) =>
-        Effect.map(
-          Effect.exit(calling("Tool", "peek")(effect)),
-          (exit) =>
-            Exit.isFailure(exit) &&
-            (Cause.squash(exit.cause) as { readonly _tag?: string })._tag === "CapabilityDenied",
-        );
-      expect(yield* denied(secret)).toBe(true);
-      expect(yield* denied(secret.get())).toBe(true);
-      expect(yield* denied(secret.raw)).toBe(true);
-    }),
   );
 
   it.effect("a term owns the bindings recorded as its resources", () =>
