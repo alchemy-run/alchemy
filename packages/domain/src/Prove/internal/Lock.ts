@@ -1,5 +1,6 @@
 import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
 import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
 import * as Source from "@alchemy.run/formal-effect/Source";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import * as Value from "@alchemy.run/formal-effect/Value";
@@ -7,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Aggregate from "../../Aggregate.ts";
-import * as Check from "./Check.ts";
 import * as Engine from "./Engine.ts";
 import * as Paths from "./Paths.ts";
 
@@ -98,7 +98,7 @@ const compare = Effect.fn(function* (
     prefix = Value.nextPrefix(run.taken);
     if (read._tag === "Unread") return { _tag: "Unknown", reason: read.reason } as const;
     if (read._tag === "Infeasible" || read.formula === "true") continue;
-    const answer = yield* Check.solve(solver, run, read.formula);
+    const answer = yield* Solve.solve(solver, run, read.formula);
     if (answer._tag === "Unsat") continue;
     if (answer._tag === "Unknown") {
       unknown = answer.reason;

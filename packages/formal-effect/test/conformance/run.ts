@@ -1,19 +1,21 @@
-import * as Prove from "@alchemy.run/domain/Prove";
+import * as Prove from "@alchemy.run/formal-effect/Prove";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as Schema from "effect/Schema";
 import type { Group } from "./cases.ts";
+import { declares } from "./declared.ts";
 
 // Every function of the library the prover reads, in every way it is called,
 // on a grid of inputs. `conformance/cases.ts` is the table; this writes one
-// aggregate for each group of it, has the prover read the aggregate, and has
-// the real code run on inputs of every path. Each expression is read on
+// file of functions for each group of it, has the prover read each function,
+// and has the real code run on inputs of every path. Each expression is read on
 // inputs the prover knows and on inputs the solver holds, pinned to the same
 // values: the result has to be the real one both ways.
 
-/** How many expressions one command computes. Fewer keeps the paths of a branching one apart. */
+/** How many expressions one function computes. Fewer keeps the paths of a branching one apart. */
 const CHUNK = 8;
 
 const MODULES = [
@@ -36,7 +38,7 @@ const MODULES = [
 
 export const PRELUDE = [
   "// @ts-nocheck",
-  `import * as Domain from "@alchemy.run/domain";`,
+  `import * as Domain from "./declared.ts";`,
   ...MODULES.map((module) => `import * as ${module} from "effect/${module}";`),
   `import * as BigInts from "effect/BigInt";`,
   ...[
@@ -109,11 +111,10 @@ export const chunksOf = (group: Group): ReadonlyArray<Chunk> => {
 /** What a file that imports none of the library's modules starts with. */
 const BARE = [
   "// @ts-nocheck",
-  `import * as Domain from "@alchemy.run/domain";`,
+  `import * as Domain from "./declared.ts";`,
   `import * as Schema from "effect/Schema";`,
   `import * as Effect from "effect/Effect";`,
   `const Small = Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }));`,
-  `export class Done extends Domain.Event("Done", { results: Schema.Unknown }) {}`,
 ];
 
 export const sourceOf = (group: Group, chunks: ReadonlyArray<Chunk>): string =>
@@ -121,19 +122,7 @@ export const sourceOf = (group: Group, chunks: ReadonlyArray<Chunk>): string =>
     ...(group.bare ? BARE : PRELUDE),
     ...(group.prelude ?? []),
     `const PINS = ${group.pins};`,
-    `const input = { id: Schema.String, pick: Schema.Literals(PINS.map((_, index) => index)), ${group.input} };`,
-    ...chunks.map(
-      ({ command }) =>
-        `export class ${command} extends Domain.Command("${command}", { input, events: [Done] }) {}`,
-    ),
-    `export class Bench extends Domain.Aggregate("Bench", {`,
-    `  id: Schema.String,`,
-    `  state: Schema.Struct({ runs: Schema.Int }),`,
-    `  initial: { runs: 0 },`,
-    `  invariants: { NeverBelowZero: (bench) => bench.runs >= 0 },`,
-    `  commands: [${chunks.map(({ command }) => command).join(", ")}],`,
-    `  keyOf: (command) => command.id,`,
-    `  decide: {`,
+    `export const Input = Schema.Struct({ id: Schema.String, pick: Schema.Literals(PINS.map((_, index) => index)), ${group.input} });`,
     ...chunks.map(({ command, known, expressions }) => {
       const results = expressions
         .map(
@@ -141,17 +130,14 @@ export const sourceOf = (group: Group, chunks: ReadonlyArray<Chunk>): string =>
             `r${index}: ${group.effectful ? `yield* (${expression})` : `(${expression})`}`,
         )
         .join(", ");
-      const body = `const pin = PINS[command.pick]; if (${group.differs}) return []; ${group.bind(known)} return [new Done({ results: { ${results} } })];`;
+      const body = `const pin = PINS[command.pick]; if (${group.differs}) return null; ${group.bind(known)} return { ${results} };`;
       return group.effectful
-        ? `    ${command}: Effect.fn(function* (_bench, command) { ${body} }),`
-        : `    ${command}: (_bench, command) => { ${body} },`;
+        ? `export const ${command} = Effect.fn(function* (command) { ${body} });`
+        : `export const ${command} = (command) => { ${body} };`;
     }),
-    `  },`,
-    `  evolve: { Done: (bench) => ({ runs: bench.runs + 1 }) },`,
-    `}) {}`,
   ].join("\n");
 
-/** One test for each group: its aggregate is written, read and compared. */
+/** One test for each group: its functions are written, read and compared. */
 export const check = (groups: ReadonlyArray<Group>): void => {
   for (const group of groups)
     it.effect(
@@ -162,18 +148,21 @@ export const check = (groups: ReadonlyArray<Group>): void => {
           const path = yield* Path.Path;
           const chunks = chunksOf(group);
           const directory = yield* path.fromFileUrl(new URL("./", import.meta.url));
-          const file = path.join(directory, `${group.name}.generated.aggregate.ts`);
+          const file = path.join(directory, `${group.name}.generated.ts`);
           yield* fs.writeFileString(file, sourceOf(group, chunks));
           yield* Effect.addFinalizer(() =>
             process.env.KEEP_GENERATED ? Effect.void : Effect.ignore(fs.remove(file)),
           );
           const url = yield* path.toFileUrl(file);
           const fixture: {
-            readonly Bench: Parameters<typeof Prove.report>[0];
+            readonly Input: Schema.Top;
             readonly [name: string]: unknown;
           } = yield* Effect.promise(() => import(/* @vite-ignore */ url.href));
-          const report = yield* Prove.report(fixture.Bench, {
+          const reports = yield* Prove.functions({
             source: url,
+            functions: Object.fromEntries(chunks.map(({ command }) => [command, fixture.Input])),
+            clock: true,
+            declares,
             opaque: (group.opaque ?? []).map(
               (name) => fixture[name] as (...args: ReadonlyArray<never>) => unknown,
             ),
@@ -182,64 +171,56 @@ export const check = (groups: ReadonlyArray<Group>): void => {
             yield* fs.writeFileString(
               path.join(process.env.CONFORMANCE_DUMP, `probe-${group.name}.json`),
               JSON.stringify(
-                {
-                  agreement: report.agreement,
-                  unread: report.unread,
-                  commands: report.commands,
-                  chunks,
-                },
+                { reports, chunks },
                 (_, value) => (typeof value === "bigint" ? String(value) : value),
                 1,
               ),
             );
-          // What was not read, with the expressions the command computes.
+          // What was not read, with the expressions the function computes.
           const stopped = new Map(
             chunks.flatMap((chunk) => (chunk.unread ? [[chunk.command, chunk]] : [])),
           );
           // A form the prover does not read is reported, with the reason the table gives.
-          const misreported = report.commands.flatMap((command) => {
-            const chunk = stopped.get(command.command);
+          const misreported = reports.flatMap((report) => {
+            const chunk = stopped.get(report.name);
             if (!chunk?.unread) return [];
-            const reason = "reason" in command.schema ? command.schema.reason : "";
-            return command.schema._tag === "NotTranslated" && chunk.unread.test(reason)
+            const reason = report.unread[0]?.reason ?? "";
+            return report.unread.length > 0 && chunk.unread.test(reason)
               ? []
-              : [{ expression: chunk.expressions[0], verdict: command.schema._tag, reason }];
+              : [{ expression: chunk.expressions[0], read: report.unread.length === 0, reason }];
           });
           expect(misreported).toEqual([]);
           const misused = new Set(chunks.flatMap((chunk) => (chunk.misuse ? [chunk.command] : [])));
-          const unread = report.commands.flatMap((command) =>
-            command.schema._tag === "Proved" ||
-            command.schema._tag === "Bounded" ||
-            stopped.has(command.command) ||
-            misused.has(command.command)
+          const unread = reports.flatMap((report) =>
+            (report.complete && report.unread.length === 0) ||
+            stopped.has(report.name) ||
+            misused.has(report.name)
               ? []
               : [
                   {
-                    command: command.command,
-                    verdict: command.schema._tag,
-                    reason: "reason" in command.schema ? command.schema.reason : undefined,
-                    expressions: chunks.find((chunk) => chunk.command === command.command)
-                      ?.expressions,
+                    function: report.name,
+                    complete: report.complete,
+                    reason: report.unread[0]?.reason,
+                    expressions: chunks.find((chunk) => chunk.command === report.name)?.expressions,
                   },
                 ],
           );
           expect(unread).toEqual([]);
           // A misuse is code TypeScript refuses, outside what the prover answers for: the real code may
           // throw on it, or curry it where the prover reads it at once. Only that it is read or reported is held.
-          const ofMisuse = (reason: string) =>
-            [...misused].some((command) => reason.includes(`read ${command} `));
-          expect(
-            report.agreement.differs
-              .filter((reason) => !ofMisuse(reason))
-              .map((reason) => reason.slice(0, 400)),
-          ).toEqual([]);
+          const differs = reports.flatMap((report) =>
+            misused.has(report.name) ? [] : report.differs.map((reason) => reason.slice(0, 400)),
+          );
+          expect(differs).toEqual([]);
           // A path that takes the items of a hash set in an order the real one does not give
           // cannot be run: the order the real one gives is compared on its own path.
           // A misuse the real code cannot run to its end is not compared: the prover reported it, or read it as a value.
+          const sum = (count: (report: Prove.Report) => number) =>
+            reports.reduce((total, report) => total + count(report), 0);
           if (misused.size === 0)
-            expect(report.agreement.uncompared - report.agreement.unordered).toBe(0);
+            expect(sum((report) => report.uncompared - report.unordered)).toBe(0);
           if (chunks.some((chunk) => !chunk.unread && !chunk.misuse))
-            expect(report.agreement.compared).toBeGreaterThan(0);
+            expect(sum((report) => report.compared)).toBeGreaterThan(0);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       600_000,
     );

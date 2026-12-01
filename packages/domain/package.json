@@ -85,8 +85,7 @@
   "scripts": {
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts",
-    "test": "vitest run",
-    "test:coverage": "MISUSE=1 vitest run --coverage"
+    "test": "vitest run"
   },
   "dependencies": {
     "@alchemy.run/formal-effect": "workspace:*"
@@ -105,7 +104,6 @@
     "@effect/vitest": "catalog:",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
-    "@vitest/coverage-v8": "5.0.4",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:",

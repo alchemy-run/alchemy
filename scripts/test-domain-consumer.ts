@@ -30,7 +30,9 @@ class ConsumerFailed extends Data.TaggedError("ConsumerFailed")<{ readonly messa
 
 const REGISTRY = "https://pkg.alchemy.run";
 const PACKAGES = ["@alchemy.run/domain", "alchemy"] as const;
-/** What the consumer's test needs besides the two packages, at the versions the workspace has. */
+/** Installed from the pack when it is in it; otherwise the version Domain names is. */
+const DEPENDENCIES = ["@alchemy.run/formal-effect"] as const;
+/** What the consumer's test needs besides the packages, at the versions the workspace has. */
 const TOOLS = ["effect", "@effect/platform-node", "@effect/vitest", "vitest"] as const;
 
 const Manifest = Schema.Struct({
@@ -64,6 +66,10 @@ const sources = Effect.fn(function* (root: string, tag: Option.Option<string>) {
     const packed = manifest.packages.find((entry) => entry.name === name);
     if (!packed) return undefined;
     urls[name] = `${manifest.registry}/${name}/-/${packed.sha256}.tgz`;
+  }
+  for (const name of DEPENDENCIES) {
+    const packed = manifest.packages.find((entry) => entry.name === name);
+    if (packed) urls[name] = `${manifest.registry}/${name}/-/${packed.sha256}.tgz`;
   }
   return urls;
 });

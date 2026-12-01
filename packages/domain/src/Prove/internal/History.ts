@@ -1,6 +1,7 @@
 import * as Compare from "@alchemy.run/formal-effect/Compare";
 import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
 import type * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import type { Eval, Module, Node, V } from "@alchemy.run/formal-effect/Value";
 import * as Value from "@alchemy.run/formal-effect/Value";
@@ -241,7 +242,7 @@ export const compaction = Effect.fn(function* (
                   version,
                 ),
               );
-              if (Check.canon(after) === Check.canon(state))
+              if (Solve.canon(after) === Solve.canon(state))
                 return Check.notConfirmed(
                   `the solver found ${Symbolic.show(state)}, but the real roll-up folds back to it`,
                 );
@@ -573,7 +574,7 @@ const differing = Effect.fn(function* (
                 found.add(key);
                 continue;
               }
-              const answer = yield* Check.solve(solver, run, same);
+              const answer = yield* Solve.solve(solver, run, same);
               if (answer._tag !== "Unsat") found.add(key);
             }
           }),

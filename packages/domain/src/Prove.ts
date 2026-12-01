@@ -1,5 +1,6 @@
 import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
 import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
 import * as Source from "@alchemy.run/formal-effect/Source";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import * as Value from "@alchemy.run/formal-effect/Value";
@@ -22,7 +23,6 @@ import type * as Aggregate from "./Aggregate.ts";
 import type * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
 import type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
-import * as Check from "./Prove/internal/Check.ts";
 import * as Engine from "./Prove/internal/Engine.ts";
 import * as History from "./Prove/internal/History.ts";
 import * as Induction from "./Prove/internal/Induction.ts";
@@ -262,7 +262,7 @@ export const report = (
     >;
     const solver = yield* Smt.solver;
     const interpreter = Engine.interpreter(loader);
-    interpreter.current.feasible = Check.feasible(solver);
+    interpreter.current.feasible = Solve.feasible(solver);
 
     const own = yield* Induction.rows(solver, interpreter, aggregate, definition);
     // Each decision that records on the aggregate is one more command its rules must survive.
@@ -641,7 +641,7 @@ export const decisionReport = (
     loader.adopt(decision);
     const solver = yield* Smt.solver;
     const interpreter = Engine.interpreter(loader);
-    interpreter.current.feasible = Check.feasible(solver);
+    interpreter.current.feasible = Solve.feasible(solver);
     const impl = yield* decisionAt(loader, interpreter, decision, options.source);
     const row = yield* Induction.decisionRow(solver, interpreter, impl);
     const aggregates = [...new Set(Object.values(impl.reads))].filter(
@@ -847,7 +847,7 @@ export const compactionReport = (
     loader.adopt(compaction);
     const solver = yield* Smt.solver;
     const interpreter = Engine.interpreter(loader);
-    interpreter.current.feasible = Check.feasible(solver);
+    interpreter.current.feasible = Solve.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
     const written = History.compactionIn(modules, compaction);
@@ -1017,7 +1017,7 @@ export const rewriteReport = (
     loader.adopt(rewrite);
     const solver = yield* Smt.solver;
     const interpreter = Engine.interpreter(loader);
-    interpreter.current.feasible = Check.feasible(solver);
+    interpreter.current.feasible = Solve.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
     const written = History.rewriteIn(modules, rewrite);

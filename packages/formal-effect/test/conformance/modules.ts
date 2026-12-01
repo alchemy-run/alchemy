@@ -1,9 +1,9 @@
 // A file and the files it reads: every way a name is imported, exported and
 // declared at the top of a file. `Modules.test.ts` writes these files, has
-// the prover read an aggregate that uses each name, and has the real code run
+// the prover read a function that uses each name, and has the real code run
 // on the same inputs.
 
-/** The files the aggregate imports from, by name. */
+/** The files the functions' file imports from, by name. */
 export const files: Readonly<Record<string, string>> = {
   "lib.ts": [
     `import * as Data from "effect/Data";`,
@@ -23,7 +23,7 @@ export const files: Readonly<Record<string, string>> = {
     `export class Fault extends Data.TaggedError("Fault")<{ readonly n: number }> {}`,
     `export class Point extends Data.Class<{ readonly x: number }> {}`,
     `import * as Schema from "effect/Schema";`,
-    `import * as Domain from "@alchemy.run/domain";`,
+    `import * as Domain from "../declared.ts";`,
     `export class Boxed extends Schema.Class<Boxed>("Boxed")({ n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })), text: Schema.declare((u): u is string => typeof u === "string") }) {}`,
     `export class Pinged extends Domain.Event("Pinged", { n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) }) {}`,
     `export const Digit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));`,
@@ -41,6 +41,13 @@ export const files: Readonly<Record<string, string>> = {
     `export const { p: truth, q: whole, r: empty, s: absent } = Object.fromEntries([["p", true], ["q", 1n], ["r", null], ["s", undefined]]);`,
     `export let unset;`,
     `export namespace Inner { const hidden = 20; export const shown = hidden + 1; }`,
+  ].join("\n"),
+  "hash.ts": [
+    `import { createHash } from "node:crypto";`,
+    `// A constant the prover cannot build from its source: it is the value Node loaded.`,
+    `export const grouping = new Intl.NumberFormat("en-US").format(1234);`,
+    `// A function whose body the prover cannot read: a call is a value it does not look inside.`,
+    `export const idOf = (n: number) => createHash("sha256").update(String(n)).digest("hex");`,
   ].join("\n"),
   "data.json": `{ "n": 3 }`,
   "value.ts": [`const value = 9;`, `export default value;`].join("\n"),
@@ -75,7 +82,7 @@ export const files: Readonly<Record<string, string>> = {
   ].join("\n"),
 };
 
-/** What the aggregate's own file imports. */
+/** What the functions' own file imports. */
 export const imports: ReadonlyArray<string> = [
   `import { one, viaHidden, double, triple, usesLocal, five, half, counter, legacy } from "./lib.ts";`,
   `import { first, second, left, renamed, Fault, Point, Level, Space, Boxed, Pinged, Digit, Noted, Remarked } from "./lib.ts";`,
@@ -96,11 +103,13 @@ export const imports: ReadonlyArray<string> = [
   `import { stamp, grouped, formatted, truth, whole, empty, absent, unset, Inner } from "./lib.ts";`,
   `import data from "./data.json" with { type: "json" };`,
   `import * as NodePath from "node:path";`,
+  `import { format as utilFormat } from "node:util";`,
+  `import { grouping, idOf } from "./hash.ts";`,
   `import * as NodeOs from "os";`,
   `import vitestPackage from "vitest/package.json" with { type: "json" };`,
 ];
 
-/** The aggregate's own top-level lines. */
+/** The functions' file's own top-level lines. */
 export const own: ReadonlyArray<string> = [
   `const top = 40;`,
   `const { fromObject, nested: { inner } } = { fromObject: 41, nested: { inner: 42 } };`,
@@ -238,6 +247,9 @@ export const cases: ReadonlyArray<Case> = [
   read("NamespaceDestructured", `Lib.renamed + Lib.first + a`),
   read("NamespaceEnum", `Lib.Level.High + a`),
   read("NamespaceExportReadFromTheModule", `Lib.stamp + a`),
+  read("ExportedConstantUnbuilt", `grouping.length + a`),
+  read("ExportedFunctionUnread", `idOf(a) === idOf(a) ? a : 0`),
+  read("ImportedFunctionNamedOpaque", `utilFormat("%d", a) === utilFormat("%d", a) ? a : 0`),
   read("ImportedFromEffect", `EffectOption.getOrElse(EffectOption.some(a), () => 0)`),
   read("OwnEmptySubclass", `new Bare(a).n`),
   unread("OwnUnreadable", `unreadable.length + a`, /./),
@@ -245,41 +257,25 @@ export const cases: ReadonlyArray<Case> = [
   read("NotExportedOfBarrel", `[Barrel.one, Barrel.hidden, Barrel.half].length + a`),
 ];
 
-/** The aggregate's file: one command for each case, whose handler computes the case's expression. */
-export const aggregate = (): string =>
+/** The functions' file: one function for each case, which computes the case's expression. */
+export const functions = (): string =>
   [
     "// @ts-nocheck",
-    `import * as Domain from "@alchemy.run/domain";`,
     `import * as Data from "effect/Data";`,
     `import * as Schema from "effect/Schema";`,
     ...imports,
     ...own,
     `const Small = Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }));`,
-    `export class Done extends Domain.Event("Done", { result: Schema.Unknown }) {}`,
-    ...cases.map(
-      ({ name }) =>
-        `export class ${name} extends Domain.Command("${name}", { input: { id: Schema.String, a: Small }, events: [Done] }) {}`,
-    ),
-    `export class Bench extends Domain.Aggregate("Bench", {`,
-    `  id: Schema.String,`,
-    `  state: Schema.Struct({ runs: Schema.Int }),`,
-    `  initial: { runs: 0 },`,
-    `  invariants: { NeverBelowZero: (bench) => bench.runs >= 0 },`,
-    `  commands: [${cases.map(({ name }) => name).join(", ")}],`,
-    `  keyOf: (command) => command.id,`,
-    `  decide: {`,
+    `export const Input = Schema.Struct({ a: Small });`,
     ...cases.map(
       ({ name, expression }) =>
-        `    ${name}: (_bench, command) => { const a = command.a; return [new Done({ result: (${expression}) })]; },`,
+        `export const ${name} = (input) => { const a = input.a; return (${expression}); };`,
     ),
-    `  },`,
-    `  evolve: { Done: (bench) => ({ runs: bench.runs + 1 }) },`,
-    `}) {}`,
   ].join("\n");
 
 /** Every file the test writes, by name. */
 export const sources = (): Readonly<Record<string, string>> => ({
   ...files,
   "local.ts": [`export type Alias = number;`, `export const six2 = 6;`].join("\n"),
-  "Bench.aggregate.ts": aggregate(),
+  "Bench.ts": functions(),
 });

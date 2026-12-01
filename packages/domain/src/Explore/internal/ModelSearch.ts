@@ -1,5 +1,6 @@
 import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
 import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
 import type * as Source from "@alchemy.run/formal-effect/Source";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import type { Eval, Module, Node, Site, V } from "@alchemy.run/formal-effect/Value";
@@ -2792,7 +2793,7 @@ export const search = Effect.fn(function* (
     });
 
     /** The solver's values as real commands, run one after another on the real code. */
-    const replay = Effect.fn(function* (played: Sequence, run: Value.Run, model: Check.Model) {
+    const replay = Effect.fn(function* (played: Sequence, run: Value.Run, model: Solve.Model) {
       const build = (what: string, value: V) => {
         const built = Symbolic.concretize(value, model, run.lists);
         return "value" in built
@@ -3231,7 +3232,7 @@ export const search = Effect.fn(function* (
      * asked for first, where the sequence allows them.
      */
     const values = Effect.fn(function* (played: Sequence, run: Value.Run, condition: string) {
-      const answer = yield* Check.solve(solver, run, condition);
+      const answer = yield* Solve.solve(solver, run, condition);
       if (answer._tag !== "Sat") return answer;
       // A scheduled command is the one step that needs time to pass.
       const still = played.trail
@@ -3260,7 +3261,7 @@ export const search = Effect.fn(function* (
         ? [[...still, ...named, ...prompt], [...still, ...prompt], still]
         : [[...still, ...named], still]) {
         if (wishes.length === 0) continue;
-        const again = yield* Check.solve(
+        const again = yield* Solve.solve(
           solver,
           run,
           `(or ${condition} (not (and ${wishes.join(" ")})))`,
@@ -3270,7 +3271,7 @@ export const search = Effect.fn(function* (
       return answer;
     });
 
-    const attempt = (played: Sequence, run: Value.Run, model: Check.Model) =>
+    const attempt = (played: Sequence, run: Value.Run, model: Solve.Model) =>
       replay(played, run, model).pipe(
         Effect.catchTag("Disagreement", (error) =>
           Effect.sync(() => {
@@ -3347,7 +3348,7 @@ export const search = Effect.fn(function* (
       if (canGoOn || wants.length > 0) {
         const answer = yield* wants.length > 0
           ? values(played, run, "false")
-          : Check.solve(solver, run, "false");
+          : Solve.solve(solver, run, "false");
         if (answer._tag === "Unsat") feasible = false;
         if (answer._tag === "Unknown") gaveUp(answer.reason);
         if (answer._tag === "Sat" && wants.length > 0) {
@@ -3578,7 +3579,7 @@ export const search = Effect.fn(function* (
           const error = ran.failure;
           if (error._tag === "NotTranslated") {
             // A path no input takes says nothing of the code: what stopped the prover on it is never met.
-            const reached = yield* Check.solve(solver, run, "false");
+            const reached = yield* Solve.solve(solver, run, "false");
             if (reached._tag === "Unsat") {
               sequences++;
               continue;
@@ -3695,7 +3696,7 @@ export const search = Effect.fn(function* (
           [...played.ran.systems].some((name) => !called.has(name)) ||
           [...played.ran.repeated].some((name) => !repeated.has(name));
         // Something ran here for the first time: it counts when the sequence can happen.
-        if (feasible && fresh && (yield* Check.solve(solver, run, "false"))._tag === "Sat") {
+        if (feasible && fresh && (yield* Solve.solve(solver, run, "false"))._tag === "Sat") {
           for (const name of played.ran.policies) followed.add(name);
           for (const name of played.ran.sagas) started.add(name);
           for (const name of played.ran.systems) called.add(name);

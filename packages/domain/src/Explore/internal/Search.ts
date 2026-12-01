@@ -1,5 +1,6 @@
 import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
 import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import type { V } from "@alchemy.run/formal-effect/Value";
 import * as Value from "@alchemy.run/formal-effect/Value";
@@ -233,7 +234,7 @@ export const search = Effect.fn(function* (
   const replay = Effect.fn(function* (
     trail: ReadonlyArray<Entry>,
     run: Value.Run,
-    model: Check.Model,
+    model: Solve.Model,
   ) {
     const build = (what: string, value: V) => {
       const built = Symbolic.concretize(value, model, run.lists);
@@ -327,7 +328,7 @@ export const search = Effect.fn(function* (
     run: Value.Run,
     condition: string,
   ) {
-    const answer = yield* Check.solve(solver, run, condition);
+    const answer = yield* Solve.solve(solver, run, condition);
     if (answer._tag !== "Sat" || trail.length < 2) return answer;
     const still = trail
       .slice(1)
@@ -335,7 +336,7 @@ export const search = Effect.fn(function* (
         (entry, index) =>
           `(= ${Smt.symbol(`${entry.label}now`)} ${Smt.symbol(`${trail[index]!.label}now`)})`,
       );
-    const again = yield* Check.solve(
+    const again = yield* Solve.solve(
       solver,
       run,
       `(or ${condition} (not (and ${still.join(" ")})))`,
@@ -343,7 +344,7 @@ export const search = Effect.fn(function* (
     return again._tag === "Sat" ? again : answer;
   });
 
-  const attempt = (trail: ReadonlyArray<Entry>, run: Value.Run, model: Check.Model) =>
+  const attempt = (trail: ReadonlyArray<Entry>, run: Value.Run, model: Solve.Model) =>
     replay(trail, run, model).pipe(
       Effect.catchTag("Disagreement", (error) =>
         Effect.sync(() => {
@@ -391,7 +392,7 @@ export const search = Effect.fn(function* (
       const wanted = wantedOutcomes.length > 0 || wantedState !== undefined;
       const answer = yield* wanted
         ? values(trail, run, "false")
-        : Check.solve(solver, run, "false");
+        : Solve.solve(solver, run, "false");
       if (answer._tag === "Unsat") feasible = false;
       if (answer._tag === "Unknown") gaveUp(answer.reason);
       if (answer._tag === "Sat" && wanted) {

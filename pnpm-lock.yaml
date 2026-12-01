@@ -10047,9 +10047,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
-      '@vitest/coverage-v8':
-        specifier: 5.0.4
-        version: 5.0.4(vitest@5.0.4)
       alchemy:
         specifier: workspace:*
         version: link:../alchemy

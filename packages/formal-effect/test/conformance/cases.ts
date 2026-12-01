@@ -1,5 +1,5 @@
 // The library, as a table: each line is an expression over a group's inputs.
-// `Conformance.test.ts` writes an aggregate that computes every one of them,
+// `Conformance.test.ts` writes functions that compute every one of them,
 // has the prover read it, and has the real code run on the same inputs.
 //
 // Each expression is read twice: once on inputs the prover knows (a value the
@@ -160,6 +160,8 @@ const base: ReadonlyArray<Group> = [
     bind: (known: boolean) =>
       known ? `const x = pin.x; const a = pin.a;` : `const x = command.x; const a = command.a;`,
     both: [
+      // A fraction joined to text: written as the real `String` writes it.,
+      `"x=" + x`,
       `Math.round(x)`,
       `Math.floor(x)`,
       `Math.ceil(x)`,
@@ -375,6 +377,8 @@ const base: ReadonlyArray<Group> = [
     name: "Function",
     ...numbers,
     prelude: [
+      `export class Tagged extends Schema.TaggedClass("Tagged")("Tagged", { n: Small }) {}`,
+      `export class Started extends Domain.Event("Started", {}) {}`,
       `class Tick extends Domain.Event("Tick", { n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) }) {}`,
       `class SchemaBox extends Schema.Class("SchemaBox")({ n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })), any: Schema.Unknown }) {}`,
       `class DataBox extends Data.Class {}`,
@@ -400,6 +404,16 @@ const base: ReadonlyArray<Group> = [
       `class Holder { static get two() { return 2; } }`,
     ],
     both: [
+      `(() => { const { missing } = { n: a }; return missing ?? a; })()`,
+      // A plain object, destructured and read with `??`: its fields are what the code wrote.,
+      `(() => { const { n } = { n: a }; return n; })()`,
+      `({ n: a }).n ?? 0`,
+      // A tagged class of `effect/Schema` the prover knows, built with `new` and with `make`.,
+      `new Tagged({ n: a }).n`,
+      `new Tagged({ n: a })._tag`,
+      `Tagged.make({ n: a }).n`,
+      // A declared class with no fields, built with nothing.,
+      `[new Started()._tag, a]`,
       `identity(a)`,
       `constant(a)()`,
       `SK(a, b)`,
@@ -946,6 +960,9 @@ const base: ReadonlyArray<Group> = [
         ? `const text = pin.text; const other = pin.other;`
         : `const text = command.text; const other = command.other;`,
     both: [
+      `[Schema.isSchema(Schema.String)].length + text.length`,
+      // A schema built from text only the solver holds is one the prover does not look inside.,
+      `[Schema.Literal(text)].length`,
       `text.slice(0, 0)`,
       `text.slice(9)`,
       `text.slice(2, 1)`,
@@ -1028,6 +1045,12 @@ const base: ReadonlyArray<Group> = [
       `JSON.stringify([text, other])`,
     ],
     unread: [
+      [`text + [1, 2]`, /applies \+ to values the prover cannot do arithmetic on/],
+      // Two schemas the prover does not look inside are not compared.
+      [
+        `Schema.Literal(text) === Schema.Literal(text)`,
+        /compares values the prover does not model/,
+      ],
       [`text.length > 0 ? text[text.length - 1] : ""`, /./],
       [`(() => { const [h, ...r] = text; return r.length; })()`, /takes the rest/],
       [`text.startsWith("a", 1)`, /calls startsWith on a string an input holds/],
@@ -1559,7 +1582,13 @@ const base: ReadonlyArray<Group> = [
       known
         ? `const a = pin.a; const at = DateTime.makeUnsafe(pin.at); const wait = Duration.millis(pin.wait);`
         : `const a = command.a; const at = command.at; const wait = command.wait;`,
+    // A function of a time the prover does not read: a call on an input's time is known by that time.
+    prelude: [`export const stamp = (time) => "t" + DateTime.toEpochMillis(time);`],
+    opaque: ["stamp"],
     both: [
+      `stamp(at) === stamp(at) ? a : 0`,
+      // A time an input holds, as a key of a hash set.
+      `HashSet.size(HashSet.make(at, noon))`,
       `DateTime.toEpochMillis(at)`,
       ...d("DateTime.isLessThan", "at", "noon"),
       ...d("DateTime.isLessThanOrEqualTo", "at", "noon"),
@@ -1616,7 +1645,11 @@ const base: ReadonlyArray<Group> = [
       `Equal.equals(Duration.sum(wait, Duration.seconds(1)), Duration.sum(Duration.seconds(1), wait))`,
       `Effect.map(Effect.exit(Effect.timeout(Effect.sleep("1 millis"), wait)), Exit.isFailure)`,
     ],
-    misuse: [`Effect.succeed(at.foo)`, `Effect.succeed(DateTime.add(at, { hours: 1.5 }))`],
+    misuse: [
+      `Effect.succeed(at.foo)`,
+      `Effect.succeed(DateTime.add(at, { hours: 1.5 }))`,
+      `Effect.succeed(DateTime.add(at, { fortnights: 1 }))`,
+    ],
     known: [
       `DateTime.formatIsoDate(at)`,
       `DateTime.formatIsoDateUtc(at)`,
@@ -1688,6 +1721,8 @@ const base: ReadonlyArray<Group> = [
         ? `const a = pin.a; const scores = HashMap.fromIterable(pin.scores);`
         : `const a = command.a; const scores = command.scores;`,
     both: [
+      ...d("HashMap.modifyAt", "scores", "'a'", "() => Option.some(a)"),
+      ...d("HashMap.modifyAt", "scores", "'new'", "() => Option.some(a)"),
       `HashMap.size(scores)`,
       `HashMap.isEmpty(scores)`,
       `HashMap.isHashMap(scores)`,
@@ -1889,6 +1924,7 @@ const base: ReadonlyArray<Group> = [
     bind: (known) => `${lists.bind(known)} const stream = Stream.fromIterable(items);`,
     effectful: true,
     both: [
+      `stream.pipe(Stream.rechunk(1), Stream.drop(1), Stream.runCollect)`,
       `Stream.runCollect(Stream.fromIterable(items))`,
       `stream.pipe(Stream.take(5), Stream.runCollect)`,
       `stream.pipe(Stream.take(2), Stream.runCollect)`,
@@ -5614,11 +5650,19 @@ const rest: ReadonlyArray<Group> = [
     ...numbers,
     effectful: true,
     prelude: [
+      `export class Refused extends Domain.Rejection("Refused", { n: Small }) {}`,
       `import * as Schedule from "effect/Schedule";`,
       `import * as Scope from "effect/Scope";`,
       `export class Counter extends Domain.RequestContext<Counter>()("Bench/Counter", Schema.Struct({ start: Small })) {}`,
     ],
     both: [
+      // Read first with `yield*`, then again: one input, made at the first read.
+      `Effect.gen(function* () { const one = yield* Counter; const two = yield* Counter; return one.start + two.start + a; })`,
+      `Effect.gen(function* () { const one = yield* Counter; const two = yield* Counter; return one.start + two.start; }).pipe(Effect.provideService(Counter, { start: a }))`,
+      // A context nothing provides is an input, read once however often the code reads it.,
+      `Effect.map(Effect.service(Counter), (counter) => counter.start + a)`,
+      // A declared class that fails with itself when it is yielded.,
+      `Effect.flip(Effect.gen(function* () { return yield* new Refused({ n: a }); }))`,
       `Effect.gen(function* () { return [(yield* Clock.currentTimeMillis) >= 0, (yield* Clock.currentTimeNanos) >= 0n]; })`,
       `Clock.clockWith((clock) => Effect.map(clock.currentTimeMillis, (now) => [now >= 0, clock.currentTimeMillisUnsafe() >= 0]))`,
       `Effect.clockWith((clock) => Effect.map(clock.currentTimeNanos, (now) => now >= 0n))`,
@@ -5654,7 +5698,7 @@ const shapes: ReadonlyArray<Group> = [
     input: `shape: Row, n: Small`,
     prelude: [
       `const Kind = Schema.TaggedUnion({ Good: { grams: Small }, Service: { minutes: Small }, Gift: {} });`,
-      `const Row = Schema.Struct({ id: Schema.String, n: Small, label: Schema.optionalKey(Schema.String), note: Schema.Option(Small), kind: Kind, inner: Schema.Struct({ flag: Schema.optionalKey(Schema.Boolean), m: Small }) });`,
+      `const Row = Schema.Struct({ id: Schema.String, n: Small, label: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.Literal("gold")), note: Schema.Option(Small), kind: Kind, inner: Schema.Struct({ flag: Schema.optionalKey(Schema.Boolean), m: Small }) });`,
     ],
     pins: `[
       { n: 0, shape: { id: "a", n: 1, note: Option.none(), kind: { _tag: "Gift" }, inner: { m: 2 } } },
@@ -5665,6 +5709,9 @@ const shapes: ReadonlyArray<Group> = [
     bind: (known) => (known ? `const shape = pin.shape;` : `const shape = command.shape;`),
     chunk: 4,
     both: [
+      `(() => { let tier = shape.tier; tier ??= "gold"; return tier; })()`,
+      // `??=` on a field the code has not read: one value, and no path each way.,
+      `(() => { let label = shape.label; label ??= "none"; return label; })()`,
       // One field read: the others are not chosen.
       `shape.n`,
       `shape.label`,
