@@ -1,6 +1,6 @@
 ---
 name: pr-queue
-description: Run a pull-request (or issue) queue for an area of alchemy — search GitHub for open PRs/issues matching a criteria (e.g. "cloudflare", "docker", "aws/rds", an author, a label), then present every match as a DX card (one small code snippet of the developer experience it adds, changes or removes, grouped by theme) so the user decides take / reshape / decline per item without reading PR bodies. Work the items the user takes one at a time in this thread; launch detached top-level T3 threads (`t3_thread_launch`) only when the user asks for them. Use for "start working on a pull request queue for cloudflare", "PR queue for docker", "triage open PRs for X", "work through the open fix(aws) PRs", "next PR" while a queue is running.
+description: Run a pull-request (or issue) queue for an area of alchemy — search GitHub for open PRs/issues matching a criteria (e.g. "cloudflare", "docker", "aws/rds", an author, a label), then present every match as a DX card (one small code snippet of the developer experience it adds, changes or removes, grouped by theme) so the user decides take / reshape / decline per item without reading PR bodies. Then launch one top-level T3 thread (`t3_thread_launch`) per item the user takes, and keep this thread for the cards and the status table. Use for "start working on a pull request queue for cloudflare", "PR queue for docker", "triage open PRs for X", "work through the open fix(aws) PRs", "next PR" while a queue is running.
 metadata:
   internal: true
 ---
@@ -79,32 +79,13 @@ list only the calls that need judgement: overlapping items (pick one, or
 both), changed defaults, and the large ones (take, park or decline). Print no
 metadata tables, shortlists or plans before the user has decided.
 
-## 3. Work the items the user takes
+## 3. One thread per item the user takes
 
-Work starts only after the user decides, and by default it happens in this
-thread:
-
-- One item at a time, in merge order. Check each one out in its own worktree
-  under `.alchemy/worktrees/pr-<N>` and run
-  [`/audit <N>`](../audit/procedure.md) there. Fix an issue per the same
-  procedure, in a PR ending in `Fixes #<N>`. Apply any reshape the user asked
-  for on the card.
-- One live suite at a time, with `--concurrency 8`. Use no subagents unless
-  the user allows them; when they do, run at most 3, still with one live suite
-  at a time.
-- Call `link_pull_request` on every PR and `watch_pull_request` after each
-  push, and leave every CI check passing on the final head
-  ([audit/procedure.md §6](../audit/procedure.md#6-push-and-update-the-pr)).
-- Bring the user **one merge-ready item per message**
-  ([audit/procedure.md §7](../audit/procedure.md#7-report-and-ask)). After a
-  merge, rebase the next items onto main before continuing.
-- Close declined items yourself, with a short comment saying why.
-
-## 4. Detached threads, only when asked
-
-When the user asks for a thread per item, launch each item they took as a
-top-level thread. Never use a `delegate_task` subagent for this: it can't
-watch CI, and it routes every answer through this thread.
+Work starts only after the user decides. Launch each item they took (and each
+reshape) as its own top-level thread, and keep this thread for the queue: the
+cards, the decisions and the status table. Never use a `delegate_task`
+subagent for this: it can't watch CI, and it routes every answer through this
+thread. Work an item here only when the user asks for that.
 
 ```ts
 t3_thread_launch({
@@ -118,10 +99,13 @@ Send the launches in batches of about 3: each one cuts a worktree, and cutting
 many at once contends for git's locks. A PR's brief starts with `/audit <N>`.
 An issue's brief says to fix it per [audit/procedure.md](../audit/procedure.md)
 and open a PR ending in `Fixes #<N>`. Every brief carries the user's decision
-on the card (and any reshape), plus:
+on the card (and any reshape). An item the user hasn't decided yet gets a
+brief that shows its card first and waits for the decision. Every brief also
+says:
 
 - `pnpm install` first
 - no subagents of its own
+- a worktree of its own; close declined items itself, with a short comment
 - one live suite at a time, with `--concurrency 8`
 - `link_pull_request` on every PR
 - after each push, `watch_pull_request` and end the turn
