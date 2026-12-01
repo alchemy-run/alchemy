@@ -1,5 +1,6 @@
 import * as Docker from "@alchemy.run/docker";
 import * as Ontology from "@alchemy.run/ontology";
+import * as Lake from "@alchemy.run/ontology/Lake";
 import * as OntologySql from "@alchemy.run/ontology/Sql";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -132,6 +133,14 @@ describe("Ontology in Postgres", { tags: ["provider:docker", "local"] }, () => {
             run((ontology) => OntologySql.Store(ontology).pipe(Layer.provide(Postgres))),
           );
           if (exit._tag === "Failure") failed.push(`${name}: ${String(exit.cause)}`);
+        }
+        // And with every statement kept as a row, the tables being views over them.
+        for (const [name, run] of Object.entries(storeCases)) {
+          yield* reset;
+          const exit = yield* Effect.exit(
+            run((ontology) => Lake.Store(ontology).pipe(Layer.provide(Postgres))),
+          );
+          if (exit._tag === "Failure") failed.push(`lake, ${name}: ${String(exit.cause)}`);
         }
         expect(failed).toEqual([]);
 

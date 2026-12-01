@@ -1,4 +1,5 @@
 import * as Ontology from "@alchemy.run/ontology";
+import * as Lake from "@alchemy.run/ontology/Lake";
 import * as OntologySql from "@alchemy.run/ontology/Sql";
 import { describe, expect, it } from "@alchemy.run/test";
 import { LibsqlClient } from "@effect/sql-libsql";
@@ -32,6 +33,10 @@ import { kim, sam, sorted, type StoreOf, storeCases } from "./storeCases.ts";
 const sqlite: StoreOf = (ontology) =>
   OntologySql.Store(ontology).pipe(Layer.provide(LibsqlClient.layer({ url: ":memory:" })));
 
+/** The same, with every statement kept as a row and the tables as views over them. */
+const lake: StoreOf = (ontology) =>
+  Lake.Store(ontology).pipe(Layer.provide(LibsqlClient.layer({ url: ":memory:" })));
+
 describe("Ontology store", { tags: ["unit"] }, () => {
   describe("in memory", () => {
     for (const [name, run] of Object.entries(storeCases)) {
@@ -42,6 +47,12 @@ describe("Ontology store", { tags: ["unit"] }, () => {
   describe("in SQLite", () => {
     for (const [name, run] of Object.entries(storeCases)) {
       it.effect(name, () => run(sqlite));
+    }
+  });
+
+  describe("in a lake's layout", () => {
+    for (const [name, run] of Object.entries(storeCases)) {
+      it.effect(name, () => run(lake));
     }
   });
 });

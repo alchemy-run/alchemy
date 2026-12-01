@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Ontology from "@alchemy.run/ontology";
 import * as Facts from "@alchemy.run/ontology/Facts";
+import * as Lake from "@alchemy.run/ontology/Lake";
 import * as OntologySql from "@alchemy.run/ontology/Sql";
 import { describe, expect, it } from "@alchemy.run/test";
 import { LibsqlClient } from "@effect/sql-libsql";
@@ -153,6 +154,35 @@ const BankLive = bankOn(Ontology.MemoryStore(BankOntology));
 const Sqlite = LibsqlClient.layer({ url: ":memory:" });
 const BankInSql = bankOn(OntologySql.Store(BankOntology).pipe(Layer.provideMerge(Sqlite)));
 
+// The same bank, each statement a row of a table that is only appended to.
+class AccountHistory extends Facts.Projection("AccountHistory", {
+  from: Account,
+  properties: [HeldBy, Balance],
+}) {}
+class CustomerHistory extends Facts.Projection("CustomerHistory", {
+  from: Customer,
+  properties: [Named],
+}) {}
+class LakeBank extends Domain.Model("LakeBank", {
+  aggregates: [Customer, Account],
+  projections: [AccountHistory, CustomerHistory],
+}) {}
+const BankInLake = LakeBank.layer(
+  Layer.mergeAll(
+    Lake.toLayer(AccountHistory, BankOntology),
+    Lake.toLayer(CustomerHistory, BankOntology),
+  ),
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      InMemory,
+      Layer.mergeAll(Lake.SqlWriter(), Lake.Store(BankOntology)).pipe(
+        Layer.provideMerge(LibsqlClient.layer({ url: ":memory:" })),
+      ),
+    ),
+  ),
+);
+
 const sam = CustomerId.make("sam");
 const a1 = AccountId.make("a-1");
 const a2 = AccountId.make("a-2");
@@ -240,6 +270,45 @@ describe("Ontology facts from a Domain model", { tags: ["unit", "local"] }, () =
       );
       expect(rows.map((row) => [row.id, row.balance, row.name])).toEqual([["a-1", -20, "Sam"]]);
     }).pipe(Effect.provide(BankInSql)),
+  );
+
+  it.live("events become rows of a lake, and its views are the tables", () =>
+    Effect.gen(function* () {
+      const customers = yield* Customer;
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      const sql = yield* SqlClient;
+      yield* CustomerHistory.caughtUp(
+        yield* customers.send(new RegisterCustomer({ customerId: sam, name: "Sam" })),
+      );
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* accounts.send(new OpenAccount({ accountId: a2, customerId: sam }));
+      yield* AccountHistory.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: -20 })),
+      );
+      expect(yield* store.members(Overdrawn)).toEqual([a1]);
+      expect(yield* store.members(Busy)).toEqual([sam]);
+
+      yield* accounts.send(new MoveMoney({ accountId: a1, amount: 50 }));
+      yield* AccountHistory.caughtUp(yield* accounts.send(new CloseAccount({ accountId: a2 })));
+      expect(yield* store.members(Overdrawn)).toEqual([]);
+      expect(yield* store.values(HeldBy, a2)).toEqual([]);
+      expect(yield* store.members(Busy)).toEqual([]);
+
+      // The views are the tables a SQL store keeps.
+      const rows = yield* sql.unsafe<{ id: string; balance: number; held_by: string | null }>(
+        `SELECT id, balance, held_by FROM account ORDER BY id`,
+      );
+      expect(rows.map((row) => [row.id, row.balance, row.held_by])).toEqual([
+        ["a-1", 30, "sam"],
+        ["a-2", null, null],
+      ]);
+      // Nothing was overwritten: what an account's balance has been is still there.
+      const history = yield* sql.unsafe<{ integer: number }>(
+        `SELECT "integer" FROM facts WHERE term = 'Balance' AND subject = 'a-1' ORDER BY seq`,
+      );
+      expect(history.map((row) => row.integer)).toEqual([-20, 30]);
+    }).pipe(Effect.provide(BankInLake)),
   );
 
   it("a value outside the property's range is a type error", () => {

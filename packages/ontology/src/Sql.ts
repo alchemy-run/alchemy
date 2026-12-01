@@ -138,11 +138,7 @@ export const Store = <Name extends string>(
     ontology.Store,
     Effect.gen(function* () {
       const sql = yield* SqlClient;
-      const dialect = sql.onDialectOrElse({
-        pg: (): Dialect | undefined => "postgres",
-        sqlite: (): Dialect | undefined => "sqlite",
-        orElse: (): Dialect | undefined => undefined,
-      });
+      const dialect = dialectOf(sql);
       if (dialect === undefined) {
         return yield* new NotCompilable({
           message: `The ontology ${ontology.name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
@@ -161,9 +157,42 @@ export const Store = <Name extends string>(
 const failed = (message: string) => (cause: unknown) => new StoreError({ message, cause });
 const refusedTransaction = failed("The database refused a transaction.");
 
-const make = Effect.fn(function* (compiled: Compiled, sql: SqlClient, withSetup: boolean) {
+type Row = Record<string, unknown>;
+
+/** The writes of a store. */
+type Writes = Pick<OntologyStore, "assert" | "retract" | "declare" | "undeclare">;
+
+/**
+ * Another way to keep the facts the queries read: the statements that make
+ * it, and the writes into it. The tables the queries name must then exist
+ * as relations of the same names and columns.
+ *
+ * @internal
+ */
+export interface Keeping {
+  readonly setup: ReadonlyArray<string>;
+  readonly writes: (tools: {
+    readonly run: (text: string) => Effect.Effect<ReadonlyArray<Row>, StoreError>;
+    readonly literal: (value: unknown, type: ValueType) => Effect.Effect<string, StoreError>;
+  }) => Writes;
+}
+
+/** @internal */
+export const dialectOf = (sql: SqlClient): Dialect | undefined =>
+  sql.onDialectOrElse({
+    pg: (): Dialect | undefined => "postgres",
+    sqlite: (): Dialect | undefined => "sqlite",
+    orElse: (): Dialect | undefined => undefined,
+  });
+
+/** @internal */
+export const make = Effect.fn(function* (
+  compiled: Compiled,
+  sql: SqlClient,
+  withSetup: boolean,
+  keeping?: Keeping,
+) {
   const { dialect } = compiled;
-  type Row = Record<string, unknown>;
   const run = (text: string) =>
     sql.unsafe<Row>(text).pipe(Effect.mapError(failed(`The database refused: ${text}`)));
 
@@ -175,27 +204,29 @@ const make = Effect.fn(function* (compiled: Compiled, sql: SqlClient, withSetup:
 
   // Tables, columns added since, and views: each statement is safe to run again.
   const setup = yield* Effect.cached(
-    withSetup
-      ? Effect.gen(function* () {
-          for (const statement of statements(compiled)) yield* run(statement);
-          for (const table of compiled.tables) {
-            const present =
-              dialect === "sqlite"
-                ? new Set(
-                    (yield* run(
-                      `SELECT name FROM pragma_table_info(${`'${table.name.replaceAll("'", "''")}'`})`,
-                    )).map((row) => String(row.name)),
-                  )
-                : undefined;
-            for (const column of table.columns) {
-              if (column.name === "_declared" || present?.has(column.name)) continue;
-              yield* run(
-                `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect)}`,
-              );
+    !withSetup
+      ? Effect.void
+      : keeping !== undefined
+        ? Effect.forEach(keeping.setup, run, { discard: true })
+        : Effect.gen(function* () {
+            for (const statement of statements(compiled)) yield* run(statement);
+            for (const table of compiled.tables) {
+              const present =
+                dialect === "sqlite"
+                  ? new Set(
+                      (yield* run(
+                        `SELECT name FROM pragma_table_info(${`'${table.name.replaceAll("'", "''")}'`})`,
+                      )).map((row) => String(row.name)),
+                    )
+                  : undefined;
+              for (const column of table.columns) {
+                if (column.name === "_declared" || present?.has(column.name)) continue;
+                yield* run(
+                  `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect)}`,
+                );
+              }
             }
-          }
-        })
-      : Effect.void,
+          }),
   );
   const ready = <A, E>(effect: Effect.Effect<A, E>) => Effect.andThen(setup, effect);
 
@@ -391,11 +422,17 @@ const make = Effect.fn(function* (compiled: Compiled, sql: SqlClient, withSetup:
     return found as ReadonlyArray<Violation>;
   });
 
+  const writes: Writes = keeping?.writes({ run, literal }) ?? {
+    assert,
+    retract,
+    declare: declare(true),
+    undeclare: declare(false),
+  };
   const store: OntologyStore = {
-    assert: (property, subject, value) => ready(assert(property, subject, value)),
-    retract: (property, subject, value) => ready(retract(property, subject, value)),
-    declare: (cls, individual) => ready(declare(true)(cls, individual)),
-    undeclare: (cls, individual) => ready(declare(false)(cls, individual)),
+    assert: (property, subject, value) => ready(writes.assert(property, subject, value)),
+    retract: (property, subject, value) => ready(writes.retract(property, subject, value)),
+    declare: (cls, individual) => ready(writes.declare(cls, individual)),
+    undeclare: (cls, individual) => ready(writes.undeclare(cls, individual)),
     members: (expression) => {
       const asked = members(expression);
       return ready(asked);

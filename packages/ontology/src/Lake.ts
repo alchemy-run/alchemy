@@ -1,0 +1,566 @@
+/**
+ * An ontology in a lake: one table that is only ever appended to, a row
+ * per statement, and everything else a view over it. It is the layout for
+ * Apache Iceberg and any other store written by a stream, where a row,
+ * once written, is not changed.
+ *
+ * The views are the tables `@alchemy.run/ontology/Sql` keeps, under the
+ * same names and columns, and its view per computed class. A property
+ * added later is a new view: the table never changes shape.
+ *
+ * ```typescript
+ * import * as Lake from "@alchemy.run/ontology/Lake";
+ * ```
+ *
+ * @module
+ */
+import type * as DomainProjection from "@alchemy.run/domain/Projection";
+import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { SqlClient } from "effect/sql/SqlClient";
+import type { NamedClass, NamedProperty } from "./Expression.ts";
+import type { FactsProjection } from "./Facts.ts";
+import { dialectOf, make, NotCompilable } from "./Sql.ts";
+import {
+  compile,
+  type Compiled,
+  type Dialect,
+  quoted,
+  type Table,
+  type ValueType,
+} from "./SqlCompile.ts";
+import { StoreError } from "./Store.ts";
+import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
+
+/**
+ * One statement about one individual, as a row of the lake's table.
+ *
+ * `assert` gives a property a value; `retract` takes a value back, or every
+ * value when it names none. `declare` and `undeclare` say an individual is,
+ * or is no longer, of a named class. The value is in the one column of its
+ * type; the others are null.
+ */
+export const Row = Schema.Struct({
+  /** The property, or the class, the row is about. */
+  term: Schema.String,
+  /** The individual, as text. */
+  subject: Schema.String,
+  op: Schema.Literals(["assert", "retract", "declare", "undeclare"]),
+  text: Schema.NullOr(Schema.String),
+  integer: Schema.NullOr(Schema.Number),
+  decimal: Schema.NullOr(Schema.Number),
+  boolean: Schema.NullOr(Schema.Boolean),
+  /**
+   * The row's place among the rows of its term and subject: a later row
+   * has a greater one. The same row written twice has the same one.
+   */
+  seq: Schema.Number,
+  /** When it was said, in milliseconds since the epoch. */
+  at: Schema.Number,
+});
+export type Row = typeof Row.Type;
+
+/** How a lake is laid out. */
+export interface Options {
+  /**
+   * The name of the table of statements.
+   * @default "facts"
+   */
+  readonly table?: string;
+}
+
+const text = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+const subjectOf = (individual: unknown): string =>
+  typeof individual === "string"
+    ? individual
+    : typeof individual === "number" || typeof individual === "bigint"
+      ? String(individual)
+      : (JSON.stringify(individual) ?? "null");
+
+/** The column a value of a type is kept in. */
+const columnOf = (type: ValueType): "text" | "integer" | "decimal" | "boolean" =>
+  type === "integer" || type === "decimal" || type === "boolean" ? type : "text";
+
+const valueOf = (
+  value: unknown,
+  type: ValueType,
+): Pick<Row, "text" | "integer" | "decimal" | "boolean"> => {
+  const none = { text: null, integer: null, decimal: null, boolean: null };
+  if (value === undefined) return none;
+  switch (type) {
+    case "integer":
+    case "decimal":
+      return { ...none, [type]: Number(value) };
+    case "boolean":
+      return { ...none, boolean: Boolean(value) };
+    case "string":
+      return {
+        ...none,
+        text: typeof value === "string" ? value : (JSON.stringify(value) ?? "null"),
+      };
+    case "json":
+      return { ...none, text: JSON.stringify(value) ?? "null" };
+  }
+};
+
+/** Where a row falls among the others. */
+export interface Order {
+  readonly seq: number;
+  readonly at: number;
+}
+
+/**
+ * An ontology laid out for a lake: the rows its statements are written as,
+ * and the statements that make its table and views.
+ */
+export interface Layout {
+  readonly table: string;
+  /** What makes the layout unusable. */
+  readonly problems: ReadonlyArray<string>;
+  /** The row that gives a property a value, or with no value takes its values back. */
+  readonly stated: (
+    property: NamedProperty<string, any, any>,
+    subject: unknown,
+    value: unknown,
+    order: Order,
+  ) => Row;
+  /** The row that takes one value of a property back. */
+  readonly retracted: (
+    property: NamedProperty<string, any, any>,
+    subject: unknown,
+    value: unknown,
+    order: Order,
+  ) => Row;
+  /** The row that says an individual is, or is no longer, of a named class. */
+  readonly declared: (
+    cls: NamedClass<string, any>,
+    individual: unknown,
+    said: boolean,
+    order: Order,
+  ) => Row;
+  /** The statement that makes the table, and the one that indexes it. */
+  readonly createTable: ReadonlyArray<string>;
+  /** The statements that make the views again, in the order to run them. */
+  readonly createViews: ReadonlyArray<string>;
+}
+
+const layoutOf = (compiled: Compiled, options: Options): Layout => {
+  const { ontology, dialect } = compiled;
+  const table = options.table ?? "facts";
+  const facts = quoted(table);
+  const problems = [...compiled.problems];
+  for (const taken of [...compiled.tables, ...compiled.views]) {
+    if (taken.name === table) {
+      problems.push(`a term and the table of statements would both be ${table}`);
+    }
+  }
+
+  const types = {
+    integer: dialect === "postgres" ? "BIGINT" : "INTEGER",
+    decimal: dialect === "postgres" ? "DOUBLE PRECISION" : "REAL",
+    boolean: dialect === "postgres" ? "BOOLEAN" : "INTEGER",
+  };
+
+  /** A row's subject, as the kind's id. */
+  const subject = (alias: string, id: ValueType) =>
+    id === "integer" || id === "decimal"
+      ? `CAST(${alias}."subject" AS ${types[id]})`
+      : `${alias}."subject"`;
+  /** A row's value, as the property's range. */
+  const value = (alias: string, type: ValueType) => `${alias}.${quoted(columnOf(type))}`;
+
+  /**
+   * A property's pairs as they stand: each value given and not since taken
+   * back, nor, for a functional property, since replaced.
+   */
+  const current = (property: NamedProperty<string, any, any>, id: ValueType, type: ValueType) => {
+    const term = text(property.name);
+    const column = quoted(columnOf(type));
+    const replaced = property.characteristics.includes("Functional") ? ` OR b."op" = 'assert'` : "";
+    return (
+      `SELECT DISTINCT ${subject("a", id)} AS subject, ${value("a", type)} AS value FROM ${facts} a ` +
+      `WHERE a."term" = ${term} AND a."op" = 'assert' AND NOT EXISTS (` +
+      `SELECT 1 FROM ${facts} b WHERE b."term" = ${term} AND b."subject" = a."subject" AND b."seq" > a."seq" ` +
+      `AND ((b."op" = 'retract' AND (b.${column} IS NULL OR b.${column} = a.${column}))${replaced}))`
+    );
+  };
+
+  /** The individuals said to be of a class, and not since said not to be. */
+  const said = (cls: string, id: ValueType) => {
+    const term = text(cls);
+    return (
+      `SELECT DISTINCT ${subject("a", id)} AS id FROM ${facts} a ` +
+      `WHERE a."term" = ${term} AND a."op" = 'declare' AND NOT EXISTS (` +
+      `SELECT 1 FROM ${facts} b WHERE b."term" = ${term} AND b."subject" = a."subject" ` +
+      `AND b."seq" > a."seq" AND b."op" = 'undeclare')`
+    );
+  };
+
+  // What each table of the SQL layout holds, by its name.
+  const columnsOf = new Map<
+    string,
+    Array<{ property: NamedProperty; column: string; type: ValueType }>
+  >();
+  const pairsOf = new Map<
+    string,
+    { property: NamedProperty; subject: ValueType; value: ValueType }
+  >();
+  const classOf = new Map<string, { name: string; id: ValueType }>();
+  for (const property of ontology.properties.values()) {
+    const storage = compiled.storageOf(property);
+    if (storage._tag === "Column") {
+      const columns = columnsOf.get(storage.table) ?? [];
+      columns.push({ property, column: storage.column.name, type: storage.column.type });
+      columnsOf.set(storage.table, columns);
+    } else {
+      pairsOf.set(storage.table.table, {
+        property,
+        subject: storage.table.subject,
+        value: storage.table.value,
+      });
+    }
+  }
+  for (const cls of ontology.classes.values()) {
+    const where = compiled.declaredIn(cls);
+    if (where !== undefined) classOf.set(where.table, { name: cls.name, id: where.id });
+  }
+
+  const viewOf = (laid: Table): string => {
+    const pairs = pairsOf.get(laid.name);
+    if (pairs !== undefined) return current(pairs.property, pairs.subject, pairs.value);
+    const cls = classOf.get(laid.name);
+    const id = laid.key[0]!.type;
+    const isKind = laid.columns.some((column) => column.name === "_declared");
+    if (!isKind) return cls === undefined ? `SELECT NULL AS id WHERE 1 = 0` : said(cls.name, id);
+    const columns = columnsOf.get(laid.name) ?? [];
+    const terms = [...columns.map(({ property }) => property.name), ...(cls ? [cls.name] : [])];
+    const selected = [`s.id AS "id"`];
+    const joins: Array<string> = [];
+    if (cls === undefined) {
+      selected.push(`0 AS "_declared"`);
+    } else {
+      selected.push(`CASE WHEN d.id IS NULL THEN 0 ELSE 1 END AS "_declared"`);
+      joins.push(`LEFT JOIN (${said(cls.name, id)}) d ON d.id = s.id`);
+    }
+    columns.forEach(({ property, column, type }, index) => {
+      selected.push(`c${index}.value AS ${quoted(column)}`);
+      joins.push(
+        `LEFT JOIN (${current(property, id, type)}) c${index} ON c${index}.subject = s.id`,
+      );
+    });
+    return (
+      `SELECT ${selected.join(", ")} FROM (SELECT DISTINCT ${subject("a", id)} AS id FROM ${facts} a ` +
+      `WHERE a."term" IN (${terms.map(text).join(", ") || "NULL"})) s ${joins.join(" ")}`
+    );
+  };
+
+  const views = [
+    ...compiled.tables.map((laid) => ({ name: laid.name, select: viewOf(laid) })),
+    ...compiled.views.map((view) => ({ name: view.name, select: view.select })),
+  ];
+  const cascade = dialect === "postgres" ? " CASCADE" : "";
+
+  const row = (term: string, individual: unknown, op: Row["op"], order: Order): Row => ({
+    term,
+    subject: subjectOf(individual),
+    op,
+    text: null,
+    integer: null,
+    decimal: null,
+    boolean: null,
+    seq: order.seq,
+    at: order.at,
+  });
+  const typeOfValue = (property: NamedProperty<string, any, any>): ValueType => {
+    const storage = compiled.storageOf(property);
+    return storage._tag === "Column" ? storage.column.type : storage.table.value;
+  };
+
+  return {
+    table,
+    problems,
+    stated: (property, individual, given, order) => ({
+      ...row(property.name, individual, given === undefined ? "retract" : "assert", order),
+      ...valueOf(given, typeOfValue(property)),
+    }),
+    retracted: (property, individual, given, order) => ({
+      ...row(property.name, individual, "retract", order),
+      ...valueOf(given, typeOfValue(property)),
+    }),
+    declared: (cls, individual, isSaid, order) =>
+      row(cls.name, individual, isSaid ? "declare" : "undeclare", order),
+    createTable: [
+      `CREATE TABLE IF NOT EXISTS ${facts} ("term" TEXT NOT NULL, "subject" TEXT NOT NULL, "op" TEXT NOT NULL, ` +
+        `"text" TEXT, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
+        `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS ${quoted(`${table}_term_subject`)} ON ${facts} ("term", "subject", "seq")`,
+    ],
+    createViews: [
+      // A view may read another: every one goes before any is made again.
+      ...views.toReversed().map((view) => `DROP VIEW IF EXISTS ${quoted(view.name)}${cascade}`),
+      ...views.map((view) => `CREATE VIEW ${quoted(view.name)} AS ${view.select}`),
+    ],
+  };
+};
+
+/**
+ * An ontology's layout in a lake, for the engine that will read it.
+ *
+ * **Example:** The rows and the views of the bank
+ * ```typescript
+ * const lake = Lake.layout(BankOntology, "postgres");
+ * lake.stated(Balance, accountId, -20, { seq: 7, at: Date.now() });
+ * // { term: "Balance", subject: "a-1", op: "assert", integer: -20, seq: 7, … }
+ * lake.createViews;
+ * // CREATE VIEW "account" AS SELECT s.id AS "id", …, c0.value AS "balance" FROM …
+ * // CREATE VIEW "overdrawn" AS SELECT …
+ * ```
+ */
+export const layout = (ontology: Terms, dialect: Dialect, options: Options = {}): Layout =>
+  layoutOf(compile(ontology, dialect), options);
+
+/**
+ * The statements that make an ontology's table of statements and the views
+ * over it, for a migration file. Every one is safe to run again.
+ */
+export const ddl = (
+  ontology: Terms,
+  dialect: Dialect,
+  options: Options = {},
+): ReadonlyArray<string> => {
+  const made = layout(ontology, dialect, options);
+  return [...made.createTable, ...made.createViews];
+};
+
+/** The rows could not be written to the lake. */
+export class WriteError extends Data.TaggedError("Lake.WriteError")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+/**
+ * Where a lake's rows are written: a stream into an Iceberg table, or a
+ * table of a database. It may be given the same row more than once.
+ */
+export class Writer extends Context.Service<
+  Writer,
+  { readonly write: (rows: ReadonlyArray<Row>) => Effect.Effect<void, WriteError> }
+>()("alchemy/Ontology/Lake/Writer") {}
+
+/**
+ * The Layer of a `Facts.Projection` that writes to a lake: each event
+ * becomes a row per property it states. It needs a `Lake.Writer`.
+ *
+ * **Example:** An account's events, as rows of the lake
+ * ```typescript
+ * export class AccountHistory extends Facts.Projection("AccountHistory", {
+ *   from: Account,
+ *   properties: [HeldBy, Balance],
+ * }) {}
+ *
+ * export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology);
+ * ```
+ */
+export const toLayer = <
+  P extends DomainProjection.Any & {
+    readonly sources: FactsProjection["sources"];
+    readonly toLayer: (build: never) => unknown;
+  },
+>(
+  projection: P,
+  ontology: Terms,
+  options: Options & {
+    /** How many inputs of one key are written at once, and how long to wait for them. */
+    readonly batch?: DomainProjection.Options["batch"];
+  } = {},
+) =>
+  (projection as unknown as FactsProjection).toLayer(
+    Effect.gen(function* () {
+      const writer = yield* Writer;
+      // The rows are the same for every engine: only the views differ.
+      const lake = layout(ontology, "postgres", options);
+      const sources = projection.sources();
+      return Effect.fn(function* (
+        batch: ReadonlyArray<{
+          readonly key: unknown;
+          readonly event: { readonly _tag: string };
+          readonly envelope: { readonly at: DateTime.Utc };
+          readonly state: unknown;
+          readonly position: number;
+        }>,
+      ) {
+        const rows: Array<Row> = [];
+        for (const { key, event, envelope, state, position } of batch) {
+          // An aggregate key is a ref; a schema key is the value itself.
+          const subject =
+            typeof key === "object" && key !== null ? (key as { readonly id: unknown }).id : key;
+          const order = { seq: position, at: DateTime.toEpochMillis(envelope.at) };
+          for (const { property, source } of sources) {
+            if (source._tag === "AssertedBy" && source.event.tag !== event._tag) continue;
+            const value =
+              source._tag === "AssertedBy"
+                ? source.value(event as never)
+                : state === null || state === undefined
+                  ? undefined
+                  : source.value(state as never);
+            rows.push(lake.stated(property, subject, value, order));
+          }
+        }
+        // The lake is this projection's own: a write it refuses is a defect, and is retried.
+        if (rows.length > 0) yield* writer.write(rows).pipe(Effect.orDie);
+      }) as never;
+    }),
+    options.batch ? { batch: options.batch } : {},
+  ) as Layer.Layer<DomainProjection.Identifier<P>, never, Writer>;
+
+const insert = (table: string, dialect: Dialect, row: Row, seq: string, from = "") => {
+  const boolean =
+    row.boolean === null
+      ? "NULL"
+      : dialect === "postgres"
+        ? row.boolean
+          ? "TRUE"
+          : "FALSE"
+        : row.boolean
+          ? "1"
+          : "0";
+  const number = (n: number | null) => (n === null || !Number.isFinite(n) ? "NULL" : String(n));
+  return (
+    `INSERT INTO ${quoted(table)} ("term", "subject", "op", "text", "integer", "decimal", "boolean", "seq", "at") ` +
+    `SELECT ${text(row.term)}, ${text(row.subject)}, ${text(row.op)}, ${row.text === null ? "NULL" : text(row.text)}, ` +
+    `${number(row.integer)}, ${number(row.decimal)}, ${boolean}, ${seq}, ${number(row.at)}${from}`
+  );
+};
+
+/**
+ * A `Lake.Writer` that appends to the table of a SQL database: the lake's
+ * layout where there is no lake, as in a test. It makes the table if it is
+ * missing.
+ *
+ * @layer
+ * @provides Lake.Writer
+ */
+export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompilable, SqlClient> =>
+  Layer.effect(
+    Writer,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const dialect = dialectOf(sql);
+      if (dialect === undefined) {
+        return yield* new NotCompilable({
+          message:
+            "A lake's table is made for Postgres and SQLite, and the SqlClient speaks neither.",
+        });
+      }
+      const table = options.table ?? "facts";
+      const refused = (cause: unknown) =>
+        new WriteError({ message: `The database refused a row of ${table}.`, cause });
+      // Its shape does not depend on the ontology.
+      const { createTable } = layoutOf(
+        compile(
+          { name: table, classes: new Map(), properties: new Map() } as unknown as Terms,
+          dialect,
+        ),
+        options,
+      );
+      const setup = yield* Effect.cached(
+        Effect.forEach(createTable, (statement) => sql.unsafe(statement), { discard: true }).pipe(
+          Effect.mapError(refused),
+        ),
+      );
+      return {
+        write: Effect.fn(function* (rows: ReadonlyArray<Row>) {
+          yield* setup;
+          for (const row of rows) {
+            yield* sql
+              .unsafe(insert(table, dialect, row, String(row.seq)))
+              .pipe(Effect.mapError(refused));
+          }
+        }),
+      };
+    }),
+  );
+
+/**
+ * An ontology's store over a lake's layout in a SQL database: every write
+ * appends a row, and every read is a query over the views. Its reads are
+ * how an engine that speaks Postgres or SQLite reads a lake; its writes
+ * are for one writer at a time, as in a test.
+ *
+ * **Example:** The bank's statements, kept as they were made
+ * ```typescript
+ * const BankStore = Lake.Store(BankOntology).pipe(Layer.provide(Sqlite));
+ * ```
+ *
+ * @layer
+ * @provides Ontology.Store
+ */
+export const Store = <Name extends string>(
+  ontology: Ontology<Name, any>,
+  options: Options & {
+    /**
+     * Make the table if it is missing, and the views again, on first use.
+     * @default true
+     */
+    readonly setup?: boolean;
+  } = {},
+): Layer.Layer<StoreKey<Name>, NotCompilable, SqlClient> =>
+  Layer.effect(
+    ontology.Store,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const dialect = dialectOf(sql);
+      if (dialect === undefined) {
+        return yield* new NotCompilable({
+          message: `The ontology ${ontology.name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
+        });
+      }
+      const compiled = compile(ontology, dialect);
+      const lake = layoutOf(compiled, options);
+      if (lake.problems.length > 0) {
+        return yield* new NotCompilable({
+          message: `The ontology ${ontology.name} cannot be laid out in a lake: ${lake.problems.join("; ")}.`,
+        });
+      }
+      // A row written here follows every row there is.
+      const next = `COALESCE(MAX("seq"), 0) + 1`;
+      const from = ` FROM ${quoted(lake.table)}`;
+      return yield* make(compiled, sql, options.setup ?? true, {
+        setup: [...lake.createTable, ...lake.createViews],
+        writes: ({ run }) => {
+          const append = (row: Row) =>
+            Effect.asVoid(run(insert(lake.table, dialect, row, next, from)));
+          const order = { seq: 0, at: 0 };
+          const now = Effect.map(DateTime.now, (at) => ({
+            ...order,
+            at: DateTime.toEpochMillis(at),
+          }));
+          return {
+            assert: (property, subject, value) =>
+              value === undefined
+                ? Effect.fail(
+                    new StoreError({ message: `${property.name} cannot be given no value.` }),
+                  )
+                : Effect.flatMap(now, (at) => append(lake.stated(property, subject, value, at))),
+            retract: (property, subject, value) =>
+              Effect.flatMap(now, (at) => append(lake.retracted(property, subject, value, at))),
+            declare: (cls, individual) =>
+              compiled.declaredIn(cls) === undefined
+                ? Effect.fail(
+                    new StoreError({
+                      message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
+                    }),
+                  )
+                : Effect.flatMap(now, (at) => append(lake.declared(cls, individual, true, at))),
+            undeclare: (cls, individual) =>
+              Effect.flatMap(now, (at) => append(lake.declared(cls, individual, false, at))),
+          };
+        },
+      });
+    }),
+  );
