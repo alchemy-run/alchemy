@@ -54,7 +54,7 @@ A story runs every order of concurrent work that can matter: when several polici
 - `replied(value)` asserts the last command's reply.
 - `state(ref, partial | fn)` asserts aggregate state.
 - `view(View, ref, partial | fn | Story.none)` asserts view state. `emitted(View, ref, [...])` asserts a view's emitted events, and `streamed(Stream, ref, ...)` a stream's entries.
-- `query(Query, input, rows | partial | fn, { take, after }?)` asks a query as the provided context: its handler runs, and the result goes through its schema. Rows are matched in order, each partially. Without an expectation, the query must be rejected, and the next step is `rejected(...)`.
+- `query(Query, input, rows | partial | fn, { take, after }?)` asks a query as the provided context: its handler runs, and the result goes through its schema. Rows are matched in order, each partially. Without an expectation, the query must be rejected, and the next step is `rejected(...)`. The handler runs to its end within the step, so a stubbed call it makes fails the step: give a system a query calls an adapter, and assert the call with `call` and `returned`.
 - `provide(Service, value)` stands in for middleware on the commands that follow.
 - `clock("2026-01-02T09:00:00Z")` moves time: commands are stamped with it, and scheduled commands and saga sleeps that are now due fire. It also takes epoch milliseconds or a `DateTime`. It only moves forward: a time before the current one fails the story, unless only `provide` steps ran before it.
 - `advance("1 day")` moves the clock forward by a duration (any `Duration.Input`) instead of to a time.
