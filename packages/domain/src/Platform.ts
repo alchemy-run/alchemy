@@ -332,9 +332,18 @@ export interface StoredReceipt {
   readonly fingerprint?: string;
 }
 
-/** What an instance stores under a command id: its rejection, or its receipt. */
+/**
+ * What an instance stores under a command id: its rejection, or its receipt.
+ * Either one answers a resend: a command id names one request, so its
+ * retry, or a policy's or saga step's run again, gets the first answer.
+ */
 export type StoredResult =
-  | { readonly _tag: "Rejected"; readonly rejection: Json }
+  | {
+      readonly _tag: "Rejected";
+      readonly rejection: Json;
+      /** As {@link StoredReceipt.fingerprint}. */
+      readonly fingerprint?: string;
+    }
   | { readonly _tag: "Accepted"; readonly stored: StoredReceipt }
   /** Stored before receipts were counts: it holds a copy of its events. */
   | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson };
@@ -351,17 +360,28 @@ export const storedResult = (
     fingerprint === undefined ? { version, count, reply } : { version, count, reply, fingerprint },
 });
 
+/** The stored form of a rejected command's result. */
+export const storedRejection = (rejection: Json, fingerprint?: string): StoredResult =>
+  fingerprint === undefined
+    ? { _tag: "Rejected", rejection }
+    : { _tag: "Rejected", rejection, fingerprint };
+
 /**
  * Whether a send reuses the id of a stored result with another command:
- * both have a fingerprint, and they differ. A rejection is decided again on
- * a resend, so it never counts.
+ * both have a fingerprint, and they differ.
  */
-export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolean =>
-  result._tag === "Accepted" &&
-  "stored" in result &&
-  result.stored.fingerprint !== undefined &&
-  meta.fingerprint !== undefined &&
-  result.stored.fingerprint !== meta.fingerprint;
+export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolean => {
+  const stored =
+    result._tag === "Rejected"
+      ? result.fingerprint
+      : "stored" in result
+        ? result.stored.fingerprint
+        : undefined;
+  return stored !== undefined && meta.fingerprint !== undefined && stored !== meta.fingerprint;
+};
+
+/** Whether a stored result says its command ran: only an accepted one does. */
+export const executed = (result: StoredResult | undefined): boolean => result?._tag === "Accepted";
 
 /**
  * A stored result as `send` answers it: its events are the rows of `events`
@@ -372,7 +392,7 @@ export const sendResultOf = (
   result: StoredResult,
   events: ReadonlyArray<StoredEvent>,
 ): SendResult => {
-  if (result._tag === "Rejected") return result;
+  if (result._tag === "Rejected") return { _tag: "Rejected", rejection: result.rejection };
   if ("receipt" in result) return result;
   const { version, count, reply } = result.stored;
   return {
