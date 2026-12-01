@@ -220,16 +220,35 @@ export interface StorageLensConfiguration extends Resource<
  *
  * **Example:** Export Parquet files to a bucket and publish to CloudWatch
  * ```typescript
+ * const metrics = yield* S3.Bucket("Metrics");
+ *
  * const lens = yield* S3Tables.StorageLensConfiguration("Lens", {
  *   dataExport: {
  *     cloudWatchMetrics: true,
  *     s3Bucket: {
  *       arn: metrics.bucketArn,
- *       accountId: "111122223333",
+ *       accountId: metrics.accountId,
  *       format: "Parquet",
  *       prefix: "storage-lens/",
  *     },
  *   },
+ * });
+ * ```
+ *
+ * **Example:** Export to KMS-encrypted tables
+ * ```typescript
+ * const lens = yield* S3Tables.StorageLensConfiguration("Lens", {
+ *   dataExport: {
+ *     table: { encryption: { sseAlgorithm: "aws:kms", kmsKeyArn: key.keyArn } },
+ *   },
+ * });
+ * ```
+ *
+ * ### Organization-level configuration
+ * **Example:** Aggregate metrics across an organization
+ * ```typescript
+ * const lens = yield* S3Tables.StorageLensConfiguration("Lens", {
+ *   awsOrg: "arn:aws:organizations::111122223333:organization/o-abc123",
  * });
  * ```
  *
