@@ -71,6 +71,7 @@ import * as ControlTower from "./ControlTower/index.ts";
 import * as CostAndUsageReport from "./CostAndUsageReport/index.ts";
 import * as CostExplorer from "./CostExplorer/index.ts";
 import * as Credentials from "./Credentials.ts";
+import * as CustomerProfiles from "./CustomerProfiles/index.ts";
 import * as DataBrew from "./DataBrew/index.ts";
 import * as DataExchange from "./DataExchange/index.ts";
 import * as DataSync from "./DataSync/index.ts";
@@ -477,6 +478,8 @@ export const providers = () =>
         DataZone.Environment,
         DataZone.EnvironmentBlueprintConfiguration,
         DataZone.Project,
+        CustomerProfiles.Domain,
+        CustomerProfiles.IntentDefinition,
         DAX.Cluster,
         DAX.ParameterGroup,
         DAX.SubnetGroup,
@@ -1205,6 +1208,10 @@ export const providers = () =>
             DataZone.EnvironmentBlueprintConfigurationProvider(),
           ),
           flociDual(DataZone.Project, () => DataZone.ProjectProvider()),
+          flociDual(CustomerProfiles.Domain, () => CustomerProfiles.DomainProvider()),
+          flociDual(CustomerProfiles.IntentDefinition, () =>
+            CustomerProfiles.IntentDefinitionProvider(),
+          ),
           flociDual(DAX.Cluster, () => DAX.ClusterProvider()),
           flociDual(DAX.ParameterGroup, () => DAX.ParameterGroupProvider()),
           flociDual(DAX.SubnetGroup, () => DAX.SubnetGroupProvider()),
