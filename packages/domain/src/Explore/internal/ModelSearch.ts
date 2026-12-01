@@ -669,6 +669,18 @@ const textOf = (value: V | undefined): string | undefined =>
       ? value.term.text
       : undefined;
 
+/**
+ * The key an `AI.Process` declared by name carries. Nothing of
+ * `@alchemy.run/ai` is imported: a policy that holds a process is only
+ * recognised, so that telling a session something is known to change
+ * nothing by itself.
+ */
+const HostedTypeId = "~alchemy/AI/Hosted";
+
+/** Whether a yielded service is an AI process. */
+const isProcess = (host: unknown): host is { readonly processName: string } =>
+  typeof host === "function" && HostedTypeId in host;
+
 const walk = (node: unknown, visit: (node: Node) => void): void => {
   if (Array.isArray(node)) {
     for (const item of node) walk(item, visit);
@@ -1711,6 +1723,32 @@ export const search = Effect.fn(function* (
         ? Effect.succeed(value)
         : Effect.fail(new Value.Rejected({ rejection: value }));
     };
+    /**
+     * A process's client. What a session does with a message is the model's
+     * to say, not the caller's: the commands it may send are sent through the
+     * Apis like anyone's, so a call to a session changes nothing by itself.
+     */
+    const processes = new Map<unknown, V>();
+    const processOf = (cls: { readonly processName: string }): V => {
+      const told = (method: string) =>
+        native(`${cls.processName}.${method}`, () =>
+          Effect.succeed<V>({ _tag: "Effect", run: Effect.succeed<V>({ _tag: "Undef" }) }),
+        );
+      const session = Value.obj({
+        send: told("send"),
+        steer: told("steer"),
+        withdraw: told("withdraw"),
+        interrupt: { _tag: "Effect", run: Effect.succeed<V>({ _tag: "Undef" }) },
+      });
+      const made =
+        processes.get(cls) ??
+        Value.obj({
+          start: told("start"),
+          get: native(`${cls.processName}.get`, () => Effect.succeed(session)),
+        });
+      processes.set(cls, made);
+      return made;
+    };
     const systems = new Map<unknown, V>();
     const systemOf = (cls: SystemClass): V => {
       const made =
@@ -1868,7 +1906,7 @@ export const search = Effect.fn(function* (
       }
       const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
       const ast = Symbolic.typeOf(agg.cls.definition.id);
-      if (ast) Symbolic.assumeFits(address, ast, run);
+      if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
       sequence.instances.push({
         agg,
         id: pin(address, `${agg.name}#${made}.id`),
@@ -2402,6 +2440,7 @@ export const search = Effect.fn(function* (
         });
       const saga = sagaClients.get(host);
       if (saga) return saga;
+      if (isProcess(host)) return processOf(host);
       const kind =
         typeof host === "function" ? (host as { readonly kind?: unknown }).kind : undefined;
       return kind === "Saga"
@@ -3538,6 +3577,12 @@ export const search = Effect.fn(function* (
           prefix = Value.nextPrefix(run.taken);
           const error = ran.failure;
           if (error._tag === "NotTranslated") {
+            // A path no input takes says nothing of the code: what stopped the prover on it is never met.
+            const reached = yield* Check.solve(solver, run, "false");
+            if (reached._tag === "Unsat") {
+              sequences++;
+              continue;
+            }
             // Code of a policy's or saga's own, not of a command it sent: leave it out.
             if (reacting !== undefined && stopped !== error)
               return yield* new PolicyUnread({ policy: reacting, error });
@@ -3730,7 +3775,7 @@ export const search = Effect.fn(function* (
             const id = run.constant(`${agg.name}#${existing.length + 1}.id`, "String");
             const ast = Symbolic.typeOf(agg.cls.definition.id);
             const value: V = { _tag: "Term", term: id };
-            if (ast) Symbolic.assumeFits(value, ast, run);
+            if (ast) run.assume(Symbolic.fitAll([[value, ast]], run));
             for (const at of existing)
               run.assume(`(not (= ${id.text} ${textOf(from.instances[at]!.id)}))`);
             sequence.instances.push({ agg, id: value, state: agg.initial, version: 0 });

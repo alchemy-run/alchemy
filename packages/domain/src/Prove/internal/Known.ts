@@ -6,8 +6,8 @@ import * as Brand_ from "effect/Brand";
 import * as Bytes_ from "effect/Bytes";
 import * as ByteSize_ from "effect/ByteSize";
 import * as Chunk_ from "effect/Chunk";
-import * as Combiner_ from "effect/Combiner";
 import * as Cron_ from "effect/Cron";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -16,7 +16,9 @@ import * as Equivalence_ from "effect/Equivalence";
 import * as Filter_ from "effect/Filter";
 import * as Formatter_ from "effect/Formatter";
 import * as Glob_ from "effect/Glob";
+import * as Graph_ from "effect/Graph";
 import * as HashMap from "effect/HashMap";
+import * as HashRing_ from "effect/HashRing";
 import * as HashSet from "effect/HashSet";
 import * as Inspectable_ from "effect/Inspectable";
 import * as Iterable_ from "effect/Iterable";
@@ -34,9 +36,9 @@ import * as PrimaryKey_ from "effect/PrimaryKey";
 import * as Rational from "effect/Rational";
 import * as Record_ from "effect/Record";
 import * as Redacted from "effect/Redacted";
-import * as Reducer_ from "effect/Reducer";
 import * as RegExp_ from "effect/RegExp";
 import * as Result from "effect/Result";
+import * as Schema_ from "effect/Schema";
 import * as SemVer_ from "effect/SemVer";
 import * as SemVerRange_ from "effect/SemVerRange";
 import * as Stream from "effect/Stream";
@@ -65,14 +67,16 @@ const PURE: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "effect/ByteSize": ByteSize_,
   "effect/Bytes": Bytes_,
   "effect/Chunk": Chunk_,
-  "effect/Combiner": Combiner_,
   "effect/Cron": Cron_,
+  "effect/DateTime": DateTime,
   "effect/Duration": Duration,
   "effect/Equal": Equal_,
   "effect/Equivalence": Equivalence_,
   "effect/Filter": Filter_,
   "effect/Formatter": Formatter_,
   "effect/Glob": Glob_,
+  "effect/Graph": Graph_,
+  "effect/HashRing": HashRing_,
   "effect/HashMap": HashMap,
   "effect/HashSet": HashSet,
   "effect/Inspectable": Inspectable_,
@@ -91,7 +95,6 @@ const PURE: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "effect/Rational": Rational,
   "effect/Record": Record_,
   "effect/Redacted": Redacted,
-  "effect/Reducer": Reducer_,
   "effect/RegExp": RegExp_,
   "effect/Result": Result,
   "effect/SemVer": SemVer_,
@@ -105,11 +108,22 @@ const PURE: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "effect/UndefinedOr": UndefinedOr_,
 };
 
+/** The modules whose functions are run as they are, where the prover knows every argument. */
+export const modules: ReadonlyArray<string> = Object.keys(PURE).sort();
+
 /** The functions of those modules that read the clock when they are not given a time. */
 const CLOCKED: ReadonlySet<string> = new Set([
   "effect/Cron:next",
   "effect/Cron:prev",
   "effect/Cron:sequence",
+  // The time now, and the zone and the language of the machine the code runs on.
+  ...["nowUnsafe", "nowAsDate", "nowInCurrentZone", "isFutureUnsafe", "isPastUnsafe"].map(
+    (name) => `effect/DateTime:${name}`,
+  ),
+  ...["formatLocal", "formatIntl", "zoneMakeLocal", "withCurrentZoneLocal"].map(
+    (name) => `effect/DateTime:${name}`,
+  ),
+  ...["layerCurrentZoneLocal", "toDate", "mutate"].map((name) => `effect/DateTime:${name}`),
 ]);
 
 /**
@@ -127,6 +141,28 @@ export const hostOf = (module: string, path: ReadonlyArray<string>): unknown => 
   }
   return found;
 };
+
+/**
+ * What `effect/Schema` gives under a name. A schema is built, never run: the
+ * prover calls none of these on an input, and builds a schema from them only
+ * where it knows every part.
+ */
+export const schemaOf = (module: string, path: ReadonlyArray<string>): unknown => {
+  if (module !== "effect/Schema") return undefined;
+  let found: unknown = Schema_;
+  for (const key of path) {
+    if ((typeof found !== "object" && typeof found !== "function") || found === null)
+      return undefined;
+    found = (found as Readonly<Record<string, unknown>>)[key];
+  }
+  return found;
+};
+
+/**
+ * The schema, or the check of one, each value the prover does not look inside
+ * stands for: a schema built from it is then built from the real one.
+ */
+export const schemas = new WeakMap<object, unknown>();
 
 // A function the library gave back, as the value the prover calls, and the other way.
 const functions = new WeakMap<object, (...args: ReadonlyArray<unknown>) => unknown>();
@@ -167,14 +203,18 @@ export const real = (v: V): { readonly value: unknown } | undefined => {
       return { value: undefined };
     case "Host":
       return { value: v.value };
+    case "Opaque":
+      return schemas.has(v) ? { value: schemas.get(v) } : undefined;
     case "Lib": {
-      const host = v.host ?? hostOf(v.module, v.path);
+      const host = v.host ?? hostOf(v.module, v.path) ?? schemaOf(v.module, v.path);
       return host === undefined ? undefined : { value: host };
     }
     case "Native": {
       const fn = functions.get(v);
-      return fn && { value: fn };
+      return fn ? { value: fn } : called(v);
     }
+    case "Fn":
+      return called(v);
     case "Time": {
       const millis = literal(v.millis.text);
       const time = millis === undefined ? Option.none() : DateTime.make(millis);
@@ -242,6 +282,22 @@ export const real = (v: V): { readonly value: unknown } | undefined => {
             ? { value: HashMap.fromIterable(entries.value as Array<readonly [unknown, unknown]>) }
             : undefined;
         }
+        case "Data": {
+          // An instance of a class of `effect/Data` or `effect/Schema`: the class makes the real one.
+          const cls: unknown = v.brand.cls;
+          if (typeof cls !== "function") return undefined;
+          const fields: Record<string, unknown> = {};
+          for (const [key, field] of Object.entries(v.fields)) {
+            const made = real(field);
+            if (!made) return undefined;
+            fields[key] = made.value;
+          }
+          try {
+            return { value: Reflect.construct(cls, [fields]) as unknown };
+          } catch {
+            return undefined;
+          }
+        }
         default:
           return undefined;
       }
@@ -249,6 +305,37 @@ export const real = (v: V): { readonly value: unknown } | undefined => {
     default:
       return undefined;
   }
+};
+
+/**
+ * How a function of the code is called where the library calls it at once.
+ * The interpreter gives it: a function it can run to its end gives a value,
+ * and one it cannot throws.
+ */
+export const calling: { run: ((fn: V, args: ReadonlyArray<V>) => V) | undefined } = {
+  run: undefined,
+};
+
+/** What crosses back from a function of the code the library called: it could not be run at once. */
+export class NotAtOnce extends Data.TaggedError("NotAtOnce")<{}> {}
+
+/** A function of the code, as one the library calls: it is run at once, on what the library gives it. */
+const called = (fn: V): { readonly value: unknown } | undefined => {
+  const run = calling.run;
+  if (!run) return undefined;
+  return {
+    value: (...args: ReadonlyArray<unknown>): unknown => {
+      const given: Array<V> = [];
+      for (const [index, arg] of args.entries()) {
+        const made = known(arg, `argument ${index}`);
+        if (!made) throw new NotAtOnce();
+        given.push(made);
+      }
+      const out = real(run(fn, given));
+      if (!out) throw new NotAtOnce();
+      return out.value;
+    },
+  };
 };
 
 /**

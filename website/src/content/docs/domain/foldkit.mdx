@@ -75,6 +75,7 @@ Handle `ReceivedBankResult` through `Bank.Message.match`. The matcher preserves 
 | --- | --- | --- |
 | `Rejected { rejection }` | The aggregate refused the command. | Show the reason. |
 | `Denied { error }` | Middleware refused the command. | Request authentication or MFA. |
+| `Reused` | The `commandId` was sent before with another input. Nothing was applied. | Send the command again with a new `commandId`. |
 | `Unknown` | The reply did not establish the outcome. | Retry with the same `commandId`. |
 
 A Command defect produces `Unknown`. Read defects call `onDefect` with their Cause. Typed read failures call `onFailure`. Interruption ends the operation without a Message.
@@ -118,6 +119,12 @@ The adapter converts absent state to `Option.none()`. Store the state and cursor
 Use `isEnabled: (model) => model.online` to stop the stream while offline. A return to online restarts it with a fresh snapshot.
 
 Use `watch` for state. A View can change its state without an output event, so `events` cannot replace the state watch.
+
+`toMessage` also receives the key the snapshot is of, as its second argument. A Model that keeps several keys files each snapshot under its own:
+
+```typescript
+toMessage: (snapshot, accountId) => Message.ReceivedSummary({ accountId, snapshot }),
+```
 
 ## Ask a query
 
