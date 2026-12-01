@@ -267,15 +267,10 @@ Give the Apis a `ReceiptKey` where they're served, and every command's receipt c
 ```typescript
 // packages/server/src/Receipts.ts
 /** Made on the first deploy and kept in the Stack's state. */
-export const ReceiptKeyLive = Layer.unwrap(
-  Effect.gen(function* () {
-    const key = yield* Alchemy.Random("ReceiptKey");
-    return Domain.SecretReceiptKey(yield* key.text);
-  }),
-);
+export const ReceiptKeyLive = Domain.SecretReceiptKey("ReceiptKey");
 ```
 
-`Domain.SecretReceiptKey` signs with HMAC under a secret you supply, and never leaves the process to sign or check. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
+`Domain.SecretReceiptKey` signs with HMAC under an `Alchemy.Random` of that name, and never leaves the process to sign or check. Pass a `Redacted` or `Config.Redacted("RECEIPT_KEY")` instead to supply the secret yourself. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
 
 ### Sign with a cloud key service
 

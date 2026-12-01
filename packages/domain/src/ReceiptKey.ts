@@ -1,3 +1,4 @@
+import { Random, type RandomProps } from "alchemy/Random";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -80,9 +81,12 @@ const hmacVerify = (key: CryptoKey, write: SignedWrite, signature: Uint8Array<Ar
   });
 
 /**
- * Sign receipts with HMAC-SHA256 under a secret you supply: 32 random bytes
- * as text, not a password. Every process that serves the Api needs the same
- * secret, or a receipt one signs is unsigned to another.
+ * Sign receipts with HMAC-SHA256 under a secret: 32 random bytes as text,
+ * not a password. Pass a name, and `Alchemy.Random` makes the secret on the
+ * first deploy and keeps it in the Stack's state, so the state store is as
+ * sensitive as the secret. Or pass a secret you keep yourself. Every process
+ * that serves the Api needs the same secret, or a receipt one signs is
+ * unsigned to another.
  *
  * ### Signing receipts with a secret
  * **Example:** A secret from the environment
@@ -93,26 +97,48 @@ const hmacVerify = (key: CryptoKey, write: SignedWrite, signature: Uint8Array<Ar
  * export const Receipts = Domain.SecretReceiptKey(Config.Redacted("RECEIPT_KEY"));
  * ```
  *
- * **Example:** A secret made at deploy on Cloudflare
+ * **Example:** A secret made at deploy
  * ```typescript
- * import * as Alchemy from "alchemy";
  * import * as Domain from "@alchemy.run/domain";
- * import * as Effect from "effect/Effect";
- * import * as Layer from "effect/Layer";
  *
- * // Made on the first deploy and kept in the Stack's state; read in the Worker at runtime.
- * export const Receipts = Layer.unwrap(
- *   Effect.gen(function* () {
- *     const random = yield* Alchemy.Random("ReceiptKey");
- *     return Domain.SecretReceiptKey(yield* random.text);
- *   }),
- * );
+ * // An `Alchemy.Random` named "ReceiptKey": made on the first deploy and kept in the Stack's state.
+ * export const Receipts = Domain.SecretReceiptKey("ReceiptKey");
  * ```
  *
  * @layer
  * @provides Domain.ReceiptKey
  */
-export const SecretReceiptKey = <E = never>(
+export function SecretReceiptKey(
+  name: string,
+  props?: RandomProps,
+): ReturnType<typeof randomReceiptKey>;
+export function SecretReceiptKey<E = never>(
+  secret:
+    | Redacted.Redacted<string>
+    | Config.Config<Redacted.Redacted<string>>
+    | Effect.Effect<Redacted.Redacted<string>, E, RuntimeContext>,
+): Layer.Layer<ReceiptKey>;
+export function SecretReceiptKey<E = never>(
+  secret:
+    | string
+    | Redacted.Redacted<string>
+    | Config.Config<Redacted.Redacted<string>>
+    | Effect.Effect<Redacted.Redacted<string>, E, RuntimeContext>,
+  props?: RandomProps,
+): ReturnType<typeof randomReceiptKey> {
+  return typeof secret === "string" ? randomReceiptKey(secret, props) : secretReceiptKey(secret);
+}
+
+/** A secret key over an `Alchemy.Random` made at deploy and kept in the Stack's state. */
+const randomReceiptKey = (name: string, props?: RandomProps) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const random = yield* Random(name, props);
+      return secretReceiptKey(yield* random.text);
+    }),
+  );
+
+const secretReceiptKey = <E>(
   secret:
     | Redacted.Redacted<string>
     | Config.Config<Redacted.Redacted<string>>
