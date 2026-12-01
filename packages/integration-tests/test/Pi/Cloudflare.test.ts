@@ -421,6 +421,30 @@ test(
 );
 
 test(
+  "a fork starts with its parent's state as of the entry it forks from",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/trunk/create`, { tools: ["advance"] });
+    yield* call(`/${user}/trunk/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "fork-1",
+    });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "draft" });
+
+    // Forked at its newest entry, then the parent moves on.
+    yield* call(`/${user}/trunk/fork`, { as: "branch" });
+    yield* call(`/${user}/trunk/phase`, { phase: "publish" });
+
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "draft" });
+    // Each goes its own way from there.
+    yield* call(`/${user}/branch/phase`, { phase: "research" });
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "research" });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
   "an extension's hook blocks a tool call and its section reaches the model",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;

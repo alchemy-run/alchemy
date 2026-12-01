@@ -11,7 +11,6 @@ import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import {
   ThreadStateStore,
-  threadStateStoreOf,
   type AnyThreadState,
   type ThreadStateOf,
 } from "@alchemy.run/ai/ThreadState";
@@ -88,6 +87,22 @@ const ConversationNames = defineDoc<{ names: Record<string, number> }>({
   version: 1,
   initial: () => ({ names: {} }),
   checkpointWhen: () => false,
+});
+
+/**
+ * Every `AI.ThreadState` of one conversation, by name, as the JSON each
+ * encodes to. A document is committed with the transcript, and a fork starts
+ * with the values as they were at the entry it forks from.
+ */
+const ThreadStates = defineDoc<{ values: Record<string, string> }>({
+  scope: "conversation",
+  history: "rewindable",
+  fork: "asOf",
+  kind: "alchemy.thread-state",
+  version: 1,
+  initial: () => ({ values: {} }),
+  // Values are small, so a full copy every so often keeps a read short.
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
 
 /** What a harness lists as a tool: a tool, an MCP server, or a code mode group of them. */
@@ -322,6 +337,8 @@ export interface Harness {
   readonly raw: Effect.Effect<PiHarness, PiError, RuntimeContext>;
   /** @internal Where each conversation's state is kept. */
   readonly "~values": EngineValues;
+  /** @internal A conversation's state, by its id: what the process engine reads and writes. */
+  readonly "~state": (conversationId: string) => ThreadStateStore["Service"];
 }
 
 type ModelServices<Models extends ReadonlyArray<AnyModel>> = Models[number] extends infer M
@@ -389,7 +406,42 @@ export const Harness = <
     const storage = yield* (yield* Storage).instance;
     // Where each conversation's state is kept: beside the harness's tables.
     const values: EngineValues = storage.values ?? memoryValues();
-    const stateOf = (conversationId: string) => threadStateStoreOf(values, conversationId);
+    /** A conversation's state: a Pi document of its own, by the conversation's id. */
+    const stateOf = (conversationId: string): ThreadStateStore["Service"] => {
+      const id = Number(conversationId) as ConversationId;
+      const onPi = <A>(
+        call: (
+          harness: PiHarness,
+          context: Parameters<Parameters<typeof fromPi>[0]>[0],
+        ) => Promise<A>,
+      ) =>
+        Effect.orDie(
+          Effect.flatMap(open, (harness) => fromPi((context) => call(harness, context))),
+        );
+      return {
+        get: (name) =>
+          onPi(
+            async (harness, context) =>
+              (await harness.snapshot(ThreadStates, id, context))?.values[name],
+          ),
+        put: (name, value) =>
+          onPi((harness, context) =>
+            harness.commit(async (tx) => {
+              (await tx.doc(ThreadStates, id)).values[name] = value;
+            }, context),
+          ),
+        // One commit reads and writes, so a swap compares and stores as one step.
+        swap: (name, expected, next) =>
+          onPi((harness, context) =>
+            harness.commit(async (tx) => {
+              const doc = await tx.doc(ThreadStates, id);
+              if (doc.values[name] !== expected) return false;
+              doc.values[name] = next;
+              return true;
+            }, context),
+          ),
+      };
+    };
     // Where tools find files and a shell: the harness's own `AI.Sandboxes`,
     // or the one a coding tool's Layer was given. A harness without either
     // runs only tools that need neither.
@@ -1172,6 +1224,7 @@ export const Harness = <
     return {
       raw: open,
       "~values": values,
+      "~state": stateOf,
       conversationByName,
       submit: (name, draft) =>
         Effect.flatMap(conversationByName(name), (conversation) => conversation.submit(draft)),

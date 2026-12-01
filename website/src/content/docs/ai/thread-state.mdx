@@ -135,3 +135,16 @@ State is stored in the harness's own storage, beside the sessions: on Cloudflare
 The model never reads state. To tell it something, return it from a tool, or put it in the prompt: on Pi, [a section of an extension](/ai/pi#read-a-conversations-state) reads state before each request.
 
 State is not part of the transcript, so starting a session over or compacting it leaves the state as it is.
+
+## Fork it with the thread
+
+On [Pi](/ai/pi), state is stored with the transcript, so a conversation forked at an entry starts with the state as it was at that entry. The two then change separately:
+
+```typescript
+const branch = yield* conversation.fork(entryId, { name: "branch" });
+
+yield* conversation.state(Sources).set({ found: 9 });
+const { found } = yield* branch.state(Sources); // what it was at entryId
+```
+
+OpenCode sessions are not forked through Alchemy yet, so there is nothing to copy there.

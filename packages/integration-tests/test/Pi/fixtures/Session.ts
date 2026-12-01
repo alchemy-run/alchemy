@@ -86,6 +86,12 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
           const conversation = yield* harness.conversationByName(name);
           yield* conversation.state(Phase).set({ phase });
         }),
+        /** Branch the conversation at its newest entry, under another name. */
+        fork: Effect.fn(function* (name: string, as: string) {
+          const conversation = yield* harness.conversationByName(name);
+          const [newest] = yield* conversation.entries({ limit: 1, order: "descending" });
+          yield* conversation.fork(newest!.id, { name: as });
+        }),
         // Whether the newest message is an answer (an assistant message with text).
         answered: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);

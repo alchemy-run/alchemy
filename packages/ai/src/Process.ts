@@ -862,7 +862,8 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       Effect.gen(function* () {
         const engine = yield* harness.open;
         // A tool call carries the session's id, so its state is kept under it.
-        return threadStateStoreOf(engine.values, yield* (yield* started(key)).open());
+        const id = yield* (yield* started(key)).open();
+        return engine.state?.(id) ?? threadStateStoreOf(engine.values, id);
       });
 
     service = {
