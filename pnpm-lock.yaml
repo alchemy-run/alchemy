@@ -11349,6 +11349,9 @@ importers:
       '@alchemy.run/turso':
         specifier: workspace:*
         version: link:../turso
+      '@alchemy.run/yandex-cloud':
+        specifier: workspace:*
+        version: link:../yandex-cloud
       '@cloudflare/containers':
         specifier: 'catalog:'
         version: 0.3.7
@@ -11439,6 +11442,9 @@ importers:
       '@distilled.cloud/turso':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/turso
+      '@distilled.cloud/yandex-cloud':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/yandex-cloud
       '@distilled.cloud/zerossl':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/zerossl
@@ -12220,6 +12226,37 @@ importers:
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/turso
     devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
+  packages/yandex-cloud:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+      '@distilled.cloud/s3':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/s3
+      '@distilled.cloud/yandex-cloud':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/yandex-cloud
+      rolldown:
+        specifier: 1.2.16
+        version: 1.2.16
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7)(redis@6.2.1(@opentelemetry/api@1.10.0))
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
@@ -14583,6 +14620,9 @@ importers:
       '@distilled.cloud/core':
         specifier: workspace:*
         version: link:../core
+      '@distilled.cloud/s3':
+        specifier: workspace:*
+        version: link:../s3
       effect:
         specifier: 4.1.7
         version: 4.1.7
