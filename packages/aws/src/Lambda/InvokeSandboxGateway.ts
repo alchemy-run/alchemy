@@ -99,16 +99,21 @@ export const InvokeSandboxGateway = Layer.effect(
         Namespace.push(sandbox.LogicalId, effect);
       const secret = yield* scoped(makeRandom("GatewayToken"));
       const fn = (yield* scoped(
-        LambdaFunction(Gateway.gatewayId(sandbox.LogicalId), {
-          main: entry,
-          handler: "handler",
-          timeout: Duration.seconds(60),
-          memorySize: 512,
-          // Packed like every bound value, so the secret survives the
-          // function's plain-string environment.
-          env: { [Gateway.TOKEN_KEY]: secret.text.pipe(Output.map(packEnvValue)) },
-          build: { plugins: [Gateway.programPlugin(sandbox)] },
-        }),
+        // The Function's own program is the gateway's entry, so there is
+        // nothing to construct here.
+        LambdaFunction(
+          Gateway.gatewayId(sandbox.LogicalId),
+          {
+            main: entry,
+            timeout: Duration.seconds(60),
+            memorySize: 512,
+            // Packed like every bound value, so the secret survives the
+            // function's plain-string environment.
+            env: { [Gateway.TOKEN_KEY]: secret.text.pipe(Output.map(packEnvValue)) },
+            build: { plugins: [Gateway.programPlugin(sandbox)] },
+          },
+          Effect.succeed({}),
+        ),
       )) as LambdaFunction;
       // The sandbox's only AWS permission: invoking its own gateway.
       const user = yield* scoped(

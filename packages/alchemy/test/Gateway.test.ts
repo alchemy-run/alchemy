@@ -4,6 +4,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -196,8 +198,17 @@ const withGateway = <A, E>(use: (sandbox: Sandbox) => Effect.Effect<A, E>): Effe
         ),
       );
 
-    const served = serve(program());
-    const handle: Handle = (request) => served(request, ENV);
+    const served = yield* serve(program(), { env: ENV });
+    const handle: Handle = (request) =>
+      Effect.runPromise(
+        served.pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(request),
+          ),
+          Effect.map(HttpServerResponse.toWeb),
+        ),
+      );
 
     // As the gateway: its Construction runs on its first request.
     yield* flags(true, true);

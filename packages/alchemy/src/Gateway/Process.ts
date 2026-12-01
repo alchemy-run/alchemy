@@ -7,10 +7,6 @@
  * export is {@link gateway} over the sandbox's program.
  */
 import * as Effect from "effect/Effect";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerRequestApi from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Layer from "effect/Layer";
 import * as Http from "../Http.ts";
 import { serve } from "./Serve.ts";
 
@@ -24,23 +20,7 @@ export const gateway = (entrypoint: unknown) =>
     RuntimeContext: {
       exports: Effect.succeed({
         program: Effect.gen(function* () {
-          // What the host gives its programs: its file system, its cloud's
-          // credentials, an HTTP client.
-          const services = yield* Effect.context<never>();
-          const handle = serve(entrypoint, {
-            services: Layer.succeedContext(services) as Layer.Layer<any>,
-            // The server sees its own address; the public one is the Host header.
-            url: (request) => `https://${request.headers.get("host")}`,
-          });
-          yield* Http.serve(
-            Effect.gen(function* () {
-              const request = yield* HttpServerRequest;
-              const web = yield* HttpServerRequestApi.toWeb(request);
-              // Bound values are read raw, never through Config (see unpackEnvValue).
-              const response = yield* Effect.promise(() => handle(web, process.env));
-              return HttpServerResponse.fromWeb(response);
-            }).pipe(Effect.orDie),
-          );
+          yield* Http.serve(yield* serve(entrypoint));
           return yield* Effect.never;
         }),
       }),

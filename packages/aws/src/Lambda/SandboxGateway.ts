@@ -41,15 +41,21 @@ export const SandboxGateway = Layer.effect(
         const secret = yield* Namespace.push(sandbox.LogicalId, makeRandom("GatewayToken"));
         const fn = (yield* Namespace.push(
           sandbox.LogicalId,
-          WebFunction(Gateway.gatewayId(sandbox.LogicalId), {
-            main: entry,
-            // The gateway checks the sandbox's token itself.
-            authType: "ApplicationManaged",
-            // Packed like every bound value, so the secret survives the
-            // function's plain-string environment.
-            env: { [Gateway.TOKEN_KEY]: secret.text.pipe(Output.map(packEnvValue)) },
-            build: { plugins: [Gateway.programPlugin(sandbox)] },
-          }),
+          // The Web Function's own program is the gateway's entry, so there
+          // is nothing to construct here.
+          WebFunction(
+            Gateway.gatewayId(sandbox.LogicalId),
+            {
+              main: entry,
+              // The gateway checks the sandbox's token itself.
+              authType: "ApplicationManaged",
+              // Packed like every bound value, so the secret survives the
+              // function's plain-string environment.
+              env: { [Gateway.TOKEN_KEY]: secret.text.pipe(Output.map(packEnvValue)) },
+              build: { plugins: [Gateway.programPlugin(sandbox)] },
+            },
+            Effect.succeed({}),
+          ),
         )) as WebFunction;
         return {
           self: fn,

@@ -64,11 +64,17 @@ export const SandboxGateway = Layer.effect(
         const secret = yield* Namespace.push(sandbox.LogicalId, makeRandom("GatewayToken"));
         const worker = (yield* Namespace.push(
           sandbox.LogicalId,
-          Worker(Gateway.gatewayId(sandbox.LogicalId), {
-            main: entry,
-            env: { [Gateway.TOKEN_KEY]: secret.text },
-            build: { input: { plugins: [Gateway.programPlugin(sandbox)] } },
-          }),
+          // The Worker's own program is the gateway's entry, so there is
+          // nothing to construct here.
+          Worker(
+            Gateway.gatewayId(sandbox.LogicalId),
+            {
+              main: entry,
+              env: { [Gateway.TOKEN_KEY]: secret.text },
+              build: { input: { plugins: [Gateway.programPlugin(sandbox)] } },
+            },
+            Effect.succeed({}),
+          ),
         )) as Worker;
         // A Worker cannot fetch a workers.dev url of its own account, so a
         // Worker sandbox calls its gateway through a service binding.

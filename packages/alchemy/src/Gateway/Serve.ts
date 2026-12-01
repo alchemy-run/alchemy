@@ -12,12 +12,17 @@
  * Only a gateway's bundle imports this module.
  */
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type { HttpMethod } from "effect/http/HttpMethod";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -25,6 +30,7 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import {
   Held,
   makeHeld,
@@ -40,7 +46,7 @@ import { runtimeConfigProvider } from "../Runtime.ts";
 import { entrypointLayer, stackFromEnv } from "../Runtime/Bootstrap.ts";
 import { unpackEnvValue } from "../RuntimeContext.ts";
 
-/** Headers that describe one hop, or the encoding `fetch` already undid. */
+/** Headers that describe one hop, or the encoding the client already undid. */
 const HOP = [
   "host",
   "connection",
@@ -51,164 +57,196 @@ const HOP = [
   TOKEN_HEADER,
 ];
 
+const text = (body: string, status: number) => HttpServerResponse.text(body, { status });
+
+/** A response whose streamed body is read later, with the services it was made with. */
+const withServices = (
+  response: HttpServerResponse.HttpServerResponse,
+  services: Context.Context<never>,
+) =>
+  response.body._tag === "Stream"
+    ? HttpServerResponse.setBody(
+        response,
+        HttpBody.stream(
+          Stream.provideContext(response.body.stream, services),
+          response.body.contentType,
+          response.body.contentLength,
+        ),
+      )
+    : response;
+
+/**
+ * Where the sandbox reached the gateway: the URL it called (a Worker sees
+ * it whole), or the `Host` a server behind a load balancer was called by.
+ */
+const publicUrl = (request: HttpServerRequest) =>
+  URL.canParse(request.originalUrl)
+    ? new URL(request.originalUrl).origin
+    : `https://${request.headers.host}`;
+
 /**
  * Forward a request under {@link PROXY_PATH} to the origin a binding
  * registered, with that origin's credential, streaming both bodies.
  */
-const forward = async (
-  request: Request,
+const forward = Effect.fnUntraced(function* (
+  request: HttpServerRequest,
   url: URL,
   held: Held["Service"],
-  services: Context.Context<never>,
   /** The one origin the request's token opens; `undefined` for the gateway's own. */
   granted: string | undefined,
-) => {
+) {
   const [id = "", ...rest] = url.pathname.slice(PROXY_PATH.length).split("/");
-  if (granted !== undefined && granted !== decodeURIComponent(id)) {
-    return new Response("forbidden", { status: 403 });
-  }
-  const upstream = await Effect.runPromise(held.origin(decodeURIComponent(id)));
-  if (Option.isNone(upstream)) {
-    return new Response(`the gateway forwards no origin ${id}`, { status: 404 });
-  }
-  const exit = await Effect.runPromiseExit(upstream.value.pipe(Effect.provideContext(services)));
-  if (!Exit.isSuccess(exit)) {
-    return new Response(String(Cause.squash(exit.cause)), { status: 502 });
-  }
+  const origin = decodeURIComponent(id);
+  if (granted !== undefined && granted !== origin) return text("forbidden", 403);
+  const upstream = yield* held.origin(origin);
+  if (Option.isNone(upstream)) return text(`the gateway forwards no origin ${id}`, 404);
+  const resolved = yield* Effect.exit(upstream.value);
+  if (!Exit.isSuccess(resolved)) return text(String(Cause.squash(resolved.cause)), 502);
+  const path = rest.join("/");
   const allowed =
-    exit.value.allow?.({ method: request.method, path: rest.join("/"), search: url.search }) ??
-    true;
-  if (!allowed) {
-    return new Response(`the gateway does not forward this request to ${decodeURIComponent(id)}`, {
-      status: 403,
-    });
-  }
-  const headers = new Headers(request.headers);
+    resolved.value.allow?.({ method: request.method, path, search: url.search }) ?? true;
+  if (!allowed) return text(`the gateway does not forward this request to ${origin}`, 403);
+  const headers: Record<string, string> = { ...request.headers };
   // The request's own encoding is forwarded as sent; only the hop's is dropped.
-  const encoding = headers.get("content-encoding");
-  for (const name of HOP) headers.delete(name);
-  if (encoding !== null) headers.set("content-encoding", encoding);
-  for (const [name, value] of Object.entries(exit.value.headers)) headers.set(name, value);
+  const encoding = headers["content-encoding"];
+  for (const name of HOP) delete headers[name];
+  if (encoding !== undefined) headers["content-encoding"] = encoding;
+  for (const [name, value] of Object.entries(resolved.value.headers)) {
+    headers[name.toLowerCase()] = value;
+  }
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  const response = await fetch(`${exit.value.url}/${rest.join("/")}${url.search}`, {
-    method: request.method,
-    headers,
-    body: hasBody ? request.body : undefined,
-    redirect: "manual",
-    ...(hasBody ? { duplex: "half" } : {}),
-  } as RequestInit);
-  const answered = new Headers(response.headers);
-  for (const name of HOP) answered.delete(name);
-  return new Response(response.body, { status: response.status, headers: answered });
-};
+  const outgoing = HttpClientRequest.make(request.method as HttpMethod)(
+    `${resolved.value.url}/${path}${url.search}`,
+    { headers },
+  );
+  const client = yield* HttpClient.HttpClient;
+  const answered = yield* client
+    .execute(
+      hasBody
+        ? HttpClientRequest.bodyStream(outgoing, request.stream, {
+            contentType: headers["content-type"],
+          })
+        : outgoing,
+    )
+    .pipe(
+      // A redirect is the sandbox's to follow, through the gateway again.
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.exit,
+    );
+  if (!Exit.isSuccess(answered)) return text(String(Cause.squash(answered.cause)), 502);
+  const back: Record<string, string> = { ...answered.value.headers };
+  for (const name of HOP) delete back[name];
+  return HttpServerResponse.stream(answered.value.stream, {
+    status: answered.value.status,
+    headers: back,
+  });
+});
 
 /**
- * Serve a sandbox's program as its gateway. `env` is the gateway's
- * environment: the values the program's bindings bound at deploy.
+ * A sandbox's program as its gateway: the `fetch` of a host that serves
+ * HTTP. It is built with the services the host gives its programs, which the
+ * program's Construction may use (a file system, its cloud's credentials).
+ *
+ * ```ts
+ * Effect.gen(function* () {
+ *   return { fetch: yield* serve(program) };
+ * });
+ * ```
  */
-export const serve = (
+export const serve = Effect.fnUntraced(function* (
   entrypoint: unknown,
   options?: {
     /**
-     * Platform services the program's Construction may use (a Node host's
-     * file system, …), or a function of the gateway's environment that
-     * builds them.
+     * The gateway's environment: the values the program's bindings bound at
+     * deploy. Defaults to the process's.
      */
-    readonly services?: Layer.Layer<any> | ((env: Record<string, unknown>) => Layer.Layer<any>);
-    /** The gateway's public URL, when the request's own URL is not it. */
-    readonly url?: (request: Request) => string;
+    readonly env?: Record<string, unknown>;
+    /** The gateway's public URL, when the request's `Host` is not it. */
+    readonly url?: (request: HttpServerRequest) => string;
   },
-) => {
+) {
+  const host = yield* Effect.context<never>();
+  // Bound values are read raw, never through Config (see unpackEnvValue).
+  const env = options?.env ?? (process.env as Record<string, unknown>);
   // What this instance's Construction builds for the sandbox.
-  const held = Effect.runSync(makeHeld);
+  const held = yield* makeHeld;
   // The services Construction built, once it has. A Construction that
   // failed leaves nothing here, so the next request runs it again.
-  const built = Ref.makeUnsafe<Context.Context<never> | undefined>(undefined);
-  const building = Semaphore.makeUnsafe(1);
+  const built = yield* Ref.make<Context.Context<never> | undefined>(undefined);
+  const building = yield* Semaphore.make(1);
 
-  const construct = (env: Record<string, unknown>) =>
-    Effect.suspend(() => {
-      // Bindings read their values from the process environment.
-      for (const [key, value] of Object.entries(env)) {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- written, for bindings that read bound values raw (see unpackEnvValue)
-        if (typeof value === "string") process.env[key] = value;
-      }
-      const layer = entrypointLayer(entrypoint).pipe(
-        Layer.provideMerge(stackFromEnv),
-        Layer.provideMerge(FetchHttpClient.layer),
-        Layer.provideMerge(
-          typeof options?.services === "function"
-            ? options.services(env)
-            : (options?.services ?? Layer.empty),
-        ),
-        Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, runtimeConfigProvider())),
-        Layer.provideMerge(Layer.succeed(Held, held)),
-      ) as unknown as Layer.Layer<never>;
-      // The scope lives as long as the gateway instance.
-      return Effect.flatMap(Scope.make(), (scope) => Layer.buildWithScope(layer, scope));
-    });
+  const construct = Effect.suspend(() => {
+    // Bindings read their values from the process environment.
+    for (const [key, value] of Object.entries(env)) {
+      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- written, for bindings that read bound values raw (see unpackEnvValue)
+      if (typeof value === "string") process.env[key] = value;
+    }
+    const layer = entrypointLayer(entrypoint).pipe(
+      Layer.provideMerge(stackFromEnv),
+      Layer.provideMerge(FetchHttpClient.layer),
+      Layer.provideMerge(Layer.succeedContext(host)),
+      Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, runtimeConfigProvider())),
+      Layer.provideMerge(Layer.succeed(Held, held)),
+    ) as unknown as Layer.Layer<never>;
+    // The scope lives as long as the gateway instance.
+    return Effect.flatMap(Scope.make(), (scope) => Layer.buildWithScope(layer, scope));
+  });
 
   /** The program's Construction, run once however many requests arrive first. */
-  const constructed = (env: Record<string, unknown>) =>
-    Semaphore.withPermit(building)(
-      Effect.gen(function* () {
-        const ready = yield* Ref.get(built);
-        if (ready !== undefined) return ready;
-        const context = yield* construct(env);
-        yield* Ref.set(built, context);
-        return context;
-      }),
-    );
+  const constructed = Semaphore.withPermit(building)(
+    Effect.gen(function* () {
+      const ready = yield* Ref.get(built);
+      if (ready !== undefined) return ready;
+      const context = yield* construct;
+      yield* Ref.set(built, context);
+      return context;
+    }),
+  );
 
-  // A failure answers with its cause, so the sandbox's defect names it.
-  return (request: Request, env: Record<string, unknown>): Promise<Response> =>
-    handle(request, env).catch(
-      (cause) => new Response(`the gateway failed: ${cause?.stack ?? cause}`, { status: 500 }),
-    );
-
-  async function handle(request: Request, env: Record<string, unknown>): Promise<Response> {
+  const answer = Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const url = new URL(request.url, "http://gateway");
     // A load balancer's health check carries no token and learns nothing.
-    if (request.method === "GET" && new URL(request.url).pathname === "/") {
-      return new Response("ok");
-    }
+    if (request.method === "GET" && url.pathname === "/") return HttpServerResponse.text("ok");
     const expected = unpackEnvValue<unknown>(env[TOKEN_KEY] as string | undefined);
     const secret = Redacted.isRedacted(expected)
       ? String(Redacted.value(expected))
       : typeof expected === "string"
         ? expected
         : "";
-    const presented = request.headers.get(TOKEN_HEADER);
-    if (secret === "" || presented === null) return new Response("forbidden", { status: 403 });
-    const url = new URL(request.url);
+    const presented = request.headers[TOKEN_HEADER];
+    if (secret === "" || presented === undefined) return text("forbidden", 403);
     // The gateway's own token opens everything it holds. A token it made
     // for one origin opens that origin, until it expires.
     let granted: string | undefined;
     if (!sameText(presented, secret)) {
+      const now = yield* Clock.currentTimeMillis;
       granted = url.pathname.startsWith(PROXY_PATH)
-        ? await originOf(secret, presented, Date.now())
+        ? yield* Effect.promise(() => originOf(secret, presented, now))
         : undefined;
-      if (granted === undefined) return new Response("forbidden", { status: 403 });
+      if (granted === undefined) return text("forbidden", 403);
     }
     // Each call runs knowing the request it answers.
-    const services = Context.add(await Effect.runPromise(constructed(env)), Serving, {
-      url: options?.url?.(request) ?? url.origin,
+    const services = Context.add(yield* constructed, Serving, {
+      url: options?.url?.(request) ?? publicUrl(request),
       secret,
     });
     if (url.pathname.startsWith(PROXY_PATH)) {
-      return forward(request, url, held, services, granted);
+      return yield* forward(request, url, held, granted).pipe(
+        // Forwarded with the client Construction built.
+        Effect.provideContext(services as Context.Context<HttpClient.HttpClient>),
+      );
     }
     // The client is at the binding's key; what is called on it follows.
     const [key = "", ...path] = url.pathname.slice(1).split("/").map(decodeURIComponent);
-    const kept = await Effect.runPromise(held.client(key));
-    if (Option.isNone(kept)) {
-      return new Response(`the gateway holds no binding ${key}`, { status: 404 });
-    }
+    const kept = yield* held.client(key);
+    if (Option.isNone(kept)) return text(`the gateway holds no binding ${key}`, 404);
     let target: any = kept.value;
     let owner: unknown;
     for (const name of path) {
       // A name like `constructor` or `__proto__` must not reach a prototype.
       if (target === null || target === undefined || !Object.hasOwn(target, name)) {
-        return new Response(`${key} has no ${path.join(".")}`, { status: 404 });
+        return text(`${key} has no ${path.join(".")}`, 404);
       }
       owner = target;
       target = target[name];
@@ -216,17 +254,23 @@ export const serve = (
     // A call sends its arguments; a member that is read sends none. The
     // binding's own services were resolved when it was built; what is left
     // is what the gateway's Construction provides.
-    const exit = await Effect.runPromiseExit(
-      (request.method === "GET"
+    const response = yield* (
+      request.method === "GET"
         ? answerRpc(target)
-        : Effect.flatMap(decodeRpcRequest(HttpServerRequest.fromWeb(request)), (args) =>
+        : Effect.flatMap(decodeRpcRequest(request), (args) =>
             answerRpc(Reflect.apply(target, owner, args)),
           )
-      ).pipe(Effect.provideContext(services)),
-    );
-    return Exit.isSuccess(exit)
-      ? // A streamed result is read after this returns, with the same services.
-        HttpServerResponse.toWeb(exit.value, { context: services })
-      : new Response(String(Cause.squash(exit.cause)), { status: 500 });
-  }
-};
+    ).pipe(Effect.provideContext(services));
+    // A streamed result is read after this returns, with the same services.
+    return withServices(response, services);
+  });
+
+  // A failure answers with its cause, so the sandbox's defect names it.
+  return answer.pipe(
+    Effect.catchCause((cause) =>
+      Effect.succeed(text(`the gateway failed: ${String(Cause.squash(cause))}`, 500)),
+    ),
+    // A request is answered with the host's services, as Construction is.
+    Effect.provideContext(host),
+  );
+});
