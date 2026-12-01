@@ -6,7 +6,7 @@
  *
  * The terminal sits over the card's right side from the line after the
  * process's opening, and hangs below the card. So the card is kept to 22
- * lines, and every line under that opening to 43 columns: the process's
+ * lines, and every line under that opening to 48 columns: the process's
  * declaration is folded to its name.
  *
  * Props are plain objects: a prop accepts the resource's Effect directly
@@ -29,11 +29,10 @@ export class FraudReview extends AI.Process("FraudReview")\`
   stolen, send \${Bank.FreezeAccount}.
 \` {}
 
-export class Bank extends
-  Domain.Model("Bank", {
-    aggregates: [Account, Customer],
-    views: [AccountSummary],
-  }) {}`;
+export class Bank extends Domain.Model("Bank", {
+  aggregates: [Account, Customer],
+  views: [AccountSummary],
+}) {}`;
 
 export interface HostResource {
   id: string;

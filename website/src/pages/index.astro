@@ -24,7 +24,7 @@ const alchemySpec = installSpec("alchemy");
 // The hero terminal covers the code card's empty bottom-right corner: it
 // starts below the last line that reaches TERM_COL, so no code is hidden.
 // The code changes per host, so measure every host's version.
-const TERM_COL = 45;
+const TERM_COL = 50;
 const HOST_LINES = HOSTS.map((h) => hostSource(h.values).split("\n"));
 const TERM_LINE = Math.max(
   ...HOST_LINES.map(
