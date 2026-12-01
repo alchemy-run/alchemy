@@ -1,3 +1,5 @@
+export * from "./GetChannel.ts";
+export * from "./GetChannelHttp.ts";
 export * from "./GetTable.ts";
 export * from "./GetTableHttp.ts";
 export * from "./GetTableMaintenanceJobStatus.ts";
@@ -9,6 +11,8 @@ export * from "./ListNamespacesHttp.ts";
 export * from "./ListTables.ts";
 export * from "./ListTablesHttp.ts";
 export * from "./Namespace.ts";
+export * from "./PutRows.ts";
+export * from "./PutRowsHttp.ts";
 export * from "./StorageLensConfiguration.ts";
 export * from "./Table.ts";
 export * from "./TableBucket.ts";
