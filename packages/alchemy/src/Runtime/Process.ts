@@ -15,8 +15,7 @@ import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
 
 export type ProcessServices = ChildProcessSpawner | FileSystem | Path | Stdio | Terminal;
 
-import { ServerHost, type ProcessContext } from "./ServerHost.ts";
-export { ServerHost, type ProcessContext };
+import type { ProcessContext } from "./ServerHost.ts";
 
 /**
  * Deploy-time / plan-time host context for platforms that bundle a long-lived
