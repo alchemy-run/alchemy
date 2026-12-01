@@ -11,10 +11,12 @@
  *
  * Only a gateway's bundle imports this module.
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -34,9 +36,8 @@ import * as Stream from "effect/Stream";
 import {
   Held,
   makeHeld,
-  originOf,
+  ORIGIN_TOKEN_TTL,
   PROXY_PATH,
-  sameText,
   Serving,
   TOKEN_HEADER,
   TOKEN_KEY,
@@ -45,6 +46,7 @@ import { answerRpc, decodeRpcRequest } from "../Rpc.ts";
 import { runtimeConfigProvider } from "../Runtime.ts";
 import { entrypointLayer, stackFromEnv } from "../Runtime/Bootstrap.ts";
 import { unpackEnvValue } from "../RuntimeContext.ts";
+import { originOf, originToken } from "./Token.ts";
 
 /** Headers that describe one hop, or the encoding the client already undid. */
 const HOP = [
@@ -56,6 +58,14 @@ const HOP = [
   "content-encoding",
   TOKEN_HEADER,
 ];
+
+/** Whether `presented` is `secret`, compared by Node in constant time. */
+const sameSecret = (presented: string, secret: string) =>
+  Effect.sync(() => {
+    // Hashed first, so both sides are the length `timingSafeEqual` requires.
+    const digest = (value: string) => createHash("sha256").update(value).digest();
+    return timingSafeEqual(digest(presented), digest(secret));
+  });
 
 const text = (body: string, status: number) => HttpServerResponse.text(body, { status });
 
@@ -217,17 +227,19 @@ export const serve = Effect.fnUntraced(function* (
     // The gateway's own token opens everything it holds. A token it made
     // for one origin opens that origin, until it expires.
     let granted: string | undefined;
-    if (!sameText(presented, secret)) {
-      const now = yield* Clock.currentTimeMillis;
+    if (!(yield* sameSecret(presented, secret))) {
       granted = url.pathname.startsWith(PROXY_PATH)
-        ? yield* Effect.promise(() => originOf(secret, presented, now))
+        ? yield* originOf(secret, presented, yield* Clock.currentTimeMillis)
         : undefined;
       if (granted === undefined) return text("forbidden", 403);
     }
     // Each call runs knowing the request it answers.
     const services = Context.add(yield* constructed, Serving, {
       url: publicUrl(request),
-      secret,
+      token: (origin) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          originToken(secret, origin, now + Duration.toMillis(ORIGIN_TOKEN_TTL)),
+        ),
     });
     if (url.pathname.startsWith(PROXY_PATH)) {
       return yield* forward(request, url, held, granted).pipe(

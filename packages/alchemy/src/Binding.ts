@@ -7,7 +7,6 @@ import type { Input } from "./Input.ts";
 import * as Output from "./Output.ts";
 import { describeDataPlane, type DataPlaneResolution } from "./Provider.ts";
 import { isResource, type ResourceLike } from "./Resource.ts";
-import { CurrentRuntimeContext, gatewayOf } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
 import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
 import { taggedFunction } from "./Util/effect.ts";
@@ -107,7 +106,11 @@ const acquisitionTargets = (
     return [];
   });
 
-/** The key under which the Effect a binding's call returns names its binding. */
+/**
+ * The key under which the Effect a binding's call returns names its binding.
+ * A binding's tag, a tool and a process are Effects too, so this is what
+ * tells `S3.GetObject(bucket)` from them before it is yielded.
+ */
 export const BoundTypeId = "~alchemy/Binding/Bound" as const;
 
 /** Whether `u` is what calling a binding returned: `S3.GetObject(bucket)`, not yet yielded. */
@@ -302,11 +305,11 @@ const describeResolution = (plane: DataPlaneResolution): string => {
  * both reject `undefined`.
  */
 export const Host: Effect.Effect<ResourceLike | undefined> = Effect.flatMap(
-  Effect.flatMap(CurrentRuntimeContext, gatewayOf),
+  Gateway.installed,
   (gateway) =>
     // A sandbox's bindings attach to its gateway, not to the sandbox, and
     // are built there under the same host.
-    gateway?.phase === "plan" || gateway?.phase === "gateway"
+    gateway?.in === "deploy" || gateway?.in === "gateway"
       ? Effect.succeed(gateway.self as ResourceLike)
       : Effect.serviceOption(Self as unknown as Context.Service<ResourceLike, ResourceLike>).pipe(
           Effect.map(Option.getOrUndefined),

@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { AnyModel } from "./Model.ts";
-import type { SandboxGrant } from "./Sandbox.ts";
+import type { SandboxGrantEnv } from "./Sandbox.ts";
 import type { HistoryOptions, SessionEvent, SessionPage } from "./Session.ts";
 
 export {
@@ -130,14 +130,14 @@ export interface Registration {
  */
 export interface SessionGrants {
   readonly sessions: string;
-  readonly grants: ReadonlyArray<SandboxGrant>;
+  readonly grants: ReadonlyArray<SandboxGrantEnv>;
 }
 
 /** The grants of the session with this name. */
 export const grantsOf = (
   all: ReadonlyArray<SessionGrants>,
   session: string,
-): ReadonlyArray<SandboxGrant> =>
+): ReadonlyArray<SandboxGrantEnv> =>
   all.flatMap((each) => (session.startsWith(each.sessions) ? each.grants : []));
 
 /**

@@ -425,26 +425,48 @@ const fromBase64 = (b64: string): Uint8Array => {
   return out;
 };
 
+// A forwarded RPC call is an Effect and a Stream at once (see
+// `asEffectOrStream`): it is a value to run, not a stream to send.
+const isStreamOnly = (value: unknown) => Stream.isStream(value) && !Effect.isEffect(value);
+
+const StreamMemberTag = "~alchemy/rpc/stream-member";
+
+const isRpcStreamMarker = (value: unknown) =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === StreamMemberTag;
+
 /**
  * JSON that keeps bytes: a `Uint8Array` anywhere in `value` is tagged and
  * base64-encoded, and {@link decodeRpcJson} gives it back. A call's
  * arguments and its result go through it.
+ *
+ * A `Stream` that `take` accepts is left out, with a marker in its place:
+ * it is sent after the value (see {@link RPC_STREAM_MEMBER_HEADER}).
  */
-export const encodeRpcJson = (value: unknown): string =>
+export const encodeRpcJson = (value: unknown, take?: (stream: unknown) => boolean): string =>
   JSON.stringify(value, function (this: Record<string, unknown>, key, item) {
     // The holder's own value: a Node `Buffer` reaches `item` already turned
     // into an array of numbers by its `toJSON`.
     const raw = this[key];
-    return raw instanceof Uint8Array
-      ? ({ _tag: BytesTag, b64: bytesToBase64(raw) } satisfies RpcBytesChunk)
-      : item;
+    if (raw instanceof Uint8Array) {
+      return { _tag: BytesTag, b64: bytesToBase64(raw) } satisfies RpcBytesChunk;
+    }
+    return take !== undefined && isStreamOnly(raw) && take(raw) ? { _tag: StreamMemberTag } : item;
   }) ?? "null";
 
-/** Decode {@link encodeRpcJson}'s text. An empty text is `undefined`. */
-export const decodeRpcJson = (text: string): unknown =>
+/**
+ * Decode {@link encodeRpcJson}'s text. An empty text is `undefined`.
+ * `stream` goes where the text marks one.
+ */
+export const decodeRpcJson = (text: string, stream?: unknown): unknown =>
   text === ""
     ? undefined
-    : JSON.parse(text, (_key, item) => (isRpcBytesChunk(item) ? fromBase64(item.b64) : item));
+    : JSON.parse(text, (_key, item) =>
+        isRpcBytesChunk(item)
+          ? fromBase64(item.b64)
+          : stream !== undefined && isRpcStreamMarker(item)
+            ? stream
+            : item,
+      );
 
 /**
  * Encode a `Stream` as a lazy NDJSON byte stream for an HTTP response body.
@@ -496,81 +518,28 @@ const decodeRpcLines = <E>(
 // ---------------------------------------------------------------------------
 // A value with one `Stream` in it: an upload's body among a call's arguments
 // (`put({ Key, Body })`), a download's body in its result. The value goes
-// first, as one line of JSON with the stream left out; the stream's chunks
-// follow as they are produced. A header names where the stream belongs.
+// first, as one line of JSON with a marker where the stream was; the stream's
+// chunks follow as they are produced.
 // ---------------------------------------------------------------------------
 
-/** Names the member of a call's arguments, or of its result, streamed after it. */
+/** Flags a body that is a value's line, then the chunks of the `Stream` in it. */
 export const RPC_STREAM_MEMBER_HEADER = "x-alchemy-rpc-stream-member";
 
-/** A member of a value, or a member of one of its members. */
-type MemberPath = readonly [string] | readonly [string, string];
-
-const isPlain = (value: unknown): value is Record<string, unknown> => {
-  if (value === null || typeof value !== "object") return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === Array.prototype || proto === null;
+/**
+ * What `encode` wrote, and the one `Stream` it left out: `encode` passes
+ * `take` to {@link encodeRpcJson}, which marks the first stream it meets.
+ */
+const withoutStream = (encode: (take: (stream: unknown) => boolean) => string) => {
+  let taken: unknown;
+  const head = encode((stream) => (taken ??= stream) === stream);
+  return [head, taken] as const;
 };
 
-// A forwarded RPC call is an Effect and a Stream at once (see
-// `asEffectOrStream`): it is a value to run, not a stream to send.
-const isStreamOnly = (value: unknown) => Stream.isStream(value) && !Effect.isEffect(value);
-
-/** Where the one `Stream` in `value` is: a member of it, or of one of its members. */
-const streamMemberOf = (value: unknown): MemberPath | undefined => {
-  if (!isPlain(value)) return undefined;
-  const keys = Object.keys(value);
-  for (const key of keys) {
-    if (isStreamOnly(value[key])) return [key];
-  }
-  for (const key of keys) {
-    const member = value[key];
-    if (!isPlain(member)) continue;
-    for (const inner of Object.keys(member)) {
-      if (isStreamOnly(member[inner])) return [key, inner];
-    }
-  }
-  return undefined;
-};
-
-const withKey = (holder: unknown, key: string, member: unknown): unknown =>
-  Array.isArray(holder)
-    ? holder.map((item, index) => (String(index) === key ? member : item))
-    : { ...(holder as object), [key]: member };
-
-/** `value` with the member at `path` replaced. */
-const withMember = (value: unknown, [key, inner]: MemberPath, member: unknown): unknown =>
-  inner === undefined
-    ? withKey(value, key, member)
-    : withKey(value, key, withKey((value as Record<string, unknown>)[key], inner, member));
-
-const memberAt = (value: unknown, [key, inner]: MemberPath): unknown => {
-  const member = (value as Record<string, unknown>)[key];
-  return inner === undefined ? member : (member as Record<string, unknown>)[inner];
-};
-
-// Percent-encoded, so a member named in any script is a valid header value.
-const encodeMemberPath = (path: MemberPath) => encodeURIComponent(JSON.stringify(path));
-
-const decodeMemberPath = (header: string): Effect.Effect<MemberPath, RpcDecodeError> =>
-  Effect.try({
-    try: () => JSON.parse(decodeURIComponent(header)) as unknown,
-    catch: (cause) => new RpcDecodeError({ cause }),
-  }).pipe(
-    Effect.flatMap((path) =>
-      Array.isArray(path) &&
-      (path.length === 1 || path.length === 2) &&
-      path.every((key) => typeof key === "string")
-        ? Effect.succeed(path as unknown as MemberPath)
-        : Effect.fail(new RpcDecodeError({ cause: `not a stream member: ${header}` })),
-    ),
-  );
-
-/** `head` (one line of JSON) and then `member`'s chunks, as NDJSON. */
-const encodeStreamMember = (head: string, member: unknown): Stream.Stream<Uint8Array, never, any> =>
+/** `head` (one line of JSON) and then `stream`'s chunks, as NDJSON. */
+const encodeStreamMember = (head: string, stream: unknown): Stream.Stream<Uint8Array, never, any> =>
   Stream.concat(
     Stream.encodeText(Stream.succeed(`${head}\n`)),
-    encodeRpcResponseStream(member as Stream.Stream<unknown, unknown, unknown>),
+    encodeRpcResponseStream(stream as Stream.Stream<unknown, unknown, unknown>),
   );
 
 /**
@@ -609,23 +578,19 @@ const decodeStreamMember = <E>(
 export const rpcRequestBody =
   (args: ReadonlyArray<unknown>) =>
   (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest => {
-    const member = streamMemberOf(args);
-    if (member === undefined) {
-      return HttpClientRequest.bodyText(
-        request,
-        encodeRpcArgs(args, encodeRpcJson),
-        "application/json",
-      );
-    }
-    const head = encodeRpcArgs(withMember(args, member, null) as unknown[], encodeRpcJson);
-    return request.pipe(
-      HttpClientRequest.setHeader(RPC_STREAM_MEMBER_HEADER, encodeMemberPath(member)),
-      HttpClientRequest.bodyStream(
-        // The member's own services were provided where the call was made.
-        encodeStreamMember(head, memberAt(args, member)) as Stream.Stream<Uint8Array>,
-        { contentType: "application/x-ndjson" },
-      ),
+    const [head, stream] = withoutStream((take) =>
+      encodeRpcArgs(args, (value) => encodeRpcJson(value, take)),
     );
+    return stream === undefined
+      ? HttpClientRequest.bodyText(request, head, "application/json")
+      : request.pipe(
+          HttpClientRequest.setHeader(RPC_STREAM_MEMBER_HEADER, "ndjson"),
+          HttpClientRequest.bodyStream(
+            // The stream's own services were provided where the call was made.
+            encodeStreamMember(head, stream) as Stream.Stream<Uint8Array>,
+            { contentType: "application/x-ndjson" },
+          ),
+        );
   };
 
 /** The arguments of the call a request carries: the inverse of {@link rpcRequestBody}. */
@@ -633,18 +598,12 @@ export const decodeRpcRequest = <E>(request: {
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly text: Effect.Effect<string, E>;
   readonly stream: Stream.Stream<Uint8Array, E>;
-}): Effect.Effect<Array<unknown>, E | RpcDecodeError> => {
-  const header = request.headers[RPC_STREAM_MEMBER_HEADER];
-  if (header === undefined) {
-    return Effect.flatMap(request.text, (text) => decodeRpcArgs(text, decodeRpcJson));
-  }
-  return Effect.gen(function* () {
-    const path = yield* decodeMemberPath(header);
-    const [head, member] = yield* decodeStreamMember(request.stream);
-    const args = yield* decodeRpcArgs(head, decodeRpcJson);
-    return withMember(args, path, member) as Array<unknown>;
-  });
-};
+}): Effect.Effect<Array<unknown>, E | RpcDecodeError> =>
+  request.headers[RPC_STREAM_MEMBER_HEADER] === undefined
+    ? Effect.flatMap(request.text, (text) => decodeRpcArgs(text, decodeRpcJson))
+    : Effect.flatMap(decodeStreamMember(request.stream), ([head, stream]) =>
+        decodeRpcArgs(head, (text) => decodeRpcJson(text, stream)),
+      );
 
 const JSON_RESPONSE = { contentType: "application/json" } as const;
 
@@ -663,20 +622,13 @@ const rpcResponse = (result: unknown): HttpServerResponse.HttpServerResponse => 
       headers: { [RPC_STREAM_HEADER]: "ndjson" },
     });
   }
-  const member = streamMemberOf(result);
-  if (member === undefined) {
-    return HttpServerResponse.text(encodeRpcJson(result ?? null), JSON_RESPONSE);
-  }
-  return HttpServerResponse.stream(
-    encodeStreamMember(
-      encodeRpcJson(withMember(result, member, null)),
-      memberAt(result, member),
-    ) as Stream.Stream<Uint8Array>,
-    {
-      headers: { [RPC_STREAM_MEMBER_HEADER]: encodeMemberPath(member) },
-      contentType: "application/x-ndjson",
-    },
-  );
+  const [head, stream] = withoutStream((take) => encodeRpcJson(result ?? null, take));
+  return stream === undefined
+    ? HttpServerResponse.text(head, JSON_RESPONSE)
+    : HttpServerResponse.stream(encodeStreamMember(head, stream) as Stream.Stream<Uint8Array>, {
+        headers: { [RPC_STREAM_MEMBER_HEADER]: "ndjson" },
+        contentType: "application/x-ndjson",
+      });
 };
 
 /**
@@ -728,18 +680,17 @@ export const decodeRpcResponse = <E>(response: {
   if (response.headers[RPC_STREAM_HEADER] !== undefined) {
     return Effect.succeed(response.stream.pipe(decodeRpcResponseStream));
   }
-  const decode = (text: string) =>
+  const decode = (text: string, stream?: unknown) =>
     Effect.try({
-      try: () => decodeRpcJson(text),
+      try: () => decodeRpcJson(text, stream),
       catch: (cause) => new RpcDecodeError({ cause }),
     });
-  const header = response.headers[RPC_STREAM_MEMBER_HEADER];
-  if (header === undefined) return Effect.flatMap(response.text, decode);
-  return Effect.gen(function* () {
-    const path = yield* decodeMemberPath(header);
-    const [head, member] = yield* decodeStreamMember(response.stream);
-    return withMember(yield* decode(head), path, member);
-  });
+  if (response.headers[RPC_STREAM_MEMBER_HEADER] === undefined) {
+    return Effect.flatMap(response.text, (text) => decode(text));
+  }
+  return Effect.flatMap(decodeStreamMember(response.stream), ([head, stream]) =>
+    decode(head, stream),
+  );
 };
 
 // ---------------------------------------------------------------------------

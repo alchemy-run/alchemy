@@ -12,7 +12,7 @@ import {
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { GrantTypeId, type Grantable } from "alchemy/Sandbox";
+import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { LanguageModel } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -492,13 +492,13 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       interface Reach extends Binding.Service<
         Reach,
         "Test.Reach",
-        (name: string) => Effect.Effect<Grantable>
+        (name: string) => Effect.Effect<SandboxGrantable>
       > {}
       const Reach = Binding.Service<Reach>("Test.Reach");
       let read = 0;
       const ReachLive = Layer.succeed(Reach, (name: string) =>
         Effect.succeed({
-          [GrantTypeId]: {
+          [SandboxGrantTypeId]: {
             mention: Effect.succeed(`\`reach ${name}\``),
             // A credential that is new each time it is read. A variable the
             // bindings share is the binding's to combine: each adds to `REACHES`.

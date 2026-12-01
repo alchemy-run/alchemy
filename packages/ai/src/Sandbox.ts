@@ -1,6 +1,6 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
-import type { Granted } from "alchemy/Sandbox";
+import type { SandboxGranted } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -303,9 +303,9 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
  * What a session's sandbox is given by one binding: the environment a
  * command runs with, from the one it has so far. Read for each command.
  */
-export type SandboxGrant = (
+export type SandboxGrantEnv = (
   env: Readonly<Record<string, string>>,
-) => Effect.Effect<Granted, never, RuntimeContext>;
+) => Effect.Effect<SandboxGranted, never, RuntimeContext>;
 
 /**
  * The environment a command runs with: what it set itself, then what each
@@ -314,14 +314,14 @@ export type SandboxGrant = (
  * @internal
  */
 export const grantedEnv = (
-  grants: ReadonlyArray<SandboxGrant>,
+  grants: ReadonlyArray<SandboxGrantEnv>,
   env: Readonly<Record<string, string>> | undefined,
 ): Effect.Effect<Readonly<Record<string, string>>, never, RuntimeContext> =>
-  Effect.gen(function* () {
-    let so = env ?? {};
-    for (const grant of grants) so = (yield* grant(so)).env;
-    return so;
-  });
+  Effect.reduce(
+    grants,
+    (): Readonly<Record<string, string>> => env ?? {},
+    (so, grant) => Effect.map(grant(so), (granted) => granted.env),
+  );
 
 /**
  * A session's sandbox whose every command runs with what the session's
@@ -332,7 +332,7 @@ export const grantedEnv = (
  */
 export const granting = (
   sandbox: Sandbox["Service"],
-  grants: ReadonlyArray<SandboxGrant>,
+  grants: ReadonlyArray<SandboxGrantEnv>,
 ): Sandbox["Service"] =>
   grants.length === 0
     ? sandbox

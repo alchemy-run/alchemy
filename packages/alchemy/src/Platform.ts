@@ -25,6 +25,7 @@ import {
 } from "./CapabilityGraph.ts";
 import type { Dependencies } from "./Dependencies.ts";
 import { toFqn } from "./FQN.ts";
+import * as Gateway from "./Gateway/Host.ts";
 import type { HttpEffect } from "./Http.ts";
 import type { InputProps } from "./Input.ts";
 import type { Named, Tag } from "./Named.ts";
@@ -38,7 +39,6 @@ import type { Rpc } from "./Rpc.ts";
 import { ServerHost, type ProcessContext } from "./Runtime/Process.ts";
 import {
   CurrentRuntimeContext,
-  gatewayOf,
   RuntimeContext,
   sanitizeKey,
   type BaseRuntimeContext,
@@ -316,6 +316,13 @@ export const Platform = <
   hooks: {
     createRuntimeContext: (id: string) => BaseRuntimeContext;
     /**
+     * Set by a platform whose hosts run code that is not trusted (an agent's
+     * sandbox). A binding may not put a secret in such a host: its deploy
+     * fails unless the host has a gateway, or opts in with
+     * `Gateway.Unprotected`.
+     */
+    sandbox?: Gateway.SandboxOptions;
+    /**
      * Legacy type names this platform's resource was previously registered
      * under (see `ResourceOptions.aliases`) — threaded to the underlying
      * `Resource` so state persisted under a pre-rename type keeps
@@ -540,6 +547,9 @@ export const Platform = <
               Effect.context<never>(),
             ]),
             Effect.fn(function* ([props, runtimeContext, outerServices]) {
+              // Where sandbox gateway Layers record what they decide about
+              // this host (see `Gateway/Host.ts`).
+              const gatewayHost = yield* Gateway.makeHost(runtimeContext, hooks.sandbox);
               // The init effect (`impl`) is evaluated inside an
               // `Effect.provide(...)` region below, whose implementation
               // (`scopedWith`) would otherwise shadow the ambient `Scope`
@@ -629,13 +639,10 @@ export const Platform = <
                           const node = yield* configProvider.load(path);
                           if (node) {
                             const output = Output.literal(Redacted.make(node.value));
-                            // Under a sandbox gateway the program's Construction also
-                            // runs in the gateway, which reads the same config.
-                            const gateway = yield* gatewayOf(ctx);
-                            yield* (
-                              (gateway?.phase === "plan"
-                                ? gateway.set(key, output, { sandbox: true })
-                                : ctx?.set(key, output)) ?? Effect.void
+                            // The program's own Config: its host keeps the value,
+                            // whatever a sandbox gateway does with what bindings bind.
+                            yield* (ctx?.set(key, output) ?? Effect.void).pipe(
+                              Effect.provideService(Gateway.ProgramConfig, true),
                             );
                           }
                           return node;
@@ -664,6 +671,7 @@ export const Platform = <
                             Layer.succeed(Platform.Platform, runtimeContext),
                             Layer.succeed(PlatformContext, runtimeContext),
                             Layer.succeed(RuntimeContext, runtimeContext),
+                            Layer.succeed(Gateway.Host, gatewayHost),
                             // Host contexts (EC2 instances, ECS tasks, processes)
                             // carry a `run` for registering long-running loops.
                             // Expose it as `ServerHost` so an inline program can

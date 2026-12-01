@@ -3,10 +3,10 @@ import { Region, type RegionName } from "@distilled.cloud/aws/Region";
 import { Signer, unsignedCredentials, type SignRequest } from "@distilled.cloud/aws/Signer";
 import * as SigV4 from "@distilled.cloud/aws/SigV4";
 import * as Gateway from "alchemy/Gateway";
-import { CurrentRuntimeContext, gatewayOf } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 
@@ -58,17 +58,18 @@ export const SandboxSigner: Layer.Layer<never, never, Gateway.Gateway> = Layer.e
     // The gateway is installed on the sandbox before this Layer is built.
     yield* Gateway.Gateway;
     if (!globalThis.__ALCHEMY_RUNTIME__) return;
-    const gateway = yield* gatewayOf(yield* CurrentRuntimeContext);
+    const gateway = yield* Gateway.installed;
     if (globalThis.__ALCHEMY_GATEWAY__) {
-      if (gateway?.phase !== "gateway") return;
+      if (gateway?.in !== "gateway") return;
       // Kept beside the bindings' clients, for the sandbox to call.
-      yield* gateway.register(SIGNER, {
+      yield* gateway.keep(SIGNER, {
         sign: signAsHost,
         region: Effect.flatMap(Region, (region) => region),
       });
       return;
     }
-    if (gateway?.phase !== "sandbox") return;
+    const host = yield* Effect.serviceOption(Gateway.Host);
+    if (gateway?.in !== "sandbox" || Option.isNone(host)) return;
     const call = gateway.call;
     const region = yield* Effect.cached(
       call(SIGNER, ["region"], undefined).pipe(
@@ -87,6 +88,9 @@ export const SandboxSigner: Layer.Layer<never, never, Gateway.Gateway> = Layer.e
     );
     // Every AWS binding is built in the sandbox, with its requests signed
     // by the gateway.
-    yield* Ref.set(gateway.direct, (id: string) => (id.startsWith("AWS.") ? signed : undefined));
+    yield* Ref.update(host.value.state, (was) => ({
+      ...was,
+      direct: (id: string) => (id.startsWith("AWS.") ? signed : undefined),
+    }));
   }),
 );

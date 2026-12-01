@@ -1,7 +1,7 @@
 import { BoundTypeId, isBound } from "alchemy/Binding";
 import { calling, framed, refer } from "alchemy/CapabilityGraph";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { GrantTypeId, type Grant, type Grantable } from "alchemy/Sandbox";
+import { SandboxGrantTypeId, type SandboxGrant, type SandboxGrantable } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -22,7 +22,7 @@ import {
 } from "./Harness.ts";
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
 import { isModel, type AnyModel, type ModelClass } from "./Model.ts";
-import type { SandboxGrant, Sandboxes } from "./Sandbox.ts";
+import type { SandboxGrantEnv, Sandboxes } from "./Sandbox.ts";
 import type { SessionState } from "./Session.ts";
 import {
   isToolGroup,
@@ -311,7 +311,7 @@ export type Requires<M> = M extends Self | string | number
               readonly [MentionTypeId]: { readonly tools: Effect.Effect<any, any, infer R> };
             }
           ? R
-          : M extends Effect.Effect<Grantable, any, infer R>
+          : M extends Effect.Effect<SandboxGrantable, any, infer R>
             ? R | Sandboxes
             : M extends () => infer Mentioned
               ? Requires<Mentioned>
@@ -647,9 +647,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     /** How each term that acts as someone stores who that is. */
     const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
     /** What each mentioned binding gives the sandbox of this process's sessions. */
-    const grants: Array<SandboxGrant> = [];
+    const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
-    const granted = new Map<unknown, Grant["mention"]>();
+    const granted = new Map<unknown, SandboxGrant["mention"]>();
     // A grant is used for the process, whichever tool's command it is read for.
     const asProcess = calling("Process", definition.name);
     /** A tool of such a term, given what its session acts as. */
@@ -705,7 +705,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           } else if (isBound(ref)) {
             if (granted.has(ref)) continue;
             // Bound here, under the process's frame: a plan lists it under the process.
-            const grant = ((yield* ref) as Partial<Grantable>)[GrantTypeId];
+            const grant = ((yield* ref) as Partial<SandboxGrantable>)[SandboxGrantTypeId];
             if (grant === undefined) {
               return yield* Effect.die(
                 new HarnessError({

@@ -190,9 +190,13 @@ const withGateway = <A, E>(use: (sandbox: Sandbox) => Effect.Effect<A, E>): Effe
                 // How this side reaches the gateway.
               ).pipe(Layer.provide(client)),
             ),
-            // A binding reads the context it is bound in, as its host Layer does.
+            // What `Platform` provides every host's program.
             Layer.provideMerge(
-              Layer.succeed(RuntimeContext, createHostRuntimeContext("Test.Host")("Sandbox")),
+              Layer.effect(Gateway.Host, Effect.flatMap(RuntimeContext, Gateway.makeHost)).pipe(
+                Layer.provideMerge(
+                  Layer.succeed(RuntimeContext, createHostRuntimeContext("Test.Host")("Sandbox")),
+                ),
+              ),
             ),
           ),
         ),

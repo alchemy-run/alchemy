@@ -6,8 +6,8 @@
  * A sandbox's gateway: where its bindings run, holding the credentials the
  * sandbox must never see.
  *
- * The sandbox's program is not written for it. Its Construction runs three
- * times, and the phase decides what each binding does:
+ * The sandbox's program is not written for it. Its Construction runs in
+ * three places, and each binding does something different in each:
  *
  * 1. **At deploy**, bindings attach to the gateway instead of the sandbox
  *    (`Binding.Host`), and what they bind is stored on the gateway. The
@@ -17,46 +17,51 @@
  * 3. **Inside a sandbox**, a binding is not built: the program gets a client
  *    that calls the one the gateway kept.
  *
- * A host Layer (`Cloudflare.Workers.SandboxGateway`, …) deploys the gateway
- * and installs the phase on the sandbox's `RuntimeContext` with {@link make}.
+ * This module is the part every host shares. A host Layer
+ * (`Cloudflare.Workers.SandboxGateway`, …) declares the gateway's resource
+ * and installs it on the sandbox with {@link make}; the resource's program
+ * is the host's own, serving `Gateway/Serve.ts`.
  */
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { Base64Url } from "effect/encoding";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { Building, Host, type Deployed, type Installed } from "./Gateway/Host.ts";
 import * as Output from "./Output.ts";
 import { asEffectOrStream, decodeRpcResponse, decodeRpcResult, rpcRequestBody } from "./Rpc.ts";
-import {
-  CurrentRuntimeContext,
-  gatewayOf,
-  gatewayStateOf,
-  gatewayStateRef,
-  RuntimeContext,
-  unpackEnvValue,
-  type BaseRuntimeContext,
-  type GatewayContext,
-} from "./RuntimeContext.ts";
+import { RuntimeContext, unpackEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
 import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
+
+export {
+  Host,
+  installed,
+  makeHost,
+  ProgramConfig,
+  SecretInSandbox,
+  type Deployed,
+  type Installed,
+  type SandboxOptions,
+} from "./Gateway/Host.ts";
 
 /** The gateway of the sandbox a Layer is provided on. */
 export class Gateway extends Context.Service<
   Gateway,
   {
     /** The gateway's URL, as the sandbox reaches it. */
-    readonly url: Effect.Effect<string>;
-    /** The token that proves a request came from this sandbox. */
-    readonly token: Effect.Effect<Redacted.Redacted<string>>;
+    readonly url: Effect.Effect<string | undefined>;
+    /**
+     * The token that proves a request came from this sandbox. `undefined`
+     * where the sandbox's platform adds it to requests as they leave.
+     */
+    readonly token: Effect.Effect<Redacted.Redacted<string> | undefined>;
   }
 >()("Alchemy.Gateway") {}
 
@@ -125,70 +130,19 @@ export const makeHeld: Effect.Effect<Held["Service"]> = Effect.gen(function* () 
 
 /**
  * The request a gateway is answering: its own URL as the sandbox reached
- * it, and its secret. Provided around each call the gateway runs.
+ * it, and how it makes a token that opens one of its origins. Provided
+ * around each call the gateway runs.
  */
 export const Serving: Context.Reference<
-  { readonly url: string; readonly secret: string } | undefined
+  { readonly url: string; readonly token: (origin: string) => Effect.Effect<string> } | undefined
 > = Context.Reference("Alchemy.Gateway.Serving", {
-  defaultValue: (): { readonly url: string; readonly secret: string } | undefined => undefined,
+  defaultValue: ():
+    | { readonly url: string; readonly token: (origin: string) => Effect.Effect<string> }
+    | undefined => undefined,
 });
 
 /** How long a token for one origin is accepted after it is made. */
 export const ORIGIN_TOKEN_TTL = Duration.minutes(15);
-
-const ORIGIN_TOKEN = "agt1";
-
-const sign = async (secret: string, text: string) => {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  return Base64Url.encode(
-    new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text))),
-  );
-};
-
-/**
- * A token for one of a gateway's origins, good until `expires` (epoch
- * milliseconds). It is the gateway's signature over both, so the gateway
- * checks it without storing it, and it opens nothing else the gateway holds.
- */
-export const originToken = async (secret: string, origin: string, expires: number) => {
-  const claims = Base64Url.encode(JSON.stringify({ o: origin, e: expires }));
-  return `${ORIGIN_TOKEN}.${claims}.${await sign(secret, `${ORIGIN_TOKEN}.${claims}`)}`;
-};
-
-/** The origin an {@link originToken} is for, if the gateway signed it and it has not expired. */
-export const originOf = async (
-  secret: string,
-  token: string,
-  now: number,
-): Promise<string | undefined> => {
-  const [version, claims, signature, ...rest] = token.split(".");
-  if (version !== ORIGIN_TOKEN || claims === undefined || signature === undefined) return undefined;
-  if (rest.length > 0) return undefined;
-  if (!sameText(signature, await sign(secret, `${ORIGIN_TOKEN}.${claims}`))) return undefined;
-  const text = Base64Url.decodeString(claims);
-  if (Result.isFailure(text)) return undefined;
-  try {
-    const { o, e } = JSON.parse(text.success) as { o?: unknown; e?: unknown };
-    return typeof o === "string" && typeof e === "number" && now < e ? o : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Whether two strings are equal, in time that does not depend on where they differ. */
-export const sameText = (a: string, b: string) => {
-  const left = new TextEncoder().encode(a);
-  const right = new TextEncoder().encode(b);
-  let diff = left.length ^ right.length;
-  for (let i = 0; i < left.length; i++) diff |= left[i]! ^ (right[i % right.length] ?? 0);
-  return diff === 0;
-};
 
 /**
  * An origin for something that speaks HTTP by itself: a CLI (`git`), an SDK
@@ -200,9 +154,9 @@ export const sameText = (a: string, b: string) => {
  * gateway forwards requests under it to `upstream` with the real
  * credential. The sandbox only ever sees the second form.
  *
- * The token is made for each read, opens this origin alone, and stops
- * working after {@link ORIGIN_TOKEN_TTL}: read the origin again for each
- * command that uses it.
+ * The token is made for each read (a JWT, see `Gateway/Token.ts`), opens
+ * this origin alone, and stops working after {@link ORIGIN_TOKEN_TTL}: read
+ * the origin again for each command that uses it.
  */
 export const proxy = <E>(
   id: string,
@@ -221,25 +175,13 @@ export const proxy = <E>(
           new GatewayError({ binding: id, cause: "read outside a request" }),
         );
       }
-      const expires = (yield* Clock.currentTimeMillis) + Duration.toMillis(ORIGIN_TOKEN_TTL);
-      const token = yield* Effect.promise(() => originToken(serving.secret, id, expires));
       return {
         url: `${serving.url}${PROXY_PATH}${encodeURIComponent(id)}`,
-        headers: { [TOKEN_HEADER]: token },
+        headers: { [TOKEN_HEADER]: yield* serving.token(id) },
       };
     });
   });
 };
-
-/** A gateway a host Layer deployed. */
-export interface Deployed {
-  /** The gateway resource, as the host bindings attach to. */
-  readonly self: { readonly Type: string; readonly LogicalId: string };
-  readonly url: Output.Output<string, never>;
-  readonly token: Output.Output<Redacted.Redacted<string>, never>;
-  /** Store a bound value in the gateway's environment. */
-  readonly set: (key: string, output: Output.Output) => Effect.Effect<void>;
-}
 
 /** The sandbox program a gateway runs: the sandbox's own `main` and export. */
 const programOf = (sandbox: unknown) => {
@@ -289,16 +231,6 @@ export const programPlugin = (sandbox: unknown) => {
  */
 export const gatewayId = (sandboxId: string) => `${sandboxId}Gateway`;
 
-/** A value a platform's `set` packed for its environment, as it was bound. */
-const unpackBound = (packed: unknown): unknown => {
-  // Some platforms keep `Redacted` around the packed string.
-  const text = Redacted.isRedacted(packed) ? Redacted.value(packed) : packed;
-  const value = typeof text === "string" ? unpackEnvValue<unknown>(text) : text;
-  return Redacted.isRedacted(packed) && !Redacted.isRedacted(value) ? Redacted.make(value) : value;
-};
-
-const literal = <A>(value: A) => Output.literal(value) as unknown as Output.Output<A, never>;
-
 /**
  * The body of a gateway host Layer. `deploy` runs at deploy only and
  * declares the gateway; in the gateway and in a sandbox it is skipped.
@@ -317,62 +249,56 @@ export const make = <R>(
   },
 ) =>
   Effect.gen(function* () {
-    // Every platform provides its Construction a RuntimeContext.
+    // Every platform provides its Construction a RuntimeContext and a Host.
     const sandbox = yield* RuntimeContext as unknown as Effect.Effect<BaseRuntimeContext>;
-    const state = yield* gatewayStateRef(sandbox);
-    /** Install the gateway, as this phase's Construction sees it. */
-    const install = (gateway: GatewayContext) => Ref.update(state, (was) => ({ ...was, gateway }));
-    const client = yield* HttpClient.HttpClient;
-    const deployed = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* deploy;
-    // Bound before the phase is installed, so they land on the sandbox.
-    const url = yield* Output.named(deployed?.url ?? literal(""), SANDBOX_URL_KEY).asEffect();
-    // A platform that sets the token at the sandbox's boundary keeps it out
-    // of the sandbox: the program sends an empty one, which is overwritten.
-    const injected = sandbox.gatewayEgress === true;
-    if (deployed !== undefined && injected) {
-      const host = (yield* Self) as unknown as {
-        bind: (id: string, data: unknown) => Effect.Effect<void>;
-      };
-      yield* host.bind("Gateway", { gateway: { url: deployed.url, token: deployed.token } });
-    }
-    const token = yield* Output.named(
-      (injected ? undefined : deployed?.token) ?? literal(Redacted.make("")),
-      SANDBOX_TOKEN_KEY,
-    ).asEffect();
-
-    if (deployed !== undefined) {
-      const setOnSandbox = sandbox.set.bind(sandbox);
-      const withoutSecrets = (output: Output.Output) =>
-        // Platforms differ on an absent value, so a withheld secret is empty.
-        output.pipe(Output.map((value) => (Redacted.isRedacted(value) ? "" : value)));
-      // A Layer built before this one already bound its values onto the
-      // sandbox: move them here, so Layer order never leaves a secret there.
-      for (const [key, packed] of Object.entries(sandbox.env)) {
-        // What a gateway host bound for the sandbox itself stays there.
-        if (key.startsWith("ALCHEMY_GATEWAY_")) continue;
-        // The platform already packed the value for its environment.
-        const value = (packed as Output.Output).pipe(Output.map(unpackBound));
-        yield* Ref.update(state, (was) => ({
-          ...was,
-          adopted: new Map(was.adopted).set(key, packed as Output.Output),
-        }));
-        yield* deployed.set(key, value);
-        yield* setOnSandbox(key, withoutSecrets(value));
-      }
-      yield* install({
-        phase: "plan",
-        self: deployed.self,
-        set: Effect.fn(function* (key, output, options) {
-          yield* deployed.set(key, output);
-          // The sandbox reads plain values where the gateway does. A secret
-          // reaches it only as the program's own `Config`.
-          return yield* setOnSandbox(key, options?.sandbox ? output : withoutSecrets(output));
+    const provided = yield* Effect.serviceOption(Host);
+    if (Option.isNone(provided)) {
+      return yield* Effect.die(
+        new GatewayError({
+          binding: sandbox.id,
+          cause: "a gateway Layer is built in a host's program",
         }),
+      );
+    }
+    const host = provided.value;
+    const client = yield* HttpClient.HttpClient;
+    const install = (gateway: Installed) => Ref.update(host.state, (was) => ({ ...was, gateway }));
+
+    if (!globalThis.__ALCHEMY_RUNTIME__) {
+      const deployed = yield* deploy;
+      // What the sandbox is given to reach its gateway stays on the sandbox.
+      const onSandbox = Effect.provideService(Building, {
+        id: "Gateway",
+        onHost: true,
+        trusted: true,
       });
-    } else if (globalThis.__ALCHEMY_GATEWAY__) {
+      const url = yield* Output.named(deployed.url, SANDBOX_URL_KEY).asEffect().pipe(onSandbox);
+      // A platform that sets the token at the sandbox's boundary keeps it out
+      // of the sandbox, which then has none to send.
+      const injected = host.sandbox?.egress === true;
+      if (injected) {
+        const self = (yield* Self) as unknown as {
+          bind: (id: string, data: unknown) => Effect.Effect<void>;
+        };
+        yield* self.bind("Gateway", { gateway: { url: deployed.url, token: deployed.token } });
+      }
+      const token = injected
+        ? Effect.succeed(undefined)
+        : yield* Output.named(deployed.token, SANDBOX_TOKEN_KEY).asEffect().pipe(onSandbox);
+      yield* install({ in: "deploy", self: deployed.self, set: deployed.set });
+      // A Layer built before this one already bound its values onto the
+      // sandbox: they move to the gateway now.
+      for (const key of (yield* Ref.get(host.state)).bound.keys()) yield* host.place(key);
+      return { url, token };
+    }
+
+    // What the platform gave the sandbox to reach its gateway.
+    const url = sandbox.get<string>(SANDBOX_URL_KEY);
+    const token = sandbox.get<Redacted.Redacted<string>>(SANDBOX_TOKEN_KEY);
+    if (globalThis.__ALCHEMY_GATEWAY__) {
       // What this instance holds: its entry made it, and answers from it.
-      const provided = yield* Effect.serviceOption(Held);
-      if (Option.isNone(provided)) {
+      const held = yield* Effect.serviceOption(Held);
+      if (Option.isNone(held)) {
         return yield* Effect.die(
           new GatewayError({
             binding: sandbox.id,
@@ -380,7 +306,6 @@ export const make = <R>(
           }),
         );
       }
-      const held = provided.value;
       // The program is the sandbox's, so its context reads the sandbox
       // platform's environment (a Worker's bindings, …). Here the values are
       // the gateway's, which its entry put in the process environment.
@@ -388,16 +313,13 @@ export const make = <R>(
         // oxlint-disable-next-line effecttsgo/process-env-in-effect -- bound values are read raw, never through Config (see unpackEnvValue)
         Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T);
       yield* install({
-        phase: "gateway",
+        in: "gateway",
         self: { Type: options.type, LogicalId: gatewayId(sandbox.id) },
-        register: held.keep,
+        keep: held.value.keep,
       });
     } else {
       yield* install({
-        phase: "sandbox",
-        direct: yield* Ref.make<((id: string) => Layer.Layer<any> | undefined) | undefined>(
-          undefined,
-        ),
+        in: "sandbox",
         call: caller({
           url,
           token,
@@ -415,20 +337,29 @@ export const make = <R>(
  */
 const caller =
   (gateway: {
-    readonly url: Effect.Effect<string>;
-    readonly token: Effect.Effect<Redacted.Redacted<string>>;
+    readonly url: Effect.Effect<string | undefined>;
+    readonly token: Effect.Effect<Redacted.Redacted<string> | undefined>;
     readonly client: Effect.Effect<HttpClient.HttpClient>;
   }): Call =>
   (key, path, args) =>
     Effect.gen(function* () {
+      const url = yield* gateway.url;
+      if (url === undefined) {
+        return yield* Effect.die(
+          new GatewayError({ binding: key, cause: "the sandbox was not given its gateway's URL" }),
+        );
+      }
+      const token = yield* gateway.token;
       const target = [key, ...path].map(encodeURIComponent).join("/");
-      const address = `${(yield* gateway.url).replace(/\/+$/, "")}/${target}`;
+      const address = `${url.replace(/\/+$/, "")}/${target}`;
       const request =
         args === undefined
           ? HttpClientRequest.get(address)
           : HttpClientRequest.post(address).pipe(rpcRequestBody(args));
       const response = yield* request.pipe(
-        HttpClientRequest.setHeader(TOKEN_HEADER, Redacted.value(yield* gateway.token)),
+        token === undefined
+          ? (request) => request
+          : HttpClientRequest.setHeader(TOKEN_HEADER, Redacted.value(token)),
         (yield* gateway.client).execute,
         // A gateway's hostname can take a few seconds to answer after
         // a deploy. A transport failure never reached the binding,
@@ -498,65 +429,44 @@ export const bind = <A, E, R>(
    */
   hold: (client: unknown) => Effect.Effect<unknown> = Effect.succeed,
 ): Effect.Effect<A, E, R> =>
-  Effect.flatMap(CurrentRuntimeContext, (ctx) => {
-    const held = (client: A) => hold(client) as Effect.Effect<A>;
-    return bindIn(ctx, id, args, build, local, hold).pipe(
-      Effect.flatMap((bound) => (bound.remote ? Effect.succeed(bound.client) : held(bound.client))),
+  Effect.gen(function* () {
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(Host));
+    const state = host === undefined ? undefined : yield* Ref.get(host.state);
+    const gateway = state?.gateway;
+    // Kept on the host whatever its gateway, as is everything such a binding
+    // builds: what it binds stays there.
+    const outer = Option.getOrUndefined(yield* Effect.serviceOption(Building));
+    const pinned = local || outer?.onHost === true || state?.scope?.has(id) === false;
+    const onHost = pinned || gateway === undefined;
+    const built = Effect.suspend(() => build(...args)).pipe(
+      Effect.provideService(Building, { id, onHost: pinned, trusted: local }),
     );
-  });
-
-const bindIn = <A, E, R>(
-  ctx: RuntimeContext["Service"] | undefined,
-  id: string,
-  args: ReadonlyArray<unknown>,
-  build: (...args: any[]) => Effect.Effect<A, E, R>,
-  local: boolean,
-  hold: (client: unknown) => Effect.Effect<unknown>,
-): Effect.Effect<{ readonly client: A; readonly remote: boolean }, E, R> => {
-  const bound = (effect: Effect.Effect<A, E, R>) =>
-    Effect.map(effect, (client) => ({ client, remote: false }));
-  if (ctx === undefined) return Effect.suspend(() => bound(build(...args)));
-  return Effect.gen(function* () {
-    const gateway = yield* gatewayOf(ctx);
-    const { scope } = yield* gatewayStateOf(ctx);
-    // Built on the host itself: what it binds stays there.
-    const onHost = () =>
-      bound(
-        Effect.provideService(build(...args), RuntimeContext, derive(ctx, undefined, id, local)),
-      );
-    if (gateway === undefined || local) return yield* onHost();
-    if (scope !== undefined && !scope.has(id)) return yield* onHost();
-    if (gateway.phase === "plan") {
-      // Everything the binding binds, `Config` included, is the gateway's.
-      return yield* bound(
-        Effect.provideService(
-          build(...args),
-          RuntimeContext,
-          derive(ctx, { ...gateway, set: (key, output) => gateway.set(key, output) }, id, true),
-        ),
-      );
-    }
+    const held = (client: A) => hold(client) as Effect.Effect<A>;
+    // At deploy everything the binding binds, `Config` included, is the gateway's.
+    if (onHost || gateway.in === "deploy") return yield* Effect.flatMap(built, held);
     const key = keyOf(id, args);
-    if (gateway.phase === "gateway") {
-      return yield* bound(Effect.tap(build(...args), (client) => gateway.register(key, client)));
+    if (gateway.in === "gateway") {
+      return yield* built.pipe(
+        Effect.tap((client) => gateway.keep(key, client)),
+        Effect.flatMap(held),
+      );
     }
-    const direct = (yield* Ref.get(gateway.direct))?.(id);
+    const direct = state?.direct?.(id);
     if (direct !== undefined) {
       // Built here after all: its calls leave the sandbox themselves.
-      return yield* bound(
-        build(...args).pipe(
+      return yield* (
+        built.pipe(
           Effect.provide(direct),
           Effect.map((client) => wrapClientInvocations(client, direct) as A),
-        ) as Effect.Effect<A, E, R>,
-      );
+        ) as Effect.Effect<A, E, R>
+      ).pipe(Effect.flatMap(held));
     }
     const call: Call = (key, path, args) =>
       Effect.flatten(
         hold(gateway.call(key, path, args)) as Effect.Effect<Effect.Effect<unknown, unknown>>,
       );
-    return { client: remoteClient(call, key, []) as A, remote: true };
+    return remoteClient(call, key, []) as A;
   });
-};
 
 /**
  * Lets a sandbox's bindings keep their credentials in the sandbox, where
@@ -567,9 +477,9 @@ const bindIn = <A, E, R>(
  */
 export const Unprotected: Layer.Layer<never> = Layer.effectDiscard(
   Effect.gen(function* () {
-    const ctx = yield* CurrentRuntimeContext;
-    if (ctx === undefined) return;
-    yield* Ref.update(yield* gatewayStateRef(ctx), (was) => ({ ...was, unprotected: true }));
+    const host = yield* Effect.serviceOption(Host);
+    if (Option.isNone(host)) return;
+    yield* Ref.update(host.value.state, (was) => ({ ...was, unprotected: true }));
   }),
 );
 
@@ -586,43 +496,17 @@ export const only = (
     Effect.gen(function* () {
       // The gateway is installed on the host before this Layer is built.
       yield* Gateway;
-      const ctx = yield* CurrentRuntimeContext;
-      if (ctx === undefined) return;
+      const host = yield* Effect.serviceOption(Host);
+      if (Option.isNone(host)) return;
       const scope = new Set(bindings.map((binding) => binding.key));
-      const state = yield* gatewayStateRef(ctx);
-      yield* Ref.update(state, (was) => ({ ...was, scope }));
-      // What the gateway took over from a binding that stays on the host
-      // goes back as it was bound.
-      const { adopted, boundBy } = yield* Ref.get(state);
-      for (const [key, packed] of adopted) {
-        const owner = boundBy.get(key);
-        // Already packed for the platform's environment, so it goes back as it is.
-        if (owner !== undefined && !scope.has(owner)) ctx.env[key] = packed;
+      yield* Ref.update(host.value.state, (was) => ({ ...was, scope }));
+      // What a binding that stays on the host bound before this Layer was
+      // built goes back to the host.
+      for (const [key, { by }] of (yield* Ref.get(host.value.state)).bound) {
+        if (by !== undefined && !scope.has(by)) yield* host.value.place(key);
       }
     }),
   );
-
-/**
- * The same context with another view of the gateway, for one binding's
- * Construction. It records which binding bound each value.
- */
-const derive = (
-  ctx: BaseRuntimeContext,
-  gateway: GatewayContext | undefined,
-  id: string,
-  trusted: boolean,
-): BaseRuntimeContext =>
-  Object.create(ctx, {
-    gatewayView: { value: { gateway }, enumerable: true },
-    trusted: { value: trusted, enumerable: true },
-    root: { value: ctx.root ?? ctx, enumerable: true },
-    set: {
-      value: (key: string, output: Output.Output) =>
-        Effect.flatMap(gatewayStateRef(ctx), (state) =>
-          Ref.update(state, (was) => ({ ...was, boundBy: new Map(was.boundBy).set(key, id) })),
-        ).pipe(Effect.andThen(ctx.set(key, output))),
-    },
-  });
 
 type Call = (
   key: string,

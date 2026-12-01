@@ -1,5 +1,5 @@
 import * as Gateway from "alchemy/Gateway";
-import { GrantTypeId } from "alchemy/Sandbox";
+import { SandboxGrantTypeId } from "alchemy/Sandbox";
 import { Self } from "alchemy/Self";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -129,7 +129,7 @@ export const PushRepositoryHttp = Layer.effect(
             url,
             env: gitConfig(headerEntries(url, headers)),
           })),
-          [GrantTypeId]: {
+          [SandboxGrantTypeId]: {
             mention,
             // git reaches the repository by the URL anyone would write for it.
             sandbox: (env: Readonly<Record<string, string>>) =>
@@ -152,7 +152,7 @@ export const PushRepositoryHttp = Layer.effect(
           url,
           env: gitConfig(headerEntries(url, headers)),
         })),
-        [GrantTypeId]: {
+        [SandboxGrantTypeId]: {
           mention,
           // Here the remote's credential is the GitHub token itself.
           sandbox: () =>

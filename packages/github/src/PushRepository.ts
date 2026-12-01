@@ -1,6 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type { Grantable } from "alchemy/Sandbox";
+import type { SandboxGrantable } from "alchemy/Sandbox";
 import type * as Effect from "effect/Effect";
 import type { Repository } from "./Repository.ts";
 
@@ -15,7 +15,7 @@ export interface GitRemote {
   readonly env: Readonly<Record<string, string>>;
 }
 
-export interface PushRepositoryClient extends Grantable {
+export interface PushRepositoryClient extends SandboxGrantable {
   /**
    * The repository as a git remote this host may clone, fetch and push.
    * Read it for each command: behind a gateway its credential stops working
