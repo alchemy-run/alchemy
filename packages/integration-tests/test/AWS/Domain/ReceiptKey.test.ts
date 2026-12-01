@@ -42,7 +42,9 @@ describe(
           Effect.flatMap((res) =>
             res.status === 200
               ? res.json
-              : Effect.fail(new CasesRequestFailed({ status: res.status })),
+              : Effect.flatMap(res.text, () =>
+                  Effect.fail(new CasesRequestFailed({ status: res.status })),
+                ),
           ),
           // A fresh function URL and its role's policy take a while to serve.
           Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 20 }),
