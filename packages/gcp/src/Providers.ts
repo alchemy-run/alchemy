@@ -1571,6 +1571,8 @@ import { DecryptHttp } from "./KMS/DecryptHttp.ts";
 import { EncryptHttp } from "./KMS/EncryptHttp.ts";
 import { ImportJob, ImportJobProvider } from "./KMS/ImportJob.ts";
 import { KeyRing, KeyRingProvider } from "./KMS/KeyRing.ts";
+import { MacSignHttp } from "./KMS/MacSignHttp.ts";
+import { MacVerifyHttp } from "./KMS/MacVerifyHttp.ts";
 import {
   SingleTenantHsmInstanceProposal,
   SingleTenantHsmInstanceProposalProvider,
@@ -4776,6 +4778,8 @@ const makeProviders = () =>
           GetPubsubliteTopicHttp,
           DecryptHttp,
           EncryptHttp,
+          MacSignHttp,
+          MacVerifyHttp,
           AccessSecretVersionHttp,
           AddSecretVersionHttp,
           GetParameterHttp,
