@@ -217,6 +217,9 @@
       "path": "./packages/domain/test/types/tsconfig.json"
     },
     {
+      "path": "./packages/domain/test/tsconfig.json"
+    },
+    {
       "path": "./packages/docker/tsconfig.json"
     },
     {
