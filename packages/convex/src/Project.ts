@@ -152,10 +152,13 @@ export const ProjectProvider = () =>
   Provider.effect(
     Project,
     Effect.gen(function* () {
+      // Convex derives the slug from the name and caps it at 64 characters. A
+      // name a deleted project once had gets a 6-character suffix (`-53bb2`),
+      // so a generated name leaves room for it.
       const projectName = (id: string, name: string | undefined) =>
         name
           ? Effect.succeed(name)
-          : createPhysicalName({ id, lowercase: true, maxLength: 64, delimiter: "-" });
+          : createPhysicalName({ id, lowercase: true, maxLength: 58, delimiter: "-" });
 
       const tagFor = (id: string) =>
         Stack.use((stack) => Effect.sync(() => ownershipTag(stack.name, stack.stage, id)));
