@@ -50,11 +50,12 @@ export class StateStoreError extends Data.TaggedError("StateStoreError")<{
 }
 
 /**
- * Whether the run only reads state: `alchemy plan`, and a non-interactive
- * `alchemy drift` without `--repair`. A store that leases stages takes no
+ * Whether the run only reads state: `alchemy plan`, `alchemy deploy --dry-run`,
+ * and a non-interactive `alchemy drift` without `--repair`. A store that leases stages takes no
  * lease in a read-only run and fails every write with
  * {@link readOnlyStateError}, so the run needs only read access to the store
- * and never blocks a concurrent deploy. Stores read it when they are built.
+ * and never blocks a concurrent deploy. It never creates a missing store.
+ * Stores read it when they are built.
  */
 export const ReadOnlyState = Context.Reference<boolean>("alchemy/ReadOnlyState", {
   defaultValue: () => false,

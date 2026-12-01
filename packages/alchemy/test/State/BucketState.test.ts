@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { makeBucketState, type BucketObjects } from "@/State/BucketState.ts";
+import { readOnlyState } from "@/State/State.ts";
 
 /** A bucket held in memory, with versioned conditional writes. */
 const memoryObjects = (): BucketObjects => {
@@ -50,6 +51,33 @@ describe("BucketState lease", { tags: ["unit", "local"] }, () => {
     expect(Exit.isFailure(exit)).toBe(true);
     expect(String(Exit.isFailure(exit) ? exit.cause : "")).toContain(
       "another deploy holds the memory state lock 'app/prod': this process holds it",
+    );
+  });
+
+  test("a read-only store reads a stage another store holds, and refuses writes", async () => {
+    const objects = Effect.succeed(memoryObjects());
+    const request = { stack: "app", stage: "prod" };
+    const value = { id: "Bucket" } as never;
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const deploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        yield* deploy.set({ ...request, fqn: "Bucket", value });
+        const plan = yield* readOnlyState(
+          makeBucketState({ id: "memory", label: "memory", objects }),
+        );
+        return {
+          listed: yield* plan.list(request),
+          read: yield* plan.get({ ...request, fqn: "Bucket" }),
+          write: yield* Effect.exit(plan.set({ ...request, fqn: "Other", value })),
+        };
+      }).pipe(Effect.scoped, Effect.provide(SecureRandom.layerWebCrypto)),
+    );
+
+    expect(result.listed).toEqual(["Bucket"]);
+    expect(result.read).toEqual({ id: "Bucket" });
+    expect(String(Exit.isFailure(result.write) ? result.write.cause : "")).toContain(
+      "the memory state store is read-only in this run",
     );
   });
 });

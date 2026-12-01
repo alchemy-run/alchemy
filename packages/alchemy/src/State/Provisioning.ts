@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AlchemyContext } from "../AlchemyContext.ts";
 import * as Interaction from "../Interaction.ts";
-import { StateStoreError } from "./State.ts";
+import { ReadOnlyState, StateStoreError } from "./State.ts";
 
 /**
  * What every plugin state store does when it's missing or outdated, so the
@@ -51,13 +51,21 @@ const required = (store: StoreRef, action: "bootstrap" | "upgrade", problem: str
   });
 };
 
-/** Deploy a missing (or half-bootstrapped) store; in CI, only with `--yes`. */
+/**
+ * Deploy a missing (or half-bootstrapped) store; in CI, only with `--yes`.
+ * A read-only run never deploys one.
+ */
 export const deployMissing = <A, E, R>(
   store: StoreRef & { readonly incomplete?: boolean },
   deploy: Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
     const problem = store.incomplete ? "has an unfinished bootstrap" : "not found";
+    if (yield* ReadOnlyState) {
+      return yield* new StateStoreError({
+        message: `${store.label} ${problem}, and this run is read-only. Deploy the stack or run 'alchemy state bootstrap' first.`,
+      });
+    }
     const context = yield* Effect.serviceOption(AlchemyContext);
     const yes = Option.isSome(context) && context.value.updateStateStore;
     if (!yes && (yield* CI)) return yield* required(store, "bootstrap", problem);

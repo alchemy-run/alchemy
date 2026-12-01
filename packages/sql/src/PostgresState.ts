@@ -352,8 +352,13 @@ export const makePostgresState = <E = never, R = never>(
         // `create table if not exists` needs `create` on the schema even
         // when the tables exist, which a read-only role lacks: a read-only
         // run only checks the format of a store that is already set up.
-        if (!readOnly || !(yield* tablesExist(sql))) yield* migrate(sql);
-        else yield* checkFormat(sql);
+        if (!readOnly) yield* migrate(sql);
+        else if (yield* tablesExist(sql)) yield* checkFormat(sql);
+        else
+          return yield* new StateStoreError({
+            message:
+              "The Postgres state store is not set up, and this run is read-only. Deploy the stack first.",
+          });
         return sql;
       }),
     );

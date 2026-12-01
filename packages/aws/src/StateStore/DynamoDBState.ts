@@ -169,6 +169,8 @@ export const createStateTableName = (name?: string) =>
 /** S3's limit on the length of a bucket name. */
 const MAX_BUCKET_NAME = 63;
 
+/** The cause of a read that found an item's overflow object gone. */
+class MissingOverflow extends Error {}
 /**
  * Build the default overflow bucket name, in the account-regional namespace.
  * A store name too long to fit is shortened, with a hash of the full name
@@ -566,10 +568,12 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         Effect.catchTag("NoSuchKey", () => Effect.void),
       ),
     );
-    // A missing body is corruption, never a missing resource.
+    // A missing body is corruption, never a missing resource, unless a
+    // deploy replaced the item since a lease-free read queried it.
     if (text === undefined) {
       return yield* new StateStoreError({
         message: `DynamoDB state item ${str(item, "PK")}/${str(item, "SK")} references missing overflow object '${ref}'`,
+        cause: new MissingOverflow(),
       });
     }
     return text;
@@ -1025,7 +1029,14 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   ): Effect.Effect<A, StateStoreError> =>
     readOnly
       ? snapshots
-          .get(`${request.stack}/${request.stage}`, loadStage(request.stack, request.stage))
+          .get(
+            `${request.stack}/${request.stage}`,
+            // A deploy deletes an item's old overflow object once it commits
+            // the new one, so a read that took no lease loads the stage again.
+            loadStage(request.stack, request.stage).pipe(
+              Effect.retry({ while: (e) => e.cause instanceof MissingOverflow, times: 3 }),
+            ),
+          )
           .pipe(Effect.flatMap(op))
       : guarded(request, op);
 
