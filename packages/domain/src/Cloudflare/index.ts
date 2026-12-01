@@ -75,7 +75,7 @@ import {
 } from "./DomainClass.ts";
 import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
-import { DeployVersion } from "./Version.ts";
+import { DeployVersion, migrationWorkflowClass } from "./Version.ts";
 
 export type { Retention } from "../DurableObjects.ts";
 
@@ -226,6 +226,8 @@ type SharedClass = Effect.Success<ReturnType<typeof domainClass>>;
  */
 interface OneClass {
   readonly random: SecureRandom.SecureRandom["Service"];
+  /** Where the platform keeps its models' objects. */
+  readonly jurisdiction: DurableObjectJurisdiction | undefined;
   readonly shared: Map<string, SharedClass>;
   readonly layouts: Map<string, ModelLayout>;
   /** Each saga's class in version 0 (`Billing.ApproveWorkflow`): its model, its saga, and the class it was before versions. */
@@ -242,8 +244,9 @@ interface OneClass {
 
 /** The model's class, declared the first time and remembered for `lookup`. */
 const sharedOf = (oneClass: OneClass, modelName: string) =>
-  Effect.tap(domainClass(oneClass.random, modelName), (shared) =>
-    Effect.sync(() => oneClass.shared.set(modelName, shared)),
+  Effect.tap(
+    domainClass(oneClass.random, modelName, { jurisdiction: oneClass.jurisdiction }),
+    (shared) => Effect.sync(() => oneClass.shared.set(modelName, shared)),
   );
 
 /**
@@ -256,6 +259,7 @@ const retiring = (
   route: string,
   legacy: ReadonlyArray<LegacyClass>,
   timeoutSeconds: number | undefined,
+  jurisdiction: DurableObjectJurisdiction | undefined,
 ) =>
   globalThis.__ALCHEMY_RUNTIME__
     ? Effect.void
@@ -264,6 +268,7 @@ const retiring = (
         const data: RetiringDomainClass = {
           route,
           domainClass: domainClassName(modelName),
+          workflow: migrationWorkflowClass(jurisdiction),
           ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
         };
         yield* worker.bind`${route}.Retiring`({
@@ -404,7 +409,13 @@ const cloudflareHost = (
                   const route = className(modelName, name);
                   // The old classes stay declared while their objects move over.
                   const legacy = yield* legacyClasses(modelName, route, legacyData, name);
-                  yield* retiring(modelName, route, legacy, backfillTimeoutSeconds);
+                  yield* retiring(
+                    modelName,
+                    route,
+                    legacy,
+                    backfillTimeoutSeconds,
+                    oneClass.jurisdiction,
+                  );
                   yield* ownLegacy(modelName, route, legacy);
                   const namespace = yield* shared.object(route, onCloudflare(impl), legacy);
                   return placed(namespace, placement);
@@ -726,6 +737,7 @@ export function layerDurableObjects({
             version !== undefined && version >= 1
               ? {
                   random: yield* SecureRandom.SecureRandom,
+                  jurisdiction,
                   shared: new Map(),
                   layouts: new Map(),
                   sagas: new Map(),
@@ -782,7 +794,7 @@ const sagaEngine = (
       return Effect.gen(function* () {
         const shared = yield* sharedOf(oneClass, saga.modelName);
         const legacy = yield* legacyClasses(saga.modelName, name, saga.legacyData, saga.legacyName);
-        yield* retiring(saga.modelName, name, legacy, timeoutSeconds);
+        yield* retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction);
         yield* ownLegacy(saga.modelName, name, legacy);
         const namespace = yield* shared.object(
           name,
@@ -840,6 +852,13 @@ export interface DurableObjectsOptions {
    * data does not move that data: the model starts empty in the
    * jurisdiction, and the old objects are left as they were. Choose it before
    * the first deploy, or migrate deliberately.
+   *
+   * The Workflow that moves the model's objects when a release changes their
+   * layout handles their ids, so it runs and stores its instances in the
+   * jurisdiction too (`"fedramp"` for `"fedramp-high"`, which Cloudflare
+   * Workflows don't have). A Worker has one per jurisdiction its models are
+   * in. The backfill Workflow carries the names of views, no ids or event
+   * data, and has no jurisdiction.
    *
    * Like a D1 database, R2 bucket or Queue declared with a jurisdiction, it is
    * enforced when deployed and not emulated in `alchemy dev`: local workerd
