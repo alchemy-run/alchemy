@@ -38,6 +38,7 @@ const packages = [
   "digitalocean",
   "railway",
   "fly",
+  "yandex-cloud",
   "github",
   "stripe",
   "cloudflare",

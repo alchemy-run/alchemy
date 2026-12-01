@@ -125,6 +125,12 @@ export interface Database extends Resource<
  * this database only, and the function calls the Document API with its own
  * IAM token.
  *
+ * The Document API refuses a call the caller's role does not allow only
+ * after about 30 seconds, failing with `DocumentApiAccessDenied`. A function
+ * that may hit such a refusal (a role still propagating after deploy, a call
+ * made outside its capability) needs a `timeout` longer than that, or the
+ * function times out before the refusal arrives.
+ *
  * ### Creating a Database
  * **Example:** Serverless database with a generated name
  * ```typescript

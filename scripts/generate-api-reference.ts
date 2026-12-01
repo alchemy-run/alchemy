@@ -145,6 +145,11 @@ const sourceRoots: SourceRoot[] = [
   },
   { srcRoot: "packages/fly/src", providerPrefix: "Fly", sourceDisplayPrefix: "packages/fly/src" },
   {
+    srcRoot: "packages/yandex-cloud/src",
+    providerPrefix: "YandexCloud",
+    sourceDisplayPrefix: "packages/yandex-cloud/src",
+  },
+  {
     srcRoot: "packages/github/src",
     providerPrefix: "GitHub",
     sourceDisplayPrefix: "packages/github/src",
