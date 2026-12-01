@@ -11,13 +11,66 @@
  */
 import { Glossary as GlueGlossary } from "@alchemy.run/aws/Glue/Glossary";
 import { GlossaryTerm } from "@alchemy.run/aws/Glue/GlossaryTerm";
+import { ExecuteQuery } from "@alchemy.run/aws/NeptuneGraph/ExecuteQuery";
+import type { Graph } from "@alchemy.run/aws/NeptuneGraph/Graph";
 import { PutRows } from "@alchemy.run/aws/S3Tables/PutRows";
 import type { IcebergSchemaField, Table } from "@alchemy.run/aws/S3Tables/Table";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { termOf } from "./Expression.ts";
 import * as Lake from "./Lake.ts";
 import { describe } from "./Manchester.ts";
+import * as PropertyGraph from "./PropertyGraph.ts";
+import { StoreError } from "./Store.ts";
+
+/** The rows of a Neptune openCypher result document. */
+const rowsOf = (query: string, text: string) =>
+  Effect.try({
+    try: () =>
+      (JSON.parse(text) as { readonly results?: ReadonlyArray<PropertyGraph.Row> }).results ?? [],
+    catch: (cause) =>
+      new StoreError({ message: `Neptune answered ${query} with what is not JSON.`, cause }),
+  });
+
+/**
+ * A `PropertyGraph.Database` on a Neptune Analytics graph: the store's
+ * openCypher runs through the graph's `ExecuteQuery`.
+ *
+ * **Example:** Keep the bank's facts in Neptune
+ * ```typescript
+ * const graph = yield* AWS.NeptuneGraph.Graph("Bank", { provisionedMemory: 16 });
+ *
+ * export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+ *   Layer.provide(OntologyAWS.Neptune(graph)),
+ *   Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides PropertyGraph.Database
+ * @peer @alchemy.run/aws
+ * @product Neptune Analytics
+ */
+export const Neptune = <E = never, R = never>(
+  graph: Graph | Effect.Effect<Graph, E, R>,
+): Layer.Layer<PropertyGraph.Database, E, ExecuteQuery | R> =>
+  Layer.effect(
+    PropertyGraph.Database,
+    Effect.gen(function* () {
+      const executeQuery = yield* ExecuteQuery(Effect.isEffect(graph) ? yield* graph : graph);
+      return {
+        query: (query, parameters) =>
+          executeQuery({ queryString: query, language: "OPEN_CYPHER", parameters }).pipe(
+            Effect.flatMap((response) => response.payload.pipe(Stream.decodeText, Stream.mkString)),
+            Effect.mapError(
+              (cause) => new StoreError({ message: `Neptune refused: ${query}`, cause }),
+            ),
+            Effect.flatMap((text) => rowsOf(query, text)),
+          ),
+      };
+    }),
+  );
 import type { Terms } from "./Vocabulary.ts";
 
 /**
