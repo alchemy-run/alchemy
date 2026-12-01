@@ -28,6 +28,13 @@ const partitionFor = (region: string) => partition(region)!;
 export const partitionOf = (region: string): Partition => partitionFor(region).name as Partition;
 
 /**
+ * The partition an ARN names, e.g.
+ * `partitionOfArn("arn:aws-eusc:cloudfront::123456789012:distribution/E1")` is
+ * `"aws-eusc"`.
+ */
+export const partitionOfArn = (arn: string): Partition => arn.split(":")[1] as Partition;
+
+/**
  * The DNS suffix of service endpoints in a region's partition, e.g.
  * `dnsSuffixOf("eusc-de-east-1")` is `"amazonaws.eu"`.
  */
@@ -46,3 +53,19 @@ export const globalRegionOf = (region: string): string => partitionFor(region).i
  */
 export const managedPolicyArn = (partition: Partition, name: string) =>
   `arn:${partition}:iam::aws:policy/${name}`;
+
+/**
+ * The Route 53 hosted zone ID that alias records pointing at a CloudFront
+ * distribution use in `partition`. Partitions without CloudFront fall back to
+ * the commercial zone.
+ */
+export const cloudFrontHostedZoneId = (partition: Partition): string => {
+  switch (partition) {
+    case "aws-cn":
+      return "Z3RFFRIM2A3IF5";
+    case "aws-eusc":
+      return "Z02010231DDS20FNRTLEC";
+    default:
+      return "Z2FDTNDATAQYW2";
+  }
+};
