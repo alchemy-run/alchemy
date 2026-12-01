@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Card, ChargeLive, Checkout, CheckoutApi } from "./fixtures/Checkout.model.ts";
 import { Chores, ChoresApi, GiveUpLive, ReminderLive } from "./fixtures/Chore.model.ts";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
 import { Covered, Escrow } from "./fixtures/Escrow.aggregate.ts";
@@ -152,6 +153,29 @@ it.effect(
         ["NeverOverdrawn", "proved"],
         ["ReservedIsCovered", "proved"],
       ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "an external system's classes are answered as instances, in the run and in the story to paste",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Verify.model(Checkout, {
+        apis: [CheckoutApi],
+        depth: 1,
+        story: Story.make(Checkout, { layer: ChargeLive, stub: [Card] }),
+      }).pipe(Effect.flip);
+      expect(failed._tag).toBe("NotVerified");
+      if (failed._tag !== "NotVerified") return;
+      // Each rule breaks on one of Card's answers: a `Schema.Class`, a `Domain.Rejection`, a `Schema.TaggedError`.
+      expect(failed.message).toMatch(
+        /Story\.succeed\(Card\.charge, new Receipt\(\{ reference: ".*" \}\)\),/,
+      );
+      expect(failed.message).toContain("Story.fail(Card.charge, new Declined({})),");
+      expect(failed.message).toContain("Story.fail(Card.charge, new NetworkDown({})),");
+      // Each sequence ran on the real model, with Card giving those answers.
+      expect(failed.report.runs.filter((run) => run.failure !== undefined)).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

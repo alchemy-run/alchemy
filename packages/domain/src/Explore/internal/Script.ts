@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { Asked, Story } from "./ModelSearch.ts";
 import { whole } from "./ModelSearch.ts";
 
@@ -144,6 +145,21 @@ const made = (value: unknown): string => {
 };
 
 /**
+ * An external system's answer as the code that makes it. An instance of a
+ * schema class, as a `Domain.Rejection` or a `Schema.Class` makes, is written
+ * with `new`, as `new Declined({})`; anything else as its value.
+ */
+const answer = (value: unknown): string => {
+  const cls: unknown =
+    typeof value === "object" && value !== null
+      ? Object.getPrototypeOf(value)?.constructor
+      : undefined;
+  if (!Schema.isSchema(cls)) return literal(value);
+  const { _tag: _, ...fields } = value as { readonly _tag?: unknown };
+  return `new ${(cls as unknown as { readonly name: string }).name}(${literal(fields)})`;
+};
+
+/**
  * A story the explorer found, as the code of a `Story` test: paste it in,
  * import what it names, and the sequence runs on the whole model in memory.
  */
@@ -163,7 +179,7 @@ export const script = (story: Story): string =>
         case "Call":
           return `  Story.call(${op.asked.call}, {}),`;
         case "Answer":
-          return `  Story.${op.asked.failed ? "fail" : "succeed"}(${op.asked.call}, ${literal(op.asked.answer)}),`;
+          return `  Story.${op.asked.failed ? "fail" : "succeed"}(${op.asked.call}, ${answer(op.asked.answer)}),`;
         case "Then":
           return `  Story.then(${op.aggregate}.ref(${JSON.stringify(op.id)}), ${op.events.map(made).join(", ")}),`;
         case "Note":
