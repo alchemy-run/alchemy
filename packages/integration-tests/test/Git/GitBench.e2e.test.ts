@@ -1230,3 +1230,103 @@ test.skipIf(skipBench)(
     timeout: 900_000,
   },
 );
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A sandbox gateway's proxy in front of the host — the same `git` commands,
+// straight to the host and through the gateway, in one run
+// ═══════════════════════════════════════════════════════════════════════════
+
+test.skipIf(skipBench || !process.env.GIT_TEST_GATEWAY)(
+  "bench: through a sandbox gateway vs direct — large push and clone, clone storms",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const tmp = yield* tempDir;
+    const host = new URL(url);
+    const direct = (name: string) =>
+      `${host.protocol}//x:${TEST_SECRET}@${host.host}/bench/${name}.git`;
+
+    // One repo per path, so neither push finds the other's objects there.
+    yield* freshRepo(url, "bench", "gw-direct");
+    const repos = {
+      direct: direct("gw-direct"),
+      gateway: (yield* freshRepo(url, "bench", "gw-via")).remote,
+    };
+
+    // The large-clone bench's source: this monorepo, depth-1, as one root
+    // commit. Tens of MiB in tens of thousands of objects.
+    const root = (yield* mustSh(process.cwd(), `git rev-parse --show-toplevel`)).stdout;
+    const mib =
+      Number(
+        (yield* mustSh(
+          tmp,
+          `
+        git clone -q --depth 1 "file://${root}" seed
+        cd seed && rm -rf .git && git init -q -b main && git add -A
+        git -c gc.auto=0 commit -q -m "alchemy snapshot" && git -c gc.auto=0 repack -q -a -d
+        du -sk .git/objects/pack | cut -f1
+        `,
+        )).stdout
+          .split("\n")
+          .at(-1),
+      ) / 1024;
+    const rate = (ms: number) =>
+      `${(ms / 1000).toFixed(2)}s (${((mib * 1000) / ms).toFixed(1)} MiB/s of ${mib.toFixed(0)} MiB)`;
+    for (const [path, remote] of Object.entries(repos)) {
+      yield* measure(
+        `large push — ${path}`,
+        mustSh(tmp, `cd seed && git push -q '${remote}' main`),
+        (_, ms) => rate(ms),
+      );
+    }
+    for (const round of [1, 2]) {
+      for (const [path, remote] of Object.entries(repos)) {
+        yield* measure(
+          `large clone, round ${round} — ${path}`,
+          mustSh(
+            tmp,
+            `rm -rf big-${path} && git clone -q '${remote}' big-${path} && cd big-${path} && git fsck --strict && test "$(git rev-parse HEAD)" = "$(git -C ../seed rev-parse HEAD)"`,
+          ),
+          (_, ms) => rate(ms),
+        );
+      }
+    }
+
+    // Small clones in parallel, three rounds each: the first round through
+    // the gateway includes any instances it has to start.
+    const small = {
+      gateway: (yield* freshRepo(url, "bench", "gw-storm")).remote,
+      direct: direct("gw-storm"),
+    };
+    yield* mustSh(
+      tmp,
+      `
+      git -c init.defaultBranch=main init -q small && cd small
+      head -c 262144 /dev/urandom > blob.bin
+      git add -A && git commit -q -m small && git push -q '${small.direct}' main
+      `,
+    );
+    for (const clones of [8, 32]) {
+      for (const round of [1, 2, 3]) {
+        for (const [path, remote] of Object.entries(small)) {
+          yield* measure(
+            `${clones} concurrent clones, round ${round} — ${path}`,
+            mustSh(
+              tmp,
+              `
+              rm -rf storm && mkdir storm && cd storm
+              pids=""
+              for i in $(seq 1 ${clones}); do git clone -q '${remote}' "c$i" & pids="$pids $!"; done
+              for pid in $pids; do wait $pid; done
+              `,
+            ),
+            (_, ms) => `${(ms / 1000).toFixed(2)}s (${((clones * 1000) / ms).toFixed(1)}/s)`,
+          );
+        }
+      }
+    }
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:aws", "provider:aws:lambda", "live"],
+    timeout: 900_000,
+  },
+);
