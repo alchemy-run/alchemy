@@ -67,6 +67,7 @@
     "./CloudMap": "./src/CloudMap/index.ts",
     "./CloudTrail": "./src/CloudTrail/index.ts",
     "./CloudWatch": "./src/CloudWatch/index.ts",
+    "./CloudWatchOmni": "./src/CloudWatchOmni/index.ts",
     "./CodeArtifact": "./src/CodeArtifact/index.ts",
     "./CodeBuild": "./src/CodeBuild/index.ts",
     "./CodeConnections": "./src/CodeConnections/index.ts",
@@ -442,6 +443,11 @@
         "types": "./lib/CloudWatch/index.d.ts",
         "bun": "./src/CloudWatch/index.ts",
         "default": "./lib/CloudWatch/index.js"
+      },
+      "./CloudWatchOmni": {
+        "types": "./lib/CloudWatchOmni/index.d.ts",
+        "bun": "./src/CloudWatchOmni/index.ts",
+        "default": "./lib/CloudWatchOmni/index.js"
       },
       "./CodeArtifact": {
         "types": "./lib/CodeArtifact/index.d.ts",

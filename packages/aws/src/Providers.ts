@@ -60,6 +60,7 @@ import * as CloudHSMV2 from "./CloudHSMV2/index.ts";
 import * as CloudMap from "./CloudMap/index.ts";
 import * as CloudTrail from "./CloudTrail/index.ts";
 import * as CloudWatch from "./CloudWatch/index.ts";
+import * as CloudWatchOmni from "./CloudWatchOmni/index.ts";
 import * as CodeArtifact from "./CodeArtifact/index.ts";
 import * as CodeBuild from "./CodeBuild/index.ts";
 import * as CodeConnections from "./CodeConnections/index.ts";
@@ -427,6 +428,11 @@ export const providers = () =>
         CloudWatch.Dashboard,
         CloudWatch.InsightRule,
         CloudWatch.MetricStream,
+        CloudWatchOmni.Domain,
+        CloudWatchOmni.Experiment,
+        CloudWatchOmni.Lookup,
+        CloudWatchOmni.Slo,
+        CloudWatchOmni.Space,
         CodeArtifact.Domain,
         CodeArtifact.Repository,
         CodeBuild.Project,
@@ -1159,6 +1165,11 @@ export const providers = () =>
           flociDual(CloudWatch.Dashboard, () => CloudWatch.DashboardProvider()),
           flociDual(CloudWatch.InsightRule, () => CloudWatch.InsightRuleProvider()),
           flociDual(CloudWatch.MetricStream, () => CloudWatch.MetricStreamProvider()),
+          flociDual(CloudWatchOmni.Domain, () => CloudWatchOmni.DomainProvider()),
+          flociDual(CloudWatchOmni.Experiment, () => CloudWatchOmni.ExperimentProvider()),
+          flociDual(CloudWatchOmni.Lookup, () => CloudWatchOmni.LookupProvider()),
+          flociDual(CloudWatchOmni.Slo, () => CloudWatchOmni.SloProvider()),
+          flociDual(CloudWatchOmni.Space, () => CloudWatchOmni.SpaceProvider()),
           flociDual(CodeArtifact.Domain, () => CodeArtifact.DomainProvider()),
           flociDual(CodeArtifact.Repository, () => CodeArtifact.RepositoryProvider()),
           flociDual(CodeBuild.Project, () => CodeBuild.ProjectProvider()),

@@ -45,6 +45,7 @@ export * as CloudHSMV2 from "./CloudHSMV2/index.ts";
 export * as CloudMap from "./CloudMap/index.ts";
 export * as CloudTrail from "./CloudTrail/index.ts";
 export * as CloudWatch from "./CloudWatch/index.ts";
+export * as CloudWatchOmni from "./CloudWatchOmni/index.ts";
 export * as CodeArtifact from "./CodeArtifact/index.ts";
 export * as CodeBuild from "./CodeBuild/index.ts";
 export * as CodeConnections from "./CodeConnections/index.ts";
