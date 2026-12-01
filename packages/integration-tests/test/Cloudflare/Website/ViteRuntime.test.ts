@@ -1559,8 +1559,9 @@ describe.concurrent(
       { tags: ["provider:cloudflare:worker", "local"], timeout: 180_000 },
     );
 
-    // `stream-binding`: the preview URL is on the dev server's own origin
-    // (the port it actually bound) under `/__cf_local/stream`.
+    // `stream-binding`: the preview URL is under `/__cf_local/stream` on the
+    // origin of the runtime that owns local storage: the dev server's own,
+    // or another runtime's when several share `.alchemy/local` (both serve it).
     runtimeTests(
       "Vite runtime: Stream uploads return a local preview URL",
       (url) =>
@@ -1568,7 +1569,7 @@ describe.concurrent(
           const upload = yield* fetchText(`${url}/stream/upload`);
           const { preview, id } = JSON.parse(upload.body) as { preview: string; id: string };
           expect(id).toBeTruthy();
-          expect(preview).toBe(`${new URL(url).origin}/__cf_local/stream/${id}/watch`);
+          expect(new URL(preview).pathname).toBe(`/__cf_local/stream/${id}/watch`);
           const video = yield* fetchText(preview);
           expect(video.status).toBe(200);
         }),

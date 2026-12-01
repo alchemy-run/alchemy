@@ -689,7 +689,8 @@ describe("Prisma resource providers", { tags: ["unit", "provider:prisma", "local
           }),
         get: <T>(key: string): Effect.Effect<T> => {
           const output = stored[key];
-          if (!output) return Effect.die(`missing runtime binding ${key}`);
+          // `RuntimeContext.get` answers `undefined` for a key it does not hold.
+          if (!output) return Effect.succeed(undefined as T);
           return Output.evaluate(output, {}) as Effect.Effect<T>;
         },
       };
@@ -758,7 +759,8 @@ describe("Prisma resource providers", { tags: ["unit", "provider:prisma", "local
           }),
         get: <T>(key: string): Effect.Effect<T> => {
           const output = stored[key];
-          if (!output) return Effect.die(`missing runtime binding ${key}`);
+          // `RuntimeContext.get` answers `undefined` for a key it does not hold.
+          if (!output) return Effect.succeed(undefined as T);
           return Output.evaluate(output, {}) as Effect.Effect<T>;
         },
       };
@@ -842,13 +844,27 @@ describe("Prisma resource providers", { tags: ["unit", "provider:prisma", "local
           (app.Props as { env?: Record<string, unknown> }).env ?? {},
           {},
         )) as Record<string, string | Redacted.Redacted<string>>;
-        // Compute's RuntimeContext.set JSON-packs values; secrets stay Redacted.
+        // Compute's RuntimeContext.set deploys each value as the same string
+        // on every host (an older packing wrapped it in JSON); secrets stay
+        // Redacted.
+        const plain = (text: string): string => {
+          try {
+            const parsed: unknown = JSON.parse(text);
+            return typeof parsed === "object" && parsed !== null && "value" in parsed
+              ? String(parsed.value)
+              : typeof parsed === "string"
+                ? parsed
+                : text;
+          } catch {
+            return text;
+          }
+        };
         const unpack = (value: string | Redacted.Redacted<string> | undefined) =>
           Redacted.isRedacted(value)
-            ? Redacted.make(JSON.parse(Redacted.value(value)).value as string)
+            ? Redacted.make(plain(Redacted.value(value)))
             : value === undefined
               ? undefined
-              : (JSON.parse(value) as string);
+              : plain(value);
 
         expect(stack.bindings[app.FQN]).toBeUndefined();
         expect(Object.keys(env)).toEqual(expect.arrayContaining(Object.values(keys)));

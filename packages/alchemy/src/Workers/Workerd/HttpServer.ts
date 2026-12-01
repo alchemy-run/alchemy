@@ -9,7 +9,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
-import * as Http from "../../Http.ts";
+import * as Http from "../../HttpEffect.ts";
 import { EventLifetime } from "../EventLifetime.ts";
 import { Request } from "./Request.ts";
 

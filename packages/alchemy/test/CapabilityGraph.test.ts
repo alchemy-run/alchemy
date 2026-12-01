@@ -85,6 +85,25 @@ const SendLive = Layer.succeed(
     return (value: string) => Effect.succeed(`sent ${value}`);
   }),
 );
+/** A binding whose client is an Effect with members, as `Cloudflare.SecretsStore.ReadSecret`'s is. */
+interface Secret extends Binding.Service<
+  Secret,
+  "Test.Secret",
+  (name: string) => Effect.Effect<
+    Effect.Effect<string> & {
+      readonly get: () => Effect.Effect<string>;
+      readonly raw: Effect.Effect<string>;
+    }
+  >
+> {}
+const Secret = Binding.Service<Secret>("Test.Secret");
+const SecretLive = Layer.succeed(
+  Secret,
+  Effect.fn(function* (_name: string) {
+    const value = Effect.succeed("value");
+    return Object.assign(value, { get: () => value, raw: Effect.succeed("raw") });
+  }),
+);
 const Store = Binding.Service<Store>("Test.Store");
 const StoreLive = Layer.succeed(
   Store,
@@ -328,6 +347,18 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
       expect(yield* calling("Tool", "audit")(handler("a"))).toBe("put a");
       expect(Exit.isFailure(yield* Effect.exit(calling("Tool", "other")(handler("b"))))).toBe(true);
     }),
+  );
+
+  it.effect("a client that is an Effect keeps its members when held to a policy", () =>
+    Effect.gen(function* () {
+      const policy = policyOf([]);
+      const secret = yield* Secret("root").pipe(Effect.provideService(CurrentPolicy, policy));
+      expect(yield* secret).toBe("value");
+      expect(yield* secret.get()).toBe("value");
+      expect(yield* secret.raw).toBe("raw");
+      // Members are held too: a term the plan never saw can't use them.
+      expect(Exit.isFailure(yield* Effect.exit(calling("Tool", "peek")(secret.get())))).toBe(true);
+    }).pipe(Effect.provide(SecretLive)),
   );
 
   it.effect("each tool gets the Layer it was given, when two Layers provide one service", () =>
