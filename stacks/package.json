@@ -24,6 +24,7 @@
     "@alchemy.run/railway": "workspace:*",
     "@alchemy.run/stripe": "workspace:*",
     "@alchemy.run/turso": "workspace:*",
+    "@alchemy.run/yandex-cloud": "workspace:*",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "alchemy": "workspace:*",

@@ -15,6 +15,7 @@ import * as Prisma from "@alchemy.run/prisma";
 import * as Railway from "@alchemy.run/railway";
 import * as Stripe from "@alchemy.run/stripe";
 import * as Turso from "@alchemy.run/turso";
+import * as YandexCloud from "@alchemy.run/yandex-cloud";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -40,6 +41,7 @@ export default Alchemy.Stack(
       Archil.providers(),
       Modal.providers(),
       Boat.providers(),
+      YandexCloud.providers(),
     ),
     state: Cloudflare.state(),
   },

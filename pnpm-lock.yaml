@@ -12359,6 +12359,9 @@ importers:
       '@alchemy.run/turso':
         specifier: workspace:*
         version: link:../packages/turso
+      '@alchemy.run/yandex-cloud':
+        specifier: workspace:*
+        version: link:../packages/yandex-cloud
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
