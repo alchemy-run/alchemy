@@ -1,6 +1,6 @@
 # @alchemy.run/formal-effect
 
-Proves things about Effect code for every input, not only the ones a test tries. It reads a function's TypeScript source, follows every branch on inputs it knows nothing about, and asks an SMT solver ([Z3](https://github.com/Z3Prover/z3)) what can happen on each.
+Symbolic execution for Effect code. It replaces a function's inputs with symbols, reads the source on them along every branch, and asks an SMT solver ([Z3](https://github.com/Z3Prover/z3)) what can happen on each.
 
 It is the engine behind [`@alchemy.run/domain`](https://alchemy.run/domain)'s `Prove`, `Explore` and `Verify`, and works on plain functions on its own.
 
@@ -10,24 +10,54 @@ npm install @alchemy.run/formal-effect effect
 
 ## The idea
 
-A test runs a function on real values, and tells you about those values:
+Take a function:
 
 ```typescript
-const fee = (input: { amount: number }) => (input.amount > 100 ? 5 : 0);
-
-fee({ amount: 150 }); // 5
+const fee = (input: { amount: number }) =>
+  input.amount > 100 ? 5 : 0;
 ```
 
-The prover runs it on an **unknown** instead: a name that stands for every value the input's schema allows. This is called a _symbolic_ value. JavaScript cannot run a function on a name, so the prover has an **interpreter** of its own, which reads the function's source and works through it as you would on paper.
-
-At `input.amount > 100` the interpreter does not know which way to go, so it goes both ways. Each way is a **path**, and for each it writes down what the input must be to take it, and what the function then gives:
+**1. The input becomes a symbol.** The prover does not pick an amount. It puts a symbol in its place, here written `α`, which stands for every integer at once:
 
 ```
-path 1   requires  input.amount > 100         gives  5
-path 2   requires  not (input.amount > 100)   gives  0
+fee({ amount: α })
 ```
 
-Those two lines say what `fee` does on every amount. A **solver** then answers questions about them, such as "is there an amount on path 2 that breaks this rule?". When it says there is none, the rule is proved. When there is one, it gives the amount.
+**2. The source is read on the symbol.** JavaScript cannot run `α > 100`, so the prover has an interpreter of its own that reads the function's source. Nothing says which way `α > 100` goes, so it goes both ways:
+
+```
+α > 100 ?
+├─ yes  →  5
+└─ no   →  0
+```
+
+**3. Each way is a path.** A path is what the symbol must be to get there, and what the function then gives:
+
+```
+path 1   α > 100    gives 5
+path 2   α <= 100   gives 0
+```
+
+Those two lines are what `fee` does on every amount.
+
+**4. A solver answers questions about a path.** Ask whether the fee is always under the amount, `fee < α`:
+
+```
+path 1   α > 100,  is 5 < α ?   always: proved
+path 2   α <= 100, is 0 < α ?   no: α = 0 breaks it
+```
+
+On path 1 no integer breaks the rule, so it is proved there. On path 2 the solver finds the integer that does.
+
+The terms used below:
+
+| Term | Meaning |
+| --- | --- |
+| symbolic value | A symbol in place of a value, like `α`. |
+| interpreter | What reads the source on symbols. |
+| path | One way through the code, with what the symbols must be to take it. |
+| run | The notebook of one path: its symbols and its conditions. |
+| solver | Z3, which says whether any values of the symbols fit a set of conditions. |
 
 ## Check that functions are read
 
@@ -122,8 +152,8 @@ yield* Prove.functions({ source, functions: { receipt: Order }, opaque: [slugify
 | --- | --- |
 | `Source.loader` | Parses a file and the files it imports. |
 | `Interpreter.make` | Reads code on symbolic values. |
-| `Value.Run` | One path's notebook: the unknowns made on it, the conditions its branches require, and which side it took at each. |
-| `Symbolic.symbolic` | An unknown of a schema, written into a run. |
+| `Value.Run` | One path's notebook: the symbols made on it, the conditions its branches require, and which side it took at each. |
+| `Symbolic.symbolic` | A symbolic value of a schema, written into a run. |
 | `Solve.solve` | Asks the solver whether any input on a run's path makes a condition false. |
 
 A rule is a function that returns a boolean:
@@ -159,7 +189,7 @@ const check = Effect.fn(function* (file: string) {
     const run = new Value.Run(prefix);
     interpreter.current.run = run;
 
-    // Any amount the schema allows.
+    // The amount, as a symbol: any amount the schema allows.
     const input = Symbolic.symbolic(Symbolic.typeOf(Amount)!, "input", run);
 
     // Read the rule's source on it.
@@ -186,6 +216,8 @@ It returns one answer for each path:
 ```typescript
 ["Unsat", { "|input.amount|": 0 }];
 ```
+
+The prover names the symbol after where it came from: `α` above is `input.amount` here.
 
 - **Path 1**, amounts over a hundred: `Unsat`. No amount there breaks the rule, so it is proved on that path.
 - **Path 2**, the others: an amount of `0`. The fee is nothing, which is not under an amount of nothing. The rule is false, and this is the input that shows it.
@@ -241,8 +273,8 @@ Layers of plugins add up. Where two plugins know a value, the first one given sa
 
 `@alchemy.run/domain` asks one question of an aggregate: can a command break an invariant? It answers with the parts above, in this order, for every path of every command:
 
-1. Make an unknown state of the aggregate's schema, and `assume` every invariant holds on it.
-2. Make an unknown command, and read `decide` on the two.
+1. Make a symbolic state of the aggregate's schema, and `assume` every invariant holds on it.
+2. Make a symbolic command, and read `decide` on the two.
 3. Read `evolve` on the state and each event `decide` gave.
 4. Read each invariant on the state that results, and ask the solver whether it can be false.
 5. Run the real aggregate on an input of the path, and compare.
