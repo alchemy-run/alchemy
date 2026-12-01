@@ -122,10 +122,10 @@ describe.sequential(
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
     describe("binding registration", () => {
-      test.provider("all twenty capabilities initialize in the runtime", () =>
+      test.provider("all twenty-one capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(20);
+          expect(response.bound).toHaveLength(21);
         }),
       );
     });
@@ -214,6 +214,28 @@ describe.sequential(
           expect(response.partitionKeys).toEqual(["dt"]);
           expect(response.tables).toContain(response.name);
         }),
+      );
+    });
+
+    describe("SearchAssets", () => {
+      test.provider(
+        "finds the fixture's asset in the catalog",
+        () =>
+          Effect.gen(function* () {
+            // A new asset takes up to a minute to reach the search index.
+            const response = yield* getJson("/search-assets").pipe(
+              Effect.map((body) => body as { found: boolean; name?: string; type?: string }),
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (body) => body.found,
+                times: 18,
+              }),
+            );
+            expect(response.found).toBe(true);
+            expect(response.name).toBe("Alchemy bindings guide");
+            expect(response.type).toBe("amazon::ReferenceLink");
+          }),
+        { timeout: 120_000 },
       );
     });
 
