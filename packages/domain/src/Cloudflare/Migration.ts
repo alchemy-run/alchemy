@@ -124,14 +124,28 @@ const skipsObject = (target: string) => `skips:${target}`;
 /** How long a pass of a migration run keeps at it before the root starts another. */
 const MIGRATION_PASS_MS = 5 * 60_000;
 
-/** The root and relay objects of a migration run. */
-const migrationStub = (classes: Classes, key: string) =>
-  makeRpcStub<Stub>(
-    (
-      classes.env?.[classes.className] as { getByName: (name: string) => unknown } | undefined
-    )?.getByName(`${MIGRATION_ROUTE}/${key}`) ??
-      classes.namespace.getByName(`${MIGRATION_ROUTE}/${key}`),
+/** A namespace's objects in `jurisdiction`: the namespace itself when there is none. */
+const inJurisdiction = <N extends { jurisdiction: (jurisdiction: any) => N }>(
+  namespace: N,
+  jurisdiction: string | undefined,
+): N => (jurisdiction === undefined ? namespace : namespace.jurisdiction(jurisdiction));
+
+/**
+ * The root, relay and page objects of a migration run, in the model's
+ * jurisdiction: the pages hold object ids.
+ */
+const migrationStub = (classes: Classes, key: string) => {
+  const binding = classes.env?.[classes.className] as
+    | { getByName: (name: string) => unknown; jurisdiction: (jurisdiction: string) => any }
+    | undefined;
+  return makeRpcStub<Stub>(
+    binding === undefined
+      ? inJurisdiction(classes.namespace, classes.jurisdiction).getByName(
+          `${MIGRATION_ROUTE}/${key}`,
+        )
+      : inJurisdiction(binding, classes.jurisdiction).getByName(`${MIGRATION_ROUTE}/${key}`),
   );
+};
 
 /** A listed object: its old class, route and hex id. */
 type ListedItem = Extract<MoveItem, { readonly id: string }>;
@@ -491,14 +505,18 @@ type MigrationParams =
 
 /**
  * The deploy's channel into the Worker: it hands the run its pages, then
- * starts it and waits. The run itself goes on in Durable Objects.
+ * starts it and waits. The run itself goes on in Durable Objects, kept in
+ * `jurisdiction` like the objects it moves. A Worker has one Workflow per
+ * jurisdiction (see `Version.migrationWorkflowClass`).
  */
-export const migration = (params: MigrationParams) =>
+export const migration = (jurisdiction: string | undefined) => (params: MigrationParams) =>
   Effect.gen(function* () {
     if (params.op === "mark") return {};
     const env = (yield* WorkerEnvironment) as Record<string, any>;
     const object = (key: string) =>
-      makeRpcStub<Stub>(env[params.cls].getByName(`${MIGRATION_ROUTE}/${key}`));
+      makeRpcStub<Stub>(
+        inJurisdiction(env[params.cls], jurisdiction).getByName(`${MIGRATION_ROUTE}/${key}`),
+      );
     const root = object(`run:${params.target}`);
     const call = <A>(what: string, effect: Effect.Effect<unknown, unknown>) =>
       effect.pipe(Effect.mapError(failed(what))) as Effect.Effect<A, DomainMoveFailed>;
@@ -932,17 +950,20 @@ export interface RetiringDomainClass {
   readonly route: string;
   /** The model's class, `Billing.Domain`. */
   readonly domainClass: string;
+  /** The class of the model's migration Workflow, which follows its jurisdiction. */
+  readonly workflow?: string;
   /** How long a deploy waits for the move, in seconds. */
   readonly timeoutSeconds?: number;
   /** The class is from before Domain versions: that code listed none of its objects. */
   readonly beforeVersions?: boolean;
 }
 
-/** The deployed name of the Worker's migration Workflow, from its bindings. */
+/** The deployed name of the migration Workflow of the request's model, from the Worker's bindings. */
 const migrationWorkflowName = (request: RetirementRequest) => {
+  const workflow =
+    (request.classes[0]?.data as RetiringDomainClass | undefined)?.workflow ?? MIGRATION_WORKFLOW;
   const binding = request.bindings.find(
-    (item) =>
-      item.type === "workflow" && "className" in item && item.className === MIGRATION_WORKFLOW,
+    (item) => item.type === "workflow" && "className" in item && item.className === workflow,
   ) as { readonly workflowName?: unknown } | undefined;
   return typeof binding?.workflowName === "string" ? binding.workflowName : undefined;
 };

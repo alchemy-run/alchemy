@@ -1,36 +1,25 @@
+import type { DurableObjectJurisdiction } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import {
-  DurableObjectCallbacks,
-  outsideAlarmPass,
-} from "@alchemy.run/cloudflare/Workers/AlarmCallback";
-import {
-  DurableObject as CloudflareDurableObject,
-  type DurableObjectGetDurableObjectOptions,
-  type DurableObjectJurisdiction,
-  type InlineDurableObjectProps,
-} from "@alchemy.run/cloudflare/Workers/DurableObject";
-import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
-import { upgrade } from "@alchemy.run/cloudflare/Workers/WebSocket";
-import { type Worker, Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers/Worker";
+  declareHostClass,
+  type DurableObjectHostImpl,
+  type DurableObjectHostNamespace,
+  hostObjectState,
+  type ObjectPlacement,
+  onDurableObject,
+} from "@alchemy.run/cloudflare/Workers/ObjectHost";
+import { Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import { Workflow, type WorkflowImpl } from "@alchemy.run/cloudflare/Workflows/Workflow";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import type { HttpServerRequest } from "effect/http/HttpServerRequest";
-import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
 import type * as Backfill from "../Backfill.ts";
-import {
-  type ObjectImpl as DomainObjectImpl,
-  ObjectState,
-  type ObjectStateShape,
-  type Stub as DomainStub,
-} from "../DurableObjects.ts";
+import { type Stub as DomainStub } from "../DurableObjects.ts";
 import type { Delivery } from "../Platform.ts";
 import { MIGRATION_ROUTE, migration, migrationObject } from "./Migration.ts";
 import { legacyObject, router } from "./Router.ts";
-import { MIGRATION_WORKFLOW } from "./Version.ts";
+import { migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 
 /**
  * A Domain model's one Durable Object class on a Worker, named after the
@@ -39,7 +28,7 @@ import { MIGRATION_WORKFLOW } from "./Version.ts";
  * `Router.ts`). A Worker declares one class per model however many
  * definitions it has, so removing a model deletes its class.
  *
- * `domainClass(random, "Billing")` declares the class the first time a model
+ * `domainClass(random, "Billing", placement)` declares the class the first time a model
  * is provided on a Worker and hands back the same one after: its definitions
  * add their routes to it, and the deploy's migration reaches it (see
  * `Migration.ts`) while a Worker upgraded from an older layout still has
@@ -50,81 +39,11 @@ export const domainClassName = (modelName: string) =>
   `${modelName}.Domain`.replace(/[^A-Za-z0-9_.]/g, "_");
 
 export type Stub = DomainStub;
-
-/** A Cloudflare Durable Object namespace: Domain's, plus fetch and jurisdictions. */
-export interface Namespace {
-  readonly getByName: (
-    name: string,
-    options?: DurableObjectGetDurableObjectOptions,
-  ) => Stub & {
-    readonly fetch: (
-      request: HttpServerRequest,
-    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, unknown>;
-  };
-  readonly jurisdiction: (jurisdiction: DurableObjectJurisdiction) => Namespace;
-}
-
-/** What a Cloudflare instance's methods and constructor run with. */
-type InstanceServices = DurableObjectState | RuntimeContext | Scope.Scope;
-
-/** The usual outer (construction) / inner (instance) pair. */
-export type ObjectImpl = Effect.Effect<
-  Effect.Effect<Record<string, unknown>, never, InstanceServices>,
-  never,
-  DurableObjectState
->;
-
-/**
- * Declare a Durable Object class on the host Worker from inside a factory.
- * The inline form of `Cloudflare.DurableObject` is typed for single-stage
- * implementations, so it is re-typed here for the two-stage form it runs.
- */
-export const declare = CloudflareDurableObject as unknown as (
-  name: string,
-  props: InlineDurableObjectProps,
-  impl: ObjectImpl,
-) => Effect.Effect<Namespace, never, Worker>;
-
-/** Domain's view of a Cloudflare Durable Object's state. */
-export const objectState = (
-  state: DurableObjectState["Service"],
-  runtime: RuntimeContext["Service"],
-): ObjectStateShape => ({
-  storage: state.storage as unknown as ObjectStateShape["storage"],
-  // Durable Objects run each event in its own I/O context, so in-memory
-  // coordination across events is unsafe; the platform's gate is not.
-  exclusive: (effect) =>
-    Effect.flatMap(
-      state.blockConcurrencyWhile(() => Effect.exit(effect)),
-      (exit) => exit,
-    ).pipe(Effect.provideService(RuntimeContext, runtime)),
-  // Background work outside the alarm pass, so a callback's alarm isn't held open by it.
-  waitUntil: (effect) =>
-    state.waitUntil(outsideAlarmPass(effect)).pipe(Effect.provideService(RuntimeContext, runtime)),
-  sockets: {
-    accept: () =>
-      Effect.provideService(upgrade(), DurableObjectState, state) as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["accept"]
-      >,
-    all: () =>
-      state.getWebSockets() as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["all"]
-      >,
-  },
-});
-
-/** Run a Domain object on a Cloudflare Durable Object class. */
-export const onCloudflare = (impl: DomainObjectImpl): ObjectImpl =>
-  Effect.succeed(
-    Effect.gen(function* () {
-      const state = yield* DurableObjectState;
-      const runtime = yield* RuntimeContext;
-      return yield* impl.pipe(
-        Effect.provideService(ObjectState, objectState(state, runtime)),
-        Effect.provide(DurableObjectCallbacks),
-      );
-    }),
-  );
+export type Namespace = DurableObjectHostNamespace;
+export type ObjectImpl = DurableObjectHostImpl;
+export const declare = declareHostClass;
+export const objectState = hostObjectState;
+export const onCloudflare = onDurableObject;
 
 /**
  * A class a route's objects may still be on: its Domain version 0 class
@@ -156,6 +75,11 @@ export interface Classes {
   /** The binding of each route's old class, while the code still moves its objects. */
   readonly movers: Map<string, string>;
   readonly namespace: Namespace;
+  /**
+   * The jurisdiction the model's objects are kept in: a migration run's own
+   * objects, which hold pages of object ids, are kept there too.
+   */
+  readonly jurisdiction: DurableObjectJurisdiction | undefined;
   /** The migration Workflow's name, as deployed. */
   readonly workflowName: unknown;
   readonly env: Record<string, any> | undefined;
@@ -199,15 +123,35 @@ export interface Resolver {
 /** What makes job tokens: the platform's secure random source. */
 export type Random = SecureRandom.SecureRandom["Service"];
 
-/** Each model's class, per Worker. */
+/**
+ * Each model's class, per evaluation of a Worker's construction. Keyed by the
+ * evaluation's `RuntimeContext`, not the Worker: a stack that yields a Worker
+ * twice evaluates it twice on the same resource, and each evaluation collects
+ * the exports its bundle is built from, so each must declare the classes
+ * again (#3856).
+ */
 const workers = new WeakMap<object, Map<string, Classes>>();
 
-/** The migration Workflow of each Worker: one moves every model's objects. */
-const migrationWorkflows = new WeakMap<object, { readonly workflowName: unknown }>();
+/**
+ * The migration Workflows of each evaluation, by jurisdiction: one moves the
+ * objects of every model kept there, and runs and stores its instances there.
+ */
+const migrationWorkflows = new WeakMap<object, Map<string, { readonly workflowName: unknown }>>();
 
-/** The class of `modelName` on the host Worker, declared on first use. */
-export const domainClass = Effect.fn(function* (random: Random, modelName: string) {
-  const host = yield* CloudflareWorker;
+/**
+ * The class of `modelName` on the host Worker, declared on first use.
+ * `placement.jurisdiction` is where the model's objects are kept.
+ */
+export const domainClass = Effect.fn(function* (
+  random: Random,
+  modelName: string,
+  placement: Pick<ObjectPlacement, "jurisdiction"> = {},
+) {
+  const jurisdiction = placement.jurisdiction;
+  const worker = yield* CloudflareWorker;
+  // The Worker always runs its construction with one; the Worker is the
+  // fallback for a caller that provides only the host.
+  const host: object = Option.getOrElse(yield* Effect.serviceOption(RuntimeContext), () => worker);
   let models = workers.get(host);
   if (models === undefined) workers.set(host, (models = new Map()));
   let classes = models.get(modelName);
@@ -220,19 +164,27 @@ export const domainClass = Effect.fn(function* (random: Random, modelName: strin
       {},
       router(routes, movers, () => classes!),
     );
-    let workflow = migrationWorkflows.get(host);
+    let workflows = migrationWorkflows.get(host);
+    if (workflows === undefined) migrationWorkflows.set(host, (workflows = new Map()));
+    const workflowClass = migrationWorkflowClass(jurisdiction);
+    let workflow = workflows.get(workflowClass);
     if (workflow === undefined) {
       workflow = (yield* Workflow(
-        MIGRATION_WORKFLOW,
-        Effect.succeed(migration) as unknown as Effect.Effect<WorkflowImpl<any, any, unknown>>,
+        workflowClass,
+        // Its params carry object ids, so its instances stay in the jurisdiction too.
+        { jurisdiction: workflowJurisdictionOf(jurisdiction) },
+        Effect.succeed(migration(jurisdiction)) as unknown as Effect.Effect<
+          WorkflowImpl<any, any, unknown>
+        >,
       )) as { readonly workflowName: unknown };
-      migrationWorkflows.set(host, workflow);
+      workflows.set(workflowClass, workflow);
     }
     classes = {
       className,
       routes,
       movers,
       namespace,
+      jurisdiction,
       workflowName: workflow.workflowName,
       // The Worker's bindings, at runtime: the old classes' among them.
       env: Option.getOrUndefined(yield* Effect.serviceOption(WorkerEnvironment)),

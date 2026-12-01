@@ -49,6 +49,7 @@ import type * as Read from "./Read.ts";
 import { nameOf, readRpcs } from "./ReadRpcs.ts";
 import * as RequestContext from "./RequestContext.ts";
 import type * as DomainStream from "./Stream.ts";
+import { isThunk, memo, type Thunk, withLateClass } from "./Thunk.ts";
 import type * as View from "./View.ts";
 import * as Watch from "./Watch.ts";
 
@@ -136,19 +137,24 @@ export interface ViewClient<V extends View.Any> {
        * Wait until the view has applied these writes (commands' receipts).
        * Left out, the read waits for the commands this client sent; `[]`
        * waits for nothing.
+       * The read waits up to 10 seconds, then fails with
+       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
+       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
       readonly where?: Filter<View.StateOf<V>>;
     },
   ) => Effect.Effect<View.StateOf<V> | null, ReadError<V["definition"]> | View.ConsistencyTimeout>;
   /**
-   * The key's state with its cursor, then every change. Ends with a rejection
-   * when `validate` stops allowing it.
+   * The key's state with its cursor and `position`, then every change, each
+   * frame read from one stored snapshot like {@link ViewClient.snapshot}'s.
+   * Ends with a rejection when `validate` stops allowing it.
    */
   readonly watch: (
     key: Key.IdOf<View.KeyOf<V>>,
     options?: CallOptions & { readonly where?: Filter<View.StateOf<V>> },
-  ) => Stream.Stream<Read.Snapshot<View.StateOf<V> | null>, ReadError<V["definition"]>>;
+  ) => Stream.Stream<Read.ViewSnapshot<View.StateOf<V> | null>, ReadError<V["definition"]>>;
   /**
    * The events the key emitted, each with the state after it: history from
    * `after` (a cursor), a {@link Read.CaughtUp} frame, then live events.
@@ -171,6 +177,10 @@ export interface ViewClient<V extends View.Any> {
        * Wait until the view has applied these writes (commands' receipts).
        * Left out, the read waits for the commands this client sent; `[]`
        * waits for nothing.
+       * The read waits up to 10 seconds, then fails with
+       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
+       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
       readonly where?: Filter<View.EventOf<V>>;
@@ -185,7 +195,15 @@ export interface ViewClient<V extends View.Any> {
   /**
    * The key's state and the cursor it is valid at, read together. Render the
    * state, then follow `events(key, { after: cursor })`: every later change
-   * arrives once, and none is missed.
+   * arrives once, and none is missed. `position` is the address of the last
+   * fact the key applied, read with the state (`null` before it applied one);
+   * each `watch` frame carries it too.
+   *
+   * **Example:** Say which fact a balance reflects
+   * ```typescript
+   * const { state, position } = yield* bank.AccountSummary.snapshot(accountId);
+   * return { accountId, balance: state?.balance ?? 0, asOf: position };
+   * ```
    */
   readonly snapshot: (
     key: Key.IdOf<View.KeyOf<V>>,
@@ -194,12 +212,16 @@ export interface ViewClient<V extends View.Any> {
        * Wait until the view has applied these writes (commands' receipts).
        * Left out, the read waits for the commands this client sent; `[]`
        * waits for nothing.
+       * The read waits up to 10 seconds, then fails with
+       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
+       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
       readonly where?: Filter<View.StateOf<V>>;
     },
   ) => Effect.Effect<
-    Read.Snapshot<View.StateOf<V> | null>,
+    Read.ViewSnapshot<View.StateOf<V> | null>,
     ReadError<V["definition"]> | View.ConsistencyTimeout
   >;
 }
@@ -214,6 +236,10 @@ export interface StreamClient<S extends DomainStream.Any> {
        * Wait until the stream's writers have handled these writes (commands'
        * receipts). Left out, the read waits for the commands this client
        * sent; `[]` waits for nothing.
+       * The read waits up to 10 seconds, then fails with
+       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
+       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
     },
@@ -254,6 +280,10 @@ export interface StreamClient<S extends DomainStream.Any> {
        * Wait until the stream's writers have handled these writes (commands'
        * receipts). Left out, the read waits for the commands this client
        * sent; `[]` waits for nothing.
+       * The read waits up to 10 seconds, then fails with
+       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
+       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
       readonly where?: Filter<DomainStream.EventOf<S>>;
@@ -659,26 +689,72 @@ const withCaughtUp = <A>(
     : rest;
 };
 
+/** How long a read waits for its `atLeast` in all, as a command's own wait does. */
+const WAIT_TIMEOUT = Duration.seconds(10);
+
+/**
+ * How long a read waits for its `atLeast` while `validate` refuses the
+ * caller, and how long such a caller waits for its refusal.
+ */
+const REFUSED_WAIT = Duration.seconds(1);
+
+/** A read's wait for its `atLeast`, failing with `ConsistencyTimeout` after `timeout`. */
+type Wait = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
+
 /**
  * Read a key for a caller, judged before anything the caller asked for
- * runs: `validate` judges the key's current state, then, if the read waits
- * for `atLeast`, the state after the wait (only if it moved). A caller
- * `validate` refuses is refused at once, so how long a wait takes tells it
- * nothing about the key (#2906).
+ * reaches it: `validate` judges the key's current state, then, if the read
+ * waits for `atLeast`, the state after the wait (only if it moved).
+ *
+ * A caller `validate` refuses now may be let in by the write it waits for
+ * (it just got access). Its read waits up to `REFUSED_WAIT` and is judged
+ * again on the state after it. A caller still refused gets the refusal only
+ * once `REFUSED_WAIT` has passed since the read began, so how long the read
+ * takes tells it nothing about the key (#2906). The wait covers only the
+ * key being read: a `validate` that reads another view judges it as it is.
  */
 const judgedRead = Effect.fn(function* <A>(
   read: Effect.Effect<A, unknown>,
   judge: (value: A) => Effect.Effect<void, unknown>,
   versionOf: (value: A) => number,
-  wait: Effect.Effect<void, unknown> | undefined,
+  wait: Wait | undefined,
 ) {
+  const started = yield* Clock.currentTimeNanos;
   const current = yield* read;
-  yield* judge(current);
-  if (wait === undefined) return current;
-  yield* wait;
+  if (wait === undefined) {
+    yield* judge(current);
+    return current;
+  }
+  const allowed = Exit.isSuccess(yield* Effect.exit(judge(current)));
+  // An allowed caller waits the whole `WAIT_TIMEOUT`; a refused one, only `REFUSED_WAIT`.
+  const waitedInTime = allowed
+    ? yield* Effect.as(wait(WAIT_TIMEOUT), true)
+    : yield* wait(WAIT_TIMEOUT).pipe(
+        Effect.timeoutOption(REFUSED_WAIT),
+        Effect.map(Option.isSome),
+        Effect.orElseSucceed(() => false),
+      );
   const waited = yield* read;
-  if (versionOf(waited) !== versionOf(current)) yield* judge(waited);
-  return waited;
+  if (allowed) {
+    if (versionOf(waited) !== versionOf(current)) yield* judge(waited);
+    return waited;
+  }
+  const verdict = yield* Effect.exit(judge(waited));
+  const elapsed = (yield* Clock.currentTimeNanos) - started;
+  if (Exit.isFailure(verdict)) {
+    // Rounded up to whole milliseconds: a timer drops the fraction, and the
+    // refusal would come up to 1ms before `REFUSED_WAIT` has passed.
+    const left = Math.ceil(Number(Duration.toNanosUnsafe(REFUSED_WAIT) - elapsed) / 1e6);
+    if (left > 0) yield* Effect.sleep(Duration.millis(left));
+    return yield* Effect.failCause(verdict.cause);
+  }
+  if (waitedInTime) return waited;
+  // Let in before its write arrived: wait for the rest of it, within the same `WAIT_TIMEOUT`.
+  const rest = Duration.toNanosUnsafe(WAIT_TIMEOUT) - elapsed;
+  yield* wait(Duration.nanos(rest > 0n ? rest : 0n));
+  const caughtUp = yield* read;
+  if (versionOf(caughtUp) !== versionOf(waited)) yield* judge(caughtUp);
+  return caughtUp;
 });
 
 /**
@@ -692,14 +768,15 @@ const waitFor = (
   caughtUp: Query.CaughtUp | undefined,
   atLeast: Query.AtLeastInput | undefined,
   key?: string,
-): Effect.Effect<void, unknown> | undefined => {
+): Wait | undefined => {
   const receipts = Query.receiptsOf(atLeast);
   return caughtUp === undefined || receipts.length === 0
     ? undefined
-    : Effect.forEach(receipts, (receipt) => caughtUp(receipt, { key }), {
-        concurrency: "unbounded",
-        discard: true,
-      });
+    : (timeout) =>
+        Effect.forEach(receipts, (receipt) => caughtUp(receipt, { key, timeout }), {
+          concurrency: "unbounded",
+          discard: true,
+        });
 };
 
 type Handler = (input: never) => unknown;
@@ -862,7 +939,7 @@ const handlersOf = (
         const refOf = (id: string) => Key.refOf(key, id);
         const visible = (state: unknown, where: unknown) =>
           state !== null && matches(where as Filter<unknown> | undefined, state) ? state : null;
-        // The key's state with its cursor, judged before the read waits for `atLeast`.
+        // The key's state with its cursor, judged before and after the read waits for `atLeast`.
         const judgedSnapshot = (
           id: string,
           mode: Read.Mode,
@@ -896,7 +973,11 @@ const handlersOf = (
                 "watch",
                 refOf(id),
               )(state).pipe(
-                Effect.map(() => ({ state: visible(state, where), cursor: snapshot.seq })),
+                Effect.map(() => ({
+                  state: visible(state, where),
+                  cursor: snapshot.seq,
+                  position: snapshot.last ?? null,
+                })),
               );
             }),
           ),
@@ -926,7 +1007,11 @@ const handlersOf = (
         });
         handlers[`${name}.snapshot`] = effect(rpcs.snapshot!, ({ key: id, atLeast, where }) =>
           judgedSnapshot(id, "get", atLeast).pipe(
-            Effect.map(({ state, cursor }) => ({ state: visible(state, where), cursor })),
+            Effect.map(({ state, cursor, position }) => ({
+              state: visible(state, where),
+              cursor,
+              position,
+            })),
           ),
         );
         handlers[`${name}.list`] = effect(
@@ -1406,6 +1491,22 @@ const build = (
  * const now = yield* bank.AccountSummary.get(accountId, { atLeast: [] });
  * ```
  *
+ * A read waits up to 10 seconds for its writes, then fails with
+ * `ConsistencyTimeout`. A read `validate` refuses is judged again on the
+ * state after its writes, so a caller a command just let in reads at once.
+ * If it is still refused, the refusal comes after one second, however soon
+ * the writes arrive, so the time a refused read takes tells nothing about
+ * the key. Bound the wait with `Effect.timeout`. Interrupting the read
+ * stops the server's wait too, in process and over HTTP or WebSockets.
+ *
+ * **Example:** A read that gives up after two seconds
+ * ```typescript
+ * const receipt = yield* bank.DepositMoney({ accountId, amount: 1_000 });
+ * const summary = yield* bank.AccountSummary.get(accountId, { atLeast: receipt }).pipe(
+ *   Effect.timeout("2 seconds"),
+ * );
+ * ```
+ *
  * ### Calling it in process
  * `clientInProcess` serves the Api in the caller's process, through the
  * middleware of everything it serves, with nothing sent over a network. Code that has
@@ -1448,9 +1549,15 @@ export const make = <
   const Q extends ReadonlyArray<QueryName<M>> = ReadonlyArray<QueryName<M>>,
 >(
   name: Name,
-  options: Options<M, C, V, S, Q>,
+  options: Thunk<Options<M, C, V, S, Q>>,
   annotations: Annotations = {},
 ): ApiClass<Name, ReadonlyArray<ServedBy<M, C, V, S, Q>>> => {
+  // Options given as a thunk name a model that may not have loaded yet:
+  // the Api is made the first time it is used.
+  if (isThunk(options)) {
+    const made = memo(() => make(name, options(), annotations));
+    return withLateClass(made) as ApiClass<Name, ReadonlyArray<ServedBy<M, C, V, S, Q>>>;
+  }
   const { model } = options;
   // What the Api lists but cannot serve, as the message it dies with when served.
   const unresolved: Array<Unservable> = [];
