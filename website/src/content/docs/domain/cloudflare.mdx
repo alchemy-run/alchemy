@@ -171,7 +171,7 @@ Pass a `jurisdiction` to `DomainCloudflare.layerDurableObjects` in `BankLive` to
 
 A Durable Object in a jurisdiction is a different object from the one with the same name outside it. A model that already has data starts empty when you add a jurisdiction, and its old objects stay where they were. Other resources the Worker uses, like the ledger's D1 database, take their own `jurisdiction`.
 
-The Workflow that [moves a model's objects during an upgrade](#upgrade-without-losing-data) handles their ids, so it runs and stores its instances in the jurisdiction too. A Worker has one per jurisdiction its models are in. Cloudflare Workflows have no `"fedramp-high"`, so for such a model it runs in `"fedramp"`. The Workflow that backfills a new view carries the names of views and no ids or event data, and has no jurisdiction.
+The model's Workflows run and store their instances in the jurisdiction too: the one that [moves its objects during an upgrade](#upgrade-without-losing-data) handles their ids, and the one that backfills a new view reports the keys it fails on. A Worker has one migration Workflow per jurisdiction its models are in. Cloudflare Workflows have no `"fedramp-high"`, so for such a model they run in `"fedramp"`.
 
 `alchemy dev` doesn't emulate jurisdictions: local workerd runs the model unrestricted.
 

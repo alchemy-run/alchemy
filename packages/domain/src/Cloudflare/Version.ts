@@ -32,12 +32,23 @@ export const MIGRATION_WORKFLOW = "AlchemyDomainMigration";
  * `AlchemyDomainMigration`.
  */
 export const migrationWorkflowClass = (jurisdiction: string | undefined) =>
+  `${MIGRATION_WORKFLOW}${jurisdictionSuffix(jurisdiction)}`;
+
+/**
+ * What a Domain Workflow's name ends with in `jurisdiction` (`Eu`,
+ * `FedrampHigh`), or nothing without one. Cloudflare fixes a Workflow's
+ * jurisdiction when it creates it, so each jurisdiction gets a Workflow of
+ * its own: switching creates the new one and deletes the old one after,
+ * rather than deleting a Workflow and creating it again under the same name,
+ * which loses the instances a deploy starts on it just after.
+ */
+export const jurisdictionSuffix = (jurisdiction: string | undefined) =>
   jurisdiction === undefined
-    ? MIGRATION_WORKFLOW
-    : `${MIGRATION_WORKFLOW}${jurisdiction
+    ? ""
+    : jurisdiction
         .split(/[^A-Za-z0-9]+/)
         .map((word) => word.slice(0, 1).toUpperCase() + word.slice(1))
-        .join("")}`;
+        .join("");
 
 /**
  * Where a Workflow runs for Durable Objects kept in `jurisdiction`. Workflows
