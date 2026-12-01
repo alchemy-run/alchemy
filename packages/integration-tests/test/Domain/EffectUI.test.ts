@@ -1078,6 +1078,9 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
           ),
           Effect.forkScoped,
         );
+        // The adopted entry arrives first; a loaded machine can take a while to run the fork.
+        while (seen.length === 0) yield* Effect.sleep("5 millis");
+        // The window is still open, so no stream opens however long it stays open.
         yield* Effect.sleep("20 millis");
         expect([seen, opened]).toEqual([["2@1"], 1]);
         // Once the window closes the stream opens, and a later write arrives live.
