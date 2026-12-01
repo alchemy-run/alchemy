@@ -14,7 +14,7 @@ export const Overdrawn = Ontology.Class("Overdrawn").pipe(
   ),
 );
 
-export const BankOntology = Ontology.make("Bank", {
+export const BankOntology = Ontology.Graph("Bank", {
   namespace: "https://acme.example/bank#",
   classes: [Overdrawn],
   properties: [HeldBy, Balance],

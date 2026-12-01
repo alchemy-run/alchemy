@@ -56,7 +56,7 @@ describe("Ontology as OWL", { tags: ["unit"] }, () => {
     }).pipe(Ontology.equivalentTo(Ontology.and(Account, Ontology.value(Status, "Open"))));
     const Pair = Ontology.Class("Pair").pipe(Ontology.equivalentTo(Ontology.oneOf("a-1", "a 2")));
     const owl = Ontology.toFunctional(
-      Ontology.make("Small", { namespace: "https://acme.example/s/", classes: [Open, Pair] }),
+      Ontology.Graph("Small", { namespace: "https://acme.example/s/", classes: [Open, Pair] }),
     );
     expect(owl).toContain(
       'EquivalentClasses(<https://schema.example/Open> ObjectIntersectionOf(:Account DataHasValue(:Status "Open")))',
@@ -72,7 +72,7 @@ describe("Ontology as OWL", { tags: ["unit"] }, () => {
 
   it("names the checks an export leaves out", () => {
     const Rounded = Ontology.Property("Rounded", Account, Cents.check(Schema.isMultipleOf(5)));
-    const found = Ontology.unstated(Ontology.make("Small", { properties: [Rounded] }));
+    const found = Ontology.unstated(Ontology.Graph("Small", { properties: [Rounded] }));
     expect(found.map(({ property }) => property)).toEqual(["Rounded"]);
     expect(found[0]!.checks).toHaveLength(1);
   });

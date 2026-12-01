@@ -85,7 +85,7 @@ const unique = <A>(items: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(ite
  *
  * **Example:** The bank's ontology
  * ```typescript
- * export const BankOntology = Ontology.make("Bank", {
+ * export const BankOntology = Ontology.Graph("Bank", {
  *   namespace: "https://acme.example/bank#",
  *   classes: [Overdrawn, PremiumCustomer],
  *   properties: [HeldBy, Balance],

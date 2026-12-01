@@ -60,4 +60,4 @@ export const terms = {
 };
 
 /** The bank's ontology, with no rule for who may read: only its store's own reads work. */
-export const Bank = Ontology.make("Bank", terms);
+export const Bank = Ontology.Graph("Bank", terms);

@@ -145,7 +145,7 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
         ),
       ),
     );
-    const Board = Ontology.make("Board", {
+    const Board = Ontology.Graph("Board", {
       classes: [Unlabeled],
       properties: [DuplicateOf, Labeled],
     });

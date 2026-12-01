@@ -114,7 +114,7 @@ const Busy = Ontology.Class("Busy").pipe(
   Ontology.equivalentTo(Ontology.and(Customer, Ontology.min(Ontology.inverse(HeldBy), 2, Account))),
 );
 
-const BankOntology = Ontology.make("Bank", {
+const BankOntology = Ontology.Graph("Bank", {
   namespace: "https://acme.example/bank#",
   classes: [Overdrawn, HighOutflow, Busy],
   properties: [HeldBy, Balance, Named, TotalOutflow],

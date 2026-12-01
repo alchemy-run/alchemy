@@ -56,8 +56,8 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     const Nickname = Ontology.Property("Nickname", Account, Schema.String).pipe(
       Ontology.functional,
     );
-    const Before = Ontology.make("Bank", { properties: [Balance] });
-    const After = Ontology.make("Bank", { properties: [Balance, Nickname] });
+    const Before = Ontology.Graph("Bank", { properties: [Balance] });
+    const After = Ontology.Graph("Bank", { properties: [Balance, Nickname] });
     return Effect.gen(function* () {
       yield* Effect.gen(function* () {
         const before = yield* Before.Store;
@@ -79,7 +79,7 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     const EvenBalance = Ontology.Class("EvenBalance").pipe(
       Ontology.equivalentTo(Ontology.and(Account, Ontology.some(Balance, Even))),
     );
-    const Odd = Ontology.make("Odd", { classes: [EvenBalance], properties: [Balance] });
+    const Odd = Ontology.Graph("Odd", { classes: [EvenBalance], properties: [Balance] });
     return Effect.gen(function* () {
       const store = yield* Odd.Store;
       const error = yield* store.members(EvenBalance).pipe(Effect.flip);

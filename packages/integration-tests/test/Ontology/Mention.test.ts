@@ -28,7 +28,7 @@ class Caller extends Domain.RequestContext<Caller>()(
 ) {}
 
 /** A customer reads what they hold, and themselves; support reads anything. */
-const Bank = Ontology.make("Bank", {
+const Bank = Ontology.Graph("Bank", {
   ...terms,
   readable: [
     Ontology.readable(
