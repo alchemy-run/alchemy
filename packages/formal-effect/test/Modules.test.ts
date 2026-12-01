@@ -4,9 +4,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as Schema from "effect/Schema";
-import { declares } from "./conformance/declared.ts";
+import { layer as Declared } from "./conformance/declared.ts";
 import { cases, sources } from "./conformance/modules.ts";
 
 // A file and the files it reads. `conformance/modules.ts` is the table: each
@@ -42,7 +43,6 @@ it.effect(
         functions: Object.fromEntries(cases.map(({ name }) => [name, fixture.Input])),
         // A function of a package the caller names opaque is not read, wherever it is called.
         opaque: [lib.formatted, utilFormat],
-        declares,
       });
       const byName = new Map(reports.map((report) => [report.name, report]));
       // A name the prover reads is read on every path, and dies where the real code does; one it
@@ -70,6 +70,6 @@ it.effect(
       expect(sum((report) => report.compared)).toBeGreaterThanOrEqual(
         cases.filter((each) => !each.unread).length,
       );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, Declared))),
   120_000,
 );

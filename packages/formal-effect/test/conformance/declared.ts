@@ -1,10 +1,10 @@
-import type * as Prove from "@alchemy.run/formal-effect/Prove";
+import * as Plugin from "@alchemy.run/formal-effect/Plugin";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 
 // Classes and contexts the library does not know, as a library built on it
 // declares its own: the tables construct them and read them, and the tests
-// tell the prover what each is through `Declares`.
+// tell the prover what each is through a plugin.
 
 /** A class of tagged, checked fields: `new Tick({ n })` fails as its schema does. */
 export const Event = <const Tag extends string, const F extends Schema.Struct.Fields>(
@@ -47,8 +47,8 @@ export const RequestContext =
       static readonly schema: S = schema;
     };
 
-/** What a declared class is, for the prover. */
-export const declares: Prove.Declares = {
+/** What these classes and contexts are, as a plugin of the prover. */
+export const plugin: Plugin.Plugin = {
   classes: (cls) => {
     if (typeof cls !== "function") return undefined;
     const { kind, tag, fields } = cls as {
@@ -60,7 +60,7 @@ export const declares: Prove.Declares = {
       ? { kind, tag, fields: fields ?? {}, fails: kind === "Rejection" }
       : undefined;
   },
-  contexts: (tag) => {
+  inputs: (tag) => {
     if (typeof tag !== "function") return undefined;
     const { key, schema } = tag as { readonly key?: unknown; readonly schema?: unknown };
     return typeof key === "string" && schema !== undefined ? { key, schema } : undefined;
@@ -70,3 +70,6 @@ export const declares: Prove.Declares = {
     return typeof tag === "string" ? `tag ${tag}` : undefined;
   },
 };
+
+/** The prover's plugins, with these. */
+export const layer = Plugin.layer(plugin);

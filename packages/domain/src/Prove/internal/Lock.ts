@@ -153,7 +153,7 @@ export const inspect = Effect.fn(function* (options: {
   const loader = yield* Engine.loader(options.reading);
   loader.adopt(options.target);
   const modules = yield* Paths.reach(loader, options.file);
-  const interpreter = Engine.interpreter(loader);
+  const interpreter = yield* Engine.interpreter(loader);
   const sources = new Map<string, { readonly kind: string; readonly source: string }>();
   const compared = new Map<string, Comparison>();
   const changed: Array<{

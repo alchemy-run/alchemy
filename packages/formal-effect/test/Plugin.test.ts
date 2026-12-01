@@ -1,28 +1,47 @@
 import * as Brands from "@alchemy.run/formal-effect/Brands";
 import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
+import * as Plugin from "@alchemy.run/formal-effect/Plugin";
 import * as Prove from "@alchemy.run/formal-effect/Prove";
 import type { Loader } from "@alchemy.run/formal-effect/Source";
 import * as Value from "@alchemy.run/formal-effect/Value";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { Input } from "./fixtures/Clock.ts";
 import { make, outcome, site } from "./models/harness.ts";
 
 // What a library built on the prover plugs into it, and what it calls of it:
 // no table writes these, as no plain function needs them.
 
-const interpreter = () =>
-  Interpreter.make({ opaque: () => undefined } as unknown as Loader, new Value.Run([]));
+const loader = { opaque: () => undefined } as unknown as Loader;
+const interpreter = (...plugins: ReadonlyArray<Plugin.Plugin>) =>
+  Interpreter.makeUnsafe(loader, new Value.Run([]), plugins);
 
-it.effect("yield* on a service the caller knows gives what the caller says", () =>
+class Ledger {}
+const ledger = (n: number): Plugin.Plugin => ({
+  services: (host) => (host === Ledger ? Value.num(n) : undefined),
+});
+
+it.effect("yield* on a service a plugin knows gives what the plugin says", () =>
   Effect.gen(function* () {
-    class Ledger {}
-    const reading = interpreter();
-    reading.hooks.service = (host) => (host === Ledger ? Value.num(7) : undefined);
+    const reading = interpreter(ledger(7));
     expect(yield* reading.settle({ _tag: "Host", value: Ledger, name: "Ledger" }, site)).toEqual(
       Value.num(7),
     );
+  }),
+);
+
+it.effect("plugins a Layer gives add up, and the first that knows a value says what it is", () =>
+  Effect.gen(function* () {
+    const reading = yield* Interpreter.make(loader, new Value.Run([])).pipe(
+      Effect.provide(Layer.provideMerge(Plugin.layer(ledger(1)), Plugin.layer(ledger(2), {}))),
+    );
+    expect(yield* reading.settle({ _tag: "Host", value: Ledger, name: "Ledger" }, site)).toEqual(
+      Value.num(2),
+    );
+    // With none, the prover knows nothing of the class.
+    expect(interpreter().plugins.services(Ledger, site)).toBeUndefined();
   }),
 );
 
@@ -68,8 +87,7 @@ it.effect("a function that reads the clock is not read where the time is not an 
 
 it.effect("where the time is not an input, the caller says where that is", () =>
   Effect.gen(function* () {
-    const reading = interpreter();
-    reading.hooks.clockless = "outside the handler";
+    const reading = interpreter({ clockless: "outside the handler" });
     const now = yield* reading.member(
       { _tag: "Lib", module: "effect/Clock", path: [] } as unknown as Value.V,
       "currentTimeMillis",
@@ -97,7 +115,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const slugify = (text: string) => text.toLowerCase();
-      const reading = Interpreter.make(
+      const reading = Interpreter.makeUnsafe(
         {
           opaque: (host: unknown) =>
             host === slugify ? { name: "slugify", call: slugify } : undefined,

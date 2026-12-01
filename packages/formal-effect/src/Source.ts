@@ -2,6 +2,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Plugin from "./Plugin.ts";
 import * as Resolve from "./Resolve.ts";
 import type { Declaration, Import, Module, Node } from "./Value.ts";
 
@@ -32,7 +33,7 @@ export interface Loader {
   /** A source file, parsed and loaded. Each file is read once. */
   readonly load: (file: string) => Effect.Effect<Module, LoadError>;
   /**
-   * Name the classes the caller holds: a class `identify` knows, and every
+   * Name the classes the caller holds: a class a plugin identifies, and every
    * class it lists. A test runner may load a source file a second time, as
    * classes that are not the caller's. Where a loaded file exports one of
    * those, the loader gives the caller's class in its place.
@@ -74,11 +75,8 @@ export interface Loader {
   ) => Effect.Effect<Readonly<Record<string, unknown>> | undefined>;
 }
 
-/**
- * What a class the caller declares is, as text: two loads of one file give
- * classes that agree on it. `undefined` for a value that is not one.
- */
-export type Identify = (value: unknown) => string | undefined;
+/** A class as text two loads of one file agree on: see `Plugin.identify`. */
+type Identify = (value: unknown) => string | undefined;
 
 const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => {
   if (typeof value !== "object" || value === null) return false;
@@ -188,10 +186,10 @@ const declare = (declarations: Map<string, Declaration>, node: Node): void => {
  */
 export const loader = (
   reading: Reading = {},
-  /** The classes the caller declares, which a second load of a file stands in for. */
-  identityOf: Identify = () => undefined,
 ): Effect.Effect<Loader, LoadError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
+    // The classes a plugin knows across two loads of a file.
+    const identityOf: Identify = (yield* Plugin.current).identify;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const resolver = yield* Resolve.make;

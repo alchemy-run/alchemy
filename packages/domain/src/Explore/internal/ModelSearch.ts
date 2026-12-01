@@ -1,4 +1,6 @@
 import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import type { Model } from "@alchemy.run/formal-effect/Kit";
+import * as Plugin from "@alchemy.run/formal-effect/Plugin";
 import * as Smt from "@alchemy.run/formal-effect/Smt";
 import * as Solve from "@alchemy.run/formal-effect/Solve";
 import type * as Source from "@alchemy.run/formal-effect/Source";
@@ -20,6 +22,7 @@ import * as ExternalSystem from "../../ExternalSystem.ts";
 import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
+import * as Engine from "../../Prove/internal/Engine.ts";
 import * as Induction from "../../Prove/internal/Induction.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
@@ -1106,7 +1109,8 @@ export type Located = Effect.Success<ReturnType<typeof locate>>;
  */
 export const search = Effect.fn(function* (
   solver: Smt.Solver,
-  interpreter: Interpreter,
+  proving: Interpreter,
+  loader: Source.Loader,
   located: Located,
   external: ReadonlyArray<unknown>,
   options: Options,
@@ -1133,7 +1137,7 @@ export const search = Effect.fn(function* (
   // rules, and its own, from any states their schemas allow.
   const decisionRows = new Map<Decided, Induction.DecisionRow>();
   for (const decision of decisions) {
-    const row = yield* Induction.decisionRow(solver, interpreter, decision);
+    const row = yield* Induction.decisionRow(solver, proving, decision);
     decisionRows.set(decision, row);
     unkept.push(...Induction.unkept([row]));
     if (row.accepted === false) dead.push(decision.name);
@@ -1147,7 +1151,7 @@ export const search = Effect.fn(function* (
     const rows =
       agg.invariants.length === 0 && readers(agg).length === 0
         ? []
-        : yield* Induction.rows(solver, interpreter, agg.cls, agg.definition);
+        : yield* Induction.rows(solver, proving, agg.cls, agg.definition);
     ownRows.set(agg, rows);
     unkept.push(...Induction.unkept(rows).map((line) => `${agg.name}.${line}`));
     for (const row of rows) if (row.accepted === false) dead.push(`${agg.name}.${row.command}`);
@@ -1171,7 +1175,7 @@ export const search = Effect.fn(function* (
       )
         suggested.set(
           `${agg.name}.${name}`,
-          yield* Suggest.suggest(solver, interpreter, agg.cls, agg.definition, name),
+          yield* Suggest.suggest(solver, proving, agg.cls, agg.definition, name),
         );
   }
   /** The command a rule's proof fails on, and what it fails with. */
@@ -1236,7 +1240,7 @@ export const search = Effect.fn(function* (
       .every((name) => provedBy(agg.name, name));
   const relationRows =
     located.rules.relations.length > 0 && located.rules.definition
-      ? yield* Relations.rows(solver, interpreter, {
+      ? yield* Relations.rows(solver, proving, {
           model: located.rules.definition,
           relations: located.rules.relations,
           decisions,
@@ -2429,7 +2433,10 @@ export const search = Effect.fn(function* (
       ]),
     );
 
-    interpreter.hooks.service = (host) => {
+    // What the explorer adds to the prover: clients of the model's aggregates, decisions and
+    // sagas, and the workflow functions a saga calls.
+    const models = new Map<string, Model>();
+    const services: NonNullable<Plugin.Plugin["services"]> = (host) => {
       const agg = byClass.get(host);
       if (agg) return clients.get(agg);
       const decision = decisions.find((decision) => decision.cls === host);
@@ -2452,7 +2459,7 @@ export const search = Effect.fn(function* (
     };
 
     // An activity runs once: a run that goes on after a signal reads what it gave.
-    interpreter.hooks.models.set("effect/workflow:Activity.make", ([given], site) => {
+    models.set("effect/workflow:Activity.make", ([given], site) => {
       const fields = given?._tag === "Obj" ? given.fields : undefined;
       const name = fields?.name;
       const execute = fields?.execute;
@@ -2536,7 +2543,7 @@ export const search = Effect.fn(function* (
         }),
       );
     });
-    interpreter.hooks.models.set("effect/workflow:DurableDeferred.await", ([deferred], site) => {
+    models.set("effect/workflow:DurableDeferred.await", ([deferred], site) => {
       const name = signalOf(deferred);
       if (name === undefined)
         return Effect.fail(
@@ -2555,7 +2562,7 @@ export const search = Effect.fn(function* (
         }),
       );
     });
-    interpreter.hooks.models.set("effect/workflow:Workflow.addFinalizer", ([finalizer], site) =>
+    models.set("effect/workflow:Workflow.addFinalizer", ([finalizer], site) =>
       Effect.succeed(
         effect(() => {
           if (!working || !finalizer)
@@ -2565,11 +2572,11 @@ export const search = Effect.fn(function* (
         }),
       ),
     );
-    interpreter.hooks.models.set("effect/Exit:isSuccess", ([exit]) =>
+    models.set("effect/Exit:isSuccess", ([exit]) =>
       Effect.succeed(Value.bool(exit !== undefined && tagOf(exit) === "Success")),
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
-    interpreter.hooks.host = (value, [compensate], site) => {
+    const calls: NonNullable<Plugin.Plugin["calls"]> = (value, [compensate], site) => {
       // `Account.ref(id)`: the address of an instance, as a view's `keyOf` gives it.
       const addressed = aggs.find(
         (agg) => (agg.cls as unknown as { readonly ref?: unknown }).ref === value,
@@ -2605,6 +2612,9 @@ export const search = Effect.fn(function* (
         }),
       );
     };
+    const interpreter = yield* Engine.interpreter(loader).pipe(
+      Effect.provide(Plugin.layer({ services, calls, models: Object.fromEntries(models) })),
+    );
 
     /** Run a saga from its first line: the activities that ran before give what they gave then. */
     const resume: (index: number) => Eval<void> = Effect.fnUntraced(function* (index: number) {
@@ -3564,7 +3574,7 @@ export const search = Effect.fn(function* (
         }
         const run = from.run.fork(prefix, pick);
         interpreter.current.run = run;
-        interpreter.hooks.provided.clear();
+        interpreter.current.provided.clear();
         sequence = begin(from);
         reacting = undefined;
         delivering = undefined;

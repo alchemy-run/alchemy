@@ -11,33 +11,13 @@ import * as Judged from "./Judged.ts";
 import * as Known from "./Known.ts";
 import * as Library from "./Library.ts";
 import * as Strings from "./Models/Strings.ts";
+import * as Plugin from "./Plugin.ts";
 import * as Smt from "./Smt.ts";
 import type { Loader, OpaqueFunction } from "./Source.ts";
 import * as Symbolic from "./Symbolic.ts";
 import * as Timeline from "./Timeline.ts";
 import type { Brand, Env, Eval, Module, Node, Run, Scope, Site, V } from "./Value.ts";
 import * as Value from "./Value.ts";
-
-/**
- * A class the caller declares, which the code constructs with `new` or
- * `.make`: an instance is its fields, each checked against its schema, with
- * `_tag` set to the class's tag.
- */
-export interface Declared {
-  /** What the instance is branded with, for the caller to tell its classes apart. */
-  readonly kind: string;
-  readonly tag: string;
-  /** The schema of each field. */
-  readonly fields: Readonly<Record<string, unknown>>;
-  /** Whether `yield*` on an instance fails with it, as on an error of `effect/Data`. */
-  readonly fails: boolean;
-}
-
-/** A context the caller declares: a tag whose value is an input of the code, of a schema. */
-export interface DeclaredContext {
-  readonly key: string;
-  readonly schema: unknown;
-}
 
 /** Whether a class is one of `effect/Data`'s or `effect/Schema`'s: its instances are their fields. */
 export const extendsOneOf = (cls: unknown, bases: ReadonlyArray<unknown>): boolean => {
@@ -106,9 +86,16 @@ export const fromHost = (value: unknown, name: string): V =>
 const child = (parent: Scope | undefined): Scope => ({ variables: new Map(), parent });
 
 export interface Interpreter {
-  /** The run the interpreter records choices and assumptions in. */
+  /** The run the interpreter records choices and assumptions in, and what the code is run with. */
   readonly current: {
     run: Run;
+    /**
+     * The time the clock reads, as an input of the code. With none, code that
+     * reads the clock is not read.
+     */
+    now?: V | undefined;
+    /** The values of contexts provided around the code being run, by tag. */
+    readonly provided: Map<unknown, V>;
     /**
      * Whether some inputs take the run's path and make a condition true.
      * Without it, both sides of every test are taken.
@@ -138,30 +125,8 @@ export interface Interpreter {
     readonly strings: ReadonlyArray<string>;
     readonly arrays: ReadonlyArray<string>;
   };
-  /** What a model explorer plugs in. */
-  readonly hooks: Hooks;
-}
-
-export interface Hooks {
-  /** The classes the caller declares, which the code may construct. */
-  classes: ((cls: unknown) => Declared | undefined) | undefined;
-  /** The contexts the caller declares, whose values are inputs the code reads with `yield*`. */
-  contexts: ((tag: unknown) => DeclaredContext | undefined) | undefined;
-  /** What `yield*` on a class gives, for the classes the caller knows. */
-  service: ((host: unknown, site: Site) => V | undefined) | undefined;
-  /** What calling a function the prover does not read gives, for the functions the caller knows. */
-  host: ((value: unknown, args: ReadonlyArray<V>, site: Site) => Eval<V> | undefined) | undefined;
-  /** The values of contexts provided around the code being run, by tag. */
-  readonly provided: Map<unknown, V>;
-  /**
-   * The time the clock reads, as an input of the code. With none, code that
-   * reads the clock is not translated.
-   */
-  now: V | undefined;
-  /** Where the code reads no clock, as a report says it: `outside decide`. */
-  clockless: string | undefined;
-  /** Models of library functions the caller adds, by `module:path`. */
-  readonly models: Map<string, Library.Model>;
+  /** The plugins the interpreter was made with, as one. */
+  readonly plugins: Plugin.Combined;
 }
 
 /** A value the prover knows, as the text JavaScript makes of it in a string. */
@@ -452,12 +417,22 @@ const kindOf = (v: V): string | undefined => {
 };
 
 /**
- * Runs the TypeScript of `decide`, `evolve` and the invariants on symbolic
- * values. It follows calls into the code the model is written in, uses a
- * model for each library function it knows, and stops with `NotTranslated`
- * at anything else.
+ * An interpreter with the plugins the prover runs with: see `Plugin.layer`.
  */
-export const make = (given: Loader, run: Run): Interpreter => {
+export const make = (loader: Loader, run: Run): Effect.Effect<Interpreter> =>
+  Effect.map(Effect.service(Plugin.Plugins), (plugins) => makeUnsafe(loader, run, plugins));
+
+/**
+ * Runs TypeScript on symbolic values. It follows calls into the code it is
+ * given, uses a model for each library function it knows, and stops with
+ * `NotTranslated` at anything else. Without `make`, the plugins are given here.
+ */
+export const makeUnsafe = (
+  given: Loader,
+  run: Run,
+  plugins_: ReadonlyArray<Plugin.Plugin> = [],
+): Interpreter => {
+  const plugins = Plugin.combine(plugins_);
   // Reading a file takes no time of the handler's, and no other fiber of it runs meanwhile.
   const loader: Loader = {
     ...given,
@@ -465,7 +440,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     resolve: (from, specifier) => Timeline.outside(given.resolve(from, specifier)),
     runtime: (from, specifier) => Timeline.outside(given.runtime(from, specifier)),
   };
-  const current: Interpreter["current"] = { run };
+  const current: Interpreter["current"] = { run, provided: new Map() };
 
   /** How many calls of the code the library is running at once, one inside another. */
   let runningAtOnce = 0;
@@ -492,16 +467,6 @@ export const make = (given: Loader, run: Run): Interpreter => {
     });
   /** The services the code has read, by key: what a context of the library finds by its key. */
   const services = new Map<string, unknown>();
-  const hooks: Hooks = {
-    classes: undefined,
-    contexts: undefined,
-    service: undefined,
-    host: undefined,
-    provided: new Map(),
-    now: undefined,
-    clockless: undefined,
-    models: new Map(),
-  };
   const tops = new Map<string, Map<string, V>>();
   const roots = new Map<Module, Env>();
   /**
@@ -905,10 +870,10 @@ export const make = (given: Loader, run: Run): Interpreter => {
   const library = Library.make({
     current,
     branch: (condition) => branch(condition),
-    provided: hooks.provided,
-    now: () => hooks.now,
-    clockless: () => hooks.clockless,
-    extra: hooks.models,
+    provided: current.provided,
+    now: () => current.now,
+    clockless: () => plugins.clockless,
+    extra: plugins.models,
     call: (fn, args, site) => call(fn, args, site),
     settle: (value, site) => settle(value, site),
     decide: (value, site) => decide(value, site),
@@ -1966,7 +1931,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
         // `Rate.pipe(Effect.map(f))`: a service, given to each function in turn.
         if (key === "pipe" && isService(value.value)) return piping(value);
         // `Started.make(fields)`: a declared class's instance, as `new Started(fields)` builds it.
-        if (key === "make" && hooks.classes?.(value.value) !== undefined)
+        if (key === "make" && plugins.classes(value.value) !== undefined)
           return {
             _tag: "Native",
             name: `${value.name}.make`,
@@ -2613,7 +2578,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
         const given = loader.opaque(fn.value, fn.name.slice(fn.name.lastIndexOf(".") + 1));
         return given
           ? Effect.succeed(applied(given, args, "is opaque"))
-          : (hooks.host?.(fn.value, args, site) ??
+          : (plugins.calls(fn.value, args, site) ??
               reaches(site, `calls ${fn.name}, which is outside the code the prover reads`));
       }
       case "Opaque":
@@ -2634,15 +2599,15 @@ export const make = (given: Loader, run: Run): Interpreter => {
     if (value._tag === "Obj" && value.brand?.kind === "Data" && isError(value.brand.cls))
       return Effect.fail(new Value.Rejected({ rejection: value }));
     if (value._tag === "Host") {
-      const service = hooks.service?.(value.value, site);
+      const service = plugins.services(value.value, site);
       if (service) return Effect.succeed(service);
     }
-    const context = value._tag === "Host" ? hooks.contexts?.(value.value) : undefined;
+    const context = value._tag === "Host" ? plugins.inputs(value.value) : undefined;
     if (value._tag === "Host" && context !== undefined && Symbolic.typeOf(context.schema)) {
       const tag = value.value;
       const key = `${current.run.label}${context.key}`;
       // What the code provides around an effect is what the effect reads, whatever was read outside it.
-      const given = hooks.provided.get(tag);
+      const given = current.provided.get(tag);
       if (given) {
         if (!current.run.contexts.has(key)) current.run.contexts.set(key, { tag, value: given });
         return Effect.succeed(given);
@@ -2659,7 +2624,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     }
     if (value._tag === "Host" && isService(value.value)) {
       // A service: what the code around provides, or what the service itself gives when none does.
-      const given = hooks.provided.get(value.value);
+      const given = current.provided.get(value.value);
       if (given) return Effect.succeed(given);
       const fallback = value.value.defaultValue;
       const made_ =
@@ -2731,7 +2696,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
 
   const construct: (cls: V, args: ReadonlyArray<V>, site: Site) => Eval<V> = Effect.fnUntraced(
     function* (cls: V, args: ReadonlyArray<V>, site: Site) {
-      const declared = cls._tag === "Host" ? hooks.classes?.(cls.value) : undefined;
+      const declared = cls._tag === "Host" ? plugins.classes(cls.value) : undefined;
       if (cls._tag === "Host" && declared === undefined && isDataClass(cls.value))
         return yield* constructData(cls, args, site);
       if (cls._tag === "Native" && (library.isClass(cls) || ERROR_CLASSES.has(cls)))
@@ -3661,6 +3626,6 @@ export const make = (given: Loader, run: Run): Interpreter => {
       ...library.surface,
       arrays: [...Object.keys(arrayOwn), ...Object.keys(arrayMethods), "length"].sort(),
     },
-    hooks,
+    plugins,
   };
 };

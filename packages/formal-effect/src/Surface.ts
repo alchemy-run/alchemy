@@ -13,7 +13,7 @@ import * as Value from "./Value.ts";
  */
 export const surface = () => ({
   // Nothing is loaded to list the names: no file is read.
-  ...Interpreter.make({} as Loader, new Value.Run([])).surface,
+  ...Interpreter.makeUnsafe({} as Loader, new Value.Run([])).surface,
   computed: Known.modules,
   /** The functions it reads and reports, each with why it is not run. */
   judged: Object.fromEntries(Judged.JUDGED),

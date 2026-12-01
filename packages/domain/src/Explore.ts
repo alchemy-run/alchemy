@@ -227,7 +227,7 @@ const reportModel = (
             );
     const loader = yield* Engine.loader(options);
     const solver = yield* Smt.solver;
-    const interpreter = Engine.interpreter(loader);
+    const interpreter = yield* Engine.interpreter(loader);
     loader.adopt(model);
     const located = yield* ModelSearch.locate(loader, interpreter, model, file);
     if (located.missing.length > 0)
@@ -242,6 +242,7 @@ const reportModel = (
     const found = yield* ModelSearch.search(
       solver,
       interpreter,
+      loader,
       located,
       options.apis.flatMap((api) => api.commands as ReadonlyArray<unknown>),
       {
@@ -282,7 +283,7 @@ const reportAggregate = (
   Effect.gen(function* () {
     const { loader, definition } = yield* Paths.load(aggregate, options.source, options);
     const solver = yield* Smt.solver;
-    const interpreter = Engine.interpreter(loader);
+    const interpreter = yield* Engine.interpreter(loader);
     const depth = options.depth ?? 3;
     const found = yield* Search.search(solver, interpreter, aggregate, definition, {
       depth,

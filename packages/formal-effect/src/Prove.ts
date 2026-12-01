@@ -11,6 +11,7 @@ import * as FilePath from "effect/Path";
 import * as Schema from "effect/Schema";
 import { runInstantly } from "./Instant.ts";
 import * as Interpreter from "./Interpreter.ts";
+import type * as Plugin from "./Plugin.ts";
 import * as Smt from "./Smt.ts";
 import * as Solve from "./Solve.ts";
 import * as Source from "./Source.ts";
@@ -18,16 +19,6 @@ import * as Symbolic from "./Symbolic.ts";
 import * as Timeline from "./Timeline.ts";
 import * as Value from "./Value.ts";
 import type { V } from "./Value.ts";
-
-/**
- * What the code declares that the library does not: classes it constructs,
- * contexts it reads, and how to know them in a second load of a file.
- */
-export interface Declares {
-  readonly classes?: Interpreter.Hooks["classes"];
-  readonly contexts?: Interpreter.Hooks["contexts"];
-  readonly identify?: Source.Identify;
-}
 
 export interface Options extends Source.Reading {
   /** The file the functions are exported from. */
@@ -40,7 +31,6 @@ export interface Options extends Source.Reading {
    * reads the clock is not read.
    */
   readonly clock?: boolean;
-  readonly declares?: Declares;
 }
 
 /** Code a path some input takes, which the prover does not read. */
@@ -117,7 +107,8 @@ type Agreement =
 /**
  * Read each function, take every path through it on any input its schema
  * allows, and run the real function on inputs of each path: a reading
- * counts only where the real code does what it says.
+ * counts only where the real code does what it says. What the code uses that
+ * the prover does not know, a plugin teaches it: see `Plugin.layer`.
  */
 export const functions = (
   options: Options,
@@ -140,12 +131,10 @@ export const functions = (
                     new Source.LoadError({ file: String(options.source), message: error.message }),
                 ),
               );
-      const loader = yield* Source.loader(options, options.declares?.identify);
+      const loader = yield* Source.loader(options);
       const module = yield* loader.load(file);
       const solver = yield* Smt.solver;
-      const interpreter = Interpreter.make(loader, new Value.Run([]));
-      interpreter.hooks.classes = options.declares?.classes;
-      interpreter.hooks.contexts = options.declares?.contexts;
+      const interpreter = yield* Interpreter.make(loader, new Value.Run([]));
       interpreter.current.feasible = Solve.feasible(solver);
       const reports: Array<Report> = [];
       for (const [name, input] of Object.entries(options.functions)) {
@@ -220,7 +209,7 @@ const functionReport = Effect.fn(function* (
       taken,
       outcome,
       input,
-      interpreter.hooks.classes?.(input) !== undefined,
+      interpreter.plugins.classes(input) !== undefined,
       real,
       name,
     );
@@ -247,7 +236,7 @@ const functionReport = Effect.fn(function* (
 });
 
 /** An instance of a declared class whose every field is an input. */
-const instanceOf = (declared: Interpreter.Declared, cls: unknown, run: Value.Run): V => {
+const instanceOf = (declared: Plugin.Class, cls: unknown, run: Value.Run): V => {
   const fields: Record<string, V> = { _tag: Value.str(declared.tag) };
   for (const [key, schema] of Object.entries(declared.fields)) {
     const ast = Symbolic.typeOf(schema);
@@ -270,6 +259,7 @@ const path = (
 ): Effect.Effect<Taken> => {
   const run = new Value.Run(prefix);
   interpreter.current.run = run;
+  interpreter.current.provided.clear();
   let input: V | undefined;
   let now: V | undefined;
   const body: Value.Eval<Read> = Effect.gen(function* () {
@@ -277,7 +267,7 @@ const path = (
     if (!ast) return yield* Value.notTranslated(at, "the input is not a schema");
     // An input whose schema is a class the caller declares is one of its instances: each
     // field an input of its own schema, left as it is until the code reads it.
-    const declared = interpreter.hooks.classes?.(schema);
+    const declared = interpreter.plugins.classes(schema);
     input = declared ? instanceOf(declared, schema, run) : Symbolic.symbolic(ast, "input", run);
     if (clock) {
       const millis = run.constant("now", "Int");
@@ -285,6 +275,7 @@ const path = (
       run.assume(`(<= ${millis.text} ${LATEST})`);
       now = { _tag: "Time", millis };
     }
+    interpreter.current.now = now;
     // The function's own source, read: not the function as its file exports it, which a call
     // the prover cannot read falls back to.
     const env = interpreter.moduleEnv(at.module);
@@ -296,15 +287,7 @@ const path = (
       .call(fn, [input], at)
       .pipe(Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))));
     // The function's sleeps, time limits and fibers run on a timeline of its own.
-    const before = interpreter.hooks.now;
-    interpreter.hooks.now = now;
-    const value = yield* Timeline.run(() => interpreter.current.run, at, called).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          interpreter.hooks.now = before;
-        }),
-      ),
-    );
+    const value = yield* Timeline.run(() => interpreter.current.run, at, called);
     return { _tag: "Succeeded", value } as const;
   });
   return body.pipe(

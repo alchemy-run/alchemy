@@ -2,7 +2,8 @@ import * as Prove from "@alchemy.run/formal-effect/Prove";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { declares } from "./conformance/declared.ts";
+import * as Layer from "effect/Layer";
+import { layer as Declared } from "./conformance/declared.ts";
 import { Payment } from "./fixtures/Fees.ts";
 import { Noted } from "./fixtures/Noted.ts";
 import { Input } from "./fixtures/Unread.ts";
@@ -21,7 +22,7 @@ it.effect("a function is read on every path, and agrees with the real one on eac
     });
     expect(pay!.paths).toBeGreaterThan(1);
     expect(pay!.compared).toBe(pay!.paths);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, Declared))),
 );
 
 it.effect(
@@ -39,7 +40,7 @@ it.effect(
         }),
       ]);
       expect(half!.compared).toBe(0);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, Declared))),
 );
 
 it.effect(
@@ -49,9 +50,8 @@ it.effect(
       const [textOf] = yield* Prove.functions({
         source: new URL("./fixtures/Noted.ts", import.meta.url),
         functions: { textOf: Noted },
-        declares,
       });
       expect(textOf).toMatchObject({ unread: [], differs: [], uncompared: 0 });
       expect(textOf!.compared).toBeGreaterThan(0);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, Declared))),
 );

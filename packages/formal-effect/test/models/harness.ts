@@ -14,7 +14,7 @@ export const site = {
 } as unknown as Value.Site;
 
 // No file is read: every value is one made here.
-const interpreter = Interpreter.make(
+const interpreter = Interpreter.makeUnsafe(
   { opaque: () => undefined } as unknown as Loader,
   new Value.Run([]),
 );
@@ -61,7 +61,7 @@ export const callWithOpaque = (
   key: string,
   args: ReadonlyArray<Value.V>,
 ): Effect.Effect<Value.V, unknown> => {
-  const named = Interpreter.make(
+  const named = Interpreter.makeUnsafe(
     {
       opaque: (host: unknown, name: string | undefined) =>
         opaque.includes(host as never)

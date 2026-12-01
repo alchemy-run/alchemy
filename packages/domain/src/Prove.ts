@@ -261,7 +261,7 @@ export const report = (
       (state: unknown) => boolean
     >;
     const solver = yield* Smt.solver;
-    const interpreter = Engine.interpreter(loader);
+    const interpreter = yield* Engine.interpreter(loader);
     interpreter.current.feasible = Solve.feasible(solver);
 
     const own = yield* Induction.rows(solver, interpreter, aggregate, definition);
@@ -640,7 +640,7 @@ export const decisionReport = (
     const loader = yield* Engine.loader(options);
     loader.adopt(decision);
     const solver = yield* Smt.solver;
-    const interpreter = Engine.interpreter(loader);
+    const interpreter = yield* Engine.interpreter(loader);
     interpreter.current.feasible = Solve.feasible(solver);
     const impl = yield* decisionAt(loader, interpreter, decision, options.source);
     const row = yield* Induction.decisionRow(solver, interpreter, impl);
@@ -846,7 +846,7 @@ export const compactionReport = (
     loader.adopt(aggregate);
     loader.adopt(compaction);
     const solver = yield* Smt.solver;
-    const interpreter = Engine.interpreter(loader);
+    const interpreter = yield* Engine.interpreter(loader);
     interpreter.current.feasible = Solve.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
@@ -1016,7 +1016,7 @@ export const rewriteReport = (
     loader.adopt(aggregate);
     loader.adopt(rewrite);
     const solver = yield* Smt.solver;
-    const interpreter = Engine.interpreter(loader);
+    const interpreter = yield* Engine.interpreter(loader);
     interpreter.current.feasible = Solve.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);

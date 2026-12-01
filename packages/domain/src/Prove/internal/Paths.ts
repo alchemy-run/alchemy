@@ -247,13 +247,13 @@ const decidedAt =
   (interpreter: Interpreter, now: V, site: Site) =>
   <A>(decide: Eval<A>): Eval<A> =>
     Effect.suspend(() => {
-      const before = interpreter.hooks.now;
-      interpreter.hooks.now = now;
+      const before = interpreter.current.now;
+      interpreter.current.now = now;
       // The handler's sleeps, time limits and fibers are run on a timeline of its own.
       return Timeline.run(() => interpreter.current.run, site, decide).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            interpreter.hooks.now = before;
+            interpreter.current.now = before;
           }),
         ),
       );
