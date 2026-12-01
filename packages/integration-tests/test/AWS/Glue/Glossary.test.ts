@@ -33,6 +33,10 @@ const bank = (given: {
     const premium = given.premium
       ? yield* GlossaryTerm("PremiumCustomer", { glossary: glossary.glossaryId })
       : undefined;
+    // Enough terms that the glossary's delete follows theirs closely.
+    for (const name of ["Account", "Customer", "Balance", "HeldBy"]) {
+      yield* GlossaryTerm(name, { glossary: glossary.glossaryId });
+    }
     return { glossary, overdrawn, premiumTermId: premium?.termId };
   });
 
