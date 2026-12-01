@@ -14,6 +14,8 @@ export * from "./CrawlerEventSource.ts";
 export * from "./CreatePartition.ts";
 export * from "./CreatePartitionHttp.ts";
 export * from "./Database.ts";
+export * from "./Glossary.ts";
+export * from "./GlossaryTerm.ts";
 export * from "./DeletePartition.ts";
 export * from "./DeletePartitionHttp.ts";
 export * from "./GetCrawler.ts";
