@@ -195,6 +195,8 @@ const stack = beforeAll(
     ),
     logLevel,
   ),
+  // A Fly Service gateway builds an image: about two minutes when new.
+  { timeout: 600_000 },
 );
 
 afterAll(
