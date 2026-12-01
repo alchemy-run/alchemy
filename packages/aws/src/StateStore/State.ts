@@ -281,20 +281,26 @@ export const makeS3State = (options: S3StateOptions = {}) =>
           configured: options.bucketName !== undefined,
         };
         // A bucket whose `encryption` names a customer-managed key seals
-        // secrets with that key too, unless a layer picks one.
-        const configuredKey =
-          Option.isNone(kmsKey) &&
-          options.encryption?.sseAlgorithm !== "AES256" &&
-          options.encryption?.kmsMasterKeyId !== undefined
-            ? yield* customerKeyArn(options.encryption.kmsMasterKeyId)
-            : undefined;
-        const keyArn = Option.isSome(kmsKey)
-          ? yield* kmsKey.value.arn
-          : (configuredKey ?? (yield* resolveStateKey({ name: options.name, store })));
-        const ensure = ensureStateBucket(bucketName, region, {
-          ...options,
-          encryption: options.encryption ?? stateBucketEncryption(keyArn),
-        });
+        // secrets with that key too, unless a layer picks one. Resolved
+        // only when used: a read-only run of an existing bucket never
+        // seals, so a store from before its key existed still reads.
+        const keyArn = yield* Effect.cached(
+          Effect.gen(function* () {
+            if (Option.isSome(kmsKey)) return yield* kmsKey.value.arn;
+            const configuredKey =
+              options.encryption?.sseAlgorithm !== "AES256" &&
+              options.encryption?.kmsMasterKeyId !== undefined
+                ? yield* customerKeyArn(options.encryption.kmsMasterKeyId)
+                : undefined;
+            return configuredKey ?? (yield* resolveStateKey({ name: options.name, store }));
+          }),
+        );
+        const ensure = Effect.flatMap(keyArn, (arn) =>
+          ensureStateBucket(bucketName, region, {
+            ...options,
+            encryption: options.encryption ?? stateBucketEncryption(arn),
+          }),
+        );
         // First use creates the bucket (except in CI); every use but a
         // read-only one converges its settings.
         yield* (yield* stateBucketExists(bucketName))
@@ -302,7 +308,10 @@ export const makeS3State = (options: S3StateOptions = {}) =>
             ? Effect.void
             : ensure
           : Provisioning.deployMissing(store, ensure);
-        return { objects: s3Objects(bucketName, run), keyArn };
+        return {
+          objects: s3Objects(bucketName, run),
+          keyArn: keyArn.pipe(Effect.provideContext(context), Effect.mapError(toError)),
+        };
       }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
     );
 
@@ -315,7 +324,7 @@ export const makeS3State = (options: S3StateOptions = {}) =>
       // and otherwise with data keys from the store's own KMS key.
       codec: makeSealingCodec(
         Option.getOrElse(encryption, () =>
-          kmsKeyring(resolved.pipe(Effect.map(({ keyArn }) => keyArn)), run),
+          kmsKeyring(resolved.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
         ),
       ),
     });

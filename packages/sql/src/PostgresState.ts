@@ -357,7 +357,7 @@ export const makePostgresState = <E = never, R = never>(
         else
           return yield* new StateStoreError({
             message:
-              "The Postgres state store is not set up, and this run is read-only. Deploy the stack first.",
+              "The Postgres state store is not set up or predates the current format, and this run is read-only. Deploy the stack first to set it up or upgrade it.",
           });
         return sql;
       }),

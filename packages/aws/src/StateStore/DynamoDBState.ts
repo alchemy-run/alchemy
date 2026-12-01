@@ -170,7 +170,7 @@ export const createStateTableName = (name?: string) =>
 const MAX_BUCKET_NAME = 63;
 
 /** The cause of a read that found an item's overflow object gone. */
-class MissingOverflow extends Error {}
+class MissingOverflow extends Data.TaggedError("MissingOverflow") {}
 /**
  * Build the default overflow bucket name, in the account-regional namespace.
  * A store name too long to fit is shortened, with a hash of the full name
@@ -483,12 +483,18 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       );
       // A table an earlier version created under a customer-managed key
       // (its `kmsKeyId` option) keeps that key, unless a layer picks one.
-      const existingKey = Option.isNone(kmsKey) ? yield* tableCustomerKey(observed) : undefined;
-      const keyArn = existingKey ?? (yield* storeKey(table));
+      // Resolved only when used: a read-only run of an existing table never
+      // seals, so a store from before its key existed still reads.
+      const keyArn = yield* Effect.cached(
+        Effect.gen(function* () {
+          const existingKey = Option.isNone(kmsKey) ? yield* tableCustomerKey(observed) : undefined;
+          return existingKey ?? (yield* storeKey(table));
+        }),
+      );
       if (observed === undefined) {
         yield* Provisioning.deployMissing(
           { ...storeRef, label: `DynamoDB state table '${table}'` },
-          provision(table, bucket, region, keyArn),
+          Effect.flatMap(keyArn, (arn) => provision(table, bucket, region, arn)),
         );
       } else {
         yield* validateKeySchema(observed);
@@ -496,14 +502,23 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         if (!bucketExists) {
           yield* Provisioning.deployMissing(
             { ...storeRef, label: `DynamoDB state overflow bucket '${bucket}'` },
-            provisionStateBucket(bucket, region, keyArn),
+            Effect.flatMap(keyArn, (arn) => provisionStateBucket(bucket, region, arn)),
           );
         }
         // A read-only run leaves the table's settings alone.
-        if (!readOnly) yield* convergeAtRest(table, observed, bucket, keyArn, !bucketExists);
+        if (!readOnly) {
+          yield* convergeAtRest(table, observed, bucket, yield* keyArn, !bucketExists);
+        }
       }
       const format = yield* readFormat(table);
-      return { table, bucket, region, legacy, keyArn, format };
+      return {
+        table,
+        bucket,
+        region,
+        legacy,
+        keyArn: keyArn.pipe(Effect.provideContext(context), Effect.mapError(toError)),
+        format,
+      };
     }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
   );
 
@@ -583,7 +598,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   // and otherwise with data keys from the store's KMS key.
   const codec = makeSealingCodec(
     Option.getOrElse(encryption, () =>
-      kmsKeyring(target.pipe(Effect.map(({ keyArn }) => keyArn)), run),
+      kmsKeyring(target.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
     ),
   );
 

@@ -26,13 +26,13 @@ const FIXTURE = fileURLToPath(new URL("./read-only-state.ts", import.meta.url));
 export const READ_ONLY_STACK = "ReadOnlyState";
 
 /**
- * Read the state store's KMS key: stores encrypt at rest and seal secrets
- * with it, so reading state needs these two actions. The key is found by its
- * `alias/alchemy-state*` alias.
+ * Decrypt with the state store's KMS key: stores encrypt at rest and seal
+ * secrets with it. A read-only run never looks the key up, so this is the
+ * only KMS action it needs.
  */
 export const readStateKey: IAM.PolicyStatement = {
   Effect: "Allow",
-  Action: ["kms:DescribeKey", "kms:Decrypt"],
+  Action: ["kms:Decrypt"],
   Resource: "*",
   Condition: { "ForAnyValue:StringLike": { "kms:ResourceAliases": "alias/alchemy-state*" } },
 };
