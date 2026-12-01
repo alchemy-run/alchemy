@@ -16,9 +16,6 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make(testOptions);
 // MicroVM image builds run server-side and can take several minutes.
 const HOOK_TIMEOUT = 1_500_000;
 
-// Lambda MicroVM is a preview feature: the account must be onboarded to it.
-const skip = !process.env.LAMBDA_TEST_MICROVM;
-
 const Stack = Alchemy.Stack(
   "GatewayMicrovmStack",
   testOptions,
@@ -28,7 +25,7 @@ const Stack = Alchemy.Stack(
   }).pipe(Effect.provide(GatewayedMicrovmLive)),
 );
 
-describe.skipIf(skip)(
+describe.skipIf(!!process.env.FAST)(
   "a gatewayed Lambda MicroVM",
   { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:s3", "live"] },
   () => {
