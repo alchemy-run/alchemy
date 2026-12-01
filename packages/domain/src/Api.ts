@@ -776,7 +776,7 @@ const waitFor = (
             receiptKey.verify(receipt, receipt.sig).pipe(Effect.orElseSucceed(() => false)),
       ).pipe(
         Effect.map((writes) => (writes.length === 0 ? undefined : on(writes))),
-        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Api runs inside its runtime, which provides RuntimeContext
+        // The Api runs inside its runtime, which provides RuntimeContext.
         (effect) => effect as unknown as Effect.Effect<WaitFn | undefined>,
       );
     }),
@@ -790,7 +790,7 @@ const signCommits = (
 ): Effect.Effect<ReadonlyArray<Command.Commit>> =>
   receiptKey === undefined
     ? Effect.succeed(commits)
-    : // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Api runs inside its runtime, which provides RuntimeContext
+    : // The Api runs inside its runtime, which provides RuntimeContext.
       (Effect.forEach(commits, (commit) =>
         receiptKey.sign(commit).pipe(
           Effect.map((sig): Command.Commit => ({
