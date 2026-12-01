@@ -13,21 +13,29 @@ const getAsset = (assetId: string) =>
     .getAsset({ Identifier: assetId })
     .pipe(Effect.catchTag("EntityNotFoundException", () => Effect.succeed(undefined)));
 
+const getTerm = (termId: string) =>
+  glue
+    .getGlossaryTerm({ Identifier: termId })
+    .pipe(Effect.catchTag("EntityNotFoundException", () => Effect.succeed(undefined)));
+
 const uriOf = (asset: glue.GetAssetOutput | undefined) =>
   (JSON.parse(asset?.Forms?.["amazon::ReferenceLink"]?.Content ?? "{}") as { uri?: string }).uri;
 
 const TERMS = ["Overdrawn", "Account", "Customer"] as const;
+type TermName = (typeof TERMS)[number];
 
 const ledger = (given: {
   readonly name?: string;
   readonly description?: string;
   readonly uri: string;
-  readonly terms: ReadonlyArray<(typeof TERMS)[number]>;
+  readonly terms: ReadonlyArray<TermName>;
+  /** The terms the glossary declares. @default all of them */
+  readonly declared?: ReadonlyArray<TermName>;
 }) =>
   Effect.gen(function* () {
     const glossary = yield* Glossary("Bank", {});
-    const termIds = {} as Record<(typeof TERMS)[number], GlossaryTerm["termId"]>;
-    for (const name of TERMS) {
+    const termIds = {} as Record<TermName, GlossaryTerm["termId"]>;
+    for (const name of given.declared ?? TERMS) {
       termIds[name] = (yield* GlossaryTerm(name, { glossary: glossary.glossaryId })).termId;
     }
     const guide = yield* Asset("LedgerGuide", {
@@ -111,7 +119,14 @@ test.provider(
       expect(found?.Name).toEqual("Ledger guide");
       expect(found?.AssetTypeId).toEqual("amazon::ReferenceLink");
 
-      // Removing the association detaches its own term and no other.
+      // Deleting a term leaves its id on the asset: Glue does not detach it.
+      yield* stack.deploy(ledger({ ...v2, declared: ["Overdrawn", "Account"] }));
+      expect(yield* getTerm(created.termIds.Customer)).toBeUndefined();
+      expect((yield* getAsset(assetId))?.GlossaryTerms).toContain(created.termIds.Customer);
+
+      // Glue refuses every other change to the asset's terms while that id is
+      // there. Removing the association detaches the deleted term's id first,
+      // then its own term.
       yield* stack.deploy(
         Effect.gen(function* () {
           yield* Glossary("Bank", {});
@@ -122,7 +137,7 @@ test.provider(
           });
         }),
       );
-      expect((yield* getAsset(assetId))?.GlossaryTerms).toEqual([created.termIds.Customer]);
+      expect((yield* getAsset(assetId))?.GlossaryTerms).toEqual([]);
 
       yield* stack.destroy();
       expect(yield* getAsset(assetId)).toBeUndefined();

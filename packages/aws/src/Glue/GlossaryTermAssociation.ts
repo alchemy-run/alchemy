@@ -4,9 +4,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
+import { retryWhileConcurrentModification } from "./internal.ts";
 
 export interface GlossaryTermAssociationProps {
   /**
@@ -53,7 +53,10 @@ export interface GlossaryTermAssociation extends Resource<
  * search can filter on it.
  *
  * The association owns only the terms it lists. Removing it detaches those
- * and leaves any other term on the asset in place.
+ * and leaves any other term on the asset in place. The one exception is a
+ * term that was deleted while still attached: Glue leaves its id on the
+ * asset and refuses every other change to the asset's terms until it is
+ * gone, so the association detaches that id before it changes anything.
  * ### Attaching Terms
  * **Example:** Terms on an asset
  * ```typescript
@@ -111,19 +114,6 @@ export class GlossaryTermTargetNotFound extends Data.TaggedError(
   readonly column: string | undefined;
 }> {}
 
-/**
- * Glue answers a change to an asset's terms with an internal error while
- * another of the asset's terms is being deleted, and succeeds a moment later.
- */
-const retryWhileTermsChange = <A, E extends { _tag: string }, R>(
-  self: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.retry(self, {
-    while: (e) =>
-      e._tag === "ConcurrentModificationException" || e._tag === "InternalServiceException",
-    schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(8)]),
-  });
-
 /** The iterable form that holds a table asset's columns. */
 const COLUMNS = "columns";
 
@@ -165,6 +155,34 @@ export const GlossaryTermAssociationProvider = () =>
               )
         ).pipe(Effect.catchTag("EntityNotFoundException", () => Effect.undefined));
 
+      type Target = NonNullable<Effect.Success<ReturnType<typeof observe>>>["target"];
+
+      /**
+       * Detach the ids of terms that were deleted while attached, and return
+       * the terms still attached. Glue keeps a deleted term's id on the asset
+       * and then refuses every other change to its terms with an
+       * `InternalServiceException`; detaching that id on its own is the one
+       * change it accepts. The id refers to nothing, so removing it changes
+       * no one's attachment.
+       */
+      const pruneDeletedTerms = Effect.fn(function* (target: Target, terms: readonly string[]) {
+        const remaining: string[] = [];
+        for (const term of terms) {
+          const exists = yield* glue.getGlossaryTerm({ Identifier: term }).pipe(
+            Effect.as(true),
+            Effect.catchTag("EntityNotFoundException", () => Effect.succeed(false)),
+          );
+          if (exists) {
+            remaining.push(term);
+          } else {
+            yield* glue
+              .disassociateGlossaryTerms({ ...target, GlossaryTermIdentifiers: [term] })
+              .pipe(retryWhileConcurrentModification);
+          }
+        }
+        return remaining;
+      });
+
       const detach = Effect.fn(function* (
         assetId: string,
         column: string | undefined,
@@ -174,12 +192,15 @@ export const GlossaryTermAssociationProvider = () =>
         const observed = yield* observe(assetId, column);
         // The asset or the column is gone, and its terms with it.
         if (observed === undefined) return;
-        const attached = terms.filter((term) => observed.terms.includes(term));
+        const ours = terms.filter((term) => observed.terms.includes(term));
+        if (ours.length === 0) return;
+        const present = yield* pruneDeletedTerms(observed.target, observed.terms);
+        const attached = ours.filter((term) => present.includes(term));
         if (attached.length === 0) return;
         yield* glue
           .disassociateGlossaryTerms({ ...observed.target, GlossaryTermIdentifiers: attached })
           .pipe(
-            retryWhileTermsChange,
+            retryWhileConcurrentModification,
             Effect.catchTag("EntityNotFoundException", () => Effect.void),
           );
       });
@@ -226,19 +247,26 @@ export const GlossaryTermAssociationProvider = () =>
 
           // 2. SYNC — attach what is missing, then detach what this
           // association attached before and no longer lists.
-          const missing = desired.filter((term) => !observed.terms.includes(term));
+          let attached = observed.terms;
+          const changes = (terms: readonly string[]) => ({
+            missing: desired.filter((term) => !terms.includes(term)),
+            stale: (output?.terms ?? []).filter(
+              (term) => !desired.includes(term) && terms.includes(term),
+            ),
+          });
+          if (changes(attached).missing.length + changes(attached).stale.length > 0) {
+            attached = yield* pruneDeletedTerms(observed.target, attached);
+          }
+          const { missing, stale } = changes(attached);
           if (missing.length > 0) {
             yield* glue
               .associateGlossaryTerms({ ...observed.target, GlossaryTermIdentifiers: missing })
-              .pipe(retryWhileTermsChange);
+              .pipe(retryWhileConcurrentModification);
           }
-          const stale = (output?.terms ?? []).filter(
-            (term) => !desired.includes(term) && observed.terms.includes(term),
-          );
           if (stale.length > 0) {
             yield* glue
               .disassociateGlossaryTerms({ ...observed.target, GlossaryTermIdentifiers: stale })
-              .pipe(retryWhileTermsChange);
+              .pipe(retryWhileConcurrentModification);
           }
 
           yield* session.note(
