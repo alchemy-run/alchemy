@@ -29,6 +29,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
   grantFromUrl,
+  projectDomain,
   refreshGrant,
   revokeGrant,
   startLogin,
@@ -54,6 +55,8 @@ export const E2BAuthConfigSchema = Schema.Union([
     refresh: Schema.String,
     expires: Schema.Number,
     domain: Schema.optional(Schema.String),
+    /** The project's own control-plane domain (`api.<projectDomain>`); looked up at login. */
+    projectDomain: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     method: Schema.Literal("stored"),
@@ -197,6 +200,7 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
           });
         }),
       );
+      const project = yield* projectDomain(grant.access, domain, teamId);
       yield* Interaction.success(`E2B: logged in as ${grant.email} (team ${teamId}).`);
       const login = {
         method: "oauth" as const,
@@ -209,6 +213,7 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
         refresh: Redacted.value(grant.refresh),
         expires: grant.expires,
         ...(domain === DEFAULT_DOMAIN ? {} : { domain }),
+        projectDomain: project,
       } satisfies OAuthConfig;
       // Widened, so the configure branches (oauth | stored) unify.
       const config: E2BAuthConfig = login;
@@ -302,6 +307,21 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
       );
     });
 
+    /** A login saved before E2B split projects onto their own domains looks its domain up once. */
+    const withProjectDomain = Effect.fn(function* (config: OAuthConfig) {
+      if (config.projectDomain !== undefined) return config;
+      return {
+        ...config,
+        projectDomain: yield* projectDomain(
+          Redacted.make(config.access),
+          config.domain ?? DEFAULT_DOMAIN,
+          config.teamId,
+        ).pipe(
+          Effect.mapError((cause) => AuthError.make({ message: `E2B: ${cause.message}`, cause })),
+        ),
+      };
+    });
+
     const read = (
       profileName: string,
       config: E2BAuthConfig,
@@ -319,14 +339,15 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
         ),
         Match.when({ method: "oauth" }, (oauth) =>
           Effect.gen(function* () {
-            const fresh = yield* refreshAndSave(freshGrant(profileName, oauth), (fresh) =>
-              fresh === oauth ? Effect.void : (updateConfig?.(fresh) ?? Effect.void),
+            const fresh = yield* refreshAndSave(
+              freshGrant(profileName, oauth).pipe(Effect.flatMap(withProjectDomain)),
+              (fresh) => (fresh === oauth ? Effect.void : (updateConfig?.(fresh) ?? Effect.void)),
             );
             return {
               apiKey: undefined,
               accessToken: Redacted.make(fresh.access),
               teamId: fresh.teamId,
-              domain: fresh.domain ?? DEFAULT_DOMAIN,
+              domain: fresh.projectDomain ?? fresh.domain ?? DEFAULT_DOMAIN,
               expires: fresh.expires,
               source: { type: "oauth" as const, details: fresh.email },
             } satisfies E2BResolvedCredentials;
