@@ -49,6 +49,10 @@ fi
 # encrypt the alchemy-state table and buckets, and every secret in the
 # account's state is sealed under one; scheduling one for deletion makes the
 # state table INACCESSIBLE and its secrets unreadable.
+# AWS.IAM.AccessKey of "distilled-spec-mirror-aws": the distilled spec mirror's
+# key (alchemy-run/distilled stacks/distilled-monorepo), kept in GitHub secrets.
+# The user is spared with every AWS.IAM.User, but its key was not, and AWS
+# returns the secret only at creation.
 pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --exclude 'AWS.BackupSearch.SearchJob' \
   --exclude 'Cloudflare.Zone*' \
@@ -87,5 +91,6 @@ pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --filter 'resource.Type === "AWS.Logs.LogGroup" && String(resource.logGroupName).startsWith("/aws-glue/")' \
   --filter 'resource.Type === "GCP.Storage.Bucket" && String(resource.bucketName).startsWith("alchemy-state-")' \
   --filter 'resource.Type === "AWS.KMS.Key" && String(resource.description).startsWith("Alchemy state store key")' \
+  --filter 'resource.Type === "AWS.IAM.AccessKey" && resource.userName === "distilled-spec-mirror-aws"' \
   --filter 'resource.Type === "Daytona.ApiKey" && ["alchemy"].includes(resource.name)' \
   "$@"
