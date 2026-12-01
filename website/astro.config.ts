@@ -50,8 +50,6 @@ function providersSidebarEntry() {
       { label: "Archil", link: "/archil" },
       { label: "Boat", link: "/boat" },
       { label: "AI", link: "/ai" },
-      { label: "Pi", link: "/pi" },
-      { label: "OpenCode", link: "/opencode" },
       { label: "Prisma", link: "/prisma" },
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
@@ -2091,6 +2089,7 @@ export default defineConfig({
               label: "Frontends",
               items: [
                 { label: "Integrate with foldkit", link: "/domain/foldkit" },
+                { label: "Integrate with Effect UI", link: "/domain/effect-ui" },
                 { label: "Optimistic updates", link: "/domain/optimistic-updates" },
                 { label: "Offline and local first", link: "/domain/local-first" },
               ],
@@ -2535,13 +2534,29 @@ export default defineConfig({
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
                 { label: "Harness", link: "/ai/harnesses" },
+                { label: "Session host", link: "/ai/hosting" },
                 { label: "Sandbox", link: "/ai/sandboxes" },
+              ],
+            },
+            {
+              label: "Harnesses",
+              items: [
+                { label: "Pi", link: "/ai/pi" },
+                { label: "OpenCode", link: "/ai/opencode" },
               ],
             },
             {
               label: "Platforms",
               items: [
-                { label: "Where sessions run", link: "/ai/hosting" },
+                { label: "Cloudflare", link: "/ai/cloudflare" },
+                { label: "Rivet", link: "/ai/rivet" },
+                { label: "Effect Cluster", link: "/ai/effect-cluster" },
+                { label: "In memory", link: "/ai/in-memory" },
+              ],
+            },
+            {
+              label: "Sandboxes",
+              items: [
                 { label: "Sandbox platforms", link: "/ai/sandbox-platforms" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
@@ -2551,82 +2566,6 @@ export default defineConfig({
               items: [
                 { label: "Domain models", link: "/ai/domain" },
                 { label: "Front ends", link: "/ai/front-end" },
-              ],
-            },
-          ],
-        },
-        {
-          label: "Pi",
-          items: [
-            { label: "Overview", link: "/pi" },
-            { label: "What is Pi?", link: "/pi/what-is-pi" },
-            { label: "Setup", link: "/pi/setup" },
-            {
-              label: "Tutorial",
-              items: [{ autogenerate: { directory: "pi/tutorial" } }],
-            },
-            {
-              label: "Conversations",
-              items: [
-                { label: "Conversations", link: "/pi/conversations" },
-                { label: "Surviving a crash", link: "/pi/durability" },
-              ],
-            },
-            {
-              label: "Tools",
-              items: [
-                { label: "Tools", link: "/pi/tools" },
-                { label: "MCP servers", link: "/pi/mcp-servers" },
-                { label: "Code mode", link: "/pi/code-mode" },
-              ],
-            },
-            {
-              label: "Extensions & skills",
-              items: [
-                { label: "Extensions", link: "/pi/extensions" },
-                { label: "Processes", link: "/pi/processes" },
-              ],
-            },
-            {
-              label: "Hosting",
-              items: [
-                { label: "Sandboxes", link: "/pi/sandboxes" },
-                { label: "Other hosts", link: "/pi/other-hosts" },
-              ],
-            },
-          ],
-        },
-        {
-          label: "OpenCode",
-          items: [
-            { label: "Overview", link: "/opencode" },
-            { label: "What is OpenCode?", link: "/opencode/what-is-opencode" },
-            { label: "Setup", link: "/opencode/setup" },
-            {
-              label: "Tutorial",
-              items: [{ autogenerate: { directory: "opencode/tutorial" } }],
-            },
-            {
-              label: "Sessions",
-              items: [
-                { label: "Sessions & prompts", link: "/opencode/sessions" },
-                { label: "Model requests", link: "/opencode/model-requests" },
-              ],
-            },
-            {
-              label: "Tools",
-              items: [
-                { label: "Tools", link: "/opencode/tools" },
-                { label: "MCP servers", link: "/opencode/mcp-servers" },
-                { label: "Code mode", link: "/opencode/code-mode" },
-                { label: "Processes", link: "/opencode/processes" },
-              ],
-            },
-            {
-              label: "Hosting",
-              items: [
-                { label: "The session's sandbox", link: "/opencode/sandbox" },
-                { label: "OpenCode's own API", link: "/opencode/api" },
               ],
             },
           ],

@@ -1906,7 +1906,7 @@ export const search = Effect.fn(function* (
       }
       const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
       const ast = Symbolic.typeOf(agg.cls.definition.id);
-      if (ast) Symbolic.assumeFits(address, ast, run);
+      if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
       sequence.instances.push({
         agg,
         id: pin(address, `${agg.name}#${made}.id`),
@@ -3577,6 +3577,12 @@ export const search = Effect.fn(function* (
           prefix = Value.nextPrefix(run.taken);
           const error = ran.failure;
           if (error._tag === "NotTranslated") {
+            // A path no input takes says nothing of the code: what stopped the prover on it is never met.
+            const reached = yield* Check.solve(solver, run, "false");
+            if (reached._tag === "Unsat") {
+              sequences++;
+              continue;
+            }
             // Code of a policy's or saga's own, not of a command it sent: leave it out.
             if (reacting !== undefined && stopped !== error)
               return yield* new PolicyUnread({ policy: reacting, error });
@@ -3769,7 +3775,7 @@ export const search = Effect.fn(function* (
             const id = run.constant(`${agg.name}#${existing.length + 1}.id`, "String");
             const ast = Symbolic.typeOf(agg.cls.definition.id);
             const value: V = { _tag: "Term", term: id };
-            if (ast) Symbolic.assumeFits(value, ast, run);
+            if (ast) run.assume(Symbolic.fitAll([[value, ast]], run));
             for (const at of existing)
               run.assume(`(not (= ${id.text} ${textOf(from.instances[at]!.id)}))`);
             sequence.instances.push({ agg, id: value, state: agg.initial, version: 0 });

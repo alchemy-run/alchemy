@@ -1,7 +1,6 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
-import { Internals } from "@alchemy.run/domain/Model";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
@@ -16,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { type Disk, type Intercept, simHost, type Stats } from "./sim-host.ts";
 
@@ -144,6 +144,11 @@ class BooksBefore extends Domain.Model("Books", {
   aggregates: [Ledger],
   views: [Totals],
 }) {}
+class BooksApi extends Domain.Api("BooksApi", {
+  model: BooksBefore,
+  commands: ["BookMany"],
+  views: ["Totals"],
+}) {}
 
 const sendOne = Effect.gen(function* () {
   const ledger = Ledger.ref("main");
@@ -235,68 +240,20 @@ class Imports extends Domain.Model("Imports", {
   streams: [Lines],
 }) {}
 
+/** The ledger's command, sent the way a front end sends it. */
+class LedgerApi extends Domain.Api("LedgerApi", { model: Imports, commands: ["BookMany"] }) {}
+
 const importsOn = (platform: Layer.Layer<Domain.Platform, never, SecureRandom.SecureRandom>) =>
   Imports.layer(Layer.mergeAll(LinesWriterLive, AuditBookingsLive)).pipe(
     Layer.provideMerge(platform),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
   );
 
-// ---------------------------------------------------------------- a purse that rejects
-
-class Deposited extends Domain.Event("Deposited", { amount: Schema.Number }) {}
-class Withdrawn extends Domain.Event("Withdrawn", { amount: Schema.Number }) {}
-class Short extends Domain.Rejection("Short", {
-  balance: Schema.Number,
-  requested: Schema.Number,
-}) {}
-class Deposit extends Domain.Command("Deposit", {
-  input: { id: Schema.String, amount: Schema.Number },
-  events: [Deposited],
-}) {}
-class Withdraw extends Domain.Command("Withdraw", {
-  input: { id: Schema.String, amount: Schema.Number },
-  events: [Withdrawn],
-  rejects: [Short],
-}) {}
-class Purse extends Domain.Aggregate("Purse", {
-  id: Schema.String,
-  state: Schema.Struct({ balance: Schema.Number }),
-  initial: { balance: 0 },
-  commands: [Deposit, Withdraw],
-  keyOf: (command) => command.id,
-  decide: {
-    Deposit: (_, { amount }) => [new Deposited({ amount })],
-    Withdraw: (purse, { amount }) =>
-      amount > purse.balance
-        ? new Short({ balance: purse.balance, requested: amount })
-        : [new Withdrawn({ amount })],
-  },
-  evolve: {
-    Deposited: (purse, e) => ({ balance: purse.balance + e.amount }),
-    Withdrawn: (purse, e) => ({ balance: purse.balance - e.amount }),
-  },
-}) {}
-
-class Purses extends Domain.Model("Purses", { aggregates: [Purse] }) {}
-
-const pursesOn = (platform: Layer.Layer<Domain.Platform, never, SecureRandom.SecureRandom>) =>
-  Purses.layer(Layer.empty).pipe(
-    Layer.provideMerge(platform),
-    Layer.provideMerge(SecureRandom.layerWebCrypto),
-  );
-
-/** The platform's store of purses, to read receipts and send encoded commands. */
-const purseStore = Effect.gen(function* () {
-  const store = (yield* Internals).aggregates.get("Purse")!;
-  expect(store.receipt).toBeDefined();
-  return { ...store, receipt: store.receipt! };
-});
-
 // ---------------------------------------------------------------- retention
 
 /** A ledger whose bookings a policy notes: receipts, cancelled names and delivery marks. */
 class Retained extends Domain.Model("Retained", {
-  aggregates: [Ledger, Audit, Purse],
+  aggregates: [Ledger, Audit],
   policies: [AuditBookings],
 }) {}
 
@@ -445,91 +402,172 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
     );
 
     it.live(
-      `a command's receipt reads back, accepted or rejected, on ${name}`,
+      `a command id sent again with another input fails with CommandIdReused, on ${name}`,
       () =>
         Effect.gen(function* () {
-          const purses = yield* Purse;
-          const store = yield* purseStore;
+          const api = yield* LedgerApi.clientInProcess;
+          const ledgers = yield* Ledger;
+          const first = yield* api.BookMany({ id: "reused", count: 1 }, { commandId: "c-1" });
+          expect(first.version).toBe(1);
 
-          // Nothing was sent: no receipt, on an instance nobody has written.
-          expect(yield* store.receipt("a", "never")).toBeUndefined();
+          // The same input under the same id answers the first receipt.
+          expect(yield* api.BookMany({ id: "reused", count: 1 }, { commandId: "c-1" })).toEqual(
+            first,
+          );
+          // Built in another order, it is still the same input.
+          expect(yield* api.BookMany({ count: 1, id: "reused" }, { commandId: "c-1" })).toEqual(
+            first,
+          );
 
-          const refused = yield* purses
-            .send(new Withdraw({ id: "a", amount: 5 }), { commandId: "w1" })
+          // Another input under that id applies nothing.
+          const reused = yield* api
+            .BookMany({ id: "reused", count: 5 }, { commandId: "c-1" })
             .pipe(Effect.flip);
-          expect(refused).toMatchObject({ _tag: "Short", balance: 0, requested: 5 });
-          expect(yield* store.receipt("a", "w1")).toEqual({
-            result: { _tag: "Rejected", rejection: { _tag: "Short", balance: 0, requested: 5 } },
-            command: { tag: "Withdraw", input: { id: "a", amount: 5 } },
-          });
+          expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "c-1" });
+          expect(yield* ledgers.get("reused")).toEqual({ count: 1 });
 
-          const paid = yield* purses.send(new Deposit({ id: "a", amount: 8 }), {
-            commandId: "d1",
-          });
-          expect(yield* store.receipt("a", "d1")).toEqual({
-            result: {
-              _tag: "Accepted",
-              receipt: {
-                stream: "Purse/a",
-                version: paid.version,
-                events: [{ _tag: "Deposited", amount: 8 }],
-                reply: null,
-              },
-            },
-            command: { tag: "Deposit", input: { id: "a", amount: 8 } },
-          });
+          // A new id applies the new input.
+          const next = yield* api.BookMany({ id: "reused", count: 5 }, { commandId: "c-2" });
+          expect(next.version).toBe(6);
+          expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
 
-          // The receipts belong to their instance.
-          expect(yield* store.receipt("b", "d1")).toBeUndefined();
-        }).pipe(Effect.scoped, Effect.provide(pursesOn(platform()))),
-      { timeout: 30_000 },
-    );
-
-    it.live(
-      `a rejected command is decided again when it is resent, and an accepted one is not, on ${name}`,
-      () =>
-        Effect.gen(function* () {
-          const purses = yield* Purse;
-          const store = yield* purseStore;
-          const withdraw = new Withdraw({ id: "a", amount: 5 });
-
-          yield* purses.send(withdraw, { commandId: "w1" }).pipe(Effect.flip);
-          yield* purses.send(withdraw, { commandId: "w1" }).pipe(Effect.flip);
-
-          // The balance now covers it: the same command id decides again.
-          yield* purses.send(new Deposit({ id: "a", amount: 8 }));
-          const paid = yield* purses.send(withdraw, { commandId: "w1" });
-          expect(paid.version).toBe(2);
-          expect((yield* store.receipt("a", "w1"))?.result._tag).toBe("Accepted");
-
-          // Now it is accepted: a resend answers that receipt and commits nothing.
-          expect(yield* purses.send(withdraw, { commandId: "w1" })).toEqual(paid);
-          expect(yield* purses.get(Purse.ref("a"))).toEqual({ balance: 3 });
-        }).pipe(Effect.scoped, Effect.provide(pursesOn(platform()))),
-      { timeout: 30_000 },
-    );
-
-    it.live(
-      `a rejected command is not an executed one: its name can be armed and unscheduled, on ${name}`,
-      () =>
-        Effect.gen(function* () {
-          const store = yield* purseStore;
-          const meta = { commandId: "c1", context: {} };
-
-          const sent = yield* store.send("a", { _tag: "Withdraw", id: "a", amount: 5 }, meta);
-          expect(sent._tag).toBe("Rejected");
-
-          // The rejected command id names an arming too: it ran nothing.
-          yield* store.schedule("a", "c1", { _tag: "Deposit", id: "a", amount: 1 }, meta, {
-            afterMillis: 3_600_000,
-          });
-          yield* store.unschedule("a", "c1");
-          const again = yield* store.unschedule("a", "c1").pipe(Effect.flip);
-          expect(again._tag).toBe("AlreadyCancelled");
-        }).pipe(Effect.scoped, Effect.provide(pursesOn(platform()))),
-      { timeout: 30_000 },
+          // The aggregate's own client checks the same way.
+          const direct = yield* ledgers
+            .send(new BookMany({ id: "reused", count: 2 }), { commandId: "c-2" })
+            .pipe(Effect.flip);
+          expect(direct).toMatchObject({ _tag: "CommandIdReused", commandId: "c-2" });
+          expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
+        }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
+      { timeout: 60_000 },
     );
   }
+
+  for (const [name, platform] of [
+    ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
+    ["the in-memory platform", () => InMemory],
+  ] as const) {
+    it.live(
+      `a view's snapshot says which fact it reflects, on ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const ledger = Ledger.ref("positioned");
+          const totals = yield* Totals;
+          expect((yield* totals.snapshot(ledger)).position).toBeNull();
+          yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 2 }));
+          const receipt = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 1 }));
+          const atLeast = { stream: receipt.stream, version: receipt.version };
+          expect(yield* totals.snapshot(ledger, { atLeast })).toEqual({
+            state: { count: 3 },
+            cursor: 3,
+            position: { stream: "Ledger/positioned", seq: 3 },
+          });
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            BooksBefore.layer(Layer.empty).pipe(
+              Layer.provideMerge(platform()),
+              Layer.provideMerge(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        ),
+      { timeout: 60_000 },
+    );
+  }
+
+  for (const [name, platform] of [
+    ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
+    ["the in-memory platform", () => InMemory],
+  ] as const) {
+    it.live(
+      `each view watch frame says which fact it reflects, on ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const api = yield* BooksApi.clientInProcess;
+          const [empty] = yield* api.Totals.watch("watched-none").pipe(
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          expect(empty).toEqual({ state: null, cursor: 0, position: null });
+          const booked = yield* api.BookMany({ id: "watched", count: 2 });
+          yield* api.Totals.snapshot("watched", { atLeast: booked });
+          const watched = yield* api.Totals.watch("watched").pipe(
+            Stream.takeUntil((frame) => frame.position?.seq === 3),
+            Stream.runCollect,
+            Effect.timeout("15 seconds"),
+            Effect.forkChild,
+          );
+          yield* Effect.sleep("50 millis");
+          yield* api.BookMany({ id: "watched", count: 1 });
+          const frames = [...(yield* Fiber.join(watched))];
+          expect(frames[0]).toEqual({
+            state: { count: 2 },
+            cursor: 2,
+            position: { stream: "Ledger/watched", seq: 2 },
+          });
+          expect(frames.at(-1)).toEqual({
+            state: { count: 3 },
+            cursor: 3,
+            position: { stream: "Ledger/watched", seq: 3 },
+          });
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            BooksBefore.layer(Layer.empty).pipe(
+              Layer.provideMerge(platform()),
+              Layer.provideMerge(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        ),
+      { timeout: 60_000 },
+    );
+  }
+
+  it.live(
+    "a view's snapshot of a key stored before positions says none",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        const ledger = Ledger.ref("legacy");
+        const totals = yield* Totals;
+        const receipt = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 2 }));
+        const atLeast = { stream: receipt.stream, version: receipt.version };
+        expect((yield* totals.snapshot(ledger, { atLeast })).position).toEqual({
+          stream: "Ledger/legacy",
+          seq: 2,
+        });
+        // Drop each view key's position, as snapshots stored before it had.
+        for (const { data } of disk.objects.values()) {
+          const snapshot = data.get("snapshot") as { last?: unknown } | undefined;
+          if (snapshot?.last === undefined) continue;
+          const { last: _, ...older } = snapshot;
+          data.set("snapshot", older);
+        }
+        expect(yield* totals.snapshot(ledger, { atLeast })).toEqual({
+          state: { count: 2 },
+          cursor: 2,
+          position: null,
+        });
+        // The key's next fact records its position again.
+        const next = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 1 }));
+        expect(
+          (yield* totals.snapshot(ledger, {
+            atLeast: { stream: next.stream, version: next.version },
+          })).position,
+        ).toEqual({ stream: "Ledger/legacy", seq: 3 });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          BooksBefore.layer(Layer.empty).pipe(
+            Layer.provideMerge(
+              DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host),
+            ),
+            Layer.provideMerge(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
 
   it.live(
     "a stream's list reads only the page it returns",
@@ -831,6 +869,31 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
   );
 
   it.live(
+    "a scheduled command that ran is still reported as executed once its receipt is pruned",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      const now = { millis: T0 };
+      return Effect.gen(function* () {
+        const ledgers = yield* Ledger;
+        yield* ledgers.schedule(new BookMany({ id: "main", count: 1 }), {
+          after: "1 second",
+          commandId: "ran",
+        });
+        now.millis = T0 + 1000;
+        yield* eventually(() => ledgerRows(disk).some((key) => key.startsWith("receipt:")));
+        expect(yield* cancelledAgain("ran")).toMatchObject({ _tag: "AlreadyExecuted" });
+
+        // Thirty days on, a commit prunes the command's receipt.
+        now.millis = T0 + 31 * DAY;
+        yield* bookAs("c-1");
+        expect(ledgerRows(disk)).toEqual(["receipt:c-1"]);
+        expect(yield* cancelledAgain("ran")).toMatchObject({ _tag: "AlreadyExecuted" });
+      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
     "a name cancelled again starts its window again",
     () => {
       const disk: Disk = { objects: new Map() };
@@ -847,42 +910,6 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         now.millis = T0 + 13 * DAY + 1;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).not.toContain("scheduled:expire");
-      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
-    },
-    { timeout: 60_000 },
-  );
-
-  it.live(
-    "a rejected receipt ages like an accepted one, and a command accepted after it keeps a full window",
-    () => {
-      const disk: Disk = { objects: new Map() };
-      const now = { millis: T0 };
-      const receipts = () => keysIn(disk, "PurseAggregate/a", ["receipt:"]);
-      return Effect.gen(function* () {
-        const purses = yield* Purse;
-        const withdraw = new Withdraw({ id: "a", amount: 5 });
-        yield* purses.send(withdraw, { commandId: "w1" }).pipe(Effect.flip);
-        yield* purses.send(withdraw, { commandId: "w2" }).pipe(Effect.flip);
-        expect(receipts()).toEqual(["receipt:w1", "receipt:w2"]);
-
-        // Twenty-nine days on, w1 is sent again and accepted: its window starts now.
-        now.millis = T0 + 29 * DAY;
-        yield* purses.send(new Deposit({ id: "a", amount: 8 }), { commandId: "d1" });
-        const paid = yield* purses.send(withdraw, { commandId: "w1" });
-
-        // Past the rejections' window: w2 goes, the accepted w1 stays and still answers a resend.
-        now.millis = T0 + 30 * DAY + 1;
-        yield* purses.send(new Deposit({ id: "a", amount: 1 }), { commandId: "d2" });
-        expect(receipts()).toEqual(["receipt:d1", "receipt:d2", "receipt:w1"]);
-        expect(yield* purses.send(withdraw, { commandId: "w1" })).toEqual(paid);
-        expect(yield* purses.get(Purse.ref("a"))).toEqual({ balance: 4 });
-
-        // Thirty days after it was accepted, w1 goes too.
-        now.millis = T0 + 59 * DAY + 1;
-        yield* purses.send(new Deposit({ id: "a", amount: 1 }), { commandId: "d3" });
-        expect(receipts()).toEqual(["receipt:d2", "receipt:d3"]);
-        // Every index row left stands for a row that is still there.
-        expect(keysIn(disk, "PurseAggregate/a", ["aged:", "aged-at:"])).toHaveLength(2);
       }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
     },
     { timeout: 60_000 },
