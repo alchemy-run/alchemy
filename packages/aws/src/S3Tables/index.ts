@@ -9,6 +9,7 @@ export * from "./ListNamespacesHttp.ts";
 export * from "./ListTables.ts";
 export * from "./ListTablesHttp.ts";
 export * from "./Namespace.ts";
+export * from "./StorageLensConfiguration.ts";
 export * from "./Table.ts";
 export * from "./TableBucket.ts";
 export * from "./UpdateTableMetadataLocation.ts";
