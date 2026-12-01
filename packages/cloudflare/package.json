@@ -797,7 +797,7 @@
   },
   "peerDependencies": {
     "@alchemy.run/frontend-frameworks": "workspace:*",
-    "@cloudflare/workers-types": "catalog:",
+    "@cloudflare/workers-types": "catalog:cloudflare-peer",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
