@@ -25,33 +25,39 @@ export const Account = kind("Account", AccountId);
 export const Customer = kind("Customer", CustomerId);
 export const Transfer = kind("Transfer", TransferId);
 
-export const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(Ontology.functional);
-export const Balance = Ontology.Property("Balance", Account, Cents).pipe(Ontology.functional);
-export const TransferFrom = Ontology.Property("TransferFrom", Transfer, Account).pipe(
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
   Ontology.functional,
-);
+) {}
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+) {}
+export class TransferFrom extends Ontology.Property("TransferFrom", Transfer, Account).pipe(
+  Ontology.functional,
+) {}
 
 /** Derived: the customer who holds the account a transfer left. */
-export const SentBy = Ontology.Property("SentBy", Transfer, Customer).pipe(
+export class SentBy extends Ontology.Property("SentBy", Transfer, Customer).pipe(
   Ontology.superPropertyOf(Ontology.compose(TransferFrom, HeldBy)),
-);
+) {}
 
-export const Overdrawn = Ontology.Class("Overdrawn").pipe(
+export class Overdrawn extends Ontology.Class("Overdrawn").pipe(
   Ontology.equivalentTo(Ontology.and(Account, Ontology.some(Balance, Negative))),
-);
+) {}
 
-export const PremiumCustomer = Ontology.Class("PremiumCustomer").pipe(
+export class PremiumCustomer extends Ontology.Class("PremiumCustomer").pipe(
   Ontology.equivalentTo(Ontology.and(Customer, Ontology.min(Ontology.inverse(HeldBy), 3, Account))),
-);
+) {}
 
-export const CheckingAccount = Ontology.Class("CheckingAccount").pipe(Ontology.subClassOf(Account));
+export class CheckingAccount extends Ontology.Class("CheckingAccount").pipe(
+  Ontology.subClassOf(Account),
+) {}
 
-export const SavingsAccount = Ontology.Class("SavingsAccount").pipe(
+export class SavingsAccount extends Ontology.Class("SavingsAccount").pipe(
   Ontology.subClassOf(Account),
   Ontology.subClassOf(Ontology.exactly(HeldBy, 1, Customer)),
   Ontology.subClassOf(Ontology.only(Balance, NonNegative)),
   Ontology.disjointWith(CheckingAccount),
-);
+) {}
 
 export const terms = {
   namespace: "https://acme.example/bank#",
@@ -60,4 +66,4 @@ export const terms = {
 };
 
 /** The bank's ontology, with no rule for who may read: only its store's own reads work. */
-export const Bank = Ontology.Graph("Bank", terms);
+export class Bank extends Ontology.Graph("Bank", terms) {}

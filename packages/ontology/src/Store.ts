@@ -20,6 +20,7 @@ import {
   type NamedClass,
   type NamedProperty,
   type PropertyExpression,
+  termOf,
 } from "./Expression.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
@@ -87,6 +88,24 @@ export interface Store {
 }
 
 /**
+ * A store that reads every term it is handed through `termOf`, so a class
+ * declared from a term is the term.
+ *
+ * @internal
+ */
+export const ofTerms = (store: Store): Store => ({
+  assert: (property, subject, value) => store.assert(termOf(property), subject, value),
+  retract: (property, subject, value) => store.retract(termOf(property), subject, value),
+  declare: (cls, individual) => store.declare(termOf(cls), individual),
+  undeclare: (cls, individual) => store.undeclare(termOf(cls), individual),
+  members: (expression) => store.members(termOf(expression)),
+  has: (expression, individual) => store.has(termOf(expression), individual),
+  values: (property, subject) => store.values(termOf(property), subject),
+  subjects: (property, value) => store.subjects(termOf(property), value),
+  violations: store.violations,
+});
+
+/**
  * A store that keeps an ontology's facts in memory and evaluates every
  * expression over them. It is the reference a database-backed store must
  * agree with, and what tests run on. Its facts are gone when its Layer is.
@@ -123,7 +142,7 @@ export const MemoryStore = <Name extends string>(
       if (!found) map.set(key, (found = new Map()));
       return found;
     };
-    return {
+    return ofTerms({
       assert: (property, subject, value) =>
         write(() => {
           const values = of(of(pairs, property.name), keyOf(subject));
@@ -151,5 +170,5 @@ export const MemoryStore = <Name extends string>(
       values: (property, subject) => Effect.sync(() => evaluation().values(property, subject)),
       subjects: (property, value) => Effect.sync(() => evaluation().subjects(property, value)),
       violations: Effect.sync(() => evaluation().violations()),
-    };
+    });
   });

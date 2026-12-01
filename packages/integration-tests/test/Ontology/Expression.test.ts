@@ -1,4 +1,5 @@
 import * as Ontology from "@alchemy.run/ontology";
+import * as OntologySql from "@alchemy.run/ontology/Sql";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Schema from "effect/Schema";
 import {
@@ -38,7 +39,41 @@ describe("Ontology expressions", { tags: ["unit"] }, () => {
   it("nested intersections are one intersection, and an inverse of an inverse is the property", () => {
     const three = Ontology.and(Ontology.and(Account, Overdrawn), SavingsAccount);
     expect(three.operands).toHaveLength(3);
-    expect(Ontology.inverse(Ontology.inverse(HeldBy))).toBe(HeldBy);
+    expect(Ontology.toManchester(Ontology.inverse(Ontology.inverse(HeldBy)))).toBe("HeldBy");
+  });
+
+  it("a class declared from a term is the term, whatever the class is called", () => {
+    class Owes extends Ontology.Property("Balance", Account, Cents).pipe(Ontology.functional) {}
+    class InTheRed extends Ontology.Class("Overdrawn").pipe(
+      Ontology.equivalentTo(Ontology.and(Account, Ontology.some(Owes, Negative))),
+    ) {}
+    class Ledger extends Ontology.Graph("Bank", { classes: [InTheRed] }) {}
+
+    expect(Ontology.describe(InTheRed)).toBe(
+      "Class: Overdrawn\n    EquivalentTo: Account and (Balance some integer[< 0])",
+    );
+    expect(Ontology.describe(Owes.pipe(Ontology.transitive))).toContain(
+      "Characteristics: Functional, Transitive",
+    );
+    expect([...Ledger.properties.keys()]).toEqual(["Balance"]);
+    expect([...Ledger.classes.keys()]).toEqual(["Overdrawn", "Account"]);
+    // The same terms as values give the same query.
+    const balance = Ontology.Property("Balance", Account, Cents).pipe(Ontology.functional);
+    const overdrawn = Ontology.Class("Overdrawn").pipe(
+      Ontology.equivalentTo(Ontology.and(Account, Ontology.some(balance, Negative))),
+    );
+    const ledger = Ontology.Graph("Bank", { classes: [overdrawn] });
+    expect(OntologySql.select(Ledger, InTheRed, "sqlite")).toBe(
+      OntologySql.select(ledger, overdrawn, "sqlite"),
+    );
+    expect(OntologySql.select(Ledger, InTheRed, "sqlite")).toContain('"balance"');
+
+    const evaluation = Ontology.evaluate(Ledger, {
+      pairs: (property) => (property === "Balance" ? [["a-1", -5]] : []),
+      individuals: () => [],
+    });
+    expect(evaluation.members(InTheRed)).toEqual(["a-1"]);
+    expect(evaluation.values(Owes, "a-1")).toEqual([-5]);
   });
 
   it("your own combinator is a function", () => {

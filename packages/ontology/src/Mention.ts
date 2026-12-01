@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { kindsOf } from "./Evaluate.ts";
-import { type ClassExpression, type NamedClass, type NamedProperty } from "./Expression.ts";
+import { type ClassExpression, type NamedClass, type NamedProperty, termOf } from "./Expression.ts";
 import { describe } from "./Manchester.ts";
 import { has, members, NotReadable, subjects, values } from "./Read.ts";
 import { NotListable, type StoreError } from "./Store.ts";
@@ -134,10 +134,11 @@ const readsOf = <Name extends string, R>(
  * ```
  */
 export const mention = <Name extends string, R>(
-  ontology: Ontology<Name, R>,
+  given: Ontology<Name, R>,
   ...terms: ReadonlyArray<Term>
 ): Mention<StoreKey<Name>, R> => {
-  const reads = terms.flatMap((term) =>
+  const ontology = termOf(given);
+  const reads = terms.map(termOf).flatMap((term) =>
     readsOf(ontology, term).map((read) => ({
       ...read,
       term,

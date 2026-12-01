@@ -25,6 +25,18 @@ export interface Annotations {
   readonly iri?: string;
 }
 
+/** Marks a named term, and gives the term a class declared from it stands for. @internal */
+export const TermTypeId = "~alchemy/Ontology/Term";
+
+/**
+ * What `class Balance extends Ontology.Property(…) {}` makes instances of.
+ * Nothing constructs one: a term is declared as a class for its name and
+ * its type, and is used as a value.
+ */
+export interface Declared {
+  readonly [TermTypeId]?: never;
+}
+
 interface ClassBase<I> extends Pipeable {
   readonly [ClassTypeId]: typeof ClassTypeId;
   /** Phantom: the type of the class's individuals (an id, or a data value). */
@@ -37,6 +49,7 @@ interface ClassBase<I> extends Pipeable {
  * from an aggregate carries the schema of its ids.
  */
 export interface NamedClass<Name extends string = string, I = unknown> extends ClassBase<I> {
+  new (_: never): Declared;
   readonly _tag: "Class";
   readonly name: Name;
   /** The schema of its individuals' ids, when it is a kind of thing. */
@@ -156,6 +169,7 @@ export interface NamedProperty<
   D = unknown,
   R = unknown,
 > extends PropertyBase<D, R> {
+  new (_: never): Declared;
   readonly _tag: "Property";
   readonly name: Name;
   readonly domain: ClassExpression<D>;
@@ -236,15 +250,58 @@ const proto = {
   },
 };
 
+/**
+ * The term a value stands for: a class declared from a term stands for that
+ * term, whatever the class is called, and anything else for itself. Every
+ * function that is handed a term reads it through this.
+ *
+ * @internal
+ */
+export const termOf = <T>(value: T): T =>
+  typeof value === "function" && TermTypeId in value
+    ? (value as unknown as { readonly [TermTypeId]: T })[TermTypeId]
+    : value;
+
+/**
+ * A constructor carrying `fields` as its own properties, so that a class can
+ * be declared from it. A class's own `name` is the class's, which is why a
+ * declared class is read through `termOf`.
+ *
+ * @internal
+ */
+export const declarable = <T>(fields: object): T => {
+  const term = class {};
+  for (const key of Object.keys(fields)) {
+    Object.defineProperty(term, key, {
+      value: (fields as Record<string, unknown>)[key],
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(term, "pipe", {
+    value(this: unknown) {
+      return pipeArguments(termOf(this), arguments);
+    },
+  });
+  Object.defineProperty(term, TermTypeId, { value: term });
+  return term as T;
+};
+
 /** Build a class expression node. @internal */
 export const classNode = <C extends ClassExpression>(
   node: Omit<C, typeof ClassTypeId | "Type" | "pipe">,
-): C => Object.assign(Object.create(proto), { [ClassTypeId]: ClassTypeId }, node) as C;
+): C =>
+  (node as { readonly _tag: string })._tag === "Class"
+    ? declarable<C>({ [ClassTypeId]: ClassTypeId, ...node })
+    : (Object.assign(Object.create(proto), { [ClassTypeId]: ClassTypeId }, node) as C);
 
 /** Build a property expression node. @internal */
 export const propertyNode = <P extends PropertyExpression>(
   node: Omit<P, typeof PropertyTypeId | "Domain" | "Range" | "pipe">,
-): P => Object.assign(Object.create(proto), { [PropertyTypeId]: PropertyTypeId }, node) as P;
+): P =>
+  (node as { readonly _tag: string })._tag === "Property"
+    ? declarable<P>({ [PropertyTypeId]: PropertyTypeId, ...node })
+    : (Object.assign(Object.create(proto), { [PropertyTypeId]: PropertyTypeId }, node) as P);
 
 // One class per aggregate and one datatype per schema, so the same input is
 // the same node wherever it is used.
@@ -253,7 +310,7 @@ const datatypes = new WeakMap<object, Datatype>();
 
 /** The class an input stands for. */
 export const toClass = <I>(input: ClassInput<I>): ClassExpression<I> => {
-  if (isClass(input)) return input as ClassExpression<I>;
+  if (isClass(input)) return termOf(input) as ClassExpression<I>;
   if (isAggregate(input)) {
     const known = aggregates.get(input);
     if (known) return known as NamedClass<string, I>;

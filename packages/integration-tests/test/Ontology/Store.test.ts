@@ -65,7 +65,7 @@ type Actor =
 class CurrentActor extends Context.Service<CurrentActor, Actor>()("Test/CurrentActor") {}
 
 /** A customer reads what they hold, and themselves; an agent reads anything. */
-const Guarded = Ontology.Graph("GuardedBank", {
+class Guarded extends Ontology.Graph("GuardedBank", {
   ...terms,
   readable: [
     Ontology.readable(
@@ -83,7 +83,7 @@ const Guarded = Ontology.Graph("GuardedBank", {
       }),
     ),
   ],
-});
+}) {}
 
 const as = (actor: Actor) =>
   Layer.mergeAll(Ontology.MemoryStore(Guarded), Layer.succeed(CurrentActor, actor));

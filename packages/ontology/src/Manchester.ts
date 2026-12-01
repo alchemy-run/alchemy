@@ -13,6 +13,7 @@ import {
   type NamedClass,
   type NamedProperty,
   type PropertyExpression,
+  termOf,
   toClass,
 } from "./Expression.ts";
 
@@ -96,8 +97,12 @@ const cls = (expression: ClassExpression): string => {
  * // "Account and (Balance some integer[< 0])"
  * ```
  */
-export const toManchester = (expression: ClassInput<any> | PropertyExpression<any, any>): string =>
-  isProperty(expression) ? property(expression) : cls(toClass(expression as ClassInput));
+export const toManchester = (
+  expression: ClassInput<any> | PropertyExpression<any, any>,
+): string => {
+  const term = termOf(expression);
+  return isProperty(term) ? property(term) : cls(toClass(term as ClassInput));
+};
 
 const frame = (head: string, lines: ReadonlyArray<readonly [string, ReadonlyArray<string>]>) =>
   [
@@ -118,8 +123,11 @@ const frame = (head: string, lines: ReadonlyArray<readonly [string, ReadonlyArra
  * //     EquivalentTo: Account and (Balance some integer[< 0])
  * ```
  */
-export const describe = (term: NamedClass<string, any> | NamedProperty<string, any, any>): string =>
-  term._tag === "Class"
+export const describe = (
+  given: NamedClass<string, any> | NamedProperty<string, any, any>,
+): string => {
+  const term = termOf(given);
+  return term._tag === "Class"
     ? frame(`Class: ${term.name}`, [
         [
           "Annotations",
@@ -148,3 +156,4 @@ export const describe = (term: NamedClass<string, any> | NamedProperty<string, a
         ],
         ["InverseOf", term.inverseOf.map(property)],
       ]);
+};

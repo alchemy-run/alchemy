@@ -22,7 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
-import type { NamedClass, NamedProperty } from "./Expression.ts";
+import { type NamedClass, type NamedProperty, termOf } from "./Expression.ts";
 import type { FactsProjection } from "./Facts.ts";
 import { dialectOf, make, NotCompilable } from "./Sql.ts";
 import {
@@ -517,14 +517,14 @@ export const Store = <Name extends string>(
       const dialect = dialectOf(sql);
       if (dialect === undefined) {
         return yield* new NotCompilable({
-          message: `The ontology ${ontology.name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
+          message: `The ontology ${termOf(ontology).name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
         });
       }
       const compiled = compile(ontology, dialect);
       const lake = layoutOf(compiled, options);
       if (lake.problems.length > 0) {
         return yield* new NotCompilable({
-          message: `The ontology ${ontology.name} cannot be laid out in a lake: ${lake.problems.join("; ")}.`,
+          message: `The ontology ${termOf(ontology).name} cannot be laid out in a lake: ${lake.problems.join("; ")}.`,
         });
       }
       // A row written here follows every row there is.

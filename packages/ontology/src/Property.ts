@@ -15,6 +15,7 @@ import {
   type PropertyChain,
   type PropertyExpression,
   propertyNode,
+  termOf,
   toClass,
 } from "./Expression.ts";
 
@@ -24,9 +25,9 @@ import {
  *
  * **Example:** An account is held by one customer
  * ```typescript
- * export const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
+ * export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
  *   Ontology.functional,
- * );
+ * ) {}
  * ```
  */
 export const make = <const Name extends string, D extends ClassInput, R extends ClassInput>(
@@ -50,13 +51,15 @@ export const make = <const Name extends string, D extends ClassInput, R extends 
 
 const characteristic =
   (added: Characteristic) =>
-  <P extends NamedProperty<string, any, any>>(self: P): P =>
-    self.characteristics.includes(added)
-      ? self
+  <P extends NamedProperty<string, any, any>>(self: P): P => {
+    const term = termOf(self);
+    return term.characteristics.includes(added)
+      ? term
       : (propertyNode<NamedProperty>({
-          ...self,
-          characteristics: [...self.characteristics, added],
+          ...term,
+          characteristics: [...term.characteristics, added],
         }) as P);
+  };
 
 /** Each individual has at most one value (OWL `FunctionalObjectProperty`). */
 export const functional = characteristic("Functional");
@@ -75,7 +78,7 @@ export const irreflexive = characteristic("Irreflexive");
 export const inverse = <D, R>(self: PropertyExpression<D, R>): PropertyExpression<R, D> =>
   self._tag === "InverseOf"
     ? (self.property as PropertyExpression<R, D>)
-    : propertyNode<InverseOf<R, D>>({ _tag: "InverseOf", property: self });
+    : propertyNode<InverseOf<R, D>>({ _tag: "InverseOf", property: termOf(self) });
 
 /**
  * One property followed by another (OWL `ObjectPropertyChain`): from a to c
@@ -89,7 +92,9 @@ export const compose: {
 } = dual(2, (self: PropertyExpression, that: PropertyExpression) =>
   propertyNode<PropertyChain>({
     _tag: "PropertyChain",
-    properties: [self, that].flatMap((p) => (p._tag === "PropertyChain" ? p.properties : [p])),
+    properties: [self, that].flatMap((p) =>
+      p._tag === "PropertyChain" ? p.properties : [termOf(p)],
+    ),
   }),
 );
 
@@ -97,7 +102,10 @@ const add = <P extends NamedProperty<string, any, any>>(
   self: P,
   key: "subPropertyOf" | "superPropertyOf" | "inverseOf",
   other: PropertyExpression<any, any>,
-): P => propertyNode<NamedProperty>({ ...self, [key]: [...self[key], other] }) as P;
+): P => {
+  const term = termOf(self);
+  return propertyNode<NamedProperty>({ ...term, [key]: [...term[key], termOf(other)] }) as P;
+};
 
 /** Every pair of the property is a pair of `other` (OWL `SubObjectPropertyOf`). */
 export const subPropertyOf: {
@@ -157,11 +165,11 @@ type InRange<P extends NamedProperty<string, any, any>, V> = [Exclude<V, undefin
  *
  * **Example:** Opening an account says who holds it; closing it takes that back
  * ```typescript
- * export const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
+ * export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
  *   Ontology.functional,
  *   Ontology.on(AccountOpened, (event) => event.customerId),
  *   Ontology.on(AccountClosed, () => undefined),
- * );
+ * ) {}
  * ```
  */
 export const on: {
@@ -184,4 +192,7 @@ export const on: {
 export const withSource = <P extends NamedProperty<string, any, any>>(
   self: P,
   source: unknown,
-): P => propertyNode<NamedProperty>({ ...self, sources: [...self.sources, source] }) as P;
+): P => {
+  const term = termOf(self);
+  return propertyNode<NamedProperty>({ ...term, sources: [...term.sources, source] }) as P;
+};

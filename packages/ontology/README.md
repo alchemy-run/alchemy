@@ -5,20 +5,20 @@ OWL-level ontology modeling on Effect Schema. Classes and properties are plain v
 ```ts
 import * as Ontology from "@alchemy.run/ontology";
 
-export const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(Ontology.functional);
-export const Balance = Ontology.Property("Balance", Account, Cents);
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(Ontology.functional) {}
+export class Balance extends Ontology.Property("Balance", Account, Cents) {}
 
-export const Overdrawn = Ontology.Class("Overdrawn").pipe(
+export class Overdrawn extends Ontology.Class("Overdrawn").pipe(
   Ontology.equivalentTo(
     Ontology.and(Account, Ontology.some(Balance, Cents.check(Schema.isLessThan(0)))),
   ),
-);
+) {}
 
-export const BankOntology = Ontology.Graph("Bank", {
+export class BankOntology extends Ontology.Graph("Bank", {
   namespace: "https://acme.example/bank#",
   classes: [Overdrawn],
   properties: [HeldBy, Balance],
-});
+}) {}
 ```
 
 A class is an aggregate of `@alchemy.run/domain`, an Effect Schema, or an expression over them. The store that holds an ontology's facts is a Layer:

@@ -14,7 +14,10 @@ import {
   type NamedProperty,
   type PropertyExpression,
   classNode,
+  type Declared,
+  declarable,
   propertyNode,
+  termOf,
   toClass,
 } from "./Expression.ts";
 import type { Store } from "./Store.ts";
@@ -47,6 +50,7 @@ export interface Terms {
  * requires beside its store: whatever its `readable` rules ask for.
  */
 export interface Ontology<Name extends string = string, R = never> extends Terms {
+  new (_: never): Declared;
   readonly name: Name;
   /** Who may read each kind of thing, by the kind's name. A kind without a rule is read by nobody. */
   readonly readable: ReadonlyMap<string, Readable<R>>;
@@ -85,11 +89,11 @@ const unique = <A>(items: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(ite
  *
  * **Example:** The bank's ontology
  * ```typescript
- * export const BankOntology = Ontology.Graph("Bank", {
+ * export class BankOntology extends Ontology.Graph("Bank", {
  *   namespace: "https://acme.example/bank#",
  *   classes: [Overdrawn, PremiumCustomer],
  *   properties: [HeldBy, Balance],
- * });
+ * }) {}
  * ```
  */
 export const make = <const Name extends string, R = never>(
@@ -196,16 +200,16 @@ export const make = <const Name extends string, R = never>(
   };
 
   (given.classes ?? []).forEach((input) => visitClass(toClass(input)));
-  (given.properties ?? []).forEach(visitProperty);
+  (given.properties ?? []).map(termOf).forEach(visitProperty);
   (given.readable ?? []).forEach((rule) => visitClass(rule.kind));
-  return {
+  return declarable<Ontology<Name, R>>({
     name,
     namespace: given.namespace ?? `urn:${name}#`,
     classes,
     properties,
     readable: new Map((given.readable ?? []).map((rule) => [rule.kind.name, rule])),
     Store: Context.Service<StoreKey<Name>, Store>()(`alchemy/Ontology/Store/${name}`),
-  };
+  });
 };
 
 /** A term's IRI: its own, or the ontology's namespace followed by its name. */

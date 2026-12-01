@@ -16,11 +16,14 @@ import { SqlClient } from "effect/sql/SqlClient";
 import type { Violation } from "./Evaluate.ts";
 import {
   type ClassExpression,
+  type ClassInput,
   domainOf,
   type NamedProperty,
   type PropertyExpression,
   rangeOf,
   satisfies,
+  termOf,
+  toClass,
 } from "./Expression.ts";
 import {
   columnType,
@@ -32,7 +35,7 @@ import {
   statements,
   type ValueType,
 } from "./SqlCompile.ts";
-import { NotListable, type Store as OntologyStore, StoreError } from "./Store.ts";
+import { NotListable, ofTerms, type Store as OntologyStore, StoreError } from "./Store.ts";
 import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
 
 export type { Dialect } from "./SqlCompile.ts";
@@ -71,10 +74,10 @@ export const ddl = (ontology: Terms, dialect: Dialect): ReadonlyArray<string> =>
  */
 export const select = (
   ontology: Terms,
-  expression: ClassExpression,
+  expression: ClassInput<any>,
   dialect: Dialect,
 ): string | undefined => {
-  const query = compile(ontology, dialect).members(expression);
+  const query = compile(ontology, dialect).members(toClass(expression));
   return query === undefined || query.problems.length > 0 ? undefined : query.sql;
 };
 
@@ -141,13 +144,13 @@ export const Store = <Name extends string>(
       const dialect = dialectOf(sql);
       if (dialect === undefined) {
         return yield* new NotCompilable({
-          message: `The ontology ${ontology.name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
+          message: `The ontology ${termOf(ontology).name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
         });
       }
       const compiled = compile(ontology, dialect);
       if (compiled.problems.length > 0) {
         return yield* new NotCompilable({
-          message: `The ontology ${ontology.name} cannot be laid out in tables: ${compiled.problems.join("; ")}.`,
+          message: `The ontology ${termOf(ontology).name} cannot be laid out in tables: ${compiled.problems.join("; ")}.`,
         });
       }
       return yield* make(compiled, sql, options.setup ?? true);
@@ -450,5 +453,5 @@ export const make = Effect.fn(function* (
     subjects: (property, value) => ready(pairsWhere(property, "value", value)),
     violations: ready(violations),
   };
-  return store;
+  return ofTerms(store);
 });

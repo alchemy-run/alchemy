@@ -21,6 +21,7 @@ import {
   isDataProperty,
   type PropertyExpression,
   rangeOf,
+  termOf,
   toClass,
 } from "./Expression.ts";
 import type { NotListable, StoreError } from "./Store.ts";
@@ -146,10 +147,11 @@ export const values: {
 } = dual(
   3,
   Effect.fn(function* <R>(
-    self: PropertyExpression,
+    given: PropertyExpression,
     subject: unknown,
     ontology: Ontology<string, R>,
   ) {
+    const self = termOf(given);
     const store = yield* ontology.Store;
     yield* mayRead(ontology, domainOf(self), subject);
     const found = yield* store.values(self, subject);
@@ -174,7 +176,12 @@ export const subjects: {
   ): Effect.Effect<ReadonlyArray<D>, NotReadable | StoreError, StoreKey<Name> | R>;
 } = dual(
   3,
-  Effect.fn(function* <R>(self: PropertyExpression, value: unknown, ontology: Ontology<string, R>) {
+  Effect.fn(function* <R>(
+    given: PropertyExpression,
+    value: unknown,
+    ontology: Ontology<string, R>,
+  ) {
+    const self = termOf(given);
     const store = yield* ontology.Store;
     const allowed = yield* readableOf(ontology, domainOf(self));
     const found = yield* store.subjects(self, value);

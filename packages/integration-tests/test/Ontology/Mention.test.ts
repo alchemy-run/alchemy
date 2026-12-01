@@ -28,7 +28,7 @@ class Caller extends Domain.RequestContext<Caller>()(
 ) {}
 
 /** A customer reads what they hold, and themselves; support reads anything. */
-const Bank = Ontology.Graph("Bank", {
+class Bank extends Ontology.Graph("Bank", {
   ...terms,
   readable: [
     Ontology.readable(
@@ -46,7 +46,7 @@ const Bank = Ontology.Graph("Bank", {
       }),
     ),
   ],
-});
+}) {}
 
 class Smart extends AI.Model<Smart>()("smart") {}
 

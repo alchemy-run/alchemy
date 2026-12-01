@@ -24,6 +24,7 @@ import {
   type PropertyExpression,
   type AllValuesFrom,
   type SomeValuesFrom,
+  termOf,
   toClass,
   type UnionOf,
 } from "./Expression.ts";
@@ -35,11 +36,11 @@ import {
  *
  * **Example:** A class computed from an expression
  * ```typescript
- * export const Overdrawn = Ontology.Class("Overdrawn").pipe(
+ * export class Overdrawn extends Ontology.Class("Overdrawn").pipe(
  *   Ontology.equivalentTo(
  *     Ontology.and(Account, Ontology.some(Balance, Cents.check(Schema.isLessThan(0)))),
  *   ),
- * );
+ * ) {}
  * ```
  */
 export const make = <const Name extends string>(
@@ -182,7 +183,11 @@ export const some: {
     filler: C & Fits<C, R>,
   ): SomeValuesFrom<D>;
 } = dual(2, (property: PropertyExpression, filler: ClassInput) =>
-  classNode<SomeValuesFrom>({ _tag: "SomeValuesFrom", property, filler: toClass(filler) }),
+  classNode<SomeValuesFrom>({
+    _tag: "SomeValuesFrom",
+    property: termOf(property),
+    filler: toClass(filler),
+  }),
 );
 
 /**
@@ -199,7 +204,11 @@ export const only: {
     filler: C & Fits<C, R>,
   ): AllValuesFrom<D>;
 } = dual(2, (property: PropertyExpression, filler: ClassInput) =>
-  classNode<AllValuesFrom>({ _tag: "AllValuesFrom", property, filler: toClass(filler) }),
+  classNode<AllValuesFrom>({
+    _tag: "AllValuesFrom",
+    property: termOf(property),
+    filler: toClass(filler),
+  }),
 );
 
 /** The individuals with this value of the property (OWL `ObjectHasValue`, Manchester `value`). */
@@ -211,12 +220,12 @@ export const value: {
   ) => HasValue<D>;
   <D, R>(property: PropertyExpression<D, R>, value: R): HasValue<D>;
 } = dual(2, (property: PropertyExpression, value: unknown) =>
-  classNode<HasValue>({ _tag: "HasValue", property, value }),
+  classNode<HasValue>({ _tag: "HasValue", property: termOf(property), value }),
 );
 
 /** The individuals the property relates to themselves (OWL `ObjectHasSelf`). */
 export const self = <D, R>(property: PropertyExpression<D, R>): HasSelf<D> =>
-  classNode<HasSelf<D>>({ _tag: "HasSelf", property });
+  classNode<HasSelf<D>>({ _tag: "HasSelf", property: termOf(property) });
 
 const cardinality = (tag: Cardinality["_tag"]) =>
   dual(
@@ -224,7 +233,7 @@ const cardinality = (tag: Cardinality["_tag"]) =>
     (property: PropertyExpression, count: number, filler?: ClassInput) =>
       classNode<Cardinality>({
         _tag: tag,
-        property,
+        property: termOf(property),
         cardinality: count,
         filler: filler === undefined ? undefined : toClass(filler),
       }),

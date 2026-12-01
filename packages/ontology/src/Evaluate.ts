@@ -17,6 +17,7 @@ import {
   type NamedProperty,
   type PropertyExpression,
   satisfies,
+  termOf,
 } from "./Expression.ts";
 import type { Terms } from "./Vocabulary.ts";
 
@@ -409,10 +410,19 @@ export const evaluate = (ontology: Terms, facts: Facts): Evaluation => {
   };
 
   return {
-    members: membersOf,
-    has,
-    values: (property, subject) => pairsOf(property).values(subject),
-    subjects: (property, value) => pairsOf(property).subjects(value),
+    members: (expression) => {
+      const term = termOf(expression);
+      return membersOf(term);
+    },
+    has: (expression, individual) => has(termOf(expression), individual),
+    values: (property, subject) => {
+      const term = termOf(property);
+      return pairsOf(term).values(subject);
+    },
+    subjects: (property, value) => {
+      const term = termOf(property);
+      return pairsOf(term).subjects(value);
+    },
     violations,
   };
 };
@@ -453,6 +463,7 @@ export const kindsOf = (
       }
     }
   };
-  visit(expression);
+  const term = termOf(expression);
+  visit(term);
   return [...found.values()];
 };

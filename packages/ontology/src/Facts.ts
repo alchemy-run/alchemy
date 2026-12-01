@@ -15,7 +15,7 @@ import * as DomainProjection from "@alchemy.run/domain/Projection";
 import type * as View from "@alchemy.run/domain/View";
 import * as Effect from "effect/Effect";
 import { dual } from "effect/Function";
-import type { NamedProperty } from "./Expression.ts";
+import { type NamedProperty, termOf } from "./Expression.ts";
 import { type AssertedBy as Stated, withSource } from "./Property.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
@@ -53,10 +53,10 @@ type Fits<P extends AnyProperty, V> = [Exclude<V, undefined>] extends [P["Range"
  *
  * **Example:** An account's outflow today, from the view that sums it
  * ```typescript
- * export const OutflowToday = Ontology.Property("OutflowToday", Account, Cents).pipe(
+ * export class OutflowToday extends Ontology.Property("OutflowToday", Account, Cents).pipe(
  *   Ontology.functional,
  *   Facts.readFrom(DailyOutflow, (state) => state.total),
- * );
+ * ) {}
  * ```
  */
 export const readFrom: {
@@ -125,7 +125,8 @@ export const Projection = <const Name extends string, S extends Aggregate.Any | 
   name: Name,
   given: { readonly from: S; readonly properties: ReadonlyArray<AnyProperty> },
 ): FactsProjection<Name, S> => {
-  const { from, properties } = given;
+  const { from } = given;
+  const properties = given.properties.map(termOf);
   // A property may also be stated by other aggregates: only this source's are read here.
   const sources = () =>
     properties.flatMap((property) =>

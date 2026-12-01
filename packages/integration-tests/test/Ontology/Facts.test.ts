@@ -80,45 +80,45 @@ class Outflow extends Domain.View("Outflow", {
 
 // ---------------------------------------------------------------- its ontology
 
-const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
+class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
   Ontology.functional,
   Ontology.on(AccountOpened, (event) => event.customerId),
   Ontology.on(AccountClosed, () => undefined),
-);
-const Balance = Ontology.Property("Balance", Account, Cents).pipe(
+) {}
+class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
   Ontology.functional,
   Ontology.on(MoneyMoved, (event) => event.balanceAfter),
-);
-const Named = Ontology.Property("Named", Customer, Schema.String).pipe(
+) {}
+class Named extends Ontology.Property("Named", Customer, Schema.String).pipe(
   Ontology.on(CustomerRegistered, (event) => event.name),
-);
-const TotalOutflow = Ontology.Property("TotalOutflow", Account, Cents).pipe(
+) {}
+class TotalOutflow extends Ontology.Property("TotalOutflow", Account, Cents).pipe(
   Ontology.functional,
   Facts.readFrom(Outflow, (state) => state.total),
-);
+) {}
 
-const Overdrawn = Ontology.Class("Overdrawn").pipe(
+class Overdrawn extends Ontology.Class("Overdrawn").pipe(
   Ontology.equivalentTo(
     Ontology.and(Account, Ontology.some(Balance, Cents.check(Schema.isLessThan(0)))),
   ),
-);
-const HighOutflow = Ontology.Class("HighOutflow").pipe(
+) {}
+class HighOutflow extends Ontology.Class("HighOutflow").pipe(
   Ontology.equivalentTo(
     Ontology.and(
       Account,
       Ontology.some(TotalOutflow, Cents.check(Schema.isGreaterThanOrEqualTo(500))),
     ),
   ),
-);
-const Busy = Ontology.Class("Busy").pipe(
+) {}
+class Busy extends Ontology.Class("Busy").pipe(
   Ontology.equivalentTo(Ontology.and(Customer, Ontology.min(Ontology.inverse(HeldBy), 2, Account))),
-);
+) {}
 
-const BankOntology = Ontology.Graph("Bank", {
+class BankOntology extends Ontology.Graph("Bank", {
   namespace: "https://acme.example/bank#",
   classes: [Overdrawn, HighOutflow, Busy],
   properties: [HeldBy, Balance, Named, TotalOutflow],
-});
+}) {}
 
 class AccountFacts extends Facts.Projection("AccountFacts", {
   from: Account,
