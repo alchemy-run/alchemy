@@ -1,6 +1,6 @@
 /**
  * An ontology's facts from a `@alchemy.run/domain` model: say which event
- * states each property, and a projection keeps the ontology's store up to
+ * states each property (`Ontology.on`), and a projection keeps the ontology's store up to
  * date.
  *
  * ```typescript
@@ -16,15 +16,11 @@ import type * as View from "@alchemy.run/domain/View";
 import * as Effect from "effect/Effect";
 import { dual } from "effect/Function";
 import type { NamedProperty } from "./Expression.ts";
-import { withSource } from "./Property.ts";
+import { type AssertedBy as Stated, withSource } from "./Property.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
-/** A property's value is stated by an event of the aggregate it is a property of. */
-interface AssertedBy {
-  readonly _tag: "AssertedBy";
-  readonly event: Event.Any;
-  readonly value: (event: never) => unknown;
-}
+/** A property's value is stated by an event of the aggregate it is a property of (`Ontology.on`). */
+type AssertedBy = Stated & { readonly event: Event.Any };
 
 /** A property's value is read from the state of a view keyed by what it is a property of. */
 interface ReadFrom {
@@ -46,34 +42,6 @@ type AnyProperty = NamedProperty<string, any, any>;
 type Fits<P extends AnyProperty, V> = [Exclude<V, undefined>] extends [P["Range"]]
   ? unknown
   : never;
-
-/**
- * An event states the property: the aggregate instance that recorded it has
- * the value `value` returns, or no value when it returns `undefined`. The
- * event must be one of the aggregate the property is a property of.
- *
- * **Example:** Opening an account says who holds it; closing it takes that back
- * ```typescript
- * export const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
- *   Ontology.functional,
- *   Facts.assertedBy(AccountOpened, (event) => event.customerId),
- *   Facts.assertedBy(AccountClosed, () => undefined),
- * );
- * ```
- */
-export const assertedBy: {
-  <E extends Event.Any, V>(
-    event: E,
-    value: (event: InstanceType<E>) => V,
-  ): <P extends AnyProperty>(self: P & Fits<P, V>) => P;
-  <P extends AnyProperty, E extends Event.Any, V>(
-    self: P,
-    event: E,
-    value: ((event: InstanceType<E>) => V) & Fits<P, V>,
-  ): P;
-} = dual(3, (self: AnyProperty, event: Event.Any, value: (event: never) => unknown) =>
-  withSource(self, { _tag: "AssertedBy", event, value } satisfies AssertedBy),
-);
 
 /**
  * The property is read from a view's state: after each event the view
@@ -139,7 +107,7 @@ const emittedBy = (view: View.Any): ReadonlyArray<Event.Any> => {
 
 /**
  * A projection that keeps properties up to date from one aggregate, or one
- * view: for each event, it states the value each property's `assertedBy` or
+ * view: for each event, it states the value each property's `on` or
  * `readFrom` gives. List it in the model's `projections`, and provide its
  * Layer with `Facts.toLayer`.
  *

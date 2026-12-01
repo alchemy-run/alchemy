@@ -54,6 +54,7 @@ export {
   inverseOf,
   irreflexive,
   make as Property,
+  on,
   subPropertyOf,
   superPropertyOf,
   symmetric,

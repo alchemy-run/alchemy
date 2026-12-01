@@ -81,15 +81,15 @@ class Outflow extends Domain.View("Outflow", {
 
 const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
   Ontology.functional,
-  Facts.assertedBy(AccountOpened, (event) => event.customerId),
-  Facts.assertedBy(AccountClosed, () => undefined),
+  Ontology.on(AccountOpened, (event) => event.customerId),
+  Ontology.on(AccountClosed, () => undefined),
 );
 const Balance = Ontology.Property("Balance", Account, Cents).pipe(
   Ontology.functional,
-  Facts.assertedBy(MoneyMoved, (event) => event.balanceAfter),
+  Ontology.on(MoneyMoved, (event) => event.balanceAfter),
 );
 const Named = Ontology.Property("Named", Customer, Schema.String).pipe(
-  Facts.assertedBy(CustomerRegistered, (event) => event.name),
+  Ontology.on(CustomerRegistered, (event) => event.name),
 );
 const TotalOutflow = Ontology.Property("TotalOutflow", Account, Cents).pipe(
   Ontology.functional,
@@ -245,7 +245,7 @@ describe("Ontology facts from a Domain model", { tags: ["unit", "local"] }, () =
   it("a value outside the property's range is a type error", () => {
     Ontology.Property("HeldBy", Account, Customer).pipe(
       // @ts-expect-error an amount is not a customer
-      Facts.assertedBy(MoneyMoved, (event) => event.amount),
+      Ontology.on(MoneyMoved, (event) => event.amount),
     );
     Ontology.Property("Balance", Account, Cents).pipe(
       // @ts-expect-error a customer id is not an amount

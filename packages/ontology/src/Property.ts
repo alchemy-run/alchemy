@@ -132,6 +132,54 @@ export const inverseOf: {
   ): P;
 } = dual(2, (self: NamedProperty, other: PropertyExpression) => add(self, "inverseOf", other));
 
+/** An event class of `@alchemy.run/domain`, read by its shape. */
+export type EventLike = (abstract new (...args: any) => any) & { readonly tag: string };
+
+/** A property's value is stated by an event. @internal */
+export interface AssertedBy {
+  readonly _tag: "AssertedBy";
+  readonly event: EventLike;
+  readonly value: (event: never) => unknown;
+}
+
+/** Refuses a value that is not of the property's range. */
+type InRange<P extends NamedProperty<string, any, any>, V> = [Exclude<V, undefined>] extends [
+  P["Range"],
+]
+  ? unknown
+  : never;
+
+/**
+ * Say which event sets the property: when the event is recorded on an
+ * aggregate instance, the instance has the value `value` returns, or no
+ * value when it returns `undefined`. The event must be one of the aggregate
+ * the property is a property of.
+ *
+ * **Example:** Opening an account says who holds it; closing it takes that back
+ * ```typescript
+ * export const HeldBy = Ontology.Property("HeldBy", Account, Customer).pipe(
+ *   Ontology.functional,
+ *   Ontology.on(AccountOpened, (event) => event.customerId),
+ *   Ontology.on(AccountClosed, () => undefined),
+ * );
+ * ```
+ */
+export const on: {
+  <E extends EventLike, V>(
+    event: E,
+    value: (event: InstanceType<E>) => V,
+  ): <P extends NamedProperty<string, any, any>>(self: P & InRange<P, V>) => P;
+  <P extends NamedProperty<string, any, any>, E extends EventLike, V>(
+    self: P,
+    event: E,
+    value: ((event: InstanceType<E>) => V) & InRange<P, V>,
+  ): P;
+} = dual(
+  3,
+  (self: NamedProperty<string, any, any>, event: EventLike, value: (event: never) => unknown) =>
+    withSource(self, { _tag: "AssertedBy", event, value } satisfies AssertedBy),
+);
+
 /** Say where a property's pairs come from. Read by whatever binds the ontology to data. @internal */
 export const withSource = <P extends NamedProperty<string, any, any>>(
   self: P,
