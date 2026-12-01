@@ -53,7 +53,10 @@ const identity = yield* SES.EmailIdentity("Sender", {
 ```
 
 Each token in `identity.dkimTokens` is published as
-`{token}._domainkey.mail.example.com CNAME {token}.dkim.amazonses.com`.
+`{token}._domainkey.mail.example.com CNAME {token}.{identity.dkimSigningHostedZone}`.
+The target zone depends on the region and partition (`dkim.amazonses.com`,
+`dkim.eu-south-1.amazonses.com`, `dkim.eusc-de-east-1.amazonses.eu`, …), so
+read it from `dkimSigningHostedZone` instead of hardcoding it.
 For an address identity (`hello@example.com` instead of a domain),
 SES emails a verification link and there are no DKIM records to
 publish. The identity is usable once `verificationStatus` reaches

@@ -56,6 +56,7 @@ test.provider(
       // sandbox: DKIM tokens are returned immediately, verification stays
       // pending — never block on VerificationStatus=SUCCESS.
       expect(identity.dkimTokens).toHaveLength(3);
+      expect(identity.dkimSigningHostedZone).toMatch(/^dkim\./);
       expect(identity.verifiedForSendingStatus).toBe(false);
 
       // out-of-band verification via distilled
@@ -63,6 +64,7 @@ test.provider(
         EmailIdentity: TEST_DOMAIN,
       });
       expect(observed.IdentityType).toBe("DOMAIN");
+      expect(identity.dkimSigningHostedZone).toBe(observed.DkimAttributes?.SigningHostedZone);
       const tags = Object.fromEntries((observed.Tags ?? []).map((t) => [t.Key, t.Value]));
       expect(tags.Environment).toBe("test");
       expect(tags["alchemy::id"]).toBe("DomainIdentity");

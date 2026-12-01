@@ -82,16 +82,18 @@ test.provider.skipIf(GATED)(
               emailIdentity: domain,
             });
             const dkim = (index: number) =>
-              Output.all(identity.dkimTokens).pipe(Output.map(([tokens]) => tokens[index]!));
+              Output.all(identity.dkimTokens, identity.dkimSigningHostedZone).pipe(
+                Output.map(([tokens, zone]) => ({ token: tokens[index]!, zone: zone! })),
+              );
             // DNS records carry no ownership tags, so adopt-by-name is the
             // standing-zone convention (see DnsRecord.test.ts) — it also
             // converges over records orphaned by an interrupted run.
             for (const index of [0, 1, 2]) {
               yield* Cloudflare.DNS.Record(`Dkim${index}`, {
                 zoneId,
-                name: dkim(index).pipe(Output.map((token) => `${token}._domainkey.${domain}`)),
+                name: dkim(index).pipe(Output.map(({ token }) => `${token}._domainkey.${domain}`)),
                 type: "CNAME",
-                content: dkim(index).pipe(Output.map((token) => `${token}.dkim.amazonses.com`)),
+                content: dkim(index).pipe(Output.map(({ token, zone }) => `${token}.${zone}`)),
                 ttl: 60,
               }).pipe(adopt(true));
             }
