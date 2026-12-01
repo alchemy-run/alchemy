@@ -45,10 +45,11 @@ import * as Semaphore from "effect/Semaphore";
  * workflow. Bumping this pin (with a new `x.y.z-alchemy.N` tag) is how an
  * emulator change reaches users.
  */
-export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.4";
+export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.6";
 
 /** Default gateway port (LocalStack-compatible). */
-export const DEFAULT_FLOCI_PORT = 4566;
+export { DEFAULT_FLOCI_PORT } from "./FlociConstants.ts";
+import { DEFAULT_FLOCI_PORT } from "./FlociConstants.ts";
 
 /**
  * ELB listener ports published on the managed container. Floci's ELBv2
