@@ -21,7 +21,13 @@ import {
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
 import { isModel, type AnyModel, type ModelClass } from "./Model.ts";
 import type { SessionState } from "./Session.ts";
-import { stateOf, stateStoreOf, type AnyState, type StateOf, type StateStore } from "./State.ts";
+import {
+  threadStateOf,
+  threadStateStoreOf,
+  type AnyThreadState,
+  type ThreadStateOf,
+  type ThreadStateStore,
+} from "./ThreadState.ts";
 import {
   isToolGroup,
   ownTool,
@@ -182,13 +188,13 @@ export interface Session {
     options?: SendOptions,
   ) => Effect.Effect<Reply, NotStarted | HarnessError, RuntimeContext>;
   /**
-   * The session's value of a declared state (`AI.State`): what its tools
+   * The session's value of a declared state (`AI.ThreadState`): what its tools
    * read and write as `Phase.get` and `Phase.set`. A session nobody started
    * has the state's `initial`.
    */
-  readonly state: <S extends AnyState>(
+  readonly state: <S extends AnyThreadState>(
     state: S,
-  ) => StateOf<S["spec"]["initial"], NotStarted | HarnessError>;
+  ) => ThreadStateOf<S["spec"]["initial"], NotStarted | HarnessError>;
 }
 
 /** What starting a session takes. */
@@ -244,7 +250,7 @@ export type ProcessService<As = never> = ProcessClient<As> & {
   /** @internal Where the session with this key keeps its state. */
   readonly "~state"?: (
     key: string,
-  ) => Effect.Effect<StateStore["Service"], NotStarted | HarnessError, RuntimeContext>;
+  ) => Effect.Effect<ThreadStateStore["Service"], NotStarted | HarnessError, RuntimeContext>;
 };
 
 /** A process declared by name, as a host reads it. */
@@ -856,7 +862,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       Effect.gen(function* () {
         const engine = yield* harness.open;
         // A tool call carries the session's id, so its state is kept under it.
-        return stateStoreOf(engine.values, yield* (yield* started(key)).open());
+        return threadStateStoreOf(engine.values, yield* (yield* started(key)).open());
       });
 
     service = {
@@ -931,11 +937,11 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
   });
 
 /** A declared state over a store that is found on each use, and may not be. */
-const stateIn = <S extends AnyState, E>(
+const stateIn = <S extends AnyThreadState, E>(
   declared: S,
-  store: Effect.Effect<StateStore["Service"], E, RuntimeContext>,
-): StateOf<S["spec"]["initial"], E> =>
-  stateOf(
+  store: Effect.Effect<ThreadStateStore["Service"], E, RuntimeContext>,
+): ThreadStateOf<S["spec"]["initial"], E> =>
+  threadStateOf(
     Effect.flatMap(store, (found) => declared.in(found)),
     {
       set: (value) => Effect.flatMap(store, (found) => declared.in(found).set(value)),
@@ -1087,7 +1093,7 @@ const hostedAs = (name: string): Hosted => {
           state: (declared) =>
             stateIn(
               declared,
-              Effect.succeed<StateStore["Service"]>({
+              Effect.succeed<ThreadStateStore["Service"]>({
                 get: (stored) =>
                   Effect.orDie(
                     Effect.map(call<string | null>(key, "stateGet", stored), (value) =>

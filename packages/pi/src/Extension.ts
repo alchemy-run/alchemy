@@ -1,5 +1,5 @@
 import type { Sandbox } from "@alchemy.run/ai/Sandbox";
-import type { StateStore } from "@alchemy.run/ai/State";
+import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { JsonObject, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import type { ConversationId } from "@earendil-works/pi-durable";
@@ -21,9 +21,9 @@ export interface ExtensionSpec {
 
 /**
  * Services an extension's sections and hooks may use. Each runs for one
- * conversation, so `AI.State` is that conversation's state.
+ * conversation, so `AI.ThreadState` is that conversation's state.
  */
-export type ExtensionServices = Exclude<ToolServices, Sandbox> | StateStore;
+export type ExtensionServices = Exclude<ToolServices, Sandbox> | ThreadStateStore;
 
 /** The input a dynamic section renders from. */
 export interface SectionInput {

@@ -73,7 +73,7 @@ export class Clock extends Pi.Extension<Clock>()(
 
 ## Read a conversation's state
 
-A section and a hook each run for one conversation, so an [`AI.State`](/ai/state) is that conversation's value. A section that says which phase the conversation is in:
+A section and a hook each run for one conversation, so an [`AI.ThreadState`](/ai/thread-state) is that conversation's value. A section that says which phase the conversation is in:
 
 ```typescript title="src/extensions.ts"
 import * as Pi from "@alchemy.run/pi";

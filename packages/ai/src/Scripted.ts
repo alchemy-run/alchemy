@@ -6,7 +6,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { ProcessService, ProcessTag, Session } from "./Process.ts";
 import type { SessionEntry, SessionEvent, SessionItem, SessionState } from "./Session.ts";
-import { StateStore, stateStoreOf } from "./State.ts";
+import { ThreadStateStore, threadStateStoreOf } from "./ThreadState.ts";
 
 /** One message a scripted session is answering. */
 export interface Turn {
@@ -25,7 +25,7 @@ export interface Turn {
  *
  * `answer` is where the test does what a session would have done with its
  * tools: send the commands the prose mentions, and read and write the
- * session's state (`AI.State`).
+ * session's state (`AI.ThreadState`).
  *
  * **Example:** A Triage that labels every issue a bug
  * ```typescript
@@ -51,7 +51,7 @@ export interface Turn {
 export const scripted = <Service, R = never>(
   process: ProcessTag<Service, string, any>,
   build: Effect.Effect<
-    (turn: Turn) => Effect.Effect<string, never, RuntimeContext | StateStore>,
+    (turn: Turn) => Effect.Effect<string, never, RuntimeContext | ThreadStateStore>,
     never,
     R
   >,
@@ -68,8 +68,8 @@ export const scripted = <Service, R = never>(
         put: (key: string, value: string) => Effect.sync(() => void stored.set(key, value)),
       };
       const make = (key: string): Session => {
-        const store = stateStoreOf(values, key);
-        const state = <A>(declared: { readonly in: (store: StateStore["Service"]) => A }) =>
+        const store = threadStateStoreOf(values, key);
+        const state = <A>(declared: { readonly in: (store: ThreadStateStore["Service"]) => A }) =>
           declared.in(store);
         const items: Array<SessionEntry> = [];
         const seen = new Set<string>();
@@ -100,7 +100,11 @@ export const scripted = <Service, R = never>(
             yield* publish(status());
             yield* keep({ type: "user", text });
             // `answer` stands in for the session's tools, so it has the session's state.
-            const reply = yield* Effect.provideService(answer({ key, text }), StateStore, store);
+            const reply = yield* Effect.provideService(
+              answer({ key, text }),
+              ThreadStateStore,
+              store,
+            );
             yield* keep({ type: "assistant", text: reply, toolCalls: [] });
             working--;
             yield* publish(status());
@@ -158,7 +162,7 @@ export const scripted = <Service, R = never>(
           return session;
         },
         "~exists": (key: string) => Effect.sync(() => sessions.has(key)),
-        "~state": (key: string) => Effect.succeed(stateStoreOf(values, key)),
+        "~state": (key: string) => Effect.succeed(threadStateStoreOf(values, key)),
       } satisfies ProcessService<any>;
     }),
   );

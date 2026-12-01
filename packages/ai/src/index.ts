@@ -80,14 +80,14 @@ export {
 } from "./McpServer.ts";
 export { Bash, CodingTools, Edit, Glob, Grep, Read, Write } from "./CodingTools.ts";
 export {
-  isState,
-  State,
-  StateStore,
-  type AnyState,
-  type StateClass,
-  type StateOf,
-  type StateSpec,
-} from "./State.ts";
+  isThreadState,
+  ThreadState,
+  ThreadStateStore,
+  type AnyThreadState,
+  type ThreadStateClass,
+  type ThreadStateOf,
+  type ThreadStateSpec,
+} from "./ThreadState.ts";
 export {
   isTool,
   isToolTag,

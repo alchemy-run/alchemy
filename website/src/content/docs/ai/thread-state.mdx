@@ -1,9 +1,9 @@
 ---
-title: State
-description: Declare typed state a session keeps beside its transcript with AI.State. Tools read and write it, the code that holds the session reads and writes it from outside, and the model never sees it.
+title: Thread state
+description: Declare typed state a session keeps beside its transcript with AI.ThreadState. Tools read and write it, the code that holds the session reads and writes it from outside, and the model never sees it.
 ---
 
-A session's transcript is what the model said and read. Its state is what your code knows about the session: the phase it is in, what it has already done. `AI.State` declares one piece of it.
+A session's transcript is what the model said and read. Its state is what your code knows about the session: the phase it is in, what it has already done. `AI.ThreadState` declares one piece of it.
 
 ## Declare a state
 
@@ -13,7 +13,7 @@ A state has a name, a schema, and the value a new session starts with:
 import * as AI from "@alchemy.run/ai";
 import * as Schema from "effect/Schema";
 
-export class Phase extends AI.State("phase", {
+export class Phase extends AI.ThreadState("phase", {
   schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
   initial: { phase: "research" },
 }) {}
@@ -87,7 +87,7 @@ import * as AI from "@alchemy.run/ai";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export class Sources extends AI.State("sources", {
+export class Sources extends AI.ThreadState("sources", {
   schema: Schema.Struct({ found: Schema.Number }),
   initial: { found: 0 },
 }) {}

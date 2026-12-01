@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { recording } from "./fixtures/recording.ts";
 
 /** The phase a session is in, and how often it moved on. */
-class Phase extends AI.State("phase", {
+class Phase extends AI.ThreadState("phase", {
   schema: Schema.Struct({
     phase: Schema.Literals(["research", "draft", "publish"]),
     moves: Schema.Number,
@@ -17,7 +17,7 @@ class Phase extends AI.State("phase", {
 }) {}
 
 /** A value whose stored form differs from the one code holds. */
-class Deadline extends AI.State("deadline", {
+class Deadline extends AI.ThreadState("deadline", {
   schema: Schema.Struct({ at: Schema.DateTimeUtcFromString }),
   initial: { at: Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2026-01-01T00:00:00Z") },
 }) {}

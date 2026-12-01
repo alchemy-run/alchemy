@@ -91,7 +91,7 @@ const Stall = AI.Tool(
 );
 
 /** The phase a session is in: state kept beside its transcript. */
-class Phase extends AI.State("phase", {
+class Phase extends AI.ThreadState("phase", {
   schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
   initial: { phase: "research" },
 }) {}

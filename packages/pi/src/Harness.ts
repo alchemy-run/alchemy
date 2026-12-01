@@ -9,7 +9,12 @@ import {
 } from "@alchemy.run/ai/McpServer";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
-import { StateStore, stateStoreOf, type AnyState, type StateOf } from "@alchemy.run/ai/State";
+import {
+  ThreadStateStore,
+  threadStateStoreOf,
+  type AnyThreadState,
+  type ThreadStateOf,
+} from "@alchemy.run/ai/ThreadState";
 import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -246,11 +251,11 @@ export interface Conversation {
    */
   readonly removeSandbox: Effect.Effect<void, PiError, RuntimeContext>;
   /**
-   * The conversation's value of a declared state (`AI.State`): what its
+   * The conversation's value of a declared state (`AI.ThreadState`): what its
    * tools, and an extension's sections and hooks, read and write as
    * `yield* Phase` and `Phase.set`.
    */
-  readonly state: <S extends AnyState>(state: S) => StateOf<S["spec"]["initial"]>;
+  readonly state: <S extends AnyThreadState>(state: S) => ThreadStateOf<S["spec"]["initial"]>;
   /** Pi's own handle, for what this view doesn't cover. */
   readonly raw: Effect.Effect<PiConversation, PiError, RuntimeContext>;
 }
@@ -384,7 +389,7 @@ export const Harness = <
     const storage = yield* (yield* Storage).instance;
     // Where each conversation's state is kept: beside the harness's tables.
     const values: EngineValues = storage.values ?? memoryValues();
-    const stateOf = (conversationId: string) => stateStoreOf(values, conversationId);
+    const stateOf = (conversationId: string) => threadStateStoreOf(values, conversationId);
     // Where tools find files and a shell: the harness's own `AI.Sandboxes`,
     // or the one a coding tool's Layer was given. A harness without either
     // runs only tools that need neither.
@@ -598,10 +603,14 @@ export const Harness = <
                 runTool,
                 stateOf,
               );
-        /** Run a section or a hook for one conversation: `AI.State` is that conversation's. */
+        /** Run a section or a hook for one conversation: `AI.ThreadState` is that conversation's. */
         const runHook = <A>(effect: Effect.Effect<A, never, any>, conversationId: unknown) =>
           Effect.runPromiseWith(
-            Context.add(base as Context.Context<any>, StateStore, stateOf(String(conversationId))),
+            Context.add(
+              base as Context.Context<any>,
+              ThreadStateStore,
+              stateOf(String(conversationId)),
+            ),
           )(effect);
 
         const baseExtension: PiExtension = {

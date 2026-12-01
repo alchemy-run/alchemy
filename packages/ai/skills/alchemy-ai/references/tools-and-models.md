@@ -113,11 +113,11 @@ More: [Back it with an LLM](https://alchemy.run/ai/models#back-it-with-an-llm), 
 
 ## State a session keeps
 
-`AI.State` is typed state every session has, stored beside its transcript. The model never reads it.
+`AI.ThreadState` is typed state every session has, stored beside its transcript. The model never reads it.
 
 ```typescript
 // src/Phase.state.ts
-export class Phase extends AI.State("phase", {
+export class Phase extends AI.ThreadState("phase", {
   schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
   initial: { phase: "research" },
 }) {}
@@ -133,7 +133,7 @@ export const AdvanceLive = Advance.make(
 yield* engineer.get(taskId).state(Phase).update((state) => ({ ...state, phase: "publish" }));
 ```
 
-More: [State](https://alchemy.run/ai/state), [Read and write it from outside](https://alchemy.run/ai/state#read-and-write-it-from-outside).
+More: [Thread state](https://alchemy.run/ai/thread-state), [Read and write it from outside](https://alchemy.run/ai/thread-state#read-and-write-it-from-outside).
 
 ## An MCP server
 

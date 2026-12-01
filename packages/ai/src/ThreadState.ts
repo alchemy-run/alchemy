@@ -15,15 +15,15 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-const StateTypeId = "~alchemy/AI/State" as const;
+const ThreadStateTypeId = "~alchemy/AI/ThreadState" as const;
 
 /**
  * The state of the session being answered. A harness provides it to every
  * tool call, with what it stores already narrowed to that call's session.
- * `AI.State` reads and writes through it.
+ * `AI.ThreadState` reads and writes through it.
  */
-export class StateStore extends Context.Service<
-  StateStore,
+export class ThreadStateStore extends Context.Service<
+  ThreadStateStore,
   {
     /** The stored value of the state named `name`, as JSON. */
     readonly get: (name: string) => Effect.Effect<string | undefined, never, RuntimeContext>;
@@ -38,10 +38,10 @@ export class StateStore extends Context.Service<
       next: string,
     ) => Effect.Effect<boolean, never, RuntimeContext>;
   }
->()("AI.StateStore") {}
+>()("AI.ThreadStateStore") {}
 
 /** Small values kept beside a harness's sessions: where their state is stored. */
-export interface StateValues {
+export interface ThreadStateValues {
   readonly get: (key: string) => Effect.Effect<string | undefined, unknown, RuntimeContext>;
   readonly put: (key: string, value: string) => Effect.Effect<void, unknown, RuntimeContext>;
 }
@@ -51,11 +51,14 @@ const locks = new WeakMap<object, Map<string, Semaphore.Semaphore>>();
 
 /**
  * The state of the session `id`, kept in a harness's values. A harness
- * provides it (as `AI.StateStore`) to each tool call of that session.
+ * provides it (as `AI.ThreadStateStore`) to each tool call of that session.
  *
  * @internal
  */
-export const stateStoreOf = (values: StateValues, id: string): StateStore["Service"] => {
+export const threadStateStoreOf = (
+  values: ThreadStateValues,
+  id: string,
+): ThreadStateStore["Service"] => {
   const key = (name: string) => `state:${id}:${name}`;
   /** One writer at a time to each stored value, so a swap compares and stores as one step. */
   const alone = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) => {
@@ -81,7 +84,7 @@ export const stateStoreOf = (values: StateValues, id: string): StateStore["Servi
 };
 
 /** What a state declares: the shape of its value, and what a new session starts with. */
-export interface StateSpec<S extends Schema.Top> {
+export interface ThreadStateSpec<S extends Schema.Top> {
   /** The value's schema. It is stored as the JSON this schema encodes to. */
   readonly schema: S;
   /** What a session that never wrote the state has. */
@@ -92,7 +95,11 @@ export interface StateSpec<S extends Schema.Top> {
  * One session's value of a state. Yield it to read the value, or `initial`
  * when the session never wrote one; `set` replaces it and `update` changes it.
  */
-export interface StateOf<A, E = never, R = never> extends Effect.Effect<A, E, R | RuntimeContext> {
+export interface ThreadStateOf<A, E = never, R = never> extends Effect.Effect<
+  A,
+  E,
+  R | RuntimeContext
+> {
   /** Replace the value. */
   readonly set: (value: A) => Effect.Effect<void, E, R | RuntimeContext>;
   /**
@@ -107,39 +114,39 @@ export interface StateOf<A, E = never, R = never> extends Effect.Effect<A, E, R 
  *
  * @internal
  */
-export const stateOf = <A, E = never, R = never>(
+export const threadStateOf = <A, E = never, R = never>(
   read: Effect.Effect<A, E, NoInfer<R> | RuntimeContext>,
-  write: Pick<StateOf<A, E, NoInfer<R>>, "set" | "update">,
-): StateOf<A, E, R> => Object.assign(Object.create(read), write);
+  write: Pick<ThreadStateOf<A, E, NoInfer<R>>, "set" | "update">,
+): ThreadStateOf<A, E, R> => Object.assign(Object.create(read), write);
 
 /**
  * A declared state. Yielded inside a tool call it is the value of the session
  * whose model made the call; outside one, name the session:
  * `engineer.get(taskId).state(Phase)`.
  */
-export interface StateClass<Name extends string, S extends Schema.Top> extends StateOf<
+export interface ThreadStateClass<Name extends string, S extends Schema.Top> extends ThreadStateOf<
   S["Type"],
   never,
-  StateStore
+  ThreadStateStore
 > {
   new (_: never): { readonly "~state": Name };
-  readonly [StateTypeId]: true;
+  readonly [ThreadStateTypeId]: true;
   readonly stateName: Name;
-  readonly spec: StateSpec<S>;
+  readonly spec: ThreadStateSpec<S>;
   /**
    * The same state over a store that is given: how a harness, or the code
    * that holds a session, reaches one session's value.
    *
    * @internal
    */
-  readonly in: (store: StateStore["Service"]) => StateOf<S["Type"]>;
+  readonly in: (store: ThreadStateStore["Service"]) => ThreadStateOf<S["Type"]>;
 }
 
 /** Any declared state. */
-export type AnyState = StateClass<string, any>;
+export type AnyThreadState = ThreadStateClass<string, any>;
 
-export const isState = (u: unknown): u is AnyState =>
-  (typeof u === "object" || typeof u === "function") && u !== null && StateTypeId in u;
+export const isThreadState = (u: unknown): u is AnyThreadState =>
+  (typeof u === "object" || typeof u === "function") && u !== null && ThreadStateTypeId in u;
 
 /**
  * Declare a piece of state every session keeps: typed, stored beside the
@@ -148,7 +155,7 @@ export const isState = (u: unknown): u is AnyState =>
  * **Example:** The phase a session is in
  * ```typescript
  * // src/Phase.state.ts
- * export class Phase extends AI.State("phase", {
+ * export class Phase extends AI.ThreadState("phase", {
  *   schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
  *   initial: { phase: "research" },
  * }) {}
@@ -192,10 +199,10 @@ export const isState = (u: unknown): u is AnyState =>
  * yield* phase.update((state) => ({ ...state, phase: "publish" }));
  * ```
  */
-export const State = <const Name extends string, S extends Schema.Top>(
+export const ThreadState = <const Name extends string, S extends Schema.Top>(
   name: Name,
-  spec: StateSpec<S>,
-): StateClass<Name, S> => {
+  spec: ThreadStateSpec<S>,
+): ThreadStateClass<Name, S> => {
   type A = S["Type"];
   // Stored as the JSON the schema encodes to.
   const json = spec.schema.pipe(
@@ -207,7 +214,7 @@ export const State = <const Name extends string, S extends Schema.Top>(
   // A value that no longer decodes (its schema changed) is a defect: there is nothing the caller can do.
   const valueOf = (stored: string | undefined) =>
     stored === undefined ? Effect.succeed(spec.initial as A) : Effect.orDie(decode(stored));
-  const over = (store: StateStore["Service"]): StateOf<A> => {
+  const over = (store: ThreadStateStore["Service"]): ThreadStateOf<A> => {
     const update = (change: (value: A) => A): Effect.Effect<A, never, RuntimeContext> =>
       Effect.gen(function* () {
         const stored = yield* store.get(name);
@@ -216,25 +223,25 @@ export const State = <const Name extends string, S extends Schema.Top>(
         // Someone else wrote it in between: change what they wrote.
         return swapped ? next : yield* update(change);
       });
-    return stateOf(Effect.flatMap(store.get(name), valueOf), {
+    return threadStateOf(Effect.flatMap(store.get(name), valueOf), {
       set: (value) =>
         Effect.flatMap(Effect.orDie(encode(value)), (encoded) => store.put(name, encoded)),
       update,
     });
   };
   class Declared {
-    static readonly [StateTypeId] = true;
+    static readonly [ThreadStateTypeId] = true;
     static readonly stateName = name;
     static readonly spec = spec;
     static readonly in = over;
     static readonly set = (value: A) =>
-      Effect.flatMap(StateStore, (store) => over(store).set(value));
+      Effect.flatMap(ThreadStateStore, (store) => over(store).set(value));
     static readonly update = (change: (value: A) => A) =>
-      Effect.flatMap(StateStore, (store) => over(store).update(change));
+      Effect.flatMap(ThreadStateStore, (store) => over(store).update(change));
   }
   // Yielding the class reads the state of the session being answered.
   return Object.setPrototypeOf(
     Declared,
-    Effect.flatMap(StateStore, (store) => over(store)),
-  ) as unknown as StateClass<Name, S>;
+    Effect.flatMap(ThreadStateStore, (store) => over(store)),
+  ) as unknown as ThreadStateClass<Name, S>;
 };

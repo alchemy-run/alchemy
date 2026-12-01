@@ -1,6 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { makeHarness } from "@alchemy.run/ai/Harness";
-import { stateStoreOf } from "@alchemy.run/ai/State";
+import { threadStateStoreOf } from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
   isToolTag,
@@ -161,8 +161,8 @@ export const recording = () => {
       Effect.provideService(AI.ToolCall, { conversationId, callId }),
       // The state of the session the call belongs to, kept in the harness's values.
       Effect.provideService(
-        AI.StateStore,
-        stateStoreOf(
+        AI.ThreadStateStore,
+        threadStateStoreOf(
           {
             get: (key) => Effect.sync(() => values.get(key)),
             put: (key, value) => Effect.sync(() => void values.set(key, value)),

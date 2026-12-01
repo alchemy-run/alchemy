@@ -84,7 +84,7 @@ A field set to `null` goes back to the harness's default.
 
 ## Keep state with it
 
-`state` is a conversation's value of an [`AI.State`](/ai/state): what its tools, and an extension's sections and hooks, read as `Phase.get`.
+`state` is a conversation's value of an [`AI.ThreadState`](/ai/thread-state): what its tools, and an extension's sections and hooks, read as `Phase.get`.
 
 ```typescript
 const conversation = yield* harness.conversationByName("pr-142");

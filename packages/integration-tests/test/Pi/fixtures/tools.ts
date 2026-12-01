@@ -88,7 +88,7 @@ export class SaveNote extends AI.Tool<SaveNote>()(
 ) {}
 
 /** The phase a conversation is in: state kept beside its transcript. */
-export class Phase extends AI.State("phase", {
+export class Phase extends AI.ThreadState("phase", {
   schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
   initial: { phase: "research" },
 }) {}
