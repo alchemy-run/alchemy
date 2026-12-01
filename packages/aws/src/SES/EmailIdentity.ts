@@ -90,7 +90,8 @@ export interface EmailIdentity extends Resource<
      * `dkim.amazonses.com`, `dkim.eu-south-1.amazonses.com` or
      * `dkim.eusc-de-east-1.amazonses.eu`. It differs by region and partition,
      * so build each record's target as `{token}.{dkimSigningHostedZone}`
-     * rather than hardcoding a suffix.
+     * rather than hardcoding a suffix. `undefined` for email-address
+     * identities and for domains signed with your own DKIM key (BYODKIM).
      */
     dkimSigningHostedZone: string | undefined;
     /**
@@ -153,8 +154,9 @@ export interface EmailIdentityLookup {
  * });
  * // The target zone differs by region and partition, so read it from
  * // dkimSigningHostedZone instead of hardcoding dkim.amazonses.com.
+ * const dkim = Output.all(identity.dkimTokens, identity.dkimSigningHostedZone);
+ * // SES always issues three Easy DKIM tokens.
  * for (const index of [0, 1, 2]) {
- *   const dkim = Output.all(identity.dkimTokens, identity.dkimSigningHostedZone);
  *   yield* Cloudflare.DNS.Record(`Dkim${index}`, {
  *     zoneId,
  *     type: "CNAME",
