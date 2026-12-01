@@ -812,7 +812,7 @@ const handlersOf = (
         handlers[entry.tag] = ({ commandId, input, consistency }: CommandPayload) =>
           declared.effect(
             // oxlint-disable-next-line effecttsgo/new-schema-class -- `make` on a generic command class loses its instance type
-            aggregate.send(new entry(input), { commandId, checkInput: true }).pipe(
+            aggregate.send(new entry(input), { commandId }).pipe(
               // The events are committed. When asked to, answer once the views
               // have them, so a read after the answer includes the command.
               Effect.tap((receipt) =>

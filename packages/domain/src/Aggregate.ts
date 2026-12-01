@@ -250,7 +250,10 @@ export interface Key<Name extends string> {
  * Options for {@link Client.send}.
  */
 export interface SendOptions {
-  /** Idempotency key. A command with an already-seen id returns the original receipt. */
+  /**
+   * Idempotency key. A command with an already-seen id returns the original
+   * receipt; with another input, it fails with `CommandIdReused`.
+   */
   readonly commandId?: string;
 }
 
@@ -372,7 +375,7 @@ export interface SendMeta {
   /** Link to `trace` instead of continuing it: the command runs later (scheduled). */
   readonly link?: boolean;
   /**
-   * A fingerprint of the encoded command, when an Api's caller named the
+   * A fingerprint of the encoded command, when the caller named the
    * command id. The instance keeps it with the receipt, and a resend under
    * that id whose fingerprint differs answers `Reused` instead of the receipt.
    */
@@ -428,16 +431,19 @@ type ReplyOf<C> = C extends { readonly reply: infer R }
 export interface Client<Def extends AnyDefinition> {
   /**
    * Send a command. Succeeds with a {@link Receipt} once the resulting events
-   * are committed, or fails with one of the command's declared rejections.
+   * are committed, or fails with one of the command's declared rejections,
+   * or with `CommandIdReused` when `commandId` was sent before with another input.
    * Requires the context the command's middleware provides (e.g. the current
    * actor): an Api's middleware provides it, other senders provide it.
    */
-  readonly send: <Cmd extends InstanceOf<Def["commands"][number]>>(
+  readonly send: <Cmd extends InstanceOf<Def["commands"][number]>, O extends SendOptions = {}>(
     command: Cmd,
-    options?: SendOptions,
+    options?: O,
   ) => Effect.Effect<
     Receipt<InstanceOf<Def["events"][number]>, ReplyOf<CommandClassOf<Def, Cmd>>>,
-    InstanceOf<CommandClassOf<Def, Cmd>["rejects"][number]>,
+    | InstanceOf<CommandClassOf<Def, Cmd>["rejects"][number]>
+    // Only a caller that may name the id can reuse it.
+    | (O extends { readonly commandId?: undefined } ? never : Command.CommandIdReused),
     Command.ContextOf<CommandClassOf<Def, Cmd>>
   >;
   /**
@@ -546,15 +552,7 @@ export type Schedulable<Def extends AnyDefinition> = Extract<
 export interface ClientImpl {
   readonly send: (
     command: { readonly _tag: string },
-    options?: SendOptions & {
-      /**
-       * Fail with `CommandIdReused` when `commandId` was sent before with
-       * another input, instead of answering the first receipt. An Api's
-       * command sets it: a front end can send an id again from state it
-       * restored.
-       */
-      readonly checkInput?: boolean;
-    },
+    options?: SendOptions,
   ) => Effect.Effect<Receipt, unknown>;
   readonly schedule: (
     command: { readonly _tag: string },

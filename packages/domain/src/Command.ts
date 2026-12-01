@@ -237,9 +237,8 @@ const build = (tag: string, options: Options, rpc: Rpc.Any, annotations: Annotat
  *
  * ### Sending it once
  * Pass a `commandId`, and a resend with the same id returns the first
- * receipt instead of applying the command again. Through an Api, a resend
- * with the same id and another input fails with `CommandIdReused`, and
- * applies nothing.
+ * receipt instead of applying the command again. A resend with the same
+ * id and another input fails with `CommandIdReused`, and applies nothing.
  *
  * **Example:** An idempotent send through an Api
  * ```typescript

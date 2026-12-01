@@ -301,7 +301,7 @@ first.version === retry.version; // true
 
 Both calls return the same receipt, and the money leaves the account once. Without a `commandId`, each send gets a fresh one.
 
-An id names one command. Through an Api, a send that reuses an id with another input fails with `CommandIdReused` and applies nothing:
+An id names one command. A send that reuses an id with another input fails with `CommandIdReused` and applies nothing:
 
 ```typescript title="packages/server/test/withdrawOnce.ts"
 const other = yield* bank
@@ -310,7 +310,7 @@ const other = yield* bank
 other._tag; // "CommandIdReused"
 ```
 
-A front end that restores old state can repeat an id it already sent. Send each new command under a new id. Commands sent in process, by a [policy](/domain/policy) or a saga step that runs again, keep their first receipt.
+A front end that restores old state can repeat an id it already sent. Send each new command under a new id.
 
 Commands sent by a [policy](/domain/policy) get ids derived from the event that caused them, so a policy that runs twice for the same event sends the same commands, and each takes effect once.
 

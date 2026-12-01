@@ -431,11 +431,11 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
           expect(next.version).toBe(6);
           expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
 
-          // Sent in process, a policy or saga step that runs again keeps its first receipt.
-          const again = yield* ledgers.send(new BookMany({ id: "reused", count: 2 }), {
-            commandId: "c-2",
-          });
-          expect(again.version).toBe(6);
+          // The aggregate's own client checks the same way.
+          const direct = yield* ledgers
+            .send(new BookMany({ id: "reused", count: 2 }), { commandId: "c-2" })
+            .pipe(Effect.flip);
+          expect(direct).toMatchObject({ _tag: "CommandIdReused", commandId: "c-2" });
           expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
         }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
       { timeout: 60_000 },
