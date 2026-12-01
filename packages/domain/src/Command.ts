@@ -75,8 +75,15 @@ export type PayloadFields<F extends Fields> = {
   readonly consistency: Schema.optional<typeof Consistency>;
 };
 
-/** Where a command's events were committed: one stream, and its version after them. */
-export const Commit = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+/**
+ * Where a command's events were committed: one stream, and its version after
+ * them. `sig` is the Api's signature of the two, when it has a `ReceiptKey`.
+ */
+export const Commit = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 export type Commit = typeof Commit.Type;
 
 /**
@@ -90,6 +97,7 @@ export type SuccessFields<Reply extends Schema.Top | undefined> = {
   readonly stream: typeof Schema.String;
   readonly version: typeof Schema.Number;
   readonly commits: Schema.$Array<typeof Commit>;
+  readonly sig: Schema.optional<typeof Schema.String>;
 };
 
 /** The Effect RPC definition of a command. */
@@ -323,6 +331,8 @@ export const make = <
       stream: Schema.String,
       version: Schema.Number,
       commits: Schema.Array(Commit),
+      // The Api's signature of `stream` and `version`, when it has a `ReceiptKey`.
+      sig: Schema.optional(Schema.String),
     }),
     // A command that committed can still time out waiting for a view (`consistency: "strong"`).
     error: Schema.Union([...rejects, View.ConsistencyTimeout]),

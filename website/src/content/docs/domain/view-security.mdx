@@ -260,9 +260,24 @@ The Layer's construction runs once and may resolve services, such as a permissio
 
 A read with `atLeast` is judged on the state it finds, and again on the state after the write it waits for. `AccountSummary` holds the account's `customerId` in its own state, and its `validate` judges that field. So a customer whom a command just made the account's owner reads `AccountSummary` with that command's receipt at once.
 
-When `validate` refuses the state the read finds, the read waits at most a second for the write. If `validate` still refuses, the refusal comes when that second has passed, so the time a read takes tells nothing about a key the caller may not read.
+When `validate` refuses the state the read finds, the read waits only for writes whose receipts the Api signed, and is judged again after them. A receipt the Api didn't sign could name anyone's write, and how long its wait took would tell the caller when that write reached a key it may not read. So with no signed receipt, the refusal comes at once.
 
-The second is fixed, and a read that `validate` allows still waits up to 10 seconds before it fails with `ConsistencyTimeout`. To give up sooner, bound the read yourself:
+Give the Apis a `ReceiptKey` where they're served, and every command's receipt carries a `sig`. Every Api that reads a receipt needs the same key as the one that signed it:
+
+```typescript
+// packages/server/src/Receipts.ts
+/** Made on the first deploy and kept in the Stack's state. */
+export const ReceiptKeyLive = Layer.unwrap(
+  Effect.gen(function* () {
+    const key = yield* Alchemy.Random("ReceiptKey");
+    return Domain.SecretReceiptKey(yield* key.text);
+  }),
+);
+```
+
+`Domain.SecretReceiptKey` signs with HMAC under a secret you supply. To keep the key out of your processes, `DomainAWS.KmsReceiptKey` signs with an AWS KMS HMAC key instead. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
+
+A read waits up to 10 seconds before it fails with `ConsistencyTimeout`. To give up sooner, bound the read yourself:
 
 ```typescript
 const support = yield* SupportApi.client;
@@ -275,7 +290,7 @@ const summary = yield* bank.AccountSummary.get(accountId, { atLeast: receipt }).
 
 When the read gives up, the server stops waiting for the write too.
 
-The read waits only for the view it reads. A `validate` that looks up access in another view, such as a membership view, sees that view as it is now: the caller is refused after a second until that view has the write. Keep the fact that grants access in the state of the view being read, or send the command with `consistency: "strong"`: it answers once every view it reaches has applied it, the membership view included, so the read after it needs no `atLeast`.
+The read waits only for the view it reads. A `validate` that looks up access in another view, such as a membership view, sees that view as it is now: the caller is refused until that view has the write. Keep the fact that grants access in the state of the view being read, or send the command with `consistency: "strong"`: it answers once every view it reaches has applied it, the membership view included, so the read after it needs no `atLeast`.
 
 ```typescript
 yield* support.ChangeOwner({ accountId, customerId }, { consistency: "strong" });

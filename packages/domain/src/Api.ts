@@ -47,6 +47,7 @@ import {
 import * as Query from "./Query.ts";
 import type * as Read from "./Read.ts";
 import { nameOf, readRpcs } from "./ReadRpcs.ts";
+import { ReceiptKey } from "./ReceiptKey.ts";
 import * as RequestContext from "./RequestContext.ts";
 import type * as DomainStream from "./Stream.ts";
 import { isThunk, memo, type Thunk, withLateClass } from "./Thunk.ts";
@@ -138,8 +139,9 @@ export interface ViewClient<V extends View.Any> {
        * Left out, the read waits for the commands this client sent; `[]`
        * waits for nothing.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -178,8 +180,9 @@ export interface ViewClient<V extends View.Any> {
        * Left out, the read waits for the commands this client sent; `[]`
        * waits for nothing.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -213,8 +216,9 @@ export interface ViewClient<V extends View.Any> {
        * Left out, the read waits for the commands this client sent; `[]`
        * waits for nothing.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -237,8 +241,9 @@ export interface StreamClient<S extends DomainStream.Any> {
        * receipts). Left out, the read waits for the commands this client
        * sent; `[]` waits for nothing.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -281,8 +286,9 @@ export interface StreamClient<S extends DomainStream.Any> {
        * receipts). Left out, the read waits for the commands this client
        * sent; `[]` waits for nothing.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -685,17 +691,19 @@ const withCaughtUp = <A>(
     : rest;
 };
 
-/** How long a read waits for its `atLeast` in all, as a command's own wait does. */
+/** How long a read waits for its `atLeast`, as a command's own wait does. */
 const WAIT_TIMEOUT = Duration.seconds(10);
 
-/**
- * How long a read waits for its `atLeast` while `validate` refuses the
- * caller, and how long such a caller waits for its refusal.
- */
-const REFUSED_WAIT = Duration.seconds(1);
+/** A read's wait for some of its `atLeast`, failing with `ConsistencyTimeout` after `timeout`. */
+type WaitFn = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
 
-/** A read's wait for its `atLeast`, failing with `ConsistencyTimeout` after `timeout`. */
-type Wait = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
+/** What a read's `atLeast` asks it to wait for. */
+interface Wait {
+  /** Every write it names. */
+  readonly all: WaitFn;
+  /** The writes it names whose receipts this Api signed, or `undefined` when there are none. */
+  readonly signed: Effect.Effect<WaitFn | undefined>;
+}
 
 /**
  * Read a key for a caller, judged before anything the caller asked for
@@ -703,11 +711,11 @@ type Wait = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
  * waits for `atLeast`, the state after the wait (only if it moved).
  *
  * A caller `validate` refuses now may be let in by the write it waits for
- * (it just got access). Its read waits up to `REFUSED_WAIT` and is judged
- * again on the state after it. A caller still refused gets the refusal only
- * once `REFUSED_WAIT` has passed since the read began, so how long the read
- * takes tells it nothing about the key (#2906). The wait covers only the
- * key being read: a `validate` that reads another view judges it as it is.
+ * (it just got access). It waits only for writes whose receipts this Api
+ * signed, which it made, and is judged again on the state after them. With
+ * no such write, it is refused at once. A receipt the Api can't vouch for
+ * names a write anyone may have made, and how long its wait took would tell
+ * the caller when that write reached a key it may not read (#2906).
  */
 const judgedRead = Effect.fn(function* <A>(
   read: Effect.Effect<A, unknown>,
@@ -715,42 +723,24 @@ const judgedRead = Effect.fn(function* <A>(
   versionOf: (value: A) => number,
   wait: Wait | undefined,
 ) {
-  const started = yield* Clock.currentTimeNanos;
   const current = yield* read;
   if (wait === undefined) {
     yield* judge(current);
     return current;
   }
-  const allowed = Exit.isSuccess(yield* Effect.exit(judge(current)));
-  // An allowed caller waits the whole `WAIT_TIMEOUT`; a refused one, only `REFUSED_WAIT`.
-  const waitedInTime = allowed
-    ? yield* Effect.as(wait(WAIT_TIMEOUT), true)
-    : yield* wait(WAIT_TIMEOUT).pipe(
-        Effect.timeoutOption(REFUSED_WAIT),
-        Effect.map(Option.isSome),
-        Effect.orElseSucceed(() => false),
-      );
-  const waited = yield* read;
-  if (allowed) {
+  const verdict = yield* Effect.exit(judge(current));
+  if (Exit.isSuccess(verdict)) {
+    yield* wait.all(WAIT_TIMEOUT);
+    const waited = yield* read;
     if (versionOf(waited) !== versionOf(current)) yield* judge(waited);
     return waited;
   }
-  const verdict = yield* Effect.exit(judge(waited));
-  const elapsed = (yield* Clock.currentTimeNanos) - started;
-  if (Exit.isFailure(verdict)) {
-    // Rounded up to whole milliseconds: a timer drops the fraction, and the
-    // refusal would come up to 1ms before `REFUSED_WAIT` has passed.
-    const left = Math.ceil(Number(Duration.toNanosUnsafe(REFUSED_WAIT) - elapsed) / 1e6);
-    if (left > 0) yield* Effect.sleep(Duration.millis(left));
-    return yield* Effect.failCause(verdict.cause);
-  }
-  if (waitedInTime) return waited;
-  // Let in before its write arrived: wait for the rest of it, within the same `WAIT_TIMEOUT`.
-  const rest = Duration.toNanosUnsafe(WAIT_TIMEOUT) - elapsed;
-  yield* wait(Duration.nanos(rest > 0n ? rest : 0n));
-  const caughtUp = yield* read;
-  if (versionOf(caughtUp) !== versionOf(waited)) yield* judge(caughtUp);
-  return caughtUp;
+  const signed = yield* wait.signed;
+  if (signed === undefined) return yield* Effect.failCause(verdict.cause);
+  yield* signed(WAIT_TIMEOUT);
+  const waited = yield* read;
+  yield* judge(waited);
+  return waited;
 });
 
 /**
@@ -763,17 +753,55 @@ const judgedRead = Effect.fn(function* <A>(
 const waitFor = (
   caughtUp: Query.CaughtUp | undefined,
   atLeast: Query.AtLeastInput | undefined,
+  receiptKey: ReceiptKey["Service"] | undefined,
   key?: string,
 ): Wait | undefined => {
   const receipts = Query.receiptsOf(atLeast);
-  return caughtUp === undefined || receipts.length === 0
-    ? undefined
-    : (timeout) =>
-        Effect.forEach(receipts, (receipt) => caughtUp(receipt, { key, timeout }), {
-          concurrency: "unbounded",
-          discard: true,
-        });
+  if (caughtUp === undefined || receipts.length === 0) return undefined;
+  const on =
+    (writes: ReadonlyArray<Query.AtLeast>): WaitFn =>
+    (timeout) =>
+      Effect.forEach(writes, (write) => caughtUp(write, { key, timeout }), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+  return {
+    all: on(receipts),
+    signed: Effect.suspend(() => {
+      if (receiptKey === undefined) return Effect.succeed(undefined);
+      return Effect.filter(receipts, (receipt) =>
+        receipt.sig === undefined
+          ? Effect.succeed(false)
+          : // A signature the key can't check is not one it made.
+            receiptKey.verify(receipt, receipt.sig).pipe(Effect.orElseSucceed(() => false)),
+      ).pipe(
+        Effect.map((writes) => (writes.length === 0 ? undefined : on(writes))),
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Api runs inside its runtime, which provides RuntimeContext
+        (effect) => effect as unknown as Effect.Effect<WaitFn | undefined>,
+      );
+    }),
+  };
 };
+
+/** Sign each commit of a command's receipt, or leave them unsigned without a key or when signing fails. */
+const signCommits = (
+  receiptKey: ReceiptKey["Service"] | undefined,
+  commits: ReadonlyArray<Command.Commit>,
+): Effect.Effect<ReadonlyArray<Command.Commit>> =>
+  receiptKey === undefined
+    ? Effect.succeed(commits)
+    : // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Api runs inside its runtime, which provides RuntimeContext
+      (Effect.forEach(commits, (commit) =>
+        receiptKey.sign(commit).pipe(
+          Effect.map((sig): Command.Commit => ({
+            stream: commit.stream,
+            version: commit.version,
+            sig,
+          })),
+          // An unsigned receipt still serves a caller that may read the key.
+          Effect.orElseSucceed(() => commit),
+        ),
+      ) as unknown as Effect.Effect<ReadonlyArray<Command.Commit>>);
 
 type Handler = (input: never) => unknown;
 
@@ -799,6 +827,7 @@ const handlersOf = (
     const problem = notInModel(apiModel, unresolved);
     if (problem) return yield* Effect.die(problem);
     const internals = yield* Model.Internals;
+    const receiptKey = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptKey));
     const handlers: Record<string, Handler> = {};
     for (const entry of entries) {
       if (entry.kind === "Command") {
@@ -820,12 +849,16 @@ const handlersOf = (
               Effect.tap((receipt) =>
                 consistency === "strong" ? internals.applied(receipt) : Effect.void,
               ),
-              Effect.map((receipt) => ({
-                reply: receipt.reply,
-                stream: receipt.stream,
-                version: receipt.version,
-                commits: receipt.commits,
-              })),
+              Effect.flatMap((receipt) =>
+                Effect.map(signCommits(receiptKey, receipt.commits), (commits) => ({
+                  reply: receipt.reply,
+                  stream: receipt.stream,
+                  version: receipt.version,
+                  // `stream` and `version` are the first commit's.
+                  ...(commits[0]?.sig === undefined ? {} : { sig: commits[0].sig }),
+                  commits,
+                })),
+              ),
             ),
           );
         continue;
@@ -871,7 +904,7 @@ const handlersOf = (
             host.peek(refOf(id)).pipe(Effect.map(Option.getOrNull)),
             check("get", refOf(id)),
             (entry) => entry?.envelope.seq ?? 0,
-            waitFor(caughtUp, atLeast),
+            waitFor(caughtUp, atLeast, receiptKey),
           ),
         );
         handlers[`${name}.watch`] = stream(rpcs.watch, ({ key: id }) =>
@@ -914,7 +947,7 @@ const handlersOf = (
               latest(id),
               check("list", refOf(id)),
               (entry) => entry?.envelope.seq ?? 0,
-              waitFor(caughtUp, atLeast),
+              waitFor(caughtUp, atLeast, receiptKey),
             ).pipe(
               Effect.andThen(
                 host.list(refOf(id), {
@@ -945,7 +978,7 @@ const handlersOf = (
             host.snapshot(refOf(id)),
             (snapshot) => check(mode, refOf(id))(snapshot.state),
             (snapshot) => snapshot.cursor,
-            waitFor(caughtUp, atLeast, id),
+            waitFor(caughtUp, atLeast, receiptKey, id),
           );
         handlers[`${name}.get`] = effect(rpcs.get, ({ key: id, atLeast, where }) =>
           (Query.receiptsOf(atLeast).length === 0

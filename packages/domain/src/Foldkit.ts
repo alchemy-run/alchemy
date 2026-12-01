@@ -142,7 +142,11 @@ type CommandDefinitions<A extends Api.Any> = {
   >;
 } & { readonly Message: MessageUnion<Cases<A>> };
 
-const Receipt = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+const Receipt = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 /** A query's `atLeast`: one receipt, or one per command. */
 const Receipts = Schema.Union([Receipt, Schema.Array(Receipt)]);
 
@@ -215,12 +219,22 @@ function commandDefinitions(api: Api.Any): unknown {
             client[command.tag],
             { ...args, input, commandId },
             { headers },
-          )) as { reply: unknown; stream?: string; version?: number; commits?: unknown };
+          )) as {
+            reply: unknown;
+            stream?: string;
+            version?: number;
+            sig?: string;
+            commits?: unknown;
+          };
           return {
             _tag: `Succeeded${command.tag}`,
             commandId,
             reply,
-            receipt: { stream: receipt.stream, version: receipt.version },
+            receipt: {
+              stream: receipt.stream,
+              version: receipt.version,
+              ...(receipt.sig === undefined ? {} : { sig: receipt.sig }),
+            },
             commits: receipt.commits,
           };
         },
