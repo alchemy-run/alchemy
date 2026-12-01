@@ -275,7 +275,21 @@ export const ReceiptKeyLive = Layer.unwrap(
 );
 ```
 
-`Domain.SecretReceiptKey` signs with HMAC under a secret you supply. To keep the key out of your processes, `DomainAWS.KmsReceiptKey` signs with an AWS KMS HMAC key instead. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
+`Domain.SecretReceiptKey` signs with HMAC under a secret you supply, and never leaves the process to sign or check. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
+
+### Sign with a cloud key service
+
+To keep the secret out of your Stack's state, sign with keys AWS KMS or Cloud KMS wraps. Each process has the key service make a signing key, signs with it in memory for `keep`, then makes another:
+
+```typescript
+export const Receipts = DomainAWS.KmsReceiptKey(ReceiptRootKey, { keep: "15 minutes" }).pipe(
+  Layer.provide(Layer.mergeAll(AWS.KMS.GenerateDataKeyHttp, AWS.KMS.DecryptHttp)),
+);
+```
+
+A signature carries its key as the service wrapped it, so another process checks it with one call the first time it sees that key. Calls grow with processes and `keep`, not with commands. A longer `keep` calls the service less; a shorter one cuts a process off sooner once its access is revoked. `DomainGCP.KmsReceiptKey` does the same with Cloud KMS.
+
+When the key must never leave the key service, `DomainAWS.KmsMacReceiptKey` and `DomainGCP.KmsMacReceiptKey` sign and check inside it. That is one request per command, and one per signed receipt a refused read passes back.
 
 A read waits up to 10 seconds before it fails with `ConsistencyTimeout`. To give up sooner, bound the read yourself:
 

@@ -1,6 +1,8 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
@@ -55,6 +57,28 @@ export const signedBytes = (write: SignedWrite): Uint8Array<ArrayBuffer> =>
 
 const failed = (reason: string) => () => ReceiptKeyError.make({ reason });
 
+const importHmac = (bytes: Uint8Array<ArrayBuffer>) =>
+  Effect.tryPromise({
+    try: () =>
+      crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, [
+        "sign",
+        "verify",
+      ]),
+    catch: failed("the key is not an HMAC key"),
+  });
+
+const hmac = (key: CryptoKey, write: SignedWrite) =>
+  Effect.tryPromise({
+    try: () => crypto.subtle.sign("HMAC", key, signedBytes(write)),
+    catch: failed("the receipt could not be signed"),
+  }).pipe(Effect.map((signature) => new Uint8Array(signature)));
+
+const hmacVerify = (key: CryptoKey, write: SignedWrite, signature: Uint8Array<ArrayBuffer>) =>
+  Effect.tryPromise({
+    try: () => crypto.subtle.verify("HMAC", key, signature, signedBytes(write)),
+    catch: failed("the receipt could not be checked"),
+  });
+
 /**
  * Sign receipts with HMAC-SHA256 under a secret you supply: 32 random bytes
  * as text, not a password. Every process that serves the Api needs the same
@@ -108,40 +132,108 @@ export const SecretReceiptKey = <E = never>(
       );
       const known = imported.get(text);
       if (known !== undefined) return known;
-      const key = yield* Effect.tryPromise({
-        try: () =>
-          crypto.subtle.importKey(
-            "raw",
-            encoder.encode(text),
-            { name: "HMAC", hash: "SHA-256" },
-            false,
-            ["sign", "verify"],
-          ),
-        catch: failed("the secret is not an HMAC key"),
-      });
+      const key = yield* importHmac(encoder.encode(text));
       imported.set(text, key);
       return key;
     });
     return ReceiptKey.of({
       sign: Effect.fn(function* (write) {
-        const key = yield* hmacKey;
-        const signature = yield* Effect.tryPromise({
-          try: () => crypto.subtle.sign("HMAC", key, signedBytes(write)),
-          catch: failed("the receipt could not be signed"),
-        });
         // URL-safe: a published HttpApi takes it as a query parameter.
-        return Base64Url.encode(new Uint8Array(signature));
+        return Base64Url.encode(yield* hmac(yield* hmacKey, write));
       }),
       verify: Effect.fn(function* (write, signature) {
         const key = yield* hmacKey;
         const bytes = Base64Url.decode(signature);
         // A signature that is not base64url is not this key's.
         if (Result.isFailure(bytes)) return false;
-        const sig = new Uint8Array(bytes.success);
-        return yield* Effect.tryPromise({
-          try: () => crypto.subtle.verify("HMAC", key, sig, signedBytes(write)),
-          catch: failed("the receipt could not be checked"),
-        });
+        return yield* hmacVerify(key, write, new Uint8Array(bytes.success));
       }),
     });
   });
+
+/** How a KMS receipt key keeps the signing keys KMS wraps. */
+export interface KeptKeyOptions {
+  /**
+   * How long a process signs with one key, and keeps each key it has
+   * unwrapped. Longer calls KMS less often; shorter cuts a process off from
+   * signing and checking sooner once its access to KMS is revoked.
+   *
+   * @default "15 minutes"
+   */
+  readonly keep?: Duration.Input;
+}
+
+const ENVELOPE = "k1.";
+
+/** Unwrapped signing keys a process holds at most, oldest dropped first. */
+const MAX_KEPT = 1000;
+
+/**
+ * A {@link ReceiptKey} that calls a key service once per signing key rather
+ * than once per receipt. A process makes a signing key, has the service wrap
+ * it, and signs locally with it for `keep`. Each signature carries the
+ * wrapped key (`k1.<wrapped>.<mac>`), so any process checks it with one call
+ * to the service per signing key, and keeps the result for `keep`.
+ *
+ * @internal
+ */
+export const keptReceiptKey = (options: {
+  readonly keep?: Duration.Input;
+  /** A new 32-byte signing key, and what the service wrapped it as. */
+  readonly make: Effect.Effect<
+    { readonly key: Uint8Array<ArrayBuffer>; readonly wrapped: Uint8Array<ArrayBuffer> },
+    ReceiptKeyError
+  >;
+  /** The signing key inside what the service wrapped. */
+  readonly unwrap: (
+    wrapped: Uint8Array<ArrayBuffer>,
+  ) => Effect.Effect<Uint8Array<ArrayBuffer>, ReceiptKeyError>;
+}): ReceiptKey["Service"] => {
+  const keep = Duration.toMillis(Duration.fromInputUnsafe(options.keep ?? "15 minutes"));
+  // The key this process signs with, and the text its signatures start with.
+  let current:
+    | { readonly prefix: string; readonly key: CryptoKey; readonly until: number }
+    | undefined;
+  // Every signing key this process has unwrapped, by its wrapped text.
+  const kept = new Map<string, { readonly key: CryptoKey; readonly until: number }>();
+  const remember = (wrapped: string, key: CryptoKey, until: number) => {
+    kept.delete(wrapped);
+    kept.set(wrapped, { key, until });
+    if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!);
+  };
+  const signing = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (current !== undefined && current.until > now) return current;
+    const made = yield* options.make;
+    const key = yield* importHmac(made.key);
+    const wrapped = Base64Url.encode(made.wrapped);
+    current = { prefix: `${ENVELOPE}${wrapped}.`, key, until: now + keep };
+    remember(wrapped, key, now + keep);
+    return current;
+  });
+  const checking = Effect.fn(function* (wrapped: string) {
+    const now = yield* Clock.currentTimeMillis;
+    const known = kept.get(wrapped);
+    if (known !== undefined && known.until > now) return known.key;
+    const bytes = Base64Url.decode(wrapped);
+    if (Result.isFailure(bytes)) return yield* failed("the signing key is not base64url")();
+    const key = yield* importHmac(yield* options.unwrap(new Uint8Array(bytes.success)));
+    remember(wrapped, key, now + keep);
+    return key;
+  });
+  return ReceiptKey.of({
+    sign: Effect.fn(function* (write) {
+      const { prefix, key } = yield* signing;
+      return prefix + Base64Url.encode(yield* hmac(key, write));
+    }),
+    verify: Effect.fn(function* (write, signature) {
+      // Only a signature of this shape reaches the key service.
+      const [scheme, wrapped, mac, ...rest] = signature.split(".");
+      if (`${scheme}.` !== ENVELOPE || !wrapped || !mac || rest.length > 0) return false;
+      const bytes = Base64Url.decode(mac);
+      if (Result.isFailure(bytes) || bytes.success.length !== 32) return false;
+      const key = yield* checking(wrapped);
+      return yield* hmacVerify(key, write, new Uint8Array(bytes.success));
+    }),
+  });
+};

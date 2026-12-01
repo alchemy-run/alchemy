@@ -6,12 +6,18 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import { caseNames } from "../../Domain/receipts/cases.ts";
 import DomainReceiptFunctionLive, { DomainReceiptFunction } from "./fixtures/receipt-handler.ts";
 
-/** The cases route answered with something other than 200. */
+/** A cases route answered with something other than 200. */
 class CasesRequestFailed extends Data.TaggedError("CasesRequestFailed")<{
   readonly status: number;
-}> {}
+  readonly body: string;
+}> {
+  override get message() {
+    return `HTTP ${this.status}: ${this.body.slice(0, 2000)}`;
+  }
+}
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: AWS.providers(),
@@ -26,7 +32,9 @@ const Stack = Alchemy.Stack(
   }).pipe(Effect.provide(DomainReceiptFunctionLive)),
 );
 
-// Receipts signed with a KMS HMAC key: a signature is good for its write alone.
+const passed = Object.fromEntries(caseNames.map((name) => [name, true]));
+
+// Receipts signed with KMS: inside KMS, or with signing keys KMS wraps.
 describe(
   "Domain receipts signed with KMS",
   { tags: ["provider:aws", "provider:aws:kms", "provider:aws:lambda", "live"] },
@@ -34,29 +42,34 @@ describe(
     const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
     afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
-    test(
-      "a signature checks for the write it signed, and no other",
+    const cases = (key: string) =>
       Effect.gen(function* () {
         const { url } = yield* stack;
-        const found = yield* HttpClient.get(`${url.replace(/\/+$/, "")}/cases`).pipe(
+        return yield* HttpClient.get(`${url.replace(/\/+$/, "")}/cases/${key}`).pipe(
           Effect.flatMap((res) =>
             res.status === 200
               ? res.json
-              : Effect.flatMap(res.text, () =>
-                  Effect.fail(new CasesRequestFailed({ status: res.status })),
+              : Effect.flatMap(res.text, (body) =>
+                  Effect.fail(new CasesRequestFailed({ status: res.status, body })),
                 ),
           ),
           // A fresh function URL and its role's policy take a while to serve.
           Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 20 }),
         );
-        expect(found).toEqual({
-          signs: true,
-          sameWrite: true,
-          laterVersion: false,
-          otherStream: false,
-          otherKey: false,
-          notBase64: false,
-        });
+      });
+
+    test(
+      "an HMAC key inside KMS passes every receipt case",
+      Effect.gen(function* () {
+        expect(yield* cases("mac")).toEqual(passed);
+      }),
+      { timeout: 180_000 },
+    );
+
+    test(
+      "signing keys KMS wraps pass every receipt case",
+      Effect.gen(function* () {
+        expect(yield* cases("kept")).toEqual(passed);
       }),
       { timeout: 180_000 },
     );
