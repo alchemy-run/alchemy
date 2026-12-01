@@ -421,6 +421,17 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
           expect(forwarded[0]!.headers.get("authorization")).toBe("Bearer the-real-credential");
           expect(forwarded[0]!.headers.get(Gateway.TOKEN_HEADER)).toBeNull();
 
+          // Behind a host that ends TLS, the sandbox is handed the scheme it used.
+          const call = `/${encodeURIComponent("Test.Repo()")}/remote`;
+          const behindTls = yield* Effect.promise(() =>
+            handle(
+              new Request(`${GATEWAY}${call}`, {
+                headers: { [Gateway.TOKEN_HEADER]: SECRET, "x-forwarded-proto": "https" },
+              }),
+            ).then((response) => response.json() as Promise<Gateway.Origin>),
+          );
+          expect(behindTls.url).toBe(`https://gateway/~proxy/${encodeURIComponent("Test.Repo()")}`);
+
           // What the binding does not allow is not forwarded.
           expect(yield* status(handle, `${path}/pulls`, withToken(token))).toBe(403);
           // The token opens no other origin, and calls no binding.

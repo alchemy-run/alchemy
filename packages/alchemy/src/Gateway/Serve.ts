@@ -86,11 +86,18 @@ const withServices = (
 /**
  * Where the sandbox reached the gateway: the URL it called (a Worker sees
  * it whole), or the `Host` a server behind a load balancer was called by.
+ * A host that ends TLS in front of the gateway (a Lambda Web Function, a
+ * load balancer) hands it a plain `http` request and says what the sandbox
+ * used in `x-forwarded-proto`.
  */
-const publicUrl = (request: HttpServerRequest) =>
-  URL.canParse(request.originalUrl)
-    ? new URL(request.originalUrl).origin
-    : `https://${request.headers.host}`;
+const publicUrl = (request: HttpServerRequest) => {
+  const forwarded = request.headers["x-forwarded-proto"]?.split(",")[0]?.trim();
+  if (!URL.canParse(request.originalUrl)) {
+    return `${forwarded ?? "https"}://${request.headers.host}`;
+  }
+  const url = new URL(request.originalUrl);
+  return `${forwarded ?? url.protocol.slice(0, -1)}://${url.host}`;
+};
 
 /**
  * Forward a request under {@link PROXY_PATH} to the origin a binding

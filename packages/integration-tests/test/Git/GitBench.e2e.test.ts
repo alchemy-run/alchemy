@@ -30,12 +30,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { makeTestStack, TEST_SECRET } from "./fixtures/stack.ts";
+import { makeReach } from "./fixtures/reach.ts";
+import { makeTestStack, testProviders, TEST_SECRET } from "./fixtures/stack.ts";
 import { verifyPackResponse } from "./harness/pack.ts";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-});
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: testProviders() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -71,6 +70,7 @@ const sh = Effect.fn(function* (cwd: string, script: string) {
   const handle = yield* ChildProcess.make("sh", ["-ec", script], {
     cwd,
     env: {
+      ...(yield* reach.env),
       GIT_TERMINAL_PROMPT: "0",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
@@ -148,7 +148,7 @@ const freshRepo = Effect.fn(function* (
       times: 3,
     }),
   );
-  const parsed = new URL(url);
+  const parsed = yield* reach.parsed;
   return {
     admin,
     token: TEST_SECRET,
@@ -205,6 +205,8 @@ afterAll(
   }),
 );
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
+// Hoisted: the helpers above read it when a test runs.
+const reach = makeReach(stack);
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Bottleneck 1 — closure computation / clone bandwidth on deep history
@@ -1123,7 +1125,7 @@ test.skipIf(skipBench)(
     );
 
     // and a real git clone with NO credentials still works
-    const parsed = new URL(url);
+    const parsed = yield* reach.parsed;
     yield* mustSh(
       tmp,
       `rm -rf anon && git clone -q '${parsed.protocol}//${parsed.host}/bench/pubread.git' anon && cd anon && git fsck --strict`,

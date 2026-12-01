@@ -1,3 +1,4 @@
+import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   BlobStoreR2,
@@ -80,12 +81,33 @@ export default class TestGitHost extends Cloudflare.Worker<TestGitHost>()(
  * afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
  * ```
  */
+const gatewayed = !!process.env.GIT_TEST_GATEWAY;
+
+/**
+ * The providers a suite's `Test.make` needs for {@link makeTestStack}. The
+ * gateway is a Lambda Web Function, so its stack deploys to AWS too.
+ */
+const withAws = () => Layer.mergeAll(AWS.providers(), Cloudflare.providers());
+export const testProviders = (): ReturnType<typeof withAws> =>
+  // Typed as the larger set either way, so a suite is written once.
+  gatewayed ? withAws() : (Cloudflare.providers() as unknown as ReturnType<typeof withAws>);
+
 export const makeTestStack = (name: string) =>
   Alchemy.Stack(
-    name,
-    { providers: Cloudflare.providers(), state: Cloudflare.state() },
+    // A stack of its own, so both ways of reaching the host can be deployed.
+    gatewayed ? `${name}Gateway` : name,
+    { providers: testProviders(), state: Cloudflare.state() },
     Effect.gen(function* () {
       const host = yield* TestGitHost;
-      return { url: host.url.as<string>() };
+      // `GIT_TEST_GATEWAY=1` runs a suite's git through a sandbox gateway's
+      // proxy (see `reach.ts`).
+      if (!gatewayed) {
+        return { url: host.url.as<string>(), gateway: undefined as string | undefined };
+      }
+      const { default: GitGatewayClient } = yield* Effect.promise(
+        () => import("./gateway-client.ts"),
+      );
+      const client = yield* GitGatewayClient;
+      return { url: host.url.as<string>(), gateway: client.functionUrl.as<string | undefined>() };
     }),
   );
