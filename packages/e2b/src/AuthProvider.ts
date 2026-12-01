@@ -157,6 +157,23 @@ const oauthTeamId = (values: StoredValues) => {
     : Effect.succeed(teamId);
 };
 
+/**
+ * The domain to call: the one set, else the project's own, which E2B
+ * reports for an access token and its team id; an API key alone gets the
+ * default domain.
+ */
+const resolveDomain = Effect.fn(function* (
+  domain: string | undefined,
+  accessToken: Redacted.Redacted<string> | undefined,
+  teamId: string | undefined,
+) {
+  if (domain !== undefined) return domain;
+  if (accessToken === undefined || teamId === undefined) return DEFAULT_DOMAIN;
+  return yield* projectDomain(accessToken, DEFAULT_DOMAIN, teamId).pipe(
+    Effect.mapError((cause) => AuthError.make({ message: `E2B: ${cause.message}`, cause })),
+  );
+});
+
 const readEnvironment = Effect.gen(function* () {
   const apiKey = yield* getEnvRedacted("E2B_API_KEY");
   const accessToken = yield* getEnvRedacted("E2B_ACCESS_TOKEN");
@@ -166,11 +183,12 @@ const readEnvironment = Effect.gen(function* () {
         "E2B CI credentials not found. Set E2B_ACCESS_TOKEN (or E2B_API_KEY for resources only).",
     });
   }
+  const teamId = yield* getEnv("E2B_TEAM_ID");
   return {
     apiKey,
     accessToken,
-    teamId: yield* getEnv("E2B_TEAM_ID"),
-    domain: (yield* getEnv("E2B_DOMAIN")) ?? DEFAULT_DOMAIN,
+    teamId,
+    domain: yield* resolveDomain(yield* getEnv("E2B_DOMAIN"), accessToken, teamId),
     source: { type: "env" as const },
   } satisfies E2BResolvedCredentials;
 });
@@ -329,13 +347,16 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
     ): Effect.Effect<E2BResolvedCredentials, AuthError | NeedsReauth> =>
       Match.value(config).pipe(
         Match.when({ method: "stored" }, (stored) =>
-          Effect.succeed({
-            apiKey: storedSecret(stored.apiKey),
-            accessToken: storedSecret(stored.accessToken),
-            teamId: stored.teamId,
-            domain: stored.domain ?? DEFAULT_DOMAIN,
-            source: { type: "stored" as const },
-          } satisfies E2BResolvedCredentials),
+          Effect.gen(function* () {
+            const accessToken = storedSecret(stored.accessToken);
+            return {
+              apiKey: storedSecret(stored.apiKey),
+              accessToken,
+              teamId: stored.teamId,
+              domain: yield* resolveDomain(stored.domain, accessToken, stored.teamId),
+              source: { type: "stored" as const },
+            } satisfies E2BResolvedCredentials;
+          }),
         ),
         Match.when({ method: "oauth" }, (oauth) =>
           Effect.gen(function* () {
