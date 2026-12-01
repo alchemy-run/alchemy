@@ -221,6 +221,7 @@ import * as VerifiedPermissions from "./VerifiedPermissions/index.ts";
 import * as VpcLattice from "./VpcLattice/index.ts";
 import * as WAFv2 from "./WAFv2/index.ts";
 import * as Website from "./Website/index.ts";
+import * as WorkSpaces from "./WorkSpaces/index.ts";
 import * as XRay from "./XRay/index.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("AWS") {}
@@ -996,6 +997,10 @@ export const providers = () =>
         WAFv2.WebACLAssociation,
         Website.AssetDeployment,
         WebsiteServer,
+        WorkSpaces.AgentEnforcedPolicy,
+        WorkSpaces.AgenticContext,
+        WorkSpaces.AgenticPersonaConfiguration,
+        WorkSpaces.WorkspaceEnforcedPolicy,
         XRay.Group,
         XRay.ResourcePolicy,
         XRay.SamplingRule,
@@ -1992,6 +1997,14 @@ export const providers = () =>
           flociDual(IVSChat.LoggingConfiguration, () => IVSChat.LoggingConfigurationProvider()),
           flociDual(IVSChat.Room, () => IVSChat.RoomProvider()),
           flociDual(IVSRealtime.Stage, () => IVSRealtime.StageProvider()),
+          flociDual(WorkSpaces.AgentEnforcedPolicy, () => WorkSpaces.AgentEnforcedPolicyProvider()),
+          flociDual(WorkSpaces.AgenticContext, () => WorkSpaces.AgenticContextProvider()),
+          flociDual(WorkSpaces.AgenticPersonaConfiguration, () =>
+            WorkSpaces.AgenticPersonaConfigurationProvider(),
+          ),
+          flociDual(WorkSpaces.WorkspaceEnforcedPolicy, () =>
+            WorkSpaces.WorkspaceEnforcedPolicyProvider(),
+          ),
         ),
       ),
     ),
