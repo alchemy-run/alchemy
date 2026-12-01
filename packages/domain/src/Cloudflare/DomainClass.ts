@@ -8,6 +8,7 @@ import {
 import { Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import { Workflow, type WorkflowImpl } from "@alchemy.run/cloudflare/Workflows/Workflow";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -115,15 +116,24 @@ export interface Resolver {
 /** What makes job tokens: the platform's secure random source. */
 export type Random = SecureRandom.SecureRandom["Service"];
 
-/** Each model's class, per Worker. */
+/**
+ * Each model's class, per evaluation of a Worker's construction. Keyed by the
+ * evaluation's `RuntimeContext`, not the Worker: a stack that yields a Worker
+ * twice evaluates it twice on the same resource, and each evaluation collects
+ * the exports its bundle is built from, so each must declare the classes
+ * again (#3856).
+ */
 const workers = new WeakMap<object, Map<string, Classes>>();
 
-/** The migration Workflow of each Worker: one moves every model's objects. */
+/** The migration Workflow of each evaluation: one moves every model's objects. */
 const migrationWorkflows = new WeakMap<object, { readonly workflowName: unknown }>();
 
 /** The class of `modelName` on the host Worker, declared on first use. */
 export const domainClass = Effect.fn(function* (random: Random, modelName: string) {
-  const host = yield* CloudflareWorker;
+  const worker = yield* CloudflareWorker;
+  // The Worker always runs its construction with one; the Worker is the
+  // fallback for a caller that provides only the host.
+  const host: object = Option.getOrElse(yield* Effect.serviceOption(RuntimeContext), () => worker);
   let models = workers.get(host);
   if (models === undefined) workers.set(host, (models = new Map()));
   let classes = models.get(modelName);

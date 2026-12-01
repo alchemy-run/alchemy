@@ -963,15 +963,15 @@ export const Harness = <
                   name,
                   options: { baseURL: `https://${MODEL_HOST}/v1`, apiKey: name },
                   models: Object.fromEntries(
-                    models.map(({ model }) => [
+                    models.map(({ model, service }) => [
                       model.modelName,
                       {
                         name: model.modelName,
                         tool_call: true,
-                        attachment: model.options.images === true,
+                        attachment: service.options.images === true,
                         limit: {
-                          context: model.options.contextWindow ?? 128_000,
-                          output: model.options.maxTokens ?? 8192,
+                          context: service.options.contextWindow ?? 128_000,
+                          output: service.options.maxTokens ?? 8192,
                         },
                       },
                     ]),

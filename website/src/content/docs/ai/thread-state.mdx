@@ -132,6 +132,6 @@ It is the same value the session's tools read: the next `publish` call finds the
 
 State is stored in the harness's own storage, beside the sessions: on Cloudflare, the session's Durable Object. It lasts as long as the session does, and an evicted object reads the same value when it starts again.
 
-The model never reads state. To tell it something, return it from a tool, or put it in the prompt: on Pi, [a section of an extension](/pi/extensions#read-a-conversations-state) reads state before each request.
+The model never reads state. To tell it something, return it from a tool, or put it in the prompt: on Pi, [a section of an extension](/ai/pi#read-a-conversations-state) reads state before each request.
 
 State is not part of the transcript, so starting a session over or compacting it leaves the state as it is.

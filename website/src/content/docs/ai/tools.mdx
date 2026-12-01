@@ -89,7 +89,7 @@ export class Release extends AI.Process<Release>()("Release", {
 ` {}
 ```
 
-A harness can also be given tools directly, without a process. See [Tools on Pi](/pi/tools) and [Tools on OpenCode](/opencode/tools).
+A harness can also be given tools directly, without a process. See [Tools on Pi](/ai/pi#tools) and [Tools on OpenCode](/ai/opencode#tools).
 
 ## Work in the sandbox
 
@@ -213,7 +213,7 @@ yield* Effect.log(`call ${call.callId} in conversation ${call.conversationId}`);
 
 ## Say whether a call may run twice
 
-A harness that resumes after a crash, as [Pi does](/pi/durability), may find a tool call that was cut off. `replay: "safe"` lets it run the call again. Without it the model is told the call was interrupted.
+A harness that resumes after a crash, as [Pi does](/ai/pi#surviving-a-crash), may find a tool call that was cut off. `replay: "safe"` lets it run the call again. Without it the model is told the call was interrupted.
 
 ```typescript
 export class RunTests extends AI.Tool<RunTests>()("run_tests", {
