@@ -70,6 +70,19 @@ export interface BaseDatabaseProps {
   deletionProtection?: boolean;
 
   /**
+   * Bill the database to the Cloudflare account the stack deploys to,
+   * instead of the PlanetScale organization. Needs `Cloudflare.providers()`
+   * in the stack, an account entitled to Cloudflare-billed databases, and a
+   * token with Hyperdrive PlanetScale Setup and Billing Write.
+   *
+   * Applies only when Alchemy creates the database. Billing can't move
+   * after creation, so changing it later or adopting an existing database
+   * leaves billing as it is.
+   * @see https://developers.cloudflare.com/hyperdrive/planetscale/
+   */
+  cloudflareBilling?: boolean;
+
+  /**
    * The default branch of the database.
    * @default "main"
    */

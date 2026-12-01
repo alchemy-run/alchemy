@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import type { BaseDatabaseAttributes, BaseDatabaseProps } from "../Database.ts";
 import type { Providers } from "../Providers.ts";
 import {
+  cloudflareBillingFields,
   deleteUnprotectedDatabase,
   PlanetscaleConflict,
   replaceDatabase,
@@ -105,6 +106,16 @@ export interface PostgresDatabaseAttributes extends BaseDatabaseAttributes {
  * const db = yield* Planetscale.PostgresDatabase("MyDb", {
  *   clusterSize: "PS_10",
  *   deletionProtection: true,
+ * });
+ * ```
+ *
+ * ### Cloudflare billing
+ * **Example:** Bill the database to the Cloudflare account
+ * ```typescript
+ * // Needs Cloudflare.providers() in the stack.
+ * const db = yield* Planetscale.PostgresDatabase("MyDb", {
+ *   clusterSize: "PS_10",
+ *   cloudflareBilling: true,
  * });
  * ```
  *
@@ -330,6 +341,7 @@ export const PostgresDatabaseProvider = () =>
           cluster_size: clusterSize,
           replicas: news.replicas,
           major_version: news.majorVersion,
+          ...(yield* cloudflareBillingFields(news.cloudflareBilling)),
         });
       }
 
