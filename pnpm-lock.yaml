@@ -12241,6 +12241,9 @@ importers:
 
   packages/yandex-cloud:
     dependencies:
+      '@distilled.cloud/aws':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/aws
       '@distilled.cloud/core':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/core

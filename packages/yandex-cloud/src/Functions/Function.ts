@@ -480,6 +480,7 @@ export const FunctionProvider = () =>
       });
 
       // Ensure — create the function (it has no version yet).
+      const createdHere = fn === undefined;
       if (fn === undefined) {
         const started = yield* functions.createFunction({ folderId, name, description, labels });
         yield* waitOperation(started, { timeout: "2 minutes" }).pipe(
@@ -489,24 +490,24 @@ export const FunctionProvider = () =>
         if (fn === undefined) return yield* new FunctionNotResolved({ resourceName: name });
       }
 
-      // A first deploy that fails part-way removes what it created: the
-      // engine records no output for it, so it would never delete them, and
-      // the next attempt claims a new name.
+      // A deploy that creates the function and then fails part-way removes
+      // what it created: the engine records no output for it, so it would
+      // never delete them, and the next attempt may claim a new name. That
+      // holds on an update too, when the recorded function was gone.
       const created = fn;
-      const cleanup =
-        output !== undefined
-          ? Effect.void
-          : Effect.gen(function* () {
-              yield* functions.deleteFunction({ functionId: created.id }).pipe(
-                Effect.flatMap((op) => waitOperation(op, { timeout: "2 minutes" })),
-                Effect.catchTag("NotFound", () => Effect.void),
-              );
-              yield* deleteSecretEnv(folderId, secretEnvName(created.id));
-              if (news.serviceAccountId === undefined) {
-                const account = yield* findServiceAccount(folderId, name.slice(0, 63));
-                if (account !== undefined) yield* deleteServiceAccount(account.id);
-              }
-            }).pipe(Effect.ignore);
+      const cleanup = !createdHere
+        ? Effect.void
+        : Effect.gen(function* () {
+            yield* functions.deleteFunction({ functionId: created.id }).pipe(
+              Effect.flatMap((op) => waitOperation(op, { timeout: "2 minutes" })),
+              Effect.catchTag("NotFound", () => Effect.void),
+            );
+            yield* deleteSecretEnv(folderId, secretEnvName(created.id));
+            if (news.serviceAccountId === undefined) {
+              const account = yield* findServiceAccount(folderId, name.slice(0, 63));
+              if (account !== undefined) yield* deleteServiceAccount(account.id);
+            }
+          }).pipe(Effect.ignore);
 
       return yield* Effect.gen(function* () {
         let fn = created;

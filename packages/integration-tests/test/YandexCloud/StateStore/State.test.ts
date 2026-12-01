@@ -247,7 +247,7 @@ test.provider(
       const bucket = yield* bucketOf(name);
       yield* deleteBucket(bucket);
       const s3 = Effect.provide(AwsCompatible.layerS3());
-      const outcome = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      const outcome = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
           Effect.map(() => "ok" as const),
           Effect.catch((error) => Effect.succeed(error._tag)),

@@ -9,5 +9,6 @@ export * from "./AccessBindings.ts";
 export * as IAM from "./IAM/index.ts";
 export * as Storage from "./Storage/index.ts";
 export * as Functions from "./Functions/index.ts";
+export * as YDB from "./YDB/index.ts";
 export type { InferEnv } from "./InferEnv.ts";
 export * as YandexBindings from "./YandexBindings.ts";

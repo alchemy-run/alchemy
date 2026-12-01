@@ -31,6 +31,7 @@
     "./IAM": "./src/IAM/index.ts",
     "./StateStore": "./src/StateStore/index.ts",
     "./Storage": "./src/Storage/index.ts",
+    "./YDB": "./src/YDB/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -66,6 +67,12 @@
         "worker": "./src/Storage/index.ts",
         "default": "./lib/Storage/index.js"
       },
+      "./YDB": {
+        "types": "./lib/YDB/index.d.ts",
+        "bun": "./src/YDB/index.ts",
+        "worker": "./src/YDB/index.ts",
+        "default": "./lib/YDB/index.js"
+      },
       "./*": {
         "types": "./lib/*.d.ts",
         "bun": "./src/*.ts",
@@ -81,6 +88,7 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
+    "@distilled.cloud/aws": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/s3": "workspace:*",
     "@distilled.cloud/yandex-cloud": "workspace:*",

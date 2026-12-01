@@ -2,6 +2,7 @@ import * as serviceAccount from "@distilled.cloud/yandex-cloud/iam_service_accou
 import * as folder from "@distilled.cloud/yandex-cloud/resourcemanager_folder";
 import * as functions from "@distilled.cloud/yandex-cloud/serverless_functions_function";
 import * as storage from "@distilled.cloud/yandex-cloud/storage_bucket";
+import * as ydb from "@distilled.cloud/yandex-cloud/ydb_database";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { waitOperation } from "./Operation.ts";
@@ -9,13 +10,15 @@ import { waitOperation } from "./Operation.ts";
 /**
  * A resource Yandex Cloud IAM roles are assigned on: every service exposes
  * `listAccessBindings` / `updateAccessBindings` for its resources, keyed by
- * the resource's id (a bucket's `id`, not its name).
+ * the resource's id (a bucket's `id`, not its name). A YDB database's are
+ * gRPC only, so they need the HTTP/2 transport `providers()` provides.
  */
 export type AccessBindingResource =
   | { readonly type: "resource-manager.folder"; readonly id: string }
   | { readonly type: "iam.serviceAccount"; readonly id: string }
   | { readonly type: "serverless.function"; readonly id: string }
-  | { readonly type: "storage.bucket"; readonly id: string };
+  | { readonly type: "storage.bucket"; readonly id: string }
+  | { readonly type: "ydb.database"; readonly id: string };
 
 /**
  * One role on one resource for a subject: what a capability grants a
@@ -81,6 +84,12 @@ const operationsOf = (resource: AccessBindingResource) => {
         list: storage.listAccessBindings.items({ resourceId }),
         update: (accessBindingDeltas: Delta[]) =>
           storage.updateAccessBindings({ resourceId, accessBindingDeltas }),
+      };
+    case "ydb.database":
+      return {
+        list: ydb.listAccessBindings.items({ resourceId }),
+        update: (accessBindingDeltas: Delta[]) =>
+          ydb.updateAccessBindings({ resourceId, accessBindingDeltas }),
       };
   }
 };
