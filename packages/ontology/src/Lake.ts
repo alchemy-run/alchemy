@@ -15,6 +15,7 @@
  * @module
  */
 import type * as DomainProjection from "@alchemy.run/domain/Projection";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
@@ -51,16 +52,16 @@ export const Row = Schema.Struct({
   subject: Schema.String,
   op: Schema.Literals(["assert", "retract", "declare", "undeclare"]),
   text: Schema.NullOr(Schema.String),
-  integer: Schema.NullOr(Schema.Number),
+  integer: Schema.NullOr(Schema.Int),
   decimal: Schema.NullOr(Schema.Number),
   boolean: Schema.NullOr(Schema.Boolean),
   /**
    * The row's place among the rows of its term and subject: a later row
    * has a greater one. The same row written twice has the same one.
    */
-  seq: Schema.Number,
+  seq: Schema.Int,
   /** When it was said, in milliseconds since the epoch. */
-  at: Schema.Number,
+  at: Schema.Int,
 });
 export type Row = typeof Row.Type;
 
@@ -349,7 +350,9 @@ export class WriteError extends Data.TaggedError("Lake.WriteError")<{
  */
 export class Writer extends Context.Service<
   Writer,
-  { readonly write: (rows: ReadonlyArray<Row>) => Effect.Effect<void, WriteError> }
+  {
+    readonly write: (rows: ReadonlyArray<Row>) => Effect.Effect<void, WriteError, RuntimeContext>;
+  }
 >()("alchemy/Ontology/Lake/Writer") {}
 
 /**

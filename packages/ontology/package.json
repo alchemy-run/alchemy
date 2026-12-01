@@ -52,6 +52,7 @@
     "build:package": "node scripts/build.ts"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/domain": "workspace:*",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
@@ -60,11 +61,19 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/domain": "workspace:*",
+    "alchemy": "workspace:*",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
     "@alchemy.run/domain": {
+      "optional": true
+    },
+    "alchemy": {
       "optional": true
     }
   }

@@ -11854,6 +11854,9 @@ importers:
 
   packages/ontology:
     devDependencies:
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../cloudflare
       '@alchemy.run/domain':
         specifier: workspace:*
         version: link:../domain
