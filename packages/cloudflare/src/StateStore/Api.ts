@@ -141,25 +141,21 @@ export const API_MAIN = import.meta.url;
  * values, and the logs stay in the store owner's account.
  */
 const describeFailure = (error: unknown): string => {
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const parts: string[] = [];
   for (let e = error, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
     if (typeof e !== "object") {
-      parts.push(String(e));
+      parts.push(text(e) ?? typeof e);
       break;
     }
     // A typed error from the Durable Object arrives as a plain object.
-    const { _tag, name, message, retryable, overloaded } = e as {
-      _tag?: unknown;
-      name?: unknown;
-      message?: unknown;
-      retryable?: unknown;
-      overloaded?: unknown;
-    };
+    const { _tag, name, message, retryable, overloaded } = e as Record<string, unknown>;
+    const label = text(_tag) ?? text(name) ?? "Error";
     const flags = [retryable === true && "retryable", overloaded === true && "overloaded"].filter(
-      Boolean,
+      (flag) => flag !== false,
     );
     parts.push(
-      [_tag ?? name ?? "Error", message].filter((part) => part !== undefined).join(": ") +
+      (text(message) === undefined ? label : `${label}: ${text(message)}`) +
         (flags.length > 0 ? ` (${flags.join(", ")})` : ""),
     );
     e = "cause" in e ? e.cause : undefined;
