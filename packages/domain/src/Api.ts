@@ -1480,6 +1480,13 @@ const build = (
  * const summary = yield* bank.AccountSummary.get(accountId); // includes the deposit
  * ```
  *
+ * **Example:** A client whose commands all wait for their views
+ * ```typescript
+ * const bank = yield* CustomerApi.clientHttp("https://bank.example.com/api").pipe(
+ *   Effect.provideService(Domain.DefaultConsistency, "strong"),
+ * );
+ * ```
+ *
  * A command that answered at its commit returns a receipt. Pass it to
  * `get`, `list`, `snapshot`, `peek` or a query as `atLeast`, and the read
  * waits until the view, stream or projection has applied it.
