@@ -16,8 +16,7 @@
  * Layer that keeps the ledger in that provider's database.
  */
 export const HOST_TEMPLATE = `export default ⟨0⟩(
-  "Api",
-  { main: import.meta.url⟨1⟩ },
+  "Api", { main: import.meta.url⟨1⟩ },
   Effect.gen(function* () {
     const bank = yield* CustomerApi;
     return { fetch: bank.fetch };

@@ -942,9 +942,9 @@ const PROVIDERS = [
   }
   /* The terminal sits over the code card's empty bottom-right corner.
      --term-line / --term-col come from the host sources (see TERM_LINE) and are
-     in the code font's units (11px mono, 1.65 line-height). */
+     in the code font's units (11px mono, 1.45 line-height). */
   .v2-hero__visual {
-    --code-lh: 18.15px;
+    --code-lh: 15.95px;
     --code-header: 36px;
     /* Code and terminal share one grid cell, so the box grows to fit the
        terminal's overhang below the code card. */
@@ -967,7 +967,7 @@ const PROVIDERS = [
   }
   .v2-hero__visual :global(.v2-hero__code .alc-code-block__pre) {
     font-size: 11px;
-    line-height: 1.65;
+    line-height: 1.45;
   }
   .v2-hero__visual :global(.v2-hero__code),
   .v2-hero__visual :global(.v2-hero__term) {
