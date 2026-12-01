@@ -323,8 +323,10 @@ for (const [transport, layer] of [
               Effect.flip(refused).pipe(
                 Effect.timed,
                 Effect.map(([took, refusal]) => {
-                  // Refused without waiting for a write the caller may not have made.
-                  expect(Duration.toMillis(took)).toBeLessThan(500);
+                  // Refused without waiting for a write the caller may not have
+                  // made. A read that waited would take the 10-second
+                  // consistency wait; 2 seconds leaves room for a loaded runner.
+                  expect(Duration.toMillis(took)).toBeLessThan(2_000);
                   return refusal;
                 }),
               );
