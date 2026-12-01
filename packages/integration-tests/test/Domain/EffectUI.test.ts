@@ -1078,7 +1078,8 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
           ),
           Effect.forkScoped,
         );
-        yield* Effect.sleep("20 millis");
+        // The first result is the shipped entry, given without opening a stream.
+        while (seen.length === 0) yield* Effect.sleep("5 millis");
         expect([seen, opened]).toEqual([["2@1"], 1]);
         // Once the window closes the stream opens, and a later write arrives live.
         cache.closeWindow();

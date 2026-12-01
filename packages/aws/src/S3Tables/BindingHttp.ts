@@ -118,3 +118,42 @@ export const makeS3TablesTableHttpBinding = <
       });
     });
   });
+
+/**
+ * Build the impl Effect for an S3 Tables operation that names its table by
+ * ARN (`PutRows`, `GetChannel`): the runtime callable injects the bound
+ * {@link Table}'s ARN as `tableARN`, and the deploy-time half grants
+ * `actions` on it.
+ */
+export const makeS3TablesTableArnHttpBinding = <I extends { tableARN?: string }, A, E, R>(options: {
+  /** Fully-qualified binding tag, e.g. `AWS.S3Tables.PutRows`. */
+  tag: string;
+  /** The distilled operation; `tableARN` is injected from the table. */
+  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+  /** IAM actions granted on the table ARN. */
+  actions: readonly string[];
+}) =>
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const op = yield* AWSBindings.withCredentials(options.operation);
+
+    return Effect.fn(function* (table: Table) {
+      const tableARN = yield* table.tableArn;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`${options.tag}(${table})`({
+          policyStatements: [
+            {
+              Effect: "Allow",
+              Action: [...options.actions],
+              Resource: [Output.interpolate`${table.tableArn}`],
+            },
+          ],
+        });
+      }
+      return Effect.fn(`${options.tag}(${table.LogicalId})`)(function* (
+        request?: Omit<I, "tableARN">,
+      ) {
+        return yield* op({ ...request, tableARN: yield* tableARN } as I);
+      });
+    });
+  });

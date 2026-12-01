@@ -300,7 +300,11 @@ export interface Recorded<E, Id> {
 
 /** How a command is sent: its idempotency key and the call's headers. */
 export interface CommandOptions extends CallOptions {
-  /** A resend with the same id returns the first receipt instead of deciding again. */
+  /**
+   * A resend with the same id returns the first receipt instead of deciding
+   * again. A resend with the same id and another input fails with
+   * `CommandIdReused`.
+   */
   readonly commandId?: string;
   /**
    * When the command answers. `"eventual"` answers as soon as the events are
