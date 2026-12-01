@@ -1,14 +1,14 @@
+import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Aggregate from "../../Aggregate.ts";
 import * as Check from "./Check.ts";
-import * as Interpreter from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import * as Smt from "./Smt.ts";
-import * as Source from "./Source.ts";
-import * as Symbolic from "./Symbolic.ts";
-import * as Value from "./Value.ts";
 
 /** How a rule stands against the one it was locked as. */
 export type Comparison =

@@ -1,3 +1,4 @@
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 /**
  * Verifies a model: one call that proves what can be proved, searches for a
  * sequence that breaks the rest, and runs every sequence it finds on the real
@@ -32,7 +33,6 @@ import * as Script from "./Explore/internal/Script.ts";
 import type * as Model from "./Model.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
-import * as Symbolic from "./Prove/internal/Symbolic.ts";
 import { Story } from "./Story.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
 

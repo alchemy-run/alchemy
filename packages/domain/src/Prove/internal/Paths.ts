@@ -1,15 +1,15 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Timeline from "@alchemy.run/formal-effect/Timeline";
+import type { Eval, Module, Node, Site, V } from "@alchemy.run/formal-effect/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as FilePath from "effect/Path";
 import * as Result from "effect/Result";
 import type * as Aggregate from "../../Aggregate.ts";
-import type { Interpreter } from "./Interpreter.ts";
-import * as Smt from "./Smt.ts";
-import * as Source from "./Source.ts";
-import * as Symbolic from "./Symbolic.ts";
-import * as Timeline from "./Timeline.ts";
-import type { Eval, Module, Node, Site, V } from "./Value.ts";
-import * as Value from "./Value.ts";
 
 /** A command class, as far as the prover reads it. */
 export interface CommandClass {

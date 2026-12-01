@@ -1,4 +1,4 @@
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { arr, make, num, outcome, ran } from "./harness.ts";

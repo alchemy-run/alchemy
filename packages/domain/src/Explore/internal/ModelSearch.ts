@@ -1,3 +1,9 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import type * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import type { Eval, Module, Node, Site, V } from "@alchemy.run/formal-effect/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -14,15 +20,9 @@ import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
 import * as Induction from "../../Prove/internal/Induction.ts";
-import type { Interpreter } from "../../Prove/internal/Interpreter.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
-import * as Smt from "../../Prove/internal/Smt.ts";
-import type * as Source from "../../Prove/internal/Source.ts";
 import * as Suggest from "../../Prove/internal/Suggest.ts";
-import * as Symbolic from "../../Prove/internal/Symbolic.ts";
-import type { Eval, Module, Node, Site, V } from "../../Prove/internal/Value.ts";
-import * as Value from "../../Prove/internal/Value.ts";
 import type { Move } from "./Search.ts";
 import { lift, stateTags, tagOf } from "./Search.ts";
 

@@ -1,3 +1,8 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import type { V } from "@alchemy.run/formal-effect/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -9,12 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Induction from "../../Prove/internal/Induction.ts";
-import type { Interpreter } from "../../Prove/internal/Interpreter.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
-import * as Smt from "../../Prove/internal/Smt.ts";
-import * as Symbolic from "../../Prove/internal/Symbolic.ts";
-import type { V } from "../../Prove/internal/Value.ts";
-import * as Value from "../../Prove/internal/Value.ts";
 
 /** One command of a story, with what the real code did with it. */
 export interface Move {

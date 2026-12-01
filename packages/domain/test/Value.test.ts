@@ -1,5 +1,5 @@
-import * as Symbolic from "@alchemy.run/domain/Prove/internal/Symbolic";
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

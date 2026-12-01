@@ -89,8 +89,7 @@
     "test:coverage": "MISUSE=1 vitest run --coverage"
   },
   "dependencies": {
-    "oxc-parser": "catalog:",
-    "z3-solver": "catalog:"
+    "@alchemy.run/formal-effect": "workspace:*"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",

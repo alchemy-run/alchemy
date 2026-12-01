@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
-import { parse, surface } from "@alchemy.run/domain/Prove/Surface";
+import { parse, surface } from "@alchemy.run/formal-effect/Surface";
 import type { Group } from "./cases.ts";
 
 // A function of Effect is written both ways: `f(self, x)`, and `f(x)` to be

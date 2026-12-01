@@ -1,3 +1,8 @@
+import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 /**
  * Explores an aggregate: runs every sequence of its commands on a new
  * instance, up to a number of commands, and says which events, rejections and
@@ -24,12 +29,7 @@ import * as Script from "./Explore/internal/Script.ts";
 import type { Found, Move, Story } from "./Explore/internal/Search.ts";
 import * as Search from "./Explore/internal/Search.ts";
 import type * as Model from "./Model.ts";
-import * as Interpreter from "./Prove/internal/Interpreter.ts";
 import * as Paths from "./Prove/internal/Paths.ts";
-import * as Smt from "./Prove/internal/Smt.ts";
-import * as Source from "./Prove/internal/Source.ts";
-import * as Symbolic from "./Prove/internal/Symbolic.ts";
-import * as Value from "./Prove/internal/Value.ts";
 
 export type { Move, Outcome, Story } from "./Explore/internal/Search.ts";
 export type { Asked, Ending, Skipped, Step } from "./Explore/internal/ModelSearch.ts";

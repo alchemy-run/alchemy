@@ -12,6 +12,7 @@ export default defineConfig({
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
     "packages/domain/test/**",
+    "packages/formal-effect/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",
@@ -232,6 +233,8 @@ export default defineConfig({
         "packages/opencode/src/**",
         "packages/pi/src/**",
         "packages/domain/src/**",
+        // The prover reads code whose errors it does not know: a model's failure is whatever the code fails with.
+        "packages/formal-effect/src/**",
         // An object's stub: what a call fails with in transit is the platform's.
         "packages/alchemy/src/Workers/ObjectHost.ts",
         "packages/effect-cluster/src/**",

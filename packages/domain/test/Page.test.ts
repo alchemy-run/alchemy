@@ -1,4 +1,4 @@
-import { forms, surface } from "@alchemy.run/domain/Prove/Surface";
+import { forms, surface } from "@alchemy.run/formal-effect/Surface";
 import { expect, it } from "@effect/vitest";
 import { type Group, groups } from "./conformance/cases.ts";
 import {

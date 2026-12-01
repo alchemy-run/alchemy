@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
 import { identity } from "effect/Function";
 import * as Random from "effect/Random";
-import { Instant, type Timekeeping } from "../../internal.ts";
+import { Instant, type Timekeeping } from "./Instant.ts";
 import type { Eval, Run, Site, Stop, V } from "./Value.ts";
 import * as Value from "./Value.ts";
 

@@ -1,3 +1,9 @@
+import * as Compare from "@alchemy.run/formal-effect/Compare";
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import type * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import type { Eval, Module, Node, V } from "@alchemy.run/formal-effect/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -9,14 +15,8 @@ import type * as Compaction from "../../Compaction.ts";
 import type * as Rewrite from "../../Rewrite.ts";
 import type { Verdict } from "./Check.ts";
 import * as Check from "./Check.ts";
-import * as Compare from "./Compare.ts";
 import * as Induction from "./Induction.ts";
-import type { Interpreter } from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import type * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import type { Eval, Module, Node, V } from "./Value.ts";
-import * as Value from "./Value.ts";
 
 /** What a file passes to `Domain.Compaction` or `Domain.Rewrite`: the object, as written. */
 export interface Written {

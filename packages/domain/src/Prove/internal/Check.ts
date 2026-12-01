@@ -1,3 +1,6 @@
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import type { Run, V } from "@alchemy.run/formal-effect/Value";
 import * as BigDecimal from "effect/BigDecimal";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -15,9 +18,6 @@ import * as Aggregate from "../../Aggregate.ts";
 import type * as Decision from "../../Decision.ts";
 import * as Decide from "./Decide.ts";
 import type { DecisionStep, Inputs } from "./Paths.ts";
-import * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import type { Run, V } from "./Value.ts";
 
 /** Inputs that break an invariant, and what the real code does with them. */
 export interface Counterexample {

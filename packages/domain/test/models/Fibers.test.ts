@@ -1,5 +1,5 @@
-import * as Kit from "@alchemy.run/domain/Prove/internal/Kit";
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Kit from "@alchemy.run/formal-effect/Kit";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { arr, call, make, num, obj, outcome, ran, site } from "./harness.ts";

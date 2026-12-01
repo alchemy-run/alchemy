@@ -1,13 +1,13 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Aggregate from "../../Aggregate.ts";
 import * as Check from "./Check.ts";
-import type { Interpreter } from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import * as Value from "./Value.ts";
 
 type V = Value.V;
 

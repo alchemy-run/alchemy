@@ -1,9 +1,9 @@
-import * as Interpreter from "./internal/Interpreter.ts";
-import * as Judged from "./internal/Judged.ts";
-import * as Known from "./internal/Known.ts";
-import type { Loader } from "./internal/Source.ts";
-import * as Syntax from "./internal/Syntax.ts";
-import * as Value from "./internal/Value.ts";
+import * as Interpreter from "./Interpreter.ts";
+import * as Judged from "./Judged.ts";
+import * as Known from "./Known.ts";
+import type { Loader } from "./Source.ts";
+import * as Syntax from "./Syntax.ts";
+import * as Value from "./Value.ts";
 
 /**
  * What the prover reads, by name: every library function and value it has a

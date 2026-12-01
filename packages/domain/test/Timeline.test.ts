@@ -1,5 +1,5 @@
-import * as Timeline from "@alchemy.run/domain/Prove/internal/Timeline";
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Timeline from "@alchemy.run/formal-effect/Timeline";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

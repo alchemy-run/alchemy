@@ -4,7 +4,7 @@
 // a call gives is run when it is an effect. Each call is reported, or read as
 // the real code runs it.
 
-import { surface } from "@alchemy.run/domain/Prove/Surface";
+import { surface } from "@alchemy.run/formal-effect/Surface";
 import type { Group } from "./cases.ts";
 
 /** The arguments each function is called with, written in the inputs `a` and `b`. */

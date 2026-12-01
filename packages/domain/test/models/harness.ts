@@ -1,10 +1,10 @@
 // The prover's models, called as the interpreter calls them, on values made
 // here: what each does with arguments no handler a table writes gives it.
 
-import * as Interpreter from "@alchemy.run/domain/Prove/internal/Interpreter";
-import type { Loader } from "@alchemy.run/domain/Prove/internal/Source";
-import * as Timeline from "@alchemy.run/domain/Prove/internal/Timeline";
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
+import type { Loader } from "@alchemy.run/formal-effect/Source";
+import * as Timeline from "@alchemy.run/formal-effect/Timeline";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 

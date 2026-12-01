@@ -1,6 +1,6 @@
-import * as Brands from "@alchemy.run/domain/Prove/internal/Brands";
-import * as Known from "@alchemy.run/domain/Prove/internal/Known";
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Brands from "@alchemy.run/formal-effect/Brands";
+import * as Known from "@alchemy.run/formal-effect/Known";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

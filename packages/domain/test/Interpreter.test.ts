@@ -1,6 +1,6 @@
-import * as Interpreter from "@alchemy.run/domain/Prove/internal/Interpreter";
-import type { Node } from "@alchemy.run/domain/Prove/internal/Value";
-import * as Value from "@alchemy.run/domain/Prove/internal/Value";
+import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
+import type { Node } from "@alchemy.run/formal-effect/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { expect, it } from "@effect/vitest";
 import * as Data from "effect/Data";
 
