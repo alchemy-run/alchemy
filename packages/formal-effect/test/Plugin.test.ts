@@ -67,7 +67,7 @@ it("a run keeps one input of a name, and a fork starts with the inputs and condi
 
 it.effect("a function that reads the clock is not read where the time is not an input", () =>
   Effect.gen(function* () {
-    const [elapsed] = yield* Prove.functions({
+    const [elapsed] = yield* Prove.check({
       source: new URL("./fixtures/Clock.ts", import.meta.url),
       functions: { elapsed: Input },
     });
@@ -75,7 +75,7 @@ it.effect("a function that reads the clock is not read where the time is not an 
       "reads the clock with Clock.currentTimeMillis, where the time is not an input",
     ]);
     // Given the time, it is read.
-    const [timed] = yield* Prove.functions({
+    const [timed] = yield* Prove.check({
       source: new URL("./fixtures/Clock.ts", import.meta.url),
       functions: { elapsed: Input },
       clock: true,

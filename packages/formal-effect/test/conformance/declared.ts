@@ -1,4 +1,4 @@
-import * as Plugin from "@alchemy.run/formal-effect/Plugin";
+import type * as Plugin from "@alchemy.run/formal-effect/Plugin";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 
@@ -70,6 +70,3 @@ export const plugin: Plugin.Plugin = {
     return typeof tag === "string" ? `tag ${tag}` : undefined;
   },
 };
-
-/** The prover's plugins, with these. */
-export const layer = Plugin.layer(plugin);

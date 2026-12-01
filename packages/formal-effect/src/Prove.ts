@@ -11,7 +11,7 @@ import * as FilePath from "effect/Path";
 import * as Schema from "effect/Schema";
 import { runInstantly } from "./Instant.ts";
 import * as Interpreter from "./Interpreter.ts";
-import type * as Plugin from "./Plugin.ts";
+import * as Plugin from "./Plugin.ts";
 import * as Smt from "./Smt.ts";
 import * as Solve from "./Solve.ts";
 import * as Source from "./Source.ts";
@@ -31,6 +31,11 @@ export interface Options extends Source.Reading {
    * reads the clock is not read.
    */
   readonly clock?: boolean;
+  /**
+   * What the code uses that the prover does not know: models of another
+   * library's functions, its classes and its contexts. See `Plugin`.
+   */
+  readonly plugins?: ReadonlyArray<Plugin.Plugin>;
 }
 
 /** Code a path some input takes, which the prover does not read. */
@@ -108,9 +113,9 @@ type Agreement =
  * Read each function, take every path through it on any input its schema
  * allows, and run the real function on inputs of each path: a reading
  * counts only where the real code does what it says. What the code uses that
- * the prover does not know, a plugin teaches it: see `Plugin.layer`.
+ * the prover does not know, a plugin teaches it: see `plugins`.
  */
-export const functions = (
+export const check = (
   options: Options,
 ): Effect.Effect<
   ReadonlyArray<Report>,
@@ -158,7 +163,7 @@ export const functions = (
         );
       }
       return reports;
-    }),
+    }).pipe(Effect.provide(Plugin.layer(...(options.plugins ?? [])))),
   );
 
 const functionReport = Effect.fn(function* (

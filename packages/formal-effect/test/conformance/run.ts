@@ -3,11 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as Schema from "effect/Schema";
 import type { Group } from "./cases.ts";
-import { layer as Declared } from "./declared.ts";
+import { plugin as Declared } from "./declared.ts";
 
 // Every function of the library the prover reads, in every way it is called,
 // on a grid of inputs. `conformance/cases.ts` is the table; this writes one
@@ -159,10 +158,11 @@ export const check = (groups: ReadonlyArray<Group>): void => {
             readonly Input: Schema.Top;
             readonly [name: string]: unknown;
           } = yield* Effect.promise(() => import(/* @vite-ignore */ url.href));
-          const reports = yield* Prove.functions({
+          const reports = yield* Prove.check({
             source: url,
             functions: Object.fromEntries(chunks.map(({ command }) => [command, fixture.Input])),
             clock: true,
+            plugins: [Declared],
             opaque: (group.opaque ?? []).map(
               (name) => fixture[name] as (...args: ReadonlyArray<never>) => unknown,
             ),
@@ -221,7 +221,7 @@ export const check = (groups: ReadonlyArray<Group>): void => {
             expect(sum((report) => report.uncompared - report.unordered)).toBe(0);
           if (chunks.some((chunk) => !chunk.unread && !chunk.misuse))
             expect(sum((report) => report.compared)).toBeGreaterThan(0);
-        }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, Declared))),
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       600_000,
     );
 };

@@ -77,9 +77,9 @@ it.effect("the solver proves a rule on a path, or gives the input that breaks it
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("Prove.functions reads every path and runs the real function on an input of each", () =>
+it.effect("Prove.check reads every path and runs the real function on an input of each", () =>
   Effect.gen(function* () {
-    const [report] = yield* Prove.functions({ source, functions: { fee: Amount } });
+    const [report] = yield* Prove.check({ source, functions: { fee: Amount } });
     expect(report).toEqual({
       name: "fee",
       paths: 2,

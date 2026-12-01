@@ -61,7 +61,7 @@ The terms used below:
 
 ## Check that functions are read
 
-`Prove.functions` reads each function you name on any input of its schema:
+`Prove.check` takes a file and the functions in it to check, each with the schema of its input. It reads each one on any input of that schema:
 
 ```typescript
 // src/Fee.ts
@@ -84,7 +84,7 @@ import { Amount } from "../src/Fee.ts";
 
 it.effect("fee is read on every path", () =>
   Effect.gen(function* () {
-    const [report] = yield* Prove.functions({
+    const [report] = yield* Prove.check({
       source: new URL("../src/Fee.ts", import.meta.url),
       functions: { fee: Amount },
     });
@@ -133,7 +133,7 @@ A function is read when `complete` is true and `unread`, `differs` and `uncompar
 A function that reads the clock is not read unless the time is an input. With `clock: true` the time is any the solver picks, and the real function runs at that time:
 
 ```typescript
-yield* Prove.functions({ source, functions: { elapsed: Input }, clock: true });
+yield* Prove.check({ source, functions: { elapsed: Input }, clock: true });
 ```
 
 ### Functions not to read
@@ -141,12 +141,12 @@ yield* Prove.functions({ source, functions: { elapsed: Input }, clock: true });
 Name a pure function the prover cannot read, or should not, as `opaque`. A call is then a value it does not look inside, and the same value for the same arguments:
 
 ```typescript
-yield* Prove.functions({ source, functions: { receipt: Order }, opaque: [slugify] });
+yield* Prove.check({ source, functions: { receipt: Order }, opaque: [slugify] });
 ```
 
 ## Prove a rule
 
-`Prove.functions` checks that code is read. To prove a rule about it, use the parts it is made of. There are five:
+`Prove.check` says whether code is read. To prove a rule about it, use the parts it is made of. There are five:
 
 | Part | What it is |
 | --- | --- |
@@ -261,13 +261,19 @@ const Ledger: Plugin.Plugin = {
 | `identify` | A class as text two loads of one file agree on, for a test runner that loads a file twice. |
 | `clockless` | Where the code reads no clock, as a report says it. |
 
-Provide plugins as a Layer. `Interpreter.make`, `Source.loader` and `Prove.functions` read them once, when they are made:
+Pass plugins to `Prove.check`:
 
 ```typescript
-yield* Prove.functions({ source, functions }).pipe(Effect.provide(Plugin.layer(Ledger)));
+yield* Prove.check({ source, functions: { charge: Order }, plugins: [Ledger] });
 ```
 
-Layers of plugins add up. Where two plugins know a value, the first one given says what it is.
+Where two plugins know a value, the first one given says what it is.
+
+With the parts, `Interpreter.make` and `Source.loader` read their plugins from a Layer, once, when they are made:
+
+```typescript
+const interpreter = yield* Interpreter.make(loader, run).pipe(Effect.provide(Plugin.layer(Ledger)));
+```
 
 ## How Domain uses it
 
