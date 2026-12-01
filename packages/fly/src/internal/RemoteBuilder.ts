@@ -16,6 +16,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
@@ -41,6 +42,15 @@ const UPSTREAM_POLL = Duration.seconds(2);
 const MAX_UPSTREAM_POLLS = 30;
 /** Pushes of one image before giving up on it reaching the registry. */
 const MAX_PUSHES = 3;
+/**
+ * A remote build that prints nothing for this long is stuck: Depot sometimes
+ * hands out a BuildKit machine that accepts the build and never progresses.
+ */
+const BUILD_STALL = Duration.minutes(2);
+/** Builds of one image, each on a fresh builder, before giving up. */
+const MAX_BUILDS = 3;
+/** One check that the pushed tag reached the registry. */
+const INSPECT_TIMEOUT = Duration.seconds(30);
 
 export class RemoteBuilderError extends Data.TaggedError("Fly.RemoteBuilderError")<{
   operation: string;
@@ -120,11 +130,7 @@ const ensureDepotRemoteBuilder = Query.fn((appName: string) => {
   return { buildId: payload.buildId, buildToken: payload.buildToken };
 });
 
-/**
- * Build `imageRef` from `contextDir` on a Fly remote builder and push it to
- * `registry` from there.
- */
-export const buildOnRemoteBuilder = Effect.fn(function* (input: {
+interface RemoteBuildInput {
   docker: Docker["Service"];
   appName: string;
   contextDir: string;
@@ -132,7 +138,29 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: {
   platform: string;
   registry: RegistryCredentials;
   note?: (message: string) => Effect.Effect<void>;
-}) {
+}
+
+/**
+ * Build `imageRef` from `contextDir` on a Fly remote builder and push it to
+ * `registry` from there. A build that stalls is abandoned and run again on a
+ * fresh builder.
+ */
+export const buildOnRemoteBuilder = Effect.fn(function* (input: RemoteBuildInput) {
+  const note = input.note ?? ((_message: string) => Effect.void);
+  return yield* buildOnce(input).pipe(
+    Effect.tapError((error) =>
+      error._tag === "Fly.RemoteBuilderError" && error.operation === "build"
+        ? note(`${error.message}; building ${input.imageRef} again on a fresh builder`)
+        : Effect.void,
+    ),
+    Effect.retry({
+      while: (error) => error._tag === "Fly.RemoteBuilderError" && error.operation === "build",
+      times: MAX_BUILDS - 1,
+    }),
+  );
+});
+
+const buildOnce = Effect.fn(function* (input: RemoteBuildInput) {
   const note = input.note ?? ((_message: string) => Effect.void);
   const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(input.appName).pipe(
     Effect.provide(GraphQLLive),
@@ -190,6 +218,26 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: {
     // occasionally drops a push without an error, so a tag that hasn't
     // landed is pushed again: the builder has every layer cached, so a
     // repeat build only re-sends the image.
+    // Every line of build output counts as progress.
+    const lastOutput = yield* Ref.make(yield* Clock.currentTimeMillis);
+    const progress = {
+      note: () => Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.set(lastOutput, now))),
+    };
+    const stalled = Effect.all([Clock.currentTimeMillis, Ref.get(lastOutput)]).pipe(
+      Effect.map(([now, last]) => now - last),
+      Effect.repeat({
+        schedule: Schedule.spaced(Duration.seconds(10)),
+        until: (idle) => idle >= Duration.toMillis(BUILD_STALL),
+      }),
+      Effect.andThen(
+        Effect.fail(
+          new RemoteBuilderError({
+            operation: "build",
+            message: `${input.imageRef} printed no build output for ${Duration.format(BUILD_STALL)}`,
+          }),
+        ),
+      ),
+    );
     const build = input.docker.image
       .build(
         {
@@ -202,7 +250,7 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: {
           // flyctl's BuildKit client adds no attestations either.
           args: ["--provenance=false", "--sbom=false"],
         },
-        undefined,
+        progress,
         input.registry,
       )
       .pipe(
@@ -221,6 +269,7 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: {
             auths: { [input.registry.server]: { auth: basicAuth(input.registry) } },
           }),
         }),
+        Effect.timeout(INSPECT_TIMEOUT),
         Effect.retry({ schedule: Schedule.spaced(UPSTREAM_POLL), times: MAX_UPSTREAM_POLLS }),
         Effect.mapError(
           () =>
@@ -231,7 +280,7 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: {
         ),
       );
     const started = yield* Clock.currentTimeMillis;
-    yield* build.pipe(
+    yield* Effect.raceFirst(build, stalled).pipe(
       Effect.andThen(landed),
       Effect.tapError((error) =>
         error._tag === "Fly.RemoteBuilderError" && error.operation === "upload"
