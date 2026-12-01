@@ -135,8 +135,7 @@ export interface ViewClient<V extends View.Any> {
     options?: CallOptions & {
       /**
        * Wait until the view has applied these writes (commands' receipts).
-       * Left out, the read waits for the commands this client sent; `[]`
-       * waits for nothing.
+       * Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
        * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
        * second, then gets the refusal. Bound it with `Effect.timeout`:
@@ -175,8 +174,7 @@ export interface ViewClient<V extends View.Any> {
     options?: CallOptions & {
       /**
        * Wait until the view has applied these writes (commands' receipts).
-       * Left out, the read waits for the commands this client sent; `[]`
-       * waits for nothing.
+       * Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
        * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
        * second, then gets the refusal. Bound it with `Effect.timeout`:
@@ -210,8 +208,7 @@ export interface ViewClient<V extends View.Any> {
     options?: CallOptions & {
       /**
        * Wait until the view has applied these writes (commands' receipts).
-       * Left out, the read waits for the commands this client sent; `[]`
-       * waits for nothing.
+       * Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
        * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
        * second, then gets the refusal. Bound it with `Effect.timeout`:
@@ -234,8 +231,7 @@ export interface StreamClient<S extends DomainStream.Any> {
     options?: CallOptions & {
       /**
        * Wait until the stream's writers have handled these writes (commands'
-       * receipts). Left out, the read waits for the commands this client
-       * sent; `[]` waits for nothing.
+       * receipts). Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
        * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
        * second, then gets the refusal. Bound it with `Effect.timeout`:
@@ -278,8 +274,7 @@ export interface StreamClient<S extends DomainStream.Any> {
     options?: CallOptions & {
       /**
        * Wait until the stream's writers have handled these writes (commands'
-       * receipts). Left out, the read waits for the commands this client
-       * sent; `[]` waits for nothing.
+       * receipts). Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
        * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
        * second, then gets the refusal. Bound it with `Effect.timeout`:
@@ -368,8 +363,7 @@ export interface QueryOptions extends CallOptions {
   /**
    * Wait until the query's projections have handled this write (a
    * command's receipt), or each of these writes, one receipt per command.
-   * Left out, the query waits for the commands this client sent; `[]` waits
-   * for nothing.
+   * Left out, or `[]`, the query answers at once.
    */
   readonly atLeast?: Query.AtLeastInput;
   /** The cursor of the previous page, for a paged query. */
@@ -1478,18 +1472,28 @@ const build = (
  * ```
  *
  * ### Reading your own writes
- * A client remembers the commands it sent. Its `get`, `list`, `snapshot`,
- * `peek` and queries carry their receipts and wait until the view, stream or
- * projection has applied them. `atLeast` names other writes to wait for, and
- * `[]` waits for none.
+ * A command with `consistency: "strong"` answers once every view its events
+ * reach has applied them, so any read after the answer includes it.
+ * Provide `Domain.DefaultConsistency` as `"strong"` to send every command
+ * that way.
  *
  * **Example:** A read right after a command
  * ```typescript
  * const bank = yield* CustomerApi.client;
- * yield* bank.DepositMoney({ accountId, amount: 1_000 });
+ * yield* bank.DepositMoney({ accountId, amount: 1_000 }, { consistency: "strong" });
  * const summary = yield* bank.AccountSummary.get(accountId); // includes the deposit
- * const now = yield* bank.AccountSummary.get(accountId, { atLeast: [] });
  * ```
+ *
+ * **Example:** A client whose commands all wait for their views
+ * ```typescript
+ * const bank = yield* CustomerApi.clientHttp("https://bank.example.com/api").pipe(
+ *   Effect.provideService(Domain.DefaultConsistency, "strong"),
+ * );
+ * ```
+ *
+ * A command that answered at its commit returns a receipt. Pass it to
+ * `get`, `list`, `snapshot`, `peek` or a query as `atLeast`, and the read
+ * waits until the view, stream or projection has applied it.
  *
  * A read waits up to 10 seconds for its writes, then fails with
  * `ConsistencyTimeout`. A read `validate` refuses is judged again on the
