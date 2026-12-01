@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { DEFAULT_COMPATIBILITY_DATE } from "@alchemy.run/cloudflare-runtime/core/internal/constants";
+import { RpcCallError } from "alchemy/Rpc";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import {
   BearerTokenValidator,
@@ -18,6 +19,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import { ReadSecret } from "../SecretsStore/ReadSecret.ts";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
 import { Worker } from "../Workers/Worker.ts";
@@ -133,14 +135,77 @@ const refuseLegacyBootstrap = <E, R>(
 export const API_MAIN = import.meta.url;
 
 /**
+ * An error and its `cause` chain as one line. Workers Logs keeps only the
+ * stack of a logged error object, which loses the message that says why.
+ * These errors come from storage, RPC and Secrets Store, never from state
+ * values, and the logs stay in the store owner's account.
+ */
+const describeFailure = (error: unknown): string => {
+  const parts: string[] = [];
+  for (let e = error, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
+    if (typeof e !== "object") {
+      parts.push(String(e));
+      break;
+    }
+    // A typed error from the Durable Object arrives as a plain object.
+    const { _tag, name, message, retryable, overloaded } = e as {
+      _tag?: unknown;
+      name?: unknown;
+      message?: unknown;
+      retryable?: unknown;
+      overloaded?: unknown;
+    };
+    const flags = [retryable === true && "retryable", overloaded === true && "overloaded"].filter(
+      Boolean,
+    );
+    parts.push(
+      [_tag ?? name ?? "Error", message].filter((part) => part !== undefined).join(": ") +
+        (flags.length > 0 ? ` (${flags.join(", ")})` : ""),
+    );
+    e = "cause" in e ? e.cause : undefined;
+  }
+  return parts.join(" <- ");
+};
+
+/**
+ * Whether a failed Durable Object call is worth retrying. For seconds after a
+ * store's first deploy, calls to objects new to its namespace fail with
+ * workerd's "internal error" before reaching them, without the `retryable`
+ * flag Cloudflare sets on other transient failures. An overloaded object is
+ * left alone rather than sent more calls.
+ */
+const isRetryable = (error: unknown): boolean => {
+  if (!(error instanceof RpcCallError)) return false;
+  const cause = error.cause as
+    | { message?: unknown; retryable?: unknown; overloaded?: unknown }
+    | undefined;
+  if (cause?.overloaded === true) return false;
+  return (
+    cause?.retryable === true ||
+    (typeof cause?.message === "string" && cause.message.startsWith("internal error"))
+  );
+};
+
+/**
  * A failed Durable Object call, as the API's declared error: the operation and
  * the kind of failure for the client, the full cause in the Worker's logs.
+ * Every Store operation is idempotent, so a retryable failure is retried for
+ * about 15 seconds first; the client retries a failed request on top. Each
+ * call site suspends its stub lookup, so every attempt gets a fresh stub (an
+ * error can leave a stub broken).
  */
 const failed =
   (operation: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, StateStoreFailure, R> =>
     effect.pipe(
-      Effect.tapError((error) => Effect.logError(`State store ${operation} failed`, error)),
+      Effect.retry({
+        while: isRetryable,
+        schedule: Schedule.min([Schedule.exponential("200 millis"), Schedule.spaced("2 seconds")]),
+        times: 10,
+      }),
+      Effect.tapError((error) =>
+        Effect.logError(`State store ${operation} failed: ${describeFailure(error)}`, error),
+      ),
       Effect.mapError((error) =>
         StateStoreFailure.make({
           operation,
@@ -193,171 +258,159 @@ export default Worker(
     const stateApi = HttpApiBuilder.group(StateApi, "state", (handlers) =>
       handlers
         .handle("listStacks", () =>
-          store
-            .getByName(Store.ROOT_DO_NAME)
-            .listStacks()
-            .pipe(
-              failed("listStacks"),
-              Effect.withSpan("state_store.listStacks", {
-                attributes: { "alchemy.state_store.op": "listStacks" },
-              }),
-            ),
+          Effect.suspend(() => store.getByName(Store.ROOT_DO_NAME).listStacks()).pipe(
+            failed("listStacks"),
+            Effect.withSpan("state_store.listStacks", {
+              attributes: { "alchemy.state_store.op": "listStacks" },
+            }),
+          ),
         )
         .handle("listStages", ({ params }) =>
-          store
-            .getByName(params.stack)
-            .listStages()
-            .pipe(
-              failed("listStages"),
-              Effect.withSpan("state_store.listStages", {
-                attributes: {
-                  "alchemy.state_store.op": "listStages",
-                  "alchemy.state_store.stack": params.stack,
-                },
-              }),
-            ),
+          Effect.suspend(() => store.getByName(params.stack).listStages()).pipe(
+            failed("listStages"),
+            Effect.withSpan("state_store.listStages", {
+              attributes: {
+                "alchemy.state_store.op": "listStages",
+                "alchemy.state_store.stack": params.stack,
+              },
+            }),
+          ),
         )
         .handle("listResources", ({ params }) =>
-          store
-            .getByName(params.stack)
-            .listResources({ stage: params.stage })
-            .pipe(
-              failed("listResources"),
-              Effect.withSpan("state_store.listResources", {
-                attributes: {
-                  "alchemy.state_store.op": "listResources",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                },
-              }),
-            ),
+          Effect.suspend(() =>
+            store.getByName(params.stack).listResources({ stage: params.stage }),
+          ).pipe(
+            failed("listResources"),
+            Effect.withSpan("state_store.listResources", {
+              attributes: {
+                "alchemy.state_store.op": "listResources",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
         )
         .handle("getState", ({ params }) => {
           const fqn = decodeURIComponent(params.fqn);
-          return store
-            .getByName(params.stack)
-            .get({ stage: params.stage, fqn })
-            .pipe(
-              failed("getState"),
-              Effect.withSpan("state_store.getState", {
-                attributes: {
-                  "alchemy.state_store.op": "getState",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                  "alchemy.state_store.fqn": fqn,
-                },
-              }),
-            );
+          return Effect.suspend(() =>
+            store.getByName(params.stack).get({ stage: params.stage, fqn }),
+          ).pipe(
+            failed("getState"),
+            Effect.withSpan("state_store.getState", {
+              attributes: {
+                "alchemy.state_store.op": "getState",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+                "alchemy.state_store.fqn": fqn,
+              },
+            }),
+          );
         })
         .handle("setState", ({ params, payload }) => {
           const fqn = decodeURIComponent(params.fqn);
-          return store
-            .getByName(params.stack)
-            .set({ stage: params.stage, fqn, value: payload as any })
-            .pipe(
-              Effect.tap(() =>
-                store.getByName(Store.ROOT_DO_NAME).registerStack({ stack: params.stack }),
-              ),
-              failed("setState"),
-              Effect.withSpan("state_store.setState", {
-                attributes: {
-                  "alchemy.state_store.op": "setState",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                  "alchemy.state_store.fqn": fqn,
-                },
-              }),
-            );
+          return Effect.suspend(() =>
+            store.getByName(params.stack).set({ stage: params.stage, fqn, value: payload as any }),
+          ).pipe(
+            Effect.tap(() =>
+              store.getByName(Store.ROOT_DO_NAME).registerStack({ stack: params.stack }),
+            ),
+            failed("setState"),
+            Effect.withSpan("state_store.setState", {
+              attributes: {
+                "alchemy.state_store.op": "setState",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+                "alchemy.state_store.fqn": fqn,
+              },
+            }),
+          );
         })
         .handle("deleteState", ({ params }) => {
           const fqn = decodeURIComponent(params.fqn);
           // The DO method is `remove`, not `delete` — `delete` is
           // reserved by Cloudflare's RPC stub proxy.
-          return store
-            .getByName(params.stack)
-            .remove({ stage: params.stage, fqn })
-            .pipe(
-              Effect.asVoid,
-              failed("deleteState"),
-              Effect.withSpan("state_store.deleteState", {
-                attributes: {
-                  "alchemy.state_store.op": "deleteState",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                  "alchemy.state_store.fqn": fqn,
-                },
-              }),
-            );
+          return Effect.suspend(() =>
+            store.getByName(params.stack).remove({ stage: params.stage, fqn }),
+          ).pipe(
+            Effect.asVoid,
+            failed("deleteState"),
+            Effect.withSpan("state_store.deleteState", {
+              attributes: {
+                "alchemy.state_store.op": "deleteState",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+                "alchemy.state_store.fqn": fqn,
+              },
+            }),
+          );
         })
         .handle("getReplacedResources", ({ params }) =>
-          store
-            .getByName(params.stack)
-            .getReplacedResources({ stage: params.stage })
-            .pipe(
-              failed("getReplacedResources"),
-              Effect.withSpan("state_store.getReplacedResources", {
-                attributes: {
-                  "alchemy.state_store.op": "getReplacedResources",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                },
-              }),
-            ),
+          Effect.suspend(() =>
+            store.getByName(params.stack).getReplacedResources({ stage: params.stage }),
+          ).pipe(
+            failed("getReplacedResources"),
+            Effect.withSpan("state_store.getReplacedResources", {
+              attributes: {
+                "alchemy.state_store.op": "getReplacedResources",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
         )
         .handle("getStackOutput", ({ params }) =>
-          store
-            .getByName(params.stack)
-            .getOutput({ stage: params.stage })
-            .pipe(
-              failed("getStackOutput"),
-              Effect.withSpan("state_store.getStackOutput", {
-                attributes: {
-                  "alchemy.state_store.op": "getStackOutput",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                },
-              }),
-            ),
+          Effect.suspend(() =>
+            store.getByName(params.stack).getOutput({ stage: params.stage }),
+          ).pipe(
+            failed("getStackOutput"),
+            Effect.withSpan("state_store.getStackOutput", {
+              attributes: {
+                "alchemy.state_store.op": "getStackOutput",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
         )
         .handle("setStackOutput", ({ params, payload }) =>
-          store
-            .getByName(params.stack)
-            .setOutput({ stage: params.stage, value: payload as any })
-            .pipe(
-              Effect.tap(() =>
-                store.getByName(Store.ROOT_DO_NAME).registerStack({ stack: params.stack }),
-              ),
-              failed("setStackOutput"),
-              Effect.withSpan("state_store.setStackOutput", {
-                attributes: {
-                  "alchemy.state_store.op": "setStackOutput",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": params.stage,
-                },
-              }),
+          Effect.suspend(() =>
+            store.getByName(params.stack).setOutput({ stage: params.stage, value: payload as any }),
+          ).pipe(
+            Effect.tap(() =>
+              store.getByName(Store.ROOT_DO_NAME).registerStack({ stack: params.stack }),
             ),
+            failed("setStackOutput"),
+            Effect.withSpan("state_store.setStackOutput", {
+              attributes: {
+                "alchemy.state_store.op": "setStackOutput",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
         )
         .handle("deleteStack", ({ params, query }) =>
-          store
-            .getByName(params.stack)
-            .deleteStack(query.stage === undefined ? {} : { stage: query.stage })
-            .pipe(
-              Effect.flatMap(() =>
-                query.stage === undefined
-                  ? store.getByName(Store.ROOT_DO_NAME).unregisterStack({ stack: params.stack })
-                  : Effect.void,
-              ),
-              Effect.asVoid,
-              failed("deleteStack"),
-              Effect.withSpan("state_store.deleteStack", {
-                attributes: {
-                  "alchemy.state_store.op": "deleteStack",
-                  "alchemy.state_store.stack": params.stack,
-                  "alchemy.state_store.stage": query.stage ?? "",
-                  "alchemy.state_store.scope": query.stage === undefined ? "stack" : "stage",
-                },
-              }),
+          Effect.suspend(() =>
+            store
+              .getByName(params.stack)
+              .deleteStack(query.stage === undefined ? {} : { stage: query.stage }),
+          ).pipe(
+            Effect.flatMap(() =>
+              query.stage === undefined
+                ? store.getByName(Store.ROOT_DO_NAME).unregisterStack({ stack: params.stack })
+                : Effect.void,
             ),
+            Effect.asVoid,
+            failed("deleteStack"),
+            Effect.withSpan("state_store.deleteStack", {
+              attributes: {
+                "alchemy.state_store.op": "deleteStack",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": query.stage ?? "",
+                "alchemy.state_store.scope": query.stage === undefined ? "stack" : "stage",
+              },
+            }),
+          ),
         ),
     );
 
