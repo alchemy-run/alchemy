@@ -2,7 +2,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as E2B from "@alchemy.run/e2b";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { Credentials } from "@distilled.cloud/e2b/Credentials";
 import * as sandboxes from "@distilled.cloud/e2b/sandboxes";
 import * as Alchemy from "alchemy";
 import { Stack as StackService } from "alchemy/Stack";
@@ -256,8 +255,7 @@ describe.sequential("getTcpPort", () => {
         echoed: Echoed;
       }>("/ports/open");
       portsSandbox = body.sandboxId;
-      const { domain } = yield* distilled(Effect.flatten(Credentials));
-      expect(body.host).toBe(`8000-${body.sandboxId}.${domain}`);
+      expect(body.host).toBe(`8000-${body.sandboxId}.e2b.app`);
       expect(body.url).toBe(`https://${body.host}`);
       expect(body.status).toBe(201);
       expect(body.echoHeader).toBe("sandbox");
@@ -331,9 +329,8 @@ describe.sequential("ConnectSandbox", () => {
       expect(body.sandboxId).toBe(boxId);
       expect(body.marker.trim()).toBe("bound");
       expect(body.echoed).toBe("from the box\n");
-      const { domain } = yield* distilled(Effect.flatten(Credentials));
-      expect(body.host).toBe(`3000-${boxId}.${domain}`);
-      expect(body.url).toBe(`https://3000-${boxId}.${domain}`);
+      expect(body.host).toBe(`3000-${boxId}.e2b.app`);
+      expect(body.url).toBe(`https://3000-${boxId}.e2b.app`);
       const detail = yield* distilled(sandboxes.getSandbox({ sandboxID: boxId }));
       expect(detail.metadata?.["alchemy::id"]).toBe("BindingBox");
     }),
