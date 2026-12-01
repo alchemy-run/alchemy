@@ -11,6 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { type CaseResults, caseNames, runReceiptCases } from "./receipts/cases.ts";
 
 /** Every case's results, from keys that read no runtime. */
@@ -119,15 +120,15 @@ describe("Domain receipt keys", { tags: ["unit", "local"] }, () => {
     }),
   );
 
-  it.live("a signing key is kept no longer than `keep`, and its receipts still check", () =>
+  it.effect("a signing key is kept no longer than `keep`, and its receipts still check", () =>
     Effect.gen(function* () {
       const service = keyService();
-      const one = service.process("60 millis");
+      const one = service.process("1 minute");
       const first = yield* sign(one, write(1));
       yield* sign(one, write(2));
       expect(service.calls).toEqual({ make: 1, unwrap: 0 });
 
-      yield* Effect.sleep("120 millis");
+      yield* TestClock.adjust("2 minutes");
 
       // A new receipt gets a new key, and the old key is unwrapped again to check an old receipt.
       yield* sign(one, write(3));
