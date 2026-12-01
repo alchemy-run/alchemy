@@ -1394,12 +1394,9 @@ const aggregateClient = (
         const result = yield* Effect.gen(function* () {
           const { id, meta } = yield* metaFor(target, command, options, false);
           const unsealed = yield* kernel.encodeCommand(aggregate, command);
-          // An Api's caller can send an id again with another command (from
-          // state it restored), so the instance compares fingerprints. In
-          // process, a policy or saga step that runs again keeps its first
-          // receipt, whatever it would send now. The fingerprint is taken
-          // before sealing, which differs on every send, and leaves sealed
-          // values out: only their subjects count.
+          // Only an Api checks the input: a policy or saga step that runs
+          // again keeps its first receipt. Fingerprint before sealing (a fresh
+          // IV per send), counting sealed values by subject only.
           const fingerprint =
             options?.checkInput === true && options.commandId !== undefined
               ? yield* fingerprintOf(Vault.withoutSealed(unsealed))

@@ -193,8 +193,7 @@ describe("Domain Api over the wire", { tags: ["unit", "local"] }, () => {
       const reused = yield* bank
         .Deposit({ id: "w-reused", amount: 5 }, { commandId: "d-1" })
         .pipe(Effect.flip);
-      expect(reused).toBeInstanceOf(Domain.CommandIdReused);
-      expect(reused).toMatchObject({ commandId: "d-1" });
+      expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "d-1" });
     }).pipe(Effect.scoped, Effect.provide(Wire)),
   );
 

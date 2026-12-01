@@ -159,7 +159,7 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
             const reused = yield* api
               .Register({ id: "c-1", name: Name.plain("c-2", "Sam") }, { commandId: "r-1" })
               .pipe(Effect.flip);
-            expect(reused).toBeInstanceOf(Domain.CommandIdReused);
+            expect(reused._tag).toBe("CommandIdReused");
           }).pipe(Effect.provide(peopleOn(platform))),
       );
 
