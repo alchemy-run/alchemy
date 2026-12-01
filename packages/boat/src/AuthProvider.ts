@@ -46,7 +46,8 @@ export const BOAT_AUTH_PROVIDER_NAME = "Boat";
  *   agent key `account.admin`, so it cannot create API keys, webhooks,
  *   credential profiles or the AI proxy setting.
  * - `stored`: you paste a key created with `boat api-keys create` or on the
- *   dashboard. Deploys that bind hosts need its `admin` preset.
+ *   dashboard. Deploys that bind hosts need an account key (not an
+ *   organization's) with `account.admin`.
  *
  * Either may pin `org`, the organization Alchemy works in, the way the
  * dashboard's organization select or `boat --org` do: every call bills it
