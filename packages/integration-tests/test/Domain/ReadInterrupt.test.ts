@@ -17,6 +17,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import type * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schedule from "effect/Schedule";
@@ -74,7 +75,7 @@ class Totals extends Domain.View("Totals", {
   evolve: { Incremented: (s, e) => ({ total: s.total + e.by }) },
 }) {}
 
-// A view no caller may read: its reads with `atLeast` wait out the refused pad.
+// A view no caller may read: its reads with a signed `atLeast` wait for the caller's write.
 class Hidden extends Domain.Rejection("Hidden") {}
 class HiddenTotals extends Domain.View("HiddenTotals", {
   from: [Counter],
@@ -133,6 +134,9 @@ const Implementations = Layer.mergeAll(
   ),
 );
 
+/** Signs each command's receipt, so a refused caller waits for its own write. */
+const Receipts = Domain.SecretReceiptKey(Redacted.make("read-interrupt-receipt-key"));
+
 /**
  * A platform that delivers nothing until `settle` runs, so a write's view
  * never catches up and a read `atLeast` it waits the whole 10 seconds. Every
@@ -173,13 +177,13 @@ const held = () => {
   const layer = Counters.layer(Implementations).pipe(
     Layer.provide(counting),
     Layer.provideMerge(hosted.layer),
-    Layer.provideMerge(ObservedLive),
+    Layer.provideMerge(Layer.mergeAll(ObservedLive, Receipts)),
   );
   return { layer, settle };
 };
 
 type Client = Effect.Success<typeof CounterApi.client>;
-type Receipt = { readonly stream: string; readonly version: number };
+type Receipt = { readonly stream: string; readonly version: number; readonly sig?: string };
 
 /** The reads whose wait the client gives up on, by what they read. */
 const reads: ReadonlyArray<{
@@ -189,7 +193,7 @@ const reads: ReadonlyArray<{
   { name: "view get", read: (api, key, atLeast) => api.Totals.get(key, { atLeast }) },
   { name: "view snapshot", read: (api, key, atLeast) => api.Totals.snapshot(key, { atLeast }) },
   { name: "stream peek", read: (api, key, atLeast) => api.Bumps.peek(key, { atLeast }) },
-  // Refused now, the read waits for its write at most a second, then pads to it.
+  // Refused now, the read waits for its own write, which its signed receipt names.
   { name: "refused view get", read: (api, key, atLeast) => api.HiddenTotals.get(key, { atLeast }) },
 ];
 
@@ -212,7 +216,7 @@ const givesUp = Effect.fn(function* (
   yield* settle;
   const api = yield* CounterApi.Client;
   const receipt = yield* api.Increment({ id: key, by: 1 });
-  const atLeast = { stream: receipt.stream, version: receipt.version };
+  const atLeast = { stream: receipt.stream, version: receipt.version, sig: receipt.sig };
   const before = polls.get(key) ?? 0;
   const reading = yield* Effect.forkChild(read(atLeast));
   // The server is waiting: it polls the key while the client does.
@@ -313,7 +317,7 @@ describe(
           const client = yield* HttpClient.HttpClient;
           yield* givesUp(key, platform.settle, (atLeast) =>
             client.get(
-              `/${path}/${encodeURIComponent(key)}?stream=${encodeURIComponent(atLeast.stream)}&version=${atLeast.version}`,
+              `/${path}/${encodeURIComponent(key)}?stream=${encodeURIComponent(atLeast.stream)}&version=${atLeast.version}&sig=${atLeast.sig}`,
             ),
           );
         }).pipe(Effect.scoped, Effect.provide(HttpApiOver(platform.layer)));
@@ -349,7 +353,7 @@ const heldObjects = (key: string) => {
   ).host;
   const layer = Layer.effect(CounterApi.Client, CounterApi.clientInProcess).pipe(
     Layer.provideMerge(Counters.layer(Implementations)),
-    Layer.provideMerge(ObservedLive),
+    Layer.provideMerge(Layer.mergeAll(ObservedLive, Receipts)),
     Layer.provideMerge(DurableObjects.makePlatform(host)),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
   );

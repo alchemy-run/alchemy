@@ -325,7 +325,7 @@ export interface StoredReceipt {
   readonly count: number;
   readonly reply: Json;
   /**
-   * The command's fingerprint (see {@link fingerprintOf}), when an Api's
+   * The SHA-256 of the encoded command with its keys sorted, when the
    * caller named the command id. A receipt stored without one answers every
    * resend, as receipts stored before fingerprints do.
    */
@@ -350,35 +350,6 @@ export const storedResult = (
   stored:
     fingerprint === undefined ? { version, count, reply } : { version, count, reply, fingerprint },
 });
-
-/** JSON with object keys sorted, so equal values give equal text. */
-const canonicalJson = (value: unknown): string => {
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    const record = value as Readonly<Record<string, unknown>>;
-    const keys = Object.keys(record)
-      .filter((key) => record[key] !== undefined)
-      .sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-};
-
-/**
- * A command's fingerprint: the SHA-256 of its encoded form as canonical JSON
- * (object keys sorted), in hex. Two sends of the same command give the same
- * fingerprint, whatever order their fields were built in.
- */
-export const fingerprintOf = (command: Json): Effect.Effect<string> =>
-  Effect.promise(() =>
-    crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(command))),
-  ).pipe(
-    Effect.map((digest) =>
-      Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-    ),
-  );
 
 /**
  * Whether a send reuses the id of a stored result with another command:
