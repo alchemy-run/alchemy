@@ -3,9 +3,6 @@ import * as Prove from "@alchemy.run/domain/Prove";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Bank } from "../src/Bank.model.ts";
-import { CustomerApi } from "../src/CustomerApi.api.ts";
-import { SupportApi } from "../src/SupportApi.api.ts";
 import { Aside } from "./fixtures/Aside.aggregate.ts";
 import { Deny } from "./fixtures/Deny.aggregate.ts";
 import { Drift } from "./fixtures/Drift.aggregate.ts";
@@ -126,29 +123,6 @@ it.effect(
       expect(failed.reasons[0]).toContain("Notify");
       const report = yield* Explore.check(Outlet, { ...options, allow: { skipped: ["Notify"] } });
       expect(report.skipped.map((skipped) => skipped.policy)).toEqual(["Notify"]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  60_000,
-);
-
-it.effect(
-  "a search that stops at its budget fails the check until that is allowed",
-  () =>
-    Effect.gen(function* () {
-      const options = {
-        source: new URL("../src/Bank.model.ts", import.meta.url),
-        apis: [CustomerApi, SupportApi],
-        depth: 2,
-        budget: 50,
-      };
-      const failed = yield* Explore.check(Bank, options).pipe(Effect.flip);
-      expect(failed._tag).toBe("Incomplete");
-      if (failed._tag !== "Incomplete") return;
-      expect(failed.report.truncated).toBe(true);
-      const report = yield* Explore.check(Bank, {
-        ...options,
-        allow: { truncated: true },
-      });
-      expect(report.truncated).toBe(true);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

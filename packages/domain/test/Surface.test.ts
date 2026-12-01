@@ -112,7 +112,7 @@ it.effect("every kind of node the interpreter and the loader name is a form on t
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const here = yield* path.fromFileUrl(new URL("./", import.meta.url));
-    const internal = path.join(here, "../../../../../packages/domain/src/Prove/internal");
+    const internal = path.join(here, "../src/Prove/internal");
     const { syntax } = surface();
     const listed = [...syntax.read, ...syntax.unread];
     const named = new Set<string>();

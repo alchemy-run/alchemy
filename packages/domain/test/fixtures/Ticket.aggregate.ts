@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { canClose, MAX_RUNS } from "@bank/rules/Ticket";
+import { canClose, MAX_RUNS } from "@domain-test/rules/Ticket";
 import * as Schema from "effect/Schema";
 import { idOf } from "./hash.ts";
 

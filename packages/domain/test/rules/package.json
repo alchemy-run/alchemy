@@ -1,12 +1,12 @@
 {
-  "name": "@bank/rules",
+  "name": "@domain-test/rules",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/alchemy-run/alchemy.git",
-    "directory": "examples/cloudflare-domain/packages/rules"
+    "directory": "packages/domain/test/rules"
   },
   "type": "module",
   "sideEffects": false,

@@ -176,3 +176,26 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
+
+it.effect(
+  "a search that stops at its budget fails the check until that is allowed",
+  () =>
+    Effect.gen(function* () {
+      const options = {
+        source: new URL("../src/Bank.model.ts", import.meta.url),
+        apis: [CustomerApi, SupportApi],
+        depth: 2,
+        budget: 50,
+      };
+      const failed = yield* Explore.check(Bank, options).pipe(Effect.flip);
+      expect(failed._tag).toBe("Incomplete");
+      if (failed._tag !== "Incomplete") return;
+      expect(failed.report.truncated).toBe(true);
+      const report = yield* Explore.check(Bank, {
+        ...options,
+        allow: { truncated: true },
+      });
+      expect(report.truncated).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);

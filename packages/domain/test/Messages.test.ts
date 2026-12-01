@@ -6,7 +6,7 @@ import { expect, it } from "@effect/vitest";
 // tell what to change. Each quoted line has to be one the prover can still
 // say: its words are looked for in the text of the prover's own messages.
 
-const root = path.resolve(import.meta.dirname, "../../../../..");
+const root = path.resolve(import.meta.dirname, "../../..");
 const page = fs.readFileSync(
   path.join(root, "website/src/content/docs/domain/verifiable-code.mdx"),
   "utf8",

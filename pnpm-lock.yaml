@@ -2552,23 +2552,15 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
     devDependencies:
-      '@bank/rules':
-        specifier: workspace:*
-        version: link:../rules
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7)(redis@6.2.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7)(vitest@5.0.4)
-      '@vitest/coverage-v8':
-        specifier: 5.0.4
-        version: 5.0.4(vitest@5.0.4)
       vitest:
         specifier: 'catalog:'
         version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
-
-  examples/cloudflare-domain/packages/rules: {}
 
   examples/cloudflare-domain/packages/server:
     dependencies:
@@ -10037,18 +10029,30 @@ importers:
       '@distilled.cloud/cloudflare':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/cloudflare
+      '@domain-test/rules':
+        specifier: workspace:*
+        version: link:test/rules
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7)(redis@6.2.1(@opentelemetry/api@1.10.0))
       '@effect/sql-pg':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7)
       '@effect/ui':
         specifier: 'catalog:'
         version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9d672ab(effect@4.1.7)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7)(vitest@5.0.4)
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
+      '@vitest/coverage-v8':
+        specifier: 5.0.4
+        version: 5.0.4(vitest@5.0.4)
       alchemy:
         specifier: workspace:*
         version: link:../alchemy
@@ -10061,6 +10065,11 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
+      vitest:
+        specifier: 'catalog:'
+        version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/domain/test/rules: {}
 
   packages/doppler:
     dependencies:

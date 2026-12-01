@@ -14,8 +14,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "test": "vitest run",
-    "test:coverage": "MISUSE=1 vitest run --coverage"
+    "test": "vitest run"
   },
   "dependencies": {
     "@alchemy.run/domain": "workspace:*",
@@ -23,10 +22,8 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@bank/rules": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@vitest/coverage-v8": "5.0.4",
     "vitest": "catalog:"
   }
 }

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { idOf, isBlank } from "./fixtures/hash.ts";
 import { Receipt } from "./fixtures/Receipt.aggregate.ts";
 import { Stamp } from "./fixtures/Stamp.aggregate.ts";
+import { Tariff } from "./fixtures/Tariff.aggregate.ts";
 import { Ticket } from "./fixtures/Ticket.aggregate.ts";
 
 // What a handler calls that is not the model's own code: a helper the prover
@@ -15,6 +16,7 @@ import { Ticket } from "./fixtures/Ticket.aggregate.ts";
 const ticket = new URL("./fixtures/Ticket.aggregate.ts", import.meta.url);
 const receipt = new URL("./fixtures/Receipt.aggregate.ts", import.meta.url);
 const stamp = new URL("./fixtures/Stamp.aggregate.ts", import.meta.url);
+const tariff = new URL("./fixtures/Tariff.aggregate.ts", import.meta.url);
 
 const verdictsOf = (report: Prove.Report, rule: string) =>
   Object.fromEntries(
@@ -45,7 +47,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Prove.report(Ticket, { source: ticket });
-      // `canClose` and `MAX_RUNS` come from `@bank/rules`; `Started.make({})` is `new Started({})`.
+      // `canClose` and `MAX_RUNS` come from `@domain-test/rules`; `Started.make({})` is `new Started({})`.
       expect(verdictsOf(report, "AClosedTicketStaysClosed")).toEqual({
         Start: { _tag: "Proved" },
         Close: { _tag: "Proved" },
@@ -180,6 +182,19 @@ it.effect(
         reason:
           "reads .length of what idOf returned, which the prover does not look inside: idOf is opaque",
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a constant from another file, a service read twice and text joined to a fraction are read as the real code gives them",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Prove.report(Tariff, { source: tariff });
+      // The label starts with the name the constant Node loaded holds.
+      expect(verdictsOf(report, "NamesTheApproval")).toEqual({ Price: { _tag: "Proved" } });
+      // The rate is the same both times it is read, and the price's text is the real code's.
+      expect(report.agreement).toMatchObject({ compared: 1, uncompared: 0, differs: [] });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

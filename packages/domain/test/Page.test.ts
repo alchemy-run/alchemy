@@ -23,7 +23,7 @@ import { PRELUDE, check } from "./conformance/run.ts";
 // A line added to the page is tested by being there, and one that is wrong fails here.
 
 const page = new URL(
-  "../../../../../website/src/content/docs/domain/verifiable-code.mdx",
+  "../../../website/src/content/docs/domain/verifiable-code.mdx",
   import.meta.url,
 ).pathname;
 const blocks = blocksOf(page);
