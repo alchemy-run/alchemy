@@ -4,6 +4,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import WfpEffectOutboundWorker from "./effect-outbound-worker.ts";
 import {
   DispatchNs,
   OUTBOUND_REF_STACK,
@@ -26,13 +27,18 @@ export default class WfpPlatformWorker extends Cloudflare.Worker<WfpPlatformWork
   { main: import.meta.filename, workersDev: true },
   Effect.gen(function* () {
     const dispatch = yield* Cloudflare.WorkersForPlatforms.Get(DispatchNs);
-    // `GET /outbound/:scriptName?tenant=…` and `/outbound-ref/…` dispatch
-    // through a binding with an outbound Worker (one this stack deploys, one
-    // another stack does) and ask the user Worker to fetch the internet.
+    // `GET /outbound/:scriptName?tenant=…`, `/outbound-ref/…` and
+    // `/outbound-effect/…` dispatch through a binding with an outbound Worker
+    // (one this stack deploys, one another stack does, and an Effect-native
+    // one) and ask the user Worker to fetch the internet.
     const outbound = {
       outbound: yield* OutboundDispatch,
       "outbound-ref": yield* Cloudflare.WorkersForPlatforms.Get<OutboundParams>(DispatchNs, {
         outbound: Cloudflare.Worker.ref("WfpRefOutboundWorker", { stack: OUTBOUND_REF_STACK }),
+        parameters: ["tenant"],
+      }),
+      "outbound-effect": yield* Cloudflare.WorkersForPlatforms.Get<OutboundParams>(DispatchNs, {
+        outbound: WfpEffectOutboundWorker,
         parameters: ["tenant"],
       }),
     };
@@ -41,7 +47,7 @@ export default class WfpPlatformWorker extends Cloudflare.Worker<WfpPlatformWork
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.url, "http://placeholder");
-        const egress = url.pathname.match(/^\/(outbound|outbound-ref)\/([^/]+)$/);
+        const egress = url.pathname.match(/^\/(outbound|outbound-ref|outbound-effect)\/([^/]+)$/);
         if (egress) {
           return yield* outbound[egress[1] as keyof typeof outbound]
             .get(egress[2]!, {}, { outbound: outboundValues(url.searchParams) })

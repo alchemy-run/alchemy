@@ -183,6 +183,28 @@ export type AnyDispatchBinding = Pick<DispatchBinding, "~alchemy/Kind" | "namesp
  * };
  * ```
  *
+ * **Example:** Read the values in an Effect-native outbound Worker
+ * `OutboundParameters` yields the values of the current dispatch, so read it
+ * inside the handler.
+ * ```typescript
+ * // src/egress.ts
+ * export default class Egress extends Cloudflare.Worker<Egress>()(
+ *   "Egress",
+ *   { main: import.meta.filename },
+ *   Effect.gen(function* () {
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const { tenant } = yield* Cloudflare.WorkersForPlatforms.OutboundParameters<{
+ *           tenant: string;
+ *         }>();
+ *         return HttpServerResponse.text(`${tenant} asked for ${request.url}`);
+ *       }),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
  * @see https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/get-started/dynamic-dispatch/
  * @see https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/configuration/outbound-workers/
  *

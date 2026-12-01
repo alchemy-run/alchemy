@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import WfpEffectOutboundWorker from "./fixtures/effect-outbound-worker.ts";
 import WfpPlatformWorker from "./fixtures/platform-worker.ts";
 import {
   AsyncPlatformWorker,
@@ -54,6 +55,7 @@ const Stack = Alchemy.Stack(
       script: userWorkerScript,
     });
     yield* OutboundWorker;
+    yield* WfpEffectOutboundWorker;
     const platformWorker = yield* WfpPlatformWorker;
     const asyncPlatformWorker = yield* AsyncPlatformWorker;
     return {
@@ -239,6 +241,37 @@ test.skipIf(!WFP_ENABLED)(
   Effect.gen(function* () {
     yield* assertEgress((yield* stack).platformUrl, "outbound-ref", "ref");
   }),
+  OUTBOUND_OPTIONS,
+);
+
+// One instance of the outbound Worker serves every tenant, and the `env` it
+// was built with keeps an earlier dispatch's values: a tenant that comes back
+// after another one reads the other's there.
+test.skipIf(!WFP_ENABLED)(
+  "an Effect-native outbound Worker reads each dispatch's values",
+  Effect.gen(function* () {
+    const { platformUrl, userWorkerName } = yield* stack;
+    const client = yield* HttpClient.HttpClient;
+    const base = `${platformUrl}/outbound-effect/${userWorkerName}`;
+    const seen = yield* Effect.forEach(
+      ["acme", "globex", "acme", "initech", "acme", "globex"],
+      (tenant) =>
+        untilOk(client.get(`${base}?tenant=${tenant}`)).pipe(
+          Effect.flatMap((res) => res.json),
+          Effect.map((body) => body as { tenant: string; via: string }),
+        ),
+      { concurrency: 1 },
+    );
+    expect(seen.map((body) => body.tenant)).toEqual([
+      "acme",
+      "globex",
+      "acme",
+      "initech",
+      "acme",
+      "globex",
+    ]);
+    expect(seen.every((body) => body.via === "effect")).toBe(true);
+  }).pipe(logLevel),
   OUTBOUND_OPTIONS,
 );
 
