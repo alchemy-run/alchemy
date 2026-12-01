@@ -32,8 +32,7 @@ export interface AppEnvironmentProps {
    * must trust the `amplifygen3.amazonaws.com` service principal.
    *
    * If omitted, the app creates and owns a role that only this environment
-   * can assume. It starts with no permissions: attach policies to
-   * `productionRoleName` / `previewRoleName`.
+   * can assume, with no permissions.
    */
   roleArn?: string;
   /**
@@ -148,20 +147,25 @@ export interface AppLookup {
  * ### Environment roles
  * Each environment runs its builds and server code as an IAM role. Left
  * out, the app creates one role per environment that only that environment
- * can assume, with no permissions.
+ * can assume, with no permissions. To give an environment access to AWS
+ * resources, bring a role that carries them.
  *
- * **Example:** Grant the production environment access to a bucket
+ * **Example:** Give production read access to S3
  * ```typescript
- * const app = yield* AWS.AmplifyGen3.App("Site", {});
- *
- * yield* AWS.IAM.RolePolicyAttachment("SiteProductionS3", {
- *   roleName: app.productionRoleName.as<string>(),
- *   policyArn: "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess",
+ * const role = yield* AWS.IAM.Role("SiteProductionRole", {
+ *   assumeRolePolicyDocument: {
+ *     Version: "2012-10-17",
+ *     Statement: [
+ *       {
+ *         Effect: "Allow",
+ *         Principal: { Service: "amplifygen3.amazonaws.com" },
+ *         Action: ["sts:AssumeRole"],
+ *       },
+ *     ],
+ *   },
+ *   managedPolicyArns: ["arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"],
  * });
- * ```
  *
- * **Example:** Bring your own role
- * ```typescript
  * const app = yield* AWS.AmplifyGen3.App("Site", {
  *   production: { roleArn: role.roleArn, permissionMode: "FULL" },
  * });
