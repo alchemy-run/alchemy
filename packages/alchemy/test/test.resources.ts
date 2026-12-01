@@ -18,11 +18,8 @@ import { Platform, type Main, type PlatformProps } from "@/Platform.ts";
 import * as Provider from "@/Provider.ts";
 import { LOCAL_ID_PREFIX, type ProviderMode } from "@/ProviderMode.ts";
 import { Resource, type ResourceBinding } from "@/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "@/Runtime/Process.ts";
+import { createHostRuntimeContext, type HostRuntimeContext } from "@/Runtime/Process.ts";
+import { type ServerHost } from "@/Runtime/ServerHost.ts";
 import { unpackEnvValue } from "@/RuntimeContext.ts";
 import { Stack } from "@/Stack";
 import * as State from "@/State/index";

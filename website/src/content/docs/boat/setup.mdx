@@ -41,9 +41,9 @@ export default Alchemy.Stack(
 
 <PackageManagers run="alchemy profile edit --add Boat" />
 
-Pick **Browser sign-in** and enter your Boat account's email. Alchemy opens a Boat page: sign in there the way you signed up (GitHub, Google or an email code), and type the code your terminal shows. Alchemy stores the API key Boat issues, which lasts a year and renews itself before it expires.
+Pick **API key** and paste an account key: in the dashboard's **API Keys** tab, switch the organization select to your personal account, then create a key with `account.admin`. Deploying creates keys for your Workers and Functions, which only an account key with `account.admin` can do; an organization's keys cannot change account settings, whatever actions they have. The profile still picks the organization to bill.
 
-To paste a key from the dashboard's **API Keys** tab instead, pick **API key**. Give it the `admin` preset: deploying creates keys for your Workers and Functions.
+**Browser sign-in** works with every way you signed up (GitHub, Google or an email code): Alchemy opens a Boat page and you type the code your terminal shows. Boat issues a key that lasts an hour, and Alchemy renews it for 30 days. Boat never gives a sign-in key `account.admin`, so it can run sandboxes but not deploy hosts that bind them.
 
 ## Deploy from CI
 

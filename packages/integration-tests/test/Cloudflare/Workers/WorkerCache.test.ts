@@ -160,10 +160,12 @@ test.provider(
           schedule: Schedule.spaced("2 seconds"),
           times: 10,
         }),
+        // Under account-wide load Cloudflare also answers "Unable to purge.
+        // Internal error." for a while; give it a minute.
         Effect.repeat({
           until: (result) => result.success,
           schedule: Schedule.spaced("2 seconds"),
-          times: 10,
+          times: 30,
         }),
       );
       expect(purged).toMatchObject({ success: true });
