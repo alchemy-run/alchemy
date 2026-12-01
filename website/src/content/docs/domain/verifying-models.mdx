@@ -484,7 +484,7 @@ Run on the real model: 35 sequences the explorer found and 109 walks of commands
   ✓ the model does what the explorer read in each
 ```
 
-The walks run there too, so the random commands go through the real aggregates, policies, sagas, views and projections. Put the external systems the model calls in `stub`. The run then gives each call the answer the solver picked.
+The walks run there too, so the random commands go through the real aggregates, policies, sagas, views and projections. Put the external systems the model calls in `stub`. The run then gives each call the answer the solver picked. An answer whose schema is a class, as a [declared error](/domain/external-system#declare-its-errors) made with `Domain.Rejection` or a success that is a `Schema.Class`, is given as an instance of that class, and the story to keep makes it with `new`, as in `Story.fail(Payments.refund, new RefundDeclined({ reason: "card-closed" }))`.
 
 ## Rewrites and compactions are verified too
 

@@ -537,10 +537,21 @@ interface Call {
   readonly call: string;
   readonly op: unknown;
   readonly answer: V;
+  /** The schema the answer is picked from: the operation's success, or the declared error it fails with. */
+  readonly schema: unknown;
   readonly failed: boolean;
   readonly again: boolean;
   readonly step: string | undefined;
 }
+
+/**
+ * An answer as the operation gives it. The solver picks a class's fields, so
+ * the answer is made again through the schema it was picked from: an instance
+ * for a class, as a `Domain.Rejection` or a `Schema.Class` is, and the value
+ * itself for anything else.
+ */
+const answerOf = (schema: unknown, value: unknown): unknown =>
+  Option.getOrElse((schema as Schema.Top).makeOption(value as never), () => value);
 
 /** A saga's run to go on with: one just started, or one whose signal came. */
 interface Resume {
@@ -1710,6 +1721,7 @@ export const search = Effect.fn(function* (
         call,
         op: (cls as unknown as Readonly<Record<string, unknown>>)[op],
         answer: value,
+        schema,
         failed: picked !== 0,
         again: scopeOf()?.again === true,
         step: scopeOf()?.step,
@@ -2840,7 +2852,10 @@ export const search = Effect.fn(function* (
           by: call.by,
           call: call.call,
           op: call.op,
-          answer: "value" in built ? built.value : "an answer the explorer cannot show",
+          answer:
+            "value" in built
+              ? answerOf(call.schema, built.value)
+              : "an answer the explorer cannot show",
           failed: call.failed,
           again: call.again,
           step: call.step,
