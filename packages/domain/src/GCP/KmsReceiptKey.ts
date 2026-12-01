@@ -3,6 +3,7 @@ import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { fromBase64, toBase64 } from "../KeyWrap.ts";
 import { type KeptKeyOptions, keptReceiptKey, ReceiptKey, ReceiptKeyError } from "../ReceiptKey.ts";
 
@@ -45,6 +46,7 @@ export interface KmsReceiptKeyOptions extends KeptKeyOptions {}
  * import * as GCP from "@alchemy.run/gcp";
  * import * as Effect from "effect/Effect";
  * import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
  *
  * export const ReceiptRootKey = Effect.gen(function* () {
  *   const keyRing = yield* GCP.KMS.KeyRing("Receipts", { location: "us-central1" });
@@ -101,7 +103,12 @@ export const KmsReceiptKey = <E = never, R = never>(
               additionalAuthenticatedData: PURPOSE,
             }).pipe(Effect.mapError(failed));
             if (opened.plaintext === undefined) return yield* missing();
-            return fromBase64(opened.plaintext);
+            // The SDK redacts a decrypted plaintext.
+            return fromBase64(
+              Redacted.isRedacted(opened.plaintext)
+                ? Redacted.value(opened.plaintext)
+                : opened.plaintext,
+            );
           })) as unknown as (
           wrapped: Uint8Array<ArrayBuffer>,
         ) => Effect.Effect<Uint8Array<ArrayBuffer>, ReceiptKeyError>,
