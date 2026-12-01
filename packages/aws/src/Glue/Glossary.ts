@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { retryWhileConcurrentModification } from "./internal.ts";
@@ -195,10 +196,16 @@ export const GlossaryProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output }) {
-          // Deleting a glossary that is gone succeeds.
-          yield* glue
-            .deleteGlossary({ Identifier: output.glossaryId })
-            .pipe(retryWhileConcurrentModification);
+          // Deleting a glossary that is gone succeeds. One whose terms were
+          // deleted a moment ago is still refused for a few seconds.
+          yield* glue.deleteGlossary({ Identifier: output.glossaryId }).pipe(
+            Effect.retry({
+              while: (e) =>
+                e._tag === "ConflictException" || e._tag === "ConcurrentModificationException",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 10,
+            }),
+          );
         }),
       });
     }),
