@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -496,16 +497,19 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         assert(typeof edgeUrl === "string");
 
         // Redirects are not followed, so the 301 itself is what comes back.
-        const requestAs = (host: string) =>
-          Effect.gen(function* () {
+        const noFollow = Layer.mergeAll(
+          FetchHttpClient.layer,
+          Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        );
+        const requestAs = Effect.fn("requestAs")(
+          function* (host: string) {
             const client = yield* HttpClient.HttpClient;
             const response = yield* client.get(`${edgeUrl}/docs/page?q=1`, { headers: { host } });
             return { status: response.status, location: response.headers.location };
-          }).pipe(
-            Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-            Effect.provide(FetchHttpClient.layer),
-            Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 6 }),
-          );
+          },
+          Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 6 }),
+          Effect.provide(noFollow),
+        );
 
         for (const host of [
           "d111111abcdef8.cloudfront.net",
