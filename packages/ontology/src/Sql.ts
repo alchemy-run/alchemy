@@ -89,7 +89,7 @@ const decode = (value: unknown, type: ValueType): unknown => {
       // Postgres hands a BIGINT back as text.
       return typeof value === "string" || typeof value === "bigint" ? Number(value) : value;
     case "boolean":
-      return value === true || value === 1 || value === "t" || value === "true";
+      return value === true || value === 1 || value === "1" || value === "t" || value === "true";
     case "json":
       return typeof value === "string" ? JSON.parse(value) : value;
     case "string":
@@ -153,7 +153,7 @@ export const Store = <Name extends string>(
           message: `The ontology ${termOf(ontology).name} cannot be laid out in tables: ${compiled.problems.join("; ")}.`,
         });
       }
-      return yield* make(compiled, sql, options.setup ?? true);
+      return yield* make(compiled, executorOf(sql), options.setup ?? true);
     }),
   );
 
@@ -188,16 +188,34 @@ export const dialectOf = (sql: SqlClient): Dialect | undefined =>
     orElse: (): Dialect | undefined => undefined,
   });
 
+/**
+ * What runs a store's statements: a `SqlClient`, or whatever else speaks
+ * the dialect the ontology was compiled for.
+ *
+ * @internal
+ */
+export interface Executor {
+  readonly run: (text: string) => Effect.Effect<ReadonlyArray<Row>, unknown>;
+  /** Run statements as one, where the engine can. */
+  readonly transaction: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, unknown>;
+}
+
+/** @internal */
+export const executorOf = (sql: SqlClient): Executor => ({
+  run: (text) => sql.unsafe<Row>(text),
+  transaction: (effect) => sql.withTransaction(effect),
+});
+
 /** @internal */
 export const make = Effect.fn(function* (
   compiled: Compiled,
-  sql: SqlClient,
+  sql: Executor,
   withSetup: boolean,
   keeping?: Keeping,
 ) {
   const { dialect } = compiled;
   const run = (text: string) =>
-    sql.unsafe<Row>(text).pipe(Effect.mapError(failed(`The database refused: ${text}`)));
+    sql.run(text).pipe(Effect.mapError(failed(`The database refused: ${text}`)));
 
   /** Run a query, unless SQL could not state part of it. */
   const ask = (query: Query) =>
@@ -261,7 +279,7 @@ export const make = Effect.fn(function* (
     // A functional property kept as pairs has one value: the new one replaces the rest.
     yield* property.characteristics.includes("Functional")
       ? sql
-          .withTransaction(
+          .transaction(
             Effect.andThen(
               run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
               insert,

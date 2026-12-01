@@ -23,8 +23,11 @@ import {
 } from "./Expression.ts";
 import type { Terms } from "./Vocabulary.ts";
 
-/** The SQL dialects an ontology compiles to. */
-export type Dialect = "postgres" | "sqlite";
+/**
+ * The SQL dialects an ontology compiles to. `trino` is what Athena, Trino
+ * and Presto speak: it is for reading a lake, not for keeping tables.
+ */
+export type Dialect = "postgres" | "sqlite" | "trino";
 
 /** How a value is kept in a column. `json` is any other value, as JSON text. */
 export type ValueType = "integer" | "decimal" | "string" | "boolean" | "json";
@@ -136,14 +139,14 @@ export const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"
 export const columnType = (type: ValueType, dialect: Dialect): string => {
   switch (type) {
     case "integer":
-      return dialect === "postgres" ? "BIGINT" : "INTEGER";
+      return dialect === "sqlite" ? "INTEGER" : "BIGINT";
     case "decimal":
-      return dialect === "postgres" ? "DOUBLE PRECISION" : "REAL";
+      return dialect === "postgres" ? "DOUBLE PRECISION" : dialect === "trino" ? "DOUBLE" : "REAL";
     case "boolean":
-      return dialect === "postgres" ? "BOOLEAN" : "INTEGER";
+      return dialect === "sqlite" ? "INTEGER" : "BOOLEAN";
     case "string":
     case "json":
-      return "TEXT";
+      return dialect === "trino" ? "VARCHAR" : "TEXT";
   }
 };
 
@@ -285,7 +288,7 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     };
     if (type === "json") return text(JSON.stringify(value) ?? "null");
     if (typeof value === "boolean") {
-      return dialect === "postgres" ? (value ? "TRUE" : "FALSE") : value ? "1" : "0";
+      return dialect === "sqlite" ? (value ? "1" : "0") : value ? "TRUE" : "FALSE";
     }
     if (typeof value === "number") {
       if (Number.isFinite(value)) return String(value);
@@ -341,7 +344,11 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     if (property.characteristics.includes("Symmetric")) {
       pairs = union([pairs, swapped(context, pairs)]);
     }
-    if (property.characteristics.includes("Transitive")) {
+    if (property.characteristics.includes("Transitive") && dialect === "trino") {
+      // Trino unrolls a recursive query a fixed number of times: it has no
+      // closure to state, and a chain longer than its limit would be cut.
+      context.problems.push(`the transitive property ${property.name}, which Trino cannot close`);
+    } else if (property.characteristics.includes("Transitive")) {
       const closure = alias(context, "c");
       const step = alias(context, "t");
       pairs =
@@ -788,7 +795,7 @@ export const statements = (compiled: Compiled): ReadonlyArray<string> => {
     }
   }
   for (const view of compiled.views) {
-    if (dialect === "postgres") {
+    if (dialect !== "sqlite") {
       out.push(`CREATE OR REPLACE VIEW ${quoted(view.name)} AS ${view.select}`);
     } else {
       out.push(`DROP VIEW IF EXISTS ${quoted(view.name)}`);

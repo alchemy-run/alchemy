@@ -25,8 +25,9 @@ import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { type NamedClass, type NamedProperty, termOf } from "./Expression.ts";
 import type { FactsProjection } from "./Facts.ts";
-import { dialectOf, make, NotCompilable } from "./Sql.ts";
+import { dialectOf, type Executor, executorOf, make, NotCompilable } from "./Sql.ts";
 import {
+  columnType,
   compile,
   type Compiled,
   type Dialect,
@@ -72,6 +73,17 @@ export interface Options {
    * @default "facts"
    */
   readonly table?: string;
+  /**
+   * The table as the engine that reads the lake names it, when that is
+   * more than its name: a table of another catalog or schema, written as
+   * the engine's SQL writes it. The table is then taken to exist.
+   *
+   * **Example:** An S3 table, as Athena names it
+   * ```typescript
+   * { from: `"s3tablescatalog/lake"."bank"."facts"` }
+   * ```
+   */
+  readonly from?: string;
 }
 
 const text = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -148,12 +160,16 @@ export interface Layout {
   readonly createTable: ReadonlyArray<string>;
   /** The statements that make the views again, in the order to run them. */
   readonly createViews: ReadonlyArray<string>;
+  /** Each view's name and the query it is, in the order to make them. */
+  readonly views: ReadonlyArray<{ readonly name: string; readonly select: string }>;
+  /** The table of statements, as the engine's SQL names it. */
+  readonly facts: string;
 }
 
 const layoutOf = (compiled: Compiled, options: Options): Layout => {
   const { ontology, dialect } = compiled;
   const table = options.table ?? "facts";
-  const facts = quoted(table);
+  const facts = options.from ?? quoted(table);
   const problems = [...compiled.problems];
   for (const taken of [...compiled.tables, ...compiled.views]) {
     if (taken.name === table) {
@@ -162,9 +178,10 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
   }
 
   const types = {
-    integer: dialect === "postgres" ? "BIGINT" : "INTEGER",
-    decimal: dialect === "postgres" ? "DOUBLE PRECISION" : "REAL",
-    boolean: dialect === "postgres" ? "BOOLEAN" : "INTEGER",
+    integer: columnType("integer", dialect),
+    decimal: columnType("decimal", dialect),
+    boolean: columnType("boolean", dialect),
+    text: columnType("string", dialect),
   };
 
   /** A row's subject, as the kind's id. */
@@ -237,7 +254,12 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     const cls = classOf.get(laid.name);
     const id = laid.key[0]!.type;
     const isKind = laid.columns.some((column) => column.name === "_declared");
-    if (!isKind) return cls === undefined ? `SELECT NULL AS id WHERE 1 = 0` : said(cls.name, id);
+    if (!isKind) {
+      // A view's column needs a type, which a bare NULL does not have everywhere.
+      return cls === undefined
+        ? `SELECT CAST(NULL AS ${columnType(id, dialect)}) AS id WHERE 1 = 0`
+        : said(cls.name, id);
+    }
     const columns = columnsOf.get(laid.name) ?? [];
     const terms = [...columns.map(({ property }) => property.name), ...(cls ? [cls.name] : [])];
     const selected = [`s.id AS "id"`];
@@ -295,17 +317,33 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     }),
     declared: (cls, individual, isSaid, order) =>
       row(cls.name, individual, isSaid ? "declare" : "undeclare", order),
-    createTable: [
-      `CREATE TABLE IF NOT EXISTS ${facts} ("term" TEXT NOT NULL, "subject" TEXT NOT NULL, "op" TEXT NOT NULL, ` +
-        `"text" TEXT, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
-        `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL)`,
-      `CREATE INDEX IF NOT EXISTS ${quoted(`${table}_term_subject`)} ON ${facts} ("term", "subject", "seq")`,
-    ],
-    createViews: [
-      // A view may read another: every one goes before any is made again.
-      ...views.toReversed().map((view) => `DROP VIEW IF EXISTS ${quoted(view.name)}${cascade}`),
-      ...views.map((view) => `CREATE VIEW ${quoted(view.name)} AS ${view.select}`),
-    ],
+    createTable:
+      options.from !== undefined
+        ? []
+        : dialect === "trino"
+          ? [
+              `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
+                `"seq" ${types.integer}, "at" ${types.integer})`,
+            ]
+          : [
+              `CREATE TABLE IF NOT EXISTS ${facts} ("term" TEXT NOT NULL, "subject" TEXT NOT NULL, "op" TEXT NOT NULL, ` +
+                `"text" TEXT, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
+                `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL)`,
+              `CREATE INDEX IF NOT EXISTS ${quoted(`${table}_term_subject`)} ON ${facts} ("term", "subject", "seq")`,
+            ],
+    views,
+    createViews:
+      dialect === "trino"
+        ? views.map((view) => `CREATE OR REPLACE VIEW ${quoted(view.name)} AS ${view.select}`)
+        : [
+            // A view may read another: every one goes before any is made again.
+            ...views
+              .toReversed()
+              .map((view) => `DROP VIEW IF EXISTS ${quoted(view.name)}${cascade}`),
+            ...views.map((view) => `CREATE VIEW ${quoted(view.name)} AS ${view.select}`),
+          ],
+    facts,
   };
 };
 
@@ -421,20 +459,20 @@ export const toLayer = <
     options.batch ? { batch: options.batch } : {},
   ) as Layer.Layer<DomainProjection.Identifier<P>, never, Writer>;
 
-const insert = (table: string, dialect: Dialect, row: Row, seq: string, from = "") => {
+const insert = (facts: string, dialect: Dialect, row: Row, seq: string, from = "") => {
   const boolean =
     row.boolean === null
       ? "NULL"
-      : dialect === "postgres"
+      : dialect === "sqlite"
         ? row.boolean
-          ? "TRUE"
-          : "FALSE"
-        : row.boolean
           ? "1"
-          : "0";
+          : "0"
+        : row.boolean
+          ? "TRUE"
+          : "FALSE";
   const number = (n: number | null) => (n === null || !Number.isFinite(n) ? "NULL" : String(n));
   return (
-    `INSERT INTO ${quoted(table)} ("term", "subject", "op", "text", "integer", "decimal", "boolean", "seq", "at") ` +
+    `INSERT INTO ${facts} ("term", "subject", "op", "text", "integer", "decimal", "boolean", "seq", "at") ` +
     `SELECT ${text(row.term)}, ${text(row.subject)}, ${text(row.op)}, ${row.text === null ? "NULL" : text(row.text)}, ` +
     `${number(row.integer)}, ${number(row.decimal)}, ${boolean}, ${seq}, ${number(row.at)}${from}`
   );
@@ -481,7 +519,7 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
           yield* setup;
           for (const row of rows) {
             yield* sql
-              .unsafe(insert(table, dialect, row, String(row.seq)))
+              .unsafe(insert(options.from ?? quoted(table), dialect, row, String(row.seq)))
               .pipe(Effect.mapError(refused));
           }
         }),
@@ -523,47 +561,113 @@ export const Store = <Name extends string>(
           message: `The ontology ${termOf(ontology).name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
         });
       }
-      const compiled = compile(ontology, dialect);
-      const lake = layoutOf(compiled, options);
-      if (lake.problems.length > 0) {
-        return yield* new NotCompilable({
-          message: `The ontology ${termOf(ontology).name} cannot be laid out in a lake: ${lake.problems.join("; ")}.`,
-        });
-      }
-      // A row written here follows every row there is.
-      const next = `COALESCE(MAX("seq"), 0) + 1`;
-      const from = ` FROM ${quoted(lake.table)}`;
-      return yield* make(compiled, sql, options.setup ?? true, {
-        setup: [...lake.createTable, ...lake.createViews],
-        writes: ({ run }) => {
-          const append = (row: Row) =>
-            Effect.asVoid(run(insert(lake.table, dialect, row, next, from)));
-          const order = { seq: 0, at: 0 };
-          const now = Effect.map(DateTime.now, (at) => ({
-            ...order,
-            at: DateTime.toEpochMillis(at),
-          }));
-          return {
-            assert: (property, subject, value) =>
-              value === undefined
-                ? Effect.fail(
-                    new StoreError({ message: `${property.name} cannot be given no value.` }),
-                  )
-                : Effect.flatMap(now, (at) => append(lake.stated(property, subject, value, at))),
-            retract: (property, subject, value) =>
-              Effect.flatMap(now, (at) => append(lake.retracted(property, subject, value, at))),
-            declare: (cls, individual) =>
-              compiled.declaredIn(cls) === undefined
-                ? Effect.fail(
-                    new StoreError({
-                      message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
-                    }),
-                  )
-                : Effect.flatMap(now, (at) => append(lake.declared(cls, individual, true, at))),
-            undeclare: (cls, individual) =>
-              Effect.flatMap(now, (at) => append(lake.declared(cls, individual, false, at))),
-          };
-        },
-      });
+      return yield* over(ontology, dialect, executorOf(sql), options);
+    }),
+  );
+
+/** A lake's store over whatever runs its dialect's statements. */
+const over = Effect.fn(function* <Name extends string>(
+  ontology: Ontology<Name, any>,
+  dialect: Dialect,
+  executor: Executor,
+  options: Options & { readonly setup?: boolean },
+) {
+  const compiled = compile(ontology, dialect);
+  const lake = layoutOf(compiled, options);
+  if (lake.problems.length > 0) {
+    return yield* new NotCompilable({
+      message: `The ontology ${termOf(ontology).name} cannot be laid out in a lake: ${lake.problems.join("; ")}.`,
+    });
+  }
+  // A row written here follows every row there is.
+  const next = `COALESCE(MAX("seq"), 0) + 1`;
+  const from = ` FROM ${lake.facts}`;
+  return yield* make(compiled, executor, options.setup ?? true, {
+    setup: [...lake.createTable, ...lake.createViews],
+    writes: ({ run }) => {
+      const append = (row: Row) => Effect.asVoid(run(insert(lake.facts, dialect, row, next, from)));
+      const order = { seq: 0, at: 0 };
+      const now = Effect.map(DateTime.now, (at) => ({
+        ...order,
+        at: DateTime.toEpochMillis(at),
+      }));
+      return {
+        assert: (property, subject, value) =>
+          value === undefined
+            ? Effect.fail(new StoreError({ message: `${property.name} cannot be given no value.` }))
+            : Effect.flatMap(now, (at) => append(lake.stated(property, subject, value, at))),
+        retract: (property, subject, value) =>
+          Effect.flatMap(now, (at) => append(lake.retracted(property, subject, value, at))),
+        declare: (cls, individual) =>
+          compiled.declaredIn(cls) === undefined
+            ? Effect.fail(
+                new StoreError({
+                  message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
+                }),
+              )
+            : Effect.flatMap(now, (at) => append(lake.declared(cls, individual, true, at))),
+        undeclare: (cls, individual) =>
+          Effect.flatMap(now, (at) => append(lake.declared(cls, individual, false, at))),
+      };
+    },
+  });
+});
+
+/**
+ * The engine that reads a lake: Athena, Trino, or anything else that runs
+ * the dialect it names over the lake's table.
+ */
+export class Engine extends Context.Service<
+  Engine,
+  {
+    /** The SQL the engine speaks. */
+    readonly dialect: Dialect;
+    /** Run one statement and give back its rows, each by column name. */
+    readonly query: (
+      sql: string,
+    ) => Effect.Effect<ReadonlyArray<Readonly<Record<string, unknown>>>, StoreError>;
+  }
+>()("alchemy/Ontology/Lake/Engine") {}
+
+/**
+ * An ontology's store over a lake, read by the lake's own engine: every
+ * read is a query the engine runs over the views. It is how a program asks
+ * the lake what an agent or a dashboard asks it in SQL.
+ *
+ * Its writes append a row through the engine, one writer at a time: a lake
+ * is written by its projections (`Lake.toLayer`), and these are for a test
+ * or a correction made by hand.
+ *
+ * **Example:** Ask Athena for the overdrawn accounts
+ * ```typescript
+ * const BankLake = Lake.EngineStore(BankOntology, {
+ *   from: `"s3tablescatalog/lake"."bank"."facts"`,
+ * }).pipe(Layer.provide(OntologyAWS.Athena(workGroup, results)));
+ * ```
+ *
+ * @layer
+ * @provides Ontology.Store
+ */
+export const EngineStore = <Name extends string>(
+  ontology: Ontology<Name, any>,
+  options: Options & {
+    /**
+     * Make the table if it is missing, and the views again, on first use.
+     * @default true
+     */
+    readonly setup?: boolean;
+  } = {},
+): Layer.Layer<StoreKey<Name>, NotCompilable, Engine> =>
+  Layer.effect(
+    ontology.Store,
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      return yield* over(
+        ontology,
+        engine.dialect,
+        // An engine that reads a lake has no transactions: a lake's writes need none.
+        { run: engine.query, transaction: (effect) => effect },
+        options,
+      );
     }),
   );
