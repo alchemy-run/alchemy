@@ -1,3 +1,4 @@
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,7 +16,7 @@ import { WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import * as CatchUp from "./CatchUp.ts";
-import type * as Command from "./Command.ts";
+import * as Command from "./Command.ts";
 import * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
 import {
@@ -1392,13 +1393,26 @@ const aggregateClient = (
         // The span records a rejection as an outcome; the caller still fails with it.
         const result = yield* Effect.gen(function* () {
           const { id, meta } = yield* metaFor(target, command, options, false);
-          const encoded = yield* settle(yield* kernel.encodeCommand(aggregate, command));
-          const result = yield* store.send(id, encoded, meta);
+          const unsealed = yield* kernel.encodeCommand(aggregate, command);
+          // A caller that names the id gets its input checked. Fingerprint
+          // before sealing (a fresh IV per send), counting sealed values by subject.
+          const fingerprint =
+            options?.commandId !== undefined
+              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
+              : undefined;
+          const encoded = yield* settle(unsealed);
+          const result = yield* store.send(
+            id,
+            encoded,
+            fingerprint === undefined ? meta : { ...meta, fingerprint },
+          );
           yield* Effect.annotateCurrentSpan(
             "domain.outcome",
             result._tag === "Accepted"
               ? "accepted"
-              : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
+              : result._tag === "Reused"
+                ? "reused"
+                : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
           );
           return result;
         }).pipe(
@@ -1407,6 +1421,9 @@ const aggregateClient = (
             spanOptions(target),
           ),
         );
+        if (result._tag === "Reused") {
+          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+        }
         return result._tag === "Rejected"
           ? yield* Effect.fail(kernel.decodeRejection(aggregate, result.rejection))
           : yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
