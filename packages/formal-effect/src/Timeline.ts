@@ -60,7 +60,7 @@ export class Timeline {
 }
 
 /** The timeline of the handler being read: none outside one. */
-export const Current = Context.Reference<Timeline | undefined>("alchemy/Domain/Prove/Timeline", {
+export const Current = Context.Reference<Timeline | undefined>("formal-effect/Timeline", {
   defaultValue: () => undefined,
 });
 

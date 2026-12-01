@@ -58,12 +58,10 @@ export interface Env {
   readonly label?: string | undefined;
 }
 
-/** A domain class instance: an event, a rejection or a command. */
+/** What a value the library or the caller made is, beyond its fields. */
 export interface Brand {
   /**
    * `Option`: an `effect/Option`, whose `_tag` is `Some` or `None`.
-   * `Recorded`: an event a decision recorded on an instance it read, whose
-   * `cls` is that instance's place among the ones read.
    * `Matcher`: an `effect/Match` matcher being built, whose `cls` is the
    * value it matches and the cases it has so far.
    * `Duration`: an `effect/Duration` of a whole number of milliseconds, kept
@@ -79,13 +77,12 @@ export interface Brand {
    * `Ref`: an `effect/Ref` the code made, with what it holds now in `value`.
    * `Rational`: an `effect/Rational`, kept in `value` as a `BigDecimal` is.
    * `Redacted`: an `effect/Redacted`, with what it hides in `value`.
+   *
+   * Any other kind is the caller's: an instance of a class it declares (see
+   * `Interpreter.Declared`), or a value it made itself.
    */
   readonly kind:
-    | "Event"
-    | "Rejection"
-    | "Command"
     | "Option"
-    | "Recorded"
     | "Matcher"
     | "Duration"
     | "Result"
@@ -95,8 +92,13 @@ export interface Brand {
     | "Data"
     | "Ref"
     | "Rational"
-    | "Redacted";
+    | "Redacted"
+    | (string & {});
   readonly cls: unknown;
+  /** Whether `yield*` on the value fails with it. */
+  readonly fails?: true;
+  /** Whether the value is equal only to itself, whatever its fields. */
+  readonly byReference?: true;
 }
 
 /** The kinds of the library's optics: what each finds, and how it puts a value back. */

@@ -10,6 +10,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as FilePath from "effect/Path";
 import * as Result from "effect/Result";
 import type * as Aggregate from "../../Aggregate.ts";
+import * as Engine from "./Engine.ts";
 
 /** A command class, as far as the prover reads it. */
 export interface CommandClass {
@@ -435,7 +436,10 @@ export const decided = (
               name: `${name}.record`,
               call: ([event]) =>
                 Effect.succeed(
-                  Value.obj({ event: event ?? Value.undef }, { kind: "Recorded", cls: index }),
+                  Value.obj(
+                    { event: event ?? Value.undef },
+                    { kind: "Recorded", cls: index, byReference: true },
+                  ),
                 ),
             },
           }),
@@ -1145,7 +1149,7 @@ export const load = (
                 (error) => new Source.LoadError({ file: String(source), message: error.message }),
               ),
             );
-    const loader = yield* Source.loader(reading);
+    const loader = yield* Engine.loader(reading);
     loader.adopt(aggregate);
     const module = yield* loader.load(file);
     const node = find(module.program, aggregate.aggregateName, "evolve");

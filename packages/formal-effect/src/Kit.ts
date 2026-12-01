@@ -64,10 +64,12 @@ export interface Host {
     initial: V | undefined,
     site: Site,
   ) => Eval<V>;
-  /** The request contexts provided around the code being run, by tag. */
+  /** The values of contexts provided around the code being run, by tag. */
   readonly provided: Map<unknown, V>;
-  /** The time the command being decided is handled at: none outside `decide`. */
+  /** The time the clock reads, as an input of the code: none where the code reads no clock. */
   readonly now: () => V | undefined;
+  /** Where the code reads no clock, as a report says it: `outside decide`. */
+  readonly clockless: () => string | undefined;
   /** Models a caller adds, by `module:path`. They come before the prover's own. */
   readonly extra: ReadonlyMap<string, Model>;
 }

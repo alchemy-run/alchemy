@@ -215,10 +215,10 @@ export const equals = (a: V, b: V, force: (list: V) => V = (list) => list): Know
           : false;
       }
       case "Matcher":
-      case "Recorded":
       case "Ref":
         return x === y;
       default: {
+        if (x.brand?.byReference || y.brand?.byReference) return x === y;
         // Two instances of different classes are never equal.
         if (x.brand?.cls !== y.brand?.cls) return false;
         const keys = Object.keys(x.fields);

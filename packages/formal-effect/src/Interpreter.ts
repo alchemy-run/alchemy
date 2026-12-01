@@ -18,30 +18,26 @@ import * as Timeline from "./Timeline.ts";
 import type { Brand, Env, Eval, Module, Node, Run, Scope, Site, V } from "./Value.ts";
 import * as Value from "./Value.ts";
 
-const KINDS = ["Event", "Rejection", "Command"] as const;
-
-/** A domain class: an event, a rejection or a command. */
-interface DomainClass {
-  readonly kind: (typeof KINDS)[number];
+/**
+ * A class the caller declares, which the code constructs with `new` or
+ * `.make`: an instance is its fields, each checked against its schema, with
+ * `_tag` set to the class's tag.
+ */
+export interface Declared {
+  /** What the instance is branded with, for the caller to tell its classes apart. */
+  readonly kind: string;
   readonly tag: string;
+  /** The schema of each field. */
   readonly fields: Readonly<Record<string, unknown>>;
+  /** Whether `yield*` on an instance fails with it, as on an error of `effect/Data`. */
+  readonly fails: boolean;
 }
 
-const isDomainClass = (u: unknown): u is DomainClass =>
-  typeof u === "function" &&
-  (KINDS as ReadonlyArray<unknown>).includes((u as { kind?: unknown }).kind) &&
-  typeof (u as { tag?: unknown }).tag === "string";
-
-/** A request context: a tag with the schema of what it provides. */
-interface ContextTag {
+/** A context the caller declares: a tag whose value is an input of the code, of a schema. */
+export interface DeclaredContext {
   readonly key: string;
   readonly schema: unknown;
 }
-
-const isContextTag = (u: unknown): u is ContextTag =>
-  typeof u === "function" &&
-  typeof (u as { key?: unknown }).key === "string" &&
-  Symbolic.typeOf((u as { schema?: unknown }).schema) !== undefined;
 
 /** Whether a class is one of `effect/Data`'s or `effect/Schema`'s: its instances are their fields. */
 export const extendsOneOf = (cls: unknown, bases: ReadonlyArray<unknown>): boolean => {
@@ -147,20 +143,23 @@ export interface Interpreter {
 }
 
 export interface Hooks {
-  /**
-   * What `yield*` on a class gives, for the classes the caller knows: an
-   * aggregate's client, a saga's, an external system's.
-   */
+  /** The classes the caller declares, which the code may construct. */
+  classes: ((cls: unknown) => Declared | undefined) | undefined;
+  /** The contexts the caller declares, whose values are inputs the code reads with `yield*`. */
+  contexts: ((tag: unknown) => DeclaredContext | undefined) | undefined;
+  /** What `yield*` on a class gives, for the classes the caller knows. */
   service: ((host: unknown, site: Site) => V | undefined) | undefined;
   /** What calling a function the prover does not read gives, for the functions the caller knows. */
   host: ((value: unknown, args: ReadonlyArray<V>, site: Site) => Eval<V> | undefined) | undefined;
-  /** The request contexts provided around the code being run, by tag. */
+  /** The values of contexts provided around the code being run, by tag. */
   readonly provided: Map<unknown, V>;
   /**
-   * The time the command being decided is handled at. It is what the clock
-   * reads inside `decide`, and there is none anywhere else.
+   * The time the clock reads, as an input of the code. With none, code that
+   * reads the clock is not translated.
    */
   now: V | undefined;
+  /** Where the code reads no clock, as a report says it: `outside decide`. */
+  clockless: string | undefined;
   /** Models of library functions the caller adds, by `module:path`. */
   readonly models: Map<string, Library.Model>;
 }
@@ -494,10 +493,13 @@ export const make = (given: Loader, run: Run): Interpreter => {
   /** The services the code has read, by key: what a context of the library finds by its key. */
   const services = new Map<string, unknown>();
   const hooks: Hooks = {
+    classes: undefined,
+    contexts: undefined,
     service: undefined,
     host: undefined,
     provided: new Map(),
     now: undefined,
+    clockless: undefined,
     models: new Map(),
   };
   const tops = new Map<string, Map<string, V>>();
@@ -751,7 +753,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
       }
       if (declaration?._tag === "Class") {
         const node = declaration.node;
-        // A class of the library or of the domain a file exports is the one the runtime made.
+        // A class a file exports is the one the runtime made: the library's, or one the caller declares.
         const host: unknown = name in module.exports ? module.exports[name] : undefined;
         if (host !== undefined && (node.superClass || typeof host !== "function"))
           return fromHost(host, name);
@@ -905,6 +907,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     branch: (condition) => branch(condition),
     provided: hooks.provided,
     now: () => hooks.now,
+    clockless: () => hooks.clockless,
     extra: hooks.models,
     call: (fn, args, site) => call(fn, args, site),
     settle: (value, site) => settle(value, site),
@@ -1962,8 +1965,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
         if (asked) return asked;
         // `Rate.pipe(Effect.map(f))`: a service, given to each function in turn.
         if (key === "pipe" && isService(value.value)) return piping(value);
-        // `Started.make(fields)`: the event, as `new Started(fields)` builds it.
-        if (key === "make" && isDomainClass(value.value))
+        // `Started.make(fields)`: a declared class's instance, as `new Started(fields)` builds it.
+        if (key === "make" && hooks.classes?.(value.value) !== undefined)
           return {
             _tag: "Native",
             name: `${value.name}.make`,
@@ -2625,7 +2628,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     const generated = library.yielded(value);
     if (generated) return generated;
     if (value._tag === "Effect") return value.run;
-    if (value._tag === "Obj" && value.brand?.kind === "Rejection")
+    if (value._tag === "Obj" && value.brand?.fails === true)
       return Effect.fail(new Value.Rejected({ rejection: value }));
     // An error of `Data.TaggedError` or `Schema.TaggedError` fails with itself.
     if (value._tag === "Obj" && value.brand?.kind === "Data" && isError(value.brand.cls))
@@ -2634,9 +2637,10 @@ export const make = (given: Loader, run: Run): Interpreter => {
       const service = hooks.service?.(value.value, site);
       if (service) return Effect.succeed(service);
     }
-    if (value._tag === "Host" && isContextTag(value.value)) {
+    const context = value._tag === "Host" ? hooks.contexts?.(value.value) : undefined;
+    if (value._tag === "Host" && context !== undefined && Symbolic.typeOf(context.schema)) {
       const tag = value.value;
-      const key = `${current.run.label}${tag.key}`;
+      const key = `${current.run.label}${context.key}`;
       // What the code provides around an effect is what the effect reads, whatever was read outside it.
       const given = hooks.provided.get(tag);
       if (given) {
@@ -2646,8 +2650,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
       const known = current.run.contexts.get(key);
       if (known) return Effect.succeed(known.value);
       const made = Symbolic.symbolic(
-        Symbolic.typeOf(tag.schema)!,
-        `${current.run.label}${tag.key.slice(tag.key.lastIndexOf("/") + 1)}`,
+        Symbolic.typeOf(context.schema)!,
+        `${current.run.label}${context.key.slice(context.key.lastIndexOf("/") + 1)}`,
         current.run,
       );
       current.run.contexts.set(key, { tag, value: made });
@@ -2727,7 +2731,8 @@ export const make = (given: Loader, run: Run): Interpreter => {
 
   const construct: (cls: V, args: ReadonlyArray<V>, site: Site) => Eval<V> = Effect.fnUntraced(
     function* (cls: V, args: ReadonlyArray<V>, site: Site) {
-      if (cls._tag === "Host" && !isDomainClass(cls.value) && isDataClass(cls.value))
+      const declared = cls._tag === "Host" ? hooks.classes?.(cls.value) : undefined;
+      if (cls._tag === "Host" && declared === undefined && isDataClass(cls.value))
         return yield* constructData(cls, args, site);
       if (cls._tag === "Native" && (library.isClass(cls) || ERROR_CLASSES.has(cls)))
         return yield* cls.call(args, site);
@@ -2744,28 +2749,31 @@ export const make = (given: Loader, run: Run): Interpreter => {
       }
       const hosted = cls._tag === "Host" ? library.constructHost(cls.value, args, site) : undefined;
       if (hosted) return yield* hosted;
-      if (cls._tag !== "Host" || !isDomainClass(cls.value))
+      if (cls._tag !== "Host" || declared === undefined)
         return yield* reaches(
           site,
-          `constructs ${cls._tag === "Host" ? cls.name : "a class"}, which is not an event, a rejection or a command`,
+          `constructs ${cls._tag === "Host" ? cls.name : "a class"}, which the prover does not know`,
         );
-      const domain = cls.value;
       const [input] = args;
       if (input !== undefined && input._tag !== "Obj" && input._tag !== "Undef")
         return yield* fail(
           site,
-          `constructs ${domain.tag} from a value the prover cannot see into`,
+          `constructs ${declared.tag} from a value the prover cannot see into`,
         );
       const fields: Record<string, V> = {
         ...(input?._tag === "Obj" ? input.fields : {}),
-        _tag: Value.str(domain.tag),
+        _tag: Value.str(declared.tag),
       };
       const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
-      // Every field a domain class declares is a schema.
-      for (const [key, schema] of Object.entries(domain.fields))
+      // Every field a declared class has is a schema.
+      for (const [key, schema] of Object.entries(declared.fields))
         checked.push([fields[key], Symbolic.typeOf(schema)!]);
       yield* refuses(checked);
-      const brand: Brand = { kind: domain.kind, cls: domain };
+      const brand: Brand = {
+        kind: declared.kind,
+        cls: cls.value,
+        ...(declared.fails ? { fails: true } : {}),
+      };
       return Value.obj(fields, brand);
     },
   );

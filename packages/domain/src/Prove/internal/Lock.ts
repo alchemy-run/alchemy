@@ -8,6 +8,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Aggregate from "../../Aggregate.ts";
 import * as Check from "./Check.ts";
+import * as Engine from "./Engine.ts";
 import * as Paths from "./Paths.ts";
 
 /** How a rule stands against the one it was locked as. */
@@ -149,10 +150,10 @@ export const inspect = Effect.fn(function* (options: {
   /** The functions not read, as for the verification itself. */
   readonly reading?: Source.Reading | undefined;
 }) {
-  const loader = yield* Source.loader(options.reading);
+  const loader = yield* Engine.loader(options.reading);
   loader.adopt(options.target);
   const modules = yield* Paths.reach(loader, options.file);
-  const interpreter = Interpreter.make(loader, new Value.Run([]));
+  const interpreter = Engine.interpreter(loader);
   const sources = new Map<string, { readonly kind: string; readonly source: string }>();
   const compared = new Map<string, Comparison>();
   const changed: Array<{

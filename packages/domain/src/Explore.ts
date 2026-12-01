@@ -1,8 +1,6 @@
-import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
 import * as Smt from "@alchemy.run/formal-effect/Smt";
 import * as Source from "@alchemy.run/formal-effect/Source";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
-import * as Value from "@alchemy.run/formal-effect/Value";
 /**
  * Explores an aggregate: runs every sequence of its commands on a new
  * instance, up to a number of commands, and says which events, rejections and
@@ -29,6 +27,7 @@ import * as Script from "./Explore/internal/Script.ts";
 import type { Found, Move, Story } from "./Explore/internal/Search.ts";
 import * as Search from "./Explore/internal/Search.ts";
 import type * as Model from "./Model.ts";
+import * as Engine from "./Prove/internal/Engine.ts";
 import * as Paths from "./Prove/internal/Paths.ts";
 
 export type { Move, Outcome, Story } from "./Explore/internal/Search.ts";
@@ -226,9 +225,9 @@ const reportModel = (
                 (error) => new ExploreError({ message: `${String(source)}: ${error.message}` }),
               ),
             );
-    const loader = yield* Source.loader(options);
+    const loader = yield* Engine.loader(options);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
+    const interpreter = Engine.interpreter(loader);
     loader.adopt(model);
     const located = yield* ModelSearch.locate(loader, interpreter, model, file);
     if (located.missing.length > 0)
@@ -283,7 +282,7 @@ const reportAggregate = (
   Effect.gen(function* () {
     const { loader, definition } = yield* Paths.load(aggregate, options.source, options);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
+    const interpreter = Engine.interpreter(loader);
     const depth = options.depth ?? 3;
     const found = yield* Search.search(solver, interpreter, aggregate, definition, {
       depth,

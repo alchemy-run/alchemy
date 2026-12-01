@@ -32,9 +32,9 @@ export interface Loader {
   /** A source file, parsed and loaded. Each file is read once. */
   readonly load: (file: string) => Effect.Effect<Module, LoadError>;
   /**
-   * Name the domain classes the caller holds: a model or an aggregate, and
-   * every class it lists. A test runner may load a source file a second time,
-   * as classes that are not the caller's. Where a loaded file exports one of
+   * Name the classes the caller holds: a class `identify` knows, and every
+   * class it lists. A test runner may load a source file a second time, as
+   * classes that are not the caller's. Where a loaded file exports one of
    * those, the loader gives the caller's class in its place.
    */
   readonly adopt: (root: unknown) => void;
@@ -74,22 +74,11 @@ export interface Loader {
   ) => Effect.Effect<Readonly<Record<string, unknown>> | undefined>;
 }
 
-/** What a domain class is and its name: two loads of one file give classes that agree on it. */
-const identityOf = (value: unknown): string | undefined => {
-  if (typeof value !== "function") return undefined;
-  const cls = value as unknown as Readonly<Record<string, unknown>>;
-  for (const key of [
-    "modelName",
-    "aggregateName",
-    "decisionName",
-    "policyName",
-    "sagaName",
-    "viewName",
-    "tag",
-  ])
-    if (typeof cls[key] === "string") return `${key} ${cls[key]}`;
-  return undefined;
-};
+/**
+ * What a class the caller declares is, as text: two loads of one file give
+ * classes that agree on it. `undefined` for a value that is not one.
+ */
+export type Identify = (value: unknown) => string | undefined;
 
 const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => {
   if (typeof value !== "object" || value === null) return false;
@@ -100,16 +89,16 @@ const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => 
 /** What every function has, and no class lists. */
 const unlisted = new Set(["length", "name", "prototype", "caller", "arguments"]);
 
-/** The domain classes a class lists, each with where it is listed. */
-const listed = (root: unknown): ReadonlyArray<readonly [string, unknown]> => {
+/** The declared classes a class lists, each with where it is listed. */
+const listed = (root: unknown, identityOf: Identify): ReadonlyArray<readonly [string, unknown]> => {
   const made: Array<readonly [string, unknown]> = [];
   const visit = (value: unknown, at: string, depth: number): void => {
     if (identityOf(value) !== undefined) made.push([at, value]);
     else if (depth < 4 && isPlain(value))
       for (const [key, field] of Object.entries(value)) visit(field, `${at}.${key}`, depth + 1);
   };
-  // `class Bank extends Domain.Model(...)` has its fields on the class it
-  // extends. A field read from props given as a thunk is a getter, which
+  // A class made by a function, `class Bank extends Model(...)`, has its
+  // fields on the class it extends. A field read from props given as a thunk is a getter, which
   // `Object.entries` leaves out: every own property is read.
   const fields = new Map<string, unknown>();
   for (
@@ -199,6 +188,8 @@ const declare = (declarations: Map<string, Declaration>, node: Node): void => {
  */
 export const loader = (
   reading: Reading = {},
+  /** The classes the caller declares, which a second load of a file stands in for. */
+  identityOf: Identify = () => undefined,
 ): Effect.Effect<Loader, LoadError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -250,7 +241,7 @@ export const loader = (
       catch: (cause) =>
         new LoadError({
           file: "oxc-parser",
-          message: `oxc-parser, a dependency of @alchemy.run/domain, did not load: ${String(cause)}`,
+          message: `oxc-parser, a dependency of @alchemy.run/formal-effect, did not load: ${String(cause)}`,
         }),
     });
     const loaded = new Map<string, Module>();
@@ -265,7 +256,7 @@ export const loader = (
         if (identity === undefined || seen.has(value)) return;
         seen.add(value);
         ours.set(identity, (ours.get(identity) ?? new Set()).add(value));
-        for (const [, child] of listed(value)) visit(child);
+        for (const [, child] of listed(value, identityOf)) visit(child);
       };
       visit(root);
     };
@@ -274,8 +265,8 @@ export const loader = (
     const pair = (theirs: unknown, mine: unknown): void => {
       if (theirs === mine || twins.has(theirs) || identityOf(theirs) !== identityOf(mine)) return;
       twins.set(theirs, mine);
-      const places = new Map(listed(mine));
-      for (const [at, child] of listed(theirs)) pair(child, places.get(at));
+      const places = new Map(listed(mine, identityOf));
+      for (const [at, child] of listed(theirs, identityOf)) pair(child, places.get(at));
     };
 
     /** The caller's class a loaded value stands for, or the value. */

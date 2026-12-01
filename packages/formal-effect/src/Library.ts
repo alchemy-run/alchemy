@@ -265,10 +265,10 @@ export const make = (host: Host) => {
       return Effect.succeed(time(moved));
     });
 
-  /**
-   * What the clock reads: the time the command is handled at, which is what
-   * `decide` is given as `now` and what the clock is set to while it runs.
-   */
+  /** Where the code reads no clock, after the name of what read it. */
+  const clockless = (where: string | undefined): string => (where === undefined ? "" : ` ${where}`);
+
+  /** What the clock reads: the time the caller gives as an input of the code. */
   const clock = (name: string, site: Site, read: (now: Term) => V): V =>
     effect(
       Effect.suspend(() => {
@@ -278,7 +278,7 @@ export const make = (host: Host) => {
           : Effect.fail(
               Value.notTranslated(
                 site,
-                `reads the clock with ${name} outside decide, where the time is not an input`,
+                `reads the clock with ${name}${clockless(host.clockless())}, where the time is not an input`,
                 true,
               ),
             );
@@ -299,8 +299,8 @@ export const make = (host: Host) => {
   };
 
   /**
-   * The clock a handler is given: what it reads is the time the command is
-   * handled at. A monotonic clock is the machine's, and is not on it.
+   * The clock the code is given: what it reads is the time the caller gives.
+   * A monotonic clock is the machine's, and is not on it.
    */
   const clockObject = (site: Site): V => {
     const millis = clocks["effect/Clock:currentTimeMillis"]!(site);
