@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -9,7 +8,7 @@ import type { Terminal } from "effect/Terminal";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
-import { packEnvValue, unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
+import { packEnvValue, unpackEnvValue } from "../RuntimeContext.ts";
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";

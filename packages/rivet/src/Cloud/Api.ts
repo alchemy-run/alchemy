@@ -36,7 +36,7 @@ export const ClusterInfo = Schema.Struct({
   slug: Schema.String,
   domain: Schema.String,
   // Rivet Cloud stopped returning this field (seen 2026-11-29).
-  admin_token: Schema.optional(Schema.NullOr(Schema.String)),
+  admin_token: Schema.String.pipe(Schema.NullOr, Schema.optional),
   status: Schema.Struct({ state: Schema.String }),
 });
 export type ClusterInfo = typeof ClusterInfo.Type;

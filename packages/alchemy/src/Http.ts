@@ -1,16 +1,14 @@
 /**
  * HTTP runtime bridges and platform services for Effect's HTTP APIs.
  */
-import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as ErrorReporter from "effect/ErrorReporter";
 import * as FileSystem from "effect/FileSystem";
 import * as Etag from "effect/http/Etag";
 import type { HttpBodyError } from "effect/http/HttpBody";
 import * as HttpPlatform from "effect/http/HttpPlatform";
-import { causeResponse, type HttpServerError } from "effect/http/HttpServerError";
+import type { HttpServerError } from "effect/http/HttpServerError";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
