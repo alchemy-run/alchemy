@@ -26,13 +26,16 @@ const get = (url: string) =>
     Effect.map((served) => served as unknown as Served),
   );
 
-test.provider(
-  "a Daytona sandbox's bindings run in a gateway it reaches through Lambda Invoke",
+// Below Tier 3 a Daytona sandbox's egress is an allowlist that holds no
+// gateway's URL (`*.on.aws` answers ECONNRESET). Run with
+// DAYTONA_TEST_NETWORK=1 on an account that can reach it.
+test.provider.skipIf(!process.env.DAYTONA_TEST_NETWORK)(
+  "a Daytona sandbox's bindings run in a Lambda Web Function gateway",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const sandbox = yield* stack.deploy(GatewayedDaytona);
-      expectGatewayed(yield* get(sandbox.url!), { gatewayHost: "lambda." });
+      expectGatewayed(yield* get(sandbox.url!), { gatewayHost: ".on.aws" });
       yield* stack.destroy();
     }),
   {

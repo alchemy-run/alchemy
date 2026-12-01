@@ -85,12 +85,6 @@ export const WebFunctionGateway = E2B.ReadTeamHttp.pipe(Layer.provide(AWS.Lambda
 /** The program's bindings, built on a Fly Service gateway. */
 export const FlyGateway = E2B.ReadTeamHttp.pipe(Layer.provide(Fly.SandboxGateway));
 
-/**
- * The program's bindings, built on a Lambda Function the sandbox reaches
- * through the Lambda `Invoke` API.
- */
-export const InvokeGateway = E2B.ReadTeamHttp.pipe(Layer.provide(AWS.Lambda.InvokeSandboxGateway));
-
 /** What {@link app} answers. */
 export interface Served {
   readonly teamId: string;

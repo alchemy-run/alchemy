@@ -161,8 +161,6 @@ export const serve = Effect.fnUntraced(function* (
      * deploy. Defaults to the process's.
      */
     readonly env?: Record<string, unknown>;
-    /** The gateway's public URL, when the request's `Host` is not it. */
-    readonly url?: (request: HttpServerRequest) => string;
   },
 ) {
   const host = yield* Effect.context<never>();
@@ -228,7 +226,7 @@ export const serve = Effect.fnUntraced(function* (
     }
     // Each call runs knowing the request it answers.
     const services = Context.add(yield* constructed, Serving, {
-      url: options?.url?.(request) ?? publicUrl(request),
+      url: publicUrl(request),
       secret,
     });
     if (url.pathname.startsWith(PROXY_PATH)) {

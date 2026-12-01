@@ -311,9 +311,6 @@ AWS.ECS.SandboxGateway({
 })
 ```
 
-`AWS.Lambda.InvokeSandboxGateway` is for a sandbox whose network reaches
-AWS's API endpoints and little else. A Daytona sandbox below Tier 3 is one:
-it can reach neither a Worker's nor a Web Function's URL. The sandbox calls
-the gateway through the Lambda `Invoke` API, with an access key that may
-invoke that one Function and nothing else. A payload is at most 6 MB each
-way, streams are buffered, and a CLI can't use it as an origin.
+A sandbox has to reach its gateway's URL. A Daytona sandbox below Tier 3
+can't: its network allows a short list of services, and no gateway is on it.
+Tier 3 lets you open the sandbox's network to the gateway.
