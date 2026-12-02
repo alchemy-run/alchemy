@@ -132,7 +132,7 @@ export const ensureSecret = Effect.fn(function* (input: {
   readonly existing?: secrets.Secret | undefined;
   readonly knownHash?: string | undefined;
   /**
-   * When `true` (declarative greenfield create with no prior state), issue
+   * When `true` (no prior state, or the secret was observed missing), issue
    * `PUT` with `If-None-Match: *` directly and let `SecretAlreadyExists` /
    * `PreconditionFailed` propagate so a racing foreign secret is never
    * overwritten without `--adopt`.
@@ -191,7 +191,9 @@ export const ensureSecret = Effect.fn(function* (input: {
   // stored scope, so send `value` whenever domains or value changed.
   const updated = yield* secrets.updateSecret({
     name: current.name,
-    value: valueChanged || domainsChanged ? input.value : undefined,
+    // Always send the value: a metadata-only patch would otherwise record a new
+    // `updated_at` against a value someone may have just rotated.
+    value: input.value,
     allowed_domains: domainsChanged ? input.allowedDomains : undefined,
     description: descriptionChanged ? desiredDescription : undefined,
   });

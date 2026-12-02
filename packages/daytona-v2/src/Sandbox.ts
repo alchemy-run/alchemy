@@ -509,8 +509,11 @@ const resolveVolumeKey = (ref: Ref<SandboxVolumeRef>): string => {
   return "(unresolved)";
 };
 
-/** Stopping or pausing requires a persistent sandbox (`persistent: true`). */
-/** Daytona mounts a volume at most once per sandbox. */
+/**
+ * Daytona mounts a volume at most once per sandbox. Mounts are compared by the
+ * reference they give, so one volume referenced once by id and once by name
+ * reaches Daytona, which rejects the create.
+ */
 export class VolumeMountedTwice extends Data.TaggedError("DaytonaV2.VolumeMountedTwice")<{
   readonly volume: string;
   readonly paths: ReadonlyArray<string>;
@@ -520,6 +523,7 @@ export class VolumeMountedTwice extends Data.TaggedError("DaytonaV2.VolumeMounte
   }
 }
 
+/** Stopping or pausing requires a persistent sandbox (`persistent: true`). */
 export class NonPersistentStateUnsupported extends Data.TaggedError(
   "DaytonaV2.NonPersistentStateUnsupported",
 )<{
@@ -794,8 +798,8 @@ export const deleteSandboxById = Effect.fn(function* (sandboxId: string) {
     Effect.catchTag("NotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "DeleteLockTimeout" || e._tag === "Conflict",
-      schedule: Schedule.spaced("2 seconds"),
-      times: 30,
+      schedule: Schedule.spaced("5 seconds"),
+      times: 10,
     }),
   );
   // Poll raw `getSandbox` (not `isGone`-filtered) so `deleting` does not exit early before the name is released.
@@ -1154,8 +1158,11 @@ export const SandboxProvider = () =>
               installLinesOf(caps),
               installLinesOf(capabilitiesOf(activeBindings(oldBindings ?? []))),
             );
-          if (replace || installChanged) {
-            return { action: "replace", deleteFirst: name === output.name } as const;
+          // A sandbox that failed never recovers. Plan it as a replacement so
+          // dependents pick up the new sandbox id instead of the dead one.
+          const failed = (yield* getSandbox(output.sandboxId))?.status === "failed";
+          if (replace || installChanged || failed) {
+            return { action: "replace", deleteFirst: failed || name === output.name } as const;
           }
           if (typeof props.main === "string") {
             const { hash } = yield* bundleProgram({ ...props, main: props.main });
@@ -1379,7 +1386,10 @@ export const SandboxProvider = () =>
           const previousManagedPorts = output?.managedPorts;
           const previousProgramPort = output?.program?.port;
           const programPort = news.main !== undefined ? (news.port ?? DEFAULT_PORT) : undefined;
-          const isRoutineUpdate = olds !== undefined && output !== undefined;
+          // A sandbox created in this reconcile (missing or failed one replaced)
+          // carries only the ports we just asked for; there's nothing to preflight.
+          const isRoutineUpdate =
+            olds !== undefined && output !== undefined && current.id === output.sandboxId;
           if (isRoutineUpdate) {
             const portsToClaim = [
               ...(news.ports?.map((p) => p.port) ?? []),

@@ -258,8 +258,8 @@ export const deleteVolumeById = Effect.fn(function* (
     Effect.catchTag("NotFound", () => Effect.void),
     Effect.retry({
       while: (e) => options.wait && (e._tag === "Conflict" || e._tag === "BucketNotEmpty"),
-      schedule: Schedule.spaced("2 seconds"),
-      times: 30,
+      schedule: Schedule.spaced("5 seconds"),
+      times: 10,
     }),
   );
   if (!options.wait) return;
@@ -301,8 +301,11 @@ export const VolumeProvider = () =>
           olds !== undefined &&
           isResolved(props.bucket) &&
           !deepEqual(comparableBucket(props.bucket), comparableBucket(olds.bucket));
-        if (name !== output.name || typeChanged || sizeChanged || bucketChanged) {
-          return { action: "replace", deleteFirst: name === output.name } as const;
+        // A volume in `error` never recovers. Plan it as a replacement so
+        // mounts pick up the new volume id instead of the dead one.
+        const errored = (yield* getVolume(output.volumeId))?.status === "error";
+        if (name !== output.name || typeChanged || sizeChanged || bucketChanged || errored) {
+          return { action: "replace", deleteFirst: errored || name === output.name } as const;
         }
       }),
       lookup: Effect.fn(function* ({ id }) {
