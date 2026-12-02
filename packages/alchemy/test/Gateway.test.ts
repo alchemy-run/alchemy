@@ -143,7 +143,10 @@ interface Sandbox {
  * Construct the program as the gateway and as the sandbox, and hand `use`
  * the sandbox's clients.
  */
-const withGateway = <A, E>(use: (sandbox: Sandbox) => Effect.Effect<A, E>): Effect.Effect<A, E> =>
+const withGateway = <A, E>(
+  use: (sandbox: Sandbox) => Effect.Effect<A, E>,
+  gateway?: { readonly answerEarly?: boolean },
+): Effect.Effect<A, E> =>
   Effect.gen(function* () {
     // The host injects these into the process; both sides read them there.
     const before = yield* Effect.sync(() => {
@@ -206,7 +209,7 @@ const withGateway = <A, E>(use: (sandbox: Sandbox) => Effect.Effect<A, E>): Effe
         ),
       );
 
-    const served = yield* serve(program(), { env: ENV });
+    const served = yield* serve(program(), { env: ENV, ...gateway });
     const handle: Handle = (request) =>
       Effect.runPromise(
         served.pipe(
@@ -430,42 +433,44 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
   );
 
   it.effect(
-    "a call's answer begins before its arguments have all arrived",
+    "a host that asks for it answers a call before its arguments have all arrived",
     () =>
-      withGateway(({ handle }) =>
-        Effect.gen(function* () {
-          // A proxy that holds a large upload until the answer begins (Fly's)
-          // would otherwise never pass the rest of it on.
-          let finish!: () => void;
-          const body = new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(framed("[[]]").subarray(0, 3));
-              finish = () => {
-                controller.enqueue(framed("[[]]").subarray(3));
-                controller.close();
-              };
-            },
-          });
-          const answered = yield* Effect.promise(() =>
-            handle(
-              new Request(`${GATEWAY}/${encodeURIComponent('Test.Notes("mine")')}/args`, {
-                method: "POST",
-                body,
-                duplex: "half",
-                headers: { [Gateway.TOKEN_HEADER]: SECRET },
-              } as RequestInit),
-            ),
-          );
-          expect(answered.status).toBe(200);
-          finish();
-          const value = yield* decodeFramedResponse({
-            stream: Stream.fromReadableStream({
-              evaluate: () => answered.body!,
-              onError: (cause) => cause,
-            }),
-          });
-          expect(value).toEqual([[]]);
-        }),
+      withGateway(
+        ({ handle }) =>
+          Effect.gen(function* () {
+            // A proxy that holds a large upload until the answer begins (Fly's)
+            // would otherwise never pass the rest of it on.
+            let finish!: () => void;
+            const body = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(framed("[[]]").subarray(0, 3));
+                finish = () => {
+                  controller.enqueue(framed("[[]]").subarray(3));
+                  controller.close();
+                };
+              },
+            });
+            const answered = yield* Effect.promise(() =>
+              handle(
+                new Request(`${GATEWAY}/${encodeURIComponent('Test.Notes("mine")')}/args`, {
+                  method: "POST",
+                  body,
+                  duplex: "half",
+                  headers: { [Gateway.TOKEN_HEADER]: SECRET },
+                } as RequestInit),
+              ),
+            );
+            expect(answered.status).toBe(200);
+            finish();
+            const value = yield* decodeFramedResponse({
+              stream: Stream.fromReadableStream({
+                evaluate: () => answered.body!,
+                onError: (cause) => cause,
+              }),
+            });
+            expect(value).toEqual([[]]);
+          }),
+        { answerEarly: true },
       ),
     options,
   );

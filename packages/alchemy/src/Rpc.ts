@@ -951,59 +951,63 @@ export const isRpcDefect = (value: unknown): value is RpcDefect =>
   typeof value === "object" && value !== null && "_tag" in value && value._tag === DefectTag;
 
 /**
- * {@link answerRpc}, in frames, answered at once: the response opens before
- * `call` runs, and `call` (reading the request's arguments, calling the
- * method) runs as its body is read. A proxy that holds a large request body
- * until the answer begins (Fly's holds what passes 10 MB) passes the rest
- * on immediately.
+ * {@link answerRpc}, in frames: `call` (reading the request's arguments,
+ * calling the method) and its result, or its typed failure as an error
+ * envelope, or a defect as an {@link RpcDefect}.
  *
- * The body carries the result, or its typed failure as an error envelope,
- * or a defect as an {@link RpcDefect}. Its services are the call's own,
- * which the surrounding runtime provides.
+ * With `early`, the response opens before `call` runs, and `call` runs as
+ * its body is read. A proxy that holds a large request body until the answer
+ * begins (Fly's holds what passes 10 MB) then passes the rest on at once. A
+ * proxy that stops passing a request body once the answer begins (an AWS
+ * load balancer) needs the answer after the call instead.
  */
 export const answerFramed = (
   call: Effect.Effect<unknown, unknown, any>,
-): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.stream(
-    Stream.concat(
-      Stream.succeed(frameHeader(OPEN_FRAME, 0)),
-      Stream.unwrap(
-        call.pipe(
-          // A method's result is run when it is an Effect (a forwarded call is
-          // an Effect and a Stream at once), and sent as it is otherwise.
-          Effect.flatMap((invoked) =>
-            Effect.match(
-              // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
-              (Effect.isEffect(invoked) && !isStreamOnly(invoked)
-                ? invoked
-                : Effect.succeed(invoked)) as Effect.Effect<unknown, unknown>,
-              {
-                onSuccess: (result) => splitValue(result ?? null),
-                onFailure: (error) =>
-                  splitValue({
-                    _tag: ErrorTag,
-                    error: encodeRpcError(error),
-                  } satisfies RpcErrorEnvelope),
-              },
+  options?: { readonly early?: boolean },
+): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+  // The call's services are provided where it is answered.
+  const frames = (call as Effect.Effect<unknown, unknown>).pipe(
+    // A method's result is run when it is an Effect (a forwarded call is an
+    // Effect and a Stream at once), and sent as it is otherwise.
+    Effect.flatMap((invoked) =>
+      Effect.match(
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
+        (Effect.isEffect(invoked) && !isStreamOnly(invoked)
+          ? invoked
+          : Effect.succeed(invoked)) as Effect.Effect<unknown, unknown>,
+        {
+          onSuccess: (result) => encodeFrames(splitValue(result ?? null)),
+          onFailure: (error) =>
+            encodeFrames(
+              splitValue({
+                _tag: ErrorTag,
+                error: encodeRpcError(error),
+              } satisfies RpcErrorEnvelope),
             ),
-          ),
-          Effect.map(encodeFrames),
-        ),
-      ).pipe(
-        Stream.catchCause((cause) =>
-          Stream.fromIterable(
-            jsonFrame(
-              JSON.stringify({
-                _tag: DefectTag,
-                message: String(Cause.squash(cause)),
-              } satisfies RpcDefect),
-            ),
+        },
+      ),
+    ),
+    Effect.catchCause((cause) =>
+      Effect.succeed(
+        Stream.fromIterable(
+          jsonFrame(
+            JSON.stringify({
+              _tag: DefectTag,
+              message: String(Cause.squash(cause)),
+            } satisfies RpcDefect),
           ),
         ),
       ),
-    ) as Stream.Stream<Uint8Array>,
-    FRAMES,
+    ),
   );
+  const respond = (body: Stream.Stream<Uint8Array, never, unknown>) =>
+    HttpServerResponse.stream(body as Stream.Stream<Uint8Array>, FRAMES);
+  return options?.early
+    ? Effect.succeed(
+        respond(Stream.concat(Stream.succeed(frameHeader(OPEN_FRAME, 0)), Stream.unwrap(frames))),
+      )
+    : Effect.map(frames, respond);
+};
 
 /** What an {@link answerFramed} response carries; a typed failure is still its envelope. */
 export const decodeFramedResponse = <E>(response: {

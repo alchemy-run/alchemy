@@ -207,6 +207,13 @@ export const serve = Effect.fnUntraced(function* (
     readonly env?: Record<string, unknown>;
     /** How the gateway's own host mints OIDC tokens, for bindings that federate. */
     readonly oidcToken?: BaseRuntimeContext["oidcToken"];
+    /**
+     * Begin a call's answer before reading its arguments, for a host whose
+     * proxy holds a large request body until the answer begins (Fly's).
+     * Never behind a proxy that stops passing the body once it does (an AWS
+     * load balancer).
+     */
+    readonly answerEarly?: boolean;
   },
 ) {
   const host = yield* Effect.context<never>();
@@ -301,9 +308,7 @@ export const serve = Effect.fnUntraced(function* (
     // A call sends its arguments; a member that is read sends none. The
     // binding's own services were resolved when it was built; what is left
     // is what the gateway's Construction provides.
-    // The answer begins at once, and the call runs as its body is read: a
-    // proxy that holds a large upload until then (Fly's) passes it on.
-    const response = answerFramed(
+    const response = yield* answerFramed(
       request.method === "GET"
         ? Effect.succeed(target)
         : Effect.map(
@@ -311,8 +316,9 @@ export const serve = Effect.fnUntraced(function* (
             Effect.orDie(decodeFramedRequest(request)),
             (args) => Reflect.apply(target, owner, args),
           ),
-    );
-    // Its body is read after this returns, with the call's services.
+      { early: options?.answerEarly },
+    ).pipe(Effect.provideContext(services));
+    // A streamed body is read after this returns, with the call's services.
     return withServices(response, services);
   });
 

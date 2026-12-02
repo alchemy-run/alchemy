@@ -21,6 +21,8 @@ export const gateway = (
   options?: {
     /** How the host mints OIDC tokens (a Fly Machine), for bindings that federate. */
     readonly oidcToken?: BaseRuntimeContext["oidcToken"];
+    /** Begin a call's answer before reading its arguments (see `serve`). */
+    readonly answerEarly?: boolean;
   },
 ) =>
   Effect.succeed({
