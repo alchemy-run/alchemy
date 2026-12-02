@@ -133,8 +133,8 @@ export const deleteSnapshotById = Effect.fn(function* (idOrName: string) {
     Effect.catchTag("NotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "SandboxTransitionInProgress",
-      schedule: Schedule.spaced("2 seconds"),
-      times: 20,
+      schedule: Schedule.spaced("3 seconds"),
+      times: 10,
     }),
   );
   yield* waitUntilGone(

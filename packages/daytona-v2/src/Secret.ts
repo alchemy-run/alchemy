@@ -102,7 +102,7 @@ export class SecretReplacedOutOfBand extends Data.TaggedError("DaytonaV2.SecretR
   readonly name: string;
 }> {
   override get message() {
-    return `Daytona v2 secret ${this.name} was deleted and recreated outside this stack; remove it or adopt it with --adopt`;
+    return `Daytona v2 secret ${this.name} was deleted and recreated outside this stack; delete that secret, or remove this resource from the stack's state and redeploy with --adopt`;
   }
 }
 
@@ -229,10 +229,15 @@ export const SecretProvider = () =>
         const name = yield* resolveName(id, olds?.name, output?.name);
         const found = yield* getSecretByName(name);
         if (found === undefined) return undefined;
-        const attrs = toSecretAttributes(found, output?.valueHash ?? "");
         // Same name but a different `created_at` means someone deleted ours and
         // made a new one; that secret isn't ours.
         const isSameSecret = output !== undefined && found.created_at === output.createdAt;
+        // Carry the saved hash only while the secret is unchanged since we wrote
+        // it, so drift repair rewrites a value rotated out of band.
+        const attrs = toSecretAttributes(
+          found,
+          isSameSecret && found.updated_at === output.updatedAt ? output.valueHash : "",
+        );
         return (yield* isOwnedName(id, found.name, isSameSecret))
           ? attrs
           : unownedUnlessPrevious(attrs, previous, "name");
@@ -265,6 +270,9 @@ export const SecretProvider = () =>
           value: news.value,
           allowedDomains: news.allowedDomains,
           description: news.description,
+          // Observed missing: create-only, so a secret someone creates in the
+          // meantime fails the deploy instead of being overwritten.
+          createOnly: existing === undefined,
           existing,
           // Trust the saved hash only while the secret is unchanged since we wrote it.
           knownHash:
@@ -275,10 +283,17 @@ export const SecretProvider = () =>
               : undefined,
         });
       }),
-      delete: Effect.fn(function* ({ output }) {
-        // Leave a same-name secret someone created after ours was removed.
+      delete: Effect.fn(function* ({ id, output }) {
+        // Leave a same-name secret someone created after ours was removed. A
+        // generated name is ours either way, as reconcile treats it.
         const found = yield* getSecretByName(output.name);
-        if (found === undefined || found.created_at !== output.createdAt) return;
+        if (found === undefined) return;
+        if (
+          found.created_at !== output.createdAt &&
+          !(yield* isOwnedName(id, output.name, false))
+        ) {
+          return;
+        }
         yield* secrets
           .deleteSecret({ name: output.name })
           .pipe(Effect.catchTag("NotFound", () => Effect.void));

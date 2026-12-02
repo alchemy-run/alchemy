@@ -329,6 +329,10 @@ export const VolumeProvider = () =>
           byId = undefined;
         }
         const ownedByName = yield* isOwnedName(id, name, false);
+        if (byId === undefined && ownedByName) {
+          const byName = yield* getVolume(name);
+          if (byName?.status === "error") yield* deleteVolumeById(byName.id);
+        }
         const volume =
           byId && byId.name === name
             ? byId.status === "ready"

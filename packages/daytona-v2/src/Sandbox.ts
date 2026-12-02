@@ -510,6 +510,16 @@ const resolveVolumeKey = (ref: Ref<SandboxVolumeRef>): string => {
 };
 
 /** Stopping or pausing requires a persistent sandbox (`persistent: true`). */
+/** Daytona mounts a volume at most once per sandbox. */
+export class VolumeMountedTwice extends Data.TaggedError("DaytonaV2.VolumeMountedTwice")<{
+  readonly volume: string;
+  readonly paths: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `Volume ${this.volume} is mounted at ${this.paths.join(", ")}; a Daytona sandbox can mount a volume only once (use subpaths of one mount instead)`;
+  }
+}
+
 export class NonPersistentStateUnsupported extends Data.TaggedError(
   "DaytonaV2.NonPersistentStateUnsupported",
 )<{
@@ -1183,6 +1193,12 @@ export const SandboxProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, instanceId, olds, news, output, bindings, session }) {
           const mounts = allMounts(news, bindings);
+          for (const m of mounts) {
+            const paths = mounts.filter((o) => o.volumeId === m.volumeId).map((o) => o.path);
+            if (paths.length > 1) {
+              return yield* new VolumeMountedTwice({ volume: m.volumeId, paths });
+            }
+          }
           yield* validateSnapshotProps(news, mounts.length);
           const wantState: SandboxRunState = news.state ?? "running";
           if (
