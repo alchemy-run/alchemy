@@ -24,11 +24,34 @@ export class RouteTableNotReady extends Data.TaggedError("RouteTableNotReady")<{
   readonly cause?: unknown;
 }> {}
 
+export class AdoptedRouteTableNotFound extends Data.TaggedError("AdoptedRouteTableNotFound")<{
+  readonly message: string;
+  readonly routeTableId: string;
+}> {}
+
+export class AdoptedRouteTableMismatch extends Data.TaggedError("AdoptedRouteTableMismatch")<{
+  readonly message: string;
+  readonly routeTableId: string;
+  readonly property: string;
+  readonly expected: string;
+  readonly actual: string | undefined;
+}> {}
+
 export type RouteTableId<ID extends string = string> = `rtb-${ID}`;
 export const RouteTableId = <ID extends string>(id: ID): ID & RouteTableId<ID> =>
   `rtb-${id}` as ID & RouteTableId<ID>;
 
 export interface RouteTableProps {
+  /**
+   * ID of an existing route table to adopt, e.g. one created by another tool
+   * or in the console. With no state, the deploy takes over this route table
+   * instead of creating one, and destroying the stack deletes it. An id that
+   * does not exist fails with `AdoptedRouteTableNotFound` rather than
+   * creating a new route table. Pointing at a different route table later
+   * forces replacement.
+   */
+  routeTableId?: string;
+
   /**
    * The VPC to create the route table in.
    * Required.
@@ -369,8 +392,17 @@ export const RouteTableProvider = () =>
             );
           }),
 
-        diff: Effect.fn(function* ({ news, olds }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
+          if (news.routeTableId !== undefined) {
+            // A route table pinned by id is replaced only by pointing at
+            // another one; otherwise the new generation would adopt the same
+            // table and the old one's delete would remove it.
+            if (news.routeTableId !== (output?.routeTableId ?? olds.routeTableId)) {
+              return { action: "replace" };
+            }
+            return;
+          }
           // VpcId change requires replacement
           if (olds.vpcId !== news.vpcId) {
             return { action: "replace" };
@@ -422,10 +454,11 @@ export const RouteTableProvider = () =>
             tags: tagListRecord(match.Tags),
           };
         }),
-        read: Effect.fn(function* ({ id, output }) {
-          if (!output?.routeTableId) return undefined;
+        read: Effect.fn(function* ({ id, olds, output }) {
+          const trackedId = output?.routeTableId ?? olds?.routeTableId;
+          if (!trackedId) return undefined;
           const routeTable = (yield* ec2
-            .describeRouteTables({ RouteTableIds: [output.routeTableId] })
+            .describeRouteTables({ RouteTableIds: [trackedId] })
             .pipe(
               Effect.catchTag("InvalidRouteTableID.NotFound", () =>
                 Effect.succeed({ RouteTables: [] }),
@@ -433,6 +466,19 @@ export const RouteTableProvider = () =>
             )).RouteTables?.[0];
           if (!routeTable?.RouteTableId) return undefined;
           const tags = tagListRecord(routeTable.Tags);
+          if (output === undefined) {
+            // A route table named by `routeTableId` is adopted on purpose,
+            // whatever its tags say.
+            const { accountId, region } = yield* AWSEnvironment.current;
+            return {
+              routeTableId: routeTable.RouteTableId as RouteTableId,
+              routeTableArn:
+                `arn:${partitionOf(region)}:ec2:${region}:${accountId}:route-table/${routeTable.RouteTableId}` as `arn:${Partition}:ec2:${RegionID}:${AccountID}:route-table/${string}`,
+              vpcId: routeTable.VpcId as VpcId,
+              ownerId: routeTable.OwnerId,
+              tags,
+            };
+          }
           const attrs = { ...output, ownerId: routeTable.OwnerId, tags };
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
@@ -445,15 +491,36 @@ export const RouteTableProvider = () =>
           // Observe — find the route table via cached id, else fall through
           // to create.
           let routeTable: ec2.RouteTable | undefined;
-          if (output?.routeTableId) {
+          const trackedId = output?.routeTableId ?? news.routeTableId;
+          if (trackedId) {
             const lookup = yield* ec2
-              .describeRouteTables({ RouteTableIds: [output.routeTableId] })
+              .describeRouteTables({ RouteTableIds: [trackedId] })
               .pipe(
                 Effect.catchTag("InvalidRouteTableID.NotFound", () =>
                   Effect.succeed({ RouteTables: [] }),
                 ),
               );
             routeTable = lookup.RouteTables?.[0];
+          }
+
+          // An adopted route table is never recreated: a missing one, or one
+          // in another VPC, is the user's error.
+          if (news.routeTableId !== undefined) {
+            if (routeTable?.RouteTableId === undefined) {
+              return yield* new AdoptedRouteTableNotFound({
+                message: `Route table '${trackedId}' does not exist.`,
+                routeTableId: trackedId!,
+              });
+            }
+            if (routeTable.VpcId !== news.vpcId) {
+              return yield* new AdoptedRouteTableMismatch({
+                message: `Route table '${routeTable.RouteTableId}' is in VPC '${routeTable.VpcId}', not '${news.vpcId}'. It can't be moved.`,
+                routeTableId: routeTable.RouteTableId,
+                property: "vpcId",
+                expected: news.vpcId,
+                actual: routeTable.VpcId,
+              });
+            }
           }
 
           // Ensure — create the route table when missing.

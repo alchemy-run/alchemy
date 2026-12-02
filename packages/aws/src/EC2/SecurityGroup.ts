@@ -40,6 +40,19 @@ export class SecurityGroupUnexpectedResponse extends Data.TaggedError(
   readonly cause?: unknown;
 }> {}
 
+export class AdoptedSecurityGroupNotFound extends Data.TaggedError("AdoptedSecurityGroupNotFound")<{
+  readonly message: string;
+  readonly groupId: string;
+}> {}
+
+export class AdoptedSecurityGroupMismatch extends Data.TaggedError("AdoptedSecurityGroupMismatch")<{
+  readonly message: string;
+  readonly groupId: string;
+  readonly property: string;
+  readonly expected: string;
+  readonly actual: string | undefined;
+}> {}
+
 export type SecurityGroupId<ID extends string = string> = `sg-${ID}`;
 export const SecurityGroupId = <ID extends string>(id: ID): ID & SecurityGroupId<ID> =>
   `sg-${id}` as ID & SecurityGroupId<ID>;
@@ -96,6 +109,16 @@ export interface SecurityGroupRuleData {
 }
 
 export interface SecurityGroupProps {
+  /**
+   * ID of an existing security group to adopt, e.g. one created by another
+   * tool or in the console. With no state, the deploy takes over this group
+   * instead of creating one, and destroying the stack deletes it. An id that
+   * does not exist fails with `AdoptedSecurityGroupNotFound` rather than
+   * creating a new group. Pointing at a different group later forces
+   * replacement.
+   */
+  groupId?: string;
+
   /**
    * The VPC to create the security group in.
    */
@@ -780,8 +803,9 @@ export const SecurityGroupProvider = () =>
         }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
-          const sg = output
-            ? yield* describeSecurityGroup(output.groupId).pipe(
+          const trackedId = output?.groupId ?? olds?.groupId;
+          const sg = trackedId
+            ? yield* describeSecurityGroup(trackedId).pipe(
                 Effect.catchTag("InvalidGroup.NotFound", () => Effect.undefined),
               )
             : yield* findOwnedGroup(id, yield* createGroupName(id, olds?.groupName), olds?.vpcId);
@@ -829,19 +853,29 @@ export const SecurityGroupProvider = () =>
 
         diff: Effect.fn(function* ({ id, news, olds, output }) {
           if (!isResolved(news)) return;
-          // VPC change requires replacement
-          if (news.vpcId !== olds.vpcId) {
-            return { action: "replace" };
-          }
+          if (news.groupId !== undefined) {
+            // A group pinned by id is replaced only by pointing at another
+            // one; otherwise the new generation would adopt the same group
+            // and the old one's delete would remove it.
+            if (news.groupId !== (output?.groupId ?? olds.groupId)) {
+              return { action: "replace" };
+            }
+          } else {
+            // VPC change requires replacement
+            if (news.vpcId !== olds.vpcId) {
+              return { action: "replace" };
+            }
 
-          // Group name change requires replacement
-          const oldGroupName = output?.groupName ?? (yield* createGroupName(id, olds.groupName));
-          // Auto-generated names are engine-owned: the deployed name stays
-          // authoritative even if the generator would name this id differently
-          // today. Only an explicit user-provided name can force a replace.
-          const newGroupName = news.groupName ?? oldGroupName;
-          if (newGroupName !== oldGroupName) {
-            return { action: "replace" };
+            // Group name change requires replacement
+            const oldGroupName = output?.groupName ?? (yield* createGroupName(id, olds.groupName));
+            // Auto-generated names are engine-owned: the deployed name stays
+            // authoritative even if the generator would name this id
+            // differently today. Only an explicit user-provided name can
+            // force a replace.
+            const newGroupName = news.groupName ?? oldGroupName;
+            if (newGroupName !== oldGroupName) {
+              return { action: "replace" };
+            }
           }
 
           if (output) {
@@ -878,15 +912,42 @@ export const SecurityGroupProvider = () =>
 
           // Observe — find the SG via cached id, else fall through to create.
           let sg: ec2.SecurityGroup | undefined;
-          if (output?.groupId) {
+          const trackedId = output?.groupId ?? news.groupId;
+          if (trackedId) {
             const lookup = yield* ec2
-              .describeSecurityGroups({ GroupIds: [output.groupId] })
+              .describeSecurityGroups({ GroupIds: [trackedId] })
               .pipe(
                 Effect.catchTag("InvalidGroup.NotFound", () =>
                   Effect.succeed({ SecurityGroups: [] }),
                 ),
               );
             sg = lookup.SecurityGroups?.[0];
+          }
+
+          // An adopted group is never recreated: a missing group, or one that
+          // can't take the declared props, is the user's error.
+          if (news.groupId !== undefined) {
+            if (sg?.GroupId === undefined) {
+              return yield* new AdoptedSecurityGroupNotFound({
+                message: `Security group '${trackedId}' does not exist.`,
+                groupId: trackedId!,
+              });
+            }
+            for (const [property, expected, actual] of [
+              ["vpcId", news.vpcId, sg.VpcId],
+              ["groupName", news.groupName, sg.GroupName],
+              ["description", news.description, sg.Description],
+            ] as const) {
+              if (expected !== undefined && expected !== actual) {
+                return yield* new AdoptedSecurityGroupMismatch({
+                  message: `Security group '${sg.GroupId}' has ${property} '${actual}', not '${expected}'. It can't be changed in place.`,
+                  groupId: sg.GroupId,
+                  property,
+                  expected,
+                  actual,
+                });
+              }
+            }
           }
 
           if (sg === undefined) {

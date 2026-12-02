@@ -30,6 +30,19 @@ export class SubnetUnexpectedResponse extends Data.TaggedError("SubnetUnexpected
   readonly cause?: unknown;
 }> {}
 
+export class AdoptedSubnetNotFound extends Data.TaggedError("AdoptedSubnetNotFound")<{
+  readonly message: string;
+  readonly subnetId: string;
+}> {}
+
+export class AdoptedSubnetMismatch extends Data.TaggedError("AdoptedSubnetMismatch")<{
+  readonly message: string;
+  readonly subnetId: string;
+  readonly property: string;
+  readonly expected: string;
+  readonly actual: string | undefined;
+}> {}
+
 export type SubnetId<ID extends string = string> = `subnet-${ID}`;
 export const SubnetId = <ID extends string>(id: ID): ID & SubnetId<ID> =>
   `subnet-${id}` as ID & SubnetId<ID>;
@@ -37,6 +50,15 @@ export const SubnetId = <ID extends string>(id: ID): ID & SubnetId<ID> =>
 export type SubnetArn = `arn:${Partition}:ec2:${RegionID}:${AccountID}:subnet/${SubnetId}`;
 
 export interface SubnetProps {
+  /**
+   * ID of an existing subnet to adopt, e.g. one created by another tool or
+   * in the console. With no state, the deploy takes over this subnet instead
+   * of creating one, and destroying the stack deletes it. A subnet id that
+   * does not exist fails with `AdoptedSubnetNotFound` rather than creating a
+   * new subnet. Pointing at a different subnet later forces replacement.
+   */
+  subnetId?: string;
+
   /**
    * The VPC to create the subnet in.
    */
@@ -396,8 +418,17 @@ export const SubnetProvider = () =>
     Effect.gen(function* () {
       return {
         stables: ["subnetId", "subnetArn", "ownerId", "vpcId"],
-        diff: Effect.fn(function* ({ news, olds }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
+          if (news.subnetId !== undefined) {
+            // A subnet pinned by id is replaced only by pointing at another
+            // one; otherwise the new generation would adopt the same subnet
+            // and the old one's delete would remove it.
+            if (news.subnetId !== (output?.subnetId ?? olds.subnetId)) {
+              return { action: "replace" };
+            }
+            return;
+          }
           if (
             somePropsAreDifferent(olds, news, [
               "vpcId",
@@ -436,9 +467,13 @@ export const SubnetProvider = () =>
         read: Effect.fn(function* ({ id, olds, output }) {
           const alchemyTags = yield* createInternalTags(id);
           let subnet: ec2.Subnet | undefined;
-          if (output?.subnetId) {
+          // A subnet named by `subnetId` is adopted on purpose, whatever its
+          // tags say.
+          const adopting = output === undefined && olds?.subnetId !== undefined;
+          const trackedId = output?.subnetId ?? olds?.subnetId;
+          if (trackedId) {
             subnet = (yield* ec2
-              .describeSubnets({ SubnetIds: [output.subnetId] })
+              .describeSubnets({ SubnetIds: [trackedId] })
               .pipe(
                 Effect.catchTag("InvalidSubnetID.NotFound", () => Effect.succeed({ Subnets: [] })),
               )).Subnets?.[0];
@@ -460,7 +495,7 @@ export const SubnetProvider = () =>
           }
           if (!subnet?.SubnetId) return undefined;
           const attrs = toSubnetAttributes(subnet);
-          return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
+          return adopting || (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
         }),
 
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
@@ -470,13 +505,41 @@ export const SubnetProvider = () =>
           // Observe — find the subnet via cached id, else fall through to
           // create.
           let subnet: ec2.Subnet | undefined;
-          if (output?.subnetId) {
+          const trackedId = output?.subnetId ?? news.subnetId;
+          if (trackedId) {
             const lookup = yield* ec2
-              .describeSubnets({ SubnetIds: [output.subnetId] })
+              .describeSubnets({ SubnetIds: [trackedId] })
               .pipe(
                 Effect.catchTag("InvalidSubnetID.NotFound", () => Effect.succeed({ Subnets: [] })),
               );
             subnet = lookup.Subnets?.[0];
+          }
+
+          // An adopted subnet is never recreated: a missing subnet, or one
+          // that can't take the declared props, is the user's error.
+          if (news.subnetId !== undefined) {
+            if (subnet?.SubnetId === undefined) {
+              return yield* new AdoptedSubnetNotFound({
+                message: `Subnet '${trackedId}' does not exist.`,
+                subnetId: trackedId!,
+              });
+            }
+            for (const [property, expected, actual] of [
+              ["vpcId", news.vpcId, subnet.VpcId],
+              ["cidrBlock", news.cidrBlock, subnet.CidrBlock],
+              ["availabilityZone", news.availabilityZone, subnet.AvailabilityZone],
+              ["availabilityZoneId", news.availabilityZoneId, subnet.AvailabilityZoneId],
+            ] as const) {
+              if (expected !== undefined && expected !== actual) {
+                return yield* new AdoptedSubnetMismatch({
+                  message: `Subnet '${subnet.SubnetId}' has ${property} '${actual}', not '${expected}'. It can't be changed in place.`,
+                  subnetId: subnet.SubnetId,
+                  property,
+                  expected,
+                  actual,
+                });
+              }
+            }
           }
 
           // Ensure — create the subnet when missing.

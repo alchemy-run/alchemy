@@ -1,5 +1,6 @@
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import { Unowned } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource } from "alchemy/Resource";
@@ -24,11 +25,28 @@ import { getDefaultVpcScope } from "./defaultVpcScope.ts";
 import { retryWhileLingeringEnis } from "./LingeringEnis.ts";
 import type { VpcId } from "./Vpc.ts";
 
+export class AdoptedInternetGatewayNotFound extends Data.TaggedError(
+  "AdoptedInternetGatewayNotFound",
+)<{
+  readonly message: string;
+  readonly internetGatewayId: string;
+}> {}
+
 export type InternetGatewayId<ID extends string = string> = `igw-${ID}`;
 export const InternetGatewayId = <ID extends string>(id: ID): ID & InternetGatewayId<ID> =>
   `igw-${id}` as ID & InternetGatewayId<ID>;
 
 export interface InternetGatewayProps {
+  /**
+   * ID of an existing internet gateway to adopt, e.g. one created by another
+   * tool or in the console. With no state, the deploy takes over this gateway
+   * instead of creating one, and destroying the stack deletes it. An id that
+   * does not exist fails with `AdoptedInternetGatewayNotFound` rather than
+   * creating a new gateway. Pointing at a different gateway later forces
+   * replacement.
+   */
+  internetGatewayId?: string;
+
   /**
    * The VPC to attach the internet gateway to.
    * If provided, the internet gateway will be automatically attached to the VPC.
@@ -278,11 +296,25 @@ export const InternetGatewayProvider = () =>
           if (!match?.InternetGatewayId) return undefined;
           return toAttributes(match, region, accountId);
         }),
+        diff: Effect.fn(function* ({ news, olds, output }) {
+          if (!isResolved(news)) return;
+          // Adopting a different gateway than the one tracked replaces.
+          if (
+            news.internetGatewayId !== undefined &&
+            news.internetGatewayId !== (output?.internetGatewayId ?? olds.internetGatewayId)
+          ) {
+            return { action: "replace" };
+          }
+        }),
         read: Effect.fn(function* ({ id, instanceId, olds, output }) {
           const { accountId, region } = yield* AWSEnvironment.current;
-          const igw = output?.internetGatewayId
+          // A gateway named by `internetGatewayId` is adopted on purpose,
+          // whatever its tags say.
+          const adopting = output === undefined && olds?.internetGatewayId !== undefined;
+          const trackedId = output?.internetGatewayId ?? olds?.internetGatewayId;
+          const igw = trackedId
             ? (yield* ec2
-                .describeInternetGateways({ InternetGatewayIds: [output.internetGatewayId] })
+                .describeInternetGateways({ InternetGatewayIds: [trackedId] })
                 .pipe(
                   Effect.catchTag("InvalidInternetGatewayID.NotFound", () =>
                     Effect.succeed({ InternetGateways: [] }),
@@ -295,7 +327,7 @@ export const InternetGatewayProvider = () =>
               );
           if (!igw?.InternetGatewayId) return undefined;
           const attrs = toAttributes(igw, region, accountId);
-          return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
+          return adopting || (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
         }),
 
         list: () =>
@@ -354,10 +386,11 @@ export const InternetGatewayProvider = () =>
 
           // Observe — find the IGW via cached id, else fall through to create.
           let igw: ec2.InternetGateway | undefined;
-          if (output?.internetGatewayId) {
+          const trackedId = output?.internetGatewayId ?? news.internetGatewayId;
+          if (trackedId) {
             const lookup = yield* ec2
               .describeInternetGateways({
-                InternetGatewayIds: [output.internetGatewayId],
+                InternetGatewayIds: [trackedId],
               })
               .pipe(
                 Effect.catchTag("InvalidInternetGatewayID.NotFound", () =>
@@ -365,6 +398,13 @@ export const InternetGatewayProvider = () =>
                 ),
               );
             igw = lookup.InternetGateways?.[0];
+          }
+          // An adopted gateway is never recreated.
+          if (news.internetGatewayId !== undefined && igw?.InternetGatewayId === undefined) {
+            return yield* new AdoptedInternetGatewayNotFound({
+              message: `Internet gateway '${trackedId}' does not exist.`,
+              internetGatewayId: trackedId!,
+            });
           }
           if (igw === undefined) {
             // CreateInternetGateway has no idempotency token and this provider
