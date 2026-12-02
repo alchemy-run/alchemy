@@ -269,12 +269,10 @@ A call's arguments and its result travel as JSON, with bytes kept as bytes.
 A binding's typed errors arrive as themselves, so `Effect.catchTag` works as
 it does on any host.
 
-A `Uint8Array` argument crosses whole, base64-encoded in that JSON, and the
-gateway holds all of it in memory while the call runs. A 16 MiB
-`PutObject` body moves at 2–5 MiB/s on every host, and outgrows a 256 MB
-Fly Machine. Send a large body from the sandbox with
-[`AWS.SandboxSigner`](#send-aws-requests-from-the-sandbox), or as a stream
-where the binding takes one.
+Bytes cross as bytes, never encoded. A `Uint8Array` argument, such as a
+`PutObject` body, is sent after the call's other arguments, and the gateway
+holds it in memory while the call runs, so size the gateway for the largest
+body a sandbox sends.
 
 Streams cross in both directions as they are produced. An upload's body is
 sent while the program still writes it, and a download is read while the
@@ -296,15 +294,16 @@ was created. Keep bindings like it on a host you trust.
 
 Every byte a binding moves, and every request a CLI sends through
 `Gateway.proxy`, passes through the gateway, so its host sets how fast a
-large transfer goes. We measured each host forwarding a 16 MiB S3 object to
-a Lambda function in the bucket's Region, against the same object read
-straight from S3 at 62–85 MiB/s.
+large transfer goes. We moved a 16 MiB S3 object between a Lambda function
+and a bucket in the same Region through each host. Without a gateway, the
+function read it at 57–80 MiB/s and wrote it at 30–48 MiB/s.
 
 `AWS.ECS.SandboxGateway` runs the gateway as an ECS Service on your cluster,
-with a task role for AWS bindings. It is the fastest: a Fargate task with 1
-vCPU and 2 GB forwarded at 69–79 MiB/s, about as fast as going direct, and
-`GetObject` read at 38–57 MiB/s. It runs, and is billed, all the time. Give
-its load balancer a domain, so the sandbox's token travels over HTTPS:
+with a task role for AWS bindings. It is the fastest. A Fargate task with 1
+vCPU and 2 GB forwarded downloads at 55–71 MiB/s and uploads at 38–49 MiB/s,
+`GetObject` read at 38–43 MiB/s, and `PutObject` wrote at 26–33 MiB/s. It
+runs, and is billed, all the time. Give its load balancer a domain, so the
+sandbox's token travels over HTTPS:
 
 ```typescript
 AWS.ECS.SandboxGateway({
@@ -314,22 +313,37 @@ AWS.ECS.SandboxGateway({
 })
 ```
 
+`Fly.SandboxGateway` runs the gateway as a Fly Service, a process that is
+always on. Put it in the Region nearest the sandbox and the services it
+calls, and give it a performance CPU:
+
+```typescript
+Fly.SandboxGateway({
+  region: "sjc",
+  guest: { cpuKind: "performance", cpus: 1, memoryMb: 2048 },
+})
+```
+
+That Machine forwarded downloads at 26–30 MiB/s, `GetObject` read at 19–38
+MiB/s and `PutObject` wrote at 8–18 MiB/s. The default Machine, a shared CPU
+with 256 MB in `iad`, moved the same object at about 3 MiB/s: a shared CPU
+is throttled once it spends its burst. Fly's proxy holds a request body
+past 10 MB until the gateway answers, or for 3 seconds. A binding call is
+answered at once, so it doesn't wait, but an upload through
+`Gateway.proxy` does: 16 MiB went up at 4.7 MiB/s.
+
 `Cloudflare.Workers.SandboxGateway` starts in milliseconds and costs nothing
-at rest. It forwarded at 19 MiB/s. A Worker caps a request body (100 MB on
-most plans), so use it for API calls, git and modest objects. A Worker whose
-own bindings you move to a gateway reaches it through a service binding.
+at rest. It forwarded at 10–19 MiB/s in both directions, and `GetObject` and
+`PutObject` ran at 12–26 MiB/s. A Worker caps a request body (100 MB on most
+plans). A Worker whose own bindings you move to a gateway reaches it
+through a service binding.
 
 `AWS.Lambda.SandboxGateway` gives AWS bindings a role and costs nothing at
 rest. Lambda sends each request and response at about 8 MiB/s, however many
-are in flight, and ends a request after 15 minutes. A transfer through
-`Gateway.proxy` that runs longer arrives short. Its environment is limited
-to 4 KB, which bounds how many credentials one gateway holds.
-
-`Fly.SandboxGateway` runs the gateway as a Fly Service, a process that is
-always on with no limit on a body or a connection's length. On its default
-Machine (shared CPU, 256 MB) a git clone through it ran at 3.4 MiB/s, and
-the Machine's memory bounds a binding's argument (see
-[What crosses the gateway](#what-crosses-the-gateway)).
+are in flight, and every transfer through it ran at 5–8 MiB/s. It ends a
+request after 15 minutes, and a transfer through `Gateway.proxy` that runs
+longer arrives short. Its environment is limited to 4 KB, which bounds how
+many credentials one gateway holds.
 
 A large upload or download doesn't have to cross the gateway at all.
 [`AWS.SandboxSigner`](#send-aws-requests-from-the-sandbox) sends AWS

@@ -27,9 +27,12 @@ export type SandboxGatewayProps = Pick<ServiceProps, "region" | "guest">;
  * A Fly Service is a process on a Machine: it streams requests and
  * responses of any size and keeps connections open, and it is billed while
  * it runs. Its default Machine (a shared CPU, 256 MB) is throttled once it
- * spends its CPU burst, so a gateway that moves large bodies wants a
- * performance CPU, in the Region nearest the sandbox and the services it
- * calls.
+ * spends its CPU burst, and moved a 16 MiB S3 object at about 3 MiB/s. A
+ * performance Machine with 1 CPU and 2 GB, in the Region nearest the
+ * sandbox and the services it calls, forwarded it at 26–30 MiB/s, and S3
+ * bindings ran at 8–38 MiB/s. Fly's proxy holds a request body past 10 MB
+ * until the answer begins, or for 3 seconds: a binding call is answered at
+ * once, but an upload through `Gateway.proxy` waits.
  *
  * ### Provide the layer
  * **Example:** The default Machine

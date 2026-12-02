@@ -44,8 +44,8 @@ const rounds = (url: string) =>
     }
   });
 
-// 16 MiB, four ways, twice. A put sends its body whole, so 64 MiB through
-// Lambda fails (502), and 16 MiB outgrows a 256 MB Fly Machine.
+// 16 MiB each way, through the bindings, a presigned URL and the gateway's
+// proxy, twice. The docs' "Choosing a gateway host" quotes these numbers.
 test.provider.skipIf(!!process.env.FAST)(
   "bench: S3 through a Lambda Web Function gateway — bindings, a presigned URL, the proxy",
   (stack) =>

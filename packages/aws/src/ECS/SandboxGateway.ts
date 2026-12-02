@@ -30,9 +30,10 @@ export type SandboxGatewayProps = InputProps<
  *
  * An ECS Service is a process: it streams requests and responses of any
  * size, can sit inside your VPC, and is billed while it runs. In our
- * measurements a Fargate task with 1 vCPU and 2 GB forwarded an S3 object
- * at 69–79 MiB/s, about as fast as reading it straight from S3. Give its
- * load balancer a `domain`, so the sandbox's token travels over HTTPS.
+ * measurements a Fargate task with 1 vCPU and 2 GB forwarded a 16 MiB S3
+ * object at 55–71 MiB/s down and 38–49 MiB/s up, and S3 bindings ran at
+ * 26–43 MiB/s. Give its load balancer a `domain`, so the sandbox's token
+ * travels over HTTPS.
  *
  * ### Provide the layer
  * **Example:** On a cluster, behind a domain
