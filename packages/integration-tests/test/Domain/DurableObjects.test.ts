@@ -440,6 +440,42 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
       { timeout: 60_000 },
     );
+
+    it.live(`reads accepted command evidence without sending again, on ${name}`, () =>
+      Effect.gen(function* () {
+        const ledgers = yield* Ledger;
+        const ledger = Ledger.ref("receipts");
+        const command = new BookMany({ id: ledger.id, count: 1 });
+        expect(yield* ledgers.receipt(ledger, "booking")).toBeUndefined();
+
+        const first = yield* ledgers.send(command, {
+          commandId: "booking",
+          principal: "operator-1",
+        });
+        const evidence = yield* ledgers.receipt(ledger, "booking");
+        expect(evidence).toEqual({
+          commandTag: "BookMany",
+          inputDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          principal: "operator-1",
+        });
+        expect(yield* ledgers.receipt("another-ledger", "booking")).toBeUndefined();
+        expect(yield* ledgers.receipt(ledger, "unknown")).toBeUndefined();
+
+        expect(yield* ledgers.send(command, { commandId: "booking" })).toEqual(first);
+        expect(yield* ledgers.receipt(ledger, "booking")).toEqual(evidence);
+        expect(yield* ledgers.get(ledger)).toEqual({ count: 1 });
+
+        yield* ledgers.send(new BookMany({ id: ledger.id, count: 2 }), { commandId: "booking-2" });
+        const second = yield* ledgers.receipt(ledger, "booking-2");
+        expect(second).toEqual({
+          commandTag: "BookMany",
+          inputDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+        expect(second?.inputDigest).not.toBe(evidence?.inputDigest);
+        yield* ledgers.import("import-only", [new Booked({ n: 1 })], { commandId: "import" });
+        expect(yield* ledgers.receipt("import-only", "import")).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
+    );
   }
 
   for (const [name, platform] of [

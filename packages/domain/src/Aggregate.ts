@@ -255,6 +255,16 @@ export interface SendOptions {
    * receipt; with another input, it fails with `CommandIdReused`.
    */
   readonly commandId?: string;
+  /** An application-supplied principal identifier to record with a named command. */
+  readonly principal?: string;
+}
+
+/** Evidence for an accepted command, without its input, events or reply. */
+export interface ReceiptEvidence {
+  readonly commandTag: string;
+  /** The existing resend fingerprint, which counts sealed values by subject only. */
+  readonly inputDigest: string;
+  readonly principal?: string;
 }
 
 /**
@@ -380,6 +390,8 @@ export interface SendMeta {
    * that id whose fingerprint differs answers `Reused` instead of the receipt.
    */
   readonly fingerprint?: string;
+  readonly commandTag?: string;
+  readonly principal?: string;
 }
 
 type AnyHandlers = { readonly [tag: string]: (...args: never[]) => unknown };
@@ -501,6 +513,15 @@ export interface Client<Def extends AnyDefinition> {
    */
   readonly get: (target: Target<Def>) => Effect.Effect<Def["state"]["Type"]>;
   /**
+   * Read evidence for an accepted command sent with an explicit ID, without
+   * resending it. Missing, pruned and legacy receipts return `undefined`, as do platforms
+   * without lookup support. This is a storage read, not an authorization check.
+   */
+  readonly receipt: (
+    target: Target<Def>,
+    commandId: string,
+  ) => Effect.Effect<ReceiptEvidence | undefined>;
+  /**
    * Run a `Domain.Rewrite` on one instance: change the events it has
    * recorded, and its state with them. No command commits to the instance
    * while it runs. Succeeds once the instance's own history is rewritten;
@@ -568,6 +589,10 @@ export interface ClientImpl {
     options: ImportOptions,
   ) => Effect.Effect<Receipt, UnexpectedVersion | ImportOutOfOrder>;
   readonly get: (target: unknown) => Effect.Effect<unknown>;
+  readonly receipt: (
+    target: unknown,
+    commandId: string,
+  ) => Effect.Effect<ReceiptEvidence | undefined>;
   readonly rewrite: (
     target: unknown,
     rewrite: { readonly _tag: string },

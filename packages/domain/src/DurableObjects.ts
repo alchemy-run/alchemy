@@ -88,6 +88,7 @@ import {
   keptRecalls,
   type Reached,
   recallOf,
+  receiptEvidence,
   reviseInputs,
   revisionKey,
   type RewriteInput,
@@ -1375,7 +1376,14 @@ const aggregateObject = Effect.fn(function* (
         if (!(yield* stillAt(current.version))) return STALE;
         yield* state.storage.put<StoredResult>(
           `receipt:${meta.commandId}`,
-          storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
+          storedResult(
+            result.version,
+            result.events.length,
+            result.reply,
+            meta.fingerprint,
+            meta.commandTag,
+            meta.principal,
+          ),
         );
         yield* receiptKept(`receipt:${meta.commandId}`);
         yield* persist(id, current.version, result);
@@ -2258,6 +2266,10 @@ const aggregateObject = Effect.fn(function* (
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
     state: () => reportDefects(currentMeta),
+    receipt: (commandId: string) =>
+      reportDefects(
+        state.storage.get<StoredResult>(`receipt:${commandId}`).pipe(Effect.map(receiptEvidence)),
+      ),
     after: (after: number) => reportDefects(eventsAfter(after)),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
@@ -3905,6 +3917,10 @@ export const makePlatform = <R>(
                           namespace.getByName(id).importEvents(id, events, meta),
                         ),
                       ),
+                    ),
+                  receipt: (id, commandId) =>
+                    unwrapDefects<Aggregate.ReceiptEvidence | undefined>(
+                      namespace.getByName(id).receipt(commandId),
                     ),
                   state: (id) =>
                     announce.pipe(

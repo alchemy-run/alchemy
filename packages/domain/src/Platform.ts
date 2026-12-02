@@ -330,6 +330,8 @@ export interface StoredReceipt {
    * resend, as receipts stored before fingerprints do.
    */
   readonly fingerprint?: string;
+  readonly commandTag?: string;
+  readonly principal?: string;
 }
 
 /** What an instance stores under a command id: its rejection, or its receipt. */
@@ -345,11 +347,33 @@ export const storedResult = (
   count: number,
   reply: Json,
   fingerprint?: string,
+  commandTag?: string,
+  principal?: string,
 ): StoredResult => ({
   _tag: "Accepted",
-  stored:
-    fingerprint === undefined ? { version, count, reply } : { version, count, reply, fingerprint },
+  stored: {
+    version,
+    count,
+    reply,
+    ...(fingerprint === undefined ? {} : { fingerprint }),
+    ...(commandTag === undefined ? {} : { commandTag }),
+    ...(principal === undefined ? {} : { principal }),
+  },
 });
+
+/** Read only the evidence carried by an accepted command's stored result. */
+export const receiptEvidence = (
+  result: StoredResult | undefined,
+): Aggregate.ReceiptEvidence | undefined => {
+  if (result?._tag !== "Accepted" || !("stored" in result)) return undefined;
+  const { commandTag, fingerprint, principal } = result.stored;
+  if (commandTag === undefined || fingerprint === undefined) return undefined;
+  return {
+    commandTag,
+    inputDigest: fingerprint,
+    ...(principal === undefined ? {} : { principal }),
+  };
+};
 
 /**
  * Whether a send reuses the id of a stored result with another command:
@@ -789,6 +813,11 @@ export interface AggregateStore {
   >;
   /** Read the stored state of an instance. */
   readonly state: (id: string) => Effect.Effect<{ readonly state: Json; readonly version: number }>;
+  /** Read evidence for an accepted command on an instance, if supported. */
+  readonly receipt?: (
+    id: string,
+    commandId: string,
+  ) => Effect.Effect<Aggregate.ReceiptEvidence | undefined>;
   /** Read the committed events of an instance (tests and diagnostics; optional). */
   readonly events?: (id: string) => Effect.Effect<ReadonlyArray<StoredEvent>>;
   /** The stored state and version of an instance, then every new one. */
