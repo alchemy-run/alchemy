@@ -134,6 +134,8 @@ interface Sandbox {
   readonly handle: Handle;
   /** Every request the gateway forwarded upstream. */
   readonly forwarded: Array<Request>;
+  /** Every call the sandbox sent its gateway. */
+  readonly sent: Array<Request>;
 }
 
 /**
@@ -224,15 +226,19 @@ const withGateway = <A, E>(use: (sandbox: Sandbox) => Effect.Effect<A, E>): Effe
 
     // As the sandbox: its requests go to the gateway's handler.
     yield* flags(true, false);
+    const sent: Array<Request> = [];
     const sandbox = yield* program(
       FetchHttpClient.layer.pipe(
         Layer.provide(
-          Layer.succeed(FetchHttpClient.Fetch, ((input, init) =>
-            handle(new Request(input as string, init))) as typeof globalThis.fetch),
+          Layer.succeed(FetchHttpClient.Fetch, ((input, init) => {
+            const request = new Request(input as string, init);
+            sent.push(request.clone());
+            return handle(request);
+          }) as typeof globalThis.fetch),
         ),
       ) as Layer.Layer<never>,
     );
-    return yield* use({ ...sandbox, handle, forwarded });
+    return yield* use({ ...sandbox, handle, forwarded, sent });
   }).pipe(Effect.scoped) as Effect.Effect<A, E>;
 
 /** These tests set the process's phase flags, its environment and `fetch`. */
@@ -242,6 +248,15 @@ const status = (handle: Handle, path: string, init?: RequestInit) =>
   Effect.promise(() => handle(new Request(`${GATEWAY}${path}`, init))).pipe(
     Effect.map((response) => response.status),
   );
+
+/** A body of one frame of JSON, as a sandbox sends a call's arguments. */
+const framed = (json: string) => {
+  const payload = new TextEncoder().encode(json);
+  const body = new Uint8Array(5 + payload.length);
+  new DataView(body.buffer).setUint32(1, payload.length);
+  body.set(payload, 5);
+  return body;
+};
 
 const withToken = (token: string, init?: RequestInit): RequestInit => ({
   ...init,
@@ -306,6 +321,22 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
           // A Node `Buffer` is bytes too.
           const buffer = yield* notes.reverse({ bytes: Buffer.from([4, 5]) });
           expect(Array.from(buffer.bytes)).toEqual([5, 4]);
+        }),
+      ),
+    options,
+  );
+
+  it.effect(
+    "bytes cross as bytes, not base64",
+    () =>
+      withGateway(({ notes, sent }) =>
+        Effect.gen(function* () {
+          const bytes = new Uint8Array(1024 * 1024).map((_, i) => i % 251);
+          const reversed = yield* notes.reverse({ bytes });
+          expect(reversed.bytes).toEqual(bytes.slice().reverse());
+          // Base64 would send a third more than the bytes.
+          const body = yield* Effect.promise(() => sent.at(-1)!.arrayBuffer());
+          expect(body.byteLength).toBeLessThan(bytes.length + 1024);
         }),
       ),
     options,
@@ -377,7 +408,7 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
       withGateway(({ handle }) =>
         Effect.gen(function* () {
           const client = `/${encodeURIComponent('Test.Notes("mine")')}`;
-          const post = withToken(SECRET, { method: "POST", body: "[]" });
+          const post = withToken(SECRET, { method: "POST", body: framed("[]") });
           expect(yield* status(handle, `${client}/folder/list`, post)).toBe(200);
           for (const path of [
             "/constructor",

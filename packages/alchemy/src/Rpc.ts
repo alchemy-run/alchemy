@@ -694,6 +694,287 @@ export const decodeRpcResponse = <E>(response: {
 };
 
 // ---------------------------------------------------------------------------
+// Frames: how a sandbox gateway's calls and results travel. A body is a run of
+// frames, each a kind byte, a 4-byte length and its payload, so bytes cross
+// as bytes, never as base64. The first frame is the value as JSON, with a
+// marker where each `Uint8Array` was and where its one `Stream` was. A frame
+// of bytes follows for each marked `Uint8Array`, in order, and then the
+// stream's elements, one frame each, as they are produced: a chunk of bytes
+// as bytes, any other value as JSON, a failure as a trailing error marker.
+// ---------------------------------------------------------------------------
+
+const JSON_FRAME = 0;
+const BYTES_FRAME = 1;
+
+const FRAMES = { contentType: "application/x-alchemy-rpc-frames" } as const;
+
+const BytesRefTag = "~alchemy/rpc/bytes-ref";
+/** A marked `Uint8Array` as the head's JSON writes it, which no string can contain. */
+const BYTES_REF = JSON.stringify({ _tag: BytesRefTag });
+
+const isBytesRef = (value: unknown) =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === BytesRefTag;
+
+const frameHeader = (kind: number, length: number) => {
+  const header = new Uint8Array(5);
+  header[0] = kind;
+  new DataView(header.buffer).setUint32(1, length);
+  return header;
+};
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+const jsonFrame = (text: string): ReadonlyArray<Uint8Array> => {
+  const payload = textEncoder.encode(text);
+  return [frameHeader(JSON_FRAME, payload.length), payload];
+};
+
+// The bytes are sent as they are, after their header: never copied.
+const bytesFrame = (bytes: Uint8Array): ReadonlyArray<Uint8Array> => [
+  frameHeader(BYTES_FRAME, bytes.length),
+  bytes,
+];
+
+/** `value`'s head (its JSON with markers), the bytes it marked, and its one `Stream`. */
+const splitValue = (value: unknown) => {
+  const bytes: Array<Uint8Array> = [];
+  let member: unknown;
+  const head =
+    JSON.stringify(value, function (this: Record<string, unknown>, key, item) {
+      // The holder's own value: a Node `Buffer` reaches `item` already turned
+      // into an array of numbers by its `toJSON`.
+      const raw = this[key];
+      if (raw instanceof Uint8Array) {
+        bytes.push(raw);
+        return { _tag: BytesRefTag };
+      }
+      return isStreamOnly(raw) && (member ??= raw) === raw ? { _tag: StreamMemberTag } : item;
+    }) ?? "null";
+  return { head, bytes, member };
+};
+
+/** A value split by {@link splitValue}, as frames. */
+const encodeFrames = ({
+  head,
+  bytes,
+  member,
+}: ReturnType<typeof splitValue>): Stream.Stream<Uint8Array, never, any> => {
+  const value = Stream.fromIterable([...jsonFrame(head), ...bytes.flatMap(bytesFrame)]);
+  if (member === undefined) return value;
+  const elements = (member as Stream.Stream<unknown, unknown, unknown>).pipe(
+    Stream.map((element) =>
+      element instanceof Uint8Array ? bytesFrame(element) : jsonFrame(encodeRpcJson(element)),
+    ),
+    Stream.catchCause((cause) => Stream.succeed(jsonFrame(encodeStreamErrorMarker(cause)))),
+    Stream.flattenIterable,
+  );
+  return Stream.concat(value, elements);
+};
+
+interface Frame {
+  readonly kind: number;
+  readonly payload: Uint8Array;
+}
+
+/** The frames in a body, however its chunks split them. */
+const readFrames = <E>(
+  body: Stream.Stream<Uint8Array, E>,
+): Stream.Stream<Frame, E | RpcDecodeError> =>
+  Stream.suspend(() => {
+    let chunks: Array<Uint8Array> = [];
+    let buffered = 0;
+    let header: { readonly kind: number; readonly length: number } | undefined;
+    // The next `length` bytes, copied only when they span chunks.
+    const take = (length: number) => {
+      buffered -= length;
+      const first = chunks[0]!;
+      if (first.length >= length) {
+        if (first.length === length) chunks.shift();
+        else chunks[0] = first.subarray(length);
+        return first.subarray(0, length);
+      }
+      const out = new Uint8Array(length);
+      for (let offset = 0; offset < length;) {
+        const chunk = chunks[0]!;
+        const n = Math.min(chunk.length, length - offset);
+        out.set(chunk.subarray(0, n), offset);
+        offset += n;
+        if (n === chunk.length) chunks.shift();
+        else chunks[0] = chunk.subarray(n);
+      }
+      return out;
+    };
+    const frames = (chunk: Uint8Array) => {
+      chunks.push(chunk);
+      buffered += chunk.length;
+      const out: Array<Frame> = [];
+      for (;;) {
+        if (header === undefined) {
+          if (buffered < 5) return out;
+          const bytes = take(5);
+          header = {
+            kind: bytes[0]!,
+            length: new DataView(bytes.buffer, bytes.byteOffset, 5).getUint32(1),
+          };
+        }
+        if (buffered < header.length) return out;
+        out.push({ kind: header.kind, payload: take(header.length) });
+        header = undefined;
+      }
+    };
+    return body.pipe(
+      Stream.map(frames),
+      Stream.flattenIterable,
+      Stream.concat(
+        Stream.suspend(() =>
+          header === undefined && buffered === 0
+            ? Stream.empty
+            : Stream.fail(new RpcDecodeError({ cause: "the body ended inside a frame" })),
+        ),
+      ),
+    );
+  });
+
+/** A stream's element from its frame, or its failure from a trailing marker. */
+const decodeElement = (frame: Frame) => {
+  if (frame.kind === BYTES_FRAME) return Stream.succeed(frame.payload);
+  const value = JSON.parse(textDecoder.decode(frame.payload), (_key, item) =>
+    isRpcBytesChunk(item) ? fromBase64(item.b64) : item,
+  );
+  return isRpcStreamErrorMarker(value)
+    ? Stream.fail(new RpcRemoteStreamError({ error: value.error }))
+    : Stream.succeed(value);
+};
+
+/**
+ * The inverse of {@link encodeFrames}: `revive` gets the head's text, the
+ * bytes it marked, and its member's stream. The body stays open until that
+ * stream ends, so the member is read as its consumer pulls it.
+ */
+const decodeFrames = <E, A>(
+  body: Stream.Stream<Uint8Array, E>,
+  revive: (
+    head: string,
+    bytes: ReadonlyArray<Uint8Array>,
+    member: Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError>,
+  ) => Effect.Effect<A, RpcDecodeError>,
+): Effect.Effect<A, E | RpcDecodeError> =>
+  Effect.suspend(() => {
+    const scope = Scope.makeUnsafe();
+    return readFrames(body).pipe(
+      // The head, then as many frames of bytes as it marked.
+      Stream.peel(
+        Sink.fold(
+          () => ({
+            head: undefined as string | undefined,
+            refs: 0,
+            bytes: [] as Array<Uint8Array>,
+          }),
+          (state) => state.head === undefined || state.bytes.length < state.refs,
+          (state, frame: Frame) =>
+            Effect.sync(() => {
+              if (state.head !== undefined) {
+                state.bytes.push(frame.payload);
+                return state;
+              }
+              const head = textDecoder.decode(frame.payload);
+              return { head, refs: head.split(BYTES_REF).length - 1, bytes: [] };
+            }),
+        ),
+      ),
+      Effect.provideService(Scope.Scope, scope),
+      Effect.flatMap(([state, rest]) =>
+        revive(
+          state.head ?? "",
+          state.bytes,
+          rest.pipe(
+            Stream.flatMap(decodeElement),
+            Stream.onExit((exit) => Scope.close(scope, exit)),
+          ),
+        ),
+      ),
+      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
+    );
+  });
+
+/** Parse a head, putting back the bytes it marked (in order) and its member. */
+const reviveHead = (head: string, bytes: ReadonlyArray<Uint8Array>, member: unknown): unknown => {
+  if (head === "") return undefined;
+  let next = 0;
+  return JSON.parse(head, (_key, item) =>
+    isBytesRef(item)
+      ? bytes[next++]
+      : isRpcBytesChunk(item)
+        ? fromBase64(item.b64)
+        : isRpcStreamMarker(item)
+          ? member
+          : item,
+  );
+};
+
+/** A gateway call's arguments as a request body, in frames. */
+export const framedRequestBody =
+  (args: ReadonlyArray<unknown>) =>
+  (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest => {
+    let split: ReturnType<typeof splitValue> | undefined;
+    encodeRpcArgs(args, (value) => (split = splitValue(value)).head);
+    // The stream's own services were provided where the call was made.
+    return HttpClientRequest.bodyStream(
+      request,
+      encodeFrames(split!) as Stream.Stream<Uint8Array>,
+      FRAMES,
+    );
+  };
+
+/** The arguments a {@link framedRequestBody} carries. */
+export const decodeFramedRequest = <E>(request: {
+  readonly stream: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<Array<unknown>, E | RpcDecodeError> =>
+  decodeFrames(request.stream, (head, bytes, member) =>
+    decodeRpcArgs(head, (text) => reviveHead(text, bytes, member)),
+  );
+
+/**
+ * {@link answerRpc}, in frames: a call's result, or its typed failure as an
+ * error envelope. A stream body is fully lazy, and its services are the
+ * method's own, which the surrounding runtime provides.
+ */
+export const answerFramed = (
+  invoked: unknown,
+): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+  const respond = (result: unknown) =>
+    HttpServerResponse.stream(
+      encodeFrames(splitValue(result ?? null)) as Stream.Stream<Uint8Array>,
+      FRAMES,
+    );
+  if (isStreamOnly(invoked)) return Effect.sync(() => respond(invoked));
+  return Effect.match(
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
+    (Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked)) as Effect.Effect<
+      unknown,
+      unknown
+    >,
+    {
+      onSuccess: respond,
+      onFailure: (error) =>
+        respond({ _tag: ErrorTag, error: encodeRpcError(error) } satisfies RpcErrorEnvelope),
+    },
+  );
+};
+
+/** What an {@link answerFramed} response carries; a typed failure is still its envelope. */
+export const decodeFramedResponse = <E>(response: {
+  readonly stream: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<unknown, E | RpcDecodeError> =>
+  decodeFrames(response.stream, (head, bytes, member) =>
+    Effect.try({
+      try: () => reviveHead(head, bytes, member),
+      catch: (cause) => new RpcDecodeError({ cause }),
+    }),
+  );
+
+// ---------------------------------------------------------------------------
 // `asEffectOrStream`: a single value usable as BOTH an `Effect` and a `Stream`.
 // ---------------------------------------------------------------------------
 

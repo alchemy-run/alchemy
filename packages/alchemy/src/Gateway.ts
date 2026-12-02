@@ -35,7 +35,12 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import { Building, Host, type Deployed, type Installed } from "./Gateway/Host.ts";
 import * as Output from "./Output.ts";
-import { asEffectOrStream, decodeRpcResponse, decodeRpcResult, rpcRequestBody } from "./Rpc.ts";
+import {
+  asEffectOrStream,
+  decodeFramedResponse,
+  decodeRpcResult,
+  framedRequestBody,
+} from "./Rpc.ts";
 import { RuntimeContext, unpackEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
 import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
@@ -355,7 +360,7 @@ const caller =
       const request =
         args === undefined
           ? HttpClientRequest.get(address)
-          : HttpClientRequest.post(address).pipe(rpcRequestBody(args));
+          : HttpClientRequest.post(address).pipe(framedRequestBody(args));
       const response = yield* request.pipe(
         token === undefined
           ? (request) => request
@@ -380,7 +385,7 @@ const caller =
         );
       }
       // The binding's own failure is the call's; anything else is the gateway's.
-      return yield* decodeRpcResult(yield* decodeRpcResponse(response).pipe(unreachable(key)));
+      return yield* decodeRpcResult(yield* decodeFramedResponse(response).pipe(unreachable(key)));
     });
 
 /** The gateway could not be reached, or holds no such binding. */

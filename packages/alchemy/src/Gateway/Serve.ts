@@ -42,7 +42,7 @@ import {
   TOKEN_HEADER,
   TOKEN_KEY,
 } from "../Gateway.ts";
-import { answerRpc, decodeRpcRequest } from "../Rpc.ts";
+import { answerFramed, decodeFramedRequest } from "../Rpc.ts";
 import { runtimeConfigProvider } from "../Runtime.ts";
 import { entrypointLayer, stackFromEnv } from "../Runtime/Bootstrap.ts";
 import { unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
@@ -275,9 +275,9 @@ export const serve = Effect.fnUntraced(function* (
     // is what the gateway's Construction provides.
     const response = yield* (
       request.method === "GET"
-        ? answerRpc(target)
-        : Effect.flatMap(decodeRpcRequest(request), (args) =>
-            answerRpc(Reflect.apply(target, owner, args)),
+        ? answerFramed(target)
+        : Effect.flatMap(decodeFramedRequest(request), (args) =>
+            answerFramed(Reflect.apply(target, owner, args)),
           )
     ).pipe(Effect.provideContext(services));
     // A streamed result is read after this returns, with the same services.
