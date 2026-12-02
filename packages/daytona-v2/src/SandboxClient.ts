@@ -129,7 +129,7 @@ export interface SandboxFiles extends Sandbox.Files<DaytonaV2Error, filesSvc.Fil
     options?: { readonly recursive?: boolean },
   ): Stream.Stream<
     toolbox.WatchFilesEvent,
-    toolbox.ToolboxStreamError | toolbox.ToolboxSetupError,
+    toolbox.ToolboxStreamError | toolbox.ToolboxSetupError | InvalidInput,
     RuntimeContext
   >;
 }
@@ -192,7 +192,7 @@ export interface SandboxBulkFiles {
     request: toolbox.WatchFilesRequest,
   ): Stream.Stream<
     toolbox.WatchFilesEvent,
-    toolbox.ToolboxStreamError | toolbox.ToolboxSetupError,
+    toolbox.ToolboxStreamError | toolbox.ToolboxSetupError | InvalidInput,
     RuntimeContext
   >;
   uploadFiles(

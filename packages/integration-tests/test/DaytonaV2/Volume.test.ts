@@ -7,6 +7,25 @@ import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 
+// Disk volumes are a per-organization entitlement. Set DAYTONA_TEST_DISK_VOLUMES=1
+// on an entitled organization to run the lifecycle; otherwise the probe below
+// pins the typed rejection.
+const diskVolumes = !!process.env.DAYTONA_TEST_DISK_VOLUMES;
+
+test.provider.skipIf(diskVolumes)(
+  "an organization without disk volumes rejects a volume with FeatureNotEnabled",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const refused = yield* stack
+        .deploy(DaytonaV2.Volume("Data", { sizeGib: 10 }))
+        .pipe(Effect.flip);
+      expect(refused).toBeInstanceOf(volumes.FeatureNotEnabled);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);
+
 const volumeStatus = (id: string) =>
   volumes.getVolume({ id }).pipe(
     Effect.map((v) => v.status),
@@ -22,7 +41,7 @@ const waitDeleted = (id: string) =>
     }),
   );
 
-test.provider(
+test.provider.skipIf(!diskVolumes)(
   "create a v2 volume, keep it on redeploy, replace it on rename, delete it",
   (stack) =>
     Effect.gen(function* () {

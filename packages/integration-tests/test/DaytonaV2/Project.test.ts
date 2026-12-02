@@ -13,7 +13,10 @@ const find = (projectId: string) =>
       .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
   );
 
-test.provider(
+// Control-plane resources need a user session; a project API key can't manage
+// them (the provider fails with UserSessionRequired). Set DAYTONA_JWT_TOKEN and
+// DAYTONA_PROJECT_ID to run this.
+test.provider.skipIf(!process.env.DAYTONA_JWT_TOKEN)(
   "create a v2 project with limits and lifecycle defaults, update in place, delete it",
   (stack) =>
     Effect.gen(function* () {

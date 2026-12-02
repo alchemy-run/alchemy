@@ -17,7 +17,10 @@ const findKey = (projectId: string, keyId: string) =>
     ),
   );
 
-test.provider(
+// Control-plane resources need a user session; a project API key can't manage
+// them (the provider fails with UserSessionRequired). Set DAYTONA_JWT_TOKEN and
+// DAYTONA_PROJECT_ID to run this.
+test.provider.skipIf(!process.env.DAYTONA_JWT_TOKEN)(
   "mint a scoped v2 ProjectApiKey with syncToV0: false, preserve on redeploy, revoke on destroy",
   (stack) =>
     Effect.gen(function* () {

@@ -13,8 +13,10 @@ import type { Providers } from "./Providers.ts";
 
 export interface SecretProps {
   /**
-   * Project-unique secret name. If omitted, a unique name is generated from
-   * the stack, stage, and logical ID. Changing it replaces the secret.
+   * Project-unique secret name, matching `[A-Za-z_][A-Za-z0-9_]*` (Daytona
+   * names secrets like environment variables). If omitted, a unique name is
+   * generated from the stack, stage, and logical ID. Changing it replaces the
+   * secret.
    */
   name?: string;
   /** The secret value (write-only, max 64 KiB). Updated in place. */
@@ -89,7 +91,7 @@ export interface SecretLookup {
  * ### Looking up an Existing Secret
  * **Example:** Reference a secret managed outside this stack
  * ```typescript
- * const apiKey = DaytonaV2.Secret.lookup({ name: "openai-key" });
+ * const apiKey = DaytonaV2.Secret.lookup({ name: "OPENAI_KEY" });
  * ```
  *
  * @resource
@@ -218,6 +220,8 @@ export const SecretProvider = () =>
           id,
           news.name,
           news.name === undefined ? output.name : undefined,
+          undefined,
+          "env",
         );
         if (name !== output.name) {
           return { action: "replace" } as const;
@@ -228,7 +232,7 @@ export const SecretProvider = () =>
         return found === undefined ? undefined : toSecretAttributes(found, "");
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
-        const name = yield* resolveName(id, olds?.name, output?.name);
+        const name = yield* resolveName(id, olds?.name, output?.name, undefined, "env");
         const found = yield* getSecretByName(name);
         if (found === undefined) return undefined;
         // Same name but a different `created_at` means someone deleted ours and
@@ -240,12 +244,12 @@ export const SecretProvider = () =>
           found,
           isSameSecret && found.updated_at === output.updatedAt ? output.valueHash : "",
         );
-        return (yield* isOwnedName(id, found.name, isSameSecret))
+        return (yield* isOwnedName(id, found.name, isSameSecret, undefined, "env"))
           ? attrs
           : unownedUnlessPrevious(attrs, previous, "name");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        const name = yield* resolveName(id, news.name, output?.name);
+        const name = yield* resolveName(id, news.name, output?.name, undefined, "env");
         // Secrets are write-only and have no server-side ownership tags; on a
         // greenfield create (`output === undefined`, vs `--adopt` where `output`
         // is populated from `read`), enforce atomic `If-None-Match: *` so a
@@ -263,7 +267,7 @@ export const SecretProvider = () =>
         if (
           existing !== undefined &&
           existing.created_at !== output.createdAt &&
-          !(yield* isOwnedName(id, name, false))
+          !(yield* isOwnedName(id, name, false, undefined, "env"))
         ) {
           return yield* new SecretReplacedOutOfBand({ name });
         }
@@ -292,7 +296,7 @@ export const SecretProvider = () =>
         if (found === undefined) return;
         if (
           found.created_at !== output.createdAt &&
-          !(yield* isOwnedName(id, output.name, false))
+          !(yield* isOwnedName(id, output.name, false, undefined, "env"))
         ) {
           return;
         }

@@ -120,10 +120,16 @@ const normalizeRegistryHost = (host: string): string => {
   return DOCKER_HUB_ALIASES.has(lower) ? "index.docker.io" : lower;
 };
 
-const getRegistryByHost = (host: string) =>
-  registries
-    .getRegistry({ host: normalizeRegistryHost(host) })
-    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+// The live API answers `GET /registries/{host}` with 404 even for a registry
+// it just stored (seen 2026-12-02), so observe through the list instead.
+const getRegistryByHost = (host: string) => {
+  const wanted = normalizeRegistryHost(host);
+  return registries.listRegistries.items({}).pipe(
+    Stream.filter((r) => r.host === wanted),
+    Stream.runHead,
+    Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
+  );
+};
 
 export const RegistryProvider = () =>
   Provider.effect(

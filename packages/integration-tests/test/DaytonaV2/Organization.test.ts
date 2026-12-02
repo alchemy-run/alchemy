@@ -13,7 +13,10 @@ const find = (orgId: string) =>
       .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
   );
 
-test.provider(
+// Control-plane resources need a user session; a project API key can't manage
+// them (the provider fails with UserSessionRequired). Set DAYTONA_JWT_TOKEN and
+// DAYTONA_PROJECT_ID to run this.
+test.provider.skipIf(!process.env.DAYTONA_JWT_TOKEN)(
   "create a v2 organization with a custom role, destroy both",
   (stack) =>
     Effect.gen(function* () {

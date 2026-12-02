@@ -1648,7 +1648,15 @@ export const SandboxProvider = () =>
             current = yield* syncRunState(current, wantState);
           }
 
-          const final = yield* sandboxes.getSandbox({ sandbox_id: current.id });
+          let final = yield* sandboxes.getSandbox({ sandbox_id: current.id });
+          // A restored sandbox can report `running` and then go back to `booting`
+          // while it finishes restoring; return at readiness, not mid-transition.
+          if (
+            final.status !== wantState &&
+            !["running", "stopped", "paused", "failed", "lost", "deleted"].includes(final.status)
+          ) {
+            final = yield* waitForSandbox(current.id, wantState);
+          }
           return toSandboxAttributes(final, {
             previewUrls: syncedPorts.previewUrls,
             managedPorts: syncedPorts.managedPorts,

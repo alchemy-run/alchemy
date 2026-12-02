@@ -4,11 +4,17 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as registries from "@distilled.cloud/daytona-v2/registries";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 
+// Out-of-band check through the list: the live `GET /registries/{host}` 404s.
 const find = (host: string) =>
-  registries.getRegistry({ host }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  registries.listRegistries.items({}).pipe(
+    Stream.filter((r) => r.host === host),
+    Stream.runHead,
+    Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
+  );
 
 test.provider(
   "create a v2 registry credential, update it in place, delete it",
@@ -16,7 +22,8 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const host = `alchemy-${stack.stage}.example.invalid`;
+      // The stage (`test_$USER`) may hold characters a hostname can't.
+      const host = `alchemy-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.example.invalid`;
       const created = yield* stack.deploy(
         DaytonaV2.Registry("CustomReg", {
           host,
