@@ -48,11 +48,13 @@ export class Object extends Cloudflare.DurableObject<Object>()(
         // Stream `mib` MiB to the container over its TCP port. Every chunk is
         // a fresh buffer, so anything that holds the body (a teed clone kept
         // for a retry) holds all of it, and a body larger than the object's
-        // 128 MB limit resets the object.
+        // 128 MB limit resets the object. One number per batch, so only one
+        // chunk is allocated at a time (`Stream.range` batches 4096 by
+        // default, which would allocate the whole body at once).
         upload: (mib: number) =>
           Effect.gen(function* () {
             yield* start;
-            const body = Stream.range(1, mib).pipe(
+            const body = Stream.range(1, mib, 1).pipe(
               Stream.map(() => new Uint8Array(1024 * 1024).fill(7)),
             );
             const response = yield* conn.fetch(
