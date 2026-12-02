@@ -252,33 +252,34 @@ const sharedOf = (oneClass: OneClass, modelName: string) =>
 /**
  * Tell the Worker deploy that `route`'s old classes are kept only while
  * their objects move into the model's class: the deploy moves them between its
- * two uploads, then deletes each (see `DurableObjectRetirement`). It travels on
- * the model's one binding.
+ * two uploads, then deletes each (see `DurableObjectRetirement`).
  */
 const retiring = (
-  shared: SharedClass,
   modelName: string,
   route: string,
   legacy: ReadonlyArray<LegacyClass>,
   timeoutSeconds: number | undefined,
   jurisdiction: DurableObjectJurisdiction | undefined,
-) => {
-  if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
-  const data = {
-    route,
-    domainClass: domainClassName(modelName),
-    workflow: migrationWorkflowClass(jurisdiction),
-    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
-  } satisfies RetiringDomainClass;
-  return shared.retire(
-    legacy.map(({ className, binding, beforeVersions }) => ({
-      group: modelName,
-      className,
-      binding,
-      data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
-    })),
-  );
-};
+) =>
+  globalThis.__ALCHEMY_RUNTIME__
+    ? Effect.void
+    : Effect.gen(function* () {
+        const worker = yield* CloudflareWorker;
+        const data: RetiringDomainClass = {
+          route,
+          domainClass: domainClassName(modelName),
+          workflow: migrationWorkflowClass(jurisdiction),
+          ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+        };
+        yield* worker.bind`${route}.Retiring`({
+          retiringClasses: legacy.map(({ className, binding, beforeVersions }) => ({
+            group: modelName,
+            className,
+            binding,
+            data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
+          })),
+        });
+      });
 
 /**
  * A saga's run objects, listed in their model's directory as they start, like
@@ -390,7 +391,6 @@ const cloudflareHost = (
                   // The old classes stay declared while their objects move over.
                   const legacy = yield* legacyClasses(modelName, route, legacyData, name);
                   yield* retiring(
-                    shared,
                     modelName,
                     route,
                     legacy,
@@ -773,14 +773,7 @@ const sagaEngine = (
       return Effect.gen(function* () {
         const shared = yield* sharedOf(oneClass, saga.modelName);
         const legacy = yield* legacyClasses(saga.modelName, name, saga.legacyData, saga.legacyName);
-        yield* retiring(
-          shared,
-          saga.modelName,
-          name,
-          legacy,
-          timeoutSeconds,
-          oneClass.jurisdiction,
-        );
+        yield* retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction);
         const namespace = yield* shared.object(
           name,
           listedRuns(oneClass, saga.modelName, saga.saga, cloudflareImpl),

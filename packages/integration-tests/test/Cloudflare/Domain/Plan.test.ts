@@ -19,46 +19,6 @@ describe(
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
   () => {
     test.provider(
-      "a model plans one binding for its class: its old classes and their retirement travel inside it",
-      (stack) =>
-        Effect.gen(function* () {
-          yield* stack.destroy();
-          const plan = yield* stack.plan(
-            Effect.gen(function* () {
-              return { worker: yield* Worker };
-            }),
-          );
-          const bindings = plan.resources["DomainCounterWorker"]?.bindings ?? [];
-          // One row for the model's class, one for its backfill Workflow: no row per old class.
-          expect(
-            bindings.map((binding) => binding.sid).filter((sid) => sid.startsWith("Counters.")),
-          ).toEqual(["Counters.Domain", "Counters.DomainBackfill"]);
-          const domain = bindings.find((binding) => binding.sid === "Counters.Domain")!.data as {
-            readonly bindings: ReadonlyArray<{
-              readonly type: string;
-              readonly className?: string;
-            }>;
-            readonly retiringClasses: ReadonlyArray<{ readonly className: string }>;
-          };
-          const classes = domain.bindings
-            .filter((each) => each.type === "durable_object_namespace")
-            .map((each) => each.className);
-          // Each class once: Cloudflare refuses an upload that binds a name twice.
-          expect(new Set(classes).size).toBe(classes.length);
-          // The model's class, and each route's version 0 class it may move objects out of.
-          expect(classes).toEqual(
-            expect.arrayContaining(["Counters.Domain", "Counters.CounterAggregate"]),
-          );
-          // Each old class is retired by the same binding.
-          expect(domain.retiringClasses.map((each) => each.className)).toEqual(
-            expect.arrayContaining(["Counters.CounterAggregate"]),
-          );
-          yield* stack.destroy();
-        }),
-      { timeout: 180_000 },
-    );
-
-    test.provider(
       "a model's migration Workflow is in the model's jurisdiction (#3871)",
       (stack) =>
         Effect.gen(function* () {

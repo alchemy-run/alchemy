@@ -1,13 +1,9 @@
 import type { DurableObjectJurisdiction } from "@alchemy.run/cloudflare/Workers/DurableObject";
-import type { RetiringClass } from "@alchemy.run/cloudflare/Workers/DurableObjectRetirement";
 import {
-  bindingGroup,
   declareHostClass,
-  type DurableObjectBindingGroup,
   type DurableObjectHostImpl,
   type DurableObjectHostNamespace,
   hostObjectState,
-  inBindingGroup,
   type ObjectPlacement,
   onDurableObject,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
@@ -79,11 +75,6 @@ export interface Classes {
   /** The binding of each route's old class, while the code still moves its objects. */
   readonly movers: Map<string, string>;
   readonly namespace: Namespace;
-  /**
-   * The model's one binding of the Worker, `Billing.Domain`: its class, its
-   * old classes and what they retire are all declared under it.
-   */
-  readonly group: DurableObjectBindingGroup;
   /**
    * The jurisdiction the model's objects are kept in: a migration run's own
    * objects, which hold pages of object ids, are kept there too.
@@ -168,10 +159,9 @@ export const domainClass = Effect.fn(function* (
     const className = domainClassName(modelName);
     const routes = new Map<string, ObjectImpl>();
     const movers = new Map<string, string>();
-    const group = yield* bindingGroup(className);
     const namespace = yield* declare(
       className,
-      inBindingGroup({}, group),
+      {},
       router(routes, movers, () => classes!),
     );
     let workflows = migrationWorkflows.get(host);
@@ -194,7 +184,6 @@ export const domainClass = Effect.fn(function* (
       routes,
       movers,
       namespace,
-      group,
       jurisdiction,
       workflowName: workflow.workflowName,
       // The Worker's bindings, at runtime: the old classes' among them.
@@ -238,21 +227,10 @@ export const domainClass = Effect.fn(function* (
         for (const old of kept)
           yield* declare(
             old.binding,
-            inBindingGroup(
-              old.binding === old.className ? {} : { className: old.className },
-              shared.group,
-            ),
+            old.binding === old.className ? {} : { className: old.className },
             legacyObject(shared, route, impl),
           );
         return routeView(shared.namespace, route);
-      }),
-    /**
-     * Tell the Worker deploy that these old classes are kept only while their
-     * objects move into the model's class (see `DurableObjectRetirement`).
-     */
-    retire: (classes: ReadonlyArray<RetiringClass>) =>
-      Effect.sync(() => {
-        shared.group.retiringClasses.push(...classes);
       }),
     /** The model's class, unscoped: see `Resolver.namespace`. */
     namespace: shared.namespace,

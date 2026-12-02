@@ -21,12 +21,10 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import type { Scope } from "effect/Scope";
 import type { Container } from "../Containers/Container.ts";
-import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
 import { isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
-import type { WorkerBinding } from "./WorkerBinding.ts";
 
 export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
 
@@ -448,34 +446,6 @@ export type InlineDurableObjectProps = Pick<
   DurableObjectProps,
   "className" | "renamedFrom" | "transferredFrom" | "errors"
 >;
-
-/**
- * Durable Object classes a host declares together under one binding of the
- * Worker (see `ObjectHost.bindingGroup`): each class adds its namespace to
- * `bindings` instead of binding a row of its own.
- *
- * @internal
- */
-export interface DurableObjectBindingGroup {
-  readonly bindings: Array<WorkerBinding>;
-  readonly retiringClasses: Array<RetiringClass>;
-}
-
-/** The key a class's props carry its {@link DurableObjectBindingGroup} under. @internal */
-export const BindingGroupKey: unique symbol = Symbol.for(
-  "alchemy/cloudflare/DurableObjectBindingGroup",
-);
-
-/** Inline props that declare the class into `group`. @internal */
-export const inBindingGroup = (
-  props: InlineDurableObjectProps,
-  group: DurableObjectBindingGroup,
-): InlineDurableObjectProps => ({ ...props, [BindingGroupKey]: group }) as InlineDurableObjectProps;
-
-const bindingGroupOf = (props: InlineDurableObjectProps | undefined) =>
-  (props as { readonly [BindingGroupKey]?: DurableObjectBindingGroup } | undefined)?.[
-    BindingGroupKey
-  ];
 
 export class DurableObjectScope extends Context.Service<DurableObjectScope, DurableObject>()(
   "Cloudflare.DurableObject",
@@ -1504,29 +1474,22 @@ export const DurableObject: DurableObjectClass = taggedFunction(
       Effect.gen(function* () {
         const worker = yield* Worker;
 
-        const entry = {
-          type: "durable_object_namespace",
-          name: namespace,
-          className,
-          scriptName,
-          hostNamespace: hostNamespaceOf(scriptName, className),
-          transferredFrom: normalizeTransferredFrom(transferredFrom),
-          // A rename is of a class this Worker hosts: never of a foreign one.
-          ...(scriptName === undefined && classProps?.renamedFrom !== undefined
-            ? { renamedFrom: classProps.renamedFrom }
-            : {}),
-        } as const;
-        // A class declared in a group is bound by the group's one row. A class is
-        // bound more than once while it is built: like a binding of its own, the
-        // last one stands.
-        const group = bindingGroupOf(classProps);
-        if (group !== undefined) {
-          const at = group.bindings.findIndex(
-            (each) => each.type === "durable_object_namespace" && each.name === namespace,
-          );
-          if (at === -1) group.bindings.push(entry as unknown as WorkerBinding);
-          else group.bindings[at] = entry as unknown as WorkerBinding;
-        } else yield* worker.bind`${namespace}`({ bindings: [entry] });
+        yield* worker.bind`${namespace}`({
+          bindings: [
+            {
+              type: "durable_object_namespace",
+              name: namespace,
+              className,
+              scriptName,
+              hostNamespace: hostNamespaceOf(scriptName, className),
+              transferredFrom: normalizeTransferredFrom(transferredFrom),
+              // A rename is of a class this Worker hosts: never of a foreign one.
+              ...(scriptName === undefined && classProps?.renamedFrom !== undefined
+                ? { renamedFrom: classProps.renamedFrom }
+                : {}),
+            },
+          ],
+        });
 
         // `undefined` at plan time — every method is only called at runtime.
         const binding = yield* resolveDurableObjectNamespace<cf.DurableObjectNamespace>(namespace);
@@ -1576,7 +1539,7 @@ export const DurableObject: DurableObjectClass = taggedFunction(
       // and also return it so a `Layer.effect(tag, make(impl))` Layer
       // resolves the tag to a concrete namespace value.
       const self = yield* binding(undefined, classProps?.transferredFrom, classProps?.errors);
-      // Built as a host: the graph records what it runs (its processes) as hosted by it.
+      // Built as a host, so a plan lists what it runs (its processes) under it.
       const constructor = framed(
         HOST,
         namespace,

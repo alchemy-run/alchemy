@@ -23,7 +23,6 @@ import type * as Scope from "effect/Scope";
 import { DurableObjectCallbacks, outsideAlarmPass } from "./AlarmCallback.ts";
 import {
   DurableObject,
-  type DurableObjectBindingGroup,
   type DurableObjectGetDurableObjectOptions,
   type DurableObjectJurisdiction,
   type DurableObjectLocationHint,
@@ -32,25 +31,8 @@ import {
 import { DurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub } from "./Rpc.ts";
 import { upgrade } from "./WebSocket.ts";
-import { Worker } from "./Worker.ts";
+import type { Worker } from "./Worker.ts";
 import { WorkerEnvironment } from "./WorkerRuntime.ts";
-
-export { inBindingGroup, type DurableObjectBindingGroup } from "./DurableObject.ts";
-
-/**
- * One binding of the host Worker, named `sid`, for Durable Object classes
- * declared together (`inBindingGroup`) and the classes they retire: a plan
- * shows it as one row. The group is filled while the Worker is built, and
- * read when the Worker deploys.
- */
-export const bindingGroup = Effect.fn(function* (sid: string) {
-  const group: DurableObjectBindingGroup = { bindings: [], retiringClasses: [] };
-  if (!globalThis.__ALCHEMY_RUNTIME__) {
-    const worker = yield* Worker;
-    yield* worker.bind`${sid}`(group);
-  }
-  return group;
-});
 
 /** A Durable Object namespace of hosted objects: the contract's, plus fetch and jurisdictions. */
 export interface DurableObjectHostNamespace {
