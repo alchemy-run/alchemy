@@ -230,7 +230,7 @@ export const make = <
       const retry = options.retry;
       return Layer.effect(
         this as unknown as Context.Key<Identifier<Self>, Handler<TriggerOf<Self>>>,
-        // Built as a term of its own: a plan lists what the policy binds.
+        // Built as a term of its own: what the policy binds is recorded under it.
         retry
           ? Effect.map(
               framed("Policy", name, { hosted: false })(build),

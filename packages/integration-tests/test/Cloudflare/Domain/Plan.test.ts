@@ -19,7 +19,7 @@ describe(
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
   () => {
     test.provider(
-      "a model owns every binding it declares, and a policy is listed under its own",
+      "a model plans one binding for its class: its old classes and their retirement travel inside it",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
@@ -28,27 +28,28 @@ describe(
               return { worker: yield* Worker };
             }),
           );
-          const terms = plan.resources["DomainCounterWorker"]?.capabilities ?? [];
-          const model = terms.find((term) => term.id === "Model:Counters");
-          // Its class, its backfill, and each piece's old classes and their retirement.
-          expect(model?.resources).toEqual(
-            expect.arrayContaining([
-              "Counters.Domain",
-              "Counters.DomainBackfill",
-              "Counters.CounterAggregate",
-              "Counters.CounterAggregate.BeforeVersions",
-              "Counters.CounterAggregate.Retiring",
-              "Counters.StartMirrorPolicy",
-              "Counters.StartMirrorPolicy.Retiring",
-            ]),
+          const bindings = plan.resources["DomainCounterWorker"]?.bindings ?? [];
+          // One row for the model's class, one for its backfill Workflow: no row per old class.
+          expect(
+            bindings.map((binding) => binding.sid).filter((sid) => sid.startsWith("Counters.")),
+          ).toEqual(["Counters.Domain", "Counters.DomainBackfill"]);
+          const domain = bindings.find((binding) => binding.sid === "Counters.Domain")!.data as {
+            readonly bindings: ReadonlyArray<{
+              readonly type: string;
+              readonly className?: string;
+            }>;
+            readonly retiringClasses: ReadonlyArray<{ readonly className: string }>;
+          };
+          const classes = domain.bindings
+            .filter((each) => each.type === "durable_object_namespace")
+            .map((each) => each.className);
+          // The model's class, and each route's version 0 class it may move objects out of.
+          expect(classes).toEqual(
+            expect.arrayContaining(["Counters.Domain", "Counters.CounterAggregate"]),
           );
-          // Every binding named for the model is the model's.
-          const named = (plan.resources["DomainCounterWorker"]?.bindings ?? [])
-            .map((binding) => binding.sid)
-            .filter((sid) => sid.startsWith("Counters."));
-          expect(named.filter((sid) => !model?.resources?.includes(sid))).toEqual([]);
-          expect(terms.find((term) => term.id === "Policy:StartMirror")?.host).toBe(
-            "Counters.StartMirrorPolicy",
+          // Each old class is retired by the same binding.
+          expect(domain.retiringClasses.map((each) => each.className)).toEqual(
+            expect.arrayContaining(["Counters.CounterAggregate"]),
           );
           yield* stack.destroy();
         }),

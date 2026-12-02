@@ -305,7 +305,7 @@ export const make = <
     static toLayer<E, Req>(build: Effect.Effect<Handler<any, any, any, any>, E, Req>) {
       const workflow = workflowOf();
       const register = Layer.unwrap(
-        // Built as a term of its own: a plan lists what the saga binds.
+        // Built as a term of its own: what the saga binds is recorded under it.
         Effect.map(build.pipe(framed("Saga", name, { hosted: false })), (handle) =>
           workflow.toLayer((payload, executionId) => {
             const { [CAUSE]: cause, ...rest } = payload as Record<string, unknown> & {

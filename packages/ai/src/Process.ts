@@ -610,9 +610,9 @@ const childTools = (
  * process's Layer is built, so every mention's service is at hand.
  */
 /**
- * A process is built under its own frame (alchemy's CapabilityGraph), so a
- * plan lists it with the tools it mentions and the bindings each reaches. A
- * process it follows or starts is built inside it, and listed under it.
+ * A process is built under its own frame (alchemy's CapabilityGraph), so the
+ * graph records it with the tools it mentions and the bindings each reaches.
+ * A process it follows or starts is built inside it.
  */
 const compile = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
   framed("Process", definition.name)(compileUnframed(definition));

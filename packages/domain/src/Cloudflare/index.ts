@@ -25,7 +25,7 @@ import {
   Workflow,
   type WorkflowImpl,
 } from "@alchemy.run/cloudflare/Workflows/Workflow";
-import { hostedBy, own } from "alchemy/CapabilityGraph";
+import { hostedBy } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { makeDurableObjectEngine, provideCallbacks } from "alchemy/Workers/DurableObjectEngine";
 import { StorageName } from "alchemy/Workflows";
@@ -252,42 +252,33 @@ const sharedOf = (oneClass: OneClass, modelName: string) =>
 /**
  * Tell the Worker deploy that `route`'s old classes are kept only while
  * their objects move into the model's class: the deploy moves them between its
- * two uploads, then deletes each (see `DurableObjectRetirement`).
+ * two uploads, then deletes each (see `DurableObjectRetirement`). It travels on
+ * the model's one binding.
  */
 const retiring = (
+  shared: SharedClass,
   modelName: string,
   route: string,
   legacy: ReadonlyArray<LegacyClass>,
   timeoutSeconds: number | undefined,
   jurisdiction: DurableObjectJurisdiction | undefined,
-) =>
-  globalThis.__ALCHEMY_RUNTIME__
-    ? Effect.void
-    : Effect.gen(function* () {
-        const worker = yield* CloudflareWorker;
-        const data: RetiringDomainClass = {
-          route,
-          domainClass: domainClassName(modelName),
-          workflow: migrationWorkflowClass(jurisdiction),
-          ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
-        };
-        yield* worker.bind`${route}.Retiring`({
-          retiringClasses: legacy.map(({ className, binding, beforeVersions }) => ({
-            group: modelName,
-            className,
-            binding,
-            data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
-          })),
-        });
-      });
-
-/** For a plan: a route's old classes, and their retirement, are resources of its model. */
-const ownLegacy = (modelName: string, route: string, legacy: ReadonlyArray<LegacyClass>) =>
-  Effect.forEach(
-    [...legacy.map((each) => each.binding), `${route}.Retiring`],
-    (binding) => own("Model", modelName, binding),
-    { discard: true },
+) => {
+  if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
+  const data = {
+    route,
+    domainClass: domainClassName(modelName),
+    workflow: migrationWorkflowClass(jurisdiction),
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+  } satisfies RetiringDomainClass;
+  return shared.retire(
+    legacy.map(({ className, binding, beforeVersions }) => ({
+      group: modelName,
+      className,
+      binding,
+      data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
+    })),
   );
+};
 
 /**
  * A saga's run objects, listed in their model's directory as they start, like
@@ -375,26 +366,15 @@ const cloudflareHost = (
         // Every kind of object is declared through here, so none is left
         // outside the jurisdiction or the location hint.
         declare: ({ modelName, legacyData }, name, impl, runs) =>
-          // For a plan: this object's class is a resource of the model, and
-          // what it runs is listed under the piece's own binding.
+          // What the object runs (a policy, a projection) is hosted by its class.
           Effect.andThen(
-            Effect.all(
-              [
-                own(
-                  "Model",
-                  modelName,
-                  oneClass === undefined ? named(modelName, name) : domainClassName(modelName),
+            runs === undefined
+              ? Effect.void
+              : hostedBy(
+                  runs.kind,
+                  runs.name,
+                  oneClass === undefined ? named(modelName, name) : className(modelName, name),
                 ),
-                runs === undefined
-                  ? Effect.void
-                  : hostedBy(
-                      runs.kind,
-                      runs.name,
-                      oneClass === undefined ? named(modelName, name) : className(modelName, name),
-                    ),
-              ],
-              { discard: true },
-            ),
             oneClass === undefined
               ? Effect.map(
                   declare(
@@ -410,13 +390,13 @@ const cloudflareHost = (
                   // The old classes stay declared while their objects move over.
                   const legacy = yield* legacyClasses(modelName, route, legacyData, name);
                   yield* retiring(
+                    shared,
                     modelName,
                     route,
                     legacy,
                     backfillTimeoutSeconds,
                     oneClass.jurisdiction,
                   );
-                  yield* ownLegacy(modelName, route, legacy);
                   const namespace = yield* shared.object(route, onCloudflare(impl), legacy);
                   return placed(namespace, placement);
                 }),
@@ -489,7 +469,6 @@ const cloudflareHost = (
         // waits until every one is complete. Reconciliation starts it and waits.
         backfill: ({ modelName }, plansOf) =>
           Effect.gen(function* () {
-            yield* own("Model", modelName, named(modelName, "DomainBackfill"));
             const backfill = yield* Workflow(
               named(modelName, "DomainBackfill"),
               Effect.succeed(
@@ -794,8 +773,14 @@ const sagaEngine = (
       return Effect.gen(function* () {
         const shared = yield* sharedOf(oneClass, saga.modelName);
         const legacy = yield* legacyClasses(saga.modelName, name, saga.legacyData, saga.legacyName);
-        yield* retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction);
-        yield* ownLegacy(saga.modelName, name, legacy);
+        yield* retiring(
+          shared,
+          saga.modelName,
+          name,
+          legacy,
+          timeoutSeconds,
+          oneClass.jurisdiction,
+        );
         const namespace = yield* shared.object(
           name,
           listedRuns(oneClass, saga.modelName, saga.saga, cloudflareImpl),
