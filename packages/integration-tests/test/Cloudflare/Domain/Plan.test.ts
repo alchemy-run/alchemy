@@ -38,11 +38,13 @@ describe(
               .filter((sid) => sid.startsWith("Counters.")),
           ).toEqual(["Counters.Domain", "Counters.DomainBackfill"]);
           // The old classes are still exported, with no binding: the model's class lists
-          // what it retires, for a deploy whose Worker has them.
+          // what it retires on its own binding, for a deploy whose Worker has them.
           expect(exports["Counters.CounterAggregate"]).toMatchObject({ kind: "durableObject" });
-          expect(exports["Counters.Domain"]).toMatchObject({
-            kind: "durableObject",
-            retiring: expect.arrayContaining([
+          const domain = (plan.resources["DomainCounterWorker"]?.bindings ?? []).find(
+            (binding) => binding.sid === "Counters.Domain",
+          );
+          expect(domain?.data).toMatchObject({
+            retiringClasses: expect.arrayContaining([
               expect.objectContaining({
                 group: "Counters",
                 className: "Counters.CounterAggregate",
