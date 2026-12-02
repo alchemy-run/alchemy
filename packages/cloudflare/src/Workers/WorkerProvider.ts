@@ -49,7 +49,6 @@ import {
   DurableObjectRetirement,
   MissingDurableObjectRetirement,
   retiringBindings,
-  retiringClassesOf,
   type RetiringClass,
 } from "./DurableObjectRetirement.ts";
 import { LocalWorkerProvider } from "./LocalWorkerProvider.ts";
@@ -5165,7 +5164,7 @@ export const LiveWorkerProvider = () =>
           const dispatchNamespace = resolveNamespaceName(news.namespace);
           // Retiring classes the script doesn't have are left out, as reconcile
           // leaves them out: a placeholder that declared them would create them.
-          const retiring = retiringClassesOf(declared, news.exports);
+          const retiring = declared.flatMap((binding) => binding.data.retiringClasses ?? []);
           const hosted =
             retiring.length === 0
               ? undefined
@@ -5767,7 +5766,7 @@ export const LiveWorkerProvider = () =>
 
           const protection = (except: ReadonlySet<string>) =>
             protectedFromDeletion ? { except } : undefined;
-          const retiring = retiringClassesOf(bindings, news.exports);
+          const retiring = bindings.flatMap((binding) => binding.data.retiringClasses ?? []);
           if (retiring.length === 0)
             return yield* putWorker(
               id,

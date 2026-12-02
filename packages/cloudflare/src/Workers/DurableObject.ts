@@ -21,7 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import type { Scope } from "effect/Scope";
 import type { Container } from "../Containers/Container.ts";
-import { RETIRING_FIELD, type RetiringClass } from "./DurableObjectRetirement.ts";
+import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
@@ -464,11 +464,11 @@ export interface DurableObjectHosting {
    */
   readonly bind?: boolean;
   /**
-   * The classes this class retires, listed on its export. The list is the
-   * caller's, read when the Worker deploys: it may still grow while the
-   * Worker is built.
+   * The classes this class retires, on its binding (`retiringClasses`). The
+   * list is the caller's, read when the Worker deploys: it may still grow
+   * while the Worker is built.
    */
-  readonly retiring?: ReadonlyArray<RetiringClass>;
+  readonly retiring?: Array<RetiringClass>;
 }
 
 export class DurableObjectScope extends Context.Service<DurableObjectScope, DurableObject>()(
@@ -1518,6 +1518,7 @@ export const DurableObject: DurableObjectClass = taggedFunction(
                   : {}),
               },
             ],
+            ...(hosting.retiring === undefined ? {} : { retiringClasses: hosting.retiring }),
           });
 
         // `undefined` at plan time — every method is only called at runtime.
@@ -1582,7 +1583,6 @@ export const DurableObject: DurableObjectClass = taggedFunction(
         // during plan time, the constructor is evaluated with a mock
         // DurableObjectState to trigger discovery of bindings
         Context.make(DurableObjectState, fromDurableObjectState({ storage: {} } as any)),
-        hosting.retiring === undefined ? {} : { [RETIRING_FIELD]: hosting.retiring },
       );
       return self;
     });
