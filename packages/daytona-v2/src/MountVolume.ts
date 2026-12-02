@@ -92,7 +92,7 @@ export const MountVolumeLive = Layer.effect(
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const host = yield* Binding.Host;
         if (isSandboxHost(host)) {
-          yield* host.bind`DaytonaV2.MountVolume(${volume})`({
+          yield* host.bind`DaytonaV2.MountVolume(${volume}, ${options.path})`({
             mounts: [
               {
                 volumeId: volume.volumeId,

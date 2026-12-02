@@ -322,7 +322,12 @@ export const VolumeProvider = () =>
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
         const name = yield* resolveName(id, news.name, output?.name);
-        const byId = output ? yield* getVolume(output.volumeId) : undefined;
+        let byId = output ? yield* getVolume(output.volumeId) : undefined;
+        // A volume of ours in `error` never recovers: delete it and recreate.
+        if (byId?.status === "error") {
+          yield* deleteVolumeById(byId.id);
+          byId = undefined;
+        }
         const ownedByName = yield* isOwnedName(id, name, false);
         const volume =
           byId && byId.name === name

@@ -4,6 +4,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { sha256 } from "alchemy/Util/sha256";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -95,6 +96,15 @@ export interface SecretLookup {
  * @product Secret
  */
 export const Secret = Resource<Secret>("DaytonaV2.Secret");
+
+/** A same-name secret replaced ours out of band; refuse to overwrite it. */
+export class SecretReplacedOutOfBand extends Data.TaggedError("DaytonaV2.SecretReplacedOutOfBand")<{
+  readonly name: string;
+}> {
+  override get message() {
+    return `Daytona v2 secret ${this.name} was deleted and recreated outside this stack; remove it or adopt it with --adopt`;
+  }
+}
 
 export const hashSecretValue = (value: string | Redacted.Redacted<string>) =>
   sha256(Redacted.isRedacted(value) ? Redacted.value(value) : value);
@@ -220,7 +230,10 @@ export const SecretProvider = () =>
         const found = yield* getSecretByName(name);
         if (found === undefined) return undefined;
         const attrs = toSecretAttributes(found, output?.valueHash ?? "");
-        return (yield* isOwnedName(id, found.name, output !== undefined))
+        // Same name but a different `created_at` means someone deleted ours and
+        // made a new one; that secret isn't ours.
+        const isSameSecret = output !== undefined && found.created_at === output.createdAt;
+        return (yield* isOwnedName(id, found.name, isSameSecret))
           ? attrs
           : unownedUnlessPrevious(attrs, previous, "name");
       }),
@@ -240,16 +253,32 @@ export const SecretProvider = () =>
           });
         }
         const existing = yield* getSecretByName(name);
+        if (
+          existing !== undefined &&
+          existing.created_at !== output.createdAt &&
+          !(yield* isOwnedName(id, name, false))
+        ) {
+          return yield* new SecretReplacedOutOfBand({ name });
+        }
         return yield* ensureSecret({
           name,
           value: news.value,
           allowedDomains: news.allowedDomains,
           description: news.description,
           existing,
-          knownHash: existing?.name === output.name ? output.valueHash : undefined,
+          // Trust the saved hash only while the secret is unchanged since we wrote it.
+          knownHash:
+            existing?.name === output.name &&
+            existing.created_at === output.createdAt &&
+            existing.updated_at === output.updatedAt
+              ? output.valueHash
+              : undefined,
         });
       }),
       delete: Effect.fn(function* ({ output }) {
+        // Leave a same-name secret someone created after ours was removed.
+        const found = yield* getSecretByName(output.name);
+        if (found === undefined || found.created_at !== output.createdAt) return;
         yield* secrets
           .deleteSecret({ name: output.name })
           .pipe(Effect.catchTag("NotFound", () => Effect.void));

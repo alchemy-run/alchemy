@@ -164,7 +164,8 @@ export const deployProgram = Effect.fn(function* (input: {
   if (!running) {
     const sandboxInfo = yield* info.getInfo({}).pipe(
       inBox,
-      Effect.catch(() => Effect.undefined),
+      // Older toolboxes lack the handshake; any other failure is real.
+      Effect.catchTag(["NotFound", "NotImplemented"], () => Effect.undefined),
     );
     const home = (sandboxInfo?.userHomeDir || sandboxInfo?.workDir || FALLBACK_HOME).replace(
       /\/$/,

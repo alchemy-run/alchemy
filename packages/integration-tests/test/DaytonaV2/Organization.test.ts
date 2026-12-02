@@ -14,7 +14,7 @@ const find = (orgId: string) =>
   );
 
 test.provider(
-  "create a v2 organization with a custom role, update in place, destroy both",
+  "create a v2 organization with a custom role, destroy both",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

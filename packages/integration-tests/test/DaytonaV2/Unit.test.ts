@@ -46,7 +46,7 @@ const withEnv = <A, E, R>(
   );
 };
 
-describe("DaytonaV2 unit", { tags: ["unit", "local", "provider:daytona-v2"] }, () => {
+describe("DaytonaV2 unit", { tags: ["unit", "provider:daytona-v2"] }, () => {
   describe("AuthProvider", () => {
     it.effect("resolves API key credentials from environment", () =>
       withEnv(

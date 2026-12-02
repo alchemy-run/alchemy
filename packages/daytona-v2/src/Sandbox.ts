@@ -1207,7 +1207,15 @@ export const SandboxProvider = () =>
               ? byName
               : undefined);
           let derivedImage = output?.derivedImage;
-          const createIdempotencyKey = `${instanceId}:${output?.sandboxId ?? "new"}`;
+          let createIdempotencyKey = `${instanceId}:${output?.sandboxId ?? "new"}`;
+          // A sandbox of ours that failed to provision never recovers: delete
+          // it and create afresh under a new idempotency key, so Daytona can't
+          // hand back the failed one.
+          if (current?.status === "failed") {
+            yield* deleteSandboxById(current.id);
+            createIdempotencyKey = `${instanceId}:${current.id}`;
+            current = undefined;
+          }
 
           const recoverConflict = <E>(err: E) =>
             findSandboxByName(name).pipe(
@@ -1493,8 +1501,8 @@ export const SandboxProvider = () =>
               env: {
                 ...bindingEnv(bindings),
                 ...alchemyEnv,
-                PORT: String(programPort),
                 ...news.env,
+                PORT: String(programPort),
               },
               previous: output?.program,
               note: session.note,

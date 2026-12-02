@@ -42,7 +42,10 @@ export interface ProjectApiKeyProps {
   serviceAccount?: Ref<ApiKeyServiceAccountRef>;
   /**
    * Whether the v0 <-> v2 key sync copies this key to Daytona v0. Updated in
-   * place via `PATCH /projects/{project_id}/api-keys/{key_id}`.
+   * place via `PATCH /projects/{project_id}/api-keys/{key_id}`. Off unless set:
+   * Daytona's own default syncs eligible keys, and the v0 copy can read every
+   * sandbox, snapshot, and registry in the organization.
+   * @default false
    */
   syncToV0?: boolean;
 }
@@ -261,12 +264,13 @@ export const ProjectApiKeyProvider = () =>
         ) {
           // Sync — `syncToV0` is mutable in place.
           let current = observed;
-          if (news.syncToV0 !== undefined && news.syncToV0 !== current.sync_to_v0) {
+          const syncToV0 = news.syncToV0 ?? false;
+          if (syncToV0 !== current.sync_to_v0) {
             current = yield* cpAuth(
               apiKeys.updateProjectApiKey({
                 project_id: projectId,
                 key_id: current.id,
-                sync_to_v0: news.syncToV0,
+                sync_to_v0: syncToV0,
               }),
             );
           }
@@ -301,7 +305,7 @@ export const ProjectApiKeyProvider = () =>
             project_permissions: news.permissions,
             expires_at: news.expiresAt,
             service_account_id: resolveServiceAccountId(news.serviceAccount),
-            sync_to_v0: news.syncToV0,
+            sync_to_v0: news.syncToV0 ?? false,
           }),
         );
         const token = Redacted.isRedacted(created.token)

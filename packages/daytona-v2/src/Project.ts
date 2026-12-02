@@ -178,7 +178,12 @@ export const ProjectProvider = () =>
       stables: ["projectId", "orgId", "default", "createdAt"],
       list: Effect.fn(function* () {
         const orgId = yield* organizationIdFor(undefined);
-        const activeProjectId = yield* currentProjectId.pipe(Effect.catch(() => Effect.undefined));
+        // Only "no project context" means there's no active project to spare;
+        // any other failure must stop the listing, or nuke deletes the project
+        // these credentials act on.
+        const activeProjectId = yield* currentProjectId.pipe(
+          Effect.catchTag("DaytonaV2.ProjectUnknown", () => Effect.undefined),
+        );
         const all = yield* cpAuth(
           projects.listProjects.items({ org_id: orgId }).pipe(Stream.runCollect),
         ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
