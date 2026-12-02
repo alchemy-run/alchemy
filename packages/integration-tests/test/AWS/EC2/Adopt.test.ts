@@ -106,13 +106,13 @@ test.provider(
       const foreign = yield* createForeignNetwork(region);
       yield* Effect.addFinalizer(() => deleteForeignNetwork(foreign));
 
-      const network = (ids: Partial<ForeignNetwork>, cidrBlock = "10.42.0.0/16") =>
+      const network = (ids: Partial<ForeignNetwork>, subnetCidr = "10.42.1.0/24") =>
         Effect.gen(function* () {
-          const vpc = yield* Vpc("Network", { vpcId: ids.vpcId, cidrBlock });
+          const vpc = yield* Vpc("Network", { vpcId: ids.vpcId, cidrBlock: "10.42.0.0/16" });
           const subnet = yield* Subnet("Subnet", {
             subnetId: ids.subnetId,
             vpcId: vpc.vpcId,
-            cidrBlock: "10.42.1.0/24",
+            cidrBlock: subnetCidr,
           });
           const routeTable = yield* RouteTable("Routes", {
             routeTableId: ids.routeTableId,
@@ -198,20 +198,25 @@ test.provider(
       expect(yield* stack.deploy(network({}))).toEqual(foreign);
       expect(yield* stack.deploy(network(foreign))).toEqual(foreign);
 
-      // A pinned VPC is never replaced: a replacement would adopt the same
-      // VPC and then delete it as the old generation. A prop it can't take
-      // fails instead.
-      const mismatch = yield* stack.deploy(network(foreign, "10.43.0.0/16")).pipe(Effect.flip);
-      expect(mismatch._tag).toBe("AdoptedVpcMismatch");
-      expect((yield* ec2.describeVpcs({ VpcIds: [foreign.vpcId] })).Vpcs?.[0]?.State).toBe(
-        "available",
-      );
+      // A change that replaces an adopted resource creates a new one, even
+      // while its id still names the adopted one: a pin never re-adopts the
+      // generation being replaced.
+      const replaced = yield* stack.deploy(network(foreign, "10.42.2.0/24"));
+      expect(replaced).toEqual({ ...foreign, subnetId: replaced.subnetId });
+      expect(replaced.subnetId).not.toBe(foreign.subnetId);
+      expect(
+        (yield* ec2.describeSubnets({ SubnetIds: [replaced.subnetId] })).Subnets?.[0]?.CidrBlock,
+      ).toBe("10.42.2.0/24");
+      yield* assertSubnetGone(foreign.subnetId);
 
-      // Destroy deletes the adopted network.
+      // The stale pin doesn't replace again.
+      expect(yield* stack.deploy(network(foreign, "10.42.2.0/24"))).toEqual(replaced);
+
+      // Destroy deletes the network.
       yield* stack.destroy();
       yield* assertSecurityGroupGone(foreign.groupId);
       yield* assertInternetGatewayGone(foreign.internetGatewayId);
-      yield* assertSubnetGone(foreign.subnetId);
+      yield* assertSubnetGone(replaced.subnetId);
       yield* assertRouteTableGone(foreign.routeTableId);
       yield* assertVpcGone(foreign.vpcId);
 

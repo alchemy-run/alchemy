@@ -35,14 +35,6 @@ export class AdoptedSubnetNotFound extends Data.TaggedError("AdoptedSubnetNotFou
   readonly subnetId: string;
 }> {}
 
-export class AdoptedSubnetMismatch extends Data.TaggedError("AdoptedSubnetMismatch")<{
-  readonly message: string;
-  readonly subnetId: string;
-  readonly property: string;
-  readonly expected: string;
-  readonly actual: string | undefined;
-}> {}
-
 export type SubnetId<ID extends string = string> = `subnet-${ID}`;
 export const SubnetId = <ID extends string>(id: ID): ID & SubnetId<ID> =>
   `subnet-${id}` as ID & SubnetId<ID>;
@@ -52,10 +44,12 @@ export type SubnetArn = `arn:${Partition}:ec2:${RegionID}:${AccountID}:subnet/${
 export interface SubnetProps {
   /**
    * ID of an existing subnet to adopt, e.g. one created by another tool or
-   * in the console. With no state, the deploy takes over this subnet instead
-   * of creating one, and destroying the stack deletes it. A subnet id that
-   * does not exist fails with `AdoptedSubnetNotFound` rather than creating a
-   * new subnet. Pointing at a different subnet later forces replacement.
+   * in the console. The first deploy takes over this subnet instead of
+   * creating one, and destroying the stack deletes it. A subnet id that does
+   * not exist fails with `AdoptedSubnetNotFound` rather than creating a new
+   * subnet. Pointing at a different subnet later replaces with that one. A
+   * change that replaces the subnet (such as `cidrBlock`) creates a new
+   * subnet as usual.
    */
   subnetId?: string;
 
@@ -420,14 +414,14 @@ export const SubnetProvider = () =>
         stables: ["subnetId", "subnetArn", "ownerId", "vpcId"],
         diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
-          if (news.subnetId !== undefined) {
-            // A subnet pinned by id is replaced only by pointing at another
-            // one; otherwise the new generation would adopt the same subnet
-            // and the old one's delete would remove it.
-            if (news.subnetId !== (output?.subnetId ?? olds.subnetId)) {
-              return { action: "replace" };
-            }
-            return;
+          // Pointing `subnetId` at a subnet this resource doesn't track
+          // adopts it as a replacement.
+          if (
+            news.subnetId !== undefined &&
+            news.subnetId !== olds.subnetId &&
+            news.subnetId !== output?.subnetId
+          ) {
+            return { action: "replace" };
           }
           if (
             somePropsAreDifferent(olds, news, [
@@ -464,13 +458,17 @@ export const SubnetProvider = () =>
           return toSubnetAttributes(match);
         }),
 
-        read: Effect.fn(function* ({ id, olds, output }) {
+        read: Effect.fn(function* ({ id, olds, output, previous }) {
           const alchemyTags = yield* createInternalTags(id);
           let subnet: ec2.Subnet | undefined;
           // A subnet named by `subnetId` is adopted on purpose, whatever its
-          // tags say.
-          const adopting = output === undefined && olds?.subnetId !== undefined;
-          const trackedId = output?.subnetId ?? olds?.subnetId;
+          // tags say. A replacement whose pin is the generation being
+          // replaced creates a new subnet.
+          const adopting =
+            output === undefined &&
+            olds?.subnetId !== undefined &&
+            olds.subnetId !== previous?.subnetId;
+          const trackedId = output?.subnetId ?? (adopting ? olds?.subnetId : undefined);
           if (trackedId) {
             subnet = (yield* ec2
               .describeSubnets({ SubnetIds: [trackedId] })
@@ -493,7 +491,15 @@ export const SubnetProvider = () =>
                 Effect.map(Option.getOrUndefined),
               );
           }
-          if (!subnet?.SubnetId) return undefined;
+          if (!subnet?.SubnetId) {
+            if (adopting) {
+              return yield* new AdoptedSubnetNotFound({
+                message: `Subnet '${trackedId}' does not exist.`,
+                subnetId: trackedId!,
+              });
+            }
+            return undefined;
+          }
           const attrs = toSubnetAttributes(subnet);
           return adopting || (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
         }),
@@ -505,41 +511,13 @@ export const SubnetProvider = () =>
           // Observe — find the subnet via cached id, else fall through to
           // create.
           let subnet: ec2.Subnet | undefined;
-          const trackedId = output?.subnetId ?? news.subnetId;
-          if (trackedId) {
+          if (output?.subnetId) {
             const lookup = yield* ec2
-              .describeSubnets({ SubnetIds: [trackedId] })
+              .describeSubnets({ SubnetIds: [output.subnetId] })
               .pipe(
                 Effect.catchTag("InvalidSubnetID.NotFound", () => Effect.succeed({ Subnets: [] })),
               );
             subnet = lookup.Subnets?.[0];
-          }
-
-          // An adopted subnet is never recreated: a missing subnet, or one
-          // that can't take the declared props, is the user's error.
-          if (news.subnetId !== undefined) {
-            if (subnet?.SubnetId === undefined) {
-              return yield* new AdoptedSubnetNotFound({
-                message: `Subnet '${trackedId}' does not exist.`,
-                subnetId: trackedId!,
-              });
-            }
-            for (const [property, expected, actual] of [
-              ["vpcId", news.vpcId, subnet.VpcId],
-              ["cidrBlock", news.cidrBlock, subnet.CidrBlock],
-              ["availabilityZone", news.availabilityZone, subnet.AvailabilityZone],
-              ["availabilityZoneId", news.availabilityZoneId, subnet.AvailabilityZoneId],
-            ] as const) {
-              if (expected !== undefined && expected !== actual) {
-                return yield* new AdoptedSubnetMismatch({
-                  message: `Subnet '${subnet.SubnetId}' has ${property} '${actual}', not '${expected}'. It can't be changed in place.`,
-                  subnetId: subnet.SubnetId,
-                  property,
-                  expected,
-                  actual,
-                });
-              }
-            }
           }
 
           // Ensure — create the subnet when missing.

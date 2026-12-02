@@ -32,14 +32,6 @@ export class AdoptedVpcEndpointNotFound extends Data.TaggedError("AdoptedVpcEndp
   readonly vpcEndpointId: string;
 }> {}
 
-export class AdoptedVpcEndpointMismatch extends Data.TaggedError("AdoptedVpcEndpointMismatch")<{
-  readonly message: string;
-  readonly vpcEndpointId: string;
-  readonly property: string;
-  readonly expected: string;
-  readonly actual: string | undefined;
-}> {}
-
 export type VpcEndpointId<ID extends string = string> = `vpce-${ID}`;
 export const VpcEndpointId = <ID extends string>(id: ID): ID & VpcEndpointId<ID> =>
   `vpce-${id}` as ID & VpcEndpointId<ID>;
@@ -50,11 +42,12 @@ export type VpcEndpointArn =
 export interface VpcEndpointProps {
   /**
    * ID of an existing VPC endpoint to adopt, e.g. one created by another
-   * tool or in the console. With no state, the deploy takes over this
-   * endpoint instead of creating one, and destroying the stack deletes it.
-   * An id that does not exist fails with `AdoptedVpcEndpointNotFound` rather
-   * than creating a new endpoint. Pointing at a different endpoint later
-   * forces replacement.
+   * tool or in the console. The first deploy takes over this endpoint instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedVpcEndpointNotFound` rather than creating a new
+   * endpoint. Pointing at a different endpoint later replaces with that one.
+   * A change that replaces the endpoint (such as `serviceName`) creates a
+   * new endpoint as usual.
    */
   vpcEndpointId?: string;
 
@@ -484,8 +477,15 @@ export const VpcEndpointProvider = () =>
           return yield* toAttrs(match);
         }),
 
-        read: Effect.fn(function* ({ olds, output }) {
-          const trackedId = output?.vpcEndpointId ?? olds?.vpcEndpointId;
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          // An endpoint named by `vpcEndpointId` is adopted on purpose. A
+          // replacement whose pin is the generation being replaced creates a
+          // new endpoint.
+          const adopting =
+            output === undefined &&
+            olds?.vpcEndpointId !== undefined &&
+            olds.vpcEndpointId !== previous?.vpcEndpointId;
+          const trackedId = output?.vpcEndpointId ?? (adopting ? olds?.vpcEndpointId : undefined);
           if (!trackedId) return undefined;
           // No consistency retry here: an endpoint deleted out-of-band should
           // read as missing immediately, not after a retry window.
@@ -498,6 +498,12 @@ export const VpcEndpointProvider = () =>
             );
           const ep = lookup.VpcEndpoints?.[0];
           if (!ep || ep.State === "deleted" || ep.State === "deleting") {
+            if (adopting) {
+              return yield* new AdoptedVpcEndpointNotFound({
+                message: `VPC endpoint '${trackedId}' does not exist.`,
+                vpcEndpointId: trackedId,
+              });
+            }
             return undefined;
           }
           return yield* toAttrs(ep);
@@ -521,14 +527,14 @@ export const VpcEndpointProvider = () =>
 
         diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
-          if (news.vpcEndpointId !== undefined) {
-            // An endpoint pinned by id is replaced only by pointing at another
-            // one; otherwise the new generation would adopt the same endpoint
-            // and the old one's delete would remove it.
-            if (news.vpcEndpointId !== (output?.vpcEndpointId ?? olds.vpcEndpointId)) {
-              return { action: "replace" };
-            }
-            return;
+          // Pointing `vpcEndpointId` at an endpoint this resource doesn't
+          // track adopts it as a replacement.
+          if (
+            news.vpcEndpointId !== undefined &&
+            news.vpcEndpointId !== olds.vpcEndpointId &&
+            news.vpcEndpointId !== output?.vpcEndpointId
+          ) {
+            return { action: "replace" };
           }
           // Core properties require replacement
           if (
@@ -547,11 +553,10 @@ export const VpcEndpointProvider = () =>
           // Observe — find the VPC endpoint via cached id, else fall through
           // to create.
           let ep: ec2.VpcEndpoint | undefined;
-          const trackedId = output?.vpcEndpointId ?? news.vpcEndpointId;
-          if (trackedId) {
+          if (output?.vpcEndpointId) {
             const lookup = yield* ec2
               .describeVpcEndpoints({
-                VpcEndpointIds: [trackedId],
+                VpcEndpointIds: [output.vpcEndpointId],
               })
               .pipe(
                 Effect.catchTag("InvalidVpcEndpointId.NotFound", () =>
@@ -561,32 +566,6 @@ export const VpcEndpointProvider = () =>
             ep = lookup.VpcEndpoints?.[0];
             if (ep && (ep.State === "deleted" || ep.State === "deleting")) {
               ep = undefined;
-            }
-          }
-
-          // An adopted endpoint is never recreated: a missing endpoint, or one
-          // that can't take the declared props, is the user's error.
-          if (news.vpcEndpointId !== undefined) {
-            if (ep?.VpcEndpointId === undefined) {
-              return yield* new AdoptedVpcEndpointNotFound({
-                message: `VPC endpoint '${trackedId}' does not exist.`,
-                vpcEndpointId: trackedId!,
-              });
-            }
-            for (const [property, expected, actual] of [
-              ["vpcId", news.vpcId, ep.VpcId],
-              ["serviceName", news.serviceName, ep.ServiceName],
-              ["vpcEndpointType", news.vpcEndpointType, ep.VpcEndpointType],
-            ] as const) {
-              if (expected !== undefined && expected !== actual) {
-                return yield* new AdoptedVpcEndpointMismatch({
-                  message: `VPC endpoint '${ep.VpcEndpointId}' has ${property} '${actual}', not '${expected}'. It can't be changed in place.`,
-                  vpcEndpointId: ep.VpcEndpointId,
-                  property,
-                  expected,
-                  actual,
-                });
-              }
             }
           }
 
