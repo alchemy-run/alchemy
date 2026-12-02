@@ -5806,15 +5806,19 @@ export const LiveWorkerProvider = () =>
               // The build planned with every class: build again without the ones this upload
               // deletes, which Cloudflare refuses while the code still exports them. A class
               // the Worker never had stays in the build as an export nothing binds, so a
-              // Worker with nothing left to retire builds once.
-              if ([...dropped].some((className) => had.has(className))) {
+              // Worker with nothing left to retire builds once, and builds what the plan
+              // hashes: leaving those exports out too would store another bundle hash
+              // on a first deploy (which plans no build to reuse), and the next deploy
+              // would update a Worker nothing changed.
+              const deleted = new Set([...dropped].filter((className) => had.has(className)));
+              if (deleted.size > 0) {
                 const artifacts = yield* Effect.serviceOption(Artifacts);
                 if (Option.isSome(artifacts)) yield* artifacts.value.delete("build");
               }
               return yield* putWorker(
                 id,
                 fqn,
-                withoutExports(news, dropped),
+                withoutExports(news, deleted),
                 withoutClasses(withRetiring, name, dropped),
                 olds,
                 output,
