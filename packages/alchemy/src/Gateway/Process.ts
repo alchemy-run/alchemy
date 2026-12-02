@@ -8,6 +8,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Http from "../Http.ts";
+import type { BaseRuntimeContext } from "../RuntimeContext.ts";
 import { serve } from "./Serve.ts";
 
 /**
@@ -15,12 +16,18 @@ import { serve } from "./Serve.ts";
  * bootstrap resolves: an instance whose `RuntimeContext.exports.program`
  * serves it.
  */
-export const gateway = (entrypoint: unknown) =>
+export const gateway = (
+  entrypoint: unknown,
+  options?: {
+    /** How the host mints OIDC tokens (a Fly Machine), for bindings that federate. */
+    readonly oidcToken?: BaseRuntimeContext["oidcToken"];
+  },
+) =>
   Effect.succeed({
     RuntimeContext: {
       exports: Effect.succeed({
         program: Effect.gen(function* () {
-          yield* Http.serve(yield* serve(entrypoint));
+          yield* Http.serve(yield* serve(entrypoint, options));
           return yield* Effect.never;
         }),
       }),

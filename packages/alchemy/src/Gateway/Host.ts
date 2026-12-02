@@ -151,6 +151,17 @@ export const installed: Effect.Effect<Installed | undefined> = Effect.gen(functi
   return (yield* Ref.get(host.value.state)).gateway;
 });
 
+/**
+ * How the gateway's own host mints OIDC tokens (a Fly Machine), set by its
+ * entry. The program the gateway runs is the sandbox's, whose host may mint
+ * none, so its runtime context takes this one: bindings built in the
+ * gateway sign in as the gateway.
+ */
+export const Identity: Context.Reference<BaseRuntimeContext["oidcToken"]> = Context.Reference(
+  "Alchemy.Gateway.Identity",
+  { defaultValue: (): BaseRuntimeContext["oidcToken"] => undefined },
+);
+
 /** A secret a binding tried to put in a sandbox that has no gateway. */
 export class SecretInSandbox extends Data.TaggedError("SecretInSandbox")<{
   readonly message: string;

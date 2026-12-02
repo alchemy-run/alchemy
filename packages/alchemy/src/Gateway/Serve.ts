@@ -45,7 +45,8 @@ import {
 import { answerRpc, decodeRpcRequest } from "../Rpc.ts";
 import { runtimeConfigProvider } from "../Runtime.ts";
 import { entrypointLayer, stackFromEnv } from "../Runtime/Bootstrap.ts";
-import { unpackEnvValue } from "../RuntimeContext.ts";
+import { unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
+import { Identity } from "./Host.ts";
 import { originOf, originToken } from "./Token.ts";
 
 /** Headers that describe one hop, or the encoding the client already undid. */
@@ -176,6 +177,8 @@ export const serve = Effect.fnUntraced(function* (
      * deploy. Defaults to the process's.
      */
     readonly env?: Record<string, unknown>;
+    /** How the gateway's own host mints OIDC tokens, for bindings that federate. */
+    readonly oidcToken?: BaseRuntimeContext["oidcToken"];
   },
 ) {
   const host = yield* Effect.context<never>();
@@ -200,6 +203,7 @@ export const serve = Effect.fnUntraced(function* (
       Layer.provideMerge(Layer.succeedContext(host)),
       Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, runtimeConfigProvider())),
       Layer.provideMerge(Layer.succeed(Held, held)),
+      Layer.provideMerge(Layer.succeed(Identity, options?.oidcToken)),
     ) as unknown as Layer.Layer<never>;
     // The scope lives as long as the gateway instance.
     return Effect.flatMap(Scope.make(), (scope) => Layer.buildWithScope(layer, scope));

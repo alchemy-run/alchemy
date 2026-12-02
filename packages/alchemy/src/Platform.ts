@@ -543,7 +543,13 @@ export const Platform = <
                     (transformed as Effect.Effect<any>)
                   : Effect.succeed(transformed ?? {});
               })(),
-              Effect.sync(() => hooks.createRuntimeContext(id)),
+              Effect.flatMap(Effect.service(Gateway.Identity), (oidcToken) =>
+                Effect.sync(() => {
+                  const ctx = hooks.createRuntimeContext(id);
+                  // In a gateway, bindings sign in as the gateway's host.
+                  return oidcToken === undefined ? ctx : Object.assign(ctx, { oidcToken });
+                }),
+              ),
               Effect.context<never>(),
             ]),
             Effect.fn(function* ([props, runtimeContext, outerServices]) {

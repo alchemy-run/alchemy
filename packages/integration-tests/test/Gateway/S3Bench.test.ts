@@ -1,13 +1,20 @@
 import * as AWS from "@alchemy.run/aws";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Fly from "@alchemy.run/fly";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import S3BenchEcs, { BenchCluster } from "./fixtures/s3-bench-ecs.ts";
+import S3BenchFly from "./fixtures/s3-bench-fly.ts";
+import S3BenchWorker from "./fixtures/s3-bench-worker.ts";
 import S3Bench, { SIZE, type Timing, TRANSFERS } from "./fixtures/s3-bench.ts";
 
-const { test } = Test.make({ providers: AWS.providers() });
+const { test } = Test.make({
+  providers: Layer.mergeAll(AWS.providers(), Cloudflare.providers(), Fly.providers()),
+});
 
 const MIB = 1024 * 1024;
 
@@ -37,7 +44,8 @@ const rounds = (url: string) =>
     }
   });
 
-// 16 MiB, four ways, twice. A 64 MiB put through the binding fails (502).
+// 16 MiB, four ways, twice. A put sends its body whole, so 64 MiB through
+// Lambda fails (502), and 16 MiB outgrows a 256 MB Fly Machine.
 test.provider.skipIf(!!process.env.FAST)(
   "bench: S3 through a Lambda Web Function gateway — bindings, a presigned URL, the proxy",
   (stack) =>
@@ -66,6 +74,36 @@ test.provider.skipIf(!!process.env.FAST)(
     }),
   {
     tags: ["provider:aws", "provider:aws:ecs", "provider:aws:lambda", "provider:aws:s3", "live"],
+    timeout: 1_500_000,
+  },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "bench: S3 through a Fly Service gateway — bindings, a presigned URL, the proxy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const bench = yield* stack.deploy(S3BenchFly);
+      yield* rounds(bench.functionUrl!);
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:lambda", "provider:aws:s3", "provider:fly", "live"],
+    timeout: 1_500_000,
+  },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "bench: S3 through a Cloudflare Worker gateway — bindings, a presigned URL, the proxy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const bench = yield* stack.deploy(S3BenchWorker);
+      yield* rounds(bench.functionUrl!);
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:lambda", "provider:aws:s3", "provider:cloudflare", "live"],
     timeout: 1_500_000,
   },
 );
