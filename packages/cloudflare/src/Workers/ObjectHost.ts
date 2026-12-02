@@ -24,6 +24,7 @@ import { DurableObjectCallbacks, outsideAlarmPass } from "./AlarmCallback.ts";
 import {
   DurableObject,
   type DurableObjectGetDurableObjectOptions,
+  type DurableObjectHosting,
   type DurableObjectJurisdiction,
   type DurableObjectLocationHint,
   type InlineDurableObjectProps,
@@ -33,8 +34,6 @@ import { makeRpcStub } from "./Rpc.ts";
 import { upgrade } from "./WebSocket.ts";
 import type { Worker } from "./Worker.ts";
 import { WorkerEnvironment } from "./WorkerRuntime.ts";
-
-export { retiringClass, retiresClasses } from "./DurableObject.ts";
 
 /** A Durable Object namespace of hosted objects: the contract's, plus fetch and jurisdictions. */
 export interface DurableObjectHostNamespace {
@@ -65,6 +64,8 @@ export const declareHostClass = DurableObject as unknown as (
   name: string,
   props: InlineDurableObjectProps,
   impl: DurableObjectHostImpl,
+  /** Whether the class binds a row of its own, and what its export says it retires. */
+  hosting?: DurableObjectHosting,
 ) => Effect.Effect<DurableObjectHostNamespace, never, Worker>;
 
 /** An object's state over a Cloudflare Durable Object's. */

@@ -7,8 +7,6 @@ import {
   hostObjectState,
   type ObjectPlacement,
   onDurableObject,
-  retiresClasses,
-  retiringClass,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
@@ -172,8 +170,9 @@ export const domainClass = Effect.fn(function* (
     const retiring: Array<RetiringClass> = [];
     const namespace = yield* declare(
       className,
-      retiresClasses({}, retiring),
+      {},
       router(routes, movers, () => classes!),
+      { retiring },
     );
     let workflows = migrationWorkflows.get(host);
     if (workflows === undefined) migrationWorkflows.set(host, (workflows = new Map()));
@@ -247,8 +246,10 @@ export const domainClass = Effect.fn(function* (
         for (const old of kept)
           yield* declare(
             old.binding,
-            retiringClass(old.binding === old.className ? {} : { className: old.className }),
+            old.binding === old.className ? {} : { className: old.className },
             legacyObject(shared, route, impl),
+            // Bound by the Worker deploy, only while the Worker has it.
+            { bind: false },
           );
         return routeView(shared.namespace, route);
       }),
