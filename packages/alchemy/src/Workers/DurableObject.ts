@@ -107,6 +107,8 @@ export const exportDurableObjectClass = <Shape>(
   namespace: string,
   constructor: DurableObjectExport<Shape>["constructor"],
   planContext: Context.Context<any>,
+  /** Fields the host's provider reads from the export, beside the class itself. */
+  fields: Readonly<Record<string, unknown>> = {},
 ) =>
   Effect.gen(function* () {
     const phase = yield* ALCHEMY_PHASE;
@@ -116,6 +118,7 @@ export const exportDurableObjectClass = <Shape>(
       yield* constructor.pipe(Effect.provide(Layer.succeedContext(planContext)), Effect.asVoid);
     }
     yield* host.export(namespace, {
+      ...fields,
       kind: "durableObject",
       // initialize the object's constructor (apply infra dependencies)
       constructor,

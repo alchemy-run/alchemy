@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import type { Scope } from "effect/Scope";
 import type { Container } from "../Containers/Container.ts";
+import { RETIRING_FIELD, type RetiringClass } from "./DurableObjectRetirement.ts";
 import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
@@ -446,6 +447,24 @@ export type InlineDurableObjectProps = Pick<
   DurableObjectProps,
   "className" | "renamedFrom" | "transferredFrom" | "errors"
 >;
+
+const RetiringKey: unique symbol = Symbol.for("alchemy/cloudflare/DurableObject/retiring");
+
+/**
+ * Inline props that declare a class the Worker keeps only while its objects
+ * move out (see `DurableObjectRetirement`): it binds no row of its own, and
+ * its export carries `retiring`. The Worker deploy binds it only while the
+ * Worker has it, and leaves it out otherwise.
+ *
+ * @internal
+ */
+export const retiringClass = (
+  props: InlineDurableObjectProps,
+  retiring: ReadonlyArray<RetiringClass>,
+): InlineDurableObjectProps => ({ ...props, [RetiringKey]: retiring }) as InlineDurableObjectProps;
+
+const retiringOfProps = (props: InlineDurableObjectProps | undefined) =>
+  (props as { readonly [RetiringKey]?: ReadonlyArray<RetiringClass> } | undefined)?.[RetiringKey];
 
 export class DurableObjectScope extends Context.Service<DurableObjectScope, DurableObject>()(
   "Cloudflare.DurableObject",
@@ -1474,22 +1493,24 @@ export const DurableObject: DurableObjectClass = taggedFunction(
       Effect.gen(function* () {
         const worker = yield* Worker;
 
-        yield* worker.bind`${namespace}`({
-          bindings: [
-            {
-              type: "durable_object_namespace",
-              name: namespace,
-              className,
-              scriptName,
-              hostNamespace: hostNamespaceOf(scriptName, className),
-              transferredFrom: normalizeTransferredFrom(transferredFrom),
-              // A rename is of a class this Worker hosts: never of a foreign one.
-              ...(scriptName === undefined && classProps?.renamedFrom !== undefined
-                ? { renamedFrom: classProps.renamedFrom }
-                : {}),
-            },
-          ],
-        });
+        // A retiring class is bound by the deploy, and only while the Worker has it.
+        if (retiringOfProps(classProps) === undefined)
+          yield* worker.bind`${namespace}`({
+            bindings: [
+              {
+                type: "durable_object_namespace",
+                name: namespace,
+                className,
+                scriptName,
+                hostNamespace: hostNamespaceOf(scriptName, className),
+                transferredFrom: normalizeTransferredFrom(transferredFrom),
+                // A rename is of a class this Worker hosts: never of a foreign one.
+                ...(scriptName === undefined && classProps?.renamedFrom !== undefined
+                  ? { renamedFrom: classProps.renamedFrom }
+                  : {}),
+              },
+            ],
+          });
 
         // `undefined` at plan time — every method is only called at runtime.
         const binding = yield* resolveDurableObjectNamespace<cf.DurableObjectNamespace>(namespace);
@@ -1553,6 +1574,9 @@ export const DurableObject: DurableObjectClass = taggedFunction(
         // during plan time, the constructor is evaluated with a mock
         // DurableObjectState to trigger discovery of bindings
         Context.make(DurableObjectState, fromDurableObjectState({ storage: {} } as any)),
+        retiringOfProps(classProps) === undefined
+          ? {}
+          : { [RETIRING_FIELD]: retiringOfProps(classProps) },
       );
       return self;
     });

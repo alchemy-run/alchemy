@@ -48,6 +48,8 @@ import { isDurableObjectExport } from "./DurableObject.ts";
 import {
   DurableObjectRetirement,
   MissingDurableObjectRetirement,
+  retiringBindings,
+  retiringClassesOf,
   type RetiringClass,
 } from "./DurableObjectRetirement.ts";
 import { LocalWorkerProvider } from "./LocalWorkerProvider.ts";
@@ -5163,7 +5165,7 @@ export const LiveWorkerProvider = () =>
           const dispatchNamespace = resolveNamespaceName(news.namespace);
           // Retiring classes the script doesn't have are left out, as reconcile
           // leaves them out: a placeholder that declared them would create them.
-          const retiring = declared.flatMap((binding) => binding.data.retiringClasses ?? []);
+          const retiring = retiringClassesOf(declared, news.exports);
           const hosted =
             retiring.length === 0
               ? undefined
@@ -5765,7 +5767,7 @@ export const LiveWorkerProvider = () =>
 
           const protection = (except: ReadonlySet<string>) =>
             protectedFromDeletion ? { except } : undefined;
-          const retiring = bindings.flatMap((binding) => binding.data.retiringClasses ?? []);
+          const retiring = retiringClassesOf(bindings, news.exports);
           if (retiring.length === 0)
             return yield* putWorker(
               id,
@@ -5783,6 +5785,8 @@ export const LiveWorkerProvider = () =>
           /** The classes the script has, as its settings read before any upload. */
           const had = hostedClasses(existingSettings?.bindings, [], name);
           /** Upload the Worker without the Durable Object classes in `dropped`. */
+          // The retiring classes this deploy keeps, bound so the uploaded code reaches them.
+          let withRetiring: ResourceBinding<Worker["Binding"]>[] = bindings;
           const upload = (dropped: ReadonlySet<string>, settings: typeof existingSettings) =>
             Effect.gen(function* () {
               // The build planned with every class: build again without the ones this upload
@@ -5797,7 +5801,7 @@ export const LiveWorkerProvider = () =>
                 id,
                 fqn,
                 withoutExports(news, dropped),
-                withoutClasses(bindings, name, dropped),
+                withoutClasses(withRetiring, name, dropped),
                 olds,
                 output,
                 session,
@@ -5843,12 +5847,20 @@ export const LiveWorkerProvider = () =>
           );
           const live = retiring.filter(({ className }) => deployedClasses.has(className));
           if (live.length === 0) return yield* upload(unknown, observed);
+          const declaredBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          withRetiring = [
+            ...bindings,
+            {
+              sid: "alchemy:retiring",
+              data: { bindings: [...retiringBindings(live, declaredBindings)] },
+            },
+          ];
           const retirement = yield* Effect.serviceOption(DurableObjectRetirement);
           if (Option.isNone(retirement))
             return yield* new MissingDurableObjectRetirement({
               message: `Worker '${name}' retires the Durable Object classes ${live.map(({ className }) => `'${className}'`).join(", ")}, and nothing in the Stack's providers moves their objects. Register the providers of the package that hosts them.`,
             });
-          const workerBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          const workerBindings = withRetiring.flatMap((binding) => binding.data.bindings ?? []);
           const groups = groupRetiring(live);
           const request = (
             group: string,

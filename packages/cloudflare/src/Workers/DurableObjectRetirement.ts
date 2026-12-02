@@ -14,6 +14,10 @@ import type { WorkerBinding } from "./WorkerBinding.ts";
  * });
  * ```
  *
+ * Or carried by the class's own export ({@link RETIRING_FIELD}), when the class
+ * is declared with no binding of its own: the deploy binds it, under
+ * `binding`, only while the Worker has it.
+ *
  * Cloudflare deletes a class only once an upload stops exporting it, and its
  * objects must move out before then. So a deploy of a Worker with retiring
  * classes uploads twice: once with them, so the uploaded code can move their
@@ -30,6 +34,60 @@ export interface RetiringClass {
   /** What the retirement needs to know of the class (where its objects move), opaque to the Worker. */
   readonly data?: Readonly<Record<string, unknown>>;
 }
+
+/** The field of a Durable Object class's export that lists the {@link RetiringClass}es it is. */
+export const RETIRING_FIELD = "retiring";
+
+/**
+ * A Worker's retiring classes: those its bindings list as `retiringClasses`,
+ * and those its exports carry, each once.
+ */
+export const retiringClassesOf = (
+  bindings: ReadonlyArray<{
+    readonly data: { readonly retiringClasses?: ReadonlyArray<RetiringClass> };
+  }>,
+  exports: Readonly<Record<string, unknown>> | undefined,
+): ReadonlyArray<RetiringClass> => {
+  const all = [
+    ...bindings.flatMap((binding) => binding.data.retiringClasses ?? []),
+    ...Object.values(exports ?? {}).flatMap((value) => {
+      const carried =
+        typeof value === "object" && value !== null
+          ? (value as { readonly [RETIRING_FIELD]?: ReadonlyArray<RetiringClass> })[RETIRING_FIELD]
+          : undefined;
+      return carried ?? [];
+    }),
+  ];
+  const seen = new Set<string>();
+  return all.filter((each) => {
+    const key = `${each.group}|${each.className}|${each.binding}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+/**
+ * The namespace bindings of the retiring classes a deploy keeps: a class
+ * declared with no binding of its own is bound here, under its `binding`, so
+ * the uploaded code can reach it while its objects move.
+ */
+export const retiringBindings = (
+  classes: ReadonlyArray<RetiringClass>,
+  declared: ReadonlyArray<WorkerBinding>,
+): ReadonlyArray<WorkerBinding> => {
+  const bound = new Set(declared.map((binding) => binding.name));
+  const added = new Map<string, WorkerBinding>();
+  for (const { binding, className } of classes) {
+    if (bound.has(binding) || added.has(binding)) continue;
+    added.set(binding, {
+      type: "durable_object_namespace",
+      name: binding,
+      className,
+    } as WorkerBinding);
+  }
+  return [...added.values()];
+};
 
 /** One group of a Worker's retiring classes, as the Worker deploy hands it over. */
 export interface RetirementRequest {

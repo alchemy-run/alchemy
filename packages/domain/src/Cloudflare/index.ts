@@ -7,6 +7,7 @@ import {
   type DurableObjectLocationHint,
   type InlineDurableObjectProps,
 } from "@alchemy.run/cloudflare/Workers/DurableObject";
+import type { RetiringClass } from "@alchemy.run/cloudflare/Workers/DurableObjectRetirement";
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import {
   namespaceFromBinding,
@@ -250,9 +251,9 @@ const sharedOf = (oneClass: OneClass, modelName: string) =>
   );
 
 /**
- * Tell the Worker deploy that `route`'s old classes are kept only while
- * their objects move into the model's class: the deploy moves them between its
- * two uploads, then deletes each (see `DurableObjectRetirement`).
+ * How each of `route`'s old classes retires: the deploy keeps it only while
+ * its objects move into the model's class, between its two uploads, then
+ * deletes it (see `DurableObjectRetirement`).
  */
 const retiring = (
   modelName: string,
@@ -260,26 +261,20 @@ const retiring = (
   legacy: ReadonlyArray<LegacyClass>,
   timeoutSeconds: number | undefined,
   jurisdiction: DurableObjectJurisdiction | undefined,
-) =>
-  globalThis.__ALCHEMY_RUNTIME__
-    ? Effect.void
-    : Effect.gen(function* () {
-        const worker = yield* CloudflareWorker;
-        const data: RetiringDomainClass = {
-          route,
-          domainClass: domainClassName(modelName),
-          workflow: migrationWorkflowClass(jurisdiction),
-          ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
-        };
-        yield* worker.bind`${route}.Retiring`({
-          retiringClasses: legacy.map(({ className, binding, beforeVersions }) => ({
-            group: modelName,
-            className,
-            binding,
-            data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
-          })),
-        });
-      });
+): ReadonlyArray<RetiringClass> => {
+  const data = {
+    route,
+    domainClass: domainClassName(modelName),
+    workflow: migrationWorkflowClass(jurisdiction),
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+  } satisfies RetiringDomainClass;
+  return legacy.map(({ className, binding, beforeVersions }) => ({
+    group: modelName,
+    className,
+    binding,
+    data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
+  }));
+};
 
 /**
  * A saga's run objects, listed in their model's directory as they start, like
@@ -390,14 +385,18 @@ const cloudflareHost = (
                   const route = className(modelName, name);
                   // The old classes stay declared while their objects move over.
                   const legacy = yield* legacyClasses(modelName, route, legacyData, name);
-                  yield* retiring(
-                    modelName,
+                  const namespace = yield* shared.object(
                     route,
+                    onCloudflare(impl),
                     legacy,
-                    backfillTimeoutSeconds,
-                    oneClass.jurisdiction,
+                    retiring(
+                      modelName,
+                      route,
+                      legacy,
+                      backfillTimeoutSeconds,
+                      oneClass.jurisdiction,
+                    ),
                   );
-                  const namespace = yield* shared.object(route, onCloudflare(impl), legacy);
                   return placed(namespace, placement);
                 }),
           ),
@@ -773,11 +772,11 @@ const sagaEngine = (
       return Effect.gen(function* () {
         const shared = yield* sharedOf(oneClass, saga.modelName);
         const legacy = yield* legacyClasses(saga.modelName, name, saga.legacyData, saga.legacyName);
-        yield* retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction);
         const namespace = yield* shared.object(
           name,
           listedRuns(oneClass, saga.modelName, saga.saga, cloudflareImpl),
           legacy,
+          retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction),
         );
         return placed(namespace, placement);
       });

@@ -1,4 +1,5 @@
 import type { DurableObjectJurisdiction } from "@alchemy.run/cloudflare/Workers/DurableObject";
+import type { RetiringClass } from "@alchemy.run/cloudflare/Workers/DurableObjectRetirement";
 import {
   declareHostClass,
   type DurableObjectHostImpl,
@@ -6,6 +7,7 @@ import {
   hostObjectState,
   type ObjectPlacement,
   onDurableObject,
+  retiringClass,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
@@ -133,6 +135,13 @@ export type Random = SecureRandom.SecureRandom["Service"];
 const workers = new WeakMap<object, Map<string, Classes>>();
 
 /**
+ * What each old class of an evaluation retires, by class: every model that
+ * takes the class over adds its own, so a deploy sees them all (two models
+ * can't both move one class's objects: see `AmbiguousDomainLegacyData`).
+ */
+const retiringByClass = new WeakMap<object, Map<string, Array<RetiringClass>>>();
+
+/**
  * The migration Workflows of each evaluation, by jurisdiction: one moves the
  * objects of every model kept there, and runs and stores its instances there.
  */
@@ -195,6 +204,9 @@ export const domainClass = Effect.fn(function* (
     routes.set(MIGRATION_ROUTE, onCloudflare(migrationObject(classes)));
   }
   const shared = classes;
+  let retiringHere = retiringByClass.get(host);
+  if (retiringHere === undefined) retiringByClass.set(host, (retiringHere = new Map()));
+  const retiringOf = retiringHere;
   return {
     /** The model's class, `Billing.Domain`. */
     className: shared.className,
@@ -208,9 +220,16 @@ export const domainClass = Effect.fn(function* (
     /**
      * Host `route`'s objects in the shared class. `legacy` lists the classes
      * they may still be on, declared too and running the same code, so a Worker
-     * upgraded from one moves their storage over (see `Router.ts`).
+     * upgraded from one moves their storage over (see `Router.ts`). Each is
+     * declared as retiring (`retiring` says how): it has no binding of its own,
+     * and the deploy keeps it only while the Worker has it.
      */
-    object: (route: string, impl: ObjectImpl, legacy: ReadonlyArray<LegacyClass> = []) =>
+    object: (
+      route: string,
+      impl: ObjectImpl,
+      legacy: ReadonlyArray<LegacyClass> = [],
+      retiring: ReadonlyArray<RetiringClass> = [],
+    ) =>
       Effect.gen(function* () {
         shared.routes.set(route, impl);
         if (shared.movers.has(route)) return routeView(shared.namespace, route);
@@ -224,12 +243,19 @@ export const domainClass = Effect.fn(function* (
         const mover = kept[0];
         if (mover === undefined) return routeView(shared.namespace, route);
         shared.movers.set(route, mover.binding);
-        for (const old of kept)
+        for (const old of kept) {
+          const claims = retiringOf.get(old.className) ?? [];
+          claims.push(...retiring.filter(({ className }) => className === old.className));
+          retiringOf.set(old.className, claims);
           yield* declare(
             old.binding,
-            old.binding === old.className ? {} : { className: old.className },
+            retiringClass(
+              old.binding === old.className ? {} : { className: old.className },
+              claims,
+            ),
             legacyObject(shared, route, impl),
           );
+        }
         return routeView(shared.namespace, route);
       }),
     /** The model's class, unscoped: see `Resolver.namespace`. */

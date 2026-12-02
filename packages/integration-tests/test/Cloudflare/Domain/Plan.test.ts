@@ -19,6 +19,42 @@ describe(
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
   () => {
     test.provider(
+      "a model binds its one class, and the classes it moves out of only ride along as exports",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          let exports: Record<string, unknown> = {};
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              const worker = yield* Worker;
+              exports = (worker.Props.exports ?? {}) as Record<string, unknown>;
+              return { worker };
+            }),
+          );
+          // A fresh Worker binds the model's class, and nothing for the classes an upgrade moves out of.
+          expect(
+            (plan.resources["DomainCounterWorker"]?.bindings ?? [])
+              .map((binding) => binding.sid)
+              .filter((sid) => sid.startsWith("Counters.")),
+          ).toEqual(["Counters.Domain", "Counters.DomainBackfill"]);
+          // The old classes are still exported, each saying what it retires, for a deploy
+          // whose Worker has them.
+          expect(exports["Counters.CounterAggregate"]).toMatchObject({
+            kind: "durableObject",
+            retiring: [
+              expect.objectContaining({
+                group: "Counters",
+                className: "Counters.CounterAggregate",
+                binding: "Counters.CounterAggregate",
+              }),
+            ],
+          });
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
       "a model's migration Workflow is in the model's jurisdiction (#3871)",
       (stack) =>
         Effect.gen(function* () {

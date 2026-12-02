@@ -34,6 +34,8 @@ import { upgrade } from "./WebSocket.ts";
 import type { Worker } from "./Worker.ts";
 import { WorkerEnvironment } from "./WorkerRuntime.ts";
 
+export { retiringClass } from "./DurableObject.ts";
+
 /** A Durable Object namespace of hosted objects: the contract's, plus fetch and jurisdictions. */
 export interface DurableObjectHostNamespace {
   readonly getByName: (
