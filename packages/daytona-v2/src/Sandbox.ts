@@ -214,7 +214,9 @@ export interface SandboxProps extends PlatformProps {
    * Module entrypoint of a program to run inside the sandbox (`import.meta.url`
    * in the Effect class form, or a relative handler path in the async form).
    * Code changes upload the new bundle and restart the process without
-   * replacing the sandbox.
+   * replacing the sandbox. The program runs with `node`, so boot from an image
+   * that has it (e.g. a `DaytonaV2.Image` of `node:22-bookworm`); the platform
+   * default image does not.
    */
   main?: string;
   /**
@@ -1092,6 +1094,12 @@ export const SandboxProvider = () =>
               ? resolveSnapshotName(props.snapshot)
               : undefined;
           const isSnapshotSandbox = props.snapshot !== undefined;
+          // An image or snapshot ref's identity is stable, so an unresolved one on
+          // an existing sandbox means the upstream is being replaced (e.g. an Image
+          // rebuilt under the same name). Boot sources are fixed at create.
+          const bootSourcePending =
+            (props.image !== undefined && !known(props.image)) ||
+            (props.snapshot !== undefined && !known(props.snapshot));
           const imageChanged =
             image !== undefined &&
             image !== bootedImageOf(olds, output) &&
@@ -1229,8 +1237,15 @@ export const SandboxProvider = () =>
             liveStatus === "lost" ||
             liveStatus === "deleted" ||
             liveStatus === "deleting";
-          if (replace || installChanged || dead || mountsPending) {
-            return { action: "replace", deleteFirst: dead || name === output.name } as const;
+          if (replace || installChanged || dead || mountsPending || bootSourcePending) {
+            // A generated name gets a fresh physical name per generation, so the
+            // replacement can be created first and the old one deleted after its
+            // dependents move (Daytona refuses to delete an image a sandbox uses).
+            // Only a user-chosen name that stays the same must delete first.
+            return {
+              action: "replace",
+              deleteFirst: dead || (props.name !== undefined && name === output.name),
+            } as const;
           }
           if (typeof props.main === "string") {
             const { hash } = yield* bundleProgram({ ...props, main: props.main });
@@ -1651,11 +1666,12 @@ export const SandboxProvider = () =>
           let final = yield* sandboxes.getSandbox({ sandbox_id: current.id });
           // A restored sandbox can report `running` and then go back to `booting`
           // while it finishes restoring; return at readiness, not mid-transition.
-          if (
-            final.status !== wantState &&
-            !["running", "stopped", "paused", "failed", "lost", "deleted"].includes(final.status)
-          ) {
-            final = yield* waitForSandbox(current.id, wantState);
+          if (final.status !== wantState) {
+            // Still transitioning: wait for the requested state (this fails on a
+            // terminal `failed`/`lost`/`deleted`). Settled elsewhere: converge it.
+            final = ["running", "stopped", "paused"].includes(final.status)
+              ? yield* syncRunState(final, wantState)
+              : yield* waitForSandbox(current.id, wantState);
           }
           return toSandboxAttributes(final, {
             previewUrls: syncedPorts.previewUrls,

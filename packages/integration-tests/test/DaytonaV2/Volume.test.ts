@@ -63,5 +63,5 @@ test.provider.skipIf(!diskVolumes)(
       yield* stack.destroy();
       expect(yield* waitDeleted(renamed.volumeId)).toBe("deleted");
     }),
-  { tags: ["provider:daytona-v2", "live"], timeout: 180_000 },
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
 );

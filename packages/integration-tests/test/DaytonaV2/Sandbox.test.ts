@@ -68,3 +68,34 @@ test.provider(
     }),
   { tags: ["provider:daytona-v2", "provider:daytona-v2:sandbox", "live"], timeout: 300_000 },
 );
+
+test.provider(
+  "rebuilding the sandbox's image replaces the sandbox onto the new image, then deletes the old one",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const app = (source: string) =>
+        Effect.gen(function* () {
+          const base = yield* DaytonaV2.Image("Base", { image: source });
+          const box = yield* DaytonaV2.Sandbox("Box", { image: base });
+          return { base, box };
+        });
+
+      const first = yield* stack.deploy(app("node:22-bookworm-slim"));
+      expect(first.box.imageId).toBe(first.base.imageId);
+
+      // New source: the Image is rebuilt (created first under a fresh generated
+      // name), and the sandbox must move to it rather than keep booting the old
+      // one, which Daytona then lets us delete.
+      const second = yield* stack.deploy(app("node:20-bookworm-slim"));
+      expect(second.base.imageId).not.toBe(first.base.imageId);
+      expect(second.box.sandboxId).not.toBe(first.box.sandboxId);
+      expect(second.box.imageId).toBe(second.base.imageId);
+      expect(yield* find(first.box.sandboxId)).toBeUndefined();
+
+      yield* stack.destroy();
+      expect(yield* find(second.box.sandboxId)).toBeUndefined();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);

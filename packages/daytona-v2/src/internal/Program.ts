@@ -63,6 +63,50 @@ import { ${handler} as entrypoint } from ${JSON.stringify(importPath)};
 await bootstrap(entrypoint);
 `;
 
+/**
+ * Entry for the async form: serve the module's `fetch(request, env)` over
+ * `node:http` on `PORT`, with `process.env` as `env`. Nothing from alchemy or
+ * Effect is bundled.
+ */
+const makeAsyncEntry = (handler: string) => (importPath: string) =>
+  `
+import * as mod from ${JSON.stringify(importPath)};
+import http from "node:http";
+import { Readable } from "node:stream";
+
+const app = mod[${JSON.stringify(handler)}] ?? mod.default;
+const port = Number(process.env.PORT ?? 3000);
+
+http
+  .createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", \`http://\${req.headers.host ?? "localhost"}\`);
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+          headers.append(key, v);
+        }
+      }
+      const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      const request = new Request(url, {
+        method: req.method,
+        headers,
+        body: hasBody ? Readable.toWeb(req) : undefined,
+        duplex: hasBody ? "half" : undefined,
+      });
+      const response = await app.fetch(request, process.env);
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      if (response.body) Readable.fromWeb(response.body).pipe(res);
+      else res.end();
+    } catch (error) {
+      console.error(error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end("Internal Server Error");
+    }
+  })
+  .listen(port, "0.0.0.0");
+`;
+
 const shellQuote = (value: unknown) => `'${(envString(value) ?? "").replaceAll("'", `'\\''`)}'`;
 
 /** The process environment as a shell file, sorted so its hash is stable. */
@@ -78,9 +122,13 @@ export const bundleProgram = Effect.fn(function* (source: ProgramSource) {
   const virtualEntryPlugin = yield* Bundle.virtualEntryPlugin;
   const realMain = yield* resolveMainPath(source.main);
   const cwd = yield* findCwdForBundle(realMain);
-  const plugins: rolldown.RolldownPluginOption = source.isExternal
-    ? undefined
-    : virtualEntryPlugin(makeBootstrap(source.handler ?? "default"));
+  // An Effect program runs under the Daytona bootstrap; a plain `{ fetch }`
+  // module (the async form) is served over `node:http`, as Archil does.
+  const plugins: rolldown.RolldownPluginOption = virtualEntryPlugin(
+    source.isExternal
+      ? makeAsyncEntry(source.handler ?? "default")
+      : makeBootstrap(source.handler ?? "default"),
+  );
   const output = yield* Bundle.build(
     {
       ...source.build?.input,
@@ -220,11 +268,14 @@ export const deployProgram = Effect.fn(function* (input: {
     );
     if (ready !== "listening") {
       const logs = yield* collectProcessLogs(processId).pipe(inBox);
+      // Show the end of stderr: it usually says why the program died.
+      const tail = logs.stderr.trim().split("\n").slice(-20).join("\n");
       return yield* new ProgramStartFailed({
         message:
-          ready === "exited"
+          (ready === "exited"
             ? `${id}'s program exited before listening on port ${programPort}`
-            : `${id}'s program did not listen on port ${programPort} within 60 seconds`,
+            : `${id}'s program did not listen on port ${programPort} within 60 seconds`) +
+          (tail === "" ? "" : `\n--- stderr ---\n${tail}`),
         stdout: logs.stdout,
         stderr: logs.stderr,
       });

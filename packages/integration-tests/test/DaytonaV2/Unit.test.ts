@@ -210,6 +210,16 @@ describe("DaytonaV2 unit", { tags: ["unit", "provider:daytona-v2"] }, () => {
       }
       expect(computed).toBe(storedChecksum);
     });
+
+    it("carries a path over the 100-byte name field (long or multibyte) in a PAX header", () => {
+      const path = `${"a".repeat(60)}/${"ö".repeat(70)}/${"x".repeat(120)}.txt`;
+      const archive = tar([{ path, mode: 0o644, bytes: new TextEncoder().encode("hello") }]);
+      const text = new TextDecoder().decode(archive);
+      // Typeflag `x` headers precede each long entry, each with the full path record.
+      expect(text).toContain(` path=${path}\n`);
+      expect(text).toContain(` path=${"a".repeat(60)}/${"ö".repeat(70)}/\n`);
+      expect(archive.byteLength % 512).toBe(0);
+    });
   });
 
   describe("Image Dockerfile validation", () => {

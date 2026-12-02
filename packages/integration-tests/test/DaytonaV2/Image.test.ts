@@ -34,5 +34,5 @@ test.provider(
       yield* stack.destroy();
       expect(yield* find(created.imageId)).toBeUndefined();
     }),
-  { tags: ["provider:daytona-v2", "live"], timeout: 300_000 },
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
 );

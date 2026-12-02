@@ -323,7 +323,14 @@ export const VolumeProvider = () =>
         const live = yield* getVolumeById(output.volumeId);
         const errored = live === undefined || live.status === "error";
         if (name !== output.name || typeChanged || sizeChanged || bucketChanged || errored) {
-          return { action: "replace", deleteFirst: errored || name === output.name } as const;
+          // A generated name gets a fresh physical name per generation, so the
+          // replacement can be created first and the old one deleted after its
+          // dependents move (Daytona refuses to delete an image a sandbox uses).
+          // Only a user-chosen name that stays the same must delete first.
+          return {
+            action: "replace",
+            deleteFirst: errored || (props.name !== undefined && name === output.name),
+          } as const;
         }
       }),
       lookup: Effect.fn(function* ({ id }) {

@@ -170,7 +170,14 @@ export const SnapshotProvider = () =>
           name !== output.name ||
           (previousSandboxId !== undefined && sandboxId !== previousSandboxId)
         ) {
-          return { action: "replace", deleteFirst: name === output.name } as const;
+          // A generated name gets a fresh physical name per generation, so the
+          // replacement can be created first and the old one deleted after its
+          // dependents move (Daytona refuses to delete an image a sandbox uses).
+          // Only a user-chosen name that stays the same must delete first.
+          return {
+            action: "replace",
+            deleteFirst: news.name !== undefined && name === output.name,
+          } as const;
         }
       }),
       lookup: Effect.fn(function* ({ id }) {
