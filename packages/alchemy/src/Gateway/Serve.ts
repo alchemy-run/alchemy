@@ -136,6 +136,11 @@ const forward = Effect.fnUntraced(function* (
     { headers },
   );
   const client = yield* HttpClient.HttpClient;
+  // A body of known length keeps it: Effect's fetch client drops the header,
+  // and a stream without one goes chunked, which S3 refuses on a PUT.
+  const length = hasBody ? request.headers["content-length"] : undefined;
+  // The `fetch` the client would call: one provided, or the global one now.
+  const provided = Context.getOrUndefined(yield* Effect.context<never>(), FetchHttpClient.Fetch);
   const answered = yield* client
     .execute(
       hasBody
@@ -147,6 +152,14 @@ const forward = Effect.fnUntraced(function* (
     .pipe(
       // A redirect is the sandbox's to follow, through the gateway again.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      (effect) =>
+        length === undefined
+          ? effect
+          : Effect.provideService(effect, FetchHttpClient.Fetch, ((input, init) =>
+              (provided ?? globalThis.fetch)(input, {
+                ...init,
+                headers: { ...init?.headers, "content-length": length },
+              })) as typeof globalThis.fetch),
       Effect.exit,
     );
   if (!Exit.isSuccess(answered)) return text(String(Cause.squash(answered.cause)), 502);

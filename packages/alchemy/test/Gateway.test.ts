@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import * as Binding from "@/Binding.ts";
 import * as Gateway from "@/Gateway.ts";
 import { serve } from "@/Gateway/Serve.ts";
+import { decodeFramedResponse } from "@/Rpc.ts";
 import { createHostRuntimeContext } from "@/Runtime/Process.ts";
 import { packEnvValue, RuntimeContext } from "@/RuntimeContext.ts";
 
@@ -429,6 +430,32 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
   );
 
   it.effect(
+    "a forwarded body keeps its length, so an upload is not sent chunked",
+    () =>
+      withGateway(({ repo, handle, forwarded }) =>
+        Effect.gen(function* () {
+          const remote = yield* repo.remote;
+          const body = new Uint8Array(1000).fill(7);
+          const answered = yield* Effect.promise(() =>
+            handle(
+              new Request(`${remote.url}/info/upload`, {
+                method: "PUT",
+                // A stream, as the request reaches a gateway, with its declared length.
+                body: new Blob([body]).stream(),
+                duplex: "half",
+                headers: { ...remote.headers, "content-length": String(body.length) },
+              } as RequestInit),
+            ),
+          );
+          expect(answered.status).toBe(200);
+          expect(forwarded[0]!.headers.get("content-length")).toBe("1000");
+          expect((yield* Effect.promise(() => forwarded[0]!.arrayBuffer())).byteLength).toBe(1000);
+        }),
+      ),
+    options,
+  );
+
+  it.effect(
     "an origin's token opens that origin's allowed requests, and nothing else",
     () =>
       withGateway(({ repo, handle, forwarded }) =>
@@ -454,13 +481,20 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
 
           // Behind a host that ends TLS, the sandbox is handed the scheme it used.
           const call = `/${encodeURIComponent("Test.Repo()")}/remote`;
-          const behindTls = yield* Effect.promise(() =>
+          const remoteAnswer = yield* Effect.promise(() =>
             handle(
               new Request(`${GATEWAY}${call}`, {
                 headers: { [Gateway.TOKEN_HEADER]: SECRET, "x-forwarded-proto": "https" },
               }),
-            ).then((response) => response.json() as Promise<Gateway.Origin>),
+            ),
           );
+          // Read as the sandbox reads a binding's answer.
+          const behindTls = (yield* decodeFramedResponse({
+            stream: Stream.fromReadableStream({
+              evaluate: () => remoteAnswer.body!,
+              onError: (cause) => cause,
+            }),
+          })) as Gateway.Origin;
           expect(behindTls.url).toBe(`https://gateway/~proxy/${encodeURIComponent("Test.Repo()")}`);
 
           // What the binding does not allow is not forwarded.
