@@ -1228,6 +1228,11 @@ export const make = (
       Effect.map(permits("Semaphore.makeUnsafe", n, site), (found) => Semaphore.makeUnsafe(found)),
     ),
     "effect/Semaphore:withPermits": ofMember("Semaphore", "withPermits", 2, false),
+    // The span is the tracer's: the effect runs as `withPermits` runs it.
+    "effect/Semaphore:withPermitsTraced": ([self, n], site) =>
+      kindOf(self) === "Semaphore"
+        ? host.call(member(self!, "withPermits", site)!, n ? [n] : [], site)
+        : wrongArguments(site, "Semaphore.withPermitsTraced"),
     "effect/Semaphore:withPermitsIfAvailable": ofMember(
       "Semaphore",
       "withPermitsIfAvailable",
@@ -5503,6 +5508,11 @@ export const make = (
         : wrongArguments(site, "Queue.into");
     }),
     "effect/PubSub:isPubSub": isKind("PubSub"),
+    "effect/PubSub:isSubscription": isKind("Subscription"),
+    "effect/Latch:isLatch": isKind("Latch"),
+    "effect/Semaphore:isSemaphore": isKind("Semaphore"),
+    "effect/PartitionedSemaphore:isPartitionedSemaphore": isKind("PartitionedSemaphore"),
+    "effect/TxRef:isTxRef": isKind("TxRef"),
     "effect/PubSub:capacity": now<Hub, number>(
       "PubSub",
       "capacity",
