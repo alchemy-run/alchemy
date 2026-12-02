@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Board } from "../src/Board/Board.model.ts";
 import { BoardApi } from "../src/Board/BoardApi.api.ts";
-import { IssueWorkLive } from "../src/Board/IssueWork.live.ts";
+import { IssueWorkLive } from "../src/Board/IssueWork.policy.ts";
 import { Triage } from "../src/Triage.process.ts";
 
 // Each sequence the explorer finds is also run on the real board, in memory.
