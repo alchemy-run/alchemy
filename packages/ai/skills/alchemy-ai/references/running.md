@@ -74,7 +74,7 @@ export default BoardLive.pipe(
 );
 ```
 
-Pi and OpenCode have no storage Layer for a Rivet actor: provide a harness of your own.
+On Pi, provide `Pi.ObjectStorage` to the harness: conversations live in the actor's storage. OpenCode has no storage Layer for an actor: provide a harness of your own.
 
 More: [Rivet](https://alchemy.run/ai/rivet).
 
@@ -91,7 +91,7 @@ export default AICluster.ProcessSessions(
 );
 ```
 
-Each session is an entity id on whichever runner holds its shard. Pi and OpenCode have no storage Layer for an entity: provide a harness of your own.
+Each session is an entity id on whichever runner holds its shard. On Pi, provide `Pi.ObjectStorage` to the harness: conversations live in the entity's rows of the cluster's Postgres and follow its shard. OpenCode has no storage Layer for an entity: provide a harness of your own.
 
 More: [Effect Cluster](https://alchemy.run/ai/effect-cluster).
 

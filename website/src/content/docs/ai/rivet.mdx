@@ -94,4 +94,17 @@ There the Layer deploys the Durable Object class and reaches it through the cont
 
 ## Bring a harness
 
-A session needs a harness that keeps its conversation where the session runs. `PiCloudflare.DurableObjectStorage` and OpenCode's storage are for a Cloudflare Durable Object, and neither harness has a storage Layer for a Rivet actor yet. On Rivet, `Harness` provides a harness of your own, or the process is played by [`AI.scripted`](/ai/in-memory).
+A session needs a harness that keeps its conversation where the session runs. `Pi.ObjectStorage` keeps a Pi harness's conversations in the actor's own storage:
+
+```typescript title="src/Harness.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Pi from "@alchemy.run/pi";
+import * as Layer from "effect/Layer";
+import { Smart, SmartLive } from "./Models.ts";
+
+export const Harness = Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart)).pipe(
+  Layer.provide(Layer.mergeAll(Pi.ObjectStorage, SmartLive)),
+);
+```
+
+The harness arms the actor's alarm while a session has work, so an actor that sleeps wakes up and carries on. OpenCode has no storage Layer for a Rivet actor yet: give it a harness of your own, or have [`AI.scripted`](/ai/in-memory) play the process.
