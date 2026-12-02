@@ -430,6 +430,47 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
   );
 
   it.effect(
+    "a call's answer begins before its arguments have all arrived",
+    () =>
+      withGateway(({ handle }) =>
+        Effect.gen(function* () {
+          // A proxy that holds a large upload until the answer begins (Fly's)
+          // would otherwise never pass the rest of it on.
+          let finish!: () => void;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(framed("[[]]").subarray(0, 3));
+              finish = () => {
+                controller.enqueue(framed("[[]]").subarray(3));
+                controller.close();
+              };
+            },
+          });
+          const answered = yield* Effect.promise(() =>
+            handle(
+              new Request(`${GATEWAY}/${encodeURIComponent('Test.Notes("mine")')}/args`, {
+                method: "POST",
+                body,
+                duplex: "half",
+                headers: { [Gateway.TOKEN_HEADER]: SECRET },
+              } as RequestInit),
+            ),
+          );
+          expect(answered.status).toBe(200);
+          finish();
+          const value = yield* decodeFramedResponse({
+            stream: Stream.fromReadableStream({
+              evaluate: () => answered.body!,
+              onError: (cause) => cause,
+            }),
+          });
+          expect(value).toEqual([[]]);
+        }),
+      ),
+    options,
+  );
+
+  it.effect(
     "a forwarded body keeps its length, so an upload is not sent chunked",
     () =>
       withGateway(({ repo, handle, forwarded }) =>

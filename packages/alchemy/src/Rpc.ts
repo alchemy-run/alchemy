@@ -705,6 +705,8 @@ export const decodeRpcResponse = <E>(response: {
 
 const JSON_FRAME = 0;
 const BYTES_FRAME = 1;
+/** An empty frame a response opens with, so it is sent before its call runs. */
+const OPEN_FRAME = 2;
 
 const FRAMES = { contentType: "application/x-alchemy-rpc-frames" } as const;
 
@@ -787,6 +789,7 @@ const readFrames = <E>(
     let header: { readonly kind: number; readonly length: number } | undefined;
     // The next `length` bytes, copied only when they span chunks.
     const take = (length: number) => {
+      if (length === 0) return new Uint8Array(0);
       buffered -= length;
       const first = chunks[0]!;
       if (first.length >= length) {
@@ -819,7 +822,8 @@ const readFrames = <E>(
           };
         }
         if (buffered < header.length) return out;
-        out.push({ kind: header.kind, payload: take(header.length) });
+        const payload = take(header.length);
+        if (header.kind !== OPEN_FRAME) out.push({ kind: header.kind, payload });
         header = undefined;
       }
     };
@@ -935,33 +939,71 @@ export const decodeFramedRequest = <E>(request: {
     decodeRpcArgs(head, (text) => reviveHead(text, bytes, member)),
   );
 
+const DefectTag = "~alchemy/rpc/defect";
+
+/** A call that died after its response began: its cause, as text. */
+export interface RpcDefect {
+  readonly _tag: typeof DefectTag;
+  readonly message: string;
+}
+
+export const isRpcDefect = (value: unknown): value is RpcDefect =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === DefectTag;
+
 /**
- * {@link answerRpc}, in frames: a call's result, or its typed failure as an
- * error envelope. A stream body is fully lazy, and its services are the
- * method's own, which the surrounding runtime provides.
+ * {@link answerRpc}, in frames, answered at once: the response opens before
+ * `call` runs, and `call` (reading the request's arguments, calling the
+ * method) runs as its body is read. A proxy that holds a large request body
+ * until the answer begins (Fly's holds what passes 10 MB) passes the rest
+ * on immediately.
+ *
+ * The body carries the result, or its typed failure as an error envelope,
+ * or a defect as an {@link RpcDefect}. Its services are the call's own,
+ * which the surrounding runtime provides.
  */
 export const answerFramed = (
-  invoked: unknown,
-): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
-  const respond = (result: unknown) =>
-    HttpServerResponse.stream(
-      encodeFrames(splitValue(result ?? null)) as Stream.Stream<Uint8Array>,
-      FRAMES,
-    );
-  if (isStreamOnly(invoked)) return Effect.sync(() => respond(invoked));
-  return Effect.match(
-    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
-    (Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked)) as Effect.Effect<
-      unknown,
-      unknown
-    >,
-    {
-      onSuccess: respond,
-      onFailure: (error) =>
-        respond({ _tag: ErrorTag, error: encodeRpcError(error) } satisfies RpcErrorEnvelope),
-    },
+  call: Effect.Effect<unknown, unknown, any>,
+): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.stream(
+    Stream.concat(
+      Stream.succeed(frameHeader(OPEN_FRAME, 0)),
+      Stream.unwrap(
+        call.pipe(
+          // A method's result is run when it is an Effect (a forwarded call is
+          // an Effect and a Stream at once), and sent as it is otherwise.
+          Effect.flatMap((invoked) =>
+            Effect.match(
+              // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
+              (Effect.isEffect(invoked) && !isStreamOnly(invoked)
+                ? invoked
+                : Effect.succeed(invoked)) as Effect.Effect<unknown, unknown>,
+              {
+                onSuccess: (result) => splitValue(result ?? null),
+                onFailure: (error) =>
+                  splitValue({
+                    _tag: ErrorTag,
+                    error: encodeRpcError(error),
+                  } satisfies RpcErrorEnvelope),
+              },
+            ),
+          ),
+          Effect.map(encodeFrames),
+        ),
+      ).pipe(
+        Stream.catchCause((cause) =>
+          Stream.fromIterable(
+            jsonFrame(
+              JSON.stringify({
+                _tag: DefectTag,
+                message: String(Cause.squash(cause)),
+              } satisfies RpcDefect),
+            ),
+          ),
+        ),
+      ),
+    ) as Stream.Stream<Uint8Array>,
+    FRAMES,
   );
-};
 
 /** What an {@link answerFramed} response carries; a typed failure is still its envelope. */
 export const decodeFramedResponse = <E>(response: {

@@ -40,6 +40,7 @@ import {
   decodeFramedResponse,
   decodeRpcResult,
   framedRequestBody,
+  isRpcDefect,
 } from "./Rpc.ts";
 import { RuntimeContext, unpackEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
@@ -385,7 +386,12 @@ const caller =
         );
       }
       // The binding's own failure is the call's; anything else is the gateway's.
-      return yield* decodeRpcResult(yield* decodeFramedResponse(response).pipe(unreachable(key)));
+      const value = yield* decodeFramedResponse(response).pipe(unreachable(key));
+      // The call died in the gateway after its answer began.
+      if (isRpcDefect(value)) {
+        return yield* Effect.die(new GatewayError({ binding: key, cause: value.message }));
+      }
+      return yield* decodeRpcResult(value);
     });
 
 /** The gateway could not be reached, or holds no such binding. */

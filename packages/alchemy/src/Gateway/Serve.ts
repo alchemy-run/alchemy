@@ -101,6 +101,20 @@ const publicUrl = (request: HttpServerRequest) => {
 };
 
 /**
+ * A streamed body that keeps its length. Node and Bun send the
+ * `content-length` header a stream is given; a Worker sends only a stream
+ * that runs through its `FixedLengthStream`.
+ */
+const withLength = (body: BodyInit | null | undefined, length: number) => {
+  const Fixed = (
+    globalThis as { FixedLengthStream?: new (length: number) => TransformStream<Uint8Array> }
+  ).FixedLengthStream;
+  return Fixed !== undefined && body instanceof ReadableStream
+    ? body.pipeThrough(new Fixed(length))
+    : body;
+};
+
+/**
  * Forward a request under {@link PROXY_PATH} to the origin a binding
  * registered, with that origin's credential, streaming both bodies.
  */
@@ -159,6 +173,7 @@ const forward = Effect.fnUntraced(function* (
               (provided ?? globalThis.fetch)(input, {
                 ...init,
                 headers: { ...init?.headers, "content-length": length },
+                body: withLength(init?.body, Number(length)),
               })) as typeof globalThis.fetch),
       Effect.exit,
     );
@@ -286,14 +301,18 @@ export const serve = Effect.fnUntraced(function* (
     // A call sends its arguments; a member that is read sends none. The
     // binding's own services were resolved when it was built; what is left
     // is what the gateway's Construction provides.
-    const response = yield* (
+    // The answer begins at once, and the call runs as its body is read: a
+    // proxy that holds a large upload until then (Fly's) passes it on.
+    const response = answerFramed(
       request.method === "GET"
-        ? answerFramed(target)
-        : Effect.flatMap(decodeFramedRequest(request), (args) =>
-            answerFramed(Reflect.apply(target, owner, args)),
-          )
-    ).pipe(Effect.provideContext(services));
-    // A streamed result is read after this returns, with the same services.
+        ? Effect.succeed(target)
+        : Effect.map(
+            // Arguments that can't be read are the gateway's failure, not the binding's.
+            Effect.orDie(decodeFramedRequest(request)),
+            (args) => Reflect.apply(target, owner, args),
+          ),
+    );
+    // Its body is read after this returns, with the call's services.
     return withServices(response, services);
   });
 
