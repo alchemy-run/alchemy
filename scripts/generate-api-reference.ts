@@ -109,6 +109,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/daytona/src",
   },
   {
+    srcRoot: "packages/daytona-v2/src",
+    providerPrefix: "DaytonaV2",
+    sourceDisplayPrefix: "packages/daytona-v2/src",
+  },
+  {
     srcRoot: "packages/modal/src",
     providerPrefix: "Modal",
     sourceDisplayPrefix: "packages/modal/src",

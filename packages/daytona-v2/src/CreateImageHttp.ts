@@ -1,0 +1,124 @@
+import * as images from "@distilled.cloud/daytona-v2/images";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { CreateImage, type CreateImageClient, type CreateImageOptions } from "./CreateImage.ts";
+import { NameOutsidePrefix } from "./CreateVolume.ts";
+import { makeOwnerLabels, makeProjectAccess } from "./DaytonaBindings.ts";
+import {
+  buildImage,
+  checkRuntimeDockerfile,
+  deleteImageById,
+  getImage,
+  toImageAttributes,
+} from "./Image.ts";
+
+/** {@link CreateImage} over Daytona v2's HTTP API; works on any host. */
+export const CreateImageHttp = Layer.effect(
+  CreateImage,
+  Effect.gen(function* () {
+    const access = yield* makeProjectAccess;
+    return Effect.fn(function* (options?: CreateImageOptions) {
+      const prefix = options?.prefix;
+      const { authorize } = yield* access("Images", [
+        "read:images",
+        "write:images",
+        "delete:images",
+        "read:sandboxes",
+        "write:sandboxes",
+        "delete:sandboxes",
+      ]);
+      const ownerLabels = yield* makeOwnerLabels;
+
+      const checkPrefix = (name: string) =>
+        prefix !== undefined && !name.startsWith(prefix)
+          ? Effect.fail(new NameOutsidePrefix({ objectName: name, prefix }))
+          : Effect.void;
+
+      const matchesPrefix = (name: string | null | undefined) =>
+        prefix === undefined || (name !== null && name !== undefined && name.startsWith(prefix));
+
+      const client: CreateImageClient = {
+        create: (input) =>
+          Effect.gen(function* () {
+            yield* checkPrefix(input.name);
+            if (input.dockerfile !== undefined) {
+              yield* checkRuntimeDockerfile(input.dockerfile);
+            }
+            const labels = yield* ownerLabels;
+            const built = yield* authorize(
+              buildImage({
+                name: input.name,
+                source: input,
+                labels,
+                note: () => Effect.void,
+              }),
+            );
+            return toImageAttributes(built, "");
+          }),
+        get: (idOrName) =>
+          authorize(getImage(idOrName)).pipe(
+            Effect.map((img) =>
+              img && matchesPrefix(img.name) ? toImageAttributes(img, "") : undefined,
+            ),
+          ),
+        list: (input) =>
+          authorize(
+            images.listImages.items(input ?? {}).pipe(
+              Stream.catchTag("Gone", () =>
+                images.searchImages.items({
+                  ...input,
+                  ...(prefix !== undefined ? { name_prefix: prefix } : {}),
+                }),
+              ),
+              Stream.runCollect,
+              Effect.map((all) =>
+                Array.from(all)
+                  .filter((img) => matchesPrefix(img.name))
+                  .map((img) => toImageAttributes(img, "")),
+              ),
+            ),
+          ),
+        search: (input) =>
+          Effect.gen(function* () {
+            if (prefix !== undefined && input?.name_prefix !== undefined) {
+              yield* checkPrefix(input.name_prefix);
+            }
+            const page = yield* authorize(
+              images.searchImages({
+                ...input,
+                name_prefix: input?.name_prefix ?? prefix,
+              }),
+            );
+            return prefix === undefined
+              ? page
+              : { ...page, images: page.images.filter((img) => matchesPrefix(img.name)) };
+          }),
+        buildLogsUrl: (idOrName) =>
+          Effect.gen(function* () {
+            if (prefix !== undefined) {
+              const found = yield* authorize(getImage(idOrName));
+              if (found !== undefined) {
+                yield* checkPrefix(found.name ?? found.id);
+              } else {
+                yield* checkPrefix(idOrName);
+              }
+            }
+            return yield* authorize(images.getImageBuildLogsUrl({ id: idOrName }));
+          }),
+        delete: (idOrName) =>
+          Effect.gen(function* () {
+            if (prefix !== undefined) {
+              const found = yield* authorize(getImage(idOrName));
+              if (found === undefined) return;
+              yield* checkPrefix(found.name ?? found.id);
+              yield* authorize(deleteImageById(found.id));
+              return;
+            }
+            yield* authorize(deleteImageById(idOrName));
+          }),
+      };
+      return client;
+    });
+  }),
+);

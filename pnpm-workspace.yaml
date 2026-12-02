@@ -67,6 +67,7 @@ catalog:
   "@cloudflare/unenv-preset": "^2.16.2"
   "@cloudflare/vitest-plugin": "^1.4.0"
   "@cloudflare/workers-types": "5.20261117.1"
+  "@distilled.cloud/daytona-v2": "file:../distilled/packages/daytona-v2"
   "@effect/ai-anthropic": "~4.1.7"
   "@effect/ai-openai": "~4.1.7"
   "@effect/atom-react": "~4.1.7"

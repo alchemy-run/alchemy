@@ -1,0 +1,45 @@
+import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as organizations from "@distilled.cloud/daytona-v2/organizations";
+import * as Effect from "effect/Effect";
+
+const { test } = Test.make({ providers: DaytonaV2.providers() });
+
+const find = (orgId: string) =>
+  DaytonaV2.withControlPlaneAuth("DaytonaV2.Organization.test")(
+    organizations
+      .getOrg({ org_id: orgId })
+      .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
+  );
+
+test.provider(
+  "create a v2 organization with a custom role, update in place, destroy both",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const org = yield* DaytonaV2.Organization("TestOrg", {
+            previewWarningDisabled: true,
+          });
+          const role = yield* DaytonaV2.OrganizationRole("SandboxReader", {
+            organization: org,
+            description: "Read-only sandbox role",
+            organizationPermissions: [],
+            projectPermissions: ["read:sandboxes"],
+          });
+          return { org, role };
+        }),
+      );
+      expect(created.org.orgId).toBeDefined();
+      expect(created.role.projectPermissions).toEqual(["read:sandboxes"]);
+      const observed = yield* find(created.org.orgId);
+      expect(observed?.id).toBe(created.org.orgId);
+
+      yield* stack.destroy();
+      expect(yield* find(created.org.orgId)).toBeUndefined();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);

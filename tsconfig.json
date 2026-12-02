@@ -145,6 +145,9 @@
       "path": "./packages/daytona/tsconfig.json"
     },
     {
+      "path": "./packages/daytona-v2/tsconfig.json"
+    },
+    {
       "path": "./packages/archil/tsconfig.json"
     },
     {
