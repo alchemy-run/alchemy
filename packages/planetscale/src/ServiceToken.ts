@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Array from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -83,6 +84,13 @@ export interface ServiceTokenProps {
    * @default "365.2425 days" (one year, PlanetScale's maximum)
    */
   ttl?: Duration.Input;
+  /**
+   * Mint a replacement once less than this much validity remains, so any
+   * deploy (a scheduled one, for example) rotates the token before it
+   * expires. A `ttl` no longer than `renewBefore` rotates on every deploy.
+   * @default "30 days"
+   */
+  renewBefore?: Duration.Input;
 }
 
 /** Output attributes of a deployed PlanetScale service token. */
@@ -130,11 +138,13 @@ export type ServiceToken = Resource<
  * every token would offer an organization's other tokens to account-wide
  * cleanup.
  *
- * PlanetScale requires every service token to expire. Tokens last one year
- * (the maximum) unless `ttl` is set; deploy again with a new `name` to rotate
- * a token before it expires.
+ * PlanetScale requires every service token to expire, after at most one
+ * year. Tokens last that year unless `ttl` is set, and any deploy within
+ * `renewBefore` (30 days) of expiry mints a replacement, so deploy on a
+ * schedule shorter than that window to keep a token valid.
  *
- * Changing the name prefix, organization, database, or `ttl` creates a replacement.
+ * Changing the name prefix, organization, database, or `ttl`, or reaching the
+ * renewal window, creates a replacement.
  * Resources that consume the token's outputs are updated before Alchemy deletes
  * the previous token. Changes to `accesses` are reconciled in place.
  *
@@ -194,6 +204,17 @@ export type ServiceToken = Resource<
  * ```
  *
  * ### Rotating a Token
+ * **Example:** Rotate 60 days before expiry
+ * ```typescript
+ * // A deploy in the last 60 days of the token's year mints a replacement;
+ * // consumers are updated before the previous token is revoked.
+ * const token = yield* Planetscale.ServiceToken("Sync", {
+ *   database,
+ *   accesses: ["read_database"],
+ *   renewBefore: "60 days",
+ * });
+ * ```
+ *
  * **Example:** Rename the token to mint a replacement
  * ```typescript
  * // Changing `name` creates a new token; consumers are updated
@@ -249,12 +270,14 @@ export const ServiceTokenProvider = () =>
       const prefix = "name" in news ? news.name : undefined;
       const org = "organization" in news ? news.organization : undefined;
       const ttl = "ttl" in news ? news.ttl : undefined;
+      const renewBefore = "renewBefore" in news ? news.renewBefore : undefined;
       // A computed identity can resolve to a different database after apply.
       // Replace first so a failed dependent update keeps the old token usable.
       if (
         !("database" in news) ||
         !isResolved(news.database) ||
         !isResolved(ttl) ||
+        !isResolved(renewBefore) ||
         !isResolved(prefix) ||
         !isResolved(org)
       ) {
@@ -275,6 +298,11 @@ export const ServiceTokenProvider = () =>
       }
       const live = yield* getToken(output.organization, output.id);
       if (!live || live.name !== name) return { action: "replace" } as const;
+      // Rotate before the token expires: consumers move to the replacement
+      // before Alchemy revokes this one.
+      if (renewalDue(live.expires_at ?? undefined, renewBefore, yield* Clock.currentTimeMillis)) {
+        return { action: "replace" } as const;
+      }
       if (!("accesses" in news) || !isResolved(news.accesses)) {
         return { action: "update" } as const;
       }
@@ -367,6 +395,15 @@ const maxTtlSeconds = 31_556_952;
 
 const ttlSeconds = (ttl: Duration.Input | undefined) =>
   ttl === undefined ? maxTtlSeconds : Math.round(Duration.toSeconds(Duration.fromInputUnsafe(ttl)));
+
+const renewalDue = (
+  expiresAt: string | undefined,
+  renewBefore: Duration.Input | undefined,
+  now: number,
+) =>
+  expiresAt !== undefined &&
+  Date.parse(expiresAt) - now <
+    Duration.toMillis(Duration.fromInputUnsafe(renewBefore ?? "30 days"));
 
 const ordered = <A extends string>(accesses: readonly A[]) => Array.dedupe(accesses).toSorted();
 

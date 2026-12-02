@@ -139,6 +139,11 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           expect(Redacted.value(token.token).length).toBeGreaterThan(0);
           // PlanetScale requires an expiry; the default is its one-year maximum.
           expect(daysUntil(token.expiresAt)).toBeGreaterThan(364);
+          // Far from its renewal window, an unchanged token is left alone.
+          const steady = yield* stack.plan(
+            program(["read_database", "read_branch", "connect_branch"]),
+          );
+          expect(steady.resources.Token).toMatchObject({ action: "noop" });
           expect(yield* grants(database.organization, token.id)).toEqual(
             ["connect_branch", "read_branch", "read_database"].map((access) => ({
               access,
@@ -175,8 +180,23 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             })),
           );
 
-          yield* stack.destroy();
+          // Inside the 30-day renewal window, an unchanged deploy rotates the
+          // token and revokes the one about to expire.
+          const { token: rotated } = yield* stack.deploy(
+            program(["read_database", "write_branch_vschema"], "1 day"),
+          );
+          expect(rotated.id).not.toBe(shortLived.id);
+          expect(Redacted.value(rotated.token)).not.toBe(Redacted.value(shortLived.token));
           expect(yield* exists(database.organization, shortLived.id)).toBe(false);
+          expect(yield* grants(database.organization, rotated.id)).toEqual(
+            ["read_database", "write_branch_vschema"].map((access) => ({
+              access,
+              resource: { type: "Database", name: database.name },
+            })),
+          );
+
+          yield* stack.destroy();
+          expect(yield* exists(database.organization, rotated.id)).toBe(false);
         }),
       { timeout: 900_000 },
     );
