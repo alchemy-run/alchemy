@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Array from "effect/Array";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
@@ -75,6 +76,13 @@ export interface ServiceTokenProps {
    * `*_topology`, `*_workflow`) on a Postgres database.
    */
   accesses: readonly ServiceTokenDatabaseAccess[];
+  /**
+   * How long the token stays valid after it is created. PlanetScale requires
+   * every service token to expire, and accepts at most one year. A token's
+   * expiry can't be changed, so changing `ttl` creates a replacement.
+   * @default "365.2425 days" (one year, PlanetScale's maximum)
+   */
+  ttl?: Duration.Input;
 }
 
 /** Output attributes of a deployed PlanetScale service token. */
@@ -91,6 +99,8 @@ export interface ServiceTokenAttributes {
   accesses: readonly ServiceTokenDatabaseAccess[];
   /** Creation-only secret, retained in Alchemy state for subsequent deploys. */
   token: Redacted.Redacted<string>;
+  /** When the token expires (ISO 8601), as reported by PlanetScale. */
+  expiresAt: string | undefined;
 }
 
 export type ServiceToken = Resource<
@@ -120,7 +130,11 @@ export type ServiceToken = Resource<
  * every token would offer an organization's other tokens to account-wide
  * cleanup.
  *
- * Changing the name prefix, organization, or database creates a replacement.
+ * PlanetScale requires every service token to expire. Tokens last one year
+ * (the maximum) unless `ttl` is set; deploy again with a new `name` to rotate
+ * a token before it expires.
+ *
+ * Changing the name prefix, organization, database, or `ttl` creates a replacement.
  * Resources that consume the token's outputs are updated before Alchemy deletes
  * the previous token. Changes to `accesses` are reconciled in place.
  *
@@ -170,6 +184,15 @@ export type ServiceToken = Resource<
  * });
  * ```
  *
+ * **Example:** Token that expires after 30 days
+ * ```typescript
+ * const token = yield* Planetscale.ServiceToken("Preview", {
+ *   database,
+ *   accesses: ["read_database"],
+ *   ttl: "30 days",
+ * });
+ * ```
+ *
  * ### Rotating a Token
  * **Example:** Rename the token to mint a replacement
  * ```typescript
@@ -197,7 +220,9 @@ export const ServiceTokenProvider = () =>
     read: Effect.fn(function* ({ id, instanceId, olds, output }) {
       if (output) {
         const live = yield* getToken(output.organization, output.id);
-        return live ? { ...output, name: live.name ?? output.name } : undefined;
+        return live
+          ? { ...output, name: live.name ?? output.name, expiresAt: live.expires_at ?? undefined }
+          : undefined;
       }
       // An interrupted create leaves a token whose attributes were never
       // saved. Its physical name ends with this instance's suffix, whatever
@@ -215,6 +240,7 @@ export const ServiceTokenProvider = () =>
             database: databaseName(olds.database),
             accesses: ordered(olds.accesses),
             token: Redacted.make(""),
+            expiresAt: live.expiresAt,
           }
         : undefined;
     }),
@@ -222,11 +248,13 @@ export const ServiceTokenProvider = () =>
       if (!output) return undefined;
       const prefix = "name" in news ? news.name : undefined;
       const org = "organization" in news ? news.organization : undefined;
+      const ttl = "ttl" in news ? news.ttl : undefined;
       // A computed identity can resolve to a different database after apply.
       // Replace first so a failed dependent update keeps the old token usable.
       if (
         !("database" in news) ||
         !isResolved(news.database) ||
+        !isResolved(ttl) ||
         !isResolved(prefix) ||
         !isResolved(org)
       ) {
@@ -240,7 +268,8 @@ export const ServiceTokenProvider = () =>
         output.organization !== organization ||
         output.database !== database ||
         output.name !== name ||
-        (olds && olds.name !== prefix)
+        (olds && olds.name !== prefix) ||
+        (olds && ttlSeconds(olds.ttl) !== ttlSeconds(ttl))
       ) {
         return { action: "replace" } as const;
       }
@@ -278,7 +307,7 @@ export const ServiceTokenProvider = () =>
         observed
           ? Effect.succeed(observed)
           : planetscale
-              .createServiceToken({ organization, name })
+              .createServiceToken({ organization, name, ttl: ttlSeconds(news.ttl) })
               // A retried create can lose the only response containing the secret.
               .pipe(planetscale.Retry.none),
         Effect.fn(function* (live) {
@@ -296,6 +325,7 @@ export const ServiceTokenProvider = () =>
             database,
             accesses: ordered(news.accesses),
             token,
+            expiresAt: live.expires_at ?? undefined,
           };
         }),
         (live, exit) =>
@@ -332,6 +362,12 @@ const organizationOf = Effect.fnUntraced(function* (props: ServiceTokenProps) {
 const tokenName = (id: string, instanceId: string, prefix: string | undefined) =>
   createPhysicalName({ id, instanceId, prefix: prefix === undefined ? undefined : `${prefix}-` });
 
+/** PlanetScale's longest service token lifetime: one (Gregorian) year. */
+const maxTtlSeconds = 31_556_952;
+
+const ttlSeconds = (ttl: Duration.Input | undefined) =>
+  ttl === undefined ? maxTtlSeconds : Math.round(Duration.toSeconds(Duration.fromInputUnsafe(ttl)));
+
 const ordered = <A extends string>(accesses: readonly A[]) => Array.dedupe(accesses).toSorted();
 
 const getToken = (organization: string, id: string) =>
@@ -353,8 +389,8 @@ const instanceTokens = Effect.fnUntraced(function* (
   return yield* planetscale.listServiceTokens.items({ organization }).pipe(
     Stream.runCollect,
     Effect.map((tokens) =>
-      Array.fromIterable(tokens).flatMap(({ id, name }) =>
-        name?.endsWith(suffix) ? [{ id, name }] : [],
+      Array.fromIterable(tokens).flatMap(({ id, name, expires_at }) =>
+        name?.endsWith(suffix) ? [{ id, name, expiresAt: expires_at ?? undefined }] : [],
       ),
     ),
   );

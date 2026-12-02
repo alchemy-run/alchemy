@@ -120,12 +120,15 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          const program = (accesses: readonly Planetscale.ServiceTokenDatabaseAccess[]) =>
+          const program = (
+            accesses: readonly Planetscale.ServiceTokenDatabaseAccess[],
+            ttl?: Planetscale.ServiceTokenProps["ttl"],
+          ) =>
             Effect.gen(function* () {
               const database = yield* Planetscale.PostgresDatabase("Database", {
                 clusterSize: "PS_10",
               });
-              const token = yield* Planetscale.ServiceToken("Token", { database, accesses });
+              const token = yield* Planetscale.ServiceToken("Token", { database, accesses, ttl });
               return { database, token };
             });
 
@@ -134,6 +137,8 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           );
           expect(token.database).toBe(database.name);
           expect(Redacted.value(token.token).length).toBeGreaterThan(0);
+          // PlanetScale requires an expiry; the default is its one-year maximum.
+          expect(daysUntil(token.expiresAt)).toBeGreaterThan(364);
           expect(yield* grants(database.organization, token.id)).toEqual(
             ["connect_branch", "read_branch", "read_database"].map((access) => ({
               access,
@@ -154,13 +159,32 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             })),
           );
 
-          yield* stack.destroy();
+          // An expiry can't change in place: a new `ttl` mints a replacement
+          // with the same grants and revokes the previous token.
+          const { token: shortLived } = yield* stack.deploy(
+            program(["read_database", "write_branch_vschema"], "1 day"),
+          );
+          expect(shortLived.id).not.toBe(token.id);
+          expect(daysUntil(shortLived.expiresAt)).toBeGreaterThan(0.9);
+          expect(daysUntil(shortLived.expiresAt)).toBeLessThan(1.1);
           expect(yield* exists(database.organization, token.id)).toBe(false);
+          expect(yield* grants(database.organization, shortLived.id)).toEqual(
+            ["read_database", "write_branch_vschema"].map((access) => ({
+              access,
+              resource: { type: "Database", name: database.name },
+            })),
+          );
+
+          yield* stack.destroy();
+          expect(yield* exists(database.organization, shortLived.id)).toBe(false);
         }),
       { timeout: 900_000 },
     );
   },
 );
+
+const daysUntil = (expiresAt: string | undefined) =>
+  (Date.parse(expiresAt ?? "") - Date.now()) / 86_400_000;
 
 const grants = Effect.fn(function* (organization: string, id: string) {
   const response = yield* ps.listServiceTokenAccesses({ organization, id });
