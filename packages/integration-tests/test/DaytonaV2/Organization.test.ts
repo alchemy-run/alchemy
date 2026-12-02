@@ -15,8 +15,14 @@ const find = (orgId: string) =>
 
 // Control-plane resources need a user session; a project API key can't manage
 // them (the provider fails with UserSessionRequired). Set DAYTONA_JWT_TOKEN and
-// DAYTONA_PROJECT_ID to run this.
-test.provider.skipIf(!process.env.DAYTONA_JWT_TOKEN)(
+// DAYTONA_PROJECT_ID to run these.
+const session = !!process.env.DAYTONA_JWT_TOKEN;
+// Creating organizations is a plan entitlement. Set DAYTONA_TEST_ORGANIZATIONS=1
+// on an entitled plan to run the lifecycle; otherwise the probe below pins the
+// typed rejection.
+const createOrgs = !!process.env.DAYTONA_TEST_ORGANIZATIONS;
+
+test.provider.skipIf(!session || !createOrgs)(
   "create a v2 organization with a custom role, destroy both",
   (stack) =>
     Effect.gen(function* () {
@@ -43,6 +49,20 @@ test.provider.skipIf(!process.env.DAYTONA_JWT_TOKEN)(
 
       yield* stack.destroy();
       expect(yield* find(created.org.orgId)).toBeUndefined();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);
+
+test.provider.skipIf(!session || createOrgs)(
+  "a plan without organization creation rejects one with EntitlementRequired",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const refused = yield* stack
+        .deploy(DaytonaV2.Organization("TestOrg", { previewWarningDisabled: true }))
+        .pipe(Effect.flip);
+      expect(refused).toBeInstanceOf(organizations.EntitlementRequired);
+      yield* stack.destroy();
     }),
   { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
 );

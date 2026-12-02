@@ -1,6 +1,7 @@
 import * as apiKeys from "@distilled.cloud/daytona-v2/api_keys";
 import { Credentials } from "@distilled.cloud/daytona-v2/Credentials";
 import * as organizations from "@distilled.cloud/daytona-v2/organizations";
+import * as projects from "@distilled.cloud/daytona-v2/projects";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { AuthContext } from "../Credentials.ts";
@@ -95,6 +96,11 @@ export const currentApiKeyContext = Effect.gen(function* () {
   };
 });
 
+const organizationOfProject = (projectId: string) =>
+  withControlPlaneAuth("DaytonaV2.getProject")(
+    projects.getProject({ project_id: projectId }).pipe(Effect.map((p) => p.org_id)),
+  );
+
 const resolveSoleOrganization = withControlPlaneAuth("DaytonaV2.listOrgs")(
   Effect.gen(function* () {
     const page = yield* organizations.listOrgs({ limit: 2 });
@@ -105,8 +111,8 @@ const resolveSoleOrganization = withControlPlaneAuth("DaytonaV2.listOrgs")(
 
 /**
  * The organization the credentials act on:
- * - For `jwt` profiles: `DAYTONA_ORGANIZATION_ID` if set, else the sole org
- *   from `listOrgs` (using raw `user_jwt`).
+ * - For `jwt` profiles: `DAYTONA_ORGANIZATION_ID` if set, else the org of the
+ *   session's project (`DAYTONA_PROJECT_ID`), else the sole org from `listOrgs`.
  * - For `apiKey` profiles: `GET /api-keys/current` (never swallowing 401/403).
  * - For raw custom `Credentials` layers: tries `GET /api-keys/current`, falling
  *   back to `listOrgs` on `NotFound`/`Unauthorized`/`Forbidden` (an invalid
@@ -118,6 +124,9 @@ export const currentOrganizationId = Effect.gen(function* () {
     const ctx = yield* authOpt.value;
     if (ctx.orgId !== undefined) return ctx.orgId;
     if (ctx.kind === "jwt") {
+      // A user can belong to several organizations, but a project belongs to
+      // exactly one: when the session names its project, ask the project.
+      if (ctx.projectId !== undefined) return yield* organizationOfProject(ctx.projectId);
       return yield* resolveSoleOrganization;
     }
     if (ctx.isOrgKey) {

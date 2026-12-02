@@ -4,7 +4,6 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
@@ -129,14 +128,10 @@ export const waitForSnapshot = (idOrName: string) =>
   });
 
 export const deleteSnapshotById = Effect.fn(function* (idOrName: string) {
-  yield* snapshots.deleteSnapshot({ id: idOrName }).pipe(
-    Effect.catchTag("NotFound", () => Effect.void),
-    Effect.retry({
-      while: (e) => e._tag === "SandboxTransitionInProgress",
-      schedule: Schedule.spaced("3 seconds"),
-      times: 10,
-    }),
-  );
+  // The SDK itself retries `SandboxTransitionInProgress` (409, honouring Retry-After).
+  yield* snapshots
+    .deleteSnapshot({ id: idOrName })
+    .pipe(Effect.catchTag("NotFound", () => Effect.void));
   yield* waitUntilGone(
     "snapshot",
     idOrName,
