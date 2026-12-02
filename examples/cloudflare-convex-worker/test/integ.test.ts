@@ -7,7 +7,9 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -26,10 +28,15 @@ test(
     const ready = yield* Test.getWhenReady(url);
     expect(ready.status).toBe(200);
 
-    const response = yield* HttpClient.execute(
+    // A fresh workers.dev URL answers from some edges before others: the GET
+    // above can be served while this POST still gets the edge's 404 page.
+    const messages = (yield* HttpClient.execute(
       HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText("hello")),
-    );
-    const messages = (yield* response.json) as Array<{ body: string }>;
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.json),
+      Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 8 }),
+    )) as Array<{ body: string }>;
     expect(messages.map((message) => message.body)).toContain("hello");
   }),
   { timeout: 120_000 },
