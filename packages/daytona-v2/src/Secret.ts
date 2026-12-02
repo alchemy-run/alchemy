@@ -188,7 +188,7 @@ export const ensureSecret = Effect.fn(function* (input: {
     return toSecretAttributes(current, valueHash);
   }
   // Daytona v2 requires `value` whenever `allowed_domains` widens beyond the
-  // stored scope, so send `value` whenever domains or value changed.
+  // stored scope.
   const updated = yield* secrets.updateSecret({
     name: current.name,
     // Always send the value: a metadata-only patch would otherwise record a new

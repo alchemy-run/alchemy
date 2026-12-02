@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -159,11 +160,27 @@ export const getVolume = (idOrName: string) =>
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
+/** Like {@link getVolume}, but never falls back to a volume *named* after the id. */
+export const getVolumeById = (id: string) =>
+  volumes.getVolume({ id, id_only: true }).pipe(
+    Effect.map((v) => (isLive(v) ? v : undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
+  );
+
+/** A protected volume is in `error`; recovering it would delete it. */
+export class ProtectedVolumeErrored extends Data.TaggedError("DaytonaV2.ProtectedVolumeErrored")<{
+  readonly volumeId: string;
+}> {
+  override get message() {
+    return `Daytona v2 volume ${this.volumeId} is in error and protected from deletion; delete it yourself or lift the protection`;
+  }
+}
+
 export const waitForVolume = (id: string) =>
   waitForStatus({
     kind: "volume",
     id,
-    observe: volumes.getVolume({ id }),
+    observe: volumes.getVolume({ id, id_only: true }),
     want: ["ready"],
     fail: ["error", "deleted"],
     reason: (v) => v.error,
@@ -254,7 +271,7 @@ export const deleteVolumeById = Effect.fn(function* (
   id: string,
   options: { readonly wait: boolean } = { wait: true },
 ) {
-  yield* volumes.deleteVolume({ id }).pipe(
+  yield* volumes.deleteVolume({ id, id_only: true }).pipe(
     Effect.catchTag("NotFound", () => Effect.void),
     Effect.retry({
       while: (e) => options.wait && (e._tag === "Conflict" || e._tag === "BucketNotEmpty"),
@@ -267,7 +284,7 @@ export const deleteVolumeById = Effect.fn(function* (
   yield* waitUntilGone(
     "volume",
     id,
-    volumes.getVolume({ id }).pipe(
+    volumes.getVolume({ id, id_only: true }).pipe(
       Effect.map((v) => v.status !== "deleted"),
       Effect.catchTag("NotFound", () => Effect.succeed(false)),
     ),
@@ -303,7 +320,7 @@ export const VolumeProvider = () =>
           !deepEqual(comparableBucket(props.bucket), comparableBucket(olds.bucket));
         // A volume in `error` never recovers. Plan it as a replacement so
         // mounts pick up the new volume id instead of the dead one.
-        const errored = (yield* getVolume(output.volumeId))?.status === "error";
+        const errored = (yield* getVolumeById(output.volumeId))?.status === "error";
         if (name !== output.name || typeChanged || sizeChanged || bucketChanged || errored) {
           return { action: "replace", deleteFirst: errored || name === output.name } as const;
         }
@@ -314,7 +331,7 @@ export const VolumeProvider = () =>
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
         const name = yield* resolveName(id, olds?.name, output?.name);
-        const byId = output ? yield* getVolume(output.volumeId) : undefined;
+        const byId = output ? yield* getVolumeById(output.volumeId) : undefined;
         const found = byId ?? (yield* getVolume(name));
         if (found === undefined) return undefined;
         const attrs = toVolumeAttributes(found);
@@ -323,18 +340,22 @@ export const VolumeProvider = () =>
           ? attrs
           : unownedUnlessPrevious(attrs, previous, "volumeId");
       }),
-      reconcile: Effect.fn(function* ({ id, news, output }) {
+      reconcile: Effect.fn(function* ({ id, news, output, protected: isProtected }) {
         const name = yield* resolveName(id, news.name, output?.name);
-        let byId = output ? yield* getVolume(output.volumeId) : undefined;
+        let byId = output ? yield* getVolumeById(output.volumeId) : undefined;
         // A volume of ours in `error` never recovers: delete it and recreate.
         if (byId?.status === "error") {
+          if (isProtected) return yield* new ProtectedVolumeErrored({ volumeId: byId.id });
           yield* deleteVolumeById(byId.id);
           byId = undefined;
         }
         const ownedByName = yield* isOwnedName(id, name, false);
         if (byId === undefined && ownedByName) {
           const byName = yield* getVolume(name);
-          if (byName?.status === "error") yield* deleteVolumeById(byName.id);
+          if (byName?.status === "error") {
+            if (isProtected) return yield* new ProtectedVolumeErrored({ volumeId: byName.id });
+            yield* deleteVolumeById(byName.id);
+          }
         }
         const volume =
           byId && byId.name === name

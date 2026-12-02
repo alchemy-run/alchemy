@@ -77,7 +77,11 @@ export const SandboxPortProvider = () =>
       stables: ["sandboxId", "port", "url", "createdAt"],
       list: () => Effect.succeed([]),
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // The sandbox id is stable, so an unresolved one means the sandbox is
+        // being replaced; replace the port too so its URL isn't reported stable.
+        if (!isResolved((news as SandboxPortProps).sandbox)) return { action: "replace" } as const;
+        if (!isResolved(news)) return undefined;
         const sandboxId = resolved(news.sandbox).sandboxId;
         if (sandboxId !== output.sandboxId || news.port !== output.port) {
           return { action: "replace" } as const;

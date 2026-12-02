@@ -523,6 +523,15 @@ export class VolumeMountedTwice extends Data.TaggedError("DaytonaV2.VolumeMounte
   }
 }
 
+/** A protected sandbox failed; recovering it would delete it. */
+export class ProtectedSandboxFailed extends Data.TaggedError("DaytonaV2.ProtectedSandboxFailed")<{
+  readonly sandboxId: string;
+}> {
+  override get message() {
+    return `Daytona v2 sandbox ${this.sandboxId} failed and is protected from deletion; delete it yourself or lift the protection`;
+  }
+}
+
 /** Stopping or pausing requires a persistent sandbox (`persistent: true`). */
 export class NonPersistentStateUnsupported extends Data.TaggedError(
   "DaytonaV2.NonPersistentStateUnsupported",
@@ -1079,6 +1088,14 @@ export const SandboxProvider = () =>
           const mountsResolved =
             known(props.mounts) &&
             (Array.isArray(newBindings) ? known(newBindings) : newBindings === undefined);
+          // A mounted volume's id is stable, so an unresolved one means the
+          // volume is being created or replaced. Mounts are fixed at create.
+          const mountsPending =
+            !known(props.mounts) ||
+            (Array.isArray(newBindings) &&
+              (newBindings as ReadonlyArray<{ data?: { mounts?: unknown } } | undefined>).some(
+                (b) => b?.data?.mounts !== undefined && !known(b.data.mounts),
+              ));
           const mountsChanged =
             olds !== undefined &&
             mountsResolved &&
@@ -1158,11 +1175,15 @@ export const SandboxProvider = () =>
               installLinesOf(caps),
               installLinesOf(capabilitiesOf(activeBindings(oldBindings ?? []))),
             );
-          // A sandbox that failed never recovers. Plan it as a replacement so
-          // dependents pick up the new sandbox id instead of the dead one.
-          const failed = (yield* getSandbox(output.sandboxId))?.status === "failed";
-          if (replace || installChanged || failed) {
-            return { action: "replace", deleteFirst: failed || name === output.name } as const;
+          // A sandbox that failed or was lost never recovers. Plan it as a
+          // replacement so dependents pick up the new sandbox id, not the dead one.
+          const liveStatus = yield* sandboxes.getSandbox({ sandbox_id: output.sandboxId }).pipe(
+            Effect.map((s) => s.status),
+            Effect.catchTag("NotFound", () => Effect.undefined),
+          );
+          const dead = liveStatus === "failed" || liveStatus === "lost";
+          if (replace || installChanged || dead || mountsPending) {
+            return { action: "replace", deleteFirst: dead || name === output.name } as const;
           }
           if (typeof props.main === "string") {
             const { hash } = yield* bundleProgram({ ...props, main: props.main });
@@ -1198,7 +1219,16 @@ export const SandboxProvider = () =>
             ? attrs
             : unownedUnlessPrevious(attrs, previous, "sandboxId");
         }),
-        reconcile: Effect.fn(function* ({ id, instanceId, olds, news, output, bindings, session }) {
+        reconcile: Effect.fn(function* ({
+          id,
+          instanceId,
+          olds,
+          news,
+          output,
+          bindings,
+          session,
+          protected: isProtected,
+        }) {
           const mounts = allMounts(news, bindings);
           for (const m of mounts) {
             const paths = mounts.filter((o) => o.volumeId === m.volumeId).map((o) => o.path);
@@ -1235,6 +1265,7 @@ export const SandboxProvider = () =>
           // it and create afresh under a new idempotency key, so Daytona can't
           // hand back the failed one.
           if (current?.status === "failed") {
+            if (isProtected) return yield* new ProtectedSandboxFailed({ sandboxId: current.id });
             yield* deleteSandboxById(current.id);
             createIdempotencyKey = `${instanceId}:${current.id}`;
             current = undefined;
@@ -1379,8 +1410,9 @@ export const SandboxProvider = () =>
             derivedImage = current.image.id;
           }
 
-          // Preflight port ownership on routine updates (`olds !== undefined && output !== undefined`)
-          // BEFORE ANY write (labels, network, secrets, lifecycle, program, or ports), so a collision
+          // Preflight port ownership on routine updates that reuse the saved sandbox
+          // (`olds` and `output` set, same sandbox id) BEFORE ANY write (labels, network,
+          // secrets, lifecycle, program, or ports), so a collision
           // with a standalone `DaytonaV2.SandboxPort` fails with zero mutations while cold `--adopt`
           // and crashed-create recovery (`olds === undefined`) can still claim their ports.
           const previousManagedPorts = output?.managedPorts;
