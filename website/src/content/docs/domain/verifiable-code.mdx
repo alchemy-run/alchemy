@@ -1102,8 +1102,8 @@ Match.value(a).pipe(
     (n) => n * 2,
   ),
   Match.whenFilter(
-    (n) => (n < 0 ? Result.succeed(String(n)) : Result.fail(n)),
-    (text) => text.length,
+    (n) => (n < 0 ? Result.succeed({ under: n }) : Result.fail(n)),
+    (found) => found.under - 1,
   ),
   Match.orElse(() => -1),
 );

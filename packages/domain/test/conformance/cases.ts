@@ -448,7 +448,7 @@ const base: ReadonlyArray<Group> = [
       `Match.value({ kind: a > b ? "x" : "y" }).pipe(Match.discriminatorsExhaustive("kind")({ x: () => 1, y: () => 2 }))`,
       `Match.type().pipe(Match.when({ n: 1 }, () => "one"), Match.not({ n: 0 }, () => "some"), Match.orElse(() => "none"))({ n: a })`,
       `Match.value({ n: a, m: b }).pipe(Match.whenAnd({ n: 1 }, { m: -1 }, () => "both"), Match.whenOr({ n: 0 }, { n: 4 }, () => "either"), Match.orElse(() => "neither"))`,
-      `Match.value(a).pipe(Match.whenFilter(Filter.fromPredicate((n) => n > b), (n) => n * 2), Match.whenFilter((n) => (n < 0 ? Result.succeed(String(n)) : Result.fail(n)), (text) => text.length), Match.orElse(() => -1))`,
+      `Match.value(a).pipe(Match.whenFilter(Filter.fromPredicate((n) => n > b), (n) => n * 2), Match.whenFilter((n) => (n < 0 ? Result.succeed({ under: n }) : Result.fail(n)), (found) => found.under - 1), Match.orElse(() => -1))`,
       `Match.valueTags({ _tag: a > 0 ? "Up" : "Down" }, { Up: () => 1, Down: () => 2 })`,
       `Match.typeTags()({ Up: () => 1, Down: () => 2 })({ _tag: a > 0 ? "Up" : "Down" })`,
       `Match.value(a > 0 ? a : null).pipe(Match.when(Match.defined, (n) => n), Match.when(Match.any, () => -1), Match.exhaustive)`,
