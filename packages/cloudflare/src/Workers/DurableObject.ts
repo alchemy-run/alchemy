@@ -448,23 +448,42 @@ export type InlineDurableObjectProps = Pick<
   "className" | "renamedFrom" | "transferredFrom" | "errors"
 >;
 
-const RetiringKey: unique symbol = Symbol.for("alchemy/cloudflare/DurableObject/retiring");
+const HostingKey: unique symbol = Symbol.for("alchemy/cloudflare/DurableObject/hosting");
+
+/** How a host declares a class beyond its props. @internal */
+interface Hosting {
+  /** `false`: the class binds no row of its own (see {@link retiringClass}). */
+  readonly bind: boolean;
+  /** Classes its export says it retires (see {@link retiresClasses}). */
+  readonly retiring?: ReadonlyArray<RetiringClass>;
+}
+
+const hostingOf = (props: InlineDurableObjectProps | undefined): Hosting =>
+  (props as { readonly [HostingKey]?: Hosting } | undefined)?.[HostingKey] ?? { bind: true };
 
 /**
- * Inline props that declare a class the Worker keeps only while its objects
- * move out (see `DurableObjectRetirement`): it binds no row of its own, and
- * its export carries `retiring`. The Worker deploy binds it only while the
- * Worker has it, and leaves it out otherwise.
+ * Inline props of a class the Worker keeps only while its objects move out
+ * (see `DurableObjectRetirement`): it binds no row of its own. The class that
+ * retires it lists it ({@link retiresClasses}), and the Worker deploy binds it
+ * only while the Worker has it.
  *
  * @internal
  */
-export const retiringClass = (
+export const retiringClass = (props: InlineDurableObjectProps): InlineDurableObjectProps =>
+  ({ ...props, [HostingKey]: { ...hostingOf(props), bind: false } }) as InlineDurableObjectProps;
+
+/**
+ * Inline props of a class whose export lists the classes it retires. The
+ * list is the caller's, read when the Worker deploys: it may still grow while
+ * the Worker is built.
+ *
+ * @internal
+ */
+export const retiresClasses = (
   props: InlineDurableObjectProps,
   retiring: ReadonlyArray<RetiringClass>,
-): InlineDurableObjectProps => ({ ...props, [RetiringKey]: retiring }) as InlineDurableObjectProps;
-
-const retiringOfProps = (props: InlineDurableObjectProps | undefined) =>
-  (props as { readonly [RetiringKey]?: ReadonlyArray<RetiringClass> } | undefined)?.[RetiringKey];
+): InlineDurableObjectProps =>
+  ({ ...props, [HostingKey]: { ...hostingOf(props), retiring } }) as InlineDurableObjectProps;
 
 export class DurableObjectScope extends Context.Service<DurableObjectScope, DurableObject>()(
   "Cloudflare.DurableObject",
@@ -1494,7 +1513,7 @@ export const DurableObject: DurableObjectClass = taggedFunction(
         const worker = yield* Worker;
 
         // A retiring class is bound by the deploy, and only while the Worker has it.
-        if (retiringOfProps(classProps) === undefined)
+        if (hostingOf(classProps).bind)
           yield* worker.bind`${namespace}`({
             bindings: [
               {
@@ -1574,9 +1593,9 @@ export const DurableObject: DurableObjectClass = taggedFunction(
         // during plan time, the constructor is evaluated with a mock
         // DurableObjectState to trigger discovery of bindings
         Context.make(DurableObjectState, fromDurableObjectState({ storage: {} } as any)),
-        retiringOfProps(classProps) === undefined
+        hostingOf(classProps).retiring === undefined
           ? {}
-          : { [RETIRING_FIELD]: retiringOfProps(classProps) },
+          : { [RETIRING_FIELD]: hostingOf(classProps).retiring },
       );
       return self;
     });

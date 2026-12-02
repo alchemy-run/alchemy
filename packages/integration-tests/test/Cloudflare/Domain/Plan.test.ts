@@ -37,17 +37,18 @@ describe(
               .map((binding) => binding.sid)
               .filter((sid) => sid.startsWith("Counters.")),
           ).toEqual(["Counters.Domain", "Counters.DomainBackfill"]);
-          // The old classes are still exported, each saying what it retires, for a deploy
-          // whose Worker has them.
-          expect(exports["Counters.CounterAggregate"]).toMatchObject({
+          // The old classes are still exported, with no binding: the model's class lists
+          // what it retires, for a deploy whose Worker has them.
+          expect(exports["Counters.CounterAggregate"]).toMatchObject({ kind: "durableObject" });
+          expect(exports["Counters.Domain"]).toMatchObject({
             kind: "durableObject",
-            retiring: [
+            retiring: expect.arrayContaining([
               expect.objectContaining({
                 group: "Counters",
                 className: "Counters.CounterAggregate",
                 binding: "Counters.CounterAggregate",
               }),
-            ],
+            ]),
           });
           yield* stack.destroy();
         }),
