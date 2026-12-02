@@ -70,12 +70,66 @@ const count = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
   );
 
 /**
- * A Lambda function in the bucket's Region whose S3 bindings run in a
- * Lambda Web Function gateway. One request writes an object and reads it
- * back four ways: the put and get bindings (through the gateway), a
- * presigned URL (straight to S3), and the same presigned request through
- * the gateway's proxy.
+ * One transfer a request (`?op=`): the put and get bindings (through the
+ * gateway), a presigned URL (straight to S3), or the same presigned request
+ * through the gateway's proxy.
  */
+export const benchProgram = Effect.gen(function* () {
+  const bucket = yield* Objects;
+  const put = yield* AWS.S3.PutObject(bucket);
+  const get = yield* AWS.S3.GetObject(bucket);
+  const presign = yield* AWS.S3.PresignGetObject(bucket);
+  const remote = yield* BucketOrigin(bucket);
+  return {
+    fetch: Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      const request = yield* HttpServerRequest;
+      // One transfer a request, named by the query.
+      const op = new URL(request.url, "http://bench").searchParams.get("op");
+      const transfers = {
+        // S3 refuses a body of unknown length, so the object is sent whole.
+        put: put({ Key: "bench.bin", Body: new Uint8Array(SIZE).fill(7) }).pipe(Effect.as(SIZE)),
+        get: Effect.flatMap(get({ Key: "bench.bin" }), (object) => count(object.Body!)),
+        presigned: Effect.flatMap(presign({ key: "bench.bin" }), (signed) =>
+          client.get(signed).pipe(Effect.flatMap((response) => count(response.stream))),
+        ),
+        proxied: Effect.gen(function* () {
+          const signed = new URL(yield* presign({ key: "bench.bin" }));
+          const origin = yield* remote.origin;
+          const response = yield* client.execute(
+            HttpClientRequest.get(`${origin.url}${signed.pathname}${signed.search}`).pipe(
+              HttpClientRequest.setHeaders(origin.headers),
+            ),
+          );
+          return yield* count(response.stream);
+        }),
+      };
+      if (op === null || !Object.hasOwn(transfers, op)) {
+        return HttpServerResponse.text(`no transfer ${op}`, { status: 404 });
+      }
+      return yield* HttpServerResponse.json(
+        yield* timed(transfers[op as keyof typeof transfers] as Effect.Effect<number>),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(FetchHttpClient.layer),
+      Effect.catchCause((cause) =>
+        Effect.succeed(HttpServerResponse.text(Cause.pretty(cause), { status: 500 })),
+      ),
+    ),
+  };
+});
+
+/** The bindings the bench calls, over the gateway `gateway` provides. */
+export const benchBindings = <E, R>(gateway: Layer.Layer<Gateway.Gateway, E, R>) =>
+  Layer.mergeAll(
+    AWS.S3.PutObjectHttp,
+    AWS.S3.GetObjectHttp,
+    AWS.S3.PresignGetObjectHttp,
+    BucketOriginLive,
+  ).pipe(Layer.provide(gateway));
+
+/** A Lambda function in the bucket's Region whose bindings run in a Lambda Web Function gateway. */
 export default class S3Bench extends AWS.Lambda.Function<S3Bench>()(
   "GatewayS3Bench",
   {
@@ -84,58 +138,5 @@ export default class S3Bench extends AWS.Lambda.Function<S3Bench>()(
     memorySize: 2048,
     functionUrl: true,
   },
-  Effect.gen(function* () {
-    const bucket = yield* Objects;
-    const put = yield* AWS.S3.PutObject(bucket);
-    const get = yield* AWS.S3.GetObject(bucket);
-    const presign = yield* AWS.S3.PresignGetObject(bucket);
-    const remote = yield* BucketOrigin(bucket);
-    return {
-      fetch: Effect.gen(function* () {
-        const client = yield* HttpClient.HttpClient;
-        const request = yield* HttpServerRequest;
-        // One transfer a request, named by the query.
-        const op = new URL(request.url, "http://bench").searchParams.get("op");
-        const transfers = {
-          // S3 refuses a body of unknown length, so the object is sent whole.
-          put: put({ Key: "bench.bin", Body: new Uint8Array(SIZE).fill(7) }).pipe(Effect.as(SIZE)),
-          get: Effect.flatMap(get({ Key: "bench.bin" }), (object) => count(object.Body!)),
-          presigned: Effect.flatMap(presign({ key: "bench.bin" }), (signed) =>
-            client.get(signed).pipe(Effect.flatMap((response) => count(response.stream))),
-          ),
-          proxied: Effect.gen(function* () {
-            const signed = new URL(yield* presign({ key: "bench.bin" }));
-            const origin = yield* remote.origin;
-            const response = yield* client.execute(
-              HttpClientRequest.get(`${origin.url}${signed.pathname}${signed.search}`).pipe(
-                HttpClientRequest.setHeaders(origin.headers),
-              ),
-            );
-            return yield* count(response.stream);
-          }),
-        };
-        if (op === null || !Object.hasOwn(transfers, op)) {
-          return HttpServerResponse.text(`no transfer ${op}`, { status: 404 });
-        }
-        return yield* HttpServerResponse.json(
-          yield* timed(transfers[op as keyof typeof transfers] as Effect.Effect<number>),
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(FetchHttpClient.layer),
-        Effect.catchCause((cause) =>
-          Effect.succeed(HttpServerResponse.text(Cause.pretty(cause), { status: 500 })),
-        ),
-      ),
-    };
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        AWS.S3.PutObjectHttp,
-        AWS.S3.GetObjectHttp,
-        AWS.S3.PresignGetObjectHttp,
-        BucketOriginLive,
-      ).pipe(Layer.provide(AWS.Lambda.SandboxGateway)),
-    ),
-  ),
+  benchProgram.pipe(Effect.provide(benchBindings(AWS.Lambda.SandboxGateway))),
 ) {}
