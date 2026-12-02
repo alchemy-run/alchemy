@@ -275,6 +275,11 @@ export interface SandboxAttributes {
   program: ProgramState | undefined;
   /** Derived image built for `alchemy/Mount` capabilities, deleted with the sandbox. */
   derivedImage: string | undefined;
+  /**
+   * Volumes the sandbox was created with. Daytona fixes mounts at create and
+   * doesn't report them back, so this is what the sandbox actually mounts.
+   */
+  mounts?: SandboxVolumeBinding[] | undefined;
 }
 
 export type Sandbox = Resource<
@@ -584,6 +589,7 @@ export const toSandboxAttributes = (
     readonly url?: string | undefined;
     readonly program?: ProgramState | undefined;
     readonly derivedImage?: string | undefined;
+    readonly mounts?: SandboxVolumeBinding[] | undefined;
   },
 ): SandboxAttributes => ({
   sandboxId: s.id,
@@ -608,7 +614,23 @@ export const toSandboxAttributes = (
   url: extras?.url,
   program: extras?.program,
   derivedImage: extras?.derivedImage,
+  mounts: extras?.mounts,
 });
+
+/** Order- and shape-insensitive identity of a mount list, for comparing with saved state. */
+const mountKeys = (mounts: ReadonlyArray<SandboxVolumeBinding>) =>
+  mounts
+    .map((m) => `${m.volumeId}:${m.path}:${m.subpath ?? ""}:${m.readOnly ? "ro" : "rw"}`)
+    .sort();
+
+/** A reused sandbox's mounts differ from the desired ones; mounts are fixed at create. */
+export class SandboxMountsChanged extends Data.TaggedError("DaytonaV2.SandboxMountsChanged")<{
+  readonly sandboxId: string;
+}> {
+  override get message() {
+    return `Daytona v2 sandbox ${this.sandboxId} mounts a volume that changed or was replaced; mounts are fixed at create, so deploy again to replace the sandbox`;
+  }
+}
 
 const validateSnapshotProps = (
   props: SandboxProps,
@@ -1091,7 +1113,7 @@ export const SandboxProvider = () =>
             known(props.mounts) &&
             (Array.isArray(newBindings)
               ? (newBindings as ReadonlyArray<{ data?: { mounts?: unknown } } | undefined>).every(
-                  (b) => known(b) && (b?.data?.mounts === undefined || known(b.data.mounts)),
+                  (b) => b?.data?.mounts === undefined || known(b.data.mounts),
                 )
               : newBindings === undefined);
           // A mounted volume's id is stable, so an unresolved one in props means
@@ -1099,13 +1121,18 @@ export const SandboxProvider = () =>
           // (Binding mounts aren't checked here: a binding cycle's first pass
           // always sees them unresolved.)
           const mountsPending = !known(props.mounts);
+          // Compare with what the sandbox actually mounts (saved at create) when
+          // known: after a mounted volume is replaced, the old bindings already
+          // carry the new id while the sandbox still mounts the old one.
+          const desiredMounts = mountsResolved
+            ? allMounts(props, Array.isArray(newBindings) ? newBindings : [])
+            : undefined;
           const mountsChanged =
-            olds !== undefined &&
-            mountsResolved &&
-            !deepEqual(
-              allMounts(props, Array.isArray(newBindings) ? newBindings : []),
-              allMounts(olds, oldBindings ?? []),
-            );
+            desiredMounts !== undefined &&
+            (output.mounts !== undefined
+              ? !deepEqual(mountKeys(desiredMounts), mountKeys(output.mounts))
+              : olds !== undefined &&
+                !deepEqual(desiredMounts, allMounts(olds, oldBindings ?? [])));
           const replace =
             name !== output.name ||
             classChanged ||
@@ -1223,6 +1250,7 @@ export const SandboxProvider = () =>
             url: isSameId ? output.url : undefined,
             program: isSameId ? output.program : undefined,
             derivedImage: isSameId ? output.derivedImage : undefined,
+            mounts: isSameId ? output.mounts : undefined,
           });
           return (yield* hasAlchemyLabels(id, found.labels))
             ? attrs
@@ -1278,6 +1306,16 @@ export const SandboxProvider = () =>
             yield* deleteSandboxById(current.id);
             createIdempotencyKey = `${instanceId}:${current.id}`;
             current = undefined;
+          }
+          // Mounts are fixed at create: never report a reused sandbox as converged
+          // while it still mounts something else (e.g. a since-replaced volume).
+          const reused = current !== undefined && current.id === output?.sandboxId;
+          if (
+            reused &&
+            output?.mounts !== undefined &&
+            !deepEqual(mountKeys(mounts), mountKeys(output.mounts))
+          ) {
+            return yield* new SandboxMountsChanged({ sandboxId: output.sandboxId });
           }
 
           const recoverConflict = <E>(err: E) =>
@@ -1606,6 +1644,9 @@ export const SandboxProvider = () =>
             url,
             program,
             derivedImage,
+            // A reused sandbox keeps the mounts it was created with (an adopted
+            // one, whose mounts we never saw, is assumed to match).
+            mounts: reused ? (output?.mounts ?? mounts) : mounts,
           });
         }),
         delete: Effect.fn(function* ({ output }) {

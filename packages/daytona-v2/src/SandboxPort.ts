@@ -79,10 +79,10 @@ export const SandboxPortProvider = () =>
       diff: Effect.fn(function* ({ news, output }) {
         if (output === undefined) return undefined;
         const props = news as SandboxPortProps;
-        // The port is the identity: compare it on its own, whatever else is pending.
-        if (!isResolved(props.port) || props.port !== output.port) {
-          return { action: "replace" } as const;
-        }
+        // A pending port may resolve to anything: update, keeping nothing stable.
+        // Reconcile removes the old exposure if the identity moved.
+        if (!isResolved(props.port)) return { action: "update", stables: [] } as const;
+        if (props.port !== output.port) return { action: "replace" } as const;
         // The sandbox id is stable, so an unresolved one means the sandbox is
         // being replaced. Update in place and keep only `port` stable: reconcile
         // exposes the port on the new sandbox, and the old one takes its ports along.
@@ -107,8 +107,15 @@ export const SandboxPortProvider = () =>
         }
         return Unowned(attrs);
       }),
-      reconcile: Effect.fn(function* ({ news }) {
+      reconcile: Effect.fn(function* ({ news, output }) {
         const sandboxId = resolved(news.sandbox).sandboxId;
+        // Planned as an update while the target was pending, the port may have
+        // moved: remove the old exposure so it doesn't leak.
+        if (output !== undefined && (output.sandboxId !== sandboxId || output.port !== news.port)) {
+          yield* previews
+            .deleteSandboxPort({ sandbox_id: output.sandboxId, port: output.port })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }
         const desiredPublic = news.public ?? false;
         const current = yield* previews
           .getSandboxPort({ sandbox_id: sandboxId, port: news.port })
