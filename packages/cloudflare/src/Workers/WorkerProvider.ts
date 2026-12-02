@@ -5867,12 +5867,14 @@ export const LiveWorkerProvider = () =>
           const live = retiring.filter(({ className }) => deployedClasses.has(className));
           if (live.length === 0) return yield* upload(unknown, observed);
           const declaredBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          // One row per class, under the binding's name: the Worker's classes
+          // are tracked by row, as they were when each was a binding of its own.
           withRetiring = [
             ...bindings,
-            {
-              sid: "alchemy:retiring",
-              data: { bindings: [...retiringBindings(live, declaredBindings)] },
-            },
+            ...retiringBindings(live, declaredBindings).map((binding) => ({
+              sid: binding.name,
+              data: { bindings: [binding] },
+            })),
           ];
           const retirement = yield* Effect.serviceOption(DurableObjectRetirement);
           if (Option.isNone(retirement))
