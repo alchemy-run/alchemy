@@ -227,8 +227,8 @@ catalogs:
       specifier: ^1.4.0
       version: 1.4.0
     '@distilled.cloud/daytona-v2':
-      specifier: file:../distilled/packages/daytona-v2
-      version: file:../distilled/packages/daytona-v2
+      specifier: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:161a5f7
+      version: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:161a5f7
     '@effect/ai-anthropic':
       specifier: ~4.1.7
       version: 4.1.7
@@ -799,6 +799,7 @@ catalogs:
       version: 6.0.3
 
 overrides:
+  '@distilled.cloud/daytona-v2>@distilled.cloud/core': workspace:*
   '@cloudflare/workers-types': 5.20261117.1
   workerd: 1.20261117.1
   effect: 4.1.7
@@ -9941,7 +9942,7 @@ importers:
         version: link:../../submodules/distilled/packages/core
       '@distilled.cloud/daytona-v2':
         specifier: 'catalog:'
-        version: file:../distilled/packages/daytona-v2(effect@4.1.7)
+        version: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:161a5f7(effect@4.1.7)
       rolldown:
         specifier: 1.2.16
         version: 1.2.16
@@ -11427,7 +11428,7 @@ importers:
         version: link:../../submodules/distilled/packages/daytona
       '@distilled.cloud/daytona-v2':
         specifier: 'catalog:'
-        version: file:../distilled/packages/daytona-v2(effect@4.1.7)
+        version: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:161a5f7(effect@4.1.7)
       '@distilled.cloud/digitalocean':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/digitalocean
@@ -16470,8 +16471,9 @@ packages:
     peerDependencies:
       effect: 4.1.7
 
-  '@distilled.cloud/daytona-v2@file:../distilled/packages/daytona-v2':
-    resolution: {directory: ../distilled/packages/daytona-v2, type: directory}
+  '@distilled.cloud/daytona-v2@https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:161a5f7':
+    resolution: {integrity: sha512-dUui1IE8VIuPYmWwH4P4NRdyecFjNRK1exISFDgNuao+E8V0kJh49QmhtkWYFmzcT5ZUYmTzlYUHMk00l8n7bw==, tarball: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/-/8e3510f352f4770cdfb670ec5c766473c63f0064bcb04319f6dec395290e38c0.tgz}
+    version: 1.0.0-rc.22
     peerDependencies:
       effect: 4.1.7
 
@@ -34894,7 +34896,7 @@ snapshots:
     dependencies:
       effect: 4.1.7
 
-  '@distilled.cloud/daytona-v2@file:../distilled/packages/daytona-v2(effect@4.1.7)':
+  '@distilled.cloud/daytona-v2@https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:161a5f7(effect@4.1.7)':
     dependencies:
       '@distilled.cloud/core': link:submodules/distilled/packages/core
       effect: 4.1.7
