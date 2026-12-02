@@ -96,7 +96,10 @@ export const CreateVolumeHttp = Layer.effect(
               yield* authorize(deleteVolumeById(found.id, { wait: false }));
               return;
             }
-            yield* authorize(deleteVolumeById(idOrName, { wait: false }));
+            // Resolve a name to its id: the delete itself matches ids only.
+            const found = yield* authorize(getVolume(idOrName));
+            if (found === undefined) return;
+            yield* authorize(deleteVolumeById(found.id, { wait: false }));
           }),
       };
       return client;

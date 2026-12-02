@@ -1085,17 +1085,20 @@ export const SandboxProvider = () =>
               output.reservationId !== undefined
             ) &&
             reservation !== output.reservationId;
+          // Judge mounts by their own payload, so an unrelated binding still
+          // waiting on an upstream output can't hide a mount change.
           const mountsResolved =
             known(props.mounts) &&
-            (Array.isArray(newBindings) ? known(newBindings) : newBindings === undefined);
-          // A mounted volume's id is stable, so an unresolved one means the
-          // volume is being created or replaced. Mounts are fixed at create.
-          const mountsPending =
-            !known(props.mounts) ||
-            (Array.isArray(newBindings) &&
-              (newBindings as ReadonlyArray<{ data?: { mounts?: unknown } } | undefined>).some(
-                (b) => b?.data?.mounts !== undefined && !known(b.data.mounts),
-              ));
+            (Array.isArray(newBindings)
+              ? (newBindings as ReadonlyArray<{ data?: { mounts?: unknown } } | undefined>).every(
+                  (b) => known(b) && (b?.data?.mounts === undefined || known(b.data.mounts)),
+                )
+              : newBindings === undefined);
+          // A mounted volume's id is stable, so an unresolved one in props means
+          // the volume is being created or replaced. Mounts are fixed at create.
+          // (Binding mounts aren't checked here: a binding cycle's first pass
+          // always sees them unresolved.)
+          const mountsPending = !known(props.mounts);
           const mountsChanged =
             olds !== undefined &&
             mountsResolved &&
@@ -1175,13 +1178,19 @@ export const SandboxProvider = () =>
               installLinesOf(caps),
               installLinesOf(capabilitiesOf(activeBindings(oldBindings ?? []))),
             );
-          // A sandbox that failed or was lost never recovers. Plan it as a
-          // replacement so dependents pick up the new sandbox id, not the dead one.
+          // A sandbox that failed, was lost, or is gone never comes back. Plan it as
+          // a replacement so dependents pick up the new sandbox id, not the dead one.
           const liveStatus = yield* sandboxes.getSandbox({ sandbox_id: output.sandboxId }).pipe(
             Effect.map((s) => s.status),
             Effect.catchTag("NotFound", () => Effect.undefined),
           );
-          const dead = liveStatus === "failed" || liveStatus === "lost";
+          // Also gone: Daytona deletes a sandbox itself on `onIdleTimeout: "delete"`.
+          const dead =
+            liveStatus === undefined ||
+            liveStatus === "failed" ||
+            liveStatus === "lost" ||
+            liveStatus === "deleted" ||
+            liveStatus === "deleting";
           if (replace || installChanged || dead || mountsPending) {
             return { action: "replace", deleteFirst: dead || name === output.name } as const;
           }

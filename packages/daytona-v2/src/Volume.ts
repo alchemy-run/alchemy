@@ -318,9 +318,10 @@ export const VolumeProvider = () =>
           olds !== undefined &&
           isResolved(props.bucket) &&
           !deepEqual(comparableBucket(props.bucket), comparableBucket(olds.bucket));
-        // A volume in `error` never recovers. Plan it as a replacement so
-        // mounts pick up the new volume id instead of the dead one.
-        const errored = (yield* getVolumeById(output.volumeId))?.status === "error";
+        // A volume in `error`, or gone, never comes back. Plan it as a replacement
+        // so mounts pick up the new volume id instead of the dead one.
+        const live = yield* getVolumeById(output.volumeId);
+        const errored = live === undefined || live.status === "error";
         if (name !== output.name || typeChanged || sizeChanged || bucketChanged || errored) {
           return { action: "replace", deleteFirst: errored || name === output.name } as const;
         }

@@ -78,12 +78,16 @@ export const SandboxPortProvider = () =>
       list: () => Effect.succeed([]),
       diff: Effect.fn(function* ({ news, output }) {
         if (output === undefined) return undefined;
+        const props = news as SandboxPortProps;
+        // The port is the identity: compare it on its own, whatever else is pending.
+        if (!isResolved(props.port) || props.port !== output.port) {
+          return { action: "replace" } as const;
+        }
         // The sandbox id is stable, so an unresolved one means the sandbox is
-        // being replaced; replace the port too so its URL isn't reported stable.
-        if (!isResolved((news as SandboxPortProps).sandbox)) return { action: "replace" } as const;
-        if (!isResolved(news)) return undefined;
-        const sandboxId = resolved(news.sandbox).sandboxId;
-        if (sandboxId !== output.sandboxId || news.port !== output.port) {
+        // being replaced. Update in place and keep only `port` stable: reconcile
+        // exposes the port on the new sandbox, and the old one takes its ports along.
+        if (!isResolved(props.sandbox)) return { action: "update", stables: ["port"] } as const;
+        if (resolved(props.sandbox).sandboxId !== output.sandboxId) {
           return { action: "replace" } as const;
         }
       }),
