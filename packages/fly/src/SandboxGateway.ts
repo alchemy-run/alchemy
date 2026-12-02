@@ -23,7 +23,9 @@ const entry = new URL(
  *
  * A Fly Service is a process on a Machine: it streams requests and
  * responses of any size and keeps connections open, and it is billed while
- * it runs.
+ * it runs. In our measurements a git clone through its default Machine
+ * (shared CPU, 256 MB) ran at 3.4 MiB/s, and a binding call whose argument
+ * holds 16 MiB of bytes ran that Machine out of memory.
  *
  * @layer
  * @product Service

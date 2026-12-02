@@ -269,6 +269,13 @@ A call's arguments and its result travel as JSON, with bytes kept as bytes.
 A binding's typed errors arrive as themselves, so `Effect.catchTag` works as
 it does on any host.
 
+A `Uint8Array` argument crosses whole, base64-encoded in that JSON, and the
+gateway holds all of it in memory while the call runs. A 16 MiB
+`PutObject` body moves at 2–5 MiB/s on every host, and outgrows a 256 MB
+Fly Machine. Send a large body from the sandbox with
+[`AWS.SandboxSigner`](#send-aws-requests-from-the-sandbox), or as a stream
+where the binding takes one.
+
 Streams cross in both directions as they are produced. An upload's body is
 sent while the program still writes it, and a download is read while the
 gateway still receives it:
@@ -287,21 +294,17 @@ was created. Keep bindings like it on a host you trust.
 
 ## Choosing a gateway host
 
-`Cloudflare.Workers.SandboxGateway` starts in milliseconds and costs nothing
-at rest. A Worker caps a request body (100 MB on most plans), so use it for
-API calls, git and small objects. A Worker whose own bindings you move to a
-gateway reaches it through a service binding.
+Every byte a binding moves, and every request a CLI sends through
+`Gateway.proxy`, passes through the gateway, so its host sets how fast a
+large transfer goes. We measured each host forwarding a 16 MiB S3 object to
+a Lambda function in the bucket's Region, against the same object read
+straight from S3 at 62–85 MiB/s.
 
-`AWS.Lambda.SandboxGateway` streams requests and responses of any size and
-gives AWS bindings a role. Its environment is limited to 4 KB, which bounds
-how many credentials one gateway holds.
-
-`Fly.SandboxGateway` runs the gateway as a Fly Service: a process that is
-always on, with no limit on a body or a connection's length.
-
-`AWS.ECS.SandboxGateway` runs it as an ECS Service on your cluster, with a
-task role for AWS bindings. Give its load balancer a domain, so the sandbox's
-token travels over HTTPS:
+`AWS.ECS.SandboxGateway` runs the gateway as an ECS Service on your cluster,
+with a task role for AWS bindings. It is the fastest: a Fargate task with 1
+vCPU and 2 GB forwarded at 69–79 MiB/s, about as fast as going direct, and
+`GetObject` read at 38–57 MiB/s. It runs, and is billed, all the time. Give
+its load balancer a domain, so the sandbox's token travels over HTTPS:
 
 ```typescript
 AWS.ECS.SandboxGateway({
@@ -310,6 +313,27 @@ AWS.ECS.SandboxGateway({
   loadBalancer: { domain: "gateway.example.com" },
 })
 ```
+
+`Cloudflare.Workers.SandboxGateway` starts in milliseconds and costs nothing
+at rest. It forwarded at 19 MiB/s. A Worker caps a request body (100 MB on
+most plans), so use it for API calls, git and modest objects. A Worker whose
+own bindings you move to a gateway reaches it through a service binding.
+
+`AWS.Lambda.SandboxGateway` gives AWS bindings a role and costs nothing at
+rest. Lambda sends each request and response at about 8 MiB/s, however many
+are in flight, and ends a request after 15 minutes. A transfer through
+`Gateway.proxy` that runs longer arrives short. Its environment is limited
+to 4 KB, which bounds how many credentials one gateway holds.
+
+`Fly.SandboxGateway` runs the gateway as a Fly Service, a process that is
+always on with no limit on a body or a connection's length. On its default
+Machine (shared CPU, 256 MB) a git clone through it ran at 3.4 MiB/s, and
+the Machine's memory bounds a binding's argument (see
+[What crosses the gateway](#what-crosses-the-gateway)).
+
+A large upload or download doesn't have to cross the gateway at all.
+[`AWS.SandboxSigner`](#send-aws-requests-from-the-sandbox) sends AWS
+requests from the sandbox, and a presigned URL is read straight from S3.
 
 A sandbox has to reach its gateway's URL. A Daytona sandbox below Tier 3
 can't: its network allows a short list of services, and no gateway is on it.
