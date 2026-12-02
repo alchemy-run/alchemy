@@ -1,4 +1,5 @@
 import * as previews from "@distilled.cloud/daytona-v2/previews";
+import * as sandboxes from "@distilled.cloud/daytona-v2/sandboxes";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -79,14 +80,13 @@ export const SandboxPortProvider = () =>
       diff: Effect.fn(function* ({ news, output }) {
         if (output === undefined) return undefined;
         const props = news as SandboxPortProps;
-        // A pending port may resolve to anything: update, keeping nothing stable.
-        // Reconcile removes the old exposure if the identity moved.
-        if (!isResolved(props.port)) return { action: "update", stables: [] } as const;
+        // A pending port or sandbox may resolve to a new identity. Replace through
+        // the engine (so removal policies apply), deleting first so a replacement
+        // that resolves to the same identity can't delete the port it confirmed.
+        if (!isResolved(props.port) || !isResolved(props.sandbox)) {
+          return { action: "replace", deleteFirst: true } as const;
+        }
         if (props.port !== output.port) return { action: "replace" } as const;
-        // The sandbox id is stable, so an unresolved one means the sandbox is
-        // being replaced. Update in place and keep only `port` stable: reconcile
-        // exposes the port on the new sandbox, and the old one takes its ports along.
-        if (!isResolved(props.sandbox)) return { action: "update", stables: ["port"] } as const;
         if (resolved(props.sandbox).sandboxId !== output.sandboxId) {
           return { action: "replace" } as const;
         }
@@ -107,15 +107,8 @@ export const SandboxPortProvider = () =>
         }
         return Unowned(attrs);
       }),
-      reconcile: Effect.fn(function* ({ news, output }) {
+      reconcile: Effect.fn(function* ({ news }) {
         const sandboxId = resolved(news.sandbox).sandboxId;
-        // Planned as an update while the target was pending, the port may have
-        // moved: remove the old exposure so it doesn't leak.
-        if (output !== undefined && (output.sandboxId !== sandboxId || output.port !== news.port)) {
-          yield* previews
-            .deleteSandboxPort({ sandbox_id: output.sandboxId, port: output.port })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }
         const desiredPublic = news.public ?? false;
         const current = yield* previews
           .getSandboxPort({ sandbox_id: sandboxId, port: news.port })
@@ -131,6 +124,13 @@ export const SandboxPortProvider = () =>
         return toAttributes(sandboxId, saved);
       }),
       delete: Effect.fn(function* ({ output }) {
+        // A sandbox already gone took its ports with it; Daytona may not answer
+        // port calls on a deleting sandbox with a plain 404.
+        const status = yield* sandboxes.getSandbox({ sandbox_id: output.sandboxId }).pipe(
+          Effect.map((s) => s.status),
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        );
+        if (status === undefined || ["deleted", "deleting", "lost"].includes(status)) return;
         yield* previews
           .deleteSandboxPort({ sandbox_id: output.sandboxId, port: output.port })
           .pipe(Effect.catchTag("NotFound", () => Effect.void));

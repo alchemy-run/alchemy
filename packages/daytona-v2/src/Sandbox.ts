@@ -620,8 +620,13 @@ export const toSandboxAttributes = (
 /** Order- and shape-insensitive identity of a mount list, for comparing with saved state. */
 const mountKeys = (mounts: ReadonlyArray<SandboxVolumeBinding>) =>
   mounts
-    .map((m) => `${m.volumeId}:${m.path}:${m.subpath ?? ""}:${m.readOnly ? "ro" : "rw"}`)
+    .map((m) => JSON.stringify([m.volumeId, m.path, m.subpath ?? null, m.readOnly === true]))
     .sort();
+
+const isPlainObject = (v: unknown): v is Record<string, any> =>
+  typeof v === "object" &&
+  v !== null &&
+  (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 
 /** A reused sandbox's mounts differ from the desired ones; mounts are fixed at create. */
 export class SandboxMountsChanged extends Data.TaggedError("DaytonaV2.SandboxMountsChanged")<{
@@ -1113,7 +1118,13 @@ export const SandboxProvider = () =>
             known(props.mounts) &&
             (Array.isArray(newBindings)
               ? (newBindings as ReadonlyArray<{ data?: { mounts?: unknown } } | undefined>).every(
-                  (b) => b?.data?.mounts === undefined || known(b.data.mounts),
+                  // A binding or payload that isn't plain data yet (an Output,
+                  // a Config) may still hold mounts: unresolved, not "none".
+                  (b) =>
+                    isPlainObject(b) &&
+                    (b.data === undefined ||
+                      (isPlainObject(b.data) &&
+                        (b.data.mounts === undefined || known(b.data.mounts)))),
                 )
               : newBindings === undefined);
           // A mounted volume's id is stable, so an unresolved one in props means
