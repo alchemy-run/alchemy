@@ -58,6 +58,28 @@ describe(
     );
 
     test.provider(
+      "a deployed model plans no change",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const program = Effect.gen(function* () {
+            return { worker: yield* Worker };
+          });
+          yield* stack.deploy(program);
+          // The Worker leaves the classes it never had out of its upload: the
+          // hash it stores still covers what the model declared, as the plan's does.
+          const plan = yield* stack.plan(program);
+          expect(
+            Object.values(plan.resources)
+              .filter((node) => node.action !== "noop")
+              .map((node) => `${node.resource.FQN} ${node.action}`),
+          ).toEqual([]);
+          yield* stack.destroy();
+        }),
+      { timeout: 300_000 },
+    );
+
+    test.provider(
       "a model's migration Workflow is in the model's jurisdiction (#3871)",
       (stack) =>
         Effect.gen(function* () {

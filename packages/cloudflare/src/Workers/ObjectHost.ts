@@ -160,7 +160,10 @@ export const namespaceFromBinding = (
   placement: ObjectPlacement,
 ): DurableObjectHostNamespace => {
   const wrap = (namespace: any): DurableObjectHostNamespace => ({
-    getByName: (name, options) => makeRpcStub(namespace.getByName(name, options)) as never,
+    getByName: (name, options) =>
+      makeRpcStub(namespace.getByName(name, options), {
+        renew: () => namespace.getByName(name, options),
+      }) as never,
     jurisdiction: (inside) => wrap(namespace.jurisdiction(inside)),
   });
   return placeObjects(wrap(native), placement);

@@ -1547,12 +1547,18 @@ export const DurableObject: DurableObjectClass = taggedFunction(
             Output.map((durableObjectNamespaces) => durableObjectNamespaces?.[className]),
           ),
           getByName: (name: string, options?: DurableObjectGetDurableObjectOptions) =>
-            makeRpcStub(ns!.getByName(name, options), stubOptions),
+            makeRpcStub(ns!.getByName(name, options), {
+              ...stubOptions,
+              renew: () => ns!.getByName(name, options),
+            }),
           newUniqueId: () => ns!.newUniqueId(),
           idFromName: (name: string) => ns!.idFromName(name),
           idFromString: (id: string) => ns!.idFromString(id),
           get: (id: DurableObjectId, options?: DurableObjectGetDurableObjectOptions) =>
-            makeRpcStub(ns!.get(id, options), stubOptions),
+            makeRpcStub(ns!.get(id, options), {
+              ...stubOptions,
+              renew: () => ns!.get(id, options),
+            }),
           jurisdiction: (jurisdiction: DurableObjectJurisdiction) =>
             makeNamespace(restrictToJurisdiction(ns, jurisdiction)),
         });

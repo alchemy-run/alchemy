@@ -3409,6 +3409,13 @@ export const LiveWorkerProvider = () =>
          * classes a retirement emptied first, so deleting them loses nothing.
          */
         protection?: { readonly except: ReadonlySet<string> },
+        /**
+         * The bindings as declared, when `bindings` is a version of them this
+         * upload changed (retiring classes left out or bound). The stored
+         * metadata hash covers these, as `diff` hashes what is declared: an
+         * unchanged Worker then plans no update.
+         */
+        declared: ResourceBinding<Worker["Binding"]>[] = bindings,
       ) {
         news = newsWithBoundEnv(news, bindings).news;
         const { accountId } = yield* yield* CloudflareEnvironment;
@@ -3463,7 +3470,7 @@ export const LiveWorkerProvider = () =>
         // build-input hash and will never match it on the next pass.
         const metadataHash = yield* resolveWorkerMetadataHash({
           props: news,
-          bindings,
+          bindings: declared,
           accountId,
           stack: { name: stack.name, stage: stack.stage },
           selfUrl,
@@ -4989,9 +4996,17 @@ export const LiveWorkerProvider = () =>
           // their classes' container applications never attached. Plan one
           // update so reconcile records them.
           const previewNamespacesMissing = newIsPreview && !doNamespacesStable;
+          // A retiring class the Worker still has: its objects haven't all
+          // moved out yet, and the next deploy carries the move on.
+          const retirementPending =
+            Array.isArray(newBindings) &&
+            (newBindings as ResourceBinding<Worker["Binding"]>[])
+              .flatMap((binding) => binding.data.retiringClasses ?? [])
+              .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
             previewNamespacesMissing ||
+            retirementPending ||
             domainsChanged ||
             routesChanged ||
             cronsChanged ||
@@ -5815,6 +5830,7 @@ export const LiveWorkerProvider = () =>
                 // delete. An "unknown" class is one the settings don't show, which
                 // doesn't prove its namespace is gone.
                 protection(new Set([...dropped].filter((className) => !unknown.has(className)))),
+                bindings,
               );
             });
           // Retiring classes: their objects move out between two uploads (see `DurableObjectRetirement`).
