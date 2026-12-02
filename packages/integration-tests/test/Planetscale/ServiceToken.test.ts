@@ -123,12 +123,18 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           const program = (
             accesses: readonly Planetscale.ServiceTokenDatabaseAccess[],
             ttl?: Planetscale.ServiceTokenProps["ttl"],
+            renewBefore?: Planetscale.ServiceTokenProps["renewBefore"],
           ) =>
             Effect.gen(function* () {
               const database = yield* Planetscale.PostgresDatabase("Database", {
                 clusterSize: "PS_10",
               });
-              const token = yield* Planetscale.ServiceToken("Token", { database, accesses, ttl });
+              const token = yield* Planetscale.ServiceToken("Token", {
+                database,
+                accesses,
+                ttl,
+                renewBefore,
+              });
               return { database, token };
             });
 
@@ -180,10 +186,16 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             })),
           );
 
-          // Inside the 30-day renewal window, an unchanged deploy rotates the
-          // token and revokes the one about to expire.
-          const { token: rotated } = yield* stack.deploy(
+          // Renewal defaults to half the ttl: a fresh one-day token is left alone.
+          const halfLife = yield* stack.plan(
             program(["read_database", "write_branch_vschema"], "1 day"),
+          );
+          expect(halfLife.resources.Token).toMatchObject({ action: "noop" });
+
+          // Inside its renewal window, a deploy rotates the token and revokes
+          // the one about to expire.
+          const { token: rotated } = yield* stack.deploy(
+            program(["read_database", "write_branch_vschema"], "1 day", "2 days"),
           );
           expect(rotated.id).not.toBe(shortLived.id);
           expect(Redacted.value(rotated.token)).not.toBe(Redacted.value(shortLived.token));

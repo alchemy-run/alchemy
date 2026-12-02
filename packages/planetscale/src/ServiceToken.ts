@@ -87,8 +87,8 @@ export interface ServiceTokenProps {
   /**
    * Mint a replacement once less than this much validity remains, so any
    * deploy (a scheduled one, for example) rotates the token before it
-   * expires. A `ttl` no longer than `renewBefore` rotates on every deploy.
-   * @default "30 days"
+   * expires. A `renewBefore` at least as long as `ttl` rotates on every deploy.
+   * @default half of `ttl` (about six months for the default one-year token)
    */
   renewBefore?: Duration.Input;
 }
@@ -139,9 +139,9 @@ export type ServiceToken = Resource<
  * cleanup.
  *
  * PlanetScale requires every service token to expire, after at most one
- * year. Tokens last that year unless `ttl` is set, and any deploy within
- * `renewBefore` (30 days) of expiry mints a replacement, so deploy on a
- * schedule shorter than that window to keep a token valid.
+ * year. Tokens last that year unless `ttl` is set, and any deploy once half
+ * the token's lifetime has passed (or within `renewBefore` of expiry) mints a
+ * replacement, so deploy at least that often to keep a token valid.
  *
  * Changing the name prefix, organization, database, or `ttl`, or reaching the
  * renewal window, creates a replacement.
@@ -300,7 +300,9 @@ export const ServiceTokenProvider = () =>
       if (!live || live.name !== name) return { action: "replace" } as const;
       // Rotate before the token expires: consumers move to the replacement
       // before Alchemy revokes this one.
-      if (renewalDue(live.expires_at ?? undefined, renewBefore, yield* Clock.currentTimeMillis)) {
+      if (
+        renewalDue(live.expires_at ?? undefined, ttl, renewBefore, yield* Clock.currentTimeMillis)
+      ) {
         return { action: "replace" } as const;
       }
       if (!("accesses" in news) || !isResolved(news.accesses)) {
@@ -396,14 +398,18 @@ const maxTtlSeconds = 31_556_952;
 const ttlSeconds = (ttl: Duration.Input | undefined) =>
   ttl === undefined ? maxTtlSeconds : Math.round(Duration.toSeconds(Duration.fromInputUnsafe(ttl)));
 
+/** Whether less than `renewBefore` (default: half of `ttl`) of validity remains. */
 const renewalDue = (
   expiresAt: string | undefined,
+  ttl: Duration.Input | undefined,
   renewBefore: Duration.Input | undefined,
   now: number,
 ) =>
   expiresAt !== undefined &&
   Date.parse(expiresAt) - now <
-    Duration.toMillis(Duration.fromInputUnsafe(renewBefore ?? "30 days"));
+    (renewBefore === undefined
+      ? (ttlSeconds(ttl) * 1000) / 2
+      : Duration.toMillis(Duration.fromInputUnsafe(renewBefore)));
 
 const ordered = <A extends string>(accesses: readonly A[]) => Array.dedupe(accesses).toSorted();
 
