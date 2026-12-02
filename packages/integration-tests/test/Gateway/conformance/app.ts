@@ -83,7 +83,7 @@ export const WorkerGateway = E2B.ReadTeamHttp.pipe(
 export const WebFunctionGateway = E2B.ReadTeamHttp.pipe(Layer.provide(AWS.Lambda.SandboxGateway));
 
 /** The program's bindings, built on a Fly Service gateway. */
-export const FlyGateway = E2B.ReadTeamHttp.pipe(Layer.provide(Fly.SandboxGateway));
+export const FlyGateway = E2B.ReadTeamHttp.pipe(Layer.provide(Fly.SandboxGateway()));
 
 /** What {@link app} answers. */
 export interface Served {

@@ -47,7 +47,14 @@ const BucketOriginLive = Layer.succeed(
 );
 
 /** The transfers {@link S3Bench} times, one a request (`?op=`). */
-export const TRANSFERS = ["put", "get", "presigned", "proxied"] as const;
+export const TRANSFERS = [
+  "put",
+  "get",
+  "presigned",
+  "proxied",
+  "presigned-put",
+  "proxied-put",
+] as const;
 
 /** What it answers: the transfer's bytes and milliseconds. */
 export interface Timing {
@@ -61,6 +68,25 @@ const timed = <E, R>(bytes: Effect.Effect<number, E, R>) =>
     const count = yield* bytes;
     return { bytes: count, millis: yield* Effect.sync(() => performance.now() - started) };
   });
+
+/** PUT {@link SIZE} bytes to `url`; S3 answers 200 once it has them all. */
+const upload = (client: HttpClient.HttpClient, url: string, headers: Record<string, string>) =>
+  client
+    .execute(
+      HttpClientRequest.put(url).pipe(
+        HttpClientRequest.setHeaders(headers),
+        HttpClientRequest.bodyUint8Array(new Uint8Array(SIZE).fill(7)),
+      ),
+    )
+    .pipe(
+      Effect.flatMap((response) =>
+        response.status === 200
+          ? Effect.succeed(SIZE)
+          : Effect.flatMap(response.text, (text) =>
+              Effect.die(`upload ${response.status}: ${text}`),
+            ),
+      ),
+    );
 
 const count = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
   Stream.runFold(
@@ -79,6 +105,7 @@ export const benchProgram = Effect.gen(function* () {
   const put = yield* AWS.S3.PutObject(bucket);
   const get = yield* AWS.S3.GetObject(bucket);
   const presign = yield* AWS.S3.PresignGetObject(bucket);
+  const presignPut = yield* AWS.S3.PresignPutObject(bucket);
   const remote = yield* BucketOrigin(bucket);
   return {
     fetch: Effect.gen(function* () {
@@ -103,6 +130,19 @@ export const benchProgram = Effect.gen(function* () {
           );
           return yield* count(response.stream);
         }),
+        // Uploads that skip the binding: straight to S3, and through the proxy.
+        "presigned-put": Effect.flatMap(presignPut({ key: "upload.bin" }), (signed) =>
+          upload(client, signed, {}),
+        ),
+        "proxied-put": Effect.gen(function* () {
+          const signed = new URL(yield* presignPut({ key: "upload.bin" }));
+          const origin = yield* remote.origin;
+          return yield* upload(
+            client,
+            `${origin.url}${signed.pathname}${signed.search}`,
+            origin.headers,
+          );
+        }),
       };
       if (op === null || !Object.hasOwn(transfers, op)) {
         return HttpServerResponse.text(`no transfer ${op}`, { status: 404 });
@@ -126,6 +166,7 @@ export const benchBindings = <E, R>(gateway: Layer.Layer<Gateway.Gateway, E, R>)
     AWS.S3.PutObjectHttp,
     AWS.S3.GetObjectHttp,
     AWS.S3.PresignGetObjectHttp,
+    AWS.S3.PresignPutObjectHttp,
     BucketOriginLive,
   ).pipe(Layer.provide(gateway));
 

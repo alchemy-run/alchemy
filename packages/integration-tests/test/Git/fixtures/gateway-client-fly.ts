@@ -12,5 +12,5 @@ import { answerOrigin, GitOriginLive } from "./gateway-origin.ts";
 export default class GitGatewayFlyClient extends AWS.Lambda.Function<GitGatewayFlyClient>()(
   "GitGatewayFlyClient",
   { main: import.meta.filename, timeout: Duration.seconds(30), functionUrl: true },
-  answerOrigin.pipe(Effect.provide(GitOriginLive.pipe(Layer.provide(Fly.SandboxGateway)))),
+  answerOrigin.pipe(Effect.provide(GitOriginLive.pipe(Layer.provide(Fly.SandboxGateway())))),
 ) {}
