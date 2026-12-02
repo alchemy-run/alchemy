@@ -163,6 +163,16 @@ yield* conversation.reset("We were fixing the flaky login test. Continue.");
 
 `listConversations` maps every name in the object to its conversation id. For anything these don't cover, `conversation.raw` and `harness.raw` are Pi's own handles.
 
+### Keep state with it
+
+`state` is a conversation's value of an [`AI.ThreadState`](/ai/thread-state), the same value its tools read:
+
+```typescript
+const sources = conversation.state(Sources);
+const { found } = yield* sources;
+yield* sources.set({ found: 0 });
+```
+
 ## Tools
 
 A conversation uses the tools it was created with, or every tool on the harness when it names none. A tool not on the harness fails with `NotOnHarness`. Each call runs in the Durable Object, and a tool [implemented on its class](/ai/tools#implement-a-tool-on-its-class) binds what it uses in the object's outer Effect, where the harness is yielded.
@@ -242,6 +252,32 @@ export class Guard extends Pi.Extension<Guard>()(
 ```
 
 Returning `{ arguments }` runs the call with those arguments instead. `afterTool` replaces a call's result, `beforeRequest` replaces the messages of one model request, `afterResponse` sees each answer, and `onYield` can keep a run going with another message when the model stops. A section can also be an Effect, computed before each model request.
+
+### Read a conversation's state
+
+A section and a hook each run for one conversation, so yielding an [`AI.ThreadState`](/ai/thread-state) in one gives that conversation's value:
+
+```typescript title="src/extensions.ts"
+import * as Pi from "@alchemy.run/pi";
+import * as Effect from "effect/Effect";
+import { Sources } from "./Count.tool.ts";
+
+export class Progress extends Pi.Extension<Progress>()(
+  "progress",
+  {},
+  Effect.gen(function* () {
+    return {
+      sections: {
+        sources: Effect.fn(function* () {
+          return `You have found ${(yield* Sources).found} sources so far.`;
+        }),
+      },
+    };
+  }),
+) {}
+```
+
+A section is sent again only when its text changes, so this one costs a prompt-cache miss per source found, not per request.
 
 Extensions listed on the harness are selected by every conversation unless it says otherwise:
 

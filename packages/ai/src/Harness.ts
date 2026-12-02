@@ -9,6 +9,7 @@ import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { AnyModel } from "./Model.ts";
 import type { HistoryOptions, SessionEvent, SessionPage } from "./Session.ts";
+import type { ThreadStateStore } from "./ThreadState.ts";
 
 export {
   HistoryOptions,
@@ -109,6 +110,13 @@ export interface Engine {
   readonly session: (name: string, options: EngineSessionOptions) => EngineSession;
   /** Where a session's own values are kept: who it acts as. The model never reads them. */
   readonly values: EngineValues;
+  /**
+   * Where the session with this id keeps its `AI.ThreadState`, when the
+   * harness has a place of its own for it: one that is stored with the
+   * transcript and copied when the session is forked. Without it, state is
+   * kept in `values`.
+   */
+  readonly state?: (sessionId: string) => ThreadStateStore["Service"];
   /** What the model calls a tool on this harness. */
   readonly toolName: (tool: unknown) => string;
 }
