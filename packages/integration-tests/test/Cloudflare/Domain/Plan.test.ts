@@ -43,6 +43,8 @@ describe(
           const classes = domain.bindings
             .filter((each) => each.type === "durable_object_namespace")
             .map((each) => each.className);
+          // Each class once: Cloudflare refuses an upload that binds a name twice.
+          expect(new Set(classes).size).toBe(classes.length);
           // The model's class, and each route's version 0 class it may move objects out of.
           expect(classes).toEqual(
             expect.arrayContaining(["Counters.Domain", "Counters.CounterAggregate"]),

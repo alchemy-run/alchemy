@@ -1516,10 +1516,17 @@ export const DurableObject: DurableObjectClass = taggedFunction(
             ? { renamedFrom: classProps.renamedFrom }
             : {}),
         } as const;
-        // A class declared in a group is bound by the group's one row.
+        // A class declared in a group is bound by the group's one row. A class is
+        // bound more than once while it is built: like a binding of its own, the
+        // last one stands.
         const group = bindingGroupOf(classProps);
-        if (group !== undefined) group.bindings.push(entry as unknown as WorkerBinding);
-        else yield* worker.bind`${namespace}`({ bindings: [entry] });
+        if (group !== undefined) {
+          const at = group.bindings.findIndex(
+            (each) => each.type === "durable_object_namespace" && each.name === namespace,
+          );
+          if (at === -1) group.bindings.push(entry as unknown as WorkerBinding);
+          else group.bindings[at] = entry as unknown as WorkerBinding;
+        } else yield* worker.bind`${namespace}`({ bindings: [entry] });
 
         // `undefined` at plan time — every method is only called at runtime.
         const binding = yield* resolveDurableObjectNamespace<cf.DurableObjectNamespace>(namespace);
