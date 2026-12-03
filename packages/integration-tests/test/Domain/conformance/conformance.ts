@@ -246,8 +246,12 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
           api.HiddenTotal.events(key).pipe(Stream.runHead, Effect.flip),
           api.HiddenTotal.events(key, { after: 5 }).pipe(Stream.runHead, Effect.flip),
           api.HiddenTotal.watch(key).pipe(Stream.runHead, Effect.flip),
+          // A cursor the domain never hands out is no shortcut past `validate` (#4039).
+          ...[-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map((after) =>
+            api.HiddenTotal.events(key, { after }).pipe(Stream.runHead, Effect.flip),
+          ),
         ]).pipe(Effect.timeout(AT_ONCE));
-        expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(6).fill("Hidden"));
+        expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(10).fill("Hidden"));
       }
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
     options,
@@ -409,6 +413,11 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
         totals: [15],
         cursor: null,
       });
+      // A take or cursor that is not a number is none at all; an infinite one is no bound.
+      const all = { totals: [1, 3, 6, 10, 15], cursor: null };
+      for (const query of ["take=NaN", "after=NaN", "take=Infinity", "after=-Infinity"]) {
+        expect(yield* call<Page>(`/totals/${id}?${query}`)).toEqual(all);
+      }
     }),
     options,
   );
