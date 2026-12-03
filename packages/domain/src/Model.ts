@@ -1,3 +1,4 @@
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,7 +16,7 @@ import { WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import * as CatchUp from "./CatchUp.ts";
-import type * as Command from "./Command.ts";
+import * as Command from "./Command.ts";
 import * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
 import {
@@ -30,6 +31,7 @@ import {
   UnvalidatedRead,
 } from "./DefinitionError.ts";
 import { type Filter, matches } from "./Filter.ts";
+import * as Implemented from "./Implemented.ts";
 import * as Kernel from "./Kernel.ts";
 import * as Key from "./Key.ts";
 import * as Mention from "./Mention.ts";
@@ -119,8 +121,38 @@ export class Internals extends Context.Service<
       receipt: Aggregate.Receipt,
       options?: { readonly timeout?: Duration.Input },
     ) => Effect.Effect<void, View.ConsistencyTimeout>;
+    /**
+     * Where each policy, projection and saga this model runs was written: the
+     * `toLayer` call of the implementation its Layer holds, by `Kind:name`.
+     * `Verify` reads the code there.
+     */
+    readonly implemented: Implemented.Sites;
   }
 >()("alchemy/Domain/ModelInternals") {}
+
+/**
+ * The key a hosted model's {@link Internals} are also held under, by the
+ * model's name. A context holds one `Internals`, the last model hosted, and
+ * one of these for every model hosted in it.
+ */
+const internalsKey = (modelName: string) =>
+  Context.Service<Internals, Internals["Service"]>(`alchemy/Domain/ModelInternals/${modelName}`);
+
+/**
+ * The {@link Internals} of one model, whichever other models are hosted in
+ * the same context: an Api reads its own model's with it. Falls back to the
+ * context's `Internals` where they were provided on their own.
+ *
+ * @internal
+ */
+export const internalsOf = (model: {
+  readonly modelName: string;
+}): Effect.Effect<Internals["Service"], never, Internals> =>
+  Effect.map(Effect.context<Internals>(), (context) =>
+    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
+      Context.get(context, Internals),
+    ),
+  );
 
 /**
  * The entities that make up a Model.
@@ -1194,7 +1226,19 @@ const build = <A, E, R>(
       caughtUp.set(stream.streamName, caughtUpOf(stream));
     }
 
-    const hosted = Context.add(hosts, Internals, {
+    const implemented = new Map<string, Implemented.Site>();
+    for (const [kind, names] of [
+      ["Policy", definitions.policies.map((policy) => policy.policyName)],
+      ["Projection", definitions.projections.map((projection) => projection.projectionName)],
+      ["Saga", sagas.map((saga) => saga.sagaName)],
+    ] as const)
+      for (const name of names) {
+        const site = Implemented.find(implementations as Context.Context<never>, kind, name);
+        if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+      }
+
+    const internals: Internals["Service"] = {
+      implemented,
       kernel,
       aggregates: aggregateStores,
       views: viewStores,
@@ -1215,7 +1259,14 @@ const build = <A, E, R>(
             : history(platform, () => viewTarget(view.viewName)),
         })),
       ),
-    });
+    };
+    // Under the model's own name too: another model hosted beside this one
+    // replaces `Internals`, and an Api must still find its own model's.
+    const hosted = Context.add(
+      Context.add(hosts, Internals, internals),
+      internalsKey(modelName),
+      internals,
+    );
     return hosted as typeof hosts;
   });
 
@@ -1392,13 +1443,26 @@ const aggregateClient = (
         // The span records a rejection as an outcome; the caller still fails with it.
         const result = yield* Effect.gen(function* () {
           const { id, meta } = yield* metaFor(target, command, options, false);
-          const encoded = yield* settle(yield* kernel.encodeCommand(aggregate, command));
-          const result = yield* store.send(id, encoded, meta);
+          const unsealed = yield* kernel.encodeCommand(aggregate, command);
+          // A caller that names the id gets its input checked. Fingerprint
+          // before sealing (a fresh IV per send), counting sealed values by subject.
+          const fingerprint =
+            options?.commandId !== undefined
+              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
+              : undefined;
+          const encoded = yield* settle(unsealed);
+          const result = yield* store.send(
+            id,
+            encoded,
+            fingerprint === undefined ? meta : { ...meta, fingerprint },
+          );
           yield* Effect.annotateCurrentSpan(
             "domain.outcome",
             result._tag === "Accepted"
               ? "accepted"
-              : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
+              : result._tag === "Reused"
+                ? "reused"
+                : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
           );
           return result;
         }).pipe(
@@ -1407,6 +1471,9 @@ const aggregateClient = (
             spanOptions(target),
           ),
         );
+        if (result._tag === "Reused") {
+          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+        }
         return result._tag === "Rejected"
           ? yield* Effect.fail(kernel.decodeRejection(aggregate, result.rejection))
           : yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);

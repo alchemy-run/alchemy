@@ -7,6 +7,7 @@ import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectedEnv, getJson } from "../../EnvValues.ts";
+import { reveal } from "../../Utils/Reveal.ts";
 import EnvFunction from "./fixtures/env-function.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: GCP.providers() });
@@ -78,7 +79,9 @@ describe.skipIf(!!process.env.FAST)("env values", () => {
       const accessed = yield* withGcp(
         secretmanager.accessProjectsSecretsVersions({ name: `${secret}/versions/${ref.version}` }),
       );
-      expect(Buffer.from(accessed.payload?.data ?? "", "base64").toString("utf8")).toBe("s3cret");
+      expect(Buffer.from(reveal(accessed.payload?.data ?? ""), "base64").toString("utf8")).toBe(
+        "s3cret",
+      );
       const policy = yield* withGcp(
         secretmanager.getIamPolicyProjectsSecrets({ resource: secret }),
       );
