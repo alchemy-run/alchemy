@@ -163,8 +163,8 @@ const number = (value: V): string | undefined =>
 
 /**
  * A list of the model with `items` the proof knows and `tails` it does not.
- * It has what a rule asks of a list: `map`, `filter`, `flatMap`, `every`,
- * `some`, `reduce` that adds, and `length`. Anything else is code the prover
+ * It has what a rule asks of a list: `map`, `filter`, `flatMap`, `concat`,
+ * `every`, `some`, `reduce` that adds, and `length`. Anything else is code the prover
  * does not read.
  */
 export const make = (
@@ -227,6 +227,22 @@ export const make = (
           } else if (gave._tag === "Arr") out.push(...gave.items);
           else
             return yield* Value.notTranslated(site, "flatMap is given something that is no list");
+        }
+        return make(interpreter, out, rest);
+      }),
+    ),
+    // One list after another: what each holds, known and not.
+    concat: native("concat", (others, site) =>
+      Effect.gen(function* () {
+        const out: Array<V> = [...items];
+        const rest: Array<Tail> = [...tails];
+        for (const other of others) {
+          const list = heldBy(other);
+          if (list) {
+            out.push(...list.items);
+            rest.push(...list.tails);
+          } else if (other._tag === "Arr") out.push(...other.items);
+          else return yield* Value.notTranslated(site, "concat is given something that is no list");
         }
         return make(interpreter, out, rest);
       }),
@@ -327,10 +343,6 @@ export const make = (
       if (typeof key === "symbol" || key in Array.prototype || /^-?\d+$/.test(key))
         misreads.set(interpreter.current.run, `${String(key)} of a list of the model`);
       return false;
-    },
-    ownKeys: () => {
-      misreads.set(interpreter.current.run, "the items of a list of the model, one by one");
-      return [];
     },
   });
   held.set(guarded, { items, tails });

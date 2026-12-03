@@ -15,6 +15,7 @@ import {
   VaultApi,
 } from "./fixtures/Vault.model.ts";
 import { Election, ElectionApi } from "./fixtures/Vote.model.ts";
+import { Wires, WiresApi } from "./fixtures/Wire.model.ts";
 
 // A model's invariant about many instances at once is proved for every
 // sequence where each step keeps it: a new instance, each command and each
@@ -97,6 +98,9 @@ it.effect(
     Effect.gen(function* () {
       const election = yield* rules(Election, ElectionApi, "Vote");
       expect(election["Election.TheFirstBallotIsLight"]).toMatchObject({ standing: "checked" });
+      // Copying the list, looping over it, and handing it to `Array` all read its items one by one.
+      for (const name of ["ACopyHoldsAtMostTwo", "ALoopCountsAtMostTwo", "ArrayFromHoldsAtMostTwo"])
+        expect(election[`Election.${name}`], name).toMatchObject({ standing: "checked" });
       // The first event a rope recorded: four commands break the rule, and no proof says otherwise.
       const ropes = yield* rules(Ropes, RopesApi, "Rope");
       expect(ropes["Ropes.AnEarlySlackIsNeverPulledTaut"]).toMatchObject({ standing: "checked" });
@@ -169,6 +173,19 @@ it.effect(
       expect(tampering["Tampering.DepositsWereAllPositive"]).toMatchObject({
         standing: "checked",
       });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule that counts what is in flight between two steps is proved, where one that does not is broken",
+  () =>
+    Effect.gen(function* () {
+      const wires = yield* rules(Wires, WiresApi, "Wire");
+      // The purses, and the wires that carry money: one list after the other, added up.
+      expect(wires["Wires.NoMoneyIsLostInFlight"]).toMatchObject({ standing: "proved" });
+      // A wire that was sent and has not landed holds money no purse does.
+      expect(wires["Wires.ThePursesHoldWhatWasPutIn"]).toMatchObject({ standing: "broken" });
     }),
   120_000,
 );

@@ -75,6 +75,16 @@ export class Election extends Domain.Model("Election", {
     /** Each ballot by itself: every command keeps it. */
     NoBallotWeighsLessThanNothing: (election) =>
       election.Ballot.every((ballot) => ballot.state.weight >= 0),
+    /** True of two ballots and of no more: it copies the list, which a proof has no answer for. */
+    ACopyHoldsAtMostTwo: (election) => [...election.Ballot].length <= 2,
+    /** The same, counted one by one. */
+    ALoopCountsAtMostTwo: (election) => {
+      let count = 0;
+      for (const _ballot of election.Ballot) count++;
+      return count <= 2;
+    },
+    /** The same, by the functions of `Array`. */
+    ArrayFromHoldsAtMostTwo: (election) => Array.from(election.Ballot).length <= 2,
     /** It reads a ballot by its place, which a proof has no answer for. */
     TheFirstBallotIsLight: (election) => (election.Ballot[0]?.state.weight ?? 0) >= 0,
   },
