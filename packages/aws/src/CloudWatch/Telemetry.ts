@@ -2,6 +2,7 @@ import * as Credentials from "@distilled.cloud/aws/Credentials";
 import * as SigV4 from "@distilled.cloud/aws/SigV4";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { layerOtlp, type OtlpSignalOptions } from "alchemy/Telemetry";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -11,6 +12,7 @@ import * as AWSBindings from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 import type { LogStream } from "../Logs/LogStream.ts";
+import { TransactionSearch } from "../XRay/TransactionSearch.ts";
 
 /**
  * A resource passed to the layer: the module-scope declaration (an Effect
@@ -22,10 +24,24 @@ export interface TelemetryProps {
   /**
    * Export traces to CloudWatch (`xray.<region>.amazonaws.com/v1/traces`).
    * CloudWatch accepts them only while the account sends X-Ray spans to
-   * CloudWatch Logs: declare `AWS.XRay.TransactionSearch` once per account.
+   * CloudWatch Logs (Transaction Search), which {@link transactionSearch}
+   * turns on.
    * @default false
    */
   traces?: boolean | undefined;
+  /**
+   * With {@link traces}, turn on Transaction Search for the account if it is
+   * off, and leave it on when the stack is destroyed: it is one setting
+   * for the whole account, and other stacks may be exporting traces too.
+   * Every X-Ray span in the account is then stored in CloudWatch Logs and
+   * billed as log ingestion. The first switch takes about seven minutes,
+   * and CloudWatch refuses traces until it's done.
+   *
+   * Pass `false` when the account manages it elsewhere, or declares
+   * `AWS.XRay.TransactionSearch` to restore it on destroy.
+   * @default true
+   */
+  transactionSearch?: boolean | undefined;
   /**
    * Export metrics to CloudWatch (`monitoring.<region>.amazonaws.com/v1/metrics`),
    * where they are queried with PromQL, by CloudWatch Omni SLOs among others.
@@ -51,6 +67,12 @@ export interface TelemetryProps {
  * credentials, so they share it.
  */
 const SIGNER = "aws-sigv4";
+
+/**
+ * Logical id of the Transaction Search the layer turns on, and the name of
+ * the logs policy it shares across every stack in the account.
+ */
+const TRANSACTION_SEARCH_ID = "AlchemyTransactionSearch";
 
 const instance = <T>(resource: ResourceInput<T>): Effect.Effect<T> =>
   // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a declaration's requirements are met by the deploying host; Telemetry stays Layer<never>
@@ -108,13 +130,18 @@ const endpoint = (service: string, signal: string) =>
  * );
  * ```
  *
- * **Example:** Traces too, with Transaction Search on
+ * ### Exporting traces
+ * **Example:** Traces too; Transaction Search is turned on for the account
  * ```typescript
- * yield* AWS.XRay.TransactionSearch("TransactionSearch");
- *
- * // in the Function's init
  * Effect.provide(
  *   AWS.CloudWatch.Telemetry({ traces: true, metrics: true, logs: stream }),
+ * )
+ * ```
+ *
+ * **Example:** The account's Transaction Search is managed elsewhere
+ * ```typescript
+ * Effect.provide(
+ *   AWS.CloudWatch.Telemetry({ traces: true, transactionSearch: false }),
  * )
  * ```
  *
@@ -174,6 +201,15 @@ export const Telemetry = (props: TelemetryProps): Layer.Layer<never> =>
               ),
             ],
           });
+        }
+        if (props.traces && props.transactionSearch !== false) {
+          // One instance per stack (the logical id is fixed), and one logs
+          // policy per account (so is its name). Retained: destroying this
+          // stack must not turn traces off for the account's other stacks.
+          const Search = yield* TransactionSearch;
+          yield* Search(TRANSACTION_SEARCH_ID, { policyName: TRANSACTION_SEARCH_ID }).pipe(
+            RemovalPolicy.retain(),
+          );
         }
         if (policyStatements.length > 0) {
           yield* (

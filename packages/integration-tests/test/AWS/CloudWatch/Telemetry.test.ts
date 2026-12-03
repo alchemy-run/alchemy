@@ -25,6 +25,9 @@ import { SPAN_NAME, TracesFunction, TracesFunctionLive } from "./fixtures/traces
 
 const { test } = Test.make({ providers: AWS.providers() });
 
+/** The logs policy `AWS.CloudWatch.Telemetry({ traces: true })` shares per account. */
+const SHARED_POLICY = "AlchemyTransactionSearch";
+
 class NotYetArrived extends Data.TaggedError("NotYetArrived")<{ readonly what: string }> {}
 
 /**
@@ -144,23 +147,21 @@ describe(
 
     // Transaction Search is an account-wide setting other X-Ray tests see,
     // and each switch of it stays PENDING for about seven minutes, refusing
-    // the next one: enabling and restoring it takes over a quarter hour.
+    // the next one: turning it on and back off takes over a quarter hour.
     test.provider.skipIf(!!process.env.FAST)(
-      "a Lambda exports traces to CloudWatch once Transaction Search is on",
+      "traces: true turns Transaction Search on, exports spans, and leaves it on",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
           const before = yield* xray.getTraceSegmentDestination({});
 
-          const { fn, search } = yield* stack.deploy(
+          // The stack declares no Transaction Search: the layer turns it on.
+          const { fn } = yield* stack.deploy(
             Effect.gen(function* () {
-              const search = yield* AWS.XRay.TransactionSearch("TransactionSearch");
               const fn = yield* TracesFunction.pipe(Effect.provide(TracesFunctionLive));
-              return { fn, search };
+              return { fn };
             }),
           );
-          expect(search.destination).toBe("CloudWatchLogs");
-          expect(search.captured.destination).toBe(before.Destination);
           expect((yield* xray.getTraceSegmentDestination({})).Destination).toBe("CloudWatchLogs");
 
           const started = yield* Clock.currentTimeMillis;
@@ -183,9 +184,26 @@ describe(
           expect(span.message).toContain(SPAN_NAME);
           expect(span.message).toContain("cloudwatch-traces-test");
 
-          // Destroying the stack restores the account's trace destination.
+          // Destroying the stack leaves Transaction Search and its shared
+          // logs policy on: other stacks may be exporting traces too.
           yield* stack.destroy();
-          expect((yield* xray.getTraceSegmentDestination({})).Destination).toBe(before.Destination);
+          expect((yield* xray.getTraceSegmentDestination({})).Destination).toBe("CloudWatchLogs");
+          const policies = yield* logs.describeResourcePolicies({ limit: 50 });
+          expect((policies.resourcePolicies ?? []).map((policy) => policy.policyName)).toContain(
+            SHARED_POLICY,
+          );
+
+          // The layer never turns it off, so the test puts the account back.
+          if (before.Destination !== "CloudWatchLogs") {
+            yield* xray.updateTraceSegmentDestination({ Destination: "XRay" }).pipe(
+              Effect.retry({
+                while: (error) => error._tag === "TraceSegmentDestinationPending",
+                schedule: Schedule.spaced("15 seconds"),
+                times: 40,
+              }),
+            );
+            yield* logs.deleteResourcePolicy({ policyName: SHARED_POLICY });
+          }
         }),
       { timeout: 1_800_000, exclusive: "aws:xray-trace-destination" },
     );

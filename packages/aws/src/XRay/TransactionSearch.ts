@@ -15,6 +15,13 @@ export interface TransactionSearchProps {
    * the percentage. Left as it is when omitted.
    */
   indexingPercentage?: number;
+  /**
+   * Name of the CloudWatch Logs resource policy that lets X-Ray write spans.
+   * Stacks that share one name share one policy, so turning Transaction
+   * Search on from many stacks never piles up policies (a region allows 10).
+   * @default a generated physical name
+   */
+  policyName?: string;
 }
 
 /** The account's settings before this resource managed them. */
@@ -66,6 +73,10 @@ export interface TransactionSearch extends Resource<
  * refuses OTLP traces until it is `ACTIVE`; a change made while the last
  * one is still `PENDING` waits for it. Creating it captures the current destination and indexing
  * percentage, and destroying it restores them.
+ *
+ * `AWS.CloudWatch.Telemetry({ traces: true })` turns it on for you and
+ * never turns it off; declare it yourself to restore the account on
+ * destroy or to set the indexing percentage.
  *
  * ### Enabling Transaction Search
  * **Example:** Send spans to CloudWatch Logs
@@ -157,7 +168,7 @@ export const TransactionSearchProvider = () =>
       });
 
       return TransactionSearch.Provider.of({
-        stables: ["policyName", "captured"],
+        stables: ["captured"],
         // Account singleton: listed while Transaction Search is on.
         list: () =>
           Effect.gen(function* () {
@@ -174,14 +185,15 @@ export const TransactionSearchProvider = () =>
               },
             ];
           }),
-        read: Effect.fn(function* ({ id, output }) {
+        read: Effect.fn(function* ({ id, olds, output }) {
           // An account setting has no owner to check. It exists while spans
           // go to CloudWatch Logs, or while this resource's logs policy does
           // (a create that failed after writing it). Without the settings
           // captured when this resource first ran, Transaction Search was
           // already on, and destroying the resource leaves it on.
           const destination = yield* observeDestination;
-          const policyName = output?.policyName ?? (yield* createPolicyName(id));
+          const policyName =
+            output?.policyName ?? olds?.policyName ?? (yield* createPolicyName(id));
           const policies = yield* logs.describeResourcePolicies({ limit: 50 });
           const hasPolicy = (policies.resourcePolicies ?? []).some(
             (policy) => policy.policyName === policyName,
@@ -199,7 +211,9 @@ export const TransactionSearchProvider = () =>
           };
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
-          const policyName = output?.policyName ?? (yield* createPolicyName(id));
+          // Props are optional, so `news` is undefined when none are given.
+          const policyName =
+            news?.policyName ?? output?.policyName ?? (yield* createPolicyName(id));
 
           // 1. OBSERVE — capture the account's settings the first time.
           const observed = yield* observeDestination;
@@ -215,11 +229,15 @@ export const TransactionSearchProvider = () =>
             policyName,
             policyDocument: yield* policyDocument,
           });
+          if (output !== undefined && output.policyName !== policyName) {
+            yield* logs
+              .deleteResourcePolicy({ policyName: output.policyName })
+              .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
+          }
 
           // 3. SYNC — the indexing percentage, then the destination last:
           //    once spans go to CloudWatch Logs, nothing else can fail before
           //    the captured settings are recorded for destroy to restore.
-          // Props are optional, so `news` is undefined when none are given.
           const indexingPercentage = news?.indexingPercentage;
           if (indexingPercentage !== undefined && indexingPercentage !== percentage) {
             yield* setIndexingPercentage(indexingPercentage);
