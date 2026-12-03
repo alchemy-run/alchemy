@@ -31,6 +31,7 @@ const rdsDbUserArn = (sourceArn: string, resourceId: string, username: string): 
 /**
  * The `rds-db:connect` resource for IAM database authentication.
  *
+ * - Branch — the branch's `BranchResourceId` (`br-XXXX`).
  * - DBCluster — the cluster's `DbClusterResourceId` (`cluster-XXXX`).
  * - DBInstance — the instance's `DbiResourceId` (`db-XXXX`).
  * - DBProxy — the proxy id (`prx-XXXX`), the last segment of the proxy ARN.
@@ -40,6 +41,11 @@ const rdsDbUserArn = (sourceArn: string, resourceId: string, username: string): 
  */
 const dbUserArn = (resource: ConnectResource, username: string) => {
   switch (resource.Type) {
+    case "AWS.RDS.Branch":
+      return Output.map(
+        Output.all(resource.branchArn, resource.branchResourceId),
+        ([arn, resourceId]) => rdsDbUserArn(arn, resourceId ?? "*", username),
+      );
     case "AWS.RDS.DBCluster":
       return Output.map(
         Output.all(resource.dbClusterArn, resource.dbClusterResourceId),
@@ -69,7 +75,10 @@ const managedSecretArn = (resource: ConnectResource): Output.Output<string, neve
         ? Effect.succeed(arn)
         : Effect.die(
             new ManagedMasterSecretNotFound({
-              message: `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\` and ${resource.LogicalId} has no RDS-managed master user secret. Pass \`secret\`, set \`manageMasterUserPassword: true\`, or use \`auth: "iam"\`.`,
+              message:
+                resource.Type === "AWS.RDS.Branch"
+                  ? `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\`. A branch has no RDS-managed secret of its own: pass the \`secret\` of the cluster it was forked from, or use \`auth: "iam"\`.`
+                  : `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\` and ${resource.LogicalId} has no RDS-managed master user secret. Pass \`secret\`, set \`manageMasterUserPassword: true\`, or use \`auth: "iam"\`.`,
             }),
           ),
     ),
@@ -109,7 +118,7 @@ export const ConnectHttp = Layer.effect(
           ? yield* resource.endpointAddress
           : yield* resource.endpoint;
       const Port =
-        resource.Type === "AWS.RDS.DBCluster"
+        resource.Type === "AWS.RDS.DBCluster" || resource.Type === "AWS.RDS.Branch"
           ? yield* resource.port
           : resource.Type === "AWS.RDS.DBInstance"
             ? yield* resource.endpointPort
@@ -117,7 +126,9 @@ export const ConnectHttp = Layer.effect(
       // Engine flavor drives the connection-URL scheme. Proxy endpoints
       // carry no engine attribute — they default to postgres below.
       const Engine =
-        resource.Type === "AWS.RDS.DBCluster" || resource.Type === "AWS.RDS.DBInstance"
+        resource.Type === "AWS.RDS.DBCluster" ||
+        resource.Type === "AWS.RDS.DBInstance" ||
+        resource.Type === "AWS.RDS.Branch"
           ? yield* resource.engine
           : resource.Type === "AWS.RDS.DBProxy"
             ? yield* resource.engineFamily

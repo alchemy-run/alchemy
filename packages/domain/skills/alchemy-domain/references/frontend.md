@@ -189,7 +189,7 @@ More: [Integrate with Foldkit: Test and host the app](https://alchemy.run/domain
 
 ## Effect UI (experimental)
 
-`@alchemy.run/domain/EffectUI` is the same adapter for [Effect UI](https://ui.effect.website), which [continues the work of Foldkit 0.x](https://ui.effect.website/article.md). It is experimental, and `@effect/ui` is not on npm yet: install it from a pkg.pr.new snapshot.
+`@alchemy.run/domain/EffectUI` is the same adapter for [Effect UI](https://ui.effect.website), which [continues the work of Foldkit 0.x](https://ui.effect.website/article.md). The adapter is experimental. Install `effect@~4.2.0` in the web package.
 
 ### Derive the services
 
@@ -235,8 +235,8 @@ Map the Command's success and its typed failure where `update` issues it. Retry 
 ```ts
 // packages/web/src/Deposit.ts
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
 
@@ -294,8 +294,8 @@ Declare a View in the component's `queries`. Every component reading the same ke
 ```ts
 // packages/web/src/Summary.ts
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -339,8 +339,8 @@ import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { Component } from "@effect/ui";
-import { BrowserHost } from "@effect/ui/html";
+import { Component } from "effect/ui";
+import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -394,9 +394,9 @@ A Story drives `update` and a Scene drives the view, with no server or browser: 
 // packages/web/test/Deposit.test.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Component } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
