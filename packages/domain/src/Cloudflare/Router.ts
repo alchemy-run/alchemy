@@ -152,6 +152,12 @@ const STALE = /not found on Durable Object/;
 /** How long an old object on older code is left alone: past the ~10s idle that moves it to new code. */
 const STALE_IDLE_MS = 15_000;
 
+/**
+ * How long a new object waits to ask again while its old object runs an
+ * alarm (a saga's run): the old object keeps serving meanwhile.
+ */
+const BUSY_RETRY_MS = 1_000;
+
 /** How long a call waits, at most, for the old object to move to the deployed code. */
 const STALE_HOLD_MS = 60_000;
 
@@ -252,15 +258,19 @@ export const router = (
             yield* Effect.logDebug(
               `domain move ${name} ${JSON.stringify(Move.moveState(raw))} ready=${ready}`,
             );
-            if (ready)
-              yield* state
-                .blockConcurrencyWhile(() => Effect.exit(Move.takeOver(raw, calls)))
-                .pipe(Effect.flatten);
+            const took = ready
+              ? yield* state
+                  .blockConcurrencyWhile(() => Effect.exit(Move.takeOver(raw, calls)))
+                  .pipe(Effect.flatten)
+              : undefined;
             failures = 0;
-            // Not done: carry on in the next alarm.
+            // Not done: carry on in the next alarm. An old object running an alarm
+            // keeps serving, and is asked again shortly.
             if (!owned()) {
               const now = yield* Clock.currentTimeMillis;
-              yield* Effect.promise(() => raw.setAlarm(now));
+              yield* Effect.promise(() =>
+                raw.setAlarm(took === "busy" ? now + BUSY_RETRY_MS : now),
+              );
             }
           }).pipe(
             Effect.catchCause((cause) =>
