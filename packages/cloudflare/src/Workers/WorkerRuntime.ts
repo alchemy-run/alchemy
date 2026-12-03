@@ -171,6 +171,14 @@ export interface WorkerExecutionContextService {
    */
   readonly exports: EntrypointExports;
   /**
+   * The `env` this event was delivered with. `WorkerEnvironment` holds the
+   * `env` the Worker was built with, which is the same record except for
+   * values Cloudflare sets per invocation: the outbound values of a Workers
+   * for Platforms dispatch, read with
+   * `Cloudflare.WorkersForPlatforms.OutboundParameters`.
+   */
+  readonly env: Effect.Effect<Record<string, unknown>, never, RuntimeContext>;
+  /**
    * The raw workerd ExecutionContext, for interop with async APIs.
    */
   readonly raw: cf.ExecutionContext;
@@ -200,6 +208,7 @@ export const fromExecutionContext = (
   env?: Record<string, unknown>,
 ): WorkerExecutionContextService => ({
   raw: ctx,
+  env: Effect.sync(() => env ?? {}),
   access: Effect.sync(() => resolveAccessContext(ctx, env)),
   props: Effect.sync(() => (ctx.props as Record<string, unknown> | undefined) ?? {}),
   exports: makeEntrypointExports((name, options) =>
@@ -263,6 +272,13 @@ export const deferredExecutionContext: WorkerExecutionContextService = {
         Effect.flatMap((live) => live.exports[name](options)),
       ) as Effect.Effect<Fetcher, EntrypointUnavailableError, RuntimeContext>,
   ),
+  get env() {
+    return liveExecutionContext.pipe(Effect.flatMap((live) => live.env)) as Effect.Effect<
+      Record<string, unknown>,
+      never,
+      RuntimeContext
+    >;
+  },
   get props() {
     return liveExecutionContext.pipe(Effect.flatMap((live) => live.props)) as Effect.Effect<
       Record<string, unknown>,

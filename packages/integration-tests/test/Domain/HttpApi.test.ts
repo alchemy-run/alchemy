@@ -718,6 +718,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     const balance = spec.paths["/Balance/{key}"]!.get!;
     expect(balance.parameters.map((p) => [p.name, p.in]).sort()).toEqual([
       ["key", "path"],
+      ["sig", "query"],
       ["stream", "query"],
       ["version", "query"],
     ]);

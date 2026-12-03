@@ -10,11 +10,10 @@
  * viewer-request handler (before route matching). Redirects requests whose
  * `Host` is one of the configured redirect hostnames — and, when
  * `cloudfrontUrl: false`, requests arriving via the distribution's default
- * `*.cloudfront.net` domain (the default domain is not knowable inside its
- * own function config before the distribution exists, but only requests
- * served via the default domain ever carry a `.cloudfront.net` Host;
- * alternate domain names never do) — to the canonical hostname with path
- * and query preserved.
+ * CloudFront domain (the default domain is not knowable inside its own
+ * function config before the distribution exists, but only requests served
+ * via the default domain ever carry a CloudFront Host; alternate domain names
+ * never do) — to the canonical hostname with path and query preserved.
  *
  * Relies on `buildHostRedirectResponse` declared by
  * {@link CF_ROUTER_INJECTION} (function declarations hoist within the
@@ -30,7 +29,8 @@ export const buildHostRedirectInjection = ({
   /** Exact redirect hostnames. */
   hosts: string[];
   /**
-   * Also redirect the distribution's default domain: `*.cloudfront.net`, or
+   * Also redirect the distribution's default domain: `*.cloudfront.net`,
+   * `*.cloudfront.eu` in `aws-eusc`, `*.cloudfront.cn` in `aws-cn`, or
    * `*.cloudfront.localhost.floci.io` on the local emulator.
    */
   cloudfrontDefault: boolean;
@@ -41,6 +41,8 @@ export const buildHostRedirectInjection = ({
     ...(cloudfrontDefault
       ? [
           `redirectHost.endsWith(".cloudfront.net")`,
+          `redirectHost.endsWith(".cloudfront.eu")`,
+          `redirectHost.endsWith(".cloudfront.cn")`,
           `redirectHost.endsWith(".cloudfront.localhost.floci.io")`,
         ]
       : []),

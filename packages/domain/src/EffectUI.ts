@@ -1,4 +1,3 @@
-import { Command, Query, Subscription } from "@effect/ui";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -12,6 +11,7 @@ import * as Ref from "effect/Ref";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Query, Subscription } from "effect/ui";
 import type * as Aggregate from "./Aggregate.ts";
 import type * as Api from "./Api.ts";
 import type * as DomainCommand from "./Command.ts";
@@ -53,7 +53,7 @@ type Rejection<C extends DomainCommand.Any> = C["rejects"][number]["Type"];
 type Denial<C extends DomainCommand.Any> = C["middleware"][number]["error"]["Type"];
 
 /** One stream a command committed to. */
-export type Receipt = Readonly<{ stream: string; version: number }>;
+export type Receipt = Readonly<{ stream: string; version: number; sig?: string }>;
 
 /** A committed command: its id, its reply, the first stream it wrote, and every stream. */
 export type Success<C extends DomainCommand.Any> = Readonly<{
@@ -396,7 +396,11 @@ export type ClientOf<A extends Api.Any, O = {}> = {
     readonly layer: Layer.Layer<Services<A>, never, LayerRequirements<A>>;
   };
 
-const Receipt = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+const Receipt = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 
 /** At most this many streams are held for read-your-writes. */
 const heldLimit = 32;
@@ -546,12 +550,22 @@ const commandService = (
                 ...(config.consistency === undefined ? {} : { consistency: config.consistency }),
               },
               { headers },
-            )) as { reply: unknown; stream: string; version: number; commits: Array<Receipt> };
+            )) as {
+              reply: unknown;
+              stream: string;
+              version: number;
+              sig?: string;
+              commits: Array<Receipt>;
+            };
             yield* hold(held, receipt.commits);
             return {
               commandId,
               reply,
-              receipt: { stream: receipt.stream, version: receipt.version },
+              receipt: {
+                stream: receipt.stream,
+                version: receipt.version,
+                ...(receipt.sig === undefined ? {} : { sig: receipt.sig }),
+              },
               commits: receipt.commits,
             };
           }).pipe(

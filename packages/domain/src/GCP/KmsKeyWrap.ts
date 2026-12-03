@@ -3,6 +3,7 @@ import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import {
   type IntermediateKeyOptions,
   intermediateKeyWrap,
@@ -129,7 +130,9 @@ export const KmsKeyWrap = <E = never, R = never>(
           additionalAuthenticatedData: aad(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (opened.plaintext === undefined) return yield* missing(subject);
-        return opened.plaintext;
+        // Cloud KMS decodes the plaintext as a secret (`Redacted`).
+        const plaintext: string | Redacted.Redacted<string> = opened.plaintext;
+        return Redacted.isRedacted(plaintext) ? Redacted.value(plaintext) : plaintext;
       });
       type Calls = {
         readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;

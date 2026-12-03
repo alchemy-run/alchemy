@@ -830,11 +830,12 @@ export interface WorkerProps<
      *
      * Duplicate flags are removed when defaults are applied.
      *
-     * Add `enable_request_signal` to interrupt an Effect `fetch` handler when
-     * the client disconnects: the handler's finalizers run as an interruption
-     * and the Worker stays alive until they finish. Without the flag,
-     * Cloudflare cancels the request and its finalizers never run. `alchemy
-     * dev` does not report client disconnects.
+     * From compatibility date `2026-11-17`, a client disconnect interrupts an
+     * Effect `fetch` handler: its finalizers run as an interruption and the
+     * Worker stays alive until they finish. For an earlier date, add
+     * `enable_request_signal` to get this; add `disable_request_signal` to opt
+     * out, and Cloudflare cancels the request without running its
+     * finalizers. `alchemy dev` does not report client disconnects.
      */
     flags?: (
       | "nodejs_compat"

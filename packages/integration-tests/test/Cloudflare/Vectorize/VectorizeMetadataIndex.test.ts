@@ -103,7 +103,14 @@ describe.skipIf(!!process.env.FAST)(
               return { index, category, price };
             }),
           );
-          const entries = yield* waitForMetadata(accountId, index.indexName, [category, price]);
+          // Vectorize applies a parent's metadata mutations one after
+          // another, so the second index can take twice as long to show.
+          const entries = yield* waitForMetadata(
+            accountId,
+            index.indexName,
+            [category, price],
+            300,
+          );
           expect(entries.find((e) => e.propertyName === "category")?.indexType?.toLowerCase()).toBe(
             "string",
           );
@@ -121,7 +128,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.ensuring(stack.destroy().pipe(Effect.orDie).pipe(Effect.ignore)),
           logLevel,
         ),
-      { timeout: 210_000 },
+      { timeout: 390_000 },
     );
 
     test.provider(

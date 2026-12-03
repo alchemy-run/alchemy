@@ -6,7 +6,10 @@ import * as Layer from "effect/Layer";
 
 const ModelTypeId = "~alchemy/AI/Model" as const;
 
-/** What a harness needs to know about a model beyond its name. */
+/**
+ * What a harness needs to know about the LLM behind a model. It is said on
+ * the model's Layer, since it is a fact of the LLM, not of the name.
+ */
 export interface ModelOptions {
   /** Tokens of context the model accepts. @default 128000 */
   readonly contextWindow?: number;
@@ -28,7 +31,6 @@ export interface ModelClass<Self, Name extends string> extends Context.ServiceCl
 > {
   readonly [ModelTypeId]: true;
   readonly modelName: Name;
-  readonly options: ModelOptions;
   /**
    * Back this model with an Effect AI `LanguageModel` Layer. It is built
    * when an instance first opens its harness, so it may need the runtime
@@ -37,15 +39,18 @@ export interface ModelClass<Self, Name extends string> extends Context.ServiceCl
    */
   layer<E, R>(
     languageModel: Layer.Layer<LanguageModel.LanguageModel, E, R>,
+    options?: ModelOptions,
   ): Layer.Layer<Self, never, Exclude<R, RuntimeContext>>;
 }
 
 /**
  * What a model tag holds: its `LanguageModel` Layer, with the services it
- * needed where it was provided already applied. A harness builds it when
- * an instance opens, where the runtime context exists.
+ * needed where it was provided already applied, and what that LLM can take.
+ * A harness builds the Layer when an instance opens, where the runtime
+ * context exists.
  */
 export interface ModelService {
+  readonly options: ModelOptions;
   readonly languageModel: Layer.Layer<LanguageModel.LanguageModel, unknown, RuntimeContext>;
 }
 
@@ -68,19 +73,29 @@ export const isModel = (u: unknown): u is AnyModel =>
  *   }),
  * ).pipe(Layer.provide(Cloudflare.Workers.AIBinding));
  * ```
+ *
+ * **Example:** Saying what the LLM can take
+ * ```typescript
+ * export class Smart extends AI.Model<Smart>()("smart") {}
+ *
+ * export const SmartLive = Smart.layer(languageModel, { contextWindow: 200_000, images: true });
+ * ```
  */
 export const Model =
   <Self>() =>
-  <const Name extends string>(name: Name, options: ModelOptions = {}): ModelClass<Self, Name> => {
+  <const Name extends string>(name: Name): ModelClass<Self, Name> => {
     const Tag = Context.Service<Self, ModelService>()(`AI.Model/${name}`);
     return class extends Tag {
       static readonly [ModelTypeId] = true;
       static readonly modelName = name;
-      static readonly options = options;
-      static layer<E, R>(languageModel: Layer.Layer<LanguageModel.LanguageModel, E, R>) {
+      static layer<E, R>(
+        languageModel: Layer.Layer<LanguageModel.LanguageModel, E, R>,
+        options: ModelOptions = {},
+      ) {
         return Layer.effect(
           this as never,
           Effect.map(Effect.context<never>(), (context) => ({
+            options,
             // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the captured context holds everything but the runtime context
             languageModel: Layer.provide(
               languageModel,
