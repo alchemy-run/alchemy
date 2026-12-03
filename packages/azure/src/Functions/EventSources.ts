@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as Output from "alchemy/Output";
 import { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
@@ -27,16 +28,27 @@ const num = (value: unknown) =>
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
-/** Event Grid subscription names: 3-64 letters, digits, and hyphens. */
-const subscriptionNameOf = (
+/**
+ * Event Grid subscription names: 3-64 letters, digits, and hyphens. The
+ * readable `<stack>-<stage>-<host>-<function>` is cut to fit and ends with a
+ * hash of the whole, so two functions on one source never share a name (a
+ * long stage once cut both names to the same prefix, and the second
+ * subscription replaced the first).
+ */
+const subscriptionNameOf = Effect.fn(function* (
   stack: { name: string; stage: string },
   hostId: string,
   functionName: string,
-) =>
-  `${stack.name}-${stack.stage}-${hostId}-${functionName}`
-    .replace(/[^A-Za-z0-9-]+/g, "-")
-    .slice(0, 64)
-    .replace(/-+$/, "");
+) {
+  const full = `${stack.name}-${stack.stage}-${hostId}-${functionName}`.replace(
+    /[^A-Za-z0-9-]+/g,
+    "-",
+  );
+  const hash = yield* Effect.sync(() =>
+    createHash("sha256").update(full).digest("hex").slice(0, 8),
+  );
+  return `${full.slice(0, 64 - hash.length - 1).replace(/-+$/, "")}-${hash}`;
+});
 
 /** A timer invocation (`TimerInfo` from the Functions host). */
 export interface TimerInvocation {
@@ -170,7 +182,7 @@ export const BlobCreatedEventSource = Layer.effect(
     return Effect.fn(function* (container, props, handler) {
       const functionName = props.functionName ?? functionNameOf("blob", container.LogicalId);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        const subscriptionName = subscriptionNameOf(stack, host.LogicalId, functionName);
+        const subscriptionName = yield* subscriptionNameOf(stack, host.LogicalId, functionName);
         yield* host.bind`Allow(${host}, Azure.Functions.BlobCreatedEventSource(${container}))`({
           eventSubscriptions: [
             {
@@ -359,7 +371,7 @@ export const EventGridEventSource_ = Layer.effect(
     return Effect.fn(function* (name, props, handler) {
       const functionName = functionNameOf("eventgrid", name);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        const subscriptionName = subscriptionNameOf(stack, host.LogicalId, functionName);
+        const subscriptionName = yield* subscriptionNameOf(stack, host.LogicalId, functionName);
         yield* host.bind`Allow(${host}, Azure.Functions.EventGridEventSource(${name}))`({
           eventSubscriptions: [
             {
