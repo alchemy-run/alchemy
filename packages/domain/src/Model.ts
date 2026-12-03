@@ -1844,11 +1844,18 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
     | undefined,
 ): Effect.Effect<View.Page<A>> =>
   Effect.gen(function* () {
-    // A take or cursor that is not a number is no take or cursor at all.
+    // Stores read whole seqs and whole counts: a take that is not a number, or
+    // infinite, is no take; a fractional one rounds down.
     const take =
-      options?.take === undefined || Number.isNaN(options.take)
+      options?.take === undefined || Number.isNaN(options.take) || options.take === Infinity
         ? undefined
-        : Math.max(0, options.take);
+        : Math.max(0, Math.floor(options.take));
+    const desc = options?.order === "desc";
+    const cursor = options?.after;
+    // Past either end of the key there is nothing to read: seqs start at 1.
+    if (desc ? cursor !== undefined && cursor <= 1 : cursor === Infinity) {
+      return { entries: [], cursor: null };
+    }
     const where = options?.where;
     const limit =
       take === undefined
@@ -1858,7 +1865,14 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
           : Math.max(take + 1, LIST_BATCH);
     const page: Array<A> = [];
     let last: number | null = null;
-    let after = Number.isNaN(options?.after) ? undefined : options?.after;
+    // A cursor that is not a number, or before the first entry, is none; a
+    // fractional one is the seq on its near side (after 1.5 is after 1).
+    let after =
+      cursor === undefined || !Number.isFinite(cursor)
+        ? undefined
+        : desc
+          ? Math.ceil(cursor)
+          : Math.max(0, Math.floor(cursor));
     for (;;) {
       const rows = yield* read({
         ...(options?.order === undefined ? {} : { order: options.order }),

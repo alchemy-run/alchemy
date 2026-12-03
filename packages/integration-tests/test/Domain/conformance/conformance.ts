@@ -414,9 +414,23 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
         cursor: null,
       });
       // A take or cursor that is not a number is none at all; an infinite one is no bound.
-      const all = { totals: [1, 3, 6, 10, 15], cursor: null };
-      for (const query of ["take=NaN", "after=NaN", "take=Infinity", "after=-Infinity"]) {
-        expect(yield* call<Page>(`/totals/${id}?${query}`)).toEqual(all);
+      const all = [1, 3, 6, 10, 15];
+      for (const [query, totals] of [
+        ["take=NaN", all],
+        ["after=NaN", all],
+        ["take=Infinity", all],
+        ["after=-Infinity", all],
+        ["after=-1", all],
+        ["after=Infinity", []],
+        ["order=desc&after=Infinity", [...all].reverse()],
+        ["order=desc&after=-Infinity", []],
+        ["order=desc&after=-1", []],
+        // A fractional cursor sits between two entries, and a fractional take rounds down.
+        ["after=1.5", [3, 6, 10, 15]],
+        ["order=desc&after=2.5", [3, 1]],
+        ["take=1.5&after=2", [6]],
+      ] as const) {
+        expect((yield* call<Page>(`/totals/${id}?${query}`)).totals, query).toEqual(totals);
       }
     }),
     options,
