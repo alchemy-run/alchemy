@@ -329,6 +329,18 @@ lines.push(
       false,
     ),
 );
+// The rules a search stands in for a proof of, and has not run every sequence for:
+// what a proof over the whole model has to close.
+const open = models.flatMap((each) =>
+  "failed" in each.proofs || each.exhausted
+    ? []
+    : each.proofs.unproved.filter(
+        (name) => !each.breaks?.some((broken) => name.endsWith(`.${broken.name}`)),
+      ),
+);
+lines.push(
+  `  open    ${open.length} rules checked only to a depth${open.length > 0 ? `: ${open.join(", ")}` : ""}`,
+);
 if (thenTotal > 0)
   lines.push(
     `  time    ${(nowTotal / 1000).toFixed(1)}s for the searches both runs made, was ${(thenTotal / 1000).toFixed(1)}s (${(thenTotal / nowTotal).toFixed(2)}x faster)`,
