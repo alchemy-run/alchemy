@@ -10,7 +10,7 @@ Stories for behaviour and `Verify` for the rules no command may break, from the 
 const TriageIdle = AI.scripted(Triage, Effect.succeed(() => Effect.succeed("")));
 const story = Story.make(Board, {
   layer: IssueWorkLive,
-  host: (board) => AI.layerInMemory(TriageIdle.pipe(Layer.provide(board))),
+  host: (board) => AI.MemorySessions(TriageIdle.pipe(Layer.provide(board))),
 });
 ```
 
@@ -24,7 +24,7 @@ More: [Integrate with Foldkit: Test and host the app](https://alchemy.run/domain
 
 ## The page with the board, in memory
 
-Run the page's own `init`, `update`, Commands and Subscriptions against the model in memory (`Api.layerClientInProcess` over `Domain.InMemory`), with `AI.scripted` playing the process under `AI.layerInMemory`: it does in code what a session would have done with its tools, and the model records it as it records a real one. No browser, no deploy and no model.
+Run the page's own `init`, `update`, Commands and Subscriptions against the model in memory (`Api.layerClientInProcess` over `Domain.InMemory`), with `AI.scripted` playing the process under `AI.MemorySessions`: it does in code what a session would have done with its tools, and the model records it as it records a real one. No browser, no deploy and no model.
 
 More: [Test the page with the board](https://alchemy.run/ai/front-end#test-the-page-with-the-board).
 

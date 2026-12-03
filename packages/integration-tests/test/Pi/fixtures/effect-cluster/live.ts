@@ -3,7 +3,7 @@ import * as AICluster from "@alchemy.run/ai/EffectCluster";
 import { PiPool } from "./cluster.ts";
 import { ProcessesLive } from "./processes.ts";
 
-export default AICluster.ProcessSessions(
+export default AICluster.EntitySessions(
   "PiSessions",
   { main: import.meta.url, pool: PiPool },
   ProcessesLive,

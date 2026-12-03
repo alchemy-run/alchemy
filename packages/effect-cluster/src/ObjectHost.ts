@@ -452,7 +452,7 @@ export class ClusterObjects extends Context.Service<
  *
  * It is the entrypoint of everything built on objects: provide it once, to
  * the Layer the module exports as its default. `DomainCluster.layerEntities()`
- * puts a Domain model on it, and `AI.layerObjects` a process's sessions.
+ * puts a Domain model on it, and `AI.ObjectSessions` a process's sessions.
  *
  * **Example:** A model and a process's sessions on one entity
  * ```typescript
@@ -470,7 +470,7 @@ export class ClusterObjects extends Context.Service<
  *
  * const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainCluster.layerEntities()));
  *
- * const TriageSessions = AI.layerObjects(
+ * const TriageSessions = AI.ObjectSessions(
  *   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
  * );
  *
