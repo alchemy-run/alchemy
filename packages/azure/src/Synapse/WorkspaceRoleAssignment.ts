@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { deterministicGuid } from "../Authorization/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -196,17 +197,27 @@ export const WorkspaceRoleAssignmentProvider = () =>
         output?.roleAssignmentId ?? (yield* deterministicGuid(id, instanceId));
       const endpoint = synapseDevEndpoint(news.workspace);
       // Observe: an assignment is immutable, so one that exists is ours as is.
-      const observed = yield* getAssignment(news.workspace, roleAssignmentId);
-      if (observed === undefined) {
-        yield* syms.CreateRoleAssignment({
-          endpoint,
-          roleAssignmentId,
-          roleId: news.roleId,
-          principalId: news.principalId,
-          scope: scopeOf(news),
-          principalType: news.principalType,
-        });
-      }
+      yield* Effect.gen(function* () {
+        const observed = yield* getAssignment(news.workspace, roleAssignmentId);
+        if (observed === undefined) {
+          yield* syms.CreateRoleAssignment({
+            endpoint,
+            roleAssignmentId,
+            roleId: news.roleId,
+            principalId: news.principalId,
+            scope: scopeOf(news),
+            principalType: news.principalType,
+          });
+        }
+      }).pipe(
+        // The firewall rule that admits the deployer may be created in the
+        // same deploy, and takes effect a little after it is created.
+        Effect.retry({
+          while: (e) => e._tag === "SynapseClientIpNotAllowed",
+          schedule: Schedule.spaced("10 seconds"),
+          times: 12,
+        }),
+      );
       return toAttrs(roleAssignmentId, news);
     }),
 

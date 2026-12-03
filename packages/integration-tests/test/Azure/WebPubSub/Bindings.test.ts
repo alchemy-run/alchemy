@@ -831,7 +831,16 @@ describe(
           );
           expect(granted.sort()).toEqual(expected);
           // One shared custom role per data action (the cleanup check below finds them by marker).
-          expect(yield* stackRoles).toHaveLength(expected.length);
+          // The role-definition list trails new custom roles.
+          expect(
+            yield* stackRoles.pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (roles) => roles.length >= expected.length,
+                times: 36,
+              }),
+            ),
+          ).toHaveLength(expected.length);
         }).pipe(Effect.provide(azure)),
         { timeout: 300_000 },
       );

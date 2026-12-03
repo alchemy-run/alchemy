@@ -166,7 +166,10 @@ const putValue = (ref: ConfigurationRef, value: string, source: string) =>
     return yield* waitForProvisioned(
       `PostgreSQL configuration ${ref.configurationName}`,
       getConfiguration(ref),
-      (config) => (sameText(config.properties?.value, value) ? undefined : "Updating"),
+      (config) =>
+        sameText(config.properties?.value, value)
+          ? undefined
+          : `Updating (reports ${JSON.stringify(config.properties?.value)}, want ${JSON.stringify(value)})`,
       // A server applies parameter writes one at a time; under load a write
       // can wait behind others for several minutes.
       { interval: "10 seconds", times: 60 },
@@ -272,6 +275,15 @@ export const ConfigurationProvider = () =>
       // value as an override restores the default behaviour.
       yield* putValue(ref, defaultValue, "user-override").pipe(
         Effect.catchTag([...NOT_FOUND_TAGS], () => Effect.void),
+        // Azure sometimes accepts the reset but keeps reporting the old value
+        // (seen for log_min_duration_statement: 1000 stays after writing the
+        // default -1). Deleting a configuration is a reset, and failing it
+        // would also block deleting the server; leave it with a warning.
+        Effect.catchTag("Azure.ProvisioningTimedOut", (error) =>
+          Effect.logWarning(
+            `PostgreSQL configuration ${ref.configurationName} on ${ref.serverName} was not reset to its default: ${error.message}`,
+          ),
+        ),
       );
     }),
 
