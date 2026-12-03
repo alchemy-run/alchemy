@@ -64,7 +64,7 @@ export class Storage extends Context.Service<
     /**
      * The storage of the instance yielding the harness. Runs where the
      * harness is yielded (a Durable Object's outer Effect, once per
-     * instance); performs no I/O.
+     * instance); its only I/O is on the instance's own storage.
      */
     readonly instance: Effect.Effect<InstanceStorage>;
   }
