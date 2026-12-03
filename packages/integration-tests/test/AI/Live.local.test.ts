@@ -80,11 +80,14 @@ const expectTurn = (events: ReadonlyArray<SessionEvent>) => {
   // The answer was shown before it was whole, and the tool while it ran.
   expect(live.map((event) => event.text)).toContain("Looking");
   expect(live.map((event) => event.text)).toContain("It took");
+  // A running tool is shown with what it was called with.
   expect(
-    live.some((event) =>
-      event.tools.some((tool) => tool.name === "wait" && tool.status === "running"),
+    live.flatMap((event) =>
+      event.tools.flatMap((tool) =>
+        tool.name === "wait" && tool.status === "running" ? [tool.input] : [],
+      ),
     ),
-  ).toBe(true);
+  ).toContainEqual({ millis: 1500 });
   // The last one says nothing is in flight: the answer is an item by then.
   expect(live.at(-1)).toEqual({ type: "live", text: "", tools: [] });
 
@@ -170,18 +173,21 @@ test(
     const last = events.findLast((event) => event.type === "item")!;
     const late = yield* Effect.scoped(
       Effect.flatMap(SessionClient.connect(`${url}/watch/served`), (chat) =>
-        chat.events.pipe(Stream.take(5), Stream.runCollect),
+        chat.events.pipe(Stream.take(6), Stream.runCollect),
       ),
     );
+    // Nothing is in flight: it is told so, and would drop a draft it had kept.
     expect(Array.from(late).map((event) => event.type)).toEqual([
       "status",
       "item",
       "item",
       "item",
       "item",
+      "live",
     ]);
+    expect(Array.from(late).at(-1)).toEqual({ type: "live", text: "", tools: [] });
 
-    // One that reconnects with the last item it has is sent only the status.
+    // One that reconnects with the last item it has is sent the status and that nothing is in flight.
     const resumed = yield* Effect.scoped(
       Effect.flatMap(
         SessionClient.connect(`${url}/watch/served`, {
@@ -189,14 +195,14 @@ test(
         }),
         (chat) =>
           chat.events.pipe(
-            Stream.take(2),
+            Stream.take(3),
             Stream.runCollect,
             Effect.timeoutOption("2 seconds"),
             Effect.map((events) => events),
           ),
       ),
     );
-    // Nothing follows the status within the wait: there was nothing new to send.
+    // Nothing follows those two within the wait: there was nothing new to send.
     expect(resumed._tag).toBe("None");
   }),
   { tags, timeout: 120_000 },
@@ -220,6 +226,66 @@ test(
       state: { status: "idle", queued: [] },
       items: [],
     });
+  }),
+  { tags, timeout: 60_000 },
+);
+
+/** When the instance that ran a turn's tool was built. */
+const builtOf = (events: ReadonlyArray<SessionEvent>) => {
+  const output = events.flatMap((event) =>
+    event.type === "item" && event.item.type === "tool" ? [event.item.output] : [],
+  )[0];
+  return Number(/"built":\s*(\d+)/.exec(output ?? "")?.[1]);
+};
+
+test(
+  "a session's object hibernates while a front end's socket stays open, and wakes to push the next turn",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const [first, second] = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const chat = yield* SessionClient.connect(`${url}/socket/slept`);
+        const reading = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Look it up.", { requestId: "first" });
+        const first = yield* Fiber.join(reading);
+        // Idle, with the socket open: long enough for the object to be put to sleep.
+        yield* Effect.sleep("20 seconds");
+        const again = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Look it up again.", { requestId: "second" });
+        return [first, yield* Fiber.join(again)] as const;
+      }),
+    );
+    expect(Number.isFinite(builtOf(first))).toBe(true);
+    // The second turn ran in an instance built after the first one's: the object slept.
+    expect(builtOf(second)).toBeGreaterThan(builtOf(first));
+    // The socket outlived it, and was pushed the whole second turn.
+    expect(second.at(-1)).toEqual({ type: "status", status: "idle", queued: [] });
+    expect(second.flatMap((event) => (event.type === "item" ? [event.item.type] : []))).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+    ]);
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a front end that is refused again and again stops asking",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const attempts: Array<number> = [];
+    // No route serves a socket here: every upgrade is refused.
+    const closed = yield* SessionClient.events(`${url}/ready`, {
+      reconnect: (_closed, attempt) => {
+        attempts.push(attempt);
+        return attempt < 3 ? "50 millis" : undefined;
+      },
+    }).pipe(Stream.runDrain, Effect.flip);
+    expect(closed._tag).toBe("SessionSocketClosed");
+    expect(attempts).toEqual([1, 2, 3]);
   }),
   { tags, timeout: 60_000 },
 );

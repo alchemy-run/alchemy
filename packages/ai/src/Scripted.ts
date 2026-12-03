@@ -120,7 +120,7 @@ export const scripted = <Service, R = never>(
                   Queue.offerAllUnsafe(queue, [
                     status(),
                     ...stored.map((entry) => ({ type: "item" as const, ...entry })),
-                    ...(said === "" ? [] : [{ type: "live" as const, text: said, tools: [] }]),
+                    { type: "live" as const, text: said, tools: [] },
                   ]);
                   const follower = (event: SessionEvent) => {
                     if (event.type !== "item" || event.seq > last) Queue.offerUnsafe(queue, event);

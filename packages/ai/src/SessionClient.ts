@@ -9,9 +9,11 @@
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -162,10 +164,31 @@ export const connect = (
     } satisfies Connection;
   });
 
+/** How `events` follows a session, and when it gives up. */
+export interface EventsOptions extends ConnectOptions {
+  /**
+   * How long to wait before connecting again, after the socket closed for
+   * the `attempt`th time in a row (from 1) with nothing read in between.
+   * Give `undefined` to stop: the stream then fails with how it closed. A
+   * browser reports a refused upgrade (an expired login, a missing route)
+   * as the same close as a lost network, so stop after as many attempts as
+   * your page can explain.
+   *
+   * @default twice as long each time, from 1 second to 30, less up to half at random
+   */
+  readonly reconnect?: (closed: SessionSocketClosed, attempt: number) => Duration.Input | undefined;
+}
+
+const backoff = (attempt: number) =>
+  Effect.map(Random.next, (jitter) =>
+    Duration.millis(Math.min(30_000, 1000 * 2 ** (attempt - 1)) * (1 - jitter / 2)),
+  );
+
 /**
  * A served session's events, for as long as they are read. When the socket
  * closes it connects again, from the last item it delivered: the status
- * comes first again, and no item twice.
+ * comes first again, then what was stored meanwhile and what is in flight,
+ * and no item twice. It waits longer after each close that follows another.
  *
  * **Example:** Follow a session from a page
  * ```typescript
@@ -179,22 +202,39 @@ export const connect = (
  *   ),
  * );
  * ```
+ *
+ * **Example:** Give up after five closes in a row
+ * ```typescript
+ * SessionClient.events(`/sessions/${id}`, {
+ *   reconnect: (_closed, attempt) => (attempt > 5 ? undefined : "2 seconds"),
+ * });
+ * ```
  */
-export const events = (url: string, options?: ConnectOptions): Stream.Stream<SessionEvent> =>
+export const events = (
+  url: string,
+  options?: EventsOptions,
+): Stream.Stream<SessionEvent, SessionSocketClosed> =>
   Stream.suspend(() => {
     let after = options?.after ?? 0;
-    const read = (): Stream.Stream<SessionEvent> =>
+    let attempt = 0;
+    const read = (): Stream.Stream<SessionEvent, SessionSocketClosed> =>
       Stream.unwrap(Effect.map(connect(url, { after }), (connection) => connection.events)).pipe(
         Stream.tap((event) =>
           Effect.sync(() => {
+            attempt = 0;
             if (event.type === "item") after = event.seq;
           }),
         ),
-        Stream.catchTag("SessionSocketClosed", () =>
-          Effect.sleep("1 second").pipe(
-            Stream.fromEffectDrain,
-            Stream.concat(Stream.suspend(read)),
-          ),
+        Stream.catchTag("SessionSocketClosed", (closed) =>
+          Effect.gen(function* () {
+            attempt++;
+            const wait =
+              options?.reconnect === undefined
+                ? yield* backoff(attempt)
+                : options.reconnect(closed, attempt);
+            if (wait === undefined) return yield* closed;
+            yield* Effect.sleep(wait);
+          }).pipe(Stream.fromEffectDrain, Stream.concat(Stream.suspend(read))),
         ),
       );
     return read();

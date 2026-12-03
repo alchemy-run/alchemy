@@ -104,6 +104,16 @@ const partsOf = (content: ReadonlyArray<{ readonly type: string }>, type: string
 const liveOf = (view: ConversationView): SessionLive => {
   const live = view.docs["pi.live"] as LiveState | undefined;
   if (live === undefined) return NOTHING;
+  // A call of the round has its arguments in the answer that made it, not in its slot.
+  const made = new Map<string, unknown>();
+  for (const entry of view.entries) {
+    for (const message of entry.model ?? []) {
+      if (message.role !== "assistant") continue;
+      for (const part of message.content) {
+        if (part.type === "toolCall") made.set(part.id, part.arguments);
+      }
+    }
+  }
   const content = (live.generation?.message?.content ?? []) as ReadonlyArray<{
     readonly type: string;
     readonly id?: string;
@@ -129,22 +139,30 @@ const liveOf = (view: ConversationView): SessionLive => {
         .map((slot) => ({
           callId: slot.callId,
           name: slot.name,
-          status: slot.status,
+          status: statusOfSlot(slot.status),
+          ...(made.has(slot.callId) ? { input: made.get(slot.callId) } : {}),
           ...(slot.output === undefined ? {} : { output: slot.output }),
         })),
-      ...(live.nestedTools ?? [])
-        .filter((slot) => slot.status !== "done")
-        .map((slot) => ({
-          callId: slot.callId,
-          name: slot.name,
-          status: slot.status,
-          input: slot.arguments,
-          ...(slot.output === undefined ? {} : { output: slot.output }),
-          parent: slot.parentCallId,
-        })),
+      // A nested call is never stored: Pi keeps it until the call that made it settles.
+      ...(live.nestedTools ?? []).map((slot) => ({
+        callId: slot.callId,
+        name: slot.name,
+        status: statusOfSlot(slot.status),
+        input: slot.arguments,
+        ...(slot.output === undefined ? {} : { output: slot.output }),
+        parent: slot.parentCallId,
+        ...(slot.summary === undefined ? {} : { isError: slot.summary.isError }),
+      })),
     ],
   };
 };
+
+/**
+ * A slot's status as a session reports it. Pi parks a call on an approval,
+ * a timer or a child task under names of its own: all of them are `waiting`.
+ */
+const statusOfSlot = (status: string): SessionLive["tools"][number]["status"] =>
+  status === "pending" || status === "running" || status === "done" ? status : "waiting";
 
 const inFlight = (live: SessionLive) =>
   live.text !== "" || live.reasoning !== undefined || live.tools.length > 0;
@@ -304,15 +322,15 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
               Stream.unwrap(
                 Effect.map(found, (conversation) => {
                   if (conversation === undefined) {
-                    return Stream.make<[SessionEvent]>({
-                      type: "status",
-                      status: "idle",
-                      queued: [],
-                    });
+                    return Stream.make<[SessionEvent, SessionEvent]>(
+                      { type: "status", status: "idle", queued: [] },
+                      { type: "live", ...NOTHING },
+                    );
                   }
                   let seen = options?.after ?? 0;
                   let last = "";
-                  let lastLive = JSON.stringify(NOTHING);
+                  // The first one is reported even when nothing is in flight.
+                  let lastLive = "";
                   return conversation.watch({ from: (seen + 1) as EntryId }).pipe(
                     Stream.mapEffect((view) =>
                       Effect.gen(function* () {

@@ -55,14 +55,21 @@ export const LiveTool = Schema.Struct({
   /** The call's id: its `tool` item carries it as `callId`. */
   callId: Schema.String,
   name: Schema.String,
-  /** `pending` is called and not started, `running` is started, `done` is waiting to be stored. */
-  status: Schema.Literals(["pending", "running", "done"]),
+  /**
+   * `pending` is called and not started, and `running` is started. `waiting`
+   * is started and parked on something outside it: an approval, a timer, a
+   * task it handed off. `done` has ended and is not stored: a call a tool
+   * made is never stored, and stays `done` until the tool that made it ends.
+   */
+  status: Schema.Literals(["pending", "running", "waiting", "done"]),
   /** What the call was made with, as far as the model has written it. */
   input: Schema.optional(Schema.Unknown),
   /** What the tool has printed so far. A harness keeps the end of a long output. */
   output: Schema.optional(Schema.String),
   /** The call that made this one, when a tool called it (a code mode program's calls). */
   parent: Schema.optional(Schema.String),
+  /** Whether a `done` call failed, where the harness says. */
+  isError: Schema.optional(Schema.Boolean),
 });
 /** One tool call that has not been stored as a `tool` item yet. */
 export type LiveTool = typeof LiveTool.Type;
@@ -99,7 +106,9 @@ export type SessionState = typeof SessionState.Type;
  * queued: it is the first event of every `events` stream, and is sent again
  * whenever either changes. `item` is a transcript item, stored and numbered.
  * `live` is what the running turn has not stored yet: each one replaces the
- * last, and one with no text and no tools says nothing is in flight.
+ * last, and one with no text and no tools says nothing is in flight. Every
+ * stream reports one as it starts, after the items stored by then, so a
+ * reader that comes back never keeps a draft the session has since stored.
  */
 export const SessionEvent = Schema.Union([
   Schema.Struct({

@@ -328,6 +328,12 @@ const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRe
 
 const frame = (frame: SessionFrame) => JSON.stringify(frame);
 
+/** How long a session is idle before its sockets stop being followed. */
+const REST = "1 second";
+
+/** The calls that give a session no work. */
+const READS: ReadonlySet<string> = new Set(["status", "history", "exists"]);
+
 /**
  * What an object does for the front ends that follow its sessions: its
  * `fetch` accepts a socket `serve` forwarded, and its socket handlers carry
@@ -335,8 +341,10 @@ const frame = (frame: SessionFrame) => JSON.stringify(frame);
  * sends each to every socket of that session.
  *
  * A socket outlives the instance: an idle object hibernates with its sockets
- * open, and loses its fibers. So each socket is kept with the session it
- * follows and the last item it was sent, and the instance that wakes starts
+ * open, and loses its fibers. So the fiber ends when its session has been
+ * idle for a moment, and starts again with the call or the request that
+ * gives the session work. Each socket is kept with the session it follows
+ * and the last item it was sent, and the instance that wakes starts
  * following again from there.
  */
 const socketsOf = (instance: Instance) =>
@@ -369,56 +377,132 @@ const socketsOf = (instance: Instance) =>
         return sockets.length;
       });
 
-    /** What stops the fiber that follows each session. */
-    const stops = new Map<string, Deferred.Deferred<void>>();
+    /** The fiber that follows each session: what stops it, and when it has ended. */
+    interface Following {
+      readonly stop: Deferred.Deferred<void>;
+      readonly ended: Deferred.Deferred<void>;
+    }
+    const followers = new Map<string, Following>();
+    /** How many calls each session is carrying out. */
+    const acting = new Map<string, number>();
     const lock = yield* Semaphore.make(1);
+
+    /** Stop following `key`, and wait until nothing more is sent for it. */
+    const halt = (key: string) =>
+      Effect.suspend(() => {
+        const running = followers.get(key);
+        if (running === undefined) return Effect.void;
+        followers.delete(key);
+        return Effect.andThen(
+          Deferred.succeed(running.stop, undefined),
+          Deferred.await(running.ended),
+        );
+      });
+
     /**
      * Follow the session `key` for its sockets, from the item the one
      * furthest behind was last sent. Run again when a socket joins, so it
      * is sent the status and what it missed; the others skip what they have.
+     *
+     * It stops once the session has been idle for {@link REST}, so nothing
+     * of it keeps an idle object awake: {@link awake} starts it again.
      */
     const follow = (key: string) =>
       lock.withPermits(1)(
         Effect.gen(function* () {
-          const running = stops.get(key);
-          if (running !== undefined) yield* Deferred.succeed(running, undefined);
-          stops.delete(key);
+          // The one before has sent its last frame before this one sends its first.
+          yield* halt(key);
           const sockets = yield* following(key);
           if (sockets.length === 0) return;
           const after = Math.min(...sockets.map(({ kept }) => kept.after));
           const started = yield* Deferred.make<void>();
-          const stop = yield* Deferred.make<void>();
-          stops.set(key, stop);
-          // In the background of the instance, not of the event that started it.
-          yield* state.waitUntil(
-            instance
-              .session(key)
-              .events({ after })
-              .pipe(
-                Stream.mapEffect((event) => deliver(key, event)),
-                Stream.tap(() => Deferred.succeed(started, undefined)),
-                // Nobody follows any more: stop until a socket joins.
-                Stream.takeWhile((count) => count > 0),
-                Stream.runDrain,
-                // The session can no longer be followed: its front ends reconnect.
-                Effect.catchCause(() =>
-                  Effect.flatMap(following(key), (sockets) =>
-                    Effect.forEach(
-                      sockets,
-                      ({ socket }) => Effect.ignoreCause(socket.close(1011, "The session failed")),
-                      { discard: true },
-                    ),
+          const self: Following = {
+            stop: yield* Deferred.make<void>(),
+            ended: yield* Deferred.make<void>(),
+          };
+          followers.set(key, self);
+          let sent = 0;
+          let idle = false;
+          // Done while the session is idle: nothing waits on a timer while it works.
+          let rested = yield* Deferred.make<void>();
+          const events = instance
+            .session(key)
+            .events({ after })
+            .pipe(
+              Stream.mapEffect((event) =>
+                Effect.gen(function* () {
+                  const count = yield* deliver(key, event);
+                  sent++;
+                  if (event.type === "status") {
+                    const was = idle;
+                    idle = event.status === "idle" && event.queued.length === 0;
+                    if (idle) yield* Deferred.succeed(rested, undefined);
+                    else if (was) rested = yield* Deferred.make<void>();
+                  }
+                  yield* Deferred.succeed(started, undefined);
+                  return count;
+                }),
+              ),
+              // Nobody follows any more: stop until a socket joins.
+              Stream.takeWhile((count) => count > 0),
+              Stream.runDrain,
+              // The session can no longer be followed: its front ends reconnect.
+              Effect.catchCause(() =>
+                Effect.flatMap(following(key), (sockets) =>
+                  Effect.forEach(
+                    sockets,
+                    ({ socket }) => Effect.ignoreCause(socket.close(1011, "The session failed")),
+                    { discard: true },
                   ),
                 ),
-                Effect.raceFirst(Deferred.await(stop)),
-                Effect.ensuring(Deferred.succeed(started, undefined)),
-                Effect.provideService(RuntimeContext, runtime),
               ),
+            );
+          /** Ends once the session is idle, was sent nothing for a while, and is asked nothing. */
+          const quiet: Effect.Effect<void> = Effect.suspend(() => {
+            const mark = sent;
+            return Effect.andThen(Deferred.await(rested), Effect.sleep(REST)).pipe(
+              Effect.flatMap(() =>
+                idle && sent === mark && !acting.has(key) ? Effect.void : quiet,
+              ),
+            );
+          });
+          // In the background of the instance, not of the event that started it.
+          yield* state.waitUntil(
+            events.pipe(
+              Effect.raceFirst(quiet),
+              Effect.raceFirst(Deferred.await(self.stop)),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (followers.get(key) === self) followers.delete(key);
+                  return Effect.andThen(
+                    Deferred.succeed(self.ended, undefined),
+                    Deferred.succeed(started, undefined),
+                  );
+                }),
+              ),
+              Effect.provideService(RuntimeContext, runtime),
+            ),
           );
           // The upgrade is answered once the status is sent, so the first
           // frame a front end reads is where the session stands.
           yield* Deferred.await(started);
         }),
+      );
+
+    /**
+     * Run what may give the session `key` work, with its sockets followed
+     * while it runs and for as long as the work it starts takes.
+     */
+    const awake = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => void acting.set(key, (acting.get(key) ?? 0) + 1)),
+        () => Effect.andThen(followers.has(key) ? Effect.void : follow(key), effect),
+        () =>
+          Effect.sync(() => {
+            const left = (acting.get(key) ?? 1) - 1;
+            if (left === 0) acting.delete(key);
+            else acting.set(key, left);
+          }),
       );
 
     // An instance that wakes with sockets open follows their sessions again.
@@ -474,6 +558,21 @@ const socketsOf = (instance: Instance) =>
       return response;
     });
 
+    /** A socket closed: when it was its session's last, nothing follows the session. */
+    const gone = (socket: ObjectSocket, code: number) =>
+      Effect.gen(function* () {
+        const kept = socket.deserializeAttachment<SessionSocket>();
+        // Not one of the session's any more, even while the instance still lists it.
+        socket.serializeAttachment(null);
+        yield* Effect.ignoreCause(socket.close(code, ""));
+        if (kept === null) return;
+        yield* lock.withPermits(1)(
+          Effect.flatMap(following(kept.key), (left) =>
+            left.length === 0 ? halt(kept.key) : Effect.void,
+          ),
+        );
+      }).pipe(Effect.ignoreCause);
+
     return {
       fetch,
       webSocketMessage: (socket: ObjectSocket, message: unknown) =>
@@ -482,7 +581,7 @@ const socketsOf = (instance: Instance) =>
           if (kept === null || typeof message !== "string") return;
           const request = decodeRequest(message);
           if (Option.isNone(request)) return;
-          const error = yield* perform(kept, request.value);
+          const error = yield* awake(kept.key, perform(kept, request.value));
           yield* socket.send(
             frame({
               type: "reply",
@@ -491,7 +590,12 @@ const socketsOf = (instance: Instance) =>
             }),
           );
         }).pipe(Effect.provideService(RuntimeContext, runtime), Effect.ignoreCause),
-      webSocketClose: (socket: ObjectSocket) => Effect.ignoreCause(socket.close(1000, "")),
-      webSocketError: (socket: ObjectSocket) => Effect.ignoreCause(socket.close(1011, "")),
+      webSocketClose: (socket: ObjectSocket) => gone(socket, 1000),
+      webSocketError: (socket: ObjectSocket) => gone(socket, 1011),
+      // What a call starts is pushed to the session's sockets; a read starts nothing.
+      call: ((key, method, args) =>
+        READS.has(method)
+          ? instance.call(key, method, args)
+          : awake(key, instance.call(key, method, args))) satisfies Instance["call"],
     };
   });

@@ -183,6 +183,8 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
 
         expect(Array.from(yield* Fiber.join(following))).toEqual([
           { type: "status", status: "idle", queued: [] },
+          // Nothing is in flight as the reader arrives: it is told so.
+          { type: "live", text: "", tools: [] },
           { type: "item", seq: 1, item: { type: "user", text: "slowly" } },
           { type: "live", text: "Closing", tools: [] },
           { type: "status", status: "working", queued: [] },

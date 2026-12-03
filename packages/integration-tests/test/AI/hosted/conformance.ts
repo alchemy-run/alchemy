@@ -65,7 +65,10 @@ const expectSlowTurn = (key: string, events: ReadonlyArray<SessionEvent>) => {
   expect(events[0]?.type).toBe("status");
   expect(events.at(-1)).toEqual({ type: "status", status: "idle", queued: [] });
   // The answer was shown before it was stored, then taken back once it was.
-  const live = events.flatMap((event) => (event.type === "live" ? [event] : []));
+  // A reader that arrives while nothing is in flight is told so first.
+  const live = events
+    .flatMap((event) => (event.type === "live" ? [event] : []))
+    .filter((event, index) => index > 0 || event.text !== "");
   expect(live).toEqual([
     { type: "live", text: `Closing ${key}`, tools: [] },
     { type: "live", text: "", tools: [] },
@@ -118,7 +121,8 @@ export const hosted = ({ test, url, timeout = 120_000 }: HostedOptions) => {
             Stream.runCollect,
             Effect.forkChild,
           );
-          yield* get(base, `/send/${key}?text=${SLOWLY}`);
+          // Through the socket: the session's object is asked by its front end.
+          yield* chat.send(SLOWLY);
           return Array.from(yield* Fiber.join(reading));
         }),
       );

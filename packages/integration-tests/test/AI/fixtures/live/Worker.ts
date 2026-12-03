@@ -41,13 +41,22 @@ const pause = Stream.fromEffectDrain(Effect.sleep(PAUSE));
 export class Wait extends AI.Tool<Wait>()("wait", {
   description: "Wait for a number of milliseconds.",
   parameters: Schema.Struct({ millis: Schema.Number }),
-  success: Schema.Struct({ waited: Schema.Number }),
+  success: Schema.Struct({ waited: Schema.Number, built: Schema.Number }),
 }) {}
 
-const WaitLive = Wait.make(
-  Effect.fn(function* ({ millis }) {
-    yield* Effect.sleep(millis);
-    return { waited: millis };
+/**
+ * Built again by every instance of a session's object, so `built` says which
+ * instance ran the tool: one that woke from hibernation is a later one.
+ */
+const WaitLive = Layer.unwrap(
+  Effect.sync(() => {
+    const built = Date.now();
+    return Wait.make(
+      Effect.fn(function* ({ millis }) {
+        yield* Effect.sleep(millis);
+        return { waited: millis, built };
+      }),
+    );
   }),
 );
 

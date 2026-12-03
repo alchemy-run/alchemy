@@ -360,6 +360,10 @@ interface Built {
   readonly convention?: Convention;
 }
 
+/** How often a reader is sent what is in flight, and the most events one such moment holds. */
+const LIVE_EVERY = Duration.millis(100);
+const LIVE_BATCH = 256;
+
 /** How long OpenCode stays open after its last call with nothing running. */
 const IDLE_CLOSE = Duration.seconds(30);
 /**
@@ -1461,7 +1465,20 @@ export const Harness = <
           const flight = inFlight();
           let live = false;
           let last = "";
-          let lastLive = JSON.stringify({ type: "live", text: "", tools: [] });
+          let lastLive = "";
+          let sentTools = "[]";
+          let flying: Extract<SessionEvent, { type: "live" }> = {
+            type: "live",
+            text: "",
+            tools: [],
+          };
+          /** What is in flight, when it is not what was last reported. */
+          const moved = (): Array<SessionEvent> => {
+            const key = JSON.stringify(flying);
+            if (key === lastLive) return [];
+            lastLive = key;
+            return [flying];
+          };
           const status = Effect.map(statusOf(sessionID), (next): Array<SessionEvent> => {
             const key = JSON.stringify(next);
             if (key === last) return [];
@@ -1479,7 +1496,8 @@ export const Harness = <
                   // Everything stored has been read: what follows is live.
                   if ((event as LogEvent).type === "log.synced") {
                     live = true;
-                    return yield* status;
+                    // What the stored events left in flight: a tool that is still running.
+                    return [...(yield* status), ...moved()];
                   }
                   const folded = fold(event as LogEvent);
                   const events: Array<SessionEvent> = [];
@@ -1488,17 +1506,30 @@ export const Harness = <
                   }
                   // What is in flight follows the item stored with it. The log
                   // replays stored events first: nothing is in flight until it is live.
-                  const flying = flight(event as LogEvent);
-                  if (live) {
-                    const key = JSON.stringify(flying);
-                    if (key !== lastLive) events.push(flying);
-                    lastLive = key;
-                  }
+                  flying = flight(event as LogEvent);
+                  if (live) events.push(...moved());
                   if (live && folded?.status === true) events.push(...(yield* status));
                   return events;
                 }),
               ),
               Stream.flatMap((events) => Stream.fromIterable(events)),
+              // OpenCode reports every token. A reader is sent the answer
+              // so far a few times a second: of the snapshots of one moment
+              // that differ only in what is written, the last. A change to
+              // the tools is always reported, however short it lasts.
+              Stream.groupedWithin(LIVE_BATCH, LIVE_EVERY),
+              Stream.flatMap((events) => {
+                const last = events.findLastIndex((event) => event.type === "live");
+                return Stream.fromIterable(
+                  events.filter((event, index) => {
+                    if (event.type !== "live") return true;
+                    const tools = JSON.stringify(event.tools);
+                    const changed = tools !== sentTools;
+                    if (changed || index === last) sentTools = tools;
+                    return changed || index === last;
+                  }),
+                );
+              }),
             ),
           );
         }),

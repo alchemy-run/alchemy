@@ -142,7 +142,7 @@ export const app = Effect.gen(function* () {
         return yield* HttpServerResponse.json(Array.from(events));
       }
       case "socket":
-        return yield* helper.get(id).serve(request);
+        return yield* helper.get(id).serve(request, { allow: ["send"] });
       case "delete":
         yield* helper.delete(id);
         return yield* HttpServerResponse.json({ deleted: id });

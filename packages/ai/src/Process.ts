@@ -196,8 +196,14 @@ export interface Session {
    * `@alchemy.run/ai/SessionClient`.
    *
    * A front end may only read, unless `allow` lists what it may do. Decide
-   * who the caller is before you call it. Answers `501` where sessions are
-   * not hosted on objects that hold sockets.
+   * who the caller is before you call it: a browser sends its cookies with
+   * an upgrade from any site, so where a cookie says who the caller is and
+   * `allow` is set, check the request's `Origin` first. Answers `501` where
+   * sessions are not hosted on objects that hold sockets.
+   *
+   * A socket is first sent every item after `after`. For a long session,
+   * read the last page with `history({ order: "desc" })` and serve from its
+   * newest `seq`.
    */
   readonly serve: (
     request: HttpServerRequest,
@@ -1063,9 +1069,6 @@ export const notServed: Session["serve"] = () =>
     ),
   );
 
-/** A `live` event that says nothing is in flight, as it is compared. */
-const NOTHING_LIVE = JSON.stringify({ type: "live", text: "", tools: [] });
-
 /** How often a session's events are read from outside its instance. */
 const POLL = Schedule.spaced("1 second");
 
@@ -1205,7 +1208,8 @@ const hostedAs = (name: string): Hosted => {
             Stream.suspend(() => {
               let after = options?.after ?? 0;
               let lastStatus = "";
-              let lastLive = NOTHING_LIVE;
+              // The first one is reported even when nothing is in flight.
+              let lastLive = "";
               /** Every item stored after the last one read. */
               const stored = Effect.gen(function* () {
                 const items: Array<SessionEvent> = [];

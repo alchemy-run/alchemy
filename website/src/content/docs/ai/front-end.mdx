@@ -989,7 +989,35 @@ export const follow = (issue: string, after: number) =>
   );
 ```
 
-The first event is the session's status, then every item after `after`. When the socket closes, the stream connects again from the last item it delivered.
+The first event is the session's status, then every item after `after`, then what is in flight. When the socket closes, the stream connects again from the last item it delivered, waiting longer after each close that follows another.
+
+### Start from the end of a long session
+
+`after` defaults to `0`, so a socket is first sent the whole transcript. For a long one, read the last page with `history`, and open the socket from its newest item:
+
+```typescript title="src/Worker.ts"
+if (area === "recent") {
+  const page = yield* triage.get(number).history({ order: "desc", take: 30 });
+  return yield* HttpServerResponse.json(page);
+}
+```
+
+```typescript title="web/src/follow.ts"
+export const followFrom = (issue: string, newest: number) =>
+  SessionClient.events(`/live/${issue}`, { after: newest });
+```
+
+### Stop when the page is refused
+
+A browser reports a refused upgrade (an expired login, a route that is gone) as the same close as a lost network. `reconnect` decides how long to wait after each close, and whether to go on: give `undefined` and the stream fails with how the socket closed.
+
+```typescript title="web/src/follow.ts"
+export const followOrGiveUp = (issue: string, after: number) =>
+  SessionClient.events(`/live/${issue}`, {
+    after,
+    reconnect: (_closed, attempt) => (attempt > 5 ? undefined : "2 seconds"),
+  });
+```
 
 ### Show the answer as it is written
 
@@ -1012,7 +1040,9 @@ export const draftOf = (draft: Draft, event: SessionEvent): Draft =>
     : draft;
 ```
 
-The finished answer arrives as an `item`, and a `live` event with no text and no tools follows it, so the draft clears by itself.
+The finished answer arrives as an `item`, and a `live` event with no text and no tools follows it, so the draft clears by itself. Every stream also reports one `live` as it starts, so a page that reconnects after the turn ended drops the draft it kept.
+
+A tool's `status` is `pending`, `running`, `waiting` (parked on an approval, a timer, or a task it handed off) or `done`.
 
 ### Let the page send
 
@@ -1040,6 +1070,17 @@ export const chat = (issue: string, text: string, requestId: string) =>
 ```
 
 A method the socket was not allowed fails with `SessionRequestFailed`.
+
+A browser sends its cookies with a WebSocket upgrade from any site, and asks no permission first. When the Worker knows the caller by a cookie and the socket may do more than read, check the request's `Origin` before you serve it:
+
+```typescript title="src/Worker.ts"
+if (area === "chat") {
+  if (request.headers.origin !== "https://app.example.com") {
+    return HttpServerResponse.text("Forbidden", { status: 403 });
+  }
+  return yield* triage.get(number).serve(request, { allow: ["send", "steer", "interrupt"] });
+}
+```
 
 ## Or serve the session over RPC
 
