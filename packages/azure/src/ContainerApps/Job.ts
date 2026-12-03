@@ -51,6 +51,7 @@ import {
   toSecrets,
   type ContainerAppsIdentity,
   type ContainerAppsSecret,
+  retryWhileRegistryResolves,
 } from "./common.ts";
 import { syncBindingAssignments } from "./ContainerApp.ts";
 import { DEFAULT_BASE_IMAGE, pushProgramImage } from "./internal/image.ts";
@@ -1154,13 +1155,15 @@ export const JobProvider = () =>
 
           const get = getJob(subscriptionId, resourceGroup, name);
           const put = (body: app.JobPropertiesInput) =>
-            app.JobsCreateOrUpdate({
-              ...where,
-              location,
-              tags,
-              identity: toIdentity(identity),
-              properties: body,
-            });
+            retryWhileRegistryResolves(
+              app.JobsCreateOrUpdate({
+                ...where,
+                location,
+                tags,
+                identity: toIdentity(identity),
+                properties: body,
+              }),
+            );
           const ready = waitForProvisioned(
             `container apps job ${name}`,
             get,

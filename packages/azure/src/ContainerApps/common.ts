@@ -3,6 +3,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
 /** Lowercase an optional string, for case-insensitive ARM comparisons. */
@@ -50,11 +51,15 @@ export const matchesDesired = (desired: unknown, observed: unknown): boolean => 
  */
 export const fingerprint = (value: unknown) =>
   JSON.stringify(value, (_key, v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
+    // A Redacted value serializes as `{}`, which would hide a changed
+    // secret; the fingerprint is only compared, never stored or logged.
+    Redacted.isRedacted(v)
+      ? `redacted:${String(Redacted.value(v))}`
+      : v !== null && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
+          )
+        : v,
   );
 
 /**
@@ -151,7 +156,7 @@ export const secretsMatch = (
       .map((s) =>
         JSON.stringify([
           s.name ?? "",
-          s.keyVaultUrl ? "" : (s.value ?? ""),
+          s.keyVaultUrl ? "" : (reveal(s.value) ?? ""),
           lower(s.keyVaultUrl) ?? "",
         ]),
       )
@@ -262,3 +267,20 @@ export const isConnectedEnvironmentOwnedByStack = Effect.fn(function* (
   );
   return env !== undefined && (yield* taggedByStack(env.tags));
 });
+
+/**
+ * Retry a container app or job PUT while Container Apps can't resolve the
+ * image's registry yet (`ContainerRegistryNotResolvable`): a registry
+ * created moments earlier takes a few minutes to resolve. Bounded at five
+ * minutes.
+ */
+export const retryWhileRegistryResolves = <A, E extends { readonly _tag: string }, R>(
+  effect: Effect.Effect<A, E, R>,
+) =>
+  effect.pipe(
+    Effect.retry({
+      while: (error) => error._tag === "ContainerRegistryNotResolvable",
+      schedule: Schedule.spaced("15 seconds"),
+      times: 20,
+    }),
+  );

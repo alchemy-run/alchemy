@@ -116,7 +116,7 @@ test.provider(
       expect(observed.tags?.env).toEqual("test");
       expect(observed.tags?.["alchemy::id"]).toEqual("Api");
       const secrets = yield* listSecrets(group.resourceGroupName, api.containerAppName);
-      expect(secrets.value.find((s) => s.name === "api-key")?.value).toEqual("one");
+      expect(reveal(secrets.value.find((s) => s.name === "api-key")?.value)).toEqual("one");
 
       // The quickstart image answers on the public ingress.
       const client = yield* HttpClient.HttpClient;
@@ -140,7 +140,7 @@ test.provider(
       ).toEqual("goodbye");
       expect(reobserved.tags?.env).toEqual("prod");
       const resecrets = yield* listSecrets(group.resourceGroupName, api.containerAppName);
-      expect(resecrets.value.find((s) => s.name === "api-key")?.value).toEqual("two");
+      expect(reveal(resecrets.value.find((s) => s.name === "api-key")?.value)).toEqual("two");
 
       // Replacement: a new name creates a new app; the environment stays.
       const replaced = yield* stack.deploy(

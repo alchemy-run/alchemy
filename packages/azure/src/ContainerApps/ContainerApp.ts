@@ -61,6 +61,7 @@ import {
   toSecrets,
   type ContainerAppsIdentity,
   type ContainerAppsSecret,
+  retryWhileRegistryResolves,
 } from "./common.ts";
 import { APP_DIR, DEFAULT_BASE_IMAGE, pushProgramImage } from "./internal/image.ts";
 
@@ -1341,18 +1342,20 @@ export const ContainerAppProvider = () =>
             containerAppName: name,
           };
           const get = getContainerApp(subscriptionId, resourceGroup, name);
-          const put = app.ContainerAppsCreateOrUpdate({
-            ...where,
-            location,
-            tags,
-            identity: toIdentity(identity),
-            kind: news.kind,
-            extendedLocation:
-              news.customLocationId === undefined
-                ? undefined
-                : { name: news.customLocationId, type: "CustomLocation" },
-            properties: desired.properties,
-          });
+          const put = retryWhileRegistryResolves(
+            app.ContainerAppsCreateOrUpdate({
+              ...where,
+              location,
+              tags,
+              identity: toIdentity(identity),
+              kind: news.kind,
+              extendedLocation:
+                news.customLocationId === undefined
+                  ? undefined
+                  : { name: news.customLocationId, type: "CustomLocation" },
+              properties: desired.properties,
+            }),
+          );
           const ready = waitForProvisioned(`container app ${name}`, get, appState, {
             interval: "5 seconds",
             times: 60,

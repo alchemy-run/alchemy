@@ -1035,7 +1035,18 @@ const pushProgramImage = Effect.fn(function* (options: {
     const amd64 = base.manifests.find(
       (m) => m.platform?.os === "linux" && m.platform?.architecture === "amd64",
     );
-    const resolved = amd64?.digest === undefined ? undefined : yield* getManifest(amd64.digest);
+    // The import publishes the index before every platform manifest under
+    // it; wait for the amd64 one (3 minutes at most).
+    const resolved =
+      amd64?.digest === undefined
+        ? undefined
+        : yield* getManifest(amd64.digest).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (manifest) => manifest !== undefined,
+              times: 36,
+            }),
+          );
     if (resolved === undefined) {
       return yield* new ContainerGroupImageFailed({
         image: options.baseImage,

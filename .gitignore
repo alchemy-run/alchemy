@@ -44,6 +44,8 @@ examples/prisma-tanstack-start/src/prisma/contract.json
 # Container image contexts COPY these into the image; without the negation
 # a fresh checkout has an empty build context and the container never boots.
 !packages/integration-tests/test/Cloudflare/Container/fixtures/**/*.js
+!packages/integration-tests/test/Azure/Website/fixtures/static-site/src/**/*.js
+!packages/integration-tests/test/Azure/Website/fixtures/ssr-site/client/**/*.js
 *.map
 
 packages/cloudflare-runtime/src/rolldown/.env.test

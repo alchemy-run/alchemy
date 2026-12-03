@@ -371,6 +371,17 @@ const whileCreateThrottled = {
   times: 15,
 } as const;
 
+/**
+ * Another plan in the scope is being created or updated
+ * (`ServerFarmLocked`), as when several Function apps deploy at once.
+ * Bounded at five minutes.
+ */
+const whileServerFarmLocked = {
+  while: (e: { readonly _tag: string }) => e._tag === "ServerFarmLocked",
+  schedule: Schedule.spaced("15 seconds"),
+  times: 20,
+} as const;
+
 export const AppServicePlanProvider = () =>
   Provider.succeed(AppServicePlan, {
     stables: ["appServicePlanName", "appServicePlanId", "resourceGroup", "location", "os"],
@@ -446,7 +457,7 @@ export const AppServicePlanProvider = () =>
           tags,
           properties,
         })
-        .pipe(Effect.retry(whileCreateThrottled));
+        .pipe(Effect.retry(whileCreateThrottled), Effect.retry(whileServerFarmLocked));
 
       // Observe.
       let observed = yield* get;

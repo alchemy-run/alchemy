@@ -204,7 +204,15 @@ export const pushProgramImage = Effect.fn(function* (options: PushProgramImageOp
     if (entry?.digest === undefined) {
       return yield* fail(`${options.baseImage} has no linux/amd64 image`);
     }
-    const platform = yield* findManifest(endpoint, repository, entry.digest);
+    // The import publishes the index before every platform manifest under
+    // it; wait for the amd64 one (3 minutes at most).
+    const platform = yield* findManifest(endpoint, repository, entry.digest).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("5 seconds"),
+        until: (manifest) => manifest !== undefined,
+        times: 36,
+      }),
+    );
     if (platform === undefined) {
       return yield* fail(`${options.baseImage}@${entry.digest} was not imported`);
     }

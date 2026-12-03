@@ -1,9 +1,22 @@
+import {
+  diffMigrations,
+  MigrationError,
+  migrationsAttrs,
+  migrationsInputOf,
+  runMigrations,
+  stampedOf,
+  withTsqlExecutor,
+  type MigrationAttributes,
+  type MigrationsInput,
+} from "@alchemy.run/sql/Migrations";
+import { Credentials } from "@distilled.cloud/azure";
 import * as sql from "@distilled.cloud/azure/sql";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   desiredTags,
   ensureRegistered,
@@ -20,6 +33,7 @@ import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
   childLocation,
+  getServer,
   createChildName,
   fieldsMatch,
   lower,
@@ -220,6 +234,26 @@ export interface DatabaseProps {
    * @default {}
    */
   tags?: Record<string, string>;
+  /**
+   * SQL migrations to apply on deploy, once the database is online.
+   * Accepts a directory, `{ dir, table }`, or a `Drizzle.Schema`'s output.
+   * Only pending migrations run, each in its own transaction; editing or
+   * removing an applied file fails the deploy with
+   * `RewrittenMigrationHistoryError`. Bookkeeping lives in Alchemy's
+   * `__alchemy_migrations` table. A file runs as one T-SQL batch, so it
+   * can't contain `GO` separators.
+   *
+   * Migrations connect from the deploying machine to the server's public
+   * endpoint, so the server's firewall must admit its address.
+   */
+  migrations?: MigrationsInput;
+  /**
+   * SQL login that `migrations` run as, with `migrationsPassword`.
+   * @default the deployer's Microsoft Entra identity, which must be the server's Entra administrator (`Azure.Sql.Server`'s `administrators`)
+   */
+  migrationsUser?: string;
+  /** Password of `migrationsUser`. */
+  migrationsPassword?: string | Redacted.Redacted<string>;
 }
 
 export interface Database extends Resource<
@@ -256,7 +290,7 @@ export interface Database extends Resource<
     collation: string | undefined;
     /** User tags (Alchemy ownership tags stripped). */
     tags: Record<string, string>;
-  },
+  } & MigrationAttributes,
   never,
   Providers
 > {}
@@ -457,6 +491,41 @@ export interface Database extends Resource<
  * // MssqlClient.layer({ server: resolvedHost, database: resolvedDatabase, … })
  * ```
  *
+ * ### Migrations
+ * **Example:** Apply migrations as the deployer's Entra identity
+ * ```typescript
+ * const server = yield* Azure.Sql.Server("Sql", {
+ *   administrators: {
+ *     login: "alchemy-deployer",
+ *     sid: deployerObjectId,
+ *     principalType: "Application",
+ *   },
+ * });
+ * yield* Azure.Sql.FirewallRule("Deployer", {
+ *   server: server.serverName,
+ *   startIpAddress: "203.0.113.7",
+ *   endIpAddress: "203.0.113.7",
+ * });
+ * const db = yield* Azure.Sql.Database("App", {
+ *   server: server.serverName,
+ *   migrations: "./migrations",
+ * });
+ * ```
+ *
+ * Without `migrationsUser`, migrations sign in with an Entra access token
+ * for the identity that deploys, so no password is stored. That identity
+ * must be the server's Entra administrator.
+ *
+ * **Example:** Apply migrations with a SQL login
+ * ```typescript
+ * const db = yield* Azure.Sql.Database("App", {
+ *   server: server.serverName,
+ *   migrations: "./migrations",
+ *   migrationsUser: server.administratorLogin,
+ *   migrationsPassword: adminPassword,
+ * });
+ * ```
+ *
  * ### Runtime Operations
  * Each binding assigns a custom role with exactly one action on this
  * database only, to the host's managed identity (an Azure Function, Web
@@ -541,7 +610,11 @@ const toAttrs = (
   serverName: string,
   name: string,
   db: sql.GetDatabaseResponse,
+  migrations?: Partial<MigrationAttributes>,
 ): Database["Attributes"] => ({
+  migrationsDir: migrations?.migrationsDir,
+  migrationsTable: migrations?.migrationsTable,
+  migrationsHashes: migrations?.migrationsHashes ?? {},
   databaseName: name,
   databaseId: db.id ?? "",
   databaseGuid: db.properties?.databaseId,
@@ -579,6 +652,74 @@ const databaseState = (sku: SqlSku | undefined) => (db: sql.GetDatabaseResponse)
   return "Succeeded";
 };
 
+/** Entra ID scope of Azure SQL Database's data plane. */
+const SQL_TOKEN_SCOPE = "https://database.windows.net/.default";
+
+/** An Entra access token for Azure SQL, as the identity that deploys. */
+const deployerToken = Effect.fn(function* (server: string) {
+  const resolve = yield* Credentials;
+  const config = yield* resolve;
+  return yield* config.token(SQL_TOKEN_SCOPE).pipe(
+    Effect.mapError(
+      (cause) =>
+        new MigrationError({
+          message: `Minting an Entra token for SQL server '${server}'`,
+          cause,
+        }),
+    ),
+  );
+});
+
+/**
+ * A `tedious` connection to the database through the server's public
+ * endpoint, for the scope of `use`: as `user` with a SQL login, else with an
+ * Entra access token for the deployer.
+ */
+const withDatabaseExecutor = Effect.fn(function* <A, E, R>(
+  where: { subscriptionId: string; resourceGroup: string; server: string; name: string },
+  user: string | undefined,
+  password: string | Redacted.Redacted<string> | undefined,
+  use: Parameters<typeof withTsqlExecutor<A, E, R>>[1],
+) {
+  const server = yield* getServer(where.subscriptionId, where.resourceGroup, where.server).pipe(
+    Effect.mapError(
+      (cause) => new MigrationError({ message: `Reading SQL server '${where.server}'`, cause }),
+    ),
+  );
+  const host = server?.properties?.fullyQualifiedDomainName;
+  if (host === undefined) {
+    return yield* new MigrationError({
+      message: `SQL server '${where.server}' has no public host name to connect to`,
+    });
+  }
+  const authentication =
+    user !== undefined
+      ? {
+          type: "default" as const,
+          options: {
+            userName: user,
+            password:
+              password === undefined
+                ? ""
+                : Redacted.isRedacted(password)
+                  ? Redacted.value(password)
+                  : password,
+          },
+        }
+      : {
+          type: "azure-active-directory-access-token" as const,
+          options: { token: Redacted.value(yield* deployerToken(where.server)) },
+        };
+  return yield* withTsqlExecutor(
+    {
+      server: host,
+      authentication,
+      options: { database: where.name, port: 1433, encrypt: true },
+    },
+    use,
+  );
+});
+
 /** Create-only properties: changing any of them replaces the database. */
 const CREATE_ONLY = [
   "collation",
@@ -610,6 +751,9 @@ export const DatabaseProvider = () =>
       ) {
         return { action: "replace" } as const;
       }
+      if (yield* diffMigrations({ news, output })) {
+        return { action: "update" } as const;
+      }
       return undefined;
     }),
 
@@ -623,7 +767,7 @@ export const DatabaseProvider = () =>
       const name = output?.databaseName ?? olds?.name ?? (yield* createChildName(id));
       const observed = yield* getDatabase(subscriptionId, resourceGroup, serverName, name);
       if (observed === undefined) return undefined;
-      const attrs = toAttrs(resourceGroup, serverName, name, observed);
+      const attrs = toAttrs(resourceGroup, serverName, name, observed, output);
       return (yield* isOwned(id, observed.tags)) ? attrs : Unowned(attrs);
     }),
 
@@ -731,7 +875,26 @@ export const DatabaseProvider = () =>
         );
       }
 
-      return toAttrs(resourceGroup, server, name, observed);
+      // Sync migrations last, once the database is online; the shared
+      // pipeline skips the ones that already ran.
+      const migrationsInput = migrationsInputOf(news);
+      const run = migrationsInput
+        ? yield* runMigrations({
+            input: migrationsInput,
+            stamped: stampedOf(output),
+            withExecutor: (apply) =>
+              withDatabaseExecutor(
+                { subscriptionId, resourceGroup, server, name },
+                news.migrationsUser,
+                news.migrationsPassword,
+                apply,
+              ),
+          })
+        : undefined;
+      return {
+        ...toAttrs(resourceGroup, server, name, observed),
+        ...migrationsAttrs({ input: migrationsInput, run, output }),
+      };
     }),
 
     delete: Effect.fn(function* ({ output }) {

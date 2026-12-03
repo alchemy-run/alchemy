@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../secret.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -85,7 +86,7 @@ test.provider(
       );
       expect(observed.properties?.key).toEqual("App/Settings:Color");
       expect(observed.properties?.label).toEqual("prod");
-      expect(observed.properties?.value).toEqual("blue");
+      expect(reveal(observed.properties?.value)).toEqual("blue");
       expect(observed.properties?.tags?.["alchemy::id"]).toEqual("Setting");
 
       // In place: value (as a secret), content type, and tags.
@@ -104,7 +105,7 @@ test.provider(
         store.configurationStoreName,
         setting.keyValueName,
       );
-      expect(reobserved.properties?.value).toEqual('{"hex":"#00f"}');
+      expect(reveal(reobserved.properties?.value)).toEqual('{"hex":"#00f"}');
       expect(reobserved.properties?.contentType).toEqual("application/json");
       expect(reobserved.properties?.tags?.team).toEqual("platform");
 
@@ -122,7 +123,7 @@ test.provider(
         store.configurationStoreName,
         "App:Theme$prod",
       );
-      expect(renamedObserved.properties?.value).toEqual("dark");
+      expect(reveal(renamedObserved.properties?.value)).toEqual("dark");
       expect(
         yield* keyValueGone(
           group.resourceGroupName,
