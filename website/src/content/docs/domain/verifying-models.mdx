@@ -336,11 +336,28 @@ invariants: {
 
 The proof takes one step from any model the rules allow: a new instance, one command, or one decision. It looks at the instances the step touches. What all the others add up to is the same before the step and after it, so it cancels. A rule every step keeps holds after any number of them, on any number of instances.
 
-It reads `map`, `filter`, `flatMap`, `concat`, `every`, `some`, `length` and a `reduce` that adds. A projection is a row for each event it was given, so a rule can count its rows against the events.
+It reads `map`, `filter`, `flatMap`, `concat`, `every`, `some`, `length` and a `reduce` that adds.
+
+A view is followed: each key is folded from the events a step records, from any state its schema allows. A projection is a row for each event it was given. So a rule can say of every key of a view something of an instance, or the other way round:
+
+```typescript title="packages/domain/src/Mall.model.ts"
+invariants: {
+  EverySaleHasAReceipt: (mall) =>
+    mall.Sale.every(
+      (sale) =>
+        sale.state._tag === "New" ||
+        mall.Receipts.some((receipt) => receipt.id === sale.id && receipt.event._tag === "Sold"),
+    ),
+},
+```
+
+The rules of a model are proved together: each may take the others to hold before a step. A rule that is true and not kept by itself often needs one more beside it that says why. The report names the step that does not keep it.
+
+Where the model has policies and no saga, a step is a caller's command with everything that reacts to it. A command only a policy sends is then taken where the policy sends it: a rule that holds because only the policy holds an order, and only a big one, is proved.
 
 A rewrite and a compaction are steps too. A rewrite stands in a rule's way only where it changes what the rule reads of an event: the bank's `ForgetOwner` blanks a name, and a rule that counts deposits is proved across it. After either, the state is folded again, so a rule that reads the state is searched.
 
-A rule is also searched when it reads an item by its place or a view, and when some step does not keep it by itself. A rule that holds only once a saga has finished is one: between the saga's debit and its credit, the money is in neither account. The report says which step, and what the proof could not follow:
+A rule is also searched when it reads an item by its place, and when some step does not keep it by itself. A rule that holds only once a saga has finished is one: between the saga's debit and its credit, the money is in neither account. The report says which step, and what the proof could not follow:
 
 ```text
   ✓ Bank.TransfersLoseNoMoney

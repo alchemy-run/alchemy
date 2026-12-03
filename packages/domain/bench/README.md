@@ -18,7 +18,11 @@ It proves:
 - a decision's transitions, across the instances it reads;
 - a relation between a few named instances;
 - a model invariant that says one thing of each instance of one aggregate, from its id and state alone;
-- a model invariant that counts or adds up over every instance and the events they recorded, where each step keeps it by itself.
+- a model invariant that counts or adds up over every instance and the events they recorded;
+- a model invariant about a view's keys or a projection's rows, and one that finds an instance among all the others;
+- a model invariant only a policy's reaction keeps, where the model has no saga.
+
+A model's invariants are proved together, each with the others, and each step has to keep them.
 
 On the example bank that is 11 of 16 rules, in under two seconds.
 
