@@ -57,8 +57,9 @@ const KEPT = "MARKER-KEPT-7f3a";
 const GONE = "MARKER-GONE-91c2";
 const BUSY = "MARKER-BUSY-5d08";
 const AGAIN = "MARKER-AGAIN-e6b4";
+const LATE = "MARKER-LATE-c0d7";
 
-const markers = { KEPT, GONE, BUSY, AGAIN };
+const markers = { KEPT, GONE, BUSY, AGAIN, LATE };
 
 /** Which sessions' messages a storage, read whole, holds. */
 export type Held = Record<keyof typeof markers, boolean>;
@@ -68,6 +69,7 @@ const heldIn = (stored: string): Held => ({
   GONE: stored.includes(GONE),
   BUSY: stored.includes(BUSY),
   AGAIN: stored.includes(AGAIN),
+  LATE: stored.includes(LATE),
 });
 
 /** What deleting sessions left behind. */
@@ -81,6 +83,8 @@ export interface Deleted {
   readonly status: string;
   /** A session that was working when it was deleted: where it stood, and how long the delete took. */
   readonly busy: { readonly was: string; readonly millis: number; readonly held: Held };
+  /** A session sent a message while its delete ran, then deleted again. */
+  readonly raced: Held;
   /** The deleted key, sent a message again: a session of its own. */
   readonly again: { readonly held: Held; readonly texts: ReadonlyArray<string> };
 }
@@ -119,6 +123,17 @@ export const deleting = (
     const [elapsed] = yield* Effect.timed(notes.delete("busy"));
     const busy = heldIn(yield* read);
 
+    // A message that arrives while a delete runs goes with the session, or
+    // starts one the key's next delete removes. Either way nothing of it
+    // is left where no delete reaches it.
+    yield* notes.get("raced").send(`SLOW ${BUSY}`);
+    yield* Effect.all(
+      [notes.delete("raced"), Effect.exit(notes.get("raced").send(`SLOW ${LATE}`))],
+      { concurrency: "unbounded" },
+    );
+    yield* notes.delete("raced");
+    const raced = heldIn(yield* read);
+
     yield* notes.get("gone").prompt(`Remember ${AGAIN}.`);
     const again = yield* notes.get("gone").history();
     return {
@@ -127,6 +142,7 @@ export const deleting = (
       history: items.length,
       status,
       busy: { was: was.status, millis: Duration.toMillis(elapsed), held: busy },
+      raced,
       again: {
         held: heldIn(yield* read),
         texts: again.items.map(({ item }) => (item.type === "tool" ? "" : item.text)),

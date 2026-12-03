@@ -543,17 +543,21 @@ describe("AI.Process", { tags: ["unit"] }, () => {
 
 /** What `deleting` must leave, on any storage. */
 const expectDeleted = (report: Effect.Success<ReturnType<typeof deleting>>) => {
-  expect(report.before).toEqual({ KEPT: true, GONE: true, BUSY: false, AGAIN: false });
+  /** Only the session nobody deleted is stored. */
+  const only = { KEPT: true, GONE: false, BUSY: false, AGAIN: false, LATE: false };
+  expect(report.before).toEqual({ KEPT: true, GONE: true, BUSY: false, AGAIN: false, LATE: false });
   // The deleted session's messages are nowhere in the storage; the other's still are.
-  expect(report.after).toEqual({ KEPT: true, GONE: false, BUSY: false, AGAIN: false });
+  expect(report.after).toEqual(only);
   expect(report.history).toBe(0);
   expect(report.status).toBe("idle");
   // Deleted while its model was a minute from answering: stopped, not waited for.
   expect(report.busy.was).toBe("working");
   expect(report.busy.millis).toBeLessThan(30_000);
-  expect(report.busy.held).toEqual({ KEPT: true, GONE: false, BUSY: false, AGAIN: false });
+  expect(report.busy.held).toEqual(only);
+  // A message that arrived while a delete ran left nothing a delete does not reach.
+  expect(report.raced).toEqual(only);
   // The key starts over, with only what it was sent since.
-  expect(report.again.held).toEqual({ KEPT: true, GONE: false, BUSY: false, AGAIN: true });
+  expect(report.again.held).toEqual({ ...only, AGAIN: true });
   expect(report.again.texts).toHaveLength(2);
   expect(report.again.texts[0]).toContain("MARKER-AGAIN");
 };
