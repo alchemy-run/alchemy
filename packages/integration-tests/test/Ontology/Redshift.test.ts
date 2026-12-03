@@ -51,11 +51,18 @@ test.provider.skipIf(!!process.env.FAST)(
         };
         if (outcome.failed !== undefined) failed.push(`${outcome.name}: ${outcome.failed}`);
       }
-      // Redshift takes a recursive query only at the top of a statement.
-      expect(failed).toHaveLength(1);
-      expect(failed[0]).toContain(
+      // Two reads Redshift has no way to answer, and says so:
+      // a recursive query only goes at the top of a statement, and a
+      // subquery cannot read its outer row through the union a derived
+      // property's pairs are.
+      expect(failed.map((failure) => failure.split(":")[0]).sort()).toEqual([
+        "derives a property from a chain",
+        "symmetric and transitive properties imply their pairs",
+      ]);
+      expect(failed.join("\n")).toContain(
         "the transitive property DuplicateOf, which Redshift cannot close",
       );
+      expect(failed.join("\n")).toContain("correlated subquery pattern is not supported");
 
       yield* stack.destroy();
     }),

@@ -414,6 +414,9 @@ const cellOf = (field: {
  *
  * Redshift takes a recursive query only at the top of a statement, so an
  * ontology with a transitive property is refused when its store is built.
+ * Redshift also refuses a subquery that reads its outer row through a
+ * union, which is what a restriction over a property derived from a chain
+ * compiles to: that read fails with Redshift's own error.
  *
  * **Example:** Keep the bank's facts in Redshift
  * ```typescript

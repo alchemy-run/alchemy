@@ -1,18 +1,25 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Docker from "@alchemy.run/docker";
 import * as OntologyCloudflare from "@alchemy.run/ontology/Cloudflare";
 import * as Lake from "@alchemy.run/ontology/Lake";
+import * as OntologyTrino from "@alchemy.run/ontology/Trino";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Iceberg from "@distilled.cloud/iceberg";
 import { Action } from "alchemy/Action";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { apiToken } from "../Cloudflare/Basin/fixtures/pipelines-shared.ts";
-import { account, Balance, Bank, customer, HeldBy, SavingsAccount } from "./bank.ts";
+import { apiToken, r2Credentials } from "../Cloudflare/Basin/fixtures/pipelines-shared.ts";
+import { account, Balance, Bank, customer, HeldBy, Overdrawn, SavingsAccount } from "./bank.ts";
 
-const { test } = Test.make({ providers: Cloudflare.providers() });
+const { test } = Test.make({
+  providers: Layer.mergeAll(Cloudflare.providers(), Docker.providers()),
+});
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -34,7 +41,7 @@ const ingestRetry = {
 } as const;
 
 test.provider(
-  "a lake's rows go through a stream into an Iceberg table",
+  "a lake's rows go through a stream into an Iceberg table, and Trino answers what they mean",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -65,7 +72,12 @@ test.provider(
             ),
           );
           const stated = yield* State({ pipelineId: pipeline.pipelineId });
-          return { catalogUri: catalog.catalogUri, warehouse: catalog.name, stated };
+          return {
+            catalogUri: catalog.catalogUri,
+            warehouse: catalog.name,
+            accountId: catalog.accountId,
+            stated,
+          };
         }),
       );
       expect(deployed.stated).toEqual({ written: rows.length });
@@ -113,6 +125,69 @@ test.provider(
         at: "long",
       });
 
+      // Any engine that speaks Iceberg's REST catalog reads the table. Trino,
+      // with the catalog as `r2`, answers the ontology's reads over it.
+      const files = yield* r2Credentials;
+      const trino = yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* OntologyCloudflare.DataLake(Bank, {
+            token,
+            http: true,
+            intervalSeconds: 10,
+            forceDestroy: true,
+          });
+          return yield* Docker.Container("Trino", {
+            image: "trinodb/trino:476",
+            entrypoint: "sh",
+            command: [
+              "-c",
+              'printf "%s" "$R2_CATALOG" > /etc/trino/catalog/r2.properties && exec /usr/lib/trino/bin/run-trino',
+            ],
+            environment: {
+              R2_CATALOG: Redacted.make(
+                [
+                  "connector.name=iceberg",
+                  "iceberg.catalog.type=rest",
+                  `iceberg.rest-catalog.uri=${deployed.catalogUri}`,
+                  `iceberg.rest-catalog.warehouse=${deployed.warehouse}`,
+                  "iceberg.rest-catalog.security=OAUTH2",
+                  `iceberg.rest-catalog.oauth2.token=${Redacted.value(token)}`,
+                  "fs.native-s3.enabled=true",
+                  `s3.endpoint=https://${deployed.accountId}.r2.cloudflarestorage.com`,
+                  "s3.region=auto",
+                  "s3.path-style-access=true",
+                  `s3.aws-access-key=${Redacted.value(files.accessKeyId)}`,
+                  `s3.aws-secret-key=${Redacted.value(files.secretAccessKey)}`,
+                ].join("\n"),
+              ),
+            },
+            ports: [{ external: 0, internal: 8080 }],
+            start: true,
+          });
+        }),
+      );
+      const engine = OntologyTrino.Engine({
+        url: `http://127.0.0.1:${trino.ports["8080/tcp"]!}`,
+        user: "test",
+        catalog: "memory",
+        schema: "default",
+      }).pipe(Layer.provide(FetchHttpClient.layer));
+      yield* Effect.flatMap(Lake.Engine, (lake) => lake.query("SELECT 1 AS ok")).pipe(
+        Effect.provide(engine),
+        // The server answers before it has finished starting.
+        Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 90 }),
+      );
+      yield* Effect.gen(function* () {
+        const store = yield* Bank.Store;
+        expect(yield* store.values(Balance, account("a-1"))).toEqual([-20]);
+        expect(yield* store.values(HeldBy, account("a-1"))).toEqual([]);
+        expect(yield* store.members(Overdrawn)).toEqual(["a-1"]);
+      }).pipe(
+        Effect.provide(
+          Lake.EngineStore(Bank, { from: `"r2"."bank"."facts"` }).pipe(Layer.provide(engine)),
+        ),
+      );
+
       yield* stack.destroy();
     }).pipe(logLevel),
   {
@@ -120,8 +195,9 @@ test.provider(
       "provider:cloudflare",
       "provider:cloudflare:pipelines",
       "provider:cloudflare:r2",
+      "provider:docker",
       "live",
     ],
-    timeout: 300_000,
+    timeout: 600_000,
   },
 );

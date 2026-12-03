@@ -46,6 +46,12 @@ export const BankLake = Lake.EngineStore(BankOntology).pipe(
 );
 ```
 
+With `iceberg: true`, the table's data is kept as Iceberg files in a Cloud Storage bucket the construct declares, so other engines read the same lake. BigQuery reads and writes it as before.
+
+```typescript title="alchemy.run.ts"
+const lake = yield* OntologyGCP.DataLake(BankOntology, { location: "US", iceberg: true });
+```
+
 The runtime's service account is given `bigquery.dataEditor` on that dataset and table only, and `bigquery.jobUser` on the project, which is the one place BigQuery grants running a job.
 
 `OntologyGCP.Glossary` publishes the definitions to Dataplex Universal Catalog's business glossary: one glossary, and a term per class and property carrying its definition.
@@ -77,6 +83,8 @@ export const BankStore = Lake.EngineStore(BankOntology).pipe(
   Layer.provide(AWS.RedshiftData.StatementsHttp),
 );
 ```
+
+Redshift refuses one more kind of read: a restriction over a property [derived from a chain](/ontology/property#derive-it-from-a-chain). The read fails with Redshift's own error, and nothing is answered approximately.
 
 The store makes the table and the views on first use. A serverless workgroup bills for the seconds its statements run, in units of its base capacity, and nothing while idle.
 

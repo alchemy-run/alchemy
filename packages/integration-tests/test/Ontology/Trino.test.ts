@@ -1,66 +1,16 @@
 import * as Docker from "@alchemy.run/docker";
 import * as Lake from "@alchemy.run/ontology/Lake";
-import { StoreError } from "@alchemy.run/ontology/Store";
+import * as OntologyTrino from "@alchemy.run/ontology/Trino";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { account, Balance, Bank, customer, HeldBy } from "./bank.ts";
 import { storeCases } from "./storeCases.ts";
 
 const { test } = Test.make({ providers: Docker.providers() });
-
-interface Page {
-  readonly nextUri?: string;
-  readonly columns?: ReadonlyArray<{ readonly name: string }>;
-  readonly data?: ReadonlyArray<ReadonlyArray<unknown>>;
-  readonly error?: { readonly message: string };
-}
-
-/** Trino over its HTTP protocol: post a statement, then follow `nextUri` to its last page. */
-const Trino = (port: number, client: HttpClient.HttpClient) => {
-  const page = (request: HttpClientRequest.HttpClientRequest) =>
-    client.execute(request).pipe(
-      Effect.flatMap((response) => response.json),
-      Effect.map((body) => body as unknown as Page),
-    );
-  const query = (sql: string) =>
-    Effect.gen(function* () {
-      let current = yield* page(
-        HttpClientRequest.post(`http://127.0.0.1:${port}/v1/statement`).pipe(
-          HttpClientRequest.setHeaders({
-            "X-Trino-User": "test",
-            "X-Trino-Catalog": "memory",
-            "X-Trino-Schema": "default",
-          }),
-          HttpClientRequest.bodyText(sql),
-        ),
-      );
-      let columns = current.columns;
-      const rows: Array<ReadonlyArray<unknown>> = [...(current.data ?? [])];
-      while (current.error === undefined && current.nextUri !== undefined) {
-        current = yield* page(HttpClientRequest.get(current.nextUri));
-        columns ??= current.columns;
-        rows.push(...(current.data ?? []));
-      }
-      if (current.error !== undefined) {
-        return yield* new StoreError({ message: `${current.error.message} in ${sql}` });
-      }
-      return rows.map((row) =>
-        Object.fromEntries((columns ?? []).map((column, i) => [column.name, row[i]])),
-      );
-    }).pipe(
-      Effect.mapError((cause) =>
-        cause instanceof StoreError
-          ? cause
-          : new StoreError({ message: `Trino refused: ${sql}`, cause }),
-      ),
-    );
-  return { query, Engine: Layer.succeed(Lake.Engine, { dialect: "trino" as const, query }) };
-};
 
 describe("Ontology in a lake read by Trino", { tags: ["provider:docker", "local"] }, () => {
   test.provider(
@@ -75,7 +25,17 @@ describe("Ontology in a lake read by Trino", { tags: ["provider:docker", "local"
             start: true,
           }),
         );
-        const trino = Trino(db.ports["8080/tcp"]!, yield* HttpClient.HttpClient);
+        const engine = OntologyTrino.Engine({
+          url: `http://127.0.0.1:${db.ports["8080/tcp"]!}`,
+          user: "test",
+          catalog: "memory",
+          schema: "default",
+        }).pipe(Layer.provide(FetchHttpClient.layer));
+        const trino = {
+          Engine: engine,
+          query: (sql: string) =>
+            Effect.flatMap(Lake.Engine, (lake) => lake.query(sql)).pipe(Effect.provide(engine)),
+        };
         // The server answers before it has finished starting.
         yield* trino
           .query("SELECT 1 AS ok")
