@@ -622,6 +622,11 @@ export class Engine extends Context.Service<
   {
     /** The SQL the engine speaks. */
     readonly dialect: Dialect;
+    /**
+     * The lake's table as the engine names it, when the engine was told
+     * which it is. It is read on the store's first statement.
+     */
+    readonly table?: Effect.Effect<string>;
     /** Run one statement and give back its rows, each by column name. */
     readonly query: (
       sql: string,
@@ -650,7 +655,12 @@ export class Engine extends Context.Service<
  */
 export const EngineStore = <Name extends string>(
   ontology: Ontology<Name, any>,
-  options: Options & {
+  options: Omit<Options, "from"> & {
+    /**
+     * The table as the engine names it, when that is more than its name.
+     * @default the engine's own `table`, when it has one
+     */
+    readonly from?: string;
     /**
      * Make the table if it is missing, and the views again, on first use.
      * @default true
@@ -662,12 +672,30 @@ export const EngineStore = <Name extends string>(
     ontology.Store,
     Effect.gen(function* () {
       const engine = yield* Engine;
+      const from = options.from ?? engine.table;
+      if (from === undefined || typeof from === "string") {
+        return yield* over(
+          ontology,
+          engine.dialect,
+          // An engine that reads a lake has no transactions: a lake's writes need none.
+          { run: engine.query, transaction: (effect) => effect },
+          { ...options, from },
+        );
+      }
+      // The statements are written with a mark where the table's name goes.
+      const named = yield* Effect.cached(from);
       return yield* over(
         ontology,
         engine.dialect,
-        // An engine that reads a lake has no transactions: a lake's writes need none.
-        { run: engine.query, transaction: (effect) => effect },
-        options,
+        {
+          run: (text) =>
+            Effect.flatMap(named, (name) => engine.query(text.replaceAll(unnamed, name))),
+          transaction: (effect) => effect,
+        },
+        { ...options, from: unnamed },
       );
     }),
   );
+
+/** Where a table's name goes in a statement written before the name is known. */
+const unnamed = `"\u0000lake\u0000"`;

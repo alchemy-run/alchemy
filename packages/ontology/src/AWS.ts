@@ -1,3 +1,5 @@
+import { Query } from "@alchemy.run/aws/Athena/Query";
+import type { WorkGroup } from "@alchemy.run/aws/Athena/WorkGroup";
 /**
  * An ontology on AWS: its lake's rows are written straight into an Iceberg
  * table of an S3 table bucket, and its definitions are published to the
@@ -9,12 +11,16 @@
  *
  * @module
  */
+import * as AWSBindings from "@alchemy.run/aws/AWSBindings";
+import type { Database } from "@alchemy.run/aws/Glue/Database";
 import { Glossary as GlueGlossary } from "@alchemy.run/aws/Glue/Glossary";
 import { GlossaryTerm } from "@alchemy.run/aws/Glue/GlossaryTerm";
 import { ExecuteQuery } from "@alchemy.run/aws/NeptuneGraph/ExecuteQuery";
 import type { Graph } from "@alchemy.run/aws/NeptuneGraph/Graph";
+import type { Bucket } from "@alchemy.run/aws/S3/Bucket";
 import { PutRows } from "@alchemy.run/aws/S3Tables/PutRows";
 import type { IcebergSchemaField, Table } from "@alchemy.run/aws/S3Tables/Table";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -23,6 +29,7 @@ import * as Lake from "./Lake.ts";
 import { describe } from "./Manchester.ts";
 import * as PropertyGraph from "./PropertyGraph.ts";
 import { StoreError } from "./Store.ts";
+import type { Terms } from "./Vocabulary.ts";
 
 /** The rows of a Neptune openCypher result document. */
 const rowsOf = (query: string, text: string) =>
@@ -71,8 +78,6 @@ export const Neptune = <E = never, R = never>(
       };
     }),
   );
-import type { Terms } from "./Vocabulary.ts";
-
 /**
  * The columns of a lake's table, as an S3 table's schema: one per field of
  * `Lake.Row`.
@@ -189,3 +194,140 @@ export const Glossary = Effect.fn(function* (
   }
   return glossary;
 });
+
+/**
+ * A `Lake.Engine` on Athena: the lake's views are views of a Glue
+ * database, and each read of the store is a query Athena runs in a
+ * workgroup.
+ *
+ * Athena reads an S3 table through the catalog `AWS.S3Tables.CatalogIntegration`
+ * turns on, and makes no view that names that catalog. Give the lake a
+ * resource link to the table's namespace, and name the table through it.
+ *
+ * Athena has no recursion, so an ontology with a transitive property is
+ * refused when its store is built.
+ *
+ * **Example:** Ask Athena what the lake holds
+ * ```typescript
+ * yield* AWS.S3Tables.CatalogIntegration("Catalog");
+ * // A name in the default catalog for the namespace the table is in.
+ * const bank = yield* AWS.Glue.Database("Bank", {
+ *   targetDatabase: {
+ *     catalogId: Output.interpolate`${accountId}:s3tablescatalog/${bucket.name}`,
+ *     databaseName: namespace.namespace,
+ *   },
+ * });
+ * const views = yield* AWS.Glue.Database("BankViews", {});
+ *
+ * export const BankLake = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyAWS.Athena(workGroup, results, { table: facts, link: bank, views })),
+ *   Layer.provide(AWS.Athena.QueryHttp),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides Lake.Engine
+ * @peer @alchemy.run/aws
+ * @product Athena
+ */
+export const Athena = (
+  workGroup: WorkGroup,
+  results: Bucket,
+  options: {
+    /** The S3 table the lake's rows are in. */
+    readonly table: Table;
+    /**
+     * A resource link to the table's namespace: the name Athena reads and
+     * writes the table by.
+     */
+    readonly link: Database;
+    /** The Glue database the lake's views are made in. */
+    readonly views: Database;
+  },
+): Layer.Layer<Lake.Engine, never, Query> =>
+  Layer.effect(
+    Lake.Engine,
+    Effect.gen(function* () {
+      const runQuery = yield* Query(workGroup, results);
+      const database = yield* options.views.databaseName;
+      const { table, link } = options;
+      const linkName = yield* link.databaseName;
+      const tableName = yield* table.name;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        const bind = yield* AWSBindings.Bind;
+        // arn:aws:glue:<region>:<account>:database/<name>
+        const glue = options.views.databaseArn.pipe(
+          Output.map((arn) => arn.slice(0, arn.indexOf(":database/"))),
+        );
+        yield* bind`Ontology.Athena(${table}, ${link}, ${options.views})`({
+          policyStatements: [
+            {
+              // Athena reads and writes the table as whoever asks.
+              Effect: "Allow",
+              Action: [
+                "s3tables:GetTableBucket",
+                "s3tables:GetNamespace",
+                "s3tables:GetTable",
+                "s3tables:GetTableData",
+                "s3tables:GetTableMetadataLocation",
+                "s3tables:PutTableData",
+                "s3tables:UpdateTableMetadataLocation",
+              ],
+              Resource: [table.tableBucketArn, Output.interpolate`${table.tableBucketArn}/*`],
+            },
+            {
+              // The table's bucket, namespace and table, as the catalog names them.
+              Effect: "Allow",
+              Action: ["glue:GetCatalog", "glue:GetDatabase", "glue:GetTable", "glue:UpdateTable"],
+              Resource: [
+                link.databaseArn,
+                Output.interpolate`${glue}:table/${link.databaseName}/*`,
+                Output.interpolate`${glue}:catalog/s3tablescatalog`,
+                Output.interpolate`${glue}:catalog/s3tablescatalog/*`,
+                Output.interpolate`${glue}:database/s3tablescatalog/*`,
+                Output.interpolate`${glue}:table/s3tablescatalog/*`,
+              ],
+            },
+            {
+              // The lake's views are tables of the views' database.
+              Effect: "Allow",
+              Action: ["glue:CreateTable", "glue:UpdateTable", "glue:DeleteTable"],
+              Resource: [
+                Output.interpolate`${glue}:catalog`,
+                options.views.databaseArn,
+                Output.interpolate`${glue}:table/${options.views.databaseName}/*`,
+              ],
+            },
+          ],
+        });
+      }
+      return {
+        dialect: "trino" as const,
+        table: Effect.all([linkName, tableName]).pipe(
+          Effect.map(([database, name]) => `"${database}"."${name}"`),
+        ),
+        query: Effect.fn(function* (sql: string) {
+          const result = yield* runQuery({
+            QueryString: sql,
+            QueryExecutionContext: { Database: yield* database },
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new StoreError({
+                  message: `Athena refused${cause._tag === "AthenaQueryFailed" && cause.reason ? ` (${cause.reason})` : ""}: ${sql}`,
+                  cause,
+                }),
+            ),
+          );
+          const { columns } = result;
+          // A SELECT's first row repeats its column names.
+          const rows = result.rows[0]?.every((cell, i) => cell === columns[i])
+            ? result.rows.slice(1)
+            : result.rows;
+          return rows.map((row) =>
+            Object.fromEntries(columns.map((column, i) => [column, row[i]])),
+          );
+        }),
+      };
+    }),
+  );
