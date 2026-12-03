@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import { decodeRows } from "@alchemy.run/gcp/BigQuery/Rows";
+import * as OntologyGCP from "@alchemy.run/ontology/GCP";
 import * as Lake from "@alchemy.run/ontology/Lake";
 import { StoreError } from "@alchemy.run/ontology/Store";
 import { expect } from "@alchemy.run/test";
@@ -125,6 +126,63 @@ test.provider.skipIf(!!process.env.FAST)(
           "SELECT a.id, a.balance, a.held_by FROM account a JOIN overdrawn o ON o.id = a.id",
         ),
       ).toEqual([{ id: "a-1", balance: -20, held_by: "sam" }]);
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:gcp", "provider:gcp:bigquery", "live"], timeout: 900_000 },
+);
+
+test.provider(
+  "a lake kept as Iceberg files in Cloud Storage is read and written by BigQuery",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const lake = yield* stack.deploy(
+        OntologyGCP.DataLake(Bank, { location: "US-CENTRAL1", iceberg: true, forceDestroy: true }),
+      );
+      expect(lake.table.biglakeConfiguration?.storageUri).toEqual(
+        `gs://${lake.bucket!.bucketName}/facts/`,
+      );
+      const unchanged = yield* stack.plan(
+        OntologyGCP.DataLake(Bank, { location: "US-CENTRAL1", iceberg: true, forceDestroy: true }),
+      );
+      expect(unchanged.resources.BankFacts?.action).toBe("noop");
+
+      const context = yield* Effect.context<never>();
+      const query = (sql: string) =>
+        bigquery
+          .queryJobs({
+            query: sql,
+            useLegacySql: false,
+            location: lake.dataset.location,
+            defaultDataset: { projectId: lake.dataset.project, datasetId: lake.dataset.datasetId },
+            timeoutMs: 120_000,
+            projectId: lake.dataset.project,
+          })
+          .pipe(
+            Effect.map((response) => decodeRows(response.schema, response.rows)),
+            Effect.mapError(
+              (cause) =>
+                new StoreError({
+                  message: `BigQuery refused (${String((cause as { message?: string }).message)}): ${sql}`,
+                  cause,
+                }),
+            ),
+            Effect.provideContext(context),
+          ) as unknown as Effect.Effect<ReadonlyArray<Record<string, unknown>>, StoreError>;
+      const engine = Layer.succeed(Lake.Engine, {
+        dialect: "bigquery" as const,
+        schema: Effect.succeed(`${lake.dataset.project}.${lake.dataset.datasetId}`),
+        table: Effect.succeed("`facts`"),
+        query,
+      });
+      yield* Effect.gen(function* () {
+        const store = yield* Bank.Store;
+        yield* store.assert(HeldBy, account("a-1"), customer("sam"));
+        yield* store.assert(Balance, account("a-1"), -20);
+        expect(yield* store.values(Balance, account("a-1"))).toEqual([-20]);
+      }).pipe(Effect.provide(Lake.EngineStore(Bank).pipe(Layer.provide(engine))));
+      expect(yield* query("SELECT id FROM overdrawn")).toEqual([{ id: "a-1" }]);
 
       yield* stack.destroy();
     }),

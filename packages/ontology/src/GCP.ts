@@ -14,10 +14,14 @@ import { InsertAll } from "@alchemy.run/gcp/BigQuery/InsertAll";
 import { Query } from "@alchemy.run/gcp/BigQuery/Query";
 import { decodeRows } from "@alchemy.run/gcp/BigQuery/Rows";
 import { Table, type TableField } from "@alchemy.run/gcp/BigQuery/Table";
+import { Connection } from "@alchemy.run/gcp/BigQueryConnection/Connection";
 import { GlossariesTerm } from "@alchemy.run/gcp/Dataplex/GlossariesTerm";
 import { Glossary as DataplexGlossary } from "@alchemy.run/gcp/Dataplex/Glossary";
 import * as GCPBindings from "@alchemy.run/gcp/GCPBindings";
 import { grantFor } from "@alchemy.run/gcp/HttpBinding";
+import { Member } from "@alchemy.run/gcp/IAM/Member";
+import { Bucket } from "@alchemy.run/gcp/Storage/Bucket";
+import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -74,7 +78,14 @@ export const DataLake = Effect.fn(function* (
      */
     readonly location?: string;
     /**
-     * Delete the tables and views in the dataset when it is destroyed.
+     * Keep the table as Iceberg files in a Cloud Storage bucket, so other
+     * engines read the same lake. BigQuery reads and writes it as before.
+     * @default false
+     */
+    readonly iceberg?: boolean;
+    /**
+     * Delete the tables and views in the dataset, and the files of an
+     * Iceberg lake, when they are destroyed.
      * @default false
      */
     readonly forceDestroy?: boolean;
@@ -85,12 +96,40 @@ export const DataLake = Effect.fn(function* (
     location: props.location,
     forceDestroy: props.forceDestroy,
   });
+  if (props.iceberg !== true) {
+    const table = yield* Table(`${name}Facts`, {
+      datasetId: dataset.datasetId,
+      tableId: "facts",
+      schema: columns,
+    });
+    return { dataset, table, bucket: undefined, connection: undefined };
+  }
+  const bucket = yield* Bucket(`${name}Files`, {
+    location: props.location,
+    forceDestroy: props.forceDestroy,
+  });
+  const connection = yield* Connection(`${name}Connection`, {
+    location: props.location,
+    cloudResource: {},
+  });
+  // BigQuery writes the table's files as the connection's service account.
+  const grant = yield* Member(`${name}ConnectionFiles`, {
+    kind: "storage.bucket",
+    name: bucket.bucketName,
+    role: "roles/storage.objectAdmin",
+    member: Output.interpolate`serviceAccount:${connection.serviceAccountId}`,
+  });
   const table = yield* Table(`${name}Facts`, {
     datasetId: dataset.datasetId,
     tableId: "facts",
     schema: columns,
+    biglakeConfiguration: {
+      connectionId: connection.name,
+      // The table is made once the connection may write the bucket.
+      storageUri: Output.interpolate`gs://${grant.name}/facts/`,
+    },
   });
-  return { dataset, table };
+  return { dataset, table, bucket, connection };
 });
 
 /**
