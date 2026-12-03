@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/aws",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "AWS resources, Lambda, ECS, EC2 and EKS for Alchemy.",
   "keywords": [
     "alchemy",
@@ -52,6 +52,7 @@
     "./AutoScaling": "./src/AutoScaling/index.ts",
     "./B2BI": "./src/B2BI/index.ts",
     "./Backup": "./src/Backup/index.ts",
+    "./BackupExternal": "./src/BackupExternal/index.ts",
     "./BackupSearch": "./src/BackupSearch/index.ts",
     "./Batch": "./src/Batch/index.ts",
     "./BCMDataExports": "./src/BCMDataExports/index.ts",
@@ -368,6 +369,11 @@
         "types": "./lib/Backup/index.d.ts",
         "bun": "./src/Backup/index.ts",
         "default": "./lib/Backup/index.js"
+      },
+      "./BackupExternal": {
+        "types": "./lib/BackupExternal/index.d.ts",
+        "bun": "./src/BackupExternal/index.ts",
+        "default": "./lib/BackupExternal/index.js"
       },
       "./BackupSearch": {
         "types": "./lib/BackupSearch/index.d.ts",

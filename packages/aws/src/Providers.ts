@@ -45,6 +45,7 @@ import { AwsAuth } from "./AuthProvider.ts";
 import * as AutoScaling from "./AutoScaling/index.ts";
 import * as B2BI from "./B2BI/index.ts";
 import * as Backup from "./Backup/index.ts";
+import * as BackupExternal from "./BackupExternal/index.ts";
 import * as BackupSearch from "./BackupSearch/index.ts";
 import * as Batch from "./Batch/index.ts";
 import * as BCMDataExports from "./BCMDataExports/index.ts";
@@ -372,6 +373,9 @@ export const providers = () =>
         Backup.BackupPlan,
         Backup.BackupSelection,
         Backup.BackupVault,
+        Backup.LocalBackupVault,
+        BackupExternal.Appliance,
+        BackupExternal.ResourceProvider,
         BackupSearch.ExportJob,
         BackupSearch.SearchJob,
         Batch.ComputeEnvironment,
@@ -611,6 +615,8 @@ export const providers = () =>
         Glue.Connection,
         Glue.Crawler,
         Glue.Database,
+        Glue.Glossary,
+        Glue.GlossaryTerm,
         Glue.Job,
         Glue.Table,
         Grafana.Workspace,
@@ -847,6 +853,7 @@ export const providers = () =>
         QuickSight.DataSource,
         RAM.Permission,
         RAM.ResourceShare,
+        RDS.Branch,
         RDS.DBCluster,
         RDS.DBClusterEndpoint,
         RDS.DBClusterParameterGroup,
@@ -898,6 +905,7 @@ export const providers = () =>
         S3Tables.TableBucket,
         S3Tables.Namespace,
         S3Tables.Table,
+        S3Tables.StorageLensConfiguration,
         S3Vectors.VectorBucket,
         S3Vectors.Index,
         SageMaker.Model,
@@ -1355,6 +1363,8 @@ export const providers = () =>
           flociDual(Glue.Connection, () => Glue.ConnectionProvider()),
           flociDual(Glue.Crawler, () => Glue.CrawlerProvider()),
           flociDual(Glue.Database, () => Glue.DatabaseProvider()),
+          Glue.GlossaryProvider(),
+          Glue.GlossaryTermProvider(),
           flociDual(Glue.Job, () => Glue.JobProvider()),
           flociDual(Glue.Table, () => Glue.TableProvider()),
           flociDual(Grafana.Workspace, () => Grafana.WorkspaceProvider()),
@@ -1557,6 +1567,7 @@ export const providers = () =>
           flociDual(QuickSight.Dashboard, () => QuickSight.DashboardProvider()),
           flociDual(QuickSight.DataSet, () => QuickSight.DataSetProvider()),
           flociDual(QuickSight.DataSource, () => QuickSight.DataSourceProvider()),
+          flociDual(RDS.Branch, () => RDS.BranchProvider()),
           flociDual(RDS.DBClusterEndpoint, () => RDS.DBClusterEndpointProvider()),
           flociDual(RDS.DBClusterParameterGroup, () => RDS.DBClusterParameterGroupProvider()),
           flociDual(RDS.DBCluster, () => RDS.DBClusterProvider()),
@@ -1673,6 +1684,11 @@ export const providers = () =>
           flociDual(Backup.BackupVault, () => Backup.BackupVaultProvider()),
           flociDual(Backup.BackupPlan, () => Backup.BackupPlanProvider()),
           flociDual(Backup.BackupSelection, () => Backup.BackupSelectionProvider()),
+          flociDual(Backup.LocalBackupVault, () => Backup.LocalBackupVaultProvider()),
+          flociDual(BackupExternal.Appliance, () => BackupExternal.ApplianceProvider()),
+          flociDual(BackupExternal.ResourceProvider, () =>
+            BackupExternal.ResourceProviderProvider(),
+          ),
           flociDual(BackupSearch.SearchJob, () => BackupSearch.SearchJobProvider()),
           flociDual(BackupSearch.ExportJob, () => BackupSearch.ExportJobProvider()),
           flociDual(BCMDataExports.Export, () => BCMDataExports.ExportProvider()),
@@ -1759,6 +1775,9 @@ export const providers = () =>
           flociDual(S3Tables.TableBucket, () => S3Tables.TableBucketProvider()),
           flociDual(S3Tables.Namespace, () => S3Tables.NamespaceProvider()),
           flociDual(S3Tables.Table, () => S3Tables.TableProvider()),
+          flociDual(S3Tables.StorageLensConfiguration, () =>
+            S3Tables.StorageLensConfigurationProvider(),
+          ),
           flociDual(S3Vectors.VectorBucket, () => S3Vectors.VectorBucketProvider()),
           flociDual(S3Vectors.Index, () => S3Vectors.IndexProvider()),
           flociDual(SageMaker.Model, () => SageMaker.ModelProvider()),
