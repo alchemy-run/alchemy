@@ -103,3 +103,5 @@ More: [Erasing personal data](https://alchemy.run/domain/erasing-personal-data),
 - A policy that waits for a result. Use a saga, and react to the events it records.
 - An event named after a field change (`BalanceSet`). Name the business fact instead.
 - A rejection without evidence. Add the fields a client needs to explain it.
+- An aggregate whose commands never reject and whose state is the last value written. It's a plain record: keep it in a table. See [fit.md](fit.md).
+- A view read in a loop to search, sort or total across keys. Write a projection into a database, and serve it with a query.
