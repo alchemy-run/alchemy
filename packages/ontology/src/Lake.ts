@@ -325,7 +325,10 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
         // A field that is not there is an empty text, which is no number.
         return type === "json" || type === "string"
           ? `json_extract_path_text(${json}, '${key}')`
-          : cast(`NULLIF(json_extract_path_text(${json}, '${key}'), '')`);
+          : type === "boolean"
+            ? // Redshift casts no text to a boolean.
+              `CASE json_extract_path_text(${json}, '${key}') WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE END`
+            : cast(`NULLIF(json_extract_path_text(${json}, '${key}'), '')`);
     }
   };
 
