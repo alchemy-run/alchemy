@@ -3,6 +3,8 @@ title: Sandbox gateways
 description: A sandbox runs code you don't trust. A gateway runs the sandbox's bindings outside it, so the program calls GitHub, S3 or any other binding without holding a credential.
 ---
 
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
+
 A sandbox runs code you don't fully trust: an agent's shell, a model's
 tool calls, a user's script. A [Binding](/infrastructure-as-effects/binding)
 normally puts its credential in its host's environment, and anything in the
@@ -52,18 +54,70 @@ new: it deploys a Worker for this sandbox and moves the bindings to it.
 
 Alchemy already runs your program's Construction twice: at deploy, to find
 its bindings, and in the running host, to build them. A gateway adds a third
-run, of the same code.
+run, of the same code. The one line that yields the binding does something
+different in each:
 
-At deploy, each binding attaches to the gateway instead of the sandbox. The
-GitHub token is stored in the gateway's environment, and the sandbox gets the
-gateway's URL and a token for it.
+```typescript
+const createIssue = yield* GitHub.CreateIssue(MyRepo);
+// deploy:  the GitHub token goes to the gateway
+// gateway: builds the real client, and keeps it
+// sandbox: a stand-in that calls the gateway's
+```
 
-In the gateway, the program's Construction runs and builds `createIssue` for
-real. The gateway keeps it. Your `fetch` handler never runs there.
+<Boundaries
+  nodes={[
+    { id: "program", label: "createIssue", type: "stand-in", col: 0, row: 0 },
+    { id: "real", label: "createIssue", type: "holds the token", col: 1, row: 0, tone: "accent" },
+    { id: "repo", label: "acme/app", type: "Issues API", col: 2, row: 0 },
+  ]}
+  zones={[
+    { id: "sandbox", label: "MySandbox", type: "E2B sandbox", nodes: ["program"], tone: "warn" },
+    { id: "gateway", label: "gateway", type: "Worker", nodes: ["real"] },
+    { id: "github", label: "GitHub", nodes: ["repo"] },
+  ]}
+  links={[
+    { from: "program", to: "real", label: "call" },
+    { from: "real", to: "repo", label: "POST /issues" },
+  ]}
+  caption="The sandbox's createIssue only forwards the call. The client that holds the GitHub token, and sends the request to GitHub, lives in the gateway."
+/>
 
-In the sandbox, `GitHub.CreateIssue(MyRepo)` returns a client that calls the
-one the gateway kept. `createIssue({ ... })` sends its arguments to the
-gateway and gets the issue, or the binding's own typed error, back.
+### At deploy
+
+Each binding attaches to the gateway instead of the sandbox. The GitHub
+token goes into the gateway Worker's environment, and the sandbox is given
+the gateway's URL and a token that opens that gateway only:
+
+```typescript
+// in the sandbox
+process.env.ALCHEMY_GATEWAY_URL; // "https://….workers.dev"
+process.env.ALCHEMY_GATEWAY_SANDBOX_TOKEN; // this gateway only
+```
+
+### In the gateway
+
+The gateway runs the program's Construction, so `GitHub.CreateIssue(MyRepo)`
+builds the real client there, and the gateway keeps it under the binding's
+name. Your `fetch` handler never runs in the gateway.
+
+### In the sandbox
+
+Your handler calls `createIssue` as it would on any host:
+
+```typescript
+const issue = yield* createIssue({ title: "Found by the agent" });
+```
+
+The stand-in sends the arguments to the client the gateway kept, with the
+sandbox's token:
+
+```http
+POST https://….workers.dev/GitHub.CreateIssue(MyRepo)
+x-alchemy-gateway-token: …
+```
+
+The gateway runs the call and sends back the issue, or the binding's own
+typed error.
 
 ## What stays out of the sandbox
 
