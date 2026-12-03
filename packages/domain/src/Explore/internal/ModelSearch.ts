@@ -4446,6 +4446,9 @@ const searchWith = Effect.fn(function* (
             names: Paths.invariantNames(located.rules.definition).filter(
               (name) => !provedRelations.has(name),
             ),
+            lemmas: Paths.invariantNames(located.rules.definition).filter((name) =>
+              provedRelations.has(name),
+            ),
             aggs,
             decisions,
             rewrites: located.rules.rewrites,

@@ -33,6 +33,8 @@ export interface Subject {
   readonly model: Paths.Definition;
   /** The invariants to prove, by name. */
   readonly names: ReadonlyArray<string>;
+  /** The model's invariants that are proved already, by name: a proof may start from them. */
+  readonly lemmas: ReadonlyArray<string>;
   readonly aggs: ReadonlyArray<Agg>;
   readonly decisions: ReadonlyArray<Induction.DecisionImpl>;
   /** The rewrites of the model: each changes the events one instance holds, or removes it. */
@@ -389,6 +391,8 @@ const across = Effect.fn(function* (
   interpreter: Interpreter,
   subject: Subject,
   name: string,
+  /** The rules taken to hold before the step: this one, and the others still standing. */
+  assumed: ReadonlyArray<string>,
   step: (run: Value.Run) => Value.Eval<Moved | undefined>,
 ) {
   let paths = 0;
@@ -401,12 +405,22 @@ const across = Effect.fn(function* (
       const moved = yield* step(run);
       if (!moved) return undefined;
       const apart = [...moved.before, ...moved.after];
-      const before = yield* holds(
-        interpreter,
-        subject,
-        name,
-        world(interpreter, subject, moved.before, moved.others, apart, moved.slots, "before"),
-      );
+      // One the prover cannot read on the model before is left out, which only weakens what is assumed.
+      const before: Array<string> = [];
+      for (const other of assumed) {
+        const held = yield* holds(
+          interpreter,
+          subject,
+          other,
+          world(interpreter, subject, moved.before, moved.others, apart, moved.slots, "before"),
+        ).pipe(Effect.catchTag("NotTranslated", () => Effect.succeed(undefined)));
+        // So is one that reads what a proof has no answer for, unless it is the rule being proved.
+        if (other !== name && Rest.misread(run) !== undefined) {
+          Rest.forget(run);
+          continue;
+        }
+        if (held !== undefined) before.push(held);
+      }
       const after = yield* holds(
         interpreter,
         subject,
@@ -415,7 +429,7 @@ const across = Effect.fn(function* (
       );
       // What the rule asked of the instances the step did not touch, tied to one of them.
       yield* Rest.close(interpreter);
-      return `(=> ${before} ${after})`;
+      return `(=> ${before.length === 1 ? before[0]! : `(and ${before.join(" ")})`} ${after})`;
     }).pipe(
       Effect.map((condition) => ({ _tag: "Ran", condition }) as const),
       Effect.catchTags({
@@ -592,11 +606,15 @@ export const rows = Effect.fn(function* (
   subject: Subject,
 ) {
   const made: Array<Row> = [];
+  // A side of a test no inputs reach is not taken: the rules are read on a model whose
+  // instances are told apart, and most of the ways two could be the same cannot happen.
+  const asked = interpreter.current.feasible;
+  interpreter.current.feasible = Solve.feasible(solver);
   const rewritings = new Map<string, Rest.Rewriting>();
   if (subject.names.length > 0)
     for (const rewrite of subject.rewrites)
       if (!rewrite.deletes) rewritings.set(rewrite.name, yield* rewriting(interpreter, rewrite));
-  for (const name of subject.names) {
+  {
     const agg = (name: string) => subject.aggs.find((agg) => agg.name === name);
     const steps: Array<{
       readonly by: string;
@@ -755,14 +773,39 @@ export const rows = Effect.fn(function* (
           }),
       })),
     ];
-    let failed: { readonly by: string; readonly why: string } | undefined;
-    for (const { by, step } of steps) {
-      const why = yield* across(solver, interpreter, subject, name, step);
-      if (why === undefined) continue;
-      failed = { by, why };
-      break;
+    // The rules are proved together: each is taken to hold before a step along with the
+    // others, and one that some step does not keep is taken away from what the rest
+    // may assume. What is left when none falls is kept by every step, all at once.
+    const standing = new Set(subject.names);
+    const failed = new Map<string, { readonly by: string; readonly why: string }>();
+    for (let fell = true; fell;) {
+      fell = false;
+      // Over the names, not the set: a rule that falls is taken out of it on the way.
+      for (const name of subject.names) {
+        if (!standing.has(name)) continue;
+        const assumed = [
+          name,
+          ...[...standing].filter((other) => other !== name),
+          ...subject.lemmas,
+        ];
+        for (const { by, step } of steps) {
+          const why = yield* across(solver, interpreter, subject, name, assumed, step);
+          if (why === undefined) continue;
+          standing.delete(name);
+          failed.set(name, { by, why });
+          fell = true;
+          break;
+        }
+      }
     }
-    made.push({ name, proved: failed === undefined, by: failed?.by, why: failed?.why });
+    for (const name of subject.names)
+      made.push({
+        name,
+        proved: standing.has(name),
+        by: failed.get(name)?.by,
+        why: failed.get(name)?.why,
+      });
   }
+  interpreter.current.feasible = asked;
   return made;
 });

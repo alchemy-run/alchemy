@@ -59,9 +59,9 @@ export class Election extends Domain.Model("Election", {
           (event) => event._tag === "VoteWithdrawn",
         ).length,
     /**
-     * True of every election a sequence reaches. A proof starts from any
-     * ballot the rules allow, and one may weigh less than nothing: withdrawing
-     * it adds weight.
+     * By itself not kept from any ballot the schema allows: one may weigh less
+     * than nothing, and withdrawing it adds weight. The rule below it says none
+     * does, and with that one this is proved.
      */
     WeightIsWhatWasCast: (election) =>
       sum(election.Ballot.map((ballot) => ballot.state.weight)) <=

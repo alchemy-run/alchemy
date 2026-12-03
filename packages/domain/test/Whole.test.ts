@@ -68,15 +68,17 @@ it.effect(
 );
 
 it.effect(
-  "a rule true only of the models sequences reach is checked, and says which step does not keep it",
+  "a rule another rule makes true of every step is proved with it",
   () =>
     Effect.gen(function* () {
       const election = yield* rules(Election, ElectionApi, "Vote");
-      // A ballot the rules allow may weigh less than nothing: no sequence makes one.
-      expect(election["Election.WeightIsWhatWasCast"]).toMatchObject({
-        standing: "checked",
-        unproved: { by: "Ballot.Withdraw" },
+      // Withdrawing a ballot that weighs less than nothing would add weight: by itself the
+      // rule is not kept from any ballot the schema allows. Another rule says no ballot
+      // weighs less than nothing, every command keeps that one, and with it this one holds.
+      expect(election["Election.NoBallotWeighsLessThanNothing"]).toMatchObject({
+        standing: "proved",
       });
+      expect(election["Election.WeightIsWhatWasCast"]).toMatchObject({ standing: "proved" });
     }),
   120_000,
 );
@@ -231,6 +233,8 @@ it.effect(
       expect(mall["Mall.BestIsAtLeastNow"]).toMatchObject({ standing: "proved" });
       // A projection's rows, found by the sale they are of.
       expect(mall["Mall.EverySaleHasAReceipt"]).toMatchObject({ standing: "proved" });
+      // The rule a longer one leans on: each sale that stands was counted somewhere.
+      expect(mall["Mall.AShopWithASaleHasTakings"]).toMatchObject({ standing: "proved" });
       // Takings go down on a refund: the rule that says they never do is broken.
       expect(mall["Mall.TakingsNeverFall"]).toMatchObject({ standing: "broken" });
       const shop = yield* rules(Shop, ShopApi, "Shop");

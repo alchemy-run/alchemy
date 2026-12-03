@@ -298,8 +298,26 @@ export const make = (
         let sum: V = start ?? Value.undef;
         for (const item of items) sum = yield* interpreter.call(fn!, [sum, item, PLACE], site);
         if (tails.length === 0) return sum;
-        // The rest adds up to one number only where the function adds each item on.
         const run = interpreter.current.run;
+        // What the function adds for an item of each part, where it adds something that
+        // turns on the item: the part then comes to one number for each such function.
+        const shares: Array<string> = [];
+        const plain: Array<Tail> = [];
+        for (const tail of tails) {
+          const adds = tail.sample && !tail.rewrite ? yield* addedBy(tail, fn!, site) : undefined;
+          if (adds === undefined) plain.push(tail);
+          else shares.push(summary(run, `${tail.key}.sum{${adds}}`, "Real").text);
+        }
+        if (plain.length === 0) {
+          const whole = number(sum);
+          if (whole === undefined)
+            return yield* Value.notTranslated(
+              site,
+              "reduce over a list of the model adds up something that is not a number",
+            );
+          return Value.term("Real", `(+ ${whole} ${shares.join(" ")})`);
+        }
+        // The rest adds up to one number only where the function adds each item on.
         // Whether it adds is asked on whole numbers, which the prover adds exactly.
         const so = summary(run, `adds:${fnKey(fn!)}:so far`, "Int");
         const one = summary(run, `adds:${fnKey(fn!)}:one`, "Int");
@@ -321,11 +339,63 @@ export const make = (
         // The rest may hold numbers that are not whole: what it adds up to is any number.
         return Value.term(
           "Real",
-          `(+ ${total} ${tails.map((tail) => summary(run, `${rewritten(tail)}.sum`, "Real").text).join(" ")})`,
+          `(+ ${[total, ...shares, ...plain.map((tail) => summary(run, `${rewritten(tail)}.sum`, "Real").text)].join(" ")})`,
         );
       }),
     ),
   };
+  /**
+   * What a function given to `reduce` adds for any one item of a part, as
+   * text: for each way through it, what the item has to be and what is added.
+   * Two functions with the same text add the same for every item, so the part
+   * comes to the same under both. `undefined` where it does something other
+   * than add, or the prover does not read it.
+   */
+  const addedBy = (tail: Tail, fn: V, site: Value.Site): Effect.Effect<string | undefined> =>
+    Effect.gen(function* () {
+      const outer = interpreter.current.run;
+      const lines: Array<string> = [];
+      try {
+        let prefix: ReadonlyArray<number> | undefined = [];
+        let paths = 0;
+        while (prefix) {
+          if (++paths > 64) return undefined;
+          const run = new Value.Run(prefix);
+          interpreter.current.run = run;
+          const so = run.constant("so far", "Int");
+          const line = yield* Effect.gen(function* () {
+            const item = yield* tail.sample!("any");
+            const gave = yield* interpreter.call(
+              fn,
+              [{ _tag: "Term", term: so }, item.value, PLACE],
+              site,
+            );
+            if (gave._tag !== "Term" || misreads.has(run)) return undefined;
+            const adds =
+              gave.term.text === so.text
+                ? "0"
+                : gave.term.text.startsWith(`(+ ${so.text} `)
+                  ? gave.term.text.slice(so.text.length + 4, -1)
+                  : undefined;
+            if (adds === undefined || adds.includes(so.text)) return undefined;
+            return `${[...run.conditions, ...item.facts].join(" ")} => ${adds}`;
+          }).pipe(
+            Effect.catchTags({
+              // No item takes this way through it.
+              Infeasible: () => Effect.succeed(""),
+              Rejected: () => Effect.succeed(undefined),
+              NotTranslated: () => Effect.succeed(undefined),
+            }),
+          );
+          if (line === undefined) return undefined;
+          if (line !== "") lines.push(line);
+          prefix = Value.nextPrefix(run.taken);
+        }
+        return lines.sort().join(" | ");
+      } finally {
+        interpreter.current.run = outer;
+      }
+    });
   /** Whether the function holds of every item, or of some: of the rest, one input says. */
   const all = (fn: V, site: Value.Site, name: "every" | "some"): Eval<V> =>
     Effect.gen(function* () {
@@ -473,6 +543,9 @@ const misreads = new WeakMap<Value.Run, string>();
  * gives. `undefined` when it read nothing of the kind.
  */
 export const misread = (run: Value.Run): string | undefined => misreads.get(run);
+
+/** Take back what a run read that a proof has no answer for: what read it is left out of the proof. */
+export const forget = (run: Value.Run): void => void misreads.delete(run);
 
 /**
  * Something of the model a proof has no answer for, under `key` of `fields`:
