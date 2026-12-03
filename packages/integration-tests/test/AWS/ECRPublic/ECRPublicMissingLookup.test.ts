@@ -9,7 +9,7 @@ const { test } = Test.make({ providers: AWS.providers() });
 const tags = ["provider:aws", "provider:aws:ecrpublic", "live"];
 
 // A lookup of a resource that doesn't exist fails the deploy with
-// LookupNotFoundError (public repository).
+// LookupNotFoundError (public repository, premium repository).
 test.provider(
   "a lookup of a missing resource fails the deploy",
   (stack) =>
@@ -19,6 +19,9 @@ test.provider(
       yield* expectAllMissing(stack, {
         "missing-public-repository": AWS.ECRPublic.PublicRepository.lookup({ repositoryName: name })
           .repositoryArn,
+        "missing-premium-repository": AWS.ECRPublic.PremiumRepository.lookup({
+          repositoryName: name,
+        }).repositoryArn,
       });
     }),
   { tags, timeout: 180_000 },
