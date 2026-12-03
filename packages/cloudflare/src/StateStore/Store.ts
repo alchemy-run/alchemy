@@ -63,7 +63,7 @@ export default class Store extends DurableObject<Store>()(
           const framed = Buffer.from(entry, "base64");
           const counter = framed.subarray(0, NONCE_BYTES);
           const ciphertext = framed.subarray(NONCE_BYTES);
-          const state = yield* Effect.result(
+          const decoded = yield* Effect.result(
             Effect.tryPromise(async () => {
               const pt = await crypto.subtle.decrypt(
                 { name: "AES-CTR", counter, length: 64 },
@@ -73,7 +73,7 @@ export default class Store extends DurableObject<Store>()(
               return JSON.parse(new TextDecoder().decode(pt)) as ResourceState;
             }),
           );
-          if (Result.isFailure(state)) {
+          if (Result.isFailure(decoded)) {
             // In 2.0.0-beta.45 we rotated encryption keys unnecessarily, so
             // entries written under the previous key exist. AES-CTR is
             // unauthenticated: the wrong key doesn't fail `decrypt`, it yields
@@ -81,12 +81,12 @@ export default class Store extends DurableObject<Store>()(
             // unreadable; return undefined so the engine reconciles the
             // resource (users may lose some data) instead of the deploy dying.
             yield* Effect.logError(
-              "Error decrypting entry. Returning undefined instead.",
-              state.failure,
+              "Unreadable state entry (wrong key or corrupt). Returning undefined instead.",
+              decoded.failure,
             );
             return undefined;
           }
-          return state.success;
+          return decoded.success;
         });
 
       return {
