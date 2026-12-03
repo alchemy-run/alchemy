@@ -41,7 +41,7 @@ export interface ServicePoolOptions extends PoolSettings {
  * Runners talk to each other and the database over the project's private
  * network. Every replica sits behind the service's one
  * `*.railway.internal` name, so each runner advertises its own private
- * address, the one of that name's addresses that is its own. The gateway
+ * IPv6 address to the others instead. The gateway
  * is served to callers anywhere, with the pool's token, on
  * `https://{name}.up.railway.app`: a domain claimed by name, so callers
  * know it before the pool exists. The name is global across Railway, so a
@@ -108,9 +108,8 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
         env: environment.pipe(
           Output.map((env) => ({
             ...env,
-            // The private network is IPv6 in older environments. Each runner
-            // advertises its own of the addresses `RAILWAY_PRIVATE_DOMAIN`
-            // resolves to.
+            // Replicas reach each other over the private network's IPv6
+            // addresses, which each runner advertises.
             CLUSTER_LISTEN_HOST: "::",
           })),
         ) as unknown as Record<string, string>,

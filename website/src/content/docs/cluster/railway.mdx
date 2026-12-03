@@ -41,7 +41,7 @@ Install `@alchemy.run/railway` and finish [Railway setup](/railway/setup).
 
 ## The pool
 
-`ClusterRailway.ServicePool` runs a Railway Service with `replicas` replicas. Every replica answers to the service's one `*.railway.internal` name, so each runner advertises the one of that name's addresses that is its own.
+`ClusterRailway.ServicePool` runs a Railway Service with `replicas` replicas. Every replica answers to the service's one `*.railway.internal` name, so each runner advertises its own private IPv6 address to the others.
 
 ```typescript title="src/Cluster.ts"
 export const Default = ClusterRailway.ServicePool("Default", {
