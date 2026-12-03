@@ -592,13 +592,42 @@ describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"]
   );
 
   it.live(
-    "removes its transcript from a SQLite file",
+    "removes its transcript from a SQLite file, opened with bun:sqlite on Bun",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-sqlite-file-bun-" });
+        const file = path.join(dir, "notes.sqlite");
+        // Every row of every table in the file, read on a connection of its own.
+        const read = Effect.promise(async () => {
+          const { Database } = await import("bun:sqlite");
+          const database = new Database(file, { readonly: true });
+          const tables = database
+            .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .all();
+          const rows = tables.map(({ name }) => [
+            name,
+            database.query(`SELECT * FROM "${name}"`).all(),
+          ]);
+          database.close();
+          return JSON.stringify(rows);
+        });
+        expectDeleted(yield* deleting(Pi.SqliteFile(file), read));
+        // Pi's own tables, which the harness made and read back through the same connection.
+        expect(yield* read).toContain("pi_conversations");
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "removes its transcript from a SQLite file, opened with node:sqlite on Node.js",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-sqlite-file-" });
-        // Node opens the file (`node:sqlite`), so the case runs there and prints what it left.
+        // The same case in a Node.js process, which prints what it left.
         const handle = yield* ChildProcess.make(
           "node",
           [

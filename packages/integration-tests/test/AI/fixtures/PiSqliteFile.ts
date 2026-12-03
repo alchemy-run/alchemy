@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 /**
- * Runs `deleting` over `Pi.SqliteFile` and prints what it left, as JSON. Its
- * own program, since the file is opened with `node:sqlite`, which Node has
- * and the test runner does not: `node PiSqliteFile.ts <path to the file>`.
+ * Runs `deleting` over `Pi.SqliteFile` on Node.js and prints what it left,
+ * as JSON. The test runner is Bun, where the file is opened with
+ * `bun:sqlite`; this is the same case where it is opened with `node:sqlite`:
+ * `node PiSqliteFile.ts <path to the file>`.
  */
 import * as Pi from "@alchemy.run/pi";
 import * as Effect from "effect/Effect";

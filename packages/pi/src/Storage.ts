@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { PiError } from "./Errors.ts";
+import { isBun, openBunSqliteDatabase } from "./internal/bunSqlite.ts";
 import { fromPi } from "./internal/promise.ts";
 import { removeFromMemory, removeFromSqlite, type SqlDatabase } from "./internal/remove.ts";
 
@@ -100,7 +101,8 @@ export const MemoryStorage: Layer.Layer<Storage> = Layer.succeed(Storage, {
 /**
  * Keep conversations in a SQLite file, for a long-lived process that owns
  * it alone: a Fly Machine with a volume, an ECS task on EFS, a container.
- * Needs Node or Bun.
+ * It opens the file with the SQLite built into the runtime it runs on:
+ * `bun:sqlite` on Bun, `node:sqlite` on Node.js 22.5 or later.
  *
  * @layer
  * @provides Pi.Storage
@@ -114,12 +116,14 @@ export const SqliteFile = (path: string): Layer.Layer<Storage> =>
         evictable: false,
         open: (prefix) =>
           fromPi(async () => {
-            const [{ openNodeSqliteDatabase }, { SqliteStorage }] = await Promise.all([
-              import("@earendil-works/pi-durable/storage/sqlite/node"),
-              import("@earendil-works/pi-durable/storage/sqlite"),
-            ]);
+            const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
+            // Bun opens the file with `bun:sqlite`; Node with `node:sqlite`, which Bun lacks.
             // The connection is kept: a removal runs on it, in line with Pi's own writes.
-            const database = await openNodeSqliteDatabase(path);
+            const database = isBun()
+              ? await openBunSqliteDatabase(path)
+              : await (
+                  await import("@earendil-works/pi-durable/storage/sqlite/node")
+                ).openNodeSqliteDatabase(path);
             opened = { database, prefix };
             return SqliteStorage.open(database, { prefix });
           }),

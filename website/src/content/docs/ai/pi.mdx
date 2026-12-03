@@ -314,6 +314,6 @@ export const HarnessLive = Layer.mergeAll(
 );
 ```
 
-Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. These need Node.js or Bun.
+Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. `Pi.SqliteFile` opens the file with the SQLite built into its runtime: `bun:sqlite` on Bun, `node:sqlite` on Node.js.
 
 In tests, `Pi.MemoryStorage` keeps conversations in memory and loses them when the process ends.
