@@ -192,6 +192,9 @@ test.provider(
                 startWindow: "2 hours",
                 completionWindow: "6 hours",
                 lifecycle: { deleteAfter: "60 days" },
+                // Settings for appliance-registered resources: kept a week
+                // in the appliance's local backup vault.
+                localBackupConfiguration: { deleteAfter: "7 days", deleteAfterNextBackup: true },
               },
             ],
             tags: { env: "test" },
@@ -216,6 +219,10 @@ test.provider(
       });
       expect(updatedPlan.BackupPlan?.Rules?.[0]?.Lifecycle?.DeleteAfterDays).toBe(60);
       expect(updatedPlan.BackupPlan?.Rules?.[0]?.CompletionWindowMinutes).toBe(360);
+      expect(updatedPlan.BackupPlan?.Rules?.[0]?.LocalBackupConfiguration).toEqual({
+        DeleteAfterDays: 7,
+        DeleteAfterNextBackup: true,
+      });
 
       // Re-deploy was clean: the stored access policy is still canonically
       // equal to the original document, and the tag update landed.
