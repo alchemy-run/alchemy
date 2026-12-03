@@ -84,6 +84,7 @@
   },
   "scripts": {
     "bench": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/run.ts",
+    "bench:corpus": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/corpus/run.ts",
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts",
     "test": "vitest run"

@@ -1,0 +1,3491 @@
+{
+  "models": [
+    {
+      "seed": 1,
+      "model": "G1",
+      "features": ["policy forwards", "saga", "saga careless", "store", "store unguarded"],
+      "millis": 25638,
+      "simMillis": 391,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":2})",
+            "AskOrder({\"id\":\"b\",\"from\":\"house\",\"amount\":60})",
+            "DrawDepot({\"id\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":2})",
+            "AskOrder({\"id\":\"b\",\"from\":\"house\",\"amount\":60})",
+            "DrawDepot({\"id\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "DrawDepot({\"id\":\"house\",\"amount\":1})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotFilledNoMoreThanCrateDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":60})",
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":1})",
+            "CloseCrate({\"id\":\"b\"})",
+            "AskOrder({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"house\",\"amount\":2})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FillDepot({\"id\":\"b\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "DepotMirrorsACrate",
+          "shape": "exists: one among another aggregate",
+          "standing": "proved"
+        }
+      ]
+    },
+    {
+      "seed": 2,
+      "model": "G2",
+      "features": ["job by hand", "store", "store unguarded"],
+      "millis": 10518,
+      "simMillis": 214,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"a\",\"amount\":1})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "FinishOrder({\"id\":\"b\"})",
+            "OpenDepot({\"id\":\"a\",\"amount\":60})",
+            "FillVat({\"id\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})",
+            "AskOrder({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":5})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"a\",\"amount\":1})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "FinishOrder({\"id\":\"b\"})",
+            "OpenDepot({\"id\":\"a\",\"amount\":60})",
+            "FillVat({\"id\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})",
+            "AskOrder({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":5})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"b\",\"amount\":2})",
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "CloseVat({\"id\":\"house\"})",
+            "DrawVat({\"id\":\"house\",\"amount\":60})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "AskOrder({\"id\":\"b\",\"from\":\"a\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "AskOrder({\"id\":\"a\",\"from\":\"house\",\"amount\":60})",
+            "OpenVat({\"id\":\"b\",\"amount\":2})",
+            "FinishOrder({\"id\":\"house\"})",
+            "AskOrder({\"id\":\"a\",\"from\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"b\",\"amount\":2})",
+            "FinishOrder({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "AskOrder({\"id\":\"a\",\"from\":\"a\",\"amount\":60})",
+            "FillVat({\"id\":\"house\",\"amount\":5})",
+            "FillDepot({\"id\":\"a\",\"amount\":1})",
+            "DrawDepot({\"id\":\"a\",\"amount\":1})",
+            "DropOrder({\"id\":\"b\"})",
+            "FinishOrder({\"id\":\"a\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 3,
+      "model": "G3",
+      "features": ["job by hand", "store"],
+      "millis": 8096,
+      "simMillis": 204,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenPurse({\"id\":\"house\",\"amount\":5})",
+            "DropJob({\"id\":\"b\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":1})",
+            "FillPurse({\"id\":\"b\",\"amount\":1})",
+            "FillPurse({\"id\":\"a\",\"amount\":5})",
+            "CloseVat({\"id\":\"a\"})",
+            "DropJob({\"id\":\"b\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":60})",
+            "FillPurse({\"id\":\"a\",\"amount\":1})",
+            "OpenPurse({\"id\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "PurseClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "DropJob({\"id\":\"a\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"house\",\"from\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "DropJob({\"id\":\"a\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"house\",\"from\":\"a\",\"amount\":60})",
+            "ClosePurse({\"id\":\"house\"})",
+            "OpenPurse({\"id\":\"house\",\"amount\":2})",
+            "OpenPurse({\"id\":\"b\",\"amount\":1})",
+            "DrawPurse({\"id\":\"b\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "FinishJob({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "DropJob({\"id\":\"a\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"house\",\"from\":\"a\",\"amount\":60})",
+            "ClosePurse({\"id\":\"house\"})",
+            "OpenPurse({\"id\":\"house\",\"amount\":2})",
+            "OpenPurse({\"id\":\"b\",\"amount\":1})",
+            "DrawPurse({\"id\":\"b\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "FinishJob({\"id\":\"house\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 4,
+      "model": "G4",
+      "features": ["policy forwards", "saga", "store"],
+      "millis": 16136,
+      "simMillis": 348,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": ["OpenPurse({\"id\":\"house\",\"amount\":60})"]
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateFilledNoMoreThanPurseDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "OpenCrate({\"id\":\"a\",\"amount\":60})",
+            "FillPurse({\"id\":\"house\",\"amount\":1})",
+            "AskTicket({\"id\":\"b\",\"from\":\"b\",\"amount\":60})",
+            "OpenCrate({\"id\":\"house\",\"amount\":60})",
+            "FillPurse({\"id\":\"house\",\"amount\":1})",
+            "FillCrate({\"id\":\"a\",\"amount\":5})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 5,
+      "model": "G5",
+      "features": ["policy across aggregates", "store"],
+      "millis": 11495,
+      "simMillis": 308,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 6,
+      "model": "G6",
+      "features": ["job by hand", "policy forwards", "saga careless", "store"],
+      "millis": 21636,
+      "simMillis": 271,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "CloseDepot({\"id\":\"b\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})",
+            "FinishTicket({\"id\":\"b\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"a\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"b\",\"amount\":1})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"b\",\"amount\":1})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":1})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"b\",\"amount\":1})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":1})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "VatFilledNoMoreThanDepotDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"house\",\"amount\":60})",
+            "FillVat({\"id\":\"a\",\"amount\":60})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"house\",\"amount\":60})",
+            "FillVat({\"id\":\"b\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "VatMirrorsADepot",
+          "shape": "exists: one among another aggregate",
+          "standing": "proved"
+        }
+      ]
+    },
+    {
+      "seed": 7,
+      "model": "G7",
+      "features": ["saga", "store"],
+      "millis": 6932,
+      "simMillis": 322,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "CloseVat({\"id\":\"a\"})",
+            "OpenVat({\"id\":\"a\",\"amount\":60})",
+            "OpenVat({\"id\":\"b\",\"amount\":5})",
+            "AskTicket({\"id\":\"b\",\"from\":\"b\",\"amount\":1})",
+            "CloseVat({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 8,
+      "model": "G8",
+      "features": ["saga careless", "store"],
+      "millis": 11455,
+      "simMillis": 376,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": ["AskOrder({\"id\":\"a\",\"from\":\"b\",\"amount\":5})"]
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 9,
+      "model": "G9",
+      "features": ["job by hand", "policy across aggregates", "store unguarded"],
+      "millis": 13945,
+      "simMillis": 241,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"house\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"b\",\"amount\":60})",
+            "OpenCrate({\"id\":\"b\",\"amount\":1})",
+            "FinishTicket({\"id\":\"b\"})",
+            "FinishJob({\"id\":\"house\"})",
+            "FinishJob({\"id\":\"house\"})",
+            "AskJob({\"id\":\"a\",\"from\":\"a\",\"amount\":1})",
+            "FinishJob({\"id\":\"b\"})",
+            "DrawCrate({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": ["AskTicket({\"id\":\"house\",\"from\":\"house\",\"amount\":1})"]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "AskJob({\"id\":\"a\",\"from\":\"b\",\"amount\":5})",
+            "DrawCrate({\"id\":\"house\",\"amount\":2})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "DropJob({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "AskJob({\"id\":\"a\",\"from\":\"b\",\"amount\":5})",
+            "DrawCrate({\"id\":\"house\",\"amount\":2})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "DropJob({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 10,
+      "model": "G10",
+      "features": ["store", "store unguarded"],
+      "millis": 8013,
+      "simMillis": 236,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillDepot({\"id\":\"house\",\"amount\":2})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"a\",\"amount\":60})",
+            "OpenDepot({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"a\",\"amount\":5})",
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "FillDepot({\"id\":\"house\",\"amount\":2})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"a\",\"amount\":60})",
+            "OpenDepot({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"a\",\"amount\":5})",
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})",
+            "CloseDepot({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"house\",\"amount\":5})",
+            "OpenVat({\"id\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 11,
+      "model": "G11",
+      "features": ["saga", "store", "store unguarded"],
+      "millis": 11333,
+      "simMillis": 271,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillPurse({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"a\",\"amount\":2})",
+            "FillVat({\"id\":\"a\",\"amount\":1})",
+            "CloseVat({\"id\":\"b\"})",
+            "OpenVat({\"id\":\"house\",\"amount\":60})",
+            "AskOrder({\"id\":\"b\",\"from\":\"a\",\"amount\":2})",
+            "DrawPurse({\"id\":\"a\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "PurseUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "PurseClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 12,
+      "model": "G12",
+      "features": ["store"],
+      "millis": 9580,
+      "simMillis": 253,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 13,
+      "model": "G13",
+      "features": ["saga", "store"],
+      "millis": 18418,
+      "simMillis": 349,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":1})",
+            "FillDepot({\"id\":\"b\",\"amount\":2})",
+            "OpenCrate({\"id\":\"a\",\"amount\":1})",
+            "OpenDepot({\"id\":\"b\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":5})",
+            "OpenCrate({\"id\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 14,
+      "model": "G14",
+      "features": ["store"],
+      "millis": 18135,
+      "simMillis": 208,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 15,
+      "model": "G15",
+      "features": ["store"],
+      "millis": 15888,
+      "simMillis": 465,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        }
+      ]
+    },
+    {
+      "seed": 16,
+      "model": "G16",
+      "features": ["policy forwards", "saga careless", "store"],
+      "millis": 19660,
+      "simMillis": 2095,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "DrawCrate({\"id\":\"house\",\"amount\":2})",
+            "AskTicket({\"id\":\"a\",\"from\":\"b\",\"amount\":60})",
+            "ClosePurse({\"id\":\"house\"})",
+            "DrawCrate({\"id\":\"house\",\"amount\":60})",
+            "OpenPurse({\"id\":\"a\",\"amount\":60})",
+            "OpenCrate({\"id\":\"a\",\"amount\":2})",
+            "OpenCrate({\"id\":\"house\",\"amount\":60})",
+            "ClosePurse({\"id\":\"a\"})"
+          ]
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "DrawCrate({\"id\":\"house\",\"amount\":2})",
+            "AskTicket({\"id\":\"a\",\"from\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateFilledNoMoreThanPurseDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "FillPurse({\"id\":\"b\",\"amount\":1})",
+            "FillPurse({\"id\":\"house\",\"amount\":60})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":60})",
+            "FillCrate({\"id\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateMirrorsAPurse",
+          "shape": "exists: one among another aggregate",
+          "standing": "proved"
+        }
+      ]
+    },
+    {
+      "seed": 17,
+      "model": "G17",
+      "features": ["store"],
+      "millis": 18197,
+      "simMillis": 384,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 18,
+      "model": "G18",
+      "features": ["policy across aggregates", "store"],
+      "millis": 8762,
+      "simMillis": 398,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 19,
+      "model": "G19",
+      "features": ["saga", "store"],
+      "millis": 16672,
+      "simMillis": 390,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 20,
+      "model": "G20",
+      "features": ["policy across aggregates", "policy forwards", "store"],
+      "millis": 15806,
+      "simMillis": 274,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenPurse({\"id\":\"house\",\"amount\":2})",
+            "FinishOrder({\"id\":\"house\"})",
+            "FillPurse({\"id\":\"a\",\"amount\":1})",
+            "FinishOrder({\"id\":\"b\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "PurseClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "FinishOrder({\"id\":\"house\"})",
+            "ClosePurse({\"id\":\"b\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":60})",
+            "OpenCrate({\"id\":\"a\",\"amount\":60})",
+            "OpenCrate({\"id\":\"a\",\"amount\":2})",
+            "DropOrder({\"id\":\"house\"})",
+            "ClosePurse({\"id\":\"b\"})",
+            "CloseCrate({\"id\":\"a\"})"
+          ]
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateFilledNoMoreThanPurseDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateMirrorsAPurse",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "FinishOrder({\"id\":\"house\"})",
+            "ClosePurse({\"id\":\"b\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":60})",
+            "OpenCrate({\"id\":\"a\",\"amount\":60})",
+            "OpenCrate({\"id\":\"a\",\"amount\":2})",
+            "DropOrder({\"id\":\"house\"})",
+            "ClosePurse({\"id\":\"b\"})",
+            "CloseCrate({\"id\":\"a\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 21,
+      "model": "G21",
+      "features": ["saga careless", "store"],
+      "millis": 16699,
+      "simMillis": 567,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "OpenCrate({\"id\":\"a\",\"amount\":1})",
+            "OpenCrate({\"id\":\"a\",\"amount\":5})",
+            "OpenCrate({\"id\":\"b\",\"amount\":2})",
+            "FillCrate({\"id\":\"b\",\"amount\":60})",
+            "OpenCrate({\"id\":\"house\",\"amount\":60})",
+            "FillCrate({\"id\":\"house\",\"amount\":1})",
+            "AskJob({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "FillCrate({\"id\":\"a\",\"amount\":1})",
+            "AskJob({\"id\":\"a\",\"from\":\"a\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 22,
+      "model": "G22",
+      "features": ["job by hand", "policy forwards", "store", "store unguarded"],
+      "millis": 28730,
+      "simMillis": 297,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": ["OpenDepot({\"id\":\"b\",\"amount\":60})"]
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"a\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":2})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"a\",\"amount\":60})",
+            "DrawVat({\"id\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"b\"})",
+            "DropOrder({\"id\":\"house\"})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})",
+            "DropOrder({\"id\":\"b\"})",
+            "AskTicket({\"id\":\"house\",\"from\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":5})",
+            "DrawDepot({\"id\":\"house\",\"amount\":1})",
+            "CloseVat({\"id\":\"a\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"a\",\"amount\":1})",
+            "DropTicket({\"id\":\"a\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})",
+            "CloseVat({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":5})",
+            "DrawDepot({\"id\":\"house\",\"amount\":1})",
+            "CloseVat({\"id\":\"a\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"a\",\"amount\":1})",
+            "DropTicket({\"id\":\"a\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})",
+            "CloseVat({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "DropOrder({\"id\":\"a\"})",
+            "CloseVat({\"id\":\"b\"})",
+            "OpenDepot({\"id\":\"a\",\"amount\":1})",
+            "FinishTicket({\"id\":\"house\"})",
+            "DropOrder({\"id\":\"b\"})",
+            "AskOrder({\"id\":\"house\",\"from\":\"house\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"a\",\"amount\":1})",
+            "DropTicket({\"id\":\"b\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "OpenDepot({\"id\":\"b\",\"amount\":60})",
+            "DropTicket({\"id\":\"house\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"a\",\"amount\":5})",
+            "FinishOrder({\"id\":\"b\"})",
+            "FinishOrder({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "FillDepot({\"id\":\"b\",\"amount\":1})",
+            "DropOrder({\"id\":\"b\"})",
+            "OpenVat({\"id\":\"a\",\"amount\":5})",
+            "DropTicket({\"id\":\"a\"})",
+            "OpenVat({\"id\":\"house\",\"amount\":2})",
+            "FillDepot({\"id\":\"house\",\"amount\":60})",
+            "AskOrder({\"id\":\"a\",\"from\":\"house\",\"amount\":2})",
+            "FinishOrder({\"id\":\"a\"})"
+          ]
+        },
+        {
+          "name": "VatFilledNoMoreThanDepotDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "VatMirrorsADepot",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken"
+        }
+      ]
+    },
+    {
+      "seed": 23,
+      "model": "G23",
+      "features": ["store"],
+      "millis": 9992,
+      "simMillis": 208,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 24,
+      "model": "G24",
+      "features": ["store unguarded"],
+      "millis": 9932,
+      "simMillis": 208,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillPurse({\"id\":\"b\",\"amount\":60})",
+            "FillPurse({\"id\":\"b\",\"amount\":5})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "DrawPurse({\"id\":\"house\",\"amount\":1})",
+            "DrawPurse({\"id\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "PurseUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "FillPurse({\"id\":\"b\",\"amount\":60})",
+            "FillPurse({\"id\":\"b\",\"amount\":5})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "DrawPurse({\"id\":\"house\",\"amount\":1})",
+            "DrawPurse({\"id\":\"house\",\"amount\":1})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 25,
+      "model": "G25",
+      "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
+      "millis": 22353,
+      "simMillis": 283,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillCrate({\"id\":\"b\",\"amount\":1})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":2})",
+            "FillDepot({\"id\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":60})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillCrate({\"id\":\"b\",\"amount\":1})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":2})",
+            "FillDepot({\"id\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":60})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotFilledNoMoreThanCrateDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "CloseCrate({\"id\":\"house\"})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":2})",
+            "FinishTicket({\"id\":\"house\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":1})",
+            "FillCrate({\"id\":\"house\",\"amount\":5})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "DepotMirrorsACrate",
+          "shape": "exists: one among another aggregate",
+          "standing": "proved"
+        }
+      ]
+    },
+    {
+      "seed": 26,
+      "model": "G26",
+      "features": ["policy across aggregates", "saga careless", "store"],
+      "millis": 35795,
+      "simMillis": 492,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "FinishOrder({\"id\":\"b\"})",
+            "FillVat({\"id\":\"a\",\"amount\":5})",
+            "CloseDepot({\"id\":\"house\"})",
+            "FillVat({\"id\":\"b\",\"amount\":1})",
+            "FinishOrder({\"id\":\"house\"})",
+            "DropOrder({\"id\":\"b\"})",
+            "OpenVat({\"id\":\"a\",\"amount\":1})",
+            "OpenVat({\"id\":\"house\",\"amount\":2})",
+            "CloseVat({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "AskOrder({\"id\":\"house\",\"from\":\"house\",\"amount\":2})",
+            "OpenDepot({\"id\":\"house\",\"amount\":2})",
+            "CloseVat({\"id\":\"house\"})",
+            "DropOrder({\"id\":\"a\"})",
+            "AskJob({\"id\":\"house\",\"from\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 27,
+      "model": "G27",
+      "features": ["store"],
+      "millis": 18482,
+      "simMillis": 367,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 28,
+      "model": "G28",
+      "features": ["store"],
+      "millis": 5352,
+      "simMillis": 724,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "OpenPurse({\"id\":\"b\",\"amount\":5})",
+            "DrawPurse({\"id\":\"house\",\"amount\":2})",
+            "OpenPurse({\"id\":\"b\",\"amount\":5})",
+            "OpenPurse({\"id\":\"b\",\"amount\":2})",
+            "DrawPurse({\"id\":\"house\",\"amount\":1})",
+            "FillPurse({\"id\":\"b\",\"amount\":2})",
+            "ClosePurse({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 29,
+      "model": "G29",
+      "features": ["policy across aggregates", "store"],
+      "millis": 12332,
+      "simMillis": 487,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "AskOrder({\"id\":\"house\",\"from\":\"a\",\"amount\":1})",
+            "OpenCrate({\"id\":\"a\",\"amount\":5})",
+            "DropOrder({\"id\":\"b\"})",
+            "DropOrder({\"id\":\"b\"})",
+            "AskOrder({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "FinishOrder({\"id\":\"house\"})",
+            "FinishOrder({\"id\":\"a\"})",
+            "FinishOrder({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 30,
+      "model": "G30",
+      "features": ["saga careless", "store", "store unguarded"],
+      "millis": 31797,
+      "simMillis": 636,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"house\",\"amount\":1})",
+            "FillVat({\"id\":\"a\",\"amount\":5})",
+            "OpenDepot({\"id\":\"b\",\"amount\":5})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "DepotUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"a\",\"amount\":2})",
+            "CloseDepot({\"id\":\"a\"})",
+            "FillDepot({\"id\":\"b\",\"amount\":60})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "FillDepot({\"id\":\"b\",\"amount\":2})",
+            "OpenVat({\"id\":\"b\",\"amount\":5})",
+            "OpenDepot({\"id\":\"b\",\"amount\":2})",
+            "FillVat({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "CloseDepot({\"id\":\"b\"})",
+            "FillDepot({\"id\":\"house\",\"amount\":60})",
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"a\",\"from\":\"b\",\"amount\":1})",
+            "CloseVat({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"a\",\"amount\":5})",
+            "FillVat({\"id\":\"a\",\"amount\":5})",
+            "AskJob({\"id\":\"a\",\"from\":\"a\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "AskJob({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "DrawDepot({\"id\":\"house\",\"amount\":5})",
+            "DrawDepot({\"id\":\"house\",\"amount\":5})",
+            "FillVat({\"id\":\"house\",\"amount\":5})",
+            "CloseDepot({\"id\":\"a\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":60})",
+            "FillDepot({\"id\":\"b\",\"amount\":5})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":2})"
+          ]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 31,
+      "model": "G31",
+      "features": [
+        "policy across aggregates",
+        "policy forwards",
+        "saga",
+        "store",
+        "store unguarded"
+      ],
+      "millis": 37991,
+      "simMillis": 324,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"a\",\"amount\":1})",
+            "AskTicket({\"id\":\"b\",\"from\":\"a\",\"amount\":60})",
+            "OpenVat({\"id\":\"b\",\"amount\":2})",
+            "FinishTicket({\"id\":\"house\"})",
+            "DrawPurse({\"id\":\"a\",\"amount\":60})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "VatUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": ["OpenVat({\"id\":\"b\",\"amount\":60})"]
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "FillPurse({\"id\":\"b\",\"amount\":1})",
+            "DropTicket({\"id\":\"a\"})",
+            "FillVat({\"id\":\"house\",\"amount\":2})",
+            "FillVat({\"id\":\"house\",\"amount\":2})",
+            "CloseVat({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseFilledNoMoreThanVatDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "DrawPurse({\"id\":\"house\",\"amount\":1})",
+            "DrawPurse({\"id\":\"b\",\"amount\":5})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "FillPurse({\"id\":\"house\",\"amount\":60})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 32,
+      "model": "G32",
+      "features": ["job by hand", "store"],
+      "millis": 8113,
+      "simMillis": 443,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "FinishOrder({\"id\":\"house\"})",
+            "DropOrder({\"id\":\"a\"})",
+            "DropOrder({\"id\":\"a\"})",
+            "FillPurse({\"id\":\"b\",\"amount\":1})",
+            "DrawPurse({\"id\":\"b\",\"amount\":5})",
+            "AskOrder({\"id\":\"house\",\"from\":\"b\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "DrawPurse({\"id\":\"house\",\"amount\":60})",
+            "FillPurse({\"id\":\"a\",\"amount\":1})",
+            "OpenPurse({\"id\":\"b\",\"amount\":60})",
+            "FillPurse({\"id\":\"a\",\"amount\":2})",
+            "AskOrder({\"id\":\"b\",\"from\":\"a\",\"amount\":1})",
+            "DropOrder({\"id\":\"a\"})",
+            "DropOrder({\"id\":\"house\"})",
+            "FinishOrder({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "FillPurse({\"id\":\"house\",\"amount\":60})",
+            "AskOrder({\"id\":\"a\",\"from\":\"a\",\"amount\":1})",
+            "DropOrder({\"id\":\"b\"})",
+            "FinishOrder({\"id\":\"a\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 33,
+      "model": "G33",
+      "features": ["policy across aggregates", "store", "store unguarded"],
+      "millis": 22856,
+      "simMillis": 312,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"a\",\"amount\":1})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})",
+            "DropTicket({\"id\":\"b\"})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":60})",
+            "DropJob({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillCrate({\"id\":\"a\",\"amount\":2})",
+            "DrawDepot({\"id\":\"a\",\"amount\":2})",
+            "AskTicket({\"id\":\"b\",\"from\":\"a\",\"amount\":5})",
+            "OpenDepot({\"id\":\"a\",\"amount\":2})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FillDepot({\"id\":\"b\",\"amount\":60})",
+            "FinishJob({\"id\":\"house\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":2})",
+            "FinishTicket({\"id\":\"a\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 34,
+      "model": "G34",
+      "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
+      "millis": 56436,
+      "simMillis": 1128,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "CloseVat({\"id\":\"house\"})",
+            "CloseVat({\"id\":\"a\"})",
+            "DropOrder({\"id\":\"a\"})",
+            "OpenDepot({\"id\":\"b\",\"amount\":1})",
+            "CloseVat({\"id\":\"b\"})",
+            "FillDepot({\"id\":\"a\",\"amount\":60})",
+            "CloseVat({\"id\":\"a\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "CloseVat({\"id\":\"house\"})",
+            "CloseVat({\"id\":\"a\"})",
+            "DropOrder({\"id\":\"a\"})",
+            "OpenDepot({\"id\":\"b\",\"amount\":1})",
+            "CloseVat({\"id\":\"b\"})",
+            "FillDepot({\"id\":\"a\",\"amount\":60})",
+            "CloseVat({\"id\":\"a\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"b\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "DropOrder({\"id\":\"house\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})",
+            "CloseVat({\"id\":\"a\"})",
+            "FinishOrder({\"id\":\"house\"})",
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})",
+            "DropTicket({\"id\":\"b\"})",
+            "CloseVat({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "VatDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "VatFilledNoMoreThanDepotDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "DrawVat({\"id\":\"a\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"b\",\"amount\":60})",
+            "FillVat({\"id\":\"b\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "VatMirrorsADepot",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "DropOrder({\"id\":\"house\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})",
+            "CloseVat({\"id\":\"a\"})",
+            "FinishOrder({\"id\":\"house\"})",
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})",
+            "DropTicket({\"id\":\"b\"})",
+            "CloseVat({\"id\":\"b\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 35,
+      "model": "G35",
+      "features": ["policy across aggregates", "store"],
+      "millis": 13803,
+      "simMillis": 664,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"b\",\"amount\":2})",
+            "CloseVat({\"id\":\"house\"})",
+            "AskOrder({\"id\":\"house\",\"from\":\"house\",\"amount\":5})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "DrawVat({\"id\":\"a\",\"amount\":2})",
+            "FinishOrder({\"id\":\"b\"})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "FinishOrder({\"id\":\"house\"})",
+            "FinishOrder({\"id\":\"b\"})",
+            "CloseVat({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoOrderLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "OrderAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 36,
+      "model": "G36",
+      "features": ["job by hand", "saga", "store unguarded"],
+      "millis": 16899,
+      "simMillis": 281,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenCrate({\"id\":\"house\",\"amount\":5})",
+            "FillCrate({\"id\":\"a\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":60})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"a\",\"amount\":1})",
+            "DrawCrate({\"id\":\"house\",\"amount\":2})",
+            "FinishTicket({\"id\":\"a\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "PurseUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenPurse({\"id\":\"house\",\"amount\":2})",
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":2})",
+            "AskJob({\"id\":\"b\",\"from\":\"a\",\"amount\":2})",
+            "AskJob({\"id\":\"b\",\"from\":\"a\",\"amount\":60})",
+            "OpenCrate({\"id\":\"b\",\"amount\":1})",
+            "DrawCrate({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "broken",
+          "run": [
+            "DrawCrate({\"id\":\"a\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":2})",
+            "FillCrate({\"id\":\"b\",\"amount\":2})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "DropTicket({\"id\":\"a\"})",
+            "CloseCrate({\"id\":\"house\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillCrate({\"id\":\"house\",\"amount\":2})",
+            "DropTicket({\"id\":\"house\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"b\",\"amount\":1})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "broken",
+          "run": [
+            "DropTicket({\"id\":\"a\"})",
+            "CloseCrate({\"id\":\"house\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillCrate({\"id\":\"house\",\"amount\":2})",
+            "DropTicket({\"id\":\"house\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"b\",\"amount\":1})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"b\"})"
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 37,
+      "model": "G37",
+      "features": ["saga", "store", "store unguarded"],
+      "millis": 19249,
+      "simMillis": 1031,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "FillCrate({\"id\":\"a\",\"amount\":1})",
+            "FillCrate({\"id\":\"house\",\"amount\":1})",
+            "DrawDepot({\"id\":\"a\",\"amount\":5})",
+            "CloseDepot({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"a\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":2})"
+          ]
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "DepotClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoTicketLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "TicketAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 38,
+      "model": "G38",
+      "features": ["store unguarded"],
+      "millis": 9721,
+      "simMillis": 239,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "DepotNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"house\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":1})",
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "FillVat({\"id\":\"b\",\"amount\":2})",
+            "CloseVat({\"id\":\"b\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "DepotHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "DepotDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"house\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":1})",
+            "DrawVat({\"id\":\"b\",\"amount\":1})",
+            "FillVat({\"id\":\"b\",\"amount\":2})",
+            "CloseVat({\"id\":\"b\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"b\",\"amount\":60})",
+            "DrawDepot({\"id\":\"b\",\"amount\":2})",
+            "FillDepot({\"id\":\"a\",\"amount\":60})",
+            "OpenVat({\"id\":\"a\",\"amount\":1})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})"
+          ]
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        }
+      ]
+    },
+    {
+      "seed": 39,
+      "model": "G39",
+      "features": ["policy across aggregates", "store"],
+      "millis": 10522,
+      "simMillis": 527,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "VatNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "VatUnderItsCap",
+          "shape": "each: a bound on a field",
+          "standing": "broken"
+        },
+        {
+          "name": "VatClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "proved"
+        },
+        {
+          "name": "VatHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "VatClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "NoJobLeftAsked",
+          "shape": "each: never in a state",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneAsksSomething",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneWasDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        },
+        {
+          "name": "JobEndsOnce",
+          "shape": "count: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "JobAskedOfAStore",
+          "shape": "exists: one among another aggregate",
+          "standing": "checked"
+        }
+      ]
+    },
+    {
+      "seed": 40,
+      "model": "G40",
+      "features": ["policy forwards", "store", "store unguarded"],
+      "millis": 14003,
+      "simMillis": 292,
+      "simFailures": [],
+      "rules": [
+        {
+          "name": "PurseNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "broken",
+          "run": [
+            "CloseCrate({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":5})",
+            "OpenPurse({\"id\":\"a\",\"amount\":2})",
+            "CloseCrate({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "FillPurse({\"id\":\"house\",\"amount\":2})",
+            "DrawPurse({\"id\":\"house\",\"amount\":2})",
+            "CloseCrate({\"id\":\"a\"})",
+            "DrawPurse({\"id\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "PurseHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "PurseDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "broken",
+          "run": [
+            "CloseCrate({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":5})",
+            "OpenPurse({\"id\":\"a\",\"amount\":2})",
+            "CloseCrate({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "FillPurse({\"id\":\"house\",\"amount\":2})",
+            "DrawPurse({\"id\":\"house\",\"amount\":2})",
+            "CloseCrate({\"id\":\"a\"})",
+            "DrawPurse({\"id\":\"house\",\"amount\":60})"
+          ]
+        },
+        {
+          "name": "CrateNeverOverdrawn",
+          "shape": "each: a bound on a field",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateClosedEmpty",
+          "shape": "each: a field in one state",
+          "standing": "broken",
+          "run": [
+            "FillPurse({\"id\":\"b\",\"amount\":1})",
+            "CloseCrate({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"a\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":60})",
+            "OpenPurse({\"id\":\"b\",\"amount\":1})",
+            "OpenPurse({\"id\":\"a\",\"amount\":60})",
+            "OpenPurse({\"id\":\"a\",\"amount\":1})",
+            "CloseCrate({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "CrateHoldsWhatCameIn",
+          "shape": "sum: states against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateClosedCount",
+          "shape": "count: states against events",
+          "standing": "proved"
+        },
+        {
+          "name": "CrateDrawsNoMoreThanFills",
+          "shape": "sum: events against events",
+          "standing": "checked"
+        },
+        {
+          "name": "CrateFilledNoMoreThanPurseDrawn",
+          "shape": "sum: across aggregates",
+          "standing": "checked"
+        }
+      ]
+    }
+  ]
+}
