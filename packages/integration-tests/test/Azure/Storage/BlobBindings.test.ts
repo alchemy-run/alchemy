@@ -1573,12 +1573,15 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
             // Every page, polled: the list lags new assignments by a few seconds.
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
+              // Every container with a grant (`sources` and `svcTags` have none).
               until: (all) =>
-                Object.values(out.ids).every((id) =>
-                  Array.from(all).some(
-                    (a) => a.properties?.scope?.toLowerCase() === id.toLowerCase(),
+                Object.entries(out.ids)
+                  .filter(([key]) => key !== "sources" && key !== "svcTags")
+                  .every(([, id]) =>
+                    Array.from(all).some(
+                      (a) => a.properties?.scope?.toLowerCase() === id.toLowerCase(),
+                    ),
                   ),
-                ),
               times: 24,
             }),
           );
