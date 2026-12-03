@@ -14,8 +14,7 @@ import { layerObjects } from "../Host.ts";
  * Object class that holds the sessions, `main` this file, and `pool` what
  * runs it. Give it the process's Layer with everything a session needs (its
  * harness, model and tools). It gives back the same process: `get(key)` is a
- * handle on that session's actor. A Pi harness keeps its conversations in the
- * actor's storage with `Pi.ObjectStorage`.
+ * handle on that session's actor.
  *
  * Export it as the file's default: the pool's nodes load that to run the
  * sessions, and whatever serves the app imports it and provides it.

@@ -1,16 +1,18 @@
-import * as NodeChildProcess from "node:child_process";
 import * as Docker from "@alchemy.run/docker";
 import * as Cluster from "@alchemy.run/effect-cluster";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import { exec } from "alchemy/Util/exec";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import { ChildProcess } from "effect/process";
 import * as Schedule from "effect/Schedule";
 import { ensureDockerSwarm, publishedUrl } from "../Docker/Runtime.ts";
-import PiClusterFront from "./hosted/pi-cluster/front.ts";
-import { SLOW, SLOW_MILLIS } from "./hosted/pi-cluster/processes.ts";
+import PiClusterFront from "./fixtures/effect-cluster/front.ts";
+import { SLOW, SLOW_MILLIS } from "./fixtures/effect-cluster/processes.ts";
 
 const testOptions = { providers: Layer.mergeAll(Docker.providers(), Cluster.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -33,16 +35,20 @@ const get = <T>(path: string, times = 40) =>
     return (yield* response.json) as T;
   }).pipe(Effect.retry({ schedule: Schedule.spaced("3 seconds"), times }));
 
-const docker = (args: ReadonlyArray<string>) =>
-  Effect.sync(() => {
-    const result = NodeChildProcess.spawnSync("docker", args, { encoding: "utf8" });
-    if (result.status !== 0) throw new Error(`docker ${args.join(" ")}: ${result.stderr}`);
-    return result.stdout;
-  });
+class DockerError extends Data.TaggedError("DockerError")<{ readonly message: string }> {}
+
+const docker = Effect.fn(function* (args: ReadonlyArray<string>) {
+  const result = yield* exec(ChildProcess.make("docker", args, { stdout: "pipe", stderr: "pipe" }));
+  if (result.exitCode !== 0) {
+    return yield* new DockerError({ message: `docker ${args.join(" ")}: ${result.stderr}` });
+  }
+  return result.stdout;
+});
 
 /**
  * Restart every runner of the pool at once: each replica's container is
- * replaced, so whatever a runner held in memory is gone.
+ * replaced, so whatever a runner held in memory is gone. The pool is this
+ * stack's and this stage's, so the suite runs beside itself in other worktrees.
  */
 const restartRunners = Effect.gen(function* () {
   const services = (yield* docker([
@@ -50,6 +56,10 @@ const restartRunners = Effect.gen(function* () {
     "ls",
     "--filter",
     "label=alchemy::id=PiPoolPool",
+    "--filter",
+    `label=alchemy::stack=${stack.name}`,
+    "--filter",
+    `label=alchemy::stage=${stack.stage}`,
     "--format",
     "{{.Name}}",
   ]))

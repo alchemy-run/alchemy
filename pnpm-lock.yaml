@@ -11436,6 +11436,9 @@ importers:
       '@distilled.cloud/zerossl':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/zerossl
+      '@earendil-works/chord':
+        specifier: 1.5.0
+        version: 1.5.0(esbuild@0.28.2)(ws@8.22.2)
       '@earendil-works/pi-durable':
         specifier: 1.5.0
         version: 1.5.0(@aws-sdk/credential-provider-node@3.972.83)(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.5.4))(@smithy/hash-node@4.5.0)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(supports-color@10.2.2)(undici@8.14.0)(ws@8.22.2)(zod@4.5.4)

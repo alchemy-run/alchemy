@@ -74,7 +74,7 @@ export default BoardLive.pipe(
 );
 ```
 
-On Pi, provide `Pi.ObjectStorage` to the harness: conversations live in the actor's storage. OpenCode has no storage Layer for an actor: provide a harness of your own.
+Pi and OpenCode have no storage Layer for a Rivet actor: provide a harness of your own.
 
 More: [Rivet](https://alchemy.run/ai/rivet).
 

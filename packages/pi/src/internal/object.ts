@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ObjectStorage } from "alchemy/Workers/ObjectHost";
 import * as Effect from "effect/Effect";
+import { PiError } from "../Errors.ts";
 
 /** Keys sort as numbers: a seq is a safe integer, at most 16 digits. */
 const pad = (n: number, width: number) => String(n).padStart(width, "0");
@@ -92,7 +93,22 @@ export class ObjectLogStorage extends MemoryStorage {
     const commit = `${this.#log}${pad(seq, 16)}`;
     const entries: Record<string, unknown> = { [commit]: writes.length };
     for (const [index, write] of writes.entries()) entries[`${commit}/${pad(index, 6)}`] = write;
-    return Effect.runPromise(this.#storage.transaction(this.#storage.put(entries)));
+    const storage = this.#storage;
+    return Effect.runPromise(
+      storage.transaction(
+        Effect.gen(function* () {
+          // Pi allows one owner per storage. A seq that is already stored was
+          // written by another one (a runner that lost the object's shard and
+          // still runs it): refuse, so neither overwrites the other's commit.
+          if ((yield* storage.get<number>(commit)) !== undefined) {
+            return yield* new PiError({
+              message: `Commit ${seq} is already stored: another instance of this object owns its storage`,
+            });
+          }
+          yield* storage.put(entries);
+        }),
+      ),
+    );
   }
 
   async #replay(): Promise<void> {

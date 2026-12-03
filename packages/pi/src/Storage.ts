@@ -51,7 +51,7 @@ export class Storage extends Context.Service<
     /**
      * The storage of the instance yielding the harness. Runs where the
      * harness is yielded (a Durable Object's outer Effect, once per
-     * instance); performs no I/O beyond reading the instance's own storage.
+     * instance); its only I/O is on the instance's own storage.
      */
     readonly instance: Effect.Effect<InstanceStorage>;
   }
@@ -105,16 +105,17 @@ const INSTANCE_ID = "pi:instance";
 
 /**
  * Keep a harness's conversations in the storage of the object that yields
- * it, on any `ObjectHost`: an Effect Cluster entity (`AICluster.ProcessSessions`,
- * rows of the cluster's Postgres), a Rivet actor (`AIRivet.ProcessSessions`).
- * The conversations follow the object when it moves to another runner, and
- * the harness keeps the object's alarm armed while Pi has work, so an
- * object that stops resumes where it stopped.
+ * it: on `AICluster.ProcessSessions`, the rows an Effect Cluster entity has
+ * in the cluster's Postgres. The conversations follow the entity to
+ * whichever runner holds its shard, and the harness keeps the entity's
+ * alarm armed while Pi has work, so a session whose runner stops carries on
+ * where it stopped.
  *
  * Every commit is kept under the harness's prefix (`pi_` by default) and
- * replayed into memory when the object starts. On a Cloudflare Durable
- * Object, prefer `PiCloudflare.DurableObjectStorage`, which keeps them in
- * the object's SQLite.
+ * replayed into memory when the object starts; nothing compacts them yet,
+ * so a long-lived session takes longer to start as it grows. On a
+ * Cloudflare Durable Object, use `PiCloudflare.DurableObjectStorage`, which
+ * keeps them in the object's SQLite.
  *
  * **Example:** A process's sessions on Effect Cluster
  * ```typescript
