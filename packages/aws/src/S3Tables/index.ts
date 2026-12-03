@@ -1,3 +1,4 @@
+export * from "./CatalogIntegration.ts";
 export * from "./GetChannel.ts";
 export * from "./GetChannelHttp.ts";
 export * from "./GetTable.ts";
