@@ -1,0 +1,82 @@
+---
+title: Railway
+description: Run an Effect Cluster's database and runners in one Railway project, on its private network, with the gateway at the pool's up.railway.app address.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Host your cluster on Railway: Postgres and the runners run in one Railway project, and reach each other over its private network. The runners serve their gateway at `https://{name}.up.railway.app`.
+
+```typescript title="src/Cluster.ts"
+import * as ClusterRailway from "@alchemy.run/effect-cluster/Railway";
+import * as Railway from "@alchemy.run/railway";
+import * as Layer from "effect/Layer";
+
+export const Project = Railway.Project("Rooms");
+
+export const Database = ClusterRailway.Database("Cluster", { project: Project });
+
+export const Default = ClusterRailway.ServicePool("Default", { replicas: 2 }).pipe(
+  Layer.provide(Database),
+);
+```
+
+Install `@alchemy.run/railway` and finish [Railway setup](/railway/setup).
+
+<Tree
+  nodes={[
+    { id: "project", label: "Railway project", type: "Rooms" },
+    { id: "net", label: "private network", type: "*.railway.internal", parent: "project", dashed: true },
+    { id: "db", label: "Database", type: "Railway Postgres", parent: "net", specs: [["data", "volume"]] },
+    { id: "pool", label: "Default", type: "Railway Service", parent: "net" },
+    { id: "r1", label: "replica", type: "runner", parent: "pool" },
+    { id: "r2", label: "replica", type: "runner", parent: "pool" },
+  ]}
+  caption="Runners reach Postgres and each other over the private network. Nothing outside it reaches the database; callers reach the pool at its up.railway.app address."
+/>
+
+## The database
+
+`ClusterRailway.Database` runs a Railway Postgres with no public TCP proxy. Runners connect to it directly at `{name}.railway.internal:5432`, never through a connection pooler, so a runner's shard locks hold as long as its connection does. For a database you already run, pass its URL to `Cluster.Database.fromUrl` and give the pool a `project`.
+
+## The pool
+
+`ClusterRailway.ServicePool` runs a Railway Service with `replicas` replicas. Every replica answers to the same `{name}.railway.internal` name, so each runner advertises the one of that name's addresses that is its own.
+
+```typescript title="src/Cluster.ts"
+export const Default = ClusterRailway.ServicePool("Default", {
+  replicas: 3,
+  region: "us-west2",
+  limits: { cpu: 2, memoryBytes: 2 * 1024 ** 3 },
+}).pipe(Layer.provide(Database));
+```
+
+The gateway's domain is claimed as `{name}.up.railway.app`, so callers know it before the pool exists. Pass `publicDomain: false` to keep the gateway on the private network at `http://{name}.railway.internal:34500`, for callers in the project only.
+
+Railway moves traffic to a new replica once its gateway answers `/health`. During a redeploy the old and new replicas run side by side: each shard stays locked to one runner and moves as the old replica stops and releases it, within its `drainingSeconds`.
+
+## Call it from a Railway Service
+
+```typescript title="src/Api.ts"
+import * as Railway from "@alchemy.run/railway";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Project } from "./Cluster.ts";
+import { Room } from "./Room.ts";
+
+export default class Api extends Railway.Service<Api>()(
+  "Api",
+  { project: Project, main: import.meta.url },
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return {
+      fetch: Effect.gen(function* () {
+        const lobby = yield* rooms.getByName("lobby");
+        return yield* HttpServerResponse.json({ members: yield* lobby.Join({ name: "sam" }) });
+      }).pipe(Effect.orDie),
+    };
+  }),
+) {}
+```
+
+Every option, with its default, is in the reference: [Database](/providers/cluster/railway#database) and [ServicePool](/providers/cluster/railway#servicepool).

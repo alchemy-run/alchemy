@@ -51,7 +51,8 @@ import {
   findServiceDomainById,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
-import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
+import { readServiceLimits, syncServiceLimits, type ServiceLimits } from "./ServiceLimits.ts";
+import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
@@ -831,6 +832,8 @@ const toAttrs = (input: {
   codeHash: string;
   rpcToken: string;
   region: string | undefined;
+  replicas?: number | undefined;
+  limits?: ServiceLimits | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -840,7 +843,8 @@ const toAttrs = (input: {
   repo: input.instance?.source?.repo ?? undefined,
   healthcheckPath: input.instance?.healthcheckPath ?? undefined,
   healthcheckTimeout: input.instance?.healthcheckTimeout ?? undefined,
-  replicas: input.instance?.numReplicas ?? undefined,
+  replicas: input.replicas ?? input.instance?.numReplicas ?? undefined,
+  limits: input.limits,
   buildCommand: input.instance?.buildCommand ?? undefined,
   startCommand: input.instance?.startCommand ?? undefined,
   cronSchedule: input.instance?.cronSchedule ?? undefined,
@@ -947,13 +951,21 @@ export const ServiceProvider = () =>
                   domainId: output.domainId,
                 })
               : undefined;
-          const region =
+          const placement =
             resolvedEnvId.length > 0
-              ? yield* readServiceRegion({
+              ? yield* readServicePlacement({
                   environmentId: resolvedEnvId,
                   projectId: resolvedProjectId,
                   serviceId: found.id,
                   legacy: instance?.region,
+                })
+              : undefined;
+          const limits =
+            resolvedEnvId.length > 0
+              ? yield* readServiceLimits({
+                  environmentId: resolvedEnvId,
+                  projectId: resolvedProjectId,
+                  serviceId: found.id,
                 })
               : undefined;
           const attrs = toAttrs({
@@ -965,7 +977,9 @@ export const ServiceProvider = () =>
             port: output?.port ?? olds?.port,
             codeHash: output?.code.hash ?? "",
             rpcToken: output?.rpcToken ?? "",
-            region,
+            region: placement?.region,
+            replicas: placement?.replicas,
+            limits,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1028,6 +1042,7 @@ export const ServiceProvider = () =>
             healthcheckPath: undefined,
             healthcheckTimeout: undefined,
             replicas: undefined,
+            limits: undefined,
             buildCommand: undefined,
             startCommand: undefined,
             cronSchedule: undefined,
@@ -1255,15 +1270,23 @@ export const ServiceProvider = () =>
           // in case the deploy wrote the workspace default back.
           const serviceId = current.id;
           const placeRegion = () =>
-            syncServiceRegion({
+            syncServicePlacement({
               environmentId,
               projectId,
               serviceId,
               region: props.region,
+              replicas: props.replicas,
               legacy: instance?.region,
               fallbackReplicas: instance?.numReplicas,
             });
-          let region = yield* placeRegion();
+          let placement = yield* placeRegion();
+          // A limits patch redeploys the service by itself.
+          const limits = yield* syncServiceLimits({
+            environmentId,
+            projectId,
+            serviceId,
+            limits: props.limits,
+          });
 
           if (sourceRepo !== undefined) {
             const branchChanged = yield* syncBranch({
@@ -1303,13 +1326,14 @@ export const ServiceProvider = () =>
           });
           if (envChanged) needsDeploy = true;
 
-          if (publicDomain && port !== undefined) {
+          if (publicDomain && (port !== undefined || props.subdomain !== undefined)) {
             domain = yield* ensureServiceDomain({
               projectId,
               environmentId,
               serviceId: current.id,
               domainId: domain?.id,
               targetPort: port,
+              subdomain: props.subdomain,
             });
           }
 
@@ -1381,7 +1405,7 @@ export const ServiceProvider = () =>
             instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
           }
 
-          region = yield* placeRegion();
+          placement = yield* placeRegion();
 
           return toAttrs({
             service: current,
@@ -1392,7 +1416,9 @@ export const ServiceProvider = () =>
             port,
             codeHash,
             rpcToken,
-            region,
+            region: placement.region,
+            replicas: placement.replicas,
+            limits,
           });
         }),
 
