@@ -7,7 +7,7 @@ import * as Metric from "effect/Metric";
 
 /** The log group the Function's OTLP logs land in. */
 export const TelemetryLogGroup = AWS.Logs.LogGroup("CloudWatchTelemetryLogs", {
-  retentionInDays: 1,
+  retention: "1 day",
 });
 
 /** CloudWatch doesn't create streams for OTLP logs, so the stack declares one. */

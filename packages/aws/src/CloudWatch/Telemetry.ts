@@ -21,8 +21,8 @@ type ResourceInput<T> = T | Effect.Effect<T, never, any>;
 export interface TelemetryProps {
   /**
    * Export traces to CloudWatch (`xray.<region>.amazonaws.com/v1/traces`).
-   * The account must send X-Ray spans to CloudWatch Logs (Transaction
-   * Search): until it does, CloudWatch refuses OTLP traces.
+   * CloudWatch accepts them only while the account sends X-Ray spans to
+   * CloudWatch Logs: declare `AWS.XRay.TransactionSearch` once per account.
    * @default false
    */
   traces?: boolean | undefined;
@@ -71,7 +71,7 @@ const endpoint = (service: string, signal: string) =>
  * No ingest token is created or stored.
  *
  * A binding layer over `Alchemy.Telemetry.layerOtlp`: building it grants
- * the host `xray:PutSpans`, `cloudwatch:PutMetricData` and
+ * the host `xray:PutTraceSegments`, `cloudwatch:PutMetricData` and
  * `logs:PutLogEvents` on the log stream, for the signals it exports. A host
  * that runs as an IAM role (Lambda, ECS, EC2) signs as that role; any other
  * host (a Cloudflare Worker, a Fly App) assumes the Role Alchemy creates
@@ -108,8 +108,11 @@ const endpoint = (service: string, signal: string) =>
  * );
  * ```
  *
- * **Example:** Traces too, once the account sends spans to CloudWatch Logs
+ * **Example:** Traces too, with Transaction Search on
  * ```typescript
+ * yield* AWS.XRay.TransactionSearch("TransactionSearch", {});
+ *
+ * // in the Function's init
  * Effect.provide(
  *   AWS.CloudWatch.Telemetry({ traces: true, metrics: true, logs: stream }),
  * )
@@ -140,7 +143,12 @@ export const Telemetry = (props: TelemetryProps): Layer.Layer<never> =>
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const policyStatements: Input<PolicyStatement>[] = [];
         if (props.traces) {
-          policyStatements.push({ Effect: "Allow", Action: ["xray:PutSpans"], Resource: ["*"] });
+          // The OTLP traces endpoint authorizes as PutTraceSegments.
+          policyStatements.push({
+            Effect: "Allow",
+            Action: ["xray:PutTraceSegments", "xray:PutSpans", "xray:PutSpansForIndexing"],
+            Resource: ["*"],
+          });
         }
         if (props.metrics) {
           // PutMetricData has no resource-level permissions.

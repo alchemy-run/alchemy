@@ -1006,6 +1006,7 @@ export const providers = () =>
         XRay.Group,
         XRay.ResourcePolicy,
         XRay.SamplingRule,
+        XRay.TransactionSearch,
       ]),
       (collection) =>
         Effect.map(captureAwsEnvironment, (environment) =>
@@ -1636,6 +1637,7 @@ export const providers = () =>
           flociDual(XRay.Group, () => XRay.GroupProvider()),
           flociDual(XRay.ResourcePolicy, () => XRay.ResourcePolicyProvider()),
           flociDual(XRay.SamplingRule, () => XRay.SamplingRuleProvider()),
+          flociDual(XRay.TransactionSearch, () => XRay.TransactionSearchProvider()),
           flociDual(Bedrock.Agent, () => Bedrock.AgentProvider()),
           flociDual(Bedrock.AgentAlias, () => Bedrock.AgentAliasProvider()),
           flociDual(Bedrock.DataSource, () => Bedrock.DataSourceProvider()),
