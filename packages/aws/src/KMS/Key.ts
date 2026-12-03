@@ -97,6 +97,11 @@ export interface Key extends Resource<
     keyRotationEnabled: boolean | undefined;
     rotationPeriodInDays: number | undefined;
     multiRegion: boolean;
+    /**
+     * The key policy as compact JSON in a canonical form: keys sorted and
+     * one-element lists collapsed to their value, so it stays the same
+     * however KMS orders the document.
+     */
     policy: string | undefined;
     deletionWindowInDays: number;
     tags: Record<string, string>;

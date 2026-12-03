@@ -73,8 +73,9 @@ export const imageSourceTrigger = Effect.fn(function* (options: {
   if (kind === "context") {
     if (source.context === undefined) {
       // Inline-dockerfile-only builds have no local files to watch — the
-      // content is a prop, and prop changes flow through the dev diff.
-      return Stream.empty as Stream.Stream<void>;
+      // content is a prop, and prop changes flow through the dev diff. Never
+      // end: a watch loop that ends counts as dead and replans an update.
+      return Stream.never as Stream.Stream<void>;
     }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -96,6 +97,7 @@ export const imageSourceTrigger = Effect.fn(function* (options: {
     ) as Stream.Stream<void>;
   }
 
-  // Registry `image` refs have nothing local to watch.
-  return Stream.empty as Stream.Stream<void>;
+  // Registry `image` refs have nothing local to watch. Never end: a watch
+  // loop that ends counts as dead and replans an update (#3565).
+  return Stream.never as Stream.Stream<void>;
 });
