@@ -23,8 +23,7 @@ let baseUrl = "";
 
 // The Effect Cluster conformance cases, against a Railway Postgres and
 // runners on a Railway Service, called from a Railway Service in the same
-// project through the gateways: the default pool's public one, and the
-// legacy pool's on the private network.
+// project through the pools' public gateways.
 describe.skipIf(!!process.env.FAST)(
   "Effect Cluster on Railway (Postgres database, Railway Service runners)",
   { tags: ["provider:cluster", "provider:railway", "live"] },

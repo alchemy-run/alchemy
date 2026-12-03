@@ -28,14 +28,6 @@ export interface ServicePoolOptions extends PoolSettings {
    */
   project?: Railway.ServiceProps["project"];
   /**
-   * Serve the gateway on a public `https://{name}.up.railway.app` domain.
-   * Set it to `false` to keep the gateway on the project's private network,
-   * at `http://{name}.railway.internal:34500`, where only services in the
-   * project reach it.
-   * @default true
-   */
-  publicDomain?: boolean;
-  /**
    * Seconds Railway gives a replica it is replacing to finish before it is
    * stopped: a runner hands its shards back as it shuts down.
    * @default 30
@@ -47,11 +39,13 @@ export interface ServicePoolOptions extends PoolSettings {
  * Run a pool of Effect Cluster runners on Railway: a Railway Service whose
  * replicas host every class given this pool, in the database's project.
  * Runners talk to each other and the database over the project's private
- * network. Every replica sits behind the same `{name}.railway.internal`
- * name, so each runner advertises its own private address, the one of that
- * name's addresses that is its own. The gateway is served on
- * `https://{name}.up.railway.app` to callers anywhere, with the pool's
- * token, or only on the private network with `publicDomain: false`.
+ * network. Every replica sits behind the service's one
+ * `*.railway.internal` name, so each runner advertises its own private
+ * address, the one of that name's addresses that is its own. The gateway
+ * is served to callers anywhere, with the pool's token, on
+ * `https://{name}.up.railway.app`: a domain claimed by name, so callers
+ * know it before the pool exists. The name is global across Railway, so a
+ * pool `name` another service holds fails the deploy.
  *
  * Railway moves traffic to a new replica once its gateway answers
  * `/health`. During a redeploy the old and new replicas run side by side:
@@ -69,25 +63,23 @@ export interface ServicePoolOptions extends PoolSettings {
  * );
  * ```
  *
- * **Example:** Larger runners with a private gateway
+ * **Example:** Larger runners
  * ```typescript
  * export const Default = ClusterRailway.ServicePool("Default", {
  *   replicas: 3,
  *   limits: { cpu: 2, memoryBytes: 2 * 1024 ** 3 },
- *   publicDomain: false,
  * }).pipe(Layer.provide(Database));
  * ```
  *
  * @primitive
  */
-export const ServicePool = (id: string, options: ServicePoolOptions = {}) => {
-  const publicDomain = options.publicDomain !== false;
-  return makePoolLayer({
+export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
+  makePoolLayer({
     label: "ClusterRailway.ServicePool",
     id,
     settings: options,
     expected: "a Railway project (ClusterRailway.Database)",
-    // Railway service names are at most 32 characters.
+    // The gateway's subdomain: Railway clips names to 32 characters.
     nameLength: 32,
     network: (database) => (database.network?.kind === "railway" ? database.network : undefined),
     ownNetwork: Effect.map(
@@ -96,37 +88,31 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) => {
         : Effect.succeed(options.project),
       (project) => ({ kind: "railway" as const, project }),
     ),
-    gateway: (name) =>
-      Effect.succeed({
-        url: publicDomain
-          ? `https://${name}.up.railway.app`
-          : `http://${name}.railway.internal:${GATEWAY_PORT}`,
-      }),
+    gateway: (name) => Effect.succeed({ url: `https://${name}.up.railway.app` }),
     nodes: ({ network, name, program, environment }) =>
       Railway.Service(`${id}Pool`, {
         project: network.project as Railway.ServiceProps["project"],
         environment: network.environment as Railway.ServiceProps["environment"],
-        name,
+        // The service keeps a name Alchemy generates, which marks it as this
+        // stack's: Railway has no tags, and a name of our choosing would read
+        // as someone else's service after an interrupted create.
         context: program.pipe(Output.map((p) => p.dir)) as unknown as string,
         region: options.region,
         replicas: options.replicas ?? 2,
         limits: options.limits,
         port: GATEWAY_PORT,
-        publicDomain,
-        subdomain: publicDomain ? name : undefined,
+        subdomain: name,
         // Traffic moves to a new replica once its gateway answers.
         healthcheckPath: "/health",
         drainingSeconds: options.drainingSeconds ?? 30,
         env: environment.pipe(
           Output.map((env) => ({
             ...env,
-            // The private network is IPv6 in older environments.
+            // The private network is IPv6 in older environments. Each runner
+            // advertises its own of the addresses `RAILWAY_PRIVATE_DOMAIN`
+            // resolves to.
             CLUSTER_LISTEN_HOST: "::",
-            // Every replica resolves under the Service's private name; each
-            // runner advertises the address of it that is its own.
-            CLUSTER_PEERS: `${name}.railway.internal`,
           })),
         ) as unknown as Record<string, string>,
       }).pipe(Effect.asVoid),
   });
-};

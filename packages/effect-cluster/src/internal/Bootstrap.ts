@@ -112,7 +112,8 @@ const runnerHost = Effect.gen(function* () {
     );
     if (address) return address;
   }
-  const peers = env("CLUSTER_PEERS");
+  // On Railway, every replica resolves under the service's private name.
+  const peers = env("CLUSTER_PEERS") ?? env("RAILWAY_PRIVATE_DOMAIN");
   if (peers) {
     const resolved = yield* Effect.tryPromise(() => lookup(peers, { all: true })).pipe(
       Effect.map((addresses) => addresses.map((address) => address.address)),

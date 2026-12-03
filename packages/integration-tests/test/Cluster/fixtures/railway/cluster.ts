@@ -11,8 +11,7 @@ export const Default = ClusterRailway.ServicePool("Default", { replicas: 2 }).pi
   Layer.provide(Database),
 );
 
-/** A pool of its own for the external program, its gateway on the private network. */
-export const Legacy = ClusterRailway.ServicePool("Legacy", {
-  replicas: 1,
-  publicDomain: false,
-}).pipe(Layer.provide(Database));
+/** A pool of its own for the external program. */
+export const Legacy = ClusterRailway.ServicePool("Legacy", { replicas: 1 }).pipe(
+  Layer.provide(Database),
+);

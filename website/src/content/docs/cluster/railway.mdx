@@ -41,7 +41,7 @@ Install `@alchemy.run/railway` and finish [Railway setup](/railway/setup).
 
 ## The pool
 
-`ClusterRailway.ServicePool` runs a Railway Service with `replicas` replicas. Every replica answers to the same `{name}.railway.internal` name, so each runner advertises the one of that name's addresses that is its own.
+`ClusterRailway.ServicePool` runs a Railway Service with `replicas` replicas. Every replica answers to the service's one `*.railway.internal` name, so each runner advertises the one of that name's addresses that is its own.
 
 ```typescript title="src/Cluster.ts"
 export const Default = ClusterRailway.ServicePool("Default", {
@@ -51,7 +51,7 @@ export const Default = ClusterRailway.ServicePool("Default", {
 }).pipe(Layer.provide(Database));
 ```
 
-The gateway's domain is claimed as `{name}.up.railway.app`, so callers know it before the pool exists. Pass `publicDomain: false` to keep the gateway on the private network at `http://{name}.railway.internal:34500`, for callers in the project only.
+The gateway's domain is claimed as `{name}.up.railway.app`, so callers know it before the pool exists. The name is global across Railway: if another service holds it, the deploy fails, and a pool `name` of your own picks another.
 
 Railway moves traffic to a new replica once its gateway answers `/health`. During a redeploy the old and new replicas run side by side: each shard stays locked to one runner and moves as the old replica stops and releases it, within its `drainingSeconds`.
 
