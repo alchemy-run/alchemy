@@ -195,15 +195,23 @@ export const dialectOf = (sql: SqlClient): Dialect | undefined =>
  * @internal
  */
 export interface Executor {
-  readonly run: (text: string) => Effect.Effect<ReadonlyArray<Row>, unknown>;
+  readonly run: (text: string) => Effect.Effect<ReadonlyArray<Row>, StoreError>;
   /** Run statements as one, where the engine can. */
-  readonly transaction: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, unknown>;
+  readonly transaction: <A>(effect: Effect.Effect<A, StoreError>) => Effect.Effect<A, StoreError>;
 }
 
 /** @internal */
 export const executorOf = (sql: SqlClient): Executor => ({
-  run: (text) => sql.unsafe<Row>(text),
-  transaction: (effect) => sql.withTransaction(effect),
+  run: (text) =>
+    sql.unsafe<Row>(text).pipe(Effect.mapError(failed(`The database refused: ${text}`))),
+  transaction: (effect) =>
+    sql
+      .withTransaction(effect)
+      .pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "StoreError" ? cause : refusedTransaction(cause),
+        ),
+      ),
 });
 
 /** @internal */
@@ -214,8 +222,7 @@ export const make = Effect.fn(function* (
   keeping?: Keeping,
 ) {
   const { dialect } = compiled;
-  const run = (text: string) =>
-    sql.run(text).pipe(Effect.mapError(failed(`The database refused: ${text}`)));
+  const run = sql.run;
 
   /** Run a query, unless SQL could not state part of it. */
   const ask = (query: Query) =>
@@ -278,14 +285,12 @@ export const make = Effect.fn(function* (
     );
     // A functional property kept as pairs has one value: the new one replaces the rest.
     yield* property.characteristics.includes("Functional")
-      ? sql
-          .transaction(
-            Effect.andThen(
-              run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
-              insert,
-            ),
-          )
-          .pipe(Effect.mapError(refusedTransaction))
+      ? sql.transaction(
+          Effect.andThen(
+            run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
+            insert,
+          ),
+        )
       : insert;
   });
 
