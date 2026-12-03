@@ -301,8 +301,23 @@ lines.push(
       false,
     ),
 );
+// A rule a proof could be had of: not one a search broke, which is false, and not one that
+// says something can happen, which a sequence that gets there answers.
+const provableOf = (each: Measured): number =>
+  "failed" in each.proofs
+    ? 0
+    : each.proofs.rules -
+      (each.proofs.standing.reached ?? 0) -
+      (each.proofs.standing.unreached ?? 0) -
+      (each.breaks?.length ?? 0);
+const unprovedOf = (each: Measured): ReadonlyArray<string> =>
+  "failed" in each.proofs
+    ? []
+    : each.proofs.unproved.filter(
+        (name) => !each.breaks?.some((broken) => name.endsWith(`.${broken.name}`)),
+      );
 lines.push(
-  `  proved  ${total((each) => provedOf(each.proofs), models)} of ${total((each) => rulesOf(each.proofs), models)} rules` +
+  `  proved  ${total((each) => provedOf(each.proofs), models)} of the ${total(provableOf, models)} rules a proof could be had of (${total((each) => rulesOf(each.proofs), models)} rules in all: ${total((each) => each.breaks?.length ?? 0, models)} are false and a search breaks them, and ${total((each) => ("failed" in each.proofs ? 0 : (each.proofs.standing.reached ?? 0) + (each.proofs.standing.unreached ?? 0)), models)} say something can happen)` +
     change(
       total((each) => provedOf(each.proofs), models),
       baseline &&
@@ -347,6 +362,8 @@ const open = models.flatMap((each) =>
 lines.push(
   `  open    ${open.length} rules checked only to a depth${open.length > 0 ? `: ${open.join(", ")}` : ""}`,
 );
+const unproved = models.flatMap(unprovedOf);
+if (unproved.length > 0) lines.push(`  not proved: ${unproved.join(", ")}`);
 if (thenTotal > 0)
   lines.push(
     `  time    ${(nowTotal / 1000).toFixed(1)}s for the searches both runs made, was ${(thenTotal / 1000).toFixed(1)}s (${(thenTotal / nowTotal).toFixed(2)}x faster)`,
