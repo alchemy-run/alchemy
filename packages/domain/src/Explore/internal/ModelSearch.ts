@@ -28,6 +28,7 @@ import * as Induction from "../../Prove/internal/Induction.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
 import * as Suggest from "../../Prove/internal/Suggest.ts";
+import * as Whole from "../../Prove/internal/Whole.ts";
 import type { Move } from "./Search.ts";
 import { lift, stateTags, tagOf } from "./Search.ts";
 
@@ -1133,6 +1134,10 @@ export const locate = Effect.fn(function* (
     relations,
     /** The relations that are invariants about each instance of one aggregate. */
     each,
+    /** A rewrite or a compaction changes the events an instance holds: a proof takes them as recorded. */
+    rewritten:
+      declared !== undefined &&
+      ["rewrites", "compactions"].some((key) => Paths.property(declared, key) !== undefined),
     real: {
       ...Object.fromEntries(relations.map((relation) => [relation.name, everywhere(relation)])),
       ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
@@ -1389,6 +1394,23 @@ const searchWith = Effect.fn(function* (
       return row.verdict._tag === "Proved" && [...touched].every(settled) ? [row.name] : [];
     }),
   );
+
+  // An invariant about many instances at once, across each command and each decision
+  // from any model the rules allow. It counts where every aggregate's own rules are
+  // proved, since the proof starts each instance from a state they allow.
+  const wholeRows =
+    located.rules.definition && aggs.every(settled)
+      ? yield* Whole.rows(solver, proving, {
+          model: located.rules.definition,
+          names: Paths.invariantNames(located.rules.definition).filter(
+            (name) => !provedRelations.has(name),
+          ),
+          aggs,
+          decisions,
+          rewritten: located.rules.rewritten,
+        })
+      : [];
+  for (const row of wholeRows) if (row.proved) provedRelations.add(row.name);
 
   const pass = Effect.fn(function* (skipped: ReadonlyMap<string, Skipped>) {
     const policies = located.policies.filter((policy) => !skipped.has(policy.name));
@@ -4374,6 +4396,7 @@ const searchWith = Effect.fn(function* (
       decisions: decisions.map((decision) => decision.name),
       rules: [...ruled].map(([name, story]) => {
         const row = relationRows.find((row) => row.name === name);
+        const whole = wholeRows.find((row) => row.name === name);
         const isRelation = located.rules.relations.some(
           (relation) => relation.name === name && !located.rules.each.has(name),
         );
@@ -4383,18 +4406,23 @@ const searchWith = Effect.fn(function* (
           broken: story,
           proved: !story && provedRelations.has(name),
           unproved:
-            row && !provedRelations.has(name)
+            whole && !whole.proved && !story
               ? {
-                  by: row.by ?? "a rule it starts from",
-                  verdict:
-                    row.verdict._tag === "Proved"
-                      ? ({
-                          _tag: "Unknown",
-                          reason: "an invariant of an aggregate it reads is not proved",
-                        } as const)
-                      : row.verdict,
+                  by: whole.by ?? "a step",
+                  verdict: { _tag: "Unknown", reason: whole.why ?? "it is not proved" } as const,
                 }
-              : undefined,
+              : row && !provedRelations.has(name)
+                ? {
+                    by: row.by ?? "a rule it starts from",
+                    verdict:
+                      row.verdict._tag === "Proved"
+                        ? ({
+                            _tag: "Unknown",
+                            reason: "an invariant of an aggregate it reads is not proved",
+                          } as const)
+                        : row.verdict,
+                  }
+                : undefined,
           states: looked.get(` ${name}`) ?? 0,
         };
       }),

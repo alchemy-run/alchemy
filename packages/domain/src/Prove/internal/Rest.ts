@@ -1,0 +1,303 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Value from "@alchemy.run/formal-effect/Value";
+import * as Effect from "effect/Effect";
+
+type V = Value.V;
+type Eval<A> = Value.Eval<A>;
+
+// A list of a model that a proof knows only part of: the items a step touches,
+// and the rest. A rule that adds up, counts or asks something of every item is
+// read on the known items, and what the rest comes to is one input: the same
+// input before the step and after it, because the step did not touch the rest.
+
+/**
+ * The part of a list a proof does not look into, by what was done to it: the
+ * other instances of an aggregate, the events an instance recorded before the
+ * step, and each of those mapped, filtered and flattened by the code.
+ */
+export interface Tail {
+  readonly key: string;
+}
+
+/** What a list of the model holds: the items a proof knows, and the parts it does not. */
+interface Held {
+  readonly items: ReadonlyArray<V>;
+  readonly tails: ReadonlyArray<Tail>;
+}
+
+const held = new WeakMap<object, Held>();
+
+/** The list a value is, when it is one of these. */
+const heldBy = (value: V): Held | undefined =>
+  value._tag === "Obj" ? held.get(value.fields) : undefined;
+
+/** The place of an item in a list of the model: the rest has places the proof does not know. */
+const PLACE: V = { _tag: "Opaque", what: "the place of an item in a list of the model" };
+
+const identities = new WeakMap<object, number>();
+let made = 0;
+const identity = (value: object): string => {
+  let known = identities.get(value);
+  if (known === undefined) {
+    known = made++;
+    identities.set(value, known);
+  }
+  return `#${known}`;
+};
+
+/** Every name written under a node: more than the ones it reads from around it, never fewer. */
+const namesIn = (node: unknown, into: Set<string>): void => {
+  if (Array.isArray(node)) {
+    for (const item of node) namesIn(item, into);
+    return;
+  }
+  if (typeof node !== "object" || node === null) return;
+  const typed = node as { readonly type?: unknown; readonly name?: unknown };
+  if (typed.type === "Identifier" && typeof typed.name === "string") into.add(typed.name);
+  for (const value of Object.values(node)) namesIn(value, into);
+};
+
+/**
+ * A value as text: two values with the same text are the same to any code
+ * that reads them. A function is where it is written and what it holds from
+ * around it. Past a depth the text is its own, so that nothing unlike is
+ * taken for the same.
+ */
+const show = (value: V, depth: number): string => {
+  if (depth > 8) return `?${made++}`;
+  switch (value._tag) {
+    case "Num":
+      return `${value.value}`;
+    case "Str":
+      return JSON.stringify(value.value);
+    case "Bool":
+      return `${value.value}`;
+    case "Null":
+      return "null";
+    case "Undef":
+      return "undefined";
+    case "Term":
+      return `<${value.term.sort} ${value.term.text}>`;
+    case "Arr":
+      return `[${value.items.map((item) => show(item, depth + 1)).join(",")}]`;
+    case "Obj": {
+      const list = held.get(value.fields);
+      if (list)
+        return `list(${list.items.map((item) => show(item, depth + 1)).join(",")};${list.tails
+          .map((tail) => tail.key)
+          .join(";")})`;
+      return `{${Object.keys(value.fields)
+        .map((key) => `${key}:${show(value.fields[key]!, depth + 1)}`)
+        .join(",")}}${value.brand ? identity(value.brand) : ""}`;
+    }
+    case "Fn":
+      return fnKey(value, depth + 1);
+    default:
+      return identity(value);
+  }
+};
+
+/** A function the code gave a list: where it is written, and each value it holds from around it. */
+const fnKey = (fn: V, depth = 0): string => {
+  if (fn._tag !== "Fn") return identity(fn);
+  const names = new Set<string>();
+  namesIn(fn.node, names);
+  const closed: Array<string> = [];
+  for (const name of [...names].sort())
+    for (let scope = fn.env.scope as Value.Scope | undefined; scope; scope = scope.parent) {
+      const value = scope.variables.get(name);
+      if (value === undefined) continue;
+      closed.push(`${name}=${show(value, depth + 1)}`);
+      break;
+    }
+  return `fn@${fn.env.module.path}:${String(fn.node.start)}(${closed.join(",")})`;
+};
+
+/** The inputs that stand for what the rest of a list comes to, by run and by what was asked of it. */
+const summaries = new WeakMap<Value.Run, Map<string, Smt.Term>>();
+
+/** What the rest of a list comes to under one question: one input, however often it is asked. */
+const summary = (run: Value.Run, key: string, sort: Smt.Sort): Smt.Term => {
+  let known = summaries.get(run);
+  if (!known) {
+    known = new Map();
+    summaries.set(run, known);
+  }
+  let term = known.get(key);
+  if (!term) {
+    term = run.constant(`rest#${known.size}`, sort);
+    known.set(key, term);
+  }
+  return term;
+};
+
+const native = (name: string, call: (args: ReadonlyArray<V>, site: Value.Site) => Eval<V>): V => ({
+  _tag: "Native",
+  name,
+  call,
+});
+
+/** A number as the solver writes a real one: `undefined` for anything else. */
+const number = (value: V): string | undefined =>
+  value._tag === "Num" && Number.isFinite(value.value)
+    ? Smt.real(value.value).text
+    : value._tag === "Term" && value.term.sort === "Int"
+      ? `(to_real ${value.term.text})`
+      : value._tag === "Term" && value.term.sort === "Real"
+        ? value.term.text
+        : undefined;
+
+/**
+ * A list of the model with `items` the proof knows and `tails` it does not.
+ * It has what a rule asks of a list: `map`, `filter`, `flatMap`, `every`,
+ * `some`, `reduce` that adds, and `length`. Anything else is code the prover
+ * does not read.
+ */
+export const make = (
+  interpreter: Interpreter,
+  items: ReadonlyArray<V>,
+  tails: ReadonlyArray<Tail>,
+): V => {
+  const over = (name: string, fn: V): ReadonlyArray<Tail> =>
+    tails.map((tail) => ({ key: `${tail.key}.${name}(${fnKey(fn)})` }));
+  const fields: Record<string, V> = {
+    map: native("map", ([fn], site) =>
+      Effect.gen(function* () {
+        const out: Array<V> = [];
+        for (const item of items) out.push(yield* interpreter.call(fn!, [item, PLACE], site));
+        return make(interpreter, out, over("map", fn!));
+      }),
+    ),
+    filter: native("filter", ([fn], site) =>
+      Effect.gen(function* () {
+        const out: Array<V> = [];
+        for (const item of items)
+          if (yield* interpreter.decide(yield* interpreter.call(fn!, [item, PLACE], site), site))
+            out.push(item);
+        return make(interpreter, out, over("filter", fn!));
+      }),
+    ),
+    flatMap: native("flatMap", ([fn], site) =>
+      Effect.gen(function* () {
+        const out: Array<V> = [];
+        const rest: Array<Tail> = [...over("flatMap", fn!)];
+        for (const item of items) {
+          const gave = yield* interpreter.call(fn!, [item, PLACE], site);
+          const list = heldBy(gave);
+          if (list) {
+            out.push(...list.items);
+            rest.push(...list.tails);
+          } else if (gave._tag === "Arr") out.push(...gave.items);
+          else
+            return yield* Value.notTranslated(site, "flatMap is given something that is no list");
+        }
+        return make(interpreter, out, rest);
+      }),
+    ),
+    every: native("every", ([fn], site) => all(fn!, site, "every")),
+    some: native("some", ([fn], site) => all(fn!, site, "some")),
+    reduce: native("reduce", ([fn, start], site) =>
+      Effect.gen(function* () {
+        let sum: V = start ?? Value.undef;
+        for (const item of items) sum = yield* interpreter.call(fn!, [sum, item, PLACE], site);
+        if (tails.length === 0) return sum;
+        // The rest adds up to one number only where the function adds each item on.
+        const run = interpreter.current.run;
+        // Whether it adds is asked on whole numbers, which the prover adds exactly.
+        const so = summary(run, `adds:${fnKey(fn!)}:so far`, "Int");
+        const one = summary(run, `adds:${fnKey(fn!)}:one`, "Int");
+        const added = yield* interpreter.call(
+          fn!,
+          [{ _tag: "Term", term: so }, { _tag: "Term", term: one }, PLACE],
+          site,
+        );
+        const total = number(sum);
+        if (
+          added._tag !== "Term" ||
+          added.term.text !== `(+ ${so.text} ${one.text})` ||
+          total === undefined
+        )
+          return yield* Value.notTranslated(
+            site,
+            "reduce over a list of the model does something other than add each item on",
+          );
+        // The rest may hold numbers that are not whole: what it adds up to is any number.
+        return Value.term(
+          "Real",
+          `(+ ${total} ${tails.map((tail) => summary(run, `${tail.key}.sum`, "Real").text).join(" ")})`,
+        );
+      }),
+    ),
+  };
+  /** Whether the function holds of every item, or of some: of the rest, one input says. */
+  const all = (fn: V, site: Value.Site, name: "every" | "some"): Eval<V> =>
+    Effect.gen(function* () {
+      const run = interpreter.current.run;
+      const parts: Array<string> = [];
+      for (const item of items) {
+        const truth = yield* interpreter.truth(
+          yield* interpreter.call(fn, [item, PLACE], site),
+          site,
+        );
+        parts.push(typeof truth === "boolean" ? String(truth) : truth);
+      }
+      for (const tail of tails)
+        parts.push(summary(run, `${tail.key}.${name}(${fnKey(fn)})`, "Bool").text);
+      const [first] = parts;
+      return Value.term(
+        "Bool",
+        first === undefined
+          ? String(name === "every")
+          : parts.length === 1
+            ? first
+            : `(${name === "every" ? "and" : "or"} ${parts.join(" ")})`,
+      );
+    });
+  // How many it holds: the ones the proof knows, and however many the rest is.
+  Object.defineProperty(fields, "length", {
+    enumerable: true,
+    get: (): V => {
+      if (tails.length === 0) return Value.num(items.length);
+      const run = interpreter.current.run;
+      const counts = tails.map((tail) => {
+        const count = summary(run, `${tail.key}.length`, "Int");
+        run.assume(`(>= ${count.text} 0)`);
+        return count.text;
+      });
+      return Value.term("Int", `(+ ${items.length} ${counts.join(" ")})`);
+    },
+  });
+  // Anything else an array has, the rest would have a say in, and the proof does not
+  // know what: reading it stops the proof. A name no array has is not there, as on one.
+  const guarded = new Proxy(fields, {
+    get: (target, key, receiver) => {
+      if (typeof key === "string" && Object.hasOwn(target, key))
+        return Reflect.get(target, key, receiver) as V;
+      if (typeof key === "symbol" || key in Array.prototype || /^-?\d+$/.test(key))
+        misreads.set(interpreter.current.run, String(key));
+      return undefined;
+    },
+    has: (target, key) => {
+      if (typeof key === "string" && Object.hasOwn(target, key)) return true;
+      if (typeof key === "symbol" || key in Array.prototype || /^-?\d+$/.test(key))
+        misreads.set(interpreter.current.run, String(key));
+      return false;
+    },
+    ownKeys: () => {
+      misreads.set(interpreter.current.run, "its items, one by one");
+      return [];
+    },
+  });
+  held.set(guarded, { items, tails });
+  return Value.obj(guarded);
+};
+
+const misreads = new WeakMap<Value.Run, string>();
+
+/**
+ * What a run read of a list of the model that the proof has no answer for:
+ * an item by its place, or a function of arrays other than the ones `make`
+ * gives. `undefined` when it read nothing of the kind.
+ */
+export const misread = (run: Value.Run): string | undefined => misreads.get(run);

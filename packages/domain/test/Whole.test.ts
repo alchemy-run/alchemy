@@ -1,0 +1,97 @@
+import * as Verify from "@alchemy.run/domain/Verify";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import type * as Api from "../src/Api.ts";
+import type * as Model from "../src/Model.ts";
+import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
+import { Leaky, LeakyApi, Tills, TillsApi } from "./fixtures/Till.model.ts";
+import { Election, ElectionApi } from "./fixtures/Vote.model.ts";
+
+// A model's invariant about many instances at once is proved for every
+// sequence where each step keeps it: a new instance, each command and each
+// decision, from any model the rules allow. The instances a step does not
+// touch are not looked into, and what they add up to is the same before the
+// step and after it.
+
+const rules = (model: Model.Any, api: Api.Any, file: string) =>
+  Verify.report(model, {
+    source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+    apis: [api],
+    depth: 2,
+    walks: { count: 0 },
+  }).pipe(
+    Effect.map((report) => Object.fromEntries(report.rules.map((rule) => [rule.name, rule]))),
+    Effect.provide(NodeServices.layer),
+  );
+
+it.effect(
+  "a count over every instance and the events they recorded is proved",
+  () =>
+    Effect.gen(function* () {
+      const election = yield* rules(Election, ElectionApi, "Vote");
+      expect(election["Election.CastBallotsAreCounted"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a sum two instances change in one decision is proved",
+  () =>
+    Effect.gen(function* () {
+      const tills = yield* rules(Tills, TillsApi, "Till");
+      expect(tills["Tills.HoldsWhatWasStocked"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a sum a decision loses a cent of is broken, not proved",
+  () =>
+    Effect.gen(function* () {
+      const leaky = yield* rules(Leaky, LeakyApi, "Till");
+      expect(leaky["Leaky.HoldsWhatWasStocked"]).toMatchObject({ standing: "broken" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule true only of the models sequences reach is checked, and says which step does not keep it",
+  () =>
+    Effect.gen(function* () {
+      const election = yield* rules(Election, ElectionApi, "Vote");
+      // A ballot the rules allow may weigh less than nothing: no sequence makes one.
+      expect(election["Election.WeightIsWhatWasCast"]).toMatchObject({
+        standing: "checked",
+        unproved: { by: "Ballot.Withdraw" },
+      });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule true only of as many instances as a search makes is checked",
+  () =>
+    Effect.gen(function* () {
+      const election = yield* rules(Election, ElectionApi, "Vote");
+      // A search addresses two ballots. A third is one more step.
+      expect(election["Election.AtMostTwoBallots"]).toMatchObject({
+        standing: "checked",
+        unproved: { by: "a new Ballot" },
+      });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule that reads an item by its place is checked: the proof does not know what the rest holds",
+  () =>
+    Effect.gen(function* () {
+      const election = yield* rules(Election, ElectionApi, "Vote");
+      expect(election["Election.TheFirstBallotIsLight"]).toMatchObject({ standing: "checked" });
+      // The first event a rope recorded: four commands break the rule, and no proof says otherwise.
+      const ropes = yield* rules(Ropes, RopesApi, "Rope");
+      expect(ropes["Ropes.AnEarlySlackIsNeverPulledTaut"]).toMatchObject({ standing: "checked" });
+    }),
+  120_000,
+);

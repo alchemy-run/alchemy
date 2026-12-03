@@ -200,7 +200,8 @@ it.effect(
       expect(standing).toEqual({
         "Till.NeverNegative": "proved",
         "MoveMoney.MoneyIsConserved": "proved",
-        "Tills.HoldsWhatWasStocked": "checked",
+        // The tills together: each command and the decision keep it from any tills.
+        "Tills.HoldsWhatWasStocked": "proved",
       });
       expect(report.explored.decisions).toEqual(["MoveMoney"]);
       // The policy sends the decision's command: stocking a till moves a cent to the house.
