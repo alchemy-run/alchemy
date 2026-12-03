@@ -3,6 +3,8 @@ title: PostgreSQL
 description: Run Azure Database for PostgreSQL flexible server, apply Drizzle migrations at deploy time, and query it from an Azure Function.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 import PackageManagers from "../../../../components/PackageManagers.astro";
 
 export const pkgs = "@alchemy.run/drizzle @alchemy.run/sql @effect/sql-pg drizzle-orm";
@@ -11,6 +13,24 @@ export const devPkgs = "drizzle-kit";
 Azure Database for PostgreSQL flexible server runs Postgres for you. An
 Azure Function connects to it over TLS with a Postgres driver. You build
 a todo API with Drizzle.
+
+<Tree
+  areas={["api you", "server server"]}
+  phoneAreas={["api you", "server server"]}
+  colGap={5}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "you", label: "alchemy deploy", type: "your machine", icon: "circle-user-round" },
+    { id: "server", label: "Postgres", type: "flexible server", icon: "brand:postgresql", areas: ["db", "fw"], phoneAreas: ["fw .", "db db"], colGap: 1 },
+    { id: "fw", label: "AllowDeployer", type: "firewall rule", parent: "server", icon: "shield" },
+    { id: "db", label: "app", type: "database", parent: "server", icon: "brand:postgresql" },
+  ]}
+  links={[
+    { from: "api", to: "db", label: ":5432 TLS" },
+    { from: "you", to: "db", label: "migrations" },
+  ]}
+  caption="The server holds databases and firewall rules. Your Function connects over TLS, and each deploy applies pending migrations from your machine, which a firewall rule must admit."
+/>
 
 <PackageManagers add={pkgs} dev={devPkgs} />
 

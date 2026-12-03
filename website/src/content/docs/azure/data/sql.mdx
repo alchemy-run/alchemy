@@ -3,6 +3,8 @@ title: Azure SQL
 description: Create an Azure SQL server and database, query it from an Azure Function with @effect/sql-mssql, and apply migrations on the first request.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 import PackageManagers from "../../../../components/PackageManagers.astro";
 
 export const pkgs = "@effect/sql-mssql";
@@ -10,6 +12,24 @@ export const pkgs = "@effect/sql-mssql";
 Azure SQL Database is managed SQL Server. A logical server holds the
 endpoint, the sign-in, and the firewall. You pay for the databases on
 it. You build a todo API on a Basic database.
+
+<Tree
+  areas={["api you", "server server"]}
+  phoneAreas={["api you", "server server"]}
+  colGap={5}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "you", label: "alchemy deploy", type: "your machine", icon: "circle-user-round" },
+    { id: "server", label: "Sql", type: "logical server", icon: "database", areas: ["db", "fw"], phoneAreas: ["fw .", "db db"], colGap: 1 },
+    { id: "fw", label: "AllowDeployer", type: "firewall rule", parent: "server", icon: "shield" },
+    { id: "db", label: "app", type: "database · Basic", parent: "server", icon: "database" },
+  ]}
+  links={[
+    { from: "api", to: "db", label: ":1433" },
+    { from: "you", to: "db", label: "migrations" },
+  ]}
+  caption="The logical server holds the endpoint, the sign-in and the firewall, and you pay for each database on it. With the migrations prop, each deploy applies pending migrations from your machine, signed in with your Entra identity."
+/>
 
 <PackageManagers add={pkgs} />
 
@@ -182,6 +202,37 @@ applies pending migrations.
 
 The Function signs in as the SQL administrator. Azure SQL has no Azure
 data-plane binding, so the Function's identity gets no role.
+
+## Apply migrations at deploy time
+
+Instead of the Function, the database can apply a directory of `.sql` files on every deploy, before your code runs. Only files that haven't run yet are applied, each in a transaction, and Alchemy records them in `__alchemy_migrations`.
+
+The deploy signs in to the database as you, with a Microsoft Entra token, so no password is stored. Make your service principal the server's Entra administrator, and let your machine through the firewall:
+
+```typescript
+const server = yield* Azure.Sql.Server("Sql", {
+  location: "centralus",
+  administrators: {
+    login: "alchemy-deployer",
+    sid: "<your service principal's client ID>",
+    principalType: "Application",
+  },
+});
+const deployer = yield* Azure.Sql.FirewallRule("Deployer", {
+  server: server.serverName,
+  startIpAddress: "203.0.113.7",
+  endIpAddress: "203.0.113.7",
+});
+const todos = yield* Azure.Sql.Database("Todos", {
+  // Through the rule, so migrations run once it admits your machine.
+  server: deployer.serverName,
+  sku: { name: "Basic" },
+  requestedBackupStorageRedundancy: "Local",
+  migrations: "./migrations",
+});
+```
+
+To sign in with a SQL login instead, set `migrationsUser` and `migrationsPassword`.
 
 ## Register the providers
 

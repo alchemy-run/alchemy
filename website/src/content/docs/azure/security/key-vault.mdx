@@ -3,9 +3,28 @@ title: Key Vault
 description: Keep secrets and keys in Azure Key Vault, read a secret on every request, rotate it from code, and encrypt and sign without ever holding key material.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 Plain config goes in `env`. Credentials go in a Key Vault secret, which
 your runtime reads while it runs. Data you encrypt or sign goes through a
 Key Vault key, so your code never holds the key material.
+
+<Tree
+  areas={["api vault"]}
+  phoneAreas={["api", "vault"]}
+  colGap={5}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "vault", label: "Vault", type: "Key Vault", icon: "lock", areas: ["secret", "key"] },
+    { id: "secret", label: "stripe-key", type: "secret", parent: "vault", icon: "key-round" },
+    { id: "key", label: "signing", type: "key · never leaves the vault", parent: "vault", icon: "key-round" },
+  ]}
+  links={[
+    { from: "api", to: "secret", label: "reads" },
+    { from: "api", to: "key", label: "signs with" },
+  ]}
+  caption="A secret's value is read by the runtime while it runs. A key stays in the vault: your code sends data to sign or encrypt and gets the result back."
+/>
 
 ## Plain config
 

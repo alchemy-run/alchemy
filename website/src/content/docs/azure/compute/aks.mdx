@@ -3,6 +3,8 @@ title: AKS
 description: Run Effect programs as Kubernetes Deployments on an Azure Kubernetes Service cluster, with images built without Docker and bindings granted through Microsoft Entra Workload ID.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 import PackageManagers from "../../../../components/PackageManagers.astro";
 
 export const pkgs = "@alchemy.run/kubernetes";
@@ -12,6 +14,24 @@ cluster, then a `Kubernetes.Deployment` on it. Alchemy bundles the
 program, pushes the image to an Azure Container Registry it creates, and
 applies the Deployment, Service, and ServiceAccount. You don't need
 Docker, YAML, or `kubectl`.
+
+<Tree
+  areas={["cluster cluster", "acr mi"]}
+  phoneAreas={["cluster cluster", "acr mi"]}
+  colGap={5}
+  nodes={[
+    { id: "cluster", label: "Cluster", type: "AKS managed cluster", icon: "folder", areas: ["node"] },
+    { id: "node", label: "node 1", type: "Standard_D2s_v7", parent: "cluster", dashed: true, areas: ["pod"] },
+    { id: "pod", label: "Api", type: "Pod · ServiceAccount api", parent: "node", tone: "accent", icon: "server" },
+    { id: "acr", label: "registry", type: "Azure Container Registry", icon: "package" },
+    { id: "mi", label: "Api", type: "managed identity", icon: "id-card" },
+  ]}
+  links={[
+    { from: "pod", to: "acr", label: "pulls image" },
+    { from: "pod", to: "mi", label: "runs as" },
+  ]}
+  caption="The Deployment's Pods pull the image Alchemy built, and run as a managed identity federated with their ServiceAccount, so bindings assign roles to that identity."
+/>
 
 ## Install
 

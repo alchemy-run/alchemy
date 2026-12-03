@@ -3,10 +3,28 @@ title: Cosmos DB
 description: Create a serverless Cosmos DB for NoSQL account, read and write documents from an Azure Function with Read, Write, and ReadWrite container bindings, and react to the change feed.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 Cosmos DB for NoSQL stores JSON documents in containers, partitioned by
 a key you pick. A serverless account bills per request and costs nothing
 while idle. Declare an account, a database, and a container, then bind
 the container to your Function.
+
+<Tree
+  areas={["api account"]}
+  phoneAreas={["api", "account"]}
+  colGap={7}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "account", label: "Account", type: "Cosmos DB account · serverless", icon: "database", areas: ["db"] },
+    { id: "db", label: "app", type: "database", parent: "account", icon: "database", areas: ["orders"] },
+    { id: "orders", label: "orders", type: "container · /customerId", parent: "db", icon: "archive", areas: ["pa pb"], colGap: 1 },
+    { id: "pa", label: "cust-1", type: "partition", parent: "orders", icon: "inbox" },
+    { id: "pb", label: "cust-2", type: "partition", parent: "orders", icon: "inbox" },
+  ]}
+  links={[{ from: "api", to: "orders", label: "reads & writes" }]}
+  caption="An account holds databases, a database holds containers, and a container spreads its documents across partitions by the key you pick. A binding gives the Function a data role on one container."
+/>
 
 ## Create a container
 

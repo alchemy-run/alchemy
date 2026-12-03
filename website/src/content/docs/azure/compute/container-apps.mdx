@@ -3,6 +3,8 @@ title: Container Apps
 description: Run an Effect program as an Azure Container App or Container Apps job — no Docker, scale to zero, KEDA event sources, schedules, and bindings that grant roles to its managed identity.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 `Azure.ContainerApps.ContainerApp` runs your Effect program in a
 container. Alchemy bundles the program, builds an image in an Azure
 Container Registry it creates, and runs it with a system-assigned managed
@@ -11,6 +13,23 @@ and KEDA scaling, and it scales to zero by default.
 
 `Azure.ContainerApps.Job` runs a program to completion instead: on
 demand, on a cron schedule, or when a queue has messages.
+
+<Tree
+  areas={["env acr"]}
+  phoneAreas={["env", "acr"]}
+  colGap={5}
+  nodes={[
+    { id: "env", label: "Env", type: "managed environment", icon: "folder", areas: ["api", "report"] },
+    { id: "api", label: "Api", type: "Container App · HTTPS", parent: "env", tone: "accent", icon: "server" },
+    { id: "report", label: "Report", type: "Container Apps job", parent: "env", icon: "server" },
+    { id: "acr", label: "registry", type: "Azure Container Registry", icon: "package" },
+  ]}
+  links={[
+    { from: "api", to: "acr", label: "pulls image" },
+    { from: "report", to: "acr", label: "pulls image" },
+  ]}
+  caption="Apps and jobs share a managed environment. Each runs an image Alchemy built from your program in a registry it creates, pulled with a pull-only registry token."
+/>
 
 :::caution[The app scales to zero]
 With no replica running, the first request waits for a cold start (image
