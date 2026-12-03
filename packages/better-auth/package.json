@@ -84,7 +84,7 @@
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@better-auth/drizzle-adapter": "catalog:",
-    "@cloudflare/workers-types": "catalog:",
+    "@cloudflare/workers-types": "catalog:cloudflare-peer",
     "@distilled.cloud/aws": "workspace:*",
     "@neondatabase/serverless": "catalog:",
     "alchemy": "workspace:*",

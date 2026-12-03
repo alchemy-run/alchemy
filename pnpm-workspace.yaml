@@ -275,7 +275,7 @@ catalogs:
   # SvelteKit requires the TypeScript JavaScript compiler API.
   typescript-classic:
     typescript: "6.0.3"
-  # Type-only peer of @alchemy.run/cloudflare; types are additive, so any 5.x works.
+  # Type-only peer of @alchemy.run/cloudflare and @alchemy.run/better-auth; types are additive, so any 5.x works.
   cloudflare-peer:
     "@cloudflare/workers-types": "^5.0.0"
   # Compatibility ranges used by published optional peer dependencies.

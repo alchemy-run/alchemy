@@ -1055,6 +1055,58 @@ describe.concurrent(
       { tags: ["live"] },
     );
 
+    // #4040: a binding to a resource created in the same deploy leaves the
+    // Worker's props unresolved at plan time. An explicit rename must still
+    // replace the Worker instead of updating it under its old name.
+    test.provider(
+      "renaming replaces the worker while its bindings are unresolved",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const nameV1 = testName("alchemy-test-worker-rename-a");
+          const nameV2 = testName("alchemy-test-worker-rename-b");
+
+          yield* stack.destroy();
+
+          const v1 = yield* stack.deploy(
+            Effect.gen(function* () {
+              const kv = yield* Cloudflare.KV.Namespace("RenameKvA");
+              return yield* Cloudflare.Worker("RenamedWorker", {
+                main,
+                name: nameV1,
+                workersDev: false,
+                compatibility: { date: "2024-01-01" },
+                env: { KV: kv },
+              });
+            }),
+          );
+          expect(v1.workerName).toEqual(nameV1);
+
+          const program = Effect.gen(function* () {
+            yield* Cloudflare.KV.Namespace("RenameKvA");
+            const kv = yield* Cloudflare.KV.Namespace("RenameKvB");
+            return yield* Cloudflare.Worker("RenamedWorker", {
+              main,
+              name: nameV2,
+              workersDev: false,
+              compatibility: { date: "2024-01-01" },
+              env: { KV: kv },
+            });
+          });
+          const plan = yield* stack.plan(program);
+          expect(plan.resources.RenamedWorker!.action).toEqual("replace");
+
+          const v2 = yield* stack.deploy(program);
+          expect(v2.workerName).toEqual(nameV2);
+          yield* expectWorkerExists(nameV2, accountId);
+          yield* waitForWorkerToBeDeleted(nameV1, accountId);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(nameV2, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"] },
+    );
+
     // #2198: unresolved props bypass the plan probe, and the self-binding forces
     // precreate. A binding-only cycle with resolved props would not test this path.
     for (const scopedAdopt of [undefined, false]) {
