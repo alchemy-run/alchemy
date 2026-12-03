@@ -299,6 +299,16 @@ export interface FunctionCommonProps extends PlatformProps {
   domain?: FunctionDomain;
   functionName?: string;
   /**
+   * ARN of an IAM managed policy to set as the permissions boundary of the
+   * execution role Alchemy creates. Required when the deploying principal may
+   * only create roles under a boundary (an `iam:PermissionsBoundary`
+   * condition on `iam:CreateRole`).
+   *
+   * Set on create, and on an existing role whose boundary differs. Removing
+   * the prop leaves the current boundary in place.
+   */
+  permissionsBoundary?: string;
+  /**
    * Instruction set architecture for the Lambda function.
    */
   architecture?: FunctionArchitecture;
@@ -2025,10 +2035,12 @@ export const FunctionProvider = () =>
         id,
         roleName,
         vpc,
+        permissionsBoundary,
       }: {
         id: string;
         roleName: string;
         vpc?: FunctionProps["vpc"];
+        permissionsBoundary?: string;
       }) {
         yield* Effect.logDebug(`creating role ${id}`);
         const tags = yield* createInternalTags(id);
@@ -2059,12 +2071,23 @@ export const FunctionProvider = () =>
                 ],
               }),
               Tags: createTagsList(tags),
+              PermissionsBoundary: permissionsBoundary,
             })
             .pipe(
               Effect.catchTag("EntityAlreadyExistsException", () =>
                 iam.getRole({ RoleName: roleName }),
               ),
             );
+        }
+
+        if (
+          permissionsBoundary !== undefined &&
+          role.Role.PermissionsBoundary?.PermissionsBoundaryArn !== permissionsBoundary
+        ) {
+          yield* iam.putRolePermissionsBoundary({
+            RoleName: roleName,
+            PermissionsBoundary: permissionsBoundary,
+          });
         }
 
         yield* Effect.logDebug(`attaching policy ${id}`);
@@ -3544,6 +3567,7 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
+            permissionsBoundary: news.permissionsBoundary,
           });
           yield* syncLogGroupGuard({ roleName, functionName });
           yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
@@ -3613,6 +3637,7 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
+            permissionsBoundary: news.permissionsBoundary,
           });
           const roleArn = ensuredRole.Role.Arn ?? output?.roleArn;
           yield* syncLogGroupGuard({ roleName, functionName });

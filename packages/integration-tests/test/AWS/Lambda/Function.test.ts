@@ -446,6 +446,59 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:logs", "live"], timeout: 180_000 },
 );
 
+test.provider(
+  "sets and updates the execution role's permissions boundary",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const boundaryDocument = (action: string) => ({
+        Version: "2012-10-17" as const,
+        Statement: [{ Effect: "Allow" as const, Action: [action], Resource: ["*"] }],
+      });
+
+      const deploy = (boundary: "first" | "second") =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const first = yield* AWS.IAM.Policy("BoundaryFirst", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const second = yield* AWS.IAM.Policy("BoundarySecond", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const fn = yield* AWS.Lambda.Function("BoundaryFn", {
+              main: timeoutHandlerPath,
+              handler: "handler",
+              isExternal: true,
+              functionUrl: false,
+              permissionsBoundary: (boundary === "first" ? first : second).policyArn,
+            });
+            return {
+              roleName: fn.roleName,
+              first: first.policyArn,
+              second: second.policyArn,
+            };
+          }),
+        );
+
+      const boundaryOf = (roleName: string) =>
+        iam
+          .getRole({ RoleName: roleName })
+          .pipe(Effect.map((role) => role.Role.PermissionsBoundary?.PermissionsBoundaryArn));
+
+      const created = yield* deploy("first");
+      expect(yield* boundaryOf(created.roleName)).toBe(created.first);
+
+      const updated = yield* deploy("second");
+      expect(updated.roleName).toBe(created.roleName);
+      expect(yield* boundaryOf(updated.roleName)).toBe(updated.second);
+
+      yield* stack.destroy();
+      yield* assertRoleDeleted(created.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:iam", "live"], timeout: 180_000 },
+);
+
 // Roles deployed by older Alchemy versions have no guard; the next deploy
 // adds it (and creates the log group if Lambda never did).
 test.provider(
