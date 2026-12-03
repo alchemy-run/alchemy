@@ -69,9 +69,35 @@ export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
 }) {}
 ```
 
-## Specify it as stories, then prove it
+## Specify it as stories
 
-A [story](https://alchemy.run/domain/story) like the one above is a test in the model's own terms: given this history, when this command, then these events. It reads like the requirement it came from, and fails if anything happens that it doesn't account for.
+A [story](https://alchemy.run/domain/story) is a test in the model's own terms: given this history, when this command, then these events. It reads like the requirement it came from, and fails if anything happens that it doesn't account for. It runs the real model in memory, policies and sagas included:
+
+```typescript
+it.effect("a risky withdrawal freezes the account", () =>
+  story(
+    Story.given(
+      account,
+      new AccountOpened({ owner: "sam" }),
+      new MoneyDeposited({ amount: 90_000, balanceAfter: 90_000 }),
+    ),
+    Story.when(account, new WithdrawMoney({ amount: 60_000 })),
+    Story.then(
+      account,
+      new MoneyWithdrawn({ amount: 60_000, balanceAfter: 30_000 }),
+    ),
+    // the fraud policy asks the scoring service; the story answers
+    Story.call(FraudCheck.score, { accountId: account.id, amount: 60_000 }),
+    Story.succeed(FraudCheck.score, { risk: 0.95 }),
+    Story.then(
+      account,
+      new AccountFrozen({ reason: "fraud risk 0.95", by: system("FraudReview") }),
+    ),
+  ),
+);
+```
+
+## Prove it
 
 A story tests the cases you thought of. An [invariant](https://alchemy.run/domain/verifying-models) is a predicate that must hold in every case. One test proves each aggregate's invariants for every state and every input, then explores every short sequence of commands for one that breaks a rule.
 
