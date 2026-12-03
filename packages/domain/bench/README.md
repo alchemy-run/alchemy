@@ -72,8 +72,8 @@ For each of thirteen fixture models and the example bank:
 
 | | |
 | --- | --- |
-| Rules proved | 21 of 41 |
-| Rules settled | 27 of 41 |
+| Rules proved, of the 31 a proof could be had of | 27 |
+| Rules settled, of 42 | 29 |
 | Rules a search broke, as written to | 8 |
 | Rules true, and checked only to a depth | 3 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
