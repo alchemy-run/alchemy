@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/formal-effect",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Symbolic execution of Effect programs: read a program's source, take every path it can, and prove what holds on each with an SMT solver.",
   "keywords": [
     "effect",
