@@ -15,6 +15,19 @@ export class CredentialBrokerProvisioningFailed extends Data.TaggedError(
   message: string;
 }> {}
 
+/**
+ * An SDK input shape with every sensitive field (the SDK types those as
+ * `string | Redacted<string>`) narrowed to `Redacted<string>`, so a client
+ * secret or a custom token parameter can't be passed as a plain string.
+ */
+export type RedactedSecrets<T> = T extends string | number | boolean | Date | null | undefined
+  ? T
+  : {
+      [K in keyof T]: Redacted.Redacted<string> extends T[K]
+        ? Exclude<T[K], string>
+        : RedactedSecrets<T[K]>;
+    };
+
 /** Statuses of an asynchronous create, update or delete that is still running. */
 export const isTransitional = (status: string): boolean =>
   status === "CREATING" || status === "UPDATING" || status === "DELETING";

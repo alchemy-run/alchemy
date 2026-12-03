@@ -4,11 +4,12 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { CredentialProvider } from "./CredentialProvider.ts";
+import type { RedactedSecrets } from "./internal.ts";
 
-export interface GetOAuthTokenRequest extends Omit<
-  credentialbroker.GetOAuthTokenRequest,
-  "credentialProviderArn"
-> {}
+/** The request, with `customParameters` values `Redacted`. */
+export type GetOAuthTokenRequest = RedactedSecrets<
+  Omit<credentialbroker.GetOAuthTokenRequest, "credentialProviderArn">
+>;
 
 export interface GetOAuthTokenResponse extends Omit<
   credentialbroker.GetOAuthTokenResponse,

@@ -16,6 +16,7 @@ import {
   fingerprint,
   isTransitional,
   readCredentialBrokerTags,
+  type RedactedSecrets,
   retryWhileConflict,
   syncCredentialBrokerTags,
 } from "./internal.ts";
@@ -30,9 +31,10 @@ export type SecretReference = control.SecretReference;
  * Configuration of an OAuth provider: the grant types it allows, the vendor
  * (GitHub, Google, Cognito, Microsoft, Atlassian, Okta, Slack, Salesforce,
  * LinkedIn or a custom authorization server) and its client credentials.
- * Passed to the Credential Broker API unchanged.
+ * Client secrets are `Redacted`; otherwise it is passed to the Credential
+ * Broker API unchanged.
  */
-export type OAuthConfiguration = control.OAuthCredentialProviderConfigurationInput;
+export type OAuthConfiguration = RedactedSecrets<control.OAuthCredentialProviderConfigurationInput>;
 
 export interface CredentialProviderProps {
   /**
