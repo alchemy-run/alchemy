@@ -1,0 +1,104 @@
+import * as Explore from "@alchemy.run/domain/Explore";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import type * as Api from "../src/Api.ts";
+import type * as Model from "../src/Model.ts";
+import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
+import { Chores, ChoresApi } from "./fixtures/Chore.model.ts";
+import { Club, ClubApi } from "./fixtures/Club.model.ts";
+import { Kiosk, KioskApi } from "./fixtures/Kiosk.model.ts";
+import { Ladder, LadderApi } from "./fixtures/Ladder.model.ts";
+import { Mall, MallApi } from "./fixtures/Mall.model.ts";
+import { Roster, RosterApi } from "./fixtures/Roster.model.ts";
+import { Safe, SafeApi } from "./fixtures/Safe.model.ts";
+import { Shop, ShopApi } from "./fixtures/Shop.model.ts";
+import { Tally, TallyApi } from "./fixtures/Tally.model.ts";
+import { Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
+import { Tills, TillsApi } from "./fixtures/Till.model.ts";
+
+// Two sequences of as many commands that leave the same model are followed by
+// the same things, so only the first is run further. Nothing a search finds
+// may depend on that: each model here is searched both ways.
+
+const explore = (model: Model.Any, api: Api.Any, file: string, depth: number, merge: boolean) =>
+  Explore.report(model, {
+    source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+    apis: [api],
+    depth,
+    merge,
+  });
+
+/** What a search found, without the values the solver happened to pick. */
+const found = (report: Explore.ModelReport) => ({
+  complete: report.complete,
+  invariants: report.invariants.map((rule) => [rule.aggregate, rule.name, rule.broken?.length]),
+  rules: report.rules.map((rule) => [rule.name, rule.broken?.length]),
+  eventually: report.eventually.map((rule) => [rule.name, rule.broken?.length]),
+  sometimes: report.sometimes.map((rule) => [rule.name, rule.reached?.length]),
+  outcomes: report.outcomes.map((outcome) => [
+    outcome.aggregate,
+    outcome.command,
+    outcome.kind,
+    outcome.tag,
+    outcome.story?.length,
+  ]),
+  reached: report.reached.map((state) => [state.aggregate, state.tag, state.story?.length]),
+  endings: report.endings.map((ending) => [ending.saga, ending.ending, ending.story?.length]),
+  failures: report.failures.map((failure) => [failure.policy, failure.tag]),
+  followed: report.followed,
+  idle: report.idle,
+  systems: report.systems,
+  repeated: report.repeated,
+  sagas: report.sagas,
+  unstarted: report.unstarted,
+  unread: report.unread.length,
+  disagreements: report.disagreements,
+});
+
+const models: ReadonlyArray<readonly [Model.Any, Api.Any, string, number]> = [
+  [Ladder, LadderApi, "Ladder", 6],
+  [Tally, TallyApi, "Tally", 3],
+  [Tickets, TicketsApi, "Ticket", 3],
+  [Booking, BookingApi, "Booking", 3],
+  [Chores, ChoresApi, "Chore", 4],
+  [Club, ClubApi, "Club", 5],
+  [Kiosk, KioskApi, "Kiosk", 6],
+  [Mall, MallApi, "Mall", 4],
+  [Roster, RosterApi, "Roster", 6],
+  [Safe, SafeApi, "Safe", 4],
+  [Shop, ShopApi, "Shop", 3],
+  [Tills, TillsApi, "Till", 4],
+];
+
+it.effect(
+  "a search that merges sequences finds what one that runs every sequence finds",
+  () =>
+    Effect.gen(function* () {
+      let merged = 0;
+      for (const [model, api, file, depth] of models) {
+        const every = yield* explore(model, api, file, depth, false);
+        const some = yield* explore(model, api, file, depth, true);
+        expect(every.merged, file).toBe(0);
+        expect(found(some), file).toEqual(found(every));
+        expect(some.sequences, file).toBeLessThanOrEqual(every.sequences);
+        merged += some.merged;
+      }
+      expect(merged).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+it.effect(
+  "a rule five commands break is found among far fewer sequences",
+  () =>
+    Effect.gen(function* () {
+      const every = yield* explore(Ladder, LadderApi, "Ladder", 7, false);
+      const some = yield* explore(Ladder, LadderApi, "Ladder", 7, true);
+      expect(every.rules[0]?.broken).toHaveLength(5);
+      expect(some.rules[0]?.broken).toHaveLength(5);
+      // Climbing then resting leaves a climber where resting then climbing does.
+      expect(some.sequences * 2).toBeLessThan(every.sequences);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);

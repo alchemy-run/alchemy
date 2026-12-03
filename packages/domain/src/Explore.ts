@@ -120,6 +120,14 @@ export interface ModelOptions extends Source.Reading {
     /** @default 1 */
     readonly seed?: number;
   };
+  /**
+   * Run a sequence no further when an earlier one of as many commands left
+   * the same model: the same instances, views, sagas and schedules, with the
+   * same required of their inputs. What follows one follows the other, so
+   * nothing is missed. `false` runs every sequence on.
+   * @default true
+   */
+  readonly merge?: boolean;
   /** What `check` passes with, though it leaves part of the search undone. */
   readonly allow?: {
     /** Pass when the search stops at its budget before every sequence is run. */
@@ -259,6 +267,7 @@ const reportModel = (
           length: options.walks?.length ?? 12,
           seed: options.walks?.seed ?? 1,
         },
+        merge: options.merge ?? true,
       },
     );
     const made: ModelReport = {

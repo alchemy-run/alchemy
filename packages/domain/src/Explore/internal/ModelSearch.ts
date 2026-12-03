@@ -125,6 +125,11 @@ export interface Found {
   readonly sequences: number;
   /** The states whose invariants were checked. */
   readonly states: number;
+  /**
+   * The sequences not run further, because each left the model as an earlier
+   * one of as many commands did: what follows one follows the other.
+   */
+  readonly merged: number;
   readonly truncated: boolean;
   /** The most commands in a sequence for which every sequence was run. */
   readonly complete: number;
@@ -284,6 +289,8 @@ export interface Options {
   };
   /** Longer sequences to run after every short one: how many, of how many commands, from which seed. */
   readonly walks: { readonly count: number; readonly length: number; readonly seed: number };
+  /** Run a sequence no further when an earlier one of as many commands left the same model. */
+  readonly merge: boolean;
 }
 
 /** A model, as far as the explorer reads it. */
@@ -1354,6 +1361,7 @@ export const search = Effect.fn(function* (
     const look = (name: string) => looked.set(name, (looked.get(name) ?? 0) + 1);
     let unsettled = 0;
     let sequences = 0;
+    let merged = 0;
     let truncated = false;
 
     /**
@@ -3544,6 +3552,184 @@ export const search = Effect.fn(function* (
         ),
       });
 
+    /**
+     * What a sequence left, as text: two sequences with the same text left the
+     * same model, and whatever follows one follows the other. `undefined`
+     * where the text would not say everything, and the sequence is its own.
+     *
+     * It holds everything a later command can read: each instance with the
+     * events it recorded, the views, what projections were given, the answers
+     * of external systems, the sagas, the schedules, and what the path
+     * requires of the inputs those are made of. An input a state does not
+     * hold, and that nothing ties to one it holds, is left out: no later
+     * command can tell what it was.
+     */
+    const identities = new WeakMap<object, number>();
+    let known = 0;
+    const identity = (held: object): string => {
+      if (!identities.has(held)) identities.set(held, known++);
+      return `#${identities.get(held)}`;
+    };
+    const left = (next: Open): string | undefined => {
+      const run = next.run;
+      // A function the prover does not read is one symbol every use of it shares.
+      if (run.applications.size > 0 || run.tests.size > 0) return undefined;
+      for (const declaration of run.declarations.values())
+        if (!declaration.startsWith("(declare-const ")) return undefined;
+
+      // Two inputs a condition says are equal are one input: the later gives way to the earlier.
+      const order = new Map<string, number>();
+      for (const name of run.declarations.keys()) order.set(name, order.size);
+      const alias = new Map<string, string>();
+      const find = (name: string): string => {
+        let at = name;
+        for (let to = alias.get(at); to !== undefined; to = alias.get(at)) at = to;
+        return at;
+      };
+      const rest: Array<string> = [];
+      for (const condition of run.conditions) {
+        const match = /^\(= (\|[^|]+\|) (\|[^|]+\|)\)$/.exec(condition);
+        const [a, b] = match ? [find(match[1]!), find(match[2]!)] : [undefined, undefined];
+        if (
+          a === undefined ||
+          b === undefined ||
+          !order.has(a) ||
+          !order.has(b) ||
+          run.bigs.has(a) !== run.bigs.has(b)
+        ) {
+          rest.push(condition);
+          continue;
+        }
+        if (a === b) continue;
+        const [early, late] = order.get(a)! < order.get(b)! ? [a, b] : [b, a];
+        alias.set(late, early);
+      }
+      // A formula with each input that gave way written as the one it gave way to. Text in quotes is a string.
+      const rewrite = (formula: string): string =>
+        alias.size === 0
+          ? formula
+          : formula.replace(/"(?:[^"]|"")*"|\|[^|]+\|/g, (token) =>
+              token.startsWith('"') ? token : find(token),
+            );
+
+      const within = new Set<object>();
+      const write = (held: unknown): string => {
+        if (held === null) return "null";
+        if (typeof held === "string") return JSON.stringify(held);
+        if (typeof held === "bigint") return `${held}n`;
+        if (typeof held === "function") return identity(held);
+        if (typeof held === "symbol") return held.description ?? "";
+        if (typeof held !== "object") return `${held as number | boolean | undefined}`;
+        if (within.has(held)) throw new Error("a value that holds itself");
+        within.add(held);
+        try {
+          if (Array.isArray(held)) return `[${held.map(write).join(",")}]`;
+          if (held instanceof Map)
+            return `map(${[...held].map(([key, value]) => `${write(key)}=>${write(value)}`).join(",")})`;
+          if (held instanceof Set) return `set(${[...held].map(write).join(",")})`;
+          const proto = Object.getPrototypeOf(held);
+          // Anything that is not plain data is itself: a class, a schema, a node of the source.
+          if (proto !== Object.prototype && proto !== null) return identity(held);
+          const fields = held as Record<string, unknown>;
+          const keys = Object.keys(fields);
+          // A term of the solver.
+          if (
+            keys.length === 2 &&
+            typeof fields.sort === "string" &&
+            typeof fields.text === "string"
+          )
+            return `<${fields.sort} ${rewrite(fields.text)}>`;
+          return `{${keys
+            .filter((key) => fields[key] !== undefined)
+            .map((key) =>
+              // The schema of an input and the source it was read at are themselves.
+              (key === "ast" || key === "node" || key === "env" || key === "module") &&
+              typeof fields[key] === "object" &&
+              fields[key] !== null
+                ? `${key}:${identity(fields[key])}`
+                : `${key}:${write(fields[key])}`,
+            )
+            .join(",")}}`;
+        } finally {
+          within.delete(held);
+        }
+      };
+
+      const last = next.trail.at(-1);
+      let state: string;
+      try {
+        state = write({
+          length: next.length,
+          instances: next.instances.map((instance, index) => ({
+            agg: instance.agg.name,
+            id: instance.id,
+            state: instance.state,
+            version: instance.version,
+            // A rule of the model can read what each instance recorded.
+            events: next.trail.flatMap((entry) =>
+              entry.decided
+                ? entry.decided.parts.flatMap((part) =>
+                    part.instance === index ? part.events : [],
+                  )
+                : entry.instance === index && entry.applied._tag === "Changed"
+                  ? entry.applied.events
+                  : [],
+            ),
+          })),
+          views: next.views.map((slot) => ({ view: slot.view, key: slot.key, state: slot.state })),
+          fed: next.fed,
+          calls: next.calls,
+          receipts: next.receipts,
+          armed: next.armed,
+          decisions: next.decisions,
+          sagas: next.sagas,
+          timers: next.timers,
+          // The time of the last command: the next is no earlier.
+          now: last ? Smt.symbol(`${last.label}now`) : "",
+          lists: run.lists,
+          bounds: run.bounds,
+          orders: run.orders,
+        });
+      } catch {
+        return undefined;
+      }
+
+      const symbols = (formula: string): ReadonlyArray<string> =>
+        (formula.match(/"(?:[^"]|"")*"|\|[^|]+\|/g) ?? []).filter((token) => token.startsWith("|"));
+      const held = new Set(symbols(state));
+      const conditions = [...new Set(rest.map(rewrite))];
+      // An input written as itself, where only its term would have been rewritten, is still tied to the one it gave way to.
+      for (const name of held) {
+        const to = find(name);
+        if (to !== name) conditions.push(`(= ${name} ${to})`);
+      }
+      // What the path requires of the inputs the state holds, and of any input tied to one of them.
+      const bearing = new Set<string>();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const condition of conditions) {
+          if (bearing.has(condition)) continue;
+          const names = symbols(condition);
+          if (!names.some((name) => held.has(name))) continue;
+          bearing.add(condition);
+          for (const name of names) held.add(name);
+          grew = true;
+        }
+      }
+      // Which of those inputs is a bigint: such a one has no largest value.
+      const bigs = [...held].filter((name) => run.bigs.has(name)).sort();
+      return `${state}\n${[...bearing].sort().join("\n")}\n${bigs.join(" ")}`;
+    };
+    const lefts = new Set<string>();
+    /** Whether an earlier sequence left what this one did. */
+    const met = (next: Open): boolean => {
+      const text = left(next);
+      if (text === undefined) return false;
+      if (lefts.has(text)) return true;
+      lefts.add(text);
+      return false;
+    };
+
     /** Every way one move can go from a sequence, with the reactions to it. */
     const play: (
       from: Open,
@@ -3726,7 +3912,10 @@ export const search = Effect.fn(function* (
           timers: played.timers,
           length: from.length + 1,
         };
-        if (feasible && canGoOn) longer.push(next);
+        // One that left the model as an earlier one did is not run further.
+        const again = options.merge && feasible && canGoOn && !ending && !pick && met(next);
+        if (again) merged++;
+        if (feasible && canGoOn && !again) longer.push(next);
         else sequences++;
         // What is still scheduled comes due, one after another, and the end is looked at.
         if (
@@ -3882,6 +4071,7 @@ export const search = Effect.fn(function* (
     const found: Found = {
       sequences,
       states,
+      merged,
       truncated,
       complete,
       invariants: [...broken.values()].map((entry) => ({
