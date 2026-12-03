@@ -93,7 +93,7 @@ test.provider(
           extendedLocation: missingCustomLocation(subscriptionId, group.resourceGroupName),
         })
         .pipe(Effect.flip);
-      expect(error._tag).toEqual("NotFound");
+      expect(error._tag).toEqual("ResourceNotFound");
       expect(error.message).toContain("could not be found");
       const getError = yield* getDataflowProfile(group.resourceGroupName, "probe", "probe").pipe(
         Effect.flip,

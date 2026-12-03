@@ -109,7 +109,7 @@ test.provider.skipIf(runWithDatadogUser)(
       const error = yield* stack
         .deploy(program({ monitoringStatus: "Enabled", tags: {} }))
         .pipe(Effect.flip);
-      expect(error._tag).toEqual("DatadogMonitorCreationFailed");
+      expect(error._tag).toEqual("DatadogMonitorCreationValidateFailed");
       yield* stack.destroy();
     }).pipe(logLevel),
   { tags, timeout: 300_000 },

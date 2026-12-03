@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { AsyncAciContainer, AsyncContainer } from "./fixtures/async-stack.ts";
 import EffectContainer from "./fixtures/effect-container.ts";
 
@@ -93,10 +94,18 @@ const pollOk = (url: string) => getOk(url, Schedule.spaced("10 seconds"), 30);
 const roleAssignmentsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
+    const page = {
+      // Every page: a filtered list can answer an empty first page with a
+      // `nextLink`.
+      value: Array.from(
+        yield* Stream.runCollect(
+          authorization.ListRoleAssignmentForSubscription.items({
+            subscriptionId,
+            _filter: `principalId eq '${principalId}'`,
+          }),
+        ),
+      ),
+    };
     return page.value
       .map(
         (a) =>

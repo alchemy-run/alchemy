@@ -2,6 +2,7 @@ import * as Azure from "@alchemy.run/azure";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { fixtureUuid } from "../fixture-ids.ts";
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,
@@ -16,7 +17,7 @@ export const subscription = Effect.map(Azure.AzureEnvironment.current, (env) => 
  * Fixture identity for pre-registering an Arc machine without an agent: a
  * fixed host ID and a PKCS#1 RSA public key (no private key kept).
  */
-export const fixtureVmId = "5a1e7c3d-9b2f-4d6a-8e4c-1f0b3a7d9e25";
+export const fixtureVmId = fixtureUuid("guestconfiguration-machine");
 export const fixturePublicKey =
   "MIIBCgKCAQEAqB72SMX+EJZIkpTSteGm7YVERSZMz/iBOpd0xkv3OBzHlJA1E4WbK5+gxu7Xr0boJ9nLvWacOWsxSeBaHggJnjnRGSV/AWt+VY6M8K1FGCqms7W8t3MrjuMuTr3UgLiqRXOY2QpnqPlIX6YDq5/+nsqi7btGHXvsmJ+0qKAv84NyFlS3f6lpgmNUgpAV+NMR95BBdYTGFqwVpIj1fnjXY/LVKYPCnN/6JMGUvSn4BdCbWUCam8Wi2kHVNl0jkdoGFL+Lq72uPydoHs+7N6bheshpPwdX0drvykvdEx3UaZYOApy8l20tZ69yJqPTSqfms+KUStMj30ZhgI2CBVke3wIDAQAB";
 

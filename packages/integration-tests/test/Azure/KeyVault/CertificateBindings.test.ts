@@ -14,6 +14,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import KvCertificatesFunction, { Vault } from "./fixtures/certificate-function.ts";
 import { IMPORT_PEM, IMPORT_X5T } from "./fixtures/certificate-pem.ts";
 import { signCsr } from "./fixtures/sign-csr.ts";
@@ -266,10 +267,18 @@ const listAll = (route: string, request: Record<string, unknown> = {}) =>
 const grantsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
+    const page = {
+      // Every page: a filtered list can answer an empty first page with a
+      // `nextLink`.
+      value: Array.from(
+        yield* Stream.runCollect(
+          authorization.ListRoleAssignmentForSubscription.items({
+            subscriptionId,
+            _filter: `principalId eq '${principalId}'`,
+          }),
+        ),
+      ),
+    };
     const grants: string[] = [];
     for (const assignment of page.value) {
       const scope = assignment.properties?.scope?.toLowerCase() ?? "";
@@ -483,7 +492,6 @@ describe(
           yield* deployerCreate("update-cert");
           const body = yield* call("UpdateCertificate", {
             certificateName: "update-cert",
-            certificateVersion: "",
             tags: { stage: "updated" },
           });
           expectOk(body);

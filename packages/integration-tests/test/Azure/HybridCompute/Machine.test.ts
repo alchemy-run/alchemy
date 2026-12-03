@@ -3,16 +3,11 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hybridcompute from "@distilled.cloud/azure/hybridcompute";
 import * as Effect from "effect/Effect";
-import {
-  fixturePublicKey,
-  fixtureVmId,
-  fixtureVmId2,
-  logLevel,
-  subscription,
-  tags,
-  waitGone,
-} from "./util.ts";
+import { fixtureUuid } from "../fixture-ids.ts";
+import { fixturePublicKey, logLevel, subscription, tags, waitGone } from "./util.ts";
 
+const fixtureVmId = fixtureUuid("hybridcompute-machine-a");
+const fixtureVmId2 = fixtureUuid("hybridcompute-machine-b");
 const { test } = Test.make({ providers: Azure.providers() });
 
 const getMachine = (resourceGroupName: string, machineName: string) =>

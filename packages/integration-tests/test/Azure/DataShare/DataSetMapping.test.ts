@@ -26,9 +26,13 @@ const getMapping = (
 const containerOf = (mapping: { properties?: unknown }) =>
   (mapping.properties as { containerName?: string }).containerName;
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Free Data Share objects + an empty Standard_LRS storage account; no
 // snapshot runs, so no data movement is billed. ~5-7 minutes.
-test.provider(
+test.provider.skip(
   "create, replace, and delete a container data set mapping",
   (stack) =>
     Effect.gen(function* () {

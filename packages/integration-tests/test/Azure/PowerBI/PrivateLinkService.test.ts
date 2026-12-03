@@ -76,7 +76,8 @@ test.provider.skip(
 
 // Ungated probe (no resources, $0): on a tenant without Power BI Private
 // Link the resource provider answers even the subscription-wide list with
-// 502 Bad Gateway. Skipped on a tenant that has it enabled.
+// 404 NotFound (502 Bad Gateway until late 2026). Skipped on a tenant that
+// has it enabled.
 test.provider.skipIf(runPaidOnly)(
   "the Power BI resource provider rejects a tenant without Private Link",
   () =>
@@ -86,7 +87,7 @@ test.provider.skipIf(runPaidOnly)(
           subscriptionId: yield* subscription,
         })
         .pipe(Retry.none, Effect.flip);
-      expect(error._tag).toEqual("BadGateway");
+      expect(error._tag).toEqual("NotFound");
     }).pipe(logLevel),
   { tags, timeout: 120_000 },
 );

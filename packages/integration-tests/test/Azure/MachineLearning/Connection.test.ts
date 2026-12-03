@@ -3,8 +3,14 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ml from "@distilled.cloud/azure/machinelearningservices";
 import * as Effect from "effect/Effect";
+import * as RedactedValue from "effect/Redacted";
 import { baseWorkspace, logLevel, subscription, tags, waitGone } from "./util.ts";
 
+/** JSON of a response with its secrets revealed (a bare Redacted is `{}`). */
+const revealedJson = (value: unknown) =>
+  JSON.stringify(value, (_key, field) =>
+    RedactedValue.isRedacted(field) ? RedactedValue.value(field) : field,
+  );
 const { test } = Test.make({ providers: Azure.providers() });
 
 const getConnection = (resourceGroupName: string, workspaceName: string, connectionName: string) =>
@@ -81,7 +87,7 @@ test.provider(
         workspaceName: workspace.workspaceName,
         connectionName: connection.connectionName,
       });
-      expect(JSON.stringify(secrets)).toContain("secret-2");
+      expect(revealedJson(secrets)).toContain("secret-2");
 
       // Replacement: a new auth type.
       const replaced = yield* stack.deploy(

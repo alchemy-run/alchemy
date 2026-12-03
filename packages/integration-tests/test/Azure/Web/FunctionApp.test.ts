@@ -14,6 +14,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { AsyncAppContainer, AsyncFunctionApp } from "./fixtures/async-function-app-stack.ts";
 import EffectFunctionApp, { AppStorage } from "./fixtures/effect-function-app.ts";
 
@@ -56,10 +57,18 @@ const appGone = (resourceGroupName: string, name: string) =>
 const roleAssignmentsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
+    const page = {
+      // Every page: a filtered list can answer an empty first page with a
+      // `nextLink`.
+      value: Array.from(
+        yield* Stream.runCollect(
+          authorization.ListRoleAssignmentForSubscription.items({
+            subscriptionId,
+            _filter: `principalId eq '${principalId}'`,
+          }),
+        ),
+      ),
+    };
     return page.value
       .map(
         (a) =>

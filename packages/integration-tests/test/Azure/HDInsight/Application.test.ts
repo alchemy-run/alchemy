@@ -104,7 +104,7 @@ test.provider(
         "missing-app",
       ).pipe(Effect.flip);
       // ARM's parent-not-found 404, typed by the SDK's 404 fallback.
-      expect(error._tag).toEqual("NotFound");
+      expect(error._tag).toEqual("ResourceNotFound");
       expect(error.message).toContain("could not be found");
 
       yield* stack.destroy();

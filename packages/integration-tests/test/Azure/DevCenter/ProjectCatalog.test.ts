@@ -4,9 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as devcenter from "@distilled.cloud/azure/devcenter";
 import * as Effect from "effect/Effect";
 import { runExpensive } from "../gates.ts";
-import { logLevel, subscription, tags, waitGone } from "./util.ts";
+import { logLevel, subscription, tags, waitGone, devCenters } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: devCenters, providers: Azure.providers() });
 
 const getProjectCatalog = (resourceGroupName: string, projectName: string, catalogName: string) =>
   Effect.gen(function* () {

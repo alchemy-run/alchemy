@@ -90,6 +90,12 @@ export interface Account extends Resource<
  * Accounts are free; Data Share bills per snapshot execution and data
  * moved.
  *
+ * :::caution[Retired for new accounts]
+ * Azure no longer creates Data Share accounts: a create fails with
+ * `DataShareAccountCreationRetired`. Existing accounts can still be adopted
+ * and managed. See https://learn.microsoft.com/azure/data-share/retirement.
+ * :::
+ *
  * :::caution
  * Changing `name`, `location`, or `resourceGroup` replaces the account. The
  * new account has a new managed identity and `principalId`.

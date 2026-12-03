@@ -88,7 +88,14 @@ test.provider(
       // In-place update of scopes.
       const updated = yield* stack.deploy(program({ scopes: "openid profile User.Read" }));
       expect(updated.connection!.connectionName).toEqual(first.connectionName);
-      const reobserved = yield* getConnection(rg, botName, first.connectionName);
+      // Reads trail the update by a few seconds.
+      const reobserved = yield* getConnection(rg, botName, first.connectionName).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("5 seconds"),
+          until: (c) => c.properties?.scopes === "openid profile User.Read",
+          times: 12,
+        }),
+      );
       expect(reobserved.properties?.scopes).toEqual("openid profile User.Read");
 
       // Renaming replaces the connection.

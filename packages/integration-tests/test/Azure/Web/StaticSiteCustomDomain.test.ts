@@ -70,7 +70,7 @@ test.provider(
       expect(domain.validationMethod).toEqual("dns-txt-token");
       expect(domain.validationToken?.length ?? 0).toBeGreaterThan(0);
       const observed = yield* getDomain(group.resourceGroupName, site.staticSiteName, FIRST);
-      expect(observed.properties?.validationToken).toEqual(domain.validationToken);
+      expect(reveal(observed.properties?.validationToken)).toEqual(domain.validationToken);
       // Nobody publishes the TXT record for example.com, so the domain stays
       // pending validation.
       expect(observed.properties?.status).toEqual("Validating");

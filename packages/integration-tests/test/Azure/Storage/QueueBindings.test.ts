@@ -12,6 +12,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { reveal } from "../secret.ts";
 import QueueFunction, {
   AclGetQueue,
@@ -233,10 +234,18 @@ const Q = "Microsoft.Storage/storageAccounts/queueServices";
 const grantsOf = (principalId: string, hostStorageAccount: string | undefined) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
+    const page = {
+      // Every page: a filtered list can answer an empty first page with a
+      // `nextLink`.
+      value: Array.from(
+        yield* Stream.runCollect(
+          authorization.ListRoleAssignmentForSubscription.items({
+            subscriptionId,
+            _filter: `principalId eq '${principalId}'`,
+          }),
+        ),
+      ),
+    };
     const grants: string[] = [];
     const customRoles: string[] = [];
     for (const assignment of page.value) {

@@ -23,9 +23,13 @@ const getDataSet = (
     });
   });
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Data Share objects are free; a Standard_LRS storage account with empty
 // containers costs nothing measurable. ~3-5 minutes (RBAC propagation).
-test.provider(
+test.provider.skip(
   "create, replace, and delete a container data set",
   (stack) =>
     Effect.gen(function* () {

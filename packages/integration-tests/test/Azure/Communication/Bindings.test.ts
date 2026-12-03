@@ -18,6 +18,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { runPaidOnly } from "../gates.ts";
 import CommunicationBindingsFunction, { Acs, Domain } from "./fixtures/function.ts";
 import { waitGone } from "./util.ts";
@@ -1016,10 +1017,18 @@ describe(
 const grantsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
+    const page = {
+      // Every page: a filtered list can answer an empty first page with a
+      // `nextLink`.
+      value: Array.from(
+        yield* Stream.runCollect(
+          authorization.ListRoleAssignmentForSubscription.items({
+            subscriptionId,
+            _filter: `principalId eq '${principalId}'`,
+          }),
+        ),
+      ),
+    };
     const grants: string[] = [];
     const customRoles: string[] = [];
     for (const assignment of page.value) {

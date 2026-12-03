@@ -5,7 +5,7 @@ import * as operationalinsights from "@distilled.cloud/azure/operationalinsights
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-
+import { reveal } from "../secret.ts";
 const { test } = Test.make({ providers: Azure.providers() });
 
 const getWorkspace = (resourceGroupName: string, workspaceName: string) =>
@@ -72,7 +72,7 @@ test.provider(
       });
       const primaryKey =
         first.primarySharedKey === undefined ? "" : Redacted.value(first.primarySharedKey);
-      expect(primaryKey).toEqual(keys.primarySharedKey);
+      expect(primaryKey).toEqual(reveal(keys.primarySharedKey));
       const observed = yield* getWorkspace(rg, first.workspaceName);
       expect(observed.properties?.provisioningState).toEqual("Succeeded");
       expect(observed.properties?.retentionInDays).toEqual(30);

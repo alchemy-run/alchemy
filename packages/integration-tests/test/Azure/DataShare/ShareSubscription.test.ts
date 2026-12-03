@@ -21,10 +21,14 @@ const getSubscription = (
     });
   });
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Free Data Share objects + an empty Standard_LRS storage account. The
 // invitation targets the deploying service principal, which accepts it.
 // ~4-6 minutes.
-test.provider(
+test.provider.skip(
   "accept, replace, and delete a share subscription",
   (stack) =>
     Effect.gen(function* () {

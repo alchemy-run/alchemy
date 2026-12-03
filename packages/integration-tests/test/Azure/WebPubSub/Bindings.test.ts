@@ -784,10 +784,18 @@ describe(
             "user/send/action",
           ].sort();
           const observe = Effect.gen(function* () {
-            const page = yield* authorization.ListRoleAssignmentForSubscription({
-              subscriptionId,
-              _filter: `principalId eq '${out.principalId}'`,
-            });
+            const page = {
+              // Every page: a filtered list can answer an empty first page with a
+              // `nextLink`.
+              value: Array.from(
+                yield* Stream.runCollect(
+                  authorization.ListRoleAssignmentForSubscription.items({
+                    subscriptionId,
+                    _filter: `principalId eq '${out.principalId}'`,
+                  }),
+                ),
+              ),
+            };
             const grants: { scope: string; actions: string[]; dataActions: string[] }[] = [];
             for (const assignment of page.value) {
               const role = yield* authorization.GetRoleDefinition({

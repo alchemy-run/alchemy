@@ -32,8 +32,6 @@ export const waitGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
  * a fixed host ID and a PKCS#1 RSA public key (generated once, no private
  * key kept).
  */
-export const fixtureVmId = "3f2c1a9e-5b7d-4e8a-9c21-7d6e5f4a3b2c";
-export const fixtureVmId2 = "8d4b6c2a-1e3f-4a5b-9c7d-2e1f0a9b8c7d";
 export const fixturePublicKey =
   "MIIBCgKCAQEAqB72SMX+EJZIkpTSteGm7YVERSZMz/iBOpd0xkv3OBzHlJA1E4WbK5+gxu7Xr0boJ9nLvWacOWsxSeBaHggJnjnRGSV/AWt+VY6M8K1FGCqms7W8t3MrjuMuTr3UgLiqRXOY2QpnqPlIX6YDq5/+nsqi7btGHXvsmJ+0qKAv84NyFlS3f6lpgmNUgpAV+NMR95BBdYTGFqwVpIj1fnjXY/LVKYPCnN/6JMGUvSn4BdCbWUCam8Wi2kHVNl0jkdoGFL+Lq72uPydoHs+7N6bheshpPwdX0drvykvdEx3UaZYOApy8l20tZ69yJqPTSqfms+KUStMj30ZhgI2CBVke3wIDAQAB";
 

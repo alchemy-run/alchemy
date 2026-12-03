@@ -155,7 +155,7 @@ test.provider(
           },
         })
         .pipe(Effect.flip);
-      expect(putError._tag).toEqual("NotFound");
+      expect(putError._tag).toEqual("ResourceNotFound");
 
       yield* stack.destroy();
     }).pipe(logLevel),

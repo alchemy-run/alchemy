@@ -281,18 +281,27 @@ export const ApplicationPasswordProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      // Right after `addPassword` Graph can still answer
-      // `PasswordCredentialNotFound`; remove until the key is gone.
+      // Remove first, then confirm: a read can miss a key that exists (Graph
+      // replicas lag), so a read alone never proves the key is gone. Right
+      // after `addPassword` the remove can still answer
+      // `PasswordCredentialNotFound`; repeat until reads stop seeing it.
       const removeOnce = Effect.gen(function* () {
-        const found = yield* findPassword(output.applicationObjectId, output.keyId);
-        if (found === undefined) return "gone" as const;
         yield* applications
           .removePassword({ applicationId: output.applicationObjectId, keyId: output.keyId })
           .pipe(
             Effect.catchTag(["PasswordCredentialNotFound", "ResourceNotFound"], () => Effect.void),
           );
-        return "pending" as const;
-      });
+        const found = yield* findPassword(output.applicationObjectId, output.keyId);
+        return found === undefined ? ("gone" as const) : ("pending" as const);
+      }).pipe(
+        // Graph intermittently fails tenant reads ("Unable to read the
+        // company information from the directory").
+        Effect.retry({
+          while: (e) => e._tag === "DirectoryObjectNotFound",
+          schedule: Schedule.spaced("5 seconds"),
+          times: 6,
+        }),
+      );
       const last = yield* removeOnce.pipe(
         Effect.repeat({
           until: (state) => state === "gone",

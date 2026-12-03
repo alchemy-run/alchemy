@@ -153,7 +153,7 @@ test.provider(
           properties: { ownershipId: FIRST_ID },
         })
         .pipe(Effect.flip);
-      expect(error._tag).toEqual("NotFound");
+      expect(error._tag).toEqual("ResourceNotFound");
       expect(error.message).toContain("parent resource");
 
       yield* stack.destroy();

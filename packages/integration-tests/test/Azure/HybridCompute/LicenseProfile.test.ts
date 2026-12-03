@@ -3,17 +3,18 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hybridcompute from "@distilled.cloud/azure/hybridcompute";
 import * as Effect from "effect/Effect";
+import { fixtureUuid } from "../fixture-ids.ts";
 import { runPaidOnly } from "../gates.ts";
 import {
   connectedWindowsMachine,
   fixturePublicKey,
-  fixtureVmId,
   logLevel,
   subscription,
   tags,
   waitGone,
 } from "./util.ts";
 
+const fixtureVmId = fixtureUuid("hybridcompute-licenseprofile");
 const { test } = Test.make({ providers: Azure.providers() });
 
 const [resourceGroup = "", machineName = ""] = connectedWindowsMachine ?? [];

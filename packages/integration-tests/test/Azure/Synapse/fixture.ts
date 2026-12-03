@@ -12,7 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 export const LOCATION = "centralus";
 
 /**
- * The free trial caps Synapse workspaces per subscription (a third
+ * The subscription caps Synapse workspaces (a third
  * concurrent create fails with `WorkspaceCreateOrUpdateApiFailed`: "Reached
  * the maximum number of Synapse workspaces"). Tests that create a workspace
  * hold one slot for their whole body.
@@ -22,6 +22,13 @@ const workspaceSlots = Semaphore.makeUnsafe(2);
 /** Run a test body while holding one Synapse workspace slot. */
 export const withWorkspaceSlot = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   workspaceSlots.withPermits(1)(self);
+
+/**
+ * A fixture suite's workspace outlives any one test: take a slot before its
+ * `beforeAll` deploy and give it back after its `afterAll` destroy.
+ */
+export const takeWorkspaceSlot = workspaceSlots.take(1);
+export const releaseWorkspaceSlot = workspaceSlots.release(1);
 
 /** Deterministic test password (the workspace is torn down by every test). */
 export const PASSWORD = Redacted.make("Alchemy!Synapse-Test-2026");

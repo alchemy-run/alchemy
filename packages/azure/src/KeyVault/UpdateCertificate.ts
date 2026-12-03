@@ -6,7 +6,7 @@ import type { Vault } from "./Vault.ts";
 
 /**
  * Update the attributes and tags of a certificate version in a Key Vault
- * (`certificateVersion: ""` updates the latest version).
+ * (omit `certificateVersion` to update the latest version).
  *
  * Binding assigns a custom role with only
  * `Microsoft.KeyVault/vaults/certificates/update/action` (one role
@@ -34,7 +34,6 @@ import type { Vault } from "./Vault.ts";
  *       fetch: Effect.gen(function* () {
  *         const cert = yield* updateCertificate({
  *           certificateName: "api-tls",
- *           certificateVersion: "",
  *           tags: { rotated: "true" },
  *         });
  *         return yield* HttpServerResponse.json({ tags: cert.tags });

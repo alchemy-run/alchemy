@@ -1,7 +1,6 @@
 import { Retry as AzureRetry } from "@distilled.cloud/azure/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
-import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -99,6 +98,7 @@ import * as HybridContainerServiceProviders from "./HybridContainerService/Provi
 import * as HybridKubernetesProviders from "./HybridKubernetes/Providers.ts";
 import * as HybridNetworkProviders from "./HybridNetwork/Providers.ts";
 import * as ImageBuilderProviders from "./ImageBuilder/Providers.ts";
+import * as AzureDeployRetry from "./internal/Retry.ts";
 import * as IoTProviders from "./IoT/Providers.ts";
 import * as IoTHubProviders from "./IoTHub/Providers.ts";
 import * as IoTOperationsProviders from "./IoTOperations/Providers.ts";
@@ -353,7 +353,7 @@ const azureLive = Layer.mergeAll(
 ).pipe(
   // Retry throttling (Storage's write limits, a busy server farm) and other
   // transient errors with the shared deploy policy.
-  Layer.provideMerge(Layer.succeed(AzureRetry, DeployRetry.policy)),
+  Layer.provideMerge(Layer.succeed(AzureRetry, AzureDeployRetry.policy)),
   Layer.provideMerge(AzureAuth),
   Layer.provideMerge(ProfileStoreLive),
   Layer.provideMerge(CredentialsStoreLive),

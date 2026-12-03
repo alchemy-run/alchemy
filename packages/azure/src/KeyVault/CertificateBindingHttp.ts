@@ -150,7 +150,7 @@ export const makeReadCertificatesClient = Effect.gen(function* () {
       return yield* getCertificate({
         vaultBaseUrl,
         certificateName,
-        certificateVersion: version ?? "",
+        certificateVersion: version,
       }).pipe(Effect.catchTag("CertificateNotFound", () => Effect.succeed(undefined)));
     }),
     policy: Effect.fn(`${address.tag}.policy`)(function* (certificateName: string) {
@@ -212,7 +212,7 @@ export const makeWriteCertificatesClient = Effect.gen(function* () {
         ...rest,
         vaultBaseUrl,
         certificateName,
-        certificateVersion: version ?? "",
+        certificateVersion: version,
       });
     }),
     updatePolicy: Effect.fn(`${address.tag}.updatePolicy`)(function* (

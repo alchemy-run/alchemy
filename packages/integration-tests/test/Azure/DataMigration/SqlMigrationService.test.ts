@@ -5,7 +5,7 @@ import * as datamigration from "@distilled.cloud/azure/datamigration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-
+import { reveal } from "../secret.ts";
 const { test } = Test.make({ providers: Azure.providers() });
 
 const getService = (resourceGroupName: string, sqlMigrationServiceName: string) =>
@@ -69,7 +69,7 @@ test.provider(
       const keys = yield* listKeys(rg, service.sqlMigrationServiceName);
       const authKey1 = service.authKey1 === undefined ? "" : Redacted.value(service.authKey1);
       expect(authKey1.length).toBeGreaterThan(0);
-      expect(authKey1).toEqual(keys.authKey1);
+      expect(authKey1).toEqual(reveal(keys.authKey1));
       const observed = yield* getService(rg, service.sqlMigrationServiceName);
       expect(observed.tags?.env).toEqual("dev");
       expect(observed.properties?.integrationRuntimeState).toEqual("NeedRegistration");

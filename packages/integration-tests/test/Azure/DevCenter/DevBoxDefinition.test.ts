@@ -5,9 +5,9 @@ import * as devcenter from "@distilled.cloud/azure/devcenter";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { runPaidOnly } from "../gates.ts";
-import { logLevel, subscription, tags, waitGone } from "./util.ts";
+import { logLevel, subscription, tags, waitGone, devCenters } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: devCenters, providers: Azure.providers() });
 
 const getDefinition = (
   resourceGroupName: string,

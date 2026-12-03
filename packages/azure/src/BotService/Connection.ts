@@ -359,8 +359,9 @@ export const ConnectionProvider = () =>
         }
       }
 
-      const fresh = (yield* get) ?? observed;
-      return toAttrs(resourceGroup, bot, name, fresh);
+      // A GET right after a write can answer the previous connection; the
+      // write's own response is authoritative.
+      return toAttrs(resourceGroup, bot, name, observed);
     }),
 
     delete: Effect.fn(function* ({ output }) {

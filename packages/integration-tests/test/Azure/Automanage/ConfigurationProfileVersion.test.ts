@@ -133,7 +133,7 @@ test.provider(
           },
         })
         .pipe(Effect.flip);
-      expect(error._tag).toEqual("NotFound");
+      expect(error._tag).toEqual("ResourceNotFound");
       expect(yield* waitGone(getVersion(group.resourceGroupName, "probe", "1.0"))).toEqual("gone");
 
       yield* stack.destroy();

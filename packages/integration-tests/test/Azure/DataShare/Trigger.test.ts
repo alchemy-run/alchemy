@@ -23,10 +23,14 @@ const getTrigger = (
     });
   });
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Free Data Share objects + an empty Standard_LRS storage account; the
 // trigger's first snapshot is scheduled in the past-anchored daily slot and
 // the share is empty, so no data movement is billed. ~4-6 minutes.
-test.provider(
+test.provider.skip(
   "create, replace, and delete a snapshot trigger",
   (stack) =>
     Effect.gen(function* () {

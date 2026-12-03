@@ -211,10 +211,15 @@ export const ManagementLockProvider = () =>
         });
       }
 
+      // A GET right after the PUT can still answer the previous lock; wait
+      // until it reports what was written.
       const fresh = yield* waitForProvisioned(
         `management lock ${name}`,
         getLock(scope, name),
-        () => undefined,
+        (lock) =>
+          lock.properties.level === news.level && lock.properties.notes === notes
+            ? undefined
+            : "Updating",
         { interval: "2 seconds", times: 15 },
       );
       return toAttrs(scope, name, fresh);

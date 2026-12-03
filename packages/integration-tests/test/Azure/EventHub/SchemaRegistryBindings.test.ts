@@ -14,6 +14,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import SchemaRegistryFunction, {
   avroSchema,
   Registry,
@@ -322,10 +323,18 @@ describe(
           const out = yield* stack;
           expect(out.principalId).toMatch(/^[0-9a-f-]{36}$/);
           const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-          const page = yield* authorization.ListRoleAssignmentForSubscription({
-            subscriptionId,
-            _filter: `principalId eq '${out.principalId}'`,
-          });
+          const page = {
+            // Every page: a filtered list can answer an empty first page with a
+            // `nextLink`.
+            value: Array.from(
+              yield* Stream.runCollect(
+                authorization.ListRoleAssignmentForSubscription.items({
+                  subscriptionId,
+                  _filter: `principalId eq '${out.principalId}'`,
+                }),
+              ),
+            ),
+          };
           const group = out.groupId.toLowerCase();
           const namespace = out.namespaceId.toLowerCase();
           const grants: string[] = [];

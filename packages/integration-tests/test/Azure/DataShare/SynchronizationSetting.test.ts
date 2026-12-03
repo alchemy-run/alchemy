@@ -29,8 +29,12 @@ const program = (recurrenceInterval: "Hour" | "Day") =>
     return { group, account, share, setting };
   });
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Data Share objects are free; ~2 minutes.
-test.provider(
+test.provider.skip(
   "create, replace, and delete a synchronization setting",
   (stack) =>
     Effect.gen(function* () {

@@ -24,8 +24,12 @@ const program = (props: { description: string; terms?: string }) =>
     return { group, account, share };
   });
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Data Share accounts and shares are free; ~2 minutes.
-test.provider(
+test.provider.skip(
   "create, update, and delete a share",
   (stack) =>
     Effect.gen(function* () {

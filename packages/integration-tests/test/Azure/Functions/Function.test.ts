@@ -10,6 +10,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { AsyncContainer, AsyncFunction } from "./fixtures/async-stack.ts";
 import CosmosFunction, { CosmosAccount } from "./fixtures/cosmos-function.ts";
 import EffectFunction from "./fixtures/effect-function.ts";
@@ -86,10 +87,18 @@ const siteGone = (resourceGroupName: string, name: string) =>
 const roleAssignmentsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
+    const page = {
+      // Every page: a filtered list can answer an empty first page with a
+      // `nextLink`.
+      value: Array.from(
+        yield* Stream.runCollect(
+          authorization.ListRoleAssignmentForSubscription.items({
+            subscriptionId,
+            _filter: `principalId eq '${principalId}'`,
+          }),
+        ),
+      ),
+    };
     return page.value
       .map(
         (a) =>

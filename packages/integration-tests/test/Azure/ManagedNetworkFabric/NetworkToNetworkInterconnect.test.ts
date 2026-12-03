@@ -111,7 +111,7 @@ test.provider(
           properties: { useOptionB: "True" },
         })
         .pipe(Effect.flip);
-      expect(error._tag).toEqual("NotFound");
+      expect(error._tag).toEqual("ResourceNotFound");
       expect(error.message).toContain("could not be found");
 
       yield* stack.destroy();

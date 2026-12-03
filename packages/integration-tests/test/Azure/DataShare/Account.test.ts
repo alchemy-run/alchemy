@@ -19,8 +19,12 @@ const program = (props: { tags?: Record<string, string> }) =>
     return { group, account };
   });
 
+// Skipped: Azure retired Data Share for new accounts ("Creation of new Azure
+// Data Share accounts is no longer supported. You can continue to manage
+// existing accounts."), so no account can be created to test against; see
+// the probe in Account.test.ts.
 // Data Share accounts are free; ~1-2 minutes to create.
-test.provider(
+test.provider.skip(
   "create, update tags, and delete a data share account",
   (stack) =>
     Effect.gen(function* () {
@@ -52,6 +56,20 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitGone(get())).toEqual("gone");
+    }).pipe(logLevel),
+  { tags, timeout: 600_000 },
+);
+
+// Free, nothing is created: new Data Share accounts are refused with a typed
+// error.
+test.provider(
+  "Azure refuses new Data Share accounts with a typed error",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const failed = yield* stack.deploy(program({})).pipe(Effect.flip);
+      expect(failed._tag).toEqual("DataShareAccountCreationRetired");
+      yield* stack.destroy();
     }).pipe(logLevel),
   { tags, timeout: 600_000 },
 );

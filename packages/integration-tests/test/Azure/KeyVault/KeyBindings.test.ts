@@ -13,6 +13,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import KvKeysFunction, {
   CryptoKey,
   MutableKey,
@@ -675,10 +676,18 @@ describe("Azure Key Vault key bindings", { tags: ["provider:azure", "live"] }, (
         // Wait for the first binding call: the grants exist by then.
         const first = yield* call("GetKey");
         expectOk(first);
-        const page = yield* authorization.ListRoleAssignmentForSubscription({
-          subscriptionId,
-          _filter: `principalId eq '${outputs.principalId}'`,
-        });
+        const page = {
+          // Every page: a filtered list can answer an empty first page with a
+          // `nextLink`.
+          value: Array.from(
+            yield* Stream.runCollect(
+              authorization.ListRoleAssignmentForSubscription.items({
+                subscriptionId,
+                _filter: `principalId eq '${outputs.principalId}'`,
+              }),
+            ),
+          ),
+        };
         const granted = new Map<string, string[]>();
         for (const assignment of page.value) {
           const scope = assignment.properties?.scope?.toLowerCase() ?? "";

@@ -3,8 +3,8 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cosmos from "@distilled.cloud/azure/cosmos_db";
 import * as Effect from "effect/Effect";
+import { reveal } from "../secret.ts";
 import { COSMOS_LOCATION, logLevel, subscriptionId, waitGone } from "./helpers.ts";
-
 const { test } = Test.make({ providers: Azure.providers() });
 
 const getKey = (
@@ -68,7 +68,7 @@ test.provider(
       const where = [group.resourceGroupName, account.accountName, database.databaseName] as const;
       expect(key.encryptionAlgorithm).toEqual("AEAD_AES_256_CBC_HMAC_SHA256");
       const observed = yield* getKey(...where, key.clientEncryptionKeyName);
-      expect(observed.properties?.resource?.wrappedDataEncryptionKey).toEqual(WRAPPED_V1);
+      expect(reveal(observed.properties?.resource?.wrappedDataEncryptionKey)).toEqual(WRAPPED_V1);
       expect(observed.properties?.resource?.keyWrapMetadata?.value).toEqual(KEK_V1);
 
       // In-place update: rewrap under a new key encryption key.
@@ -76,7 +76,7 @@ test.provider(
       expect(updated.key.clientEncryptionKeyId).toEqual(key.clientEncryptionKeyId);
       expect(updated.key.keyWrapMetadataValue).toEqual(KEK_V2);
       const reobserved = yield* getKey(...where, key.clientEncryptionKeyName);
-      expect(reobserved.properties?.resource?.wrappedDataEncryptionKey).toEqual(WRAPPED_V2);
+      expect(reveal(reobserved.properties?.resource?.wrappedDataEncryptionKey)).toEqual(WRAPPED_V2);
 
       // Keys have no delete API; they go away with their database.
       yield* stack.destroy();

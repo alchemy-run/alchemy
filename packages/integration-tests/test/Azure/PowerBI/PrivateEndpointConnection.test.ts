@@ -107,8 +107,9 @@ test.provider.skip(
   { tags, timeout: 900_000 },
 );
 
-// Ungated probe ($0, no resources): the trial tenant's Power BI resource
-// provider rejects every request with 502 Bad Gateway.
+// Ungated probe ($0, no resources): on a tenant without Power BI Private
+// Link the resource provider rejects every request with 404 NotFound (502
+// Bad Gateway until late 2026).
 test.provider.skipIf(runPaidOnly)(
   "the Power BI resource provider rejects requests without Private Link",
   () =>
@@ -118,7 +119,7 @@ test.provider.skipIf(runPaidOnly)(
           subscriptionId: yield* subscription,
         })
         .pipe(Retry.none, Effect.flip);
-      expect(error._tag).toEqual("BadGateway");
+      expect(error._tag).toEqual("NotFound");
     }).pipe(logLevel),
   { tags, timeout: 120_000 },
 );
