@@ -2558,7 +2558,11 @@ export default defineConfig({
             {
               label: "Sandboxes",
               items: [
-                { label: "Sandbox platforms", link: "/ai/sandbox-platforms" },
+                { label: "Boat", link: "/ai/boat" },
+                { label: "E2B", link: "/ai/e2b" },
+                { label: "Daytona", link: "/ai/daytona" },
+                { label: "Modal", link: "/ai/modal" },
+                { label: "Archil", link: "/ai/archil" },
                 { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
