@@ -361,8 +361,8 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
       Effect.gen(function* () {
         yield* stack.destroy();
 
-        // A registry image has nothing local to watch, so its watch loop
-        // returns at once. That must not count as a dead watcher.
+        // A registry image has nothing local to watch. Its watch loop must
+        // stay parked rather than end, or each plan counts it as dead.
         const program = Effect.gen(function* () {
           return yield* AWS.ECS.Task("EcsDevRegistryTask", {
             image: "busybox:stable",

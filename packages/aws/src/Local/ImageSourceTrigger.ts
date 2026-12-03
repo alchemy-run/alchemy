@@ -29,7 +29,7 @@ import {
  * - `context` — a debounced recursive `fs.watch` of the build context (and
  *   the Dockerfile's directory when it lives outside the context);
  * - `image` (registry ref) / inline-dockerfile-only — nothing local to
- *   watch: an empty stream.
+ *   watch: a stream that never ends, so the loop isn't counted as dead.
  */
 export const imageSourceTrigger = Effect.fn(function* (options: {
   /** Logical id, for log prefixes. */
