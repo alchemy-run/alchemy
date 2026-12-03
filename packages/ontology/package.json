@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/ontology",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "OWL-level ontology modeling on Effect Schema: class and property expressions, closed-world evaluation, and OWL export.",
   "keywords": [
     "alchemy",
