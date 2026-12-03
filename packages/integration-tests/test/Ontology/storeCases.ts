@@ -1,4 +1,7 @@
+import * as Domain from "@alchemy.run/domain";
 import * as Ontology from "@alchemy.run/ontology";
+import * as Lake from "@alchemy.run/ontology/Lake";
+import { type Dialect, render } from "@alchemy.run/ontology/SqlCompile";
 import { expect } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
@@ -8,6 +11,7 @@ import {
   account,
   Balance,
   Bank,
+  Cents,
   CheckingAccount,
   Customer,
   customer,
@@ -179,3 +183,54 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
       ]);
     }).pipe(Effect.provide(storeOf(Bank))),
 };
+
+/** An event with a field of each kind a view gives a column. */
+export class MoneyMoved extends Domain.Event("MoneyMoved", {
+  amount: Cents,
+  ratio: Schema.Number,
+  note: Schema.String,
+  flagged: Schema.Boolean,
+}) {}
+
+/**
+ * What every engine that reads a lake answers of an event kept in it: the
+ * event's view has a column per field, of the field's type. `query` runs a
+ * statement written for `dialect`; `table` is the lake's table, which the
+ * lake's own views were made over.
+ */
+export const eventCase = (
+  dialect: Dialect,
+  query: (sql: string) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, unknown>,
+  options: { readonly table?: string; readonly schema?: string } = {},
+) =>
+  Effect.gen(function* () {
+    const table = options.table ?? "facts";
+    const run = (sql: string) => query(render(sql, dialect, options.schema));
+    const events = [{ events: [MoneyMoved] }];
+    for (const statement of Lake.ddl(Bank, dialect, { table, events, schema: options.schema })) {
+      yield* query(statement);
+    }
+    const payload = JSON.stringify({ amount: -20, ratio: 0.5, note: "it's rent", flagged: true });
+    yield* run(
+      `INSERT INTO "${table}" ("term", "subject", "op", "text", "seq", "at") ` +
+        `VALUES ('MoneyMoved', 'a-1', 'event', '${payload.replaceAll("'", "''")}', 7, 1000)`,
+    );
+    const [row] = yield* run(
+      `SELECT "subject", "seq", "amount", "ratio", "note", "flagged" FROM "money_moved"`,
+    );
+    expect({
+      subject: row?.subject,
+      seq: Number(row?.seq),
+      amount: Number(row?.amount),
+      ratio: Number(row?.ratio),
+      note: row?.note,
+      flagged: row?.flagged === true || row?.flagged === 1 || row?.flagged === "true",
+    }).toEqual({
+      subject: "a-1",
+      seq: 7,
+      amount: -20,
+      ratio: 0.5,
+      note: "it's rent",
+      flagged: true,
+    });
+  });

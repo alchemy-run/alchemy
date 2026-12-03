@@ -163,20 +163,23 @@ class CustomerHistory extends Facts.Projection("CustomerHistory", {
   from: Customer,
   properties: [Named],
 }) {}
+// Every event of an account, as it was recorded.
+class AccountEvents extends Lake.Events("AccountEvents", { from: Account }) {}
 class LakeBank extends Domain.Model("LakeBank", {
   aggregates: [Customer, Account],
-  projections: [AccountHistory, CustomerHistory],
+  projections: [AccountHistory, CustomerHistory, AccountEvents],
 }) {}
 const BankInLake = LakeBank.layer(
   Layer.mergeAll(
     Lake.toLayer(AccountHistory, BankOntology),
     Lake.toLayer(CustomerHistory, BankOntology),
+    Lake.eventsToLayer(AccountEvents),
   ),
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       InMemory,
-      Layer.mergeAll(Lake.SqlWriter(), Lake.Store(BankOntology)).pipe(
+      Layer.mergeAll(Lake.SqlWriter(), Lake.Store(BankOntology, { events: [AccountEvents] })).pipe(
         Layer.provideMerge(LibsqlClient.layer({ url: ":memory:" })),
       ),
     ),
@@ -308,6 +311,28 @@ describe("Ontology facts from a Domain model", { tags: ["unit", "local"] }, () =
         `SELECT "integer" FROM facts WHERE term = 'Balance' AND subject = 'a-1' ORDER BY seq`,
       );
       expect(history.map((row) => row.integer)).toEqual([-20, 30]);
+
+      // The events themselves are there too: a view per kind, a column per field.
+      yield* AccountEvents.caughtUp(
+        yield* accounts.send(new MoveMoney({ accountId: a1, amount: 5 })),
+      );
+      const moved = yield* sql.unsafe<{ subject: string; amount: number; balance_after: number }>(
+        `SELECT subject, amount, balance_after FROM money_moved ORDER BY seq`,
+      );
+      expect(moved.map((row) => [row.subject, row.amount, row.balance_after])).toEqual([
+        ["a-1", -20, -20],
+        ["a-1", 50, 30],
+        ["a-1", 5, 35],
+      ]);
+      const opened = yield* sql.unsafe<{ subject: string; customer_id: string }>(
+        `SELECT subject, customer_id FROM account_opened ORDER BY subject`,
+      );
+      expect(opened.map((row) => [row.subject, row.customer_id])).toEqual([
+        ["a-1", "sam"],
+        ["a-2", "sam"],
+      ]);
+      // An event takes nothing from the facts: the balance is still the last one stated.
+      expect(yield* store.values(Balance, a1)).toEqual([35]);
     }).pipe(Effect.provide(BankInLake)),
   );
 

@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { account, Balance, Bank, customer, HeldBy } from "./bank.ts";
 import BigQueryLake from "./fixtures/bigquery-function.ts";
-import { storeCases } from "./storeCases.ts";
+import { eventCase, storeCases } from "./storeCases.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -183,6 +183,11 @@ test.provider(
         expect(yield* store.values(Balance, account("a-1"))).toEqual([-20]);
       }).pipe(Effect.provide(Lake.EngineStore(Bank).pipe(Layer.provide(engine))));
       expect(yield* query("SELECT id FROM overdrawn")).toEqual([{ id: "a-1" }]);
+
+      // An event kept in the lake is a view with a column per field.
+      yield* eventCase("bigquery", query, {
+        schema: `${lake.dataset.project}.${lake.dataset.datasetId}`,
+      });
 
       yield* stack.destroy();
     }),

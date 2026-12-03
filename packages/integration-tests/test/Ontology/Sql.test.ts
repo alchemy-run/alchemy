@@ -13,7 +13,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { Account, account, Balance, Bank, Cents, customer, HeldBy, Overdrawn } from "./bank.ts";
-import { sorted, storeCases } from "./storeCases.ts";
+import { eventCase, sorted, storeCases } from "./storeCases.ts";
 
 const { test } = Test.make({ providers: Docker.providers() });
 
@@ -158,6 +158,15 @@ describe("Ontology in Postgres", { tags: ["provider:docker", "local"] }, () => {
           ).toEqual(["a-1"]);
           expect(sorted(yield* store.members(Overdrawn))).toEqual(["a-1"]);
         }).pipe(Effect.provide(OntologySql.Store(Bank).pipe(Layer.provideMerge(Postgres))));
+
+        // An event kept in the lake is a view with a column per field.
+        yield* reset;
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient;
+          yield* eventCase("postgres", (statement) =>
+            sql.unsafe<Record<string, unknown>>(statement),
+          );
+        }).pipe(Effect.provide(Postgres));
         yield* stack.destroy();
       }),
     { timeout: 240_000 },

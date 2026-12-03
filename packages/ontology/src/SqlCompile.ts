@@ -229,12 +229,19 @@ export const render = (sql: string, dialect: Dialect, schema?: string): string =
   for (let i = 0; i < sql.length; i++) {
     const c = sql[i]!;
     if (c === "'") {
-      // A text literal, kept as it is: '' inside it is a quote.
+      // A text literal: '' inside it is a quote.
       const start = i;
       i++;
       while (i < sql.length && (sql[i] !== "'" || sql[i + 1] === "'")) i += sql[i] === "'" ? 2 : 1;
       flush();
-      out += sql.slice(start, i + 1);
+      // BigQuery escapes with a backslash, and takes no doubled quote or bare line break.
+      out += `'${sql
+        .slice(start + 1, i)
+        .replaceAll("''", "'")
+        .replaceAll("\\", "\\\\")
+        .replaceAll("'", "\\'")
+        .replaceAll("\n", "\\n")
+        .replaceAll("\r", "\\r")}'`;
     } else if (c === '"') {
       const start = i + 1;
       i++;
@@ -251,7 +258,8 @@ export const render = (sql: string, dialect: Dialect, schema?: string): string =
 const never = "1 = 0";
 const always = "1 = 1";
 
-const typeOfSchema = (schema: Schema.Top): ValueType => {
+/** How a schema's values are kept in a column. */
+export const typeOfSchema = (schema: Schema.Top): ValueType => {
   switch (dataRangeOf(schema).datatype) {
     case "xsd:integer":
       return "integer";

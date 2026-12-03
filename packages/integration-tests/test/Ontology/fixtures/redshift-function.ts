@@ -9,7 +9,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import path from "pathe";
-import { storeCases } from "../storeCases.ts";
+import { eventCase, storeCases } from "../storeCases.ts";
 
 export class RedshiftFunction extends Lambda.Function<Lambda.Function>()("RedshiftFunction") {}
 
@@ -46,6 +46,20 @@ export default RedshiftFunction.make(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const { pathname } = new URL(request.originalUrl);
+        if (pathname === "/events") {
+          const exit = yield* Effect.exit(
+            eventCase(
+              "redshift",
+              (sql) =>
+                Effect.flatMap(Lake.Engine, (lake) => lake.query(sql)).pipe(Effect.provide(engine)),
+              { table: "facts_events" },
+            ),
+          );
+          return yield* HttpServerResponse.json({
+            name: "an event is a view with a column per field",
+            failed: exit._tag === "Failure" ? String(exit.cause).slice(0, 4000) : undefined,
+          });
+        }
         const n = /^\/case\/(\d+)$/.exec(pathname)?.[1];
         if (n === undefined) return yield* HttpServerResponse.json({ cases: cases.length });
         const [name, run] = cases[Number(n)]!;

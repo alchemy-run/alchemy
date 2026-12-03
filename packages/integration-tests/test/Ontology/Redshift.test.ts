@@ -51,6 +51,9 @@ test.provider.skipIf(!!process.env.FAST)(
         };
         if (outcome.failed !== undefined) failed.push(`${outcome.name}: ${outcome.failed}`);
       }
+      const events = (yield* json(`${url}/events`)) as { readonly failed?: string };
+      expect(events.failed).toBeUndefined();
+
       // Two reads Redshift has no way to answer, and says so:
       // a recursive query only goes at the top of a statement, and a
       // subquery cannot read its outer row through the union a derived

@@ -14,7 +14,9 @@
  *
  * @module
  */
-import type * as DomainProjection from "@alchemy.run/domain/Projection";
+import type * as Aggregate from "@alchemy.run/domain/Aggregate";
+import type * as Event from "@alchemy.run/domain/Event";
+import * as DomainProjection from "@alchemy.run/domain/Projection";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -33,7 +35,9 @@ import {
   type Dialect,
   quoted,
   render,
+  sqlName,
   type Table,
+  typeOfSchema,
   type ValueType,
 } from "./SqlCompile.ts";
 import { StoreError } from "./Store.ts";
@@ -46,13 +50,16 @@ import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
  * value when it names none. `declare` and `undeclare` say an individual is,
  * or is no longer, of a named class. The value is in the one column of its
  * type; the others are null.
+ *
+ * `event` is an event of the model as it was recorded: `term` is its tag,
+ * and `text` its fields as JSON.
  */
 export const Row = Schema.Struct({
   /** The property, or the class, the row is about. */
   term: Schema.String,
   /** The individual, as text. */
   subject: Schema.String,
-  op: Schema.Literals(["assert", "retract", "declare", "undeclare"]),
+  op: Schema.Literals(["assert", "retract", "declare", "undeclare", "event"]),
   text: Schema.NullOr(Schema.String),
   integer: Schema.NullOr(Schema.Int),
   decimal: Schema.NullOr(Schema.Number),
@@ -85,6 +92,12 @@ export interface Options {
    * ```
    */
   readonly from?: string;
+  /**
+   * The events the lake also keeps as they were recorded, from
+   * `Lake.Events`: each kind of event is then a view of its own, with a
+   * column per field.
+   */
+  readonly events?: ReadonlyArray<{ readonly events: ReadonlyArray<Event.Any> }>;
 }
 
 const text = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -283,9 +296,75 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     );
   };
 
+  /** One field of an event's JSON, as a column of its type. */
+  const field = (name: string, type: ValueType): string => {
+    const key = name.replaceAll("'", "''");
+    const json = `a."text"`;
+    const cast = (scalar: string) =>
+      type === "string" || type === "json" ? scalar : `CAST(${scalar} AS ${types[type]})`;
+    switch (dialect) {
+      case "sqlite":
+        return `json_extract(${json}, '$.${key}')`;
+      case "postgres":
+        return type === "json"
+          ? `CAST(CAST(${json} AS json) -> '${key}' AS TEXT)`
+          : cast(`CAST(${json} AS json) ->> '${key}'`);
+      case "trino":
+        return type === "json"
+          ? `json_format(json_extract(${json}, '$.${key}'))`
+          : cast(`json_extract_scalar(${json}, '$.${key}')`);
+      case "clickhouse":
+        return type === "json"
+          ? `JSONExtractRaw(${json}, '${key}')`
+          : `JSONExtract(${json}, '${key}', 'Nullable(${types[type === "string" ? "text" : type]})')`;
+      case "bigquery":
+        return type === "json"
+          ? `JSON_QUERY(${json}, '$.${key}')`
+          : cast(`JSON_VALUE(${json}, '$.${key}')`);
+      case "redshift":
+        // A field that is not there is an empty text, which is no number.
+        return type === "json" || type === "string"
+          ? `json_extract_path_text(${json}, '${key}')`
+          : cast(`NULLIF(json_extract_path_text(${json}, '${key}'), '')`);
+    }
+  };
+
+  const recorded = new Map<string, Event.Any>();
+  for (const projection of options.events ?? []) {
+    for (const event of projection.events) recorded.set(event.tag, event);
+  }
+  const eventViews = [...recorded.values()].map((event) => {
+    const fields = Object.entries(
+      (event as unknown as { readonly fields: Record<string, Schema.Top> }).fields,
+    ).filter(([name]) => name !== "_tag");
+    for (const [name] of fields) {
+      if (name === "subject" || name === "seq" || name === "at") {
+        problems.push(`the event ${event.tag} has a field ${name}, which its view's own column is`);
+      }
+    }
+    return {
+      name: sqlName(event.tag),
+      select:
+        `SELECT DISTINCT a."subject" AS "subject", a."seq" AS "seq", a."at" AS "at"` +
+        fields
+          .map(
+            ([name, schema]) =>
+              `, ${field(name, typeOfSchema(schema))} AS ${quoted(sqlName(name))}`,
+          )
+          .join("") +
+        ` FROM ${facts} a WHERE a."term" = ${text(event.tag)} AND a."op" = 'event'`,
+    };
+  });
+  for (const view of eventViews) {
+    if ([...compiled.tables, ...compiled.views].some((taken) => taken.name === view.name)) {
+      problems.push(`a term and an event would both be the view ${view.name}`);
+    }
+  }
+
   const views = [
     ...compiled.tables.map((laid) => ({ name: laid.name, select: viewOf(laid) })),
     ...compiled.views.map((view) => ({ name: view.name, select: view.select })),
+    ...eventViews,
   ];
   const cascade = dialect === "postgres" ? " CASCADE" : "";
 
@@ -379,10 +458,15 @@ export const layout = (ontology: Terms, dialect: Dialect, options: Options = {})
 export const ddl = (
   ontology: Terms,
   dialect: Dialect,
-  options: Options = {},
+  options: Options & {
+    /** The BigQuery dataset the table and views are in, as `project.dataset`. */
+    readonly schema?: string;
+  } = {},
 ): ReadonlyArray<string> => {
   const made = layout(ontology, dialect, options);
-  return [...made.createTable, ...made.createViews].map((statement) => render(statement, dialect));
+  return [...made.createTable, ...made.createViews].map((statement) =>
+    render(statement, dialect, options.schema),
+  );
 };
 
 /** The rows could not be written to the lake. */
@@ -460,6 +544,124 @@ export const toLayer = <
                   : source.value(state as never);
             rows.push(lake.stated(property, subject, value, order));
           }
+        }
+        // The lake is this projection's own: a write it refuses is a defect, and is retried.
+        if (rows.length > 0) yield* writer.write(rows).pipe(Effect.orDie);
+      }) as never;
+    }),
+    options.batch ? { batch: options.batch } : {},
+  ) as Layer.Layer<DomainProjection.Identifier<P>, never, Writer>;
+
+/** A projection that keeps a model's events in a lake as they were recorded. */
+export type EventsProjection<
+  Name extends string = string,
+  S extends Aggregate.Any = Aggregate.Any,
+> = DomainProjection.ProjectionClass<
+  Name,
+  readonly [S],
+  S,
+  ReadonlyArray<Event.Any>,
+  readonly []
+> & {
+  /** The kinds of event the projection keeps. */
+  readonly events: ReadonlyArray<Event.Any>;
+};
+
+/**
+ * A projection that keeps an aggregate's events in the lake as they were
+ * recorded, beside the facts they state: each event is a row, and each kind
+ * of event a view with a column per field. List it in the model's
+ * `projections`, provide its Layer with `Lake.eventsToLayer`, and name it in
+ * the lake's `events` so its views are made.
+ *
+ * **Example:** Every event of an account, for whoever analyses them
+ * ```typescript
+ * export class AccountEvents extends Lake.Events("AccountEvents", { from: Account }) {}
+ *
+ * export const AccountEventsLive = Lake.eventsToLayer(AccountEvents);
+ *
+ * export const BankLake = Lake.EngineStore(BankOntology, { events: [AccountEvents] });
+ * ```
+ *
+ * ```sql
+ * SELECT subject, amount, balance_after FROM money_moved ORDER BY seq;
+ * ```
+ */
+export const Events = <const Name extends string, S extends Aggregate.Any>(
+  name: Name,
+  given: {
+    /** The aggregate whose events are kept. */
+    readonly from: S;
+    /**
+     * The kinds of event to keep.
+     * @default every event of the aggregate
+     */
+    readonly events?: ReadonlyArray<Event.Any>;
+  },
+): EventsProjection<Name, S> => {
+  const events = given.events ?? given.from.definition.events;
+  const projection = DomainProjection.make(name, () => ({
+    from: [given.from],
+    key: given.from as never,
+    on: [...events],
+  })) as unknown as EventsProjection<Name, S>;
+  return Object.assign(projection, { events });
+};
+
+/**
+ * The Layer of a `Lake.Events` projection: each event becomes a row of the
+ * lake's table. It needs a `Lake.Writer`.
+ */
+export const eventsToLayer = <
+  P extends DomainProjection.Any & {
+    readonly events: ReadonlyArray<Event.Any>;
+    readonly toLayer: (build: never) => unknown;
+  },
+>(
+  projection: P,
+  options: {
+    /** How many inputs of one key are written at once, and how long to wait for them. */
+    readonly batch?: DomainProjection.Options["batch"];
+  } = {},
+) =>
+  (projection as unknown as EventsProjection).toLayer(
+    Effect.gen(function* () {
+      const writer = yield* Writer;
+      const encoders = new Map(
+        projection.events.map((event) => [
+          event.tag,
+          Schema.encodeUnknownSync(
+            Schema.toCodecJson(event) as unknown as Schema.Codec<unknown, unknown>,
+          ),
+        ]),
+      );
+      return Effect.fn(function* (
+        batch: ReadonlyArray<{
+          readonly key: unknown;
+          readonly event: { readonly _tag: string };
+          readonly envelope: { readonly at: DateTime.Utc };
+          readonly position: number;
+        }>,
+      ) {
+        const rows: Array<Row> = [];
+        for (const { key, event, envelope, position } of batch) {
+          const encode = encoders.get(event._tag);
+          if (encode === undefined) continue;
+          const { _tag, ...fields } = encode(event) as { readonly _tag: string };
+          rows.push({
+            term: _tag,
+            // An aggregate key is a ref: its id is the subject.
+            subject: subjectOf(
+              typeof key === "object" && key !== null ? (key as { readonly id: unknown }).id : key,
+            ),
+            op: "event",
+            text: JSON.stringify(fields),
+            integer: null,
+            decimal: null,
+            boolean: null,
+            seq: position,
+            at: DateTime.toEpochMillis(envelope.at),
+          });
         }
         // The lake is this projection's own: a write it refuses is a defect, and is retried.
         if (rows.length > 0) yield* writer.write(rows).pipe(Effect.orDie);

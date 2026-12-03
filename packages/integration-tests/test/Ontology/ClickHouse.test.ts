@@ -8,7 +8,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { account, Balance, Bank, customer, HeldBy } from "./bank.ts";
-import { storeCases } from "./storeCases.ts";
+import { eventCase, storeCases } from "./storeCases.ts";
 
 const { test } = Test.make({ providers: Docker.providers() });
 
@@ -69,6 +69,9 @@ describe("Ontology in ClickHouse", { tags: ["provider:docker", "local"] }, () =>
             `SELECT a.id AS id, a.balance AS balance, a.held_by AS held_by FROM account a JOIN overdrawn o ON o.id = a.id`,
           ),
         ).toEqual([{ id: "a-1", balance: -20, held_by: "sam" }]);
+
+        yield* query(`DROP TABLE IF EXISTS "facts"`);
+        yield* eventCase("clickhouse", query);
 
         yield* stack.destroy();
       }),
