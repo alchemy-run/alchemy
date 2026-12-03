@@ -8,7 +8,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { NotesApi } from "../NotesApi.api.ts";
 import { UserId } from "../User.id.ts";
-import { auth, callAuth } from "./auth.ts";
+import { auth } from "./auth.ts";
 
 /** The NotesApi as Effect UI Commands and queries: `WriteNote`, and the `Notes` View. */
 export const NotesUI = DomainEffectUI.make(NotesApi);
@@ -38,7 +38,7 @@ export class SignIn extends Command.Service<SignIn>()("notes/SignIn", {
 }) {}
 
 export const SignInLive = SignIn.toLayer(({ provider }) =>
-  callAuth(() => auth.signIn.social({ provider, callbackURL: "/" })).pipe(
+  auth.signIn.social({ provider, callbackURL: "/" }).pipe(
     Effect.match({
       onSuccess: () => NotesMessage.Redirecting(),
       onFailure: ({ message }) => NotesMessage.Failed({ reason: message }),
@@ -52,7 +52,7 @@ export class SignOut extends Command.Service<SignOut>()("notes/SignOut", {
 }) {}
 
 export const SignOutLive = SignOut.toLayer(() =>
-  callAuth(() => auth.signOut()).pipe(
+  auth.signOut().pipe(
     Effect.andThen(Effect.sync(() => location.reload())),
     Effect.match({
       onSuccess: () => NotesMessage.Redirecting(),

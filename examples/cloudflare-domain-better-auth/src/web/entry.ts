@@ -6,7 +6,7 @@ import * as Socket from "effect/socket/Socket";
 import { BrowserHost } from "effect/ui/html";
 import { NotesApi } from "../NotesApi.api.ts";
 import { UserId } from "../User.id.ts";
-import { auth, callAuth } from "./auth.ts";
+import { auth } from "./auth.ts";
 import { NotesApp } from "./Notes.ts";
 
 // The session cookie is first-party, so every call and watch on /api carries it.
@@ -16,15 +16,13 @@ const NotesConnection = NotesApi.layerClient.pipe(
 );
 
 // Who better-auth says is signed in, before the app mounts. If better-auth can't
-// say, the app doesn't start: it fails with AuthFailed.
+// say, the app doesn't start: it fails with BetterAuthClientError.
 const Main = Layer.unwrap(
-  callAuth(() => auth.getSession()).pipe(
-    Effect.map((data) =>
-      BrowserHost.mount(
-        NotesApp,
-        { user: data ? { userId: UserId.make(data.user.id), name: data.user.name } : null },
-        document.getElementById("root")!,
-      ),
+  Effect.map(auth.getSession(), (data) =>
+    BrowserHost.mount(
+      NotesApp,
+      { user: data ? { userId: UserId.make(data.user.id), name: data.user.name } : null },
+      document.getElementById("root")!,
     ),
   ),
 ).pipe(Layer.provide(NotesConnection));

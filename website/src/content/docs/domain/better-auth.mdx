@@ -378,56 +378,29 @@ A browser-only Effect UI app needs no Vite plugin. `include` pre-bundles the Eff
 
 ```typescript
 // src/web/auth.ts
-import { createAuthClient } from "better-auth/client";
-import * as Data from "effect/Data";
-import * as Effect from "effect/Effect";
+import * as BetterAuthClient from "@alchemy.run/better-auth/Client";
 
-/** better-auth's browser client, on the app's own origin. */
-export const auth = createAuthClient();
-
-/** better-auth could not be reached, or answered with an error. */
-export class AuthFailed extends Data.TaggedError("AuthFailed")<{ readonly message: string }> {}
-
-/**
- * Call better-auth's client as an Effect. The client returns a Promise of
- * `{ data, error }`: a rejection (the network) and an `error` (the server) both
- * fail with `AuthFailed`, so neither can slip past as a success or a defect.
- */
-export const callAuth = <A>(
-  call: () => Promise<
-    | { data: A; error: null }
-    | { data: null; error: { message?: string | undefined; statusText: string } }
-  >,
-) =>
-  Effect.tryPromise({
-    try: call,
-    catch: (cause) => new AuthFailed({ message: String(cause) }),
-  }).pipe(
-    Effect.flatMap(({ data, error }) =>
-      error === null
-        ? Effect.succeed(data)
-        : Effect.fail(new AuthFailed({ message: error.message ?? error.statusText })),
-    ),
-  );
+/** better-auth's browser client, on the app's own origin, with every call as an Effect. */
+export const auth = BetterAuthClient.make();
 ```
 
-better-auth's client returns a Promise of `{ data, error }`. `callAuth` runs a call as an Effect that fails with `AuthFailed`, whether the network fails or better-auth answers with an error.
+`BetterAuthClient.make` takes the same options as better-auth's `createAuthClient`, and turns each call into an Effect. A call succeeds with better-auth's `data`, and fails with `BetterAuthClientError` when the network fails or better-auth answers with an error.
 
 ## Write the app
 
 ```typescript
 // src/web/Notes.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { NotesApi } from "../NotesApi.api.ts";
 import { UserId } from "../User.id.ts";
-import { auth, callAuth } from "./auth.ts";
+import { auth } from "./auth.ts";
 
 /** The NotesApi as Effect UI Commands and queries: `WriteNote`, and the `Notes` View. */
 export const NotesUI = DomainEffectUI.make(NotesApi);
@@ -457,7 +430,7 @@ export class SignIn extends Command.Service<SignIn>()("notes/SignIn", {
 }) {}
 
 export const SignInLive = SignIn.toLayer(({ provider }) =>
-  callAuth(() => auth.signIn.social({ provider, callbackURL: "/" })).pipe(
+  auth.signIn.social({ provider, callbackURL: "/" }).pipe(
     Effect.match({
       onSuccess: () => NotesMessage.Redirecting(),
       onFailure: ({ message }) => NotesMessage.Failed({ reason: message }),
@@ -471,7 +444,7 @@ export class SignOut extends Command.Service<SignOut>()("notes/SignOut", {
 }) {}
 
 export const SignOutLive = SignOut.toLayer(() =>
-  callAuth(() => auth.signOut()).pipe(
+  auth.signOut().pipe(
     Effect.andThen(Effect.sync(() => location.reload())),
     Effect.match({
       onSuccess: () => NotesMessage.Redirecting(),
@@ -589,14 +562,14 @@ export const NotesApp = NotesAppNoDeps.pipe(Component.provide(SignInLive));
 ```typescript
 // src/web/entry.ts
 import * as Domain from "@alchemy.run/domain";
-import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
+import { BrowserHost } from "effect/ui/html";
 import { NotesApi } from "../NotesApi.api.ts";
 import { UserId } from "../User.id.ts";
-import { auth, callAuth } from "./auth.ts";
+import { auth } from "./auth.ts";
 import { NotesApp } from "./Notes.ts";
 
 // The session cookie is first-party, so every call and watch on /api carries it.
@@ -606,15 +579,13 @@ const NotesConnection = NotesApi.layerClient.pipe(
 );
 
 // Who better-auth says is signed in, before the app mounts. If better-auth can't
-// say, the app doesn't start: it fails with AuthFailed.
+// say, the app doesn't start: it fails with BetterAuthClientError.
 const Main = Layer.unwrap(
-  callAuth(() => auth.getSession()).pipe(
-    Effect.map((data) =>
-      BrowserHost.mount(
-        NotesApp,
-        { user: data ? { userId: UserId.make(data.user.id), name: data.user.name } : null },
-        document.getElementById("root")!,
-      ),
+  Effect.map(auth.getSession(), (data) =>
+    BrowserHost.mount(
+      NotesApp,
+      { user: data ? { userId: UserId.make(data.user.id), name: data.user.name } : null },
+      document.getElementById("root")!,
     ),
   ),
 ).pipe(Layer.provide(NotesConnection));
