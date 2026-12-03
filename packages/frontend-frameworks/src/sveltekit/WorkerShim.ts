@@ -10,10 +10,16 @@
  *   with real relative import paths, so there is no publish-time prebundle or
  *   `builder.copy` string replacement.
  * - `worktop/cfw.cache` is replaced with an inline `caches.default` wrapper
- *   (same lookup/save semantics), dropping the dependency.
+ *   (same lookup/save semantics), dropping the dependency. Upstream has since
+ *   removed the cache layer (sveltejs/kit#16640).
  * - With `notFoundHandling: "single-page-application"`, router-level
  *   not-founds on navigation-shaped requests are deferred to the assets
  *   layer (see below) so the configured `not_found_handling` governs.
+ *
+ * As upstream (sveltejs/kit#16627), an assets response with status 400 or
+ * above leaves the worker with `cache-control: no-store`, because `_headers`
+ * applies its cache rules regardless of status. The SPA deferral applies the
+ * same rule to the response it takes from the assets layer.
  *
  * ## SPA not-found deferral (divergence from upstream)
  *
@@ -94,6 +100,16 @@ const matches_kit_route = (pathname) => {
 };
 `;
 
+// Upstream's assets-branch rewrite, emitted after each `env.<assets>.fetch(req)`.
+const noStoreOnError = /* js */ `
+      // \`_headers\` applies cache regardless of status, so we need to ensure an
+      // error response does not get cached
+      if (res.status >= 400) {
+        res = new Response(res.body, res); // headers from ASSETS are immutable
+        res.headers.set('cache-control', 'no-store');
+      }
+`;
+
 const spaDeferral = (assetsBinding: string): string => /* js */ `
       // not_found_handling: "single-page-application" — defer router-level
       // not-founds on navigation-shaped requests (GET/HEAD accepting
@@ -107,7 +123,7 @@ const spaDeferral = (assetsBinding: string): string => /* js */ `
         !matches_kit_route(pathname)
       ) {
         res = await env.${assetsBinding}.fetch(req);
-      }
+${noStoreOnError}      }
 `;
 
 export const generateWorkerShim = (options: WorkerShimOptions): string =>
@@ -211,7 +227,7 @@ export default {
       pathname.startsWith(immutable)
     ) {
       res = await env.${options.assetsBinding}.fetch(req);
-    } else if (location && prerendered.has(location)) {
+${noStoreOnError}    } else if (location && prerendered.has(location)) {
       // trailing slash redirect for prerendered pages
       if (search) location += search;
       res = new Response('', { status: 308, headers: { location } });
