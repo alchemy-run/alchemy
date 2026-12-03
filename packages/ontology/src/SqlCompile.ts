@@ -24,10 +24,12 @@ import {
 import type { Terms } from "./Vocabulary.ts";
 
 /**
- * The SQL dialects an ontology compiles to. `trino` is what Athena, Trino
- * and Presto speak: it is for reading a lake, not for keeping tables.
+ * The SQL dialects an ontology compiles to. `postgres` and `sqlite` keep
+ * tables that are updated in place. The rest read a table that is only
+ * appended to: `trino` is what Athena, Trino and Presto speak, and
+ * `clickhouse`, `bigquery` and `redshift` are those warehouses' own.
  */
-export type Dialect = "postgres" | "sqlite" | "trino";
+export type Dialect = "postgres" | "sqlite" | "trino" | "clickhouse" | "bigquery" | "redshift";
 
 /** How a value is kept in a column. `json` is any other value, as JSON text. */
 export type ValueType = "integer" | "decimal" | "string" | "boolean" | "json";
@@ -135,19 +137,98 @@ export const sqlName = (name: string): string =>
 /** A SQL name, quoted. */
 export const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
+/** Whether a dialect follows a property to a fixpoint (`WITH RECURSIVE`). */
+const recurses = (dialect: Dialect): boolean => dialect === "postgres" || dialect === "sqlite";
+
+/** A dialect's name, as its engine is called. */
+const nameOf: Record<Dialect, string> = {
+  postgres: "Postgres",
+  sqlite: "SQLite",
+  trino: "Trino",
+  clickhouse: "ClickHouse",
+  bigquery: "BigQuery",
+  redshift: "Redshift",
+};
+
 /** The SQL type of a column, per dialect. */
 export const columnType = (type: ValueType, dialect: Dialect): string => {
-  switch (type) {
-    case "integer":
-      return dialect === "sqlite" ? "INTEGER" : "BIGINT";
-    case "decimal":
-      return dialect === "postgres" ? "DOUBLE PRECISION" : dialect === "trino" ? "DOUBLE" : "REAL";
-    case "boolean":
-      return dialect === "sqlite" ? "INTEGER" : "BOOLEAN";
-    case "string":
-    case "json":
-      return dialect === "trino" ? "VARCHAR" : "TEXT";
+  switch (dialect) {
+    case "sqlite":
+      return type === "integer" || type === "boolean"
+        ? "INTEGER"
+        : type === "decimal"
+          ? "REAL"
+          : "TEXT";
+    case "postgres":
+      return type === "integer"
+        ? "BIGINT"
+        : type === "decimal"
+          ? "DOUBLE PRECISION"
+          : type === "boolean"
+            ? "BOOLEAN"
+            : "TEXT";
+    case "trino":
+      return type === "integer"
+        ? "BIGINT"
+        : type === "decimal"
+          ? "DOUBLE"
+          : type === "boolean"
+            ? "BOOLEAN"
+            : "VARCHAR";
+    case "clickhouse":
+      return type === "integer"
+        ? "Int64"
+        : type === "decimal"
+          ? "Float64"
+          : type === "boolean"
+            ? "Bool"
+            : "String";
+    case "bigquery":
+      return type === "integer"
+        ? "INT64"
+        : type === "decimal"
+          ? "FLOAT64"
+          : type === "boolean"
+            ? "BOOL"
+            : "STRING";
+    case "redshift":
+      // Redshift's TEXT is 256 characters: the longest text it keeps is asked for.
+      return type === "integer"
+        ? "BIGINT"
+        : type === "decimal"
+          ? "DOUBLE PRECISION"
+          : type === "boolean"
+            ? "BOOLEAN"
+            : "VARCHAR(65535)";
   }
+};
+
+/**
+ * A statement as a dialect writes it. The compiler quotes every name with
+ * double quotes; BigQuery reads those as text, and quotes names with
+ * backticks.
+ */
+export const render = (sql: string, dialect: Dialect): string => {
+  if (dialect !== "bigquery") return sql;
+  let out = "";
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i]!;
+    if (c === "'") {
+      // A text literal, kept as it is: '' inside it is a quote.
+      const start = i;
+      i++;
+      while (i < sql.length && (sql[i] !== "'" || sql[i + 1] === "'")) i += sql[i] === "'" ? 2 : 1;
+      out += sql.slice(start, i + 1);
+    } else if (c === '"') {
+      const start = i + 1;
+      i++;
+      while (i < sql.length && (sql[i] !== '"' || sql[i + 1] === '"')) i += sql[i] === '"' ? 2 : 1;
+      out += `\`${sql.slice(start, i).replaceAll('""', '"')}\``;
+    } else {
+      out += c;
+    }
+  }
+  return out;
 };
 
 const never = "1 = 0";
@@ -344,10 +425,13 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     if (property.characteristics.includes("Symmetric")) {
       pairs = union([pairs, swapped(context, pairs)]);
     }
-    if (property.characteristics.includes("Transitive") && dialect === "trino") {
-      // Trino unrolls a recursive query a fixed number of times: it has no
-      // closure to state, and a chain longer than its limit would be cut.
-      context.problems.push(`the transitive property ${property.name}, which Trino cannot close`);
+    if (property.characteristics.includes("Transitive") && !recurses(dialect)) {
+      // Trino unrolls a recursive query a fixed number of times, and a
+      // warehouse takes one only at the top of a statement: neither has a
+      // closure to state inside a view.
+      context.problems.push(
+        `the transitive property ${property.name}, which ${nameOf[dialect]} cannot close`,
+      );
     } else if (property.characteristics.includes("Transitive")) {
       const closure = alias(context, "c");
       const step = alias(context, "t");
@@ -560,7 +644,8 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
         const filler = expression.filler;
         const within =
           filler === undefined ? "" : ` AND ${conditionOf(context, filler, `${row}.value`, busy)}`;
-        const count = `(SELECT COUNT(DISTINCT ${row}.value) FROM (${pairsOf(context, expression.property, new Set())}) ${row} WHERE ${row}.subject = ${of}${within})`;
+        // An engine that answers a subquery with a join gives null, not 0, where nothing matches.
+        const count = `COALESCE((SELECT COUNT(DISTINCT ${row}.value) FROM (${pairsOf(context, expression.property, new Set())}) ${row} WHERE ${row}.subject = ${of}${within}), 0)`;
         const comparison =
           expression._tag === "MinCardinality"
             ? ">="

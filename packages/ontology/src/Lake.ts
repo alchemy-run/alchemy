@@ -32,6 +32,7 @@ import {
   type Compiled,
   type Dialect,
   quoted,
+  render,
   type Table,
   type ValueType,
 } from "./SqlCompile.ts";
@@ -320,29 +321,37 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     createTable:
       options.from !== undefined
         ? []
-        : dialect === "trino"
+        : dialect === "postgres" || dialect === "sqlite"
           ? [
-              `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
-                `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
-                `"seq" ${types.integer}, "at" ${types.integer})`,
-            ]
-          : [
               `CREATE TABLE IF NOT EXISTS ${facts} ("term" TEXT NOT NULL, "subject" TEXT NOT NULL, "op" TEXT NOT NULL, ` +
                 `"text" TEXT, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
                 `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL)`,
               `CREATE INDEX IF NOT EXISTS ${quoted(`${table}_term_subject`)} ON ${facts} ("term", "subject", "seq")`,
-            ],
+            ]
+          : dialect === "clickhouse"
+            ? [
+                // A column of ClickHouse holds no null unless it says so.
+                `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                  `"text" Nullable(${types.text}), "integer" Nullable(${types.integer}), "decimal" Nullable(${types.decimal}), ` +
+                  `"boolean" Nullable(${types.boolean}), "seq" ${types.integer}, "at" ${types.integer}) ` +
+                  `ENGINE = MergeTree ORDER BY ("term", "subject", "seq")`,
+              ]
+            : [
+                `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                  `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
+                  `"seq" ${types.integer}, "at" ${types.integer})`,
+              ],
     views,
     createViews:
-      dialect === "trino"
-        ? views.map((view) => `CREATE OR REPLACE VIEW ${quoted(view.name)} AS ${view.select}`)
-        : [
+      dialect === "postgres" || dialect === "sqlite"
+        ? [
             // A view may read another: every one goes before any is made again.
             ...views
               .toReversed()
               .map((view) => `DROP VIEW IF EXISTS ${quoted(view.name)}${cascade}`),
             ...views.map((view) => `CREATE VIEW ${quoted(view.name)} AS ${view.select}`),
-          ],
+          ]
+        : views.map((view) => `CREATE OR REPLACE VIEW ${quoted(view.name)} AS ${view.select}`),
     facts,
   };
 };
@@ -373,7 +382,7 @@ export const ddl = (
   options: Options = {},
 ): ReadonlyArray<string> => {
   const made = layout(ontology, dialect, options);
-  return [...made.createTable, ...made.createViews];
+  return [...made.createTable, ...made.createViews].map((statement) => render(statement, dialect));
 };
 
 /** The rows could not be written to the lake. */
@@ -678,7 +687,10 @@ export const EngineStore = <Name extends string>(
           ontology,
           engine.dialect,
           // An engine that reads a lake has no transactions: a lake's writes need none.
-          { run: engine.query, transaction: (effect) => effect },
+          {
+            run: (text) => engine.query(render(text, engine.dialect)),
+            transaction: (effect) => effect,
+          },
           { ...options, from },
         );
       }
@@ -689,7 +701,9 @@ export const EngineStore = <Name extends string>(
         engine.dialect,
         {
           run: (text) =>
-            Effect.flatMap(named, (name) => engine.query(text.replaceAll(unnamed, name))),
+            Effect.flatMap(named, (name) =>
+              engine.query(render(text, engine.dialect).replaceAll(marked, name)),
+            ),
           transaction: (effect) => effect,
         },
         { ...options, from: unnamed },
@@ -699,3 +713,5 @@ export const EngineStore = <Name extends string>(
 
 /** Where a table's name goes in a statement written before the name is known. */
 const unnamed = `"\u0000lake\u0000"`;
+/** The mark, as any dialect's rendering leaves it. */
+const marked = /["`]\u0000lake\u0000["`]/g;
