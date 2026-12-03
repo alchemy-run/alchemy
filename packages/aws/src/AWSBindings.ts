@@ -23,7 +23,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
-import { DEFAULT_LOCAL_ENDPOINT } from "./AuthProvider.ts";
 import { Credentials, makeAssumeRoleResolver } from "./Credentials.ts";
 import { AWSEnvironment } from "./Environment.ts";
 import { AccessKey } from "./IAM/AccessKey.ts";
@@ -31,6 +30,7 @@ import { OpenIDConnectProvider } from "./IAM/OpenIDConnectProvider.ts";
 import type { PolicyStatement } from "./IAM/Policy.ts";
 import { Role } from "./IAM/Role.ts";
 import { User } from "./IAM/User.ts";
+import { DEFAULT_LOCAL_ENDPOINT } from "./Local/FlociConstants.ts";
 import { globalRegionOf } from "./Partition.ts";
 import { CurrentRegion } from "./Region.ts";
 

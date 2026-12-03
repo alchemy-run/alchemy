@@ -147,6 +147,24 @@ const older = yield* session.history({ take: 50, order: "desc", after: page.next
 
 `next` is absent on the last page.
 
+## Delete a session
+
+`delete` removes a session and everything stored for it. Call it on the client, with the session's key:
+
+```typescript
+yield* research.delete("parser");
+```
+
+A session that is working is stopped first. Then its transcript, what is queued for it, who it acts as and its sandbox are removed from the harness's storage, on [every host](/ai/hosting).
+
+The key is then as if it was never used:
+
+```typescript
+const page = yield* research.get("parser").history(); // { items: [] }
+```
+
+A message sent to it starts a new session. Deleting a key nobody used does nothing, so a delete can be retried.
+
 ## A process has no output
 
 A session is not a function call. It has no end: it keeps its conversation and can be sent more messages at any time. It reports through the tools it is given: a command on a [Domain model](/ai/domain), a comment on an issue, a file in a bucket. What starts it never waits for a return value.
