@@ -470,7 +470,7 @@ export const BranchProvider = () =>
               ),
             ),
           ),
-        diff: Effect.fn(function* ({ id, olds, news, output }) {
+        diff: Effect.fn(function* ({ olds, news, output }) {
           const pending = news as Partial<BranchProps>;
           // The source is a creation input: one only known at apply time
           // cannot be proven unchanged, and reconcile never re-forks a
