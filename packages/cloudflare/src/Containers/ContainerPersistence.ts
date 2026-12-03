@@ -39,6 +39,15 @@ export interface ContainerWorkspaceOptions {
    * @default ["node_modules"]
    */
   readonly exclude?: ReadonlyArray<string>;
+  /**
+   * When the container's files are copied to storage. `"command"` copies
+   * what changed as each command ends, before its result is returned, so a
+   * container that dies loses nothing a finished command wrote. Each command
+   * then waits for one listing of the directory. `"idle"` copies only once
+   * the container is idle, with its snapshot.
+   * @default "command"
+   */
+  readonly sync?: "command" | "idle";
 }
 
 /** Options for {@link ContainerClient.snapshots}. */
@@ -59,7 +68,7 @@ export interface ContainerSnapshotsOptions {
   readonly snapshot?: boolean;
   /**
    * Keep one directory's files in the Durable Object's SQLite storage as
-   * well. They are copied out once the container is idle and back in when it
+   * well. They are copied out as each command ends and back in when it
    * starts, so they outlive a change of image and an expired snapshot, and
    * `files` reads and writes them while the container is stopped, without
    * starting it. A file over 32 MiB is left to the snapshot.
@@ -179,6 +188,9 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
   let dirty = false;
   /** Whether this instance has set the running container's idle timeout. */
   let timed = false;
+  /** Commands that have ended, and how many of them the stored workspace has. */
+  let ended = 0;
+  let synced = 0;
 
   const applyIdleTimeout = Effect.suspend(() =>
     timed
@@ -223,7 +235,11 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
       dirty = false;
       return;
     }
-    if (root !== undefined) yield* pullWorkspace(rootExec, store(), root, exclude);
+    if (root !== undefined) {
+      const upTo = ended;
+      yield* pullWorkspace(rootExec, store(), root, exclude);
+      synced = upTo;
+    }
     if (options.snapshot !== false) {
       yield* state.storage.put(key, {
         snapshot: yield* client.snapshotContainer(),
@@ -268,7 +284,29 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
     return scheduled === undefined ? Effect.void : Effect.ignore(scheduled.cancel("idle"));
   });
 
-  const exec: PersistentContainer["exec"] = (cmd, execOptions) =>
+  /** Copy out what a command that just ended changed, unless a later copy already has. */
+  const syncOut =
+    root === undefined || workspace?.sync === "idle"
+      ? Effect.void
+      : Effect.suspend(() => {
+          const mine = ++ended;
+          return gate.withPermits(1)(
+            Effect.gen(function* () {
+              if (synced >= mine || !(yield* client.running)) return;
+              const upTo = ended;
+              yield* pullWorkspace(rootExec, store(), root, exclude);
+              synced = upTo;
+            }),
+          );
+          // A copy that fails is made again by the next one.
+        }).pipe(Effect.ignore);
+
+  const execWith = (
+    cmd: string[],
+    execOptions: ContainerExecOptions | undefined,
+    /** Whether the command may have written to the workspace. */
+    writes: boolean,
+  ) =>
     Effect.acquireRelease(
       gate.withPermits(1)(
         Effect.gen(function* () {
@@ -283,9 +321,11 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
       () =>
         Effect.suspend(() => {
           running--;
-          return scheduleSave;
+          return writes ? Effect.andThen(syncOut, scheduleSave) : scheduleSave;
         }),
     );
+
+  const exec: PersistentContainer["exec"] = (cmd, execOptions) => execWith(cmd, execOptions, true);
 
   const stop = Effect.suspend(() => {
     running = 0;
@@ -296,9 +336,19 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
   });
 
   /** Run a command to completion and fail on a non-zero exit. */
-  const run = (operation: string, path: string, cmd: string[], stdin?: Uint8Array) =>
+  const run = (
+    operation: string,
+    path: string,
+    cmd: string[],
+    stdin?: Uint8Array,
+    writes = false,
+  ) =>
     Effect.gen(function* () {
-      const process = yield* exec(cmd, stdin === undefined ? undefined : { stdin: "pipe" });
+      const process = yield* execWith(
+        cmd,
+        stdin === undefined ? undefined : { stdin: "pipe" },
+        writes && inWorkspace(path) !== undefined,
+      );
       const [, output] = yield* Effect.all(
         [
           stdin === undefined ? Effect.void : Stream.run(Stream.make(stdin), process.stdin!),
@@ -353,6 +403,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
               path,
               ["sh", "-c", 'mkdir -p "$(dirname "$0")" && cat > "$0"', path],
               bytes,
+              true,
             ),
           );
         }
@@ -415,7 +466,8 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
       }),
     remove: (path) =>
       Effect.flatMap(stored(path), (at) => {
-        if (at === undefined) return Effect.asVoid(run("remove", path, ["rm", "-rf", "--", path]));
+        if (at === undefined)
+          return Effect.asVoid(run("remove", path, ["rm", "-rf", "--", path], undefined, true));
         for (const file of at.store.list()) {
           if (file.path === at.relative || file.path.startsWith(`${at.relative}/`)) {
             at.store.remove(file.path, true);

@@ -256,3 +256,45 @@ test(
   }),
   { tags, timeout: 300_000 },
 );
+
+test(
+  "copies a workspace to storage as each command ends, so a container that dies loses nothing",
+  Effect.gen(function* () {
+    const key = keyOf("sync");
+    yield* Effect.gen(function* () {
+      const boot = yield* exec(
+        "workspace",
+        key,
+        "mkdir -p /workspace && printf first >/workspace/kept.txt; cat /proc/sys/kernel/random/boot_id",
+      );
+      // The same size in the same second: a change time alone would not tell them apart.
+      yield* exec("workspace", key, "printf again >/workspace/kept.txt");
+      // Power the container's machine off at once: nothing was idle long enough to be saved.
+      yield* Effect.ignore(
+        Effect.gen(function* () {
+          const { workspace } = yield* stack;
+          const client = yield* HttpClient.HttpClient;
+          yield* client.execute(
+            HttpClientRequest.post(`${workspace}/${key}/exec`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({ command: "echo o >/proc/sysrq-trigger" }),
+            ),
+          );
+        }),
+      );
+      const restored = yield* exec(
+        "workspace",
+        key,
+        "cat /workspace/kept.txt; echo; cat /proc/sys/kernel/random/boot_id",
+      ).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (result) => !result.stdout.includes(boot.stdout.trim()),
+          times: 10,
+        }),
+      );
+      expect(restored.stdout).not.toContain(boot.stdout.trim());
+      expect(restored.stdout.split("\n")[0]).toBe("again");
+    }).pipe(Effect.ensuring(Effect.ignore(call("workspace", key, "remove"))));
+  }),
+  { tags, timeout: 180_000 },
+);

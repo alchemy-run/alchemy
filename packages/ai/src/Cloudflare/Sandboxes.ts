@@ -64,8 +64,12 @@ export interface SandboxesOptions {
   readonly snapshot?: false | { readonly after?: Duration.Input };
   /**
    * A directory kept in the sandbox's Durable Object storage as well, as a
-   * path or with the directory names to leave out. Its files are read and
-   * written without starting the container while it is stopped.
+   * path or with the directory names to leave out. What a command changed
+   * is copied there as it ends, which lists the directory once per command:
+   * about 0.1 s for 1,000 files and 2 s for 10,000 on a `lite` instance
+   * (0.4 s on `standard-1`). `sync: "idle"` copies only when the sandbox is
+   * idle. Its files are read and written without starting the container
+   * while it is stopped.
    * @default undefined (no workspace)
    */
   readonly workspace?: string | ContainerWorkspaceOptions;

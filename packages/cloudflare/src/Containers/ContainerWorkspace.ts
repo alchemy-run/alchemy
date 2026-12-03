@@ -1,7 +1,7 @@
 /**
  * A directory of a container kept in its Durable Object's SQLite storage.
  *
- * The files are copied out of the container once it is idle, and back in
+ * The files are copied out of the container as each command ends, and back in
  * when it starts, with the tools every image has (`find`, `stat`, `tar`), so
  * nothing is installed. While the container is stopped the Durable Object
  * reads and writes the stored copy.
@@ -362,7 +362,7 @@ const manifest = (exec: WorkspaceExec, root: string, exclude: ReadonlyArray<stri
     const process = yield* exec([
       "sh",
       "-c",
-      'mkdir -p "$0" && cd "$0" && find . "$@"',
+      'mkdir -p "$0" && cd "$0" && date +%s && find . "$@"',
       root,
       ...(prune.length === 0 ? [] : ["(", ...prune, ")", "-prune", "-o"]),
       "(",
@@ -382,11 +382,16 @@ const manifest = (exec: WorkspaceExec, root: string, exclude: ReadonlyArray<stri
     const output = yield* process.output();
     if (output.exitCode !== 0) return yield* failed("listing", output.exitCode, output.stderr);
     const listed: Array<Listed> = [];
-    for (const line of decoder.decode(output.stdout).split("\n")) {
+    const [clock, ...lines] = decoder.decode(output.stdout).split("\n");
+    // A change time has whole seconds, so a file changed in the second it was
+    // listed in could change again unseen. It is recorded as unknown, and the
+    // next listing copies it again.
+    const now = Number(clock);
+    for (const line of lines) {
       const [ctime, size, ...name] = line.split("|");
       if (ctime === undefined || size === undefined || name.length === 0) continue;
       listed.push({
-        ctime: Number(ctime),
+        ctime: Number(ctime) >= now ? -1 : Number(ctime),
         size: Number(size),
         path: name.join("|").replace(/^\.\//, ""),
       });
@@ -409,7 +414,11 @@ export const pullWorkspace = (
     for (const file of listed) {
       present.add(file.path);
       const known = stored.get(file.path);
-      if (known?.ctime === file.ctime && (known.kind === "symlink" || known.size === file.size)) {
+      if (
+        file.ctime !== -1 &&
+        known?.ctime === file.ctime &&
+        (known.kind === "symlink" || known.size === file.size)
+      ) {
         continue;
       }
       if (file.size <= MAX_FILE_BYTES) changed.push(file);

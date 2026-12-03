@@ -424,10 +424,13 @@ type ContainerShape<Shape> = {
  *
  * A snapshot restores only onto the image it was taken on, and expires 30
  * days after it was last restored. A `workspace` keeps one directory in the
- * Durable Object's SQLite storage as well, for good. Its files are copied
- * out when the container is idle and back in when it starts, with `find`,
- * `stat` and `tar`, so nothing is installed in the image. While the
- * container is stopped, `files` reads and writes them without starting it.
+ * Durable Object's SQLite storage as well, for good. What a command changed
+ * is copied out as it ends and back in when the container starts, with
+ * `find`, `stat` and `tar`, so nothing is installed in the image. Each
+ * command then waits for one listing of the directory, which takes longer
+ * the more files it has: `sync: "idle"` copies only when the container is
+ * idle. While the container is stopped, `files` reads and writes them
+ * without starting it.
  *
  * **Example:** Source in storage, everything else in the snapshot
  * ```typescript
