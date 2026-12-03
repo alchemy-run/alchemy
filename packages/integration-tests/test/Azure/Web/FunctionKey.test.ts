@@ -36,7 +36,7 @@ const functionKeys = (resourceGroupName: string, name: string) =>
 
 const keyGone = (resourceGroupName: string, name: string, keyName: string) =>
   functionKeys(resourceGroupName, name).pipe(
-    Effect.map((keys) => (keys.properties?.[keyName] === undefined ? "gone" : "found")),
+    Effect.map((keys) => (keys?.[keyName] === undefined ? "gone" : "found")),
     Effect.repeat({
       schedule: Schedule.spaced("3 seconds"),
       until: (status) => status === "gone",
@@ -171,7 +171,7 @@ test.provider(
       const generated = Redacted.value(key.value);
       expect(generated.length).toBeGreaterThanOrEqual(32);
       const observed = yield* functionKeys(group.resourceGroupName, app.siteName);
-      expect(observed.properties?.[key.keyName]).toEqual(generated);
+      expect(reveal(observed?.[key.keyName])).toEqual(generated);
 
       // A redeploy without a value keeps the generated key.
       const same = yield* stack.deploy(program(connection, undefined));
@@ -184,11 +184,11 @@ test.provider(
       const reobserved = yield* functionKeys(group.resourceGroupName, app.siteName).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("3 seconds"),
-          until: (keys) => keys.properties?.[key.keyName] === explicitValue,
+          until: (keys) => reveal(keys?.[key.keyName]) === explicitValue,
           times: 10,
         }),
       );
-      expect(reobserved.properties?.[key.keyName]).toEqual(explicitValue);
+      expect(reveal(reobserved?.[key.keyName])).toEqual(explicitValue);
 
       // Delete only the key while the host is running.
       yield* stack.deploy(appProgram(connection));
@@ -254,18 +254,18 @@ test.provider.skip(
       expect(key?.slot).toEqual("staging");
       expect(Redacted.value(key?.value ?? Redacted.make(""))).toEqual(explicitValue);
       const observed = yield* slotKeys(group.resourceGroupName, app.siteName);
-      expect(observed.properties?.[key?.keyName ?? ""]).toEqual(explicitValue);
+      expect(reveal(observed?.[key?.keyName ?? ""])).toEqual(explicitValue);
 
       // Delete only the key.
       yield* stack.deploy(slotProgram(connection, false));
       const remaining = yield* slotKeys(group.resourceGroupName, app.siteName).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("3 seconds"),
-          until: (keys) => keys.properties?.[key?.keyName ?? ""] === undefined,
+          until: (keys) => keys?.[key?.keyName ?? ""] === undefined,
           times: 10,
         }),
       );
-      expect(remaining.properties?.[key?.keyName ?? ""]).toEqual(undefined);
+      expect(remaining?.[key?.keyName ?? ""]).toEqual(undefined);
 
       yield* stack.destroy();
     }).pipe(logLevel),
