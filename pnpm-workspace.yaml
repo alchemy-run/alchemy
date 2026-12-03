@@ -68,20 +68,18 @@ catalog:
   "@cloudflare/vitest-plugin": "^1.4.0"
   "@cloudflare/workers-types": "5.20261117.1"
   "@distilled.cloud/daytona-v2": "https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4"
-  "@effect/ai-anthropic": "~4.1.7"
-  "@effect/ai-openai": "~4.1.7"
-  "@effect/atom-react": "~4.1.7"
-  "@effect/platform-bun": "~4.1.7"
-  "@effect/platform-node": "~4.1.7"
-  "@effect/sql-d1": "~4.1.7"
-  "@effect/sql-libsql": "~4.1.7"
-  "@effect/sql-mysql2": "~4.1.7"
-  "@effect/sql-pg": "~4.1.7"
-  "@effect/sql-sqlite-do": "~4.1.7"
+  "@effect/ai-anthropic": "~4.2.0"
+  "@effect/ai-openai": "~4.2.0"
+  "@effect/atom-react": "~4.2.0"
+  "@effect/platform-bun": "~4.2.0"
+  "@effect/platform-node": "~4.2.0"
+  "@effect/sql-d1": "~4.2.0"
+  "@effect/sql-libsql": "~4.2.0"
+  "@effect/sql-mysql2": "~4.2.0"
+  "@effect/sql-pg": "~4.2.0"
+  "@effect/sql-sqlite-do": "~4.2.0"
   "@effect/tsgo": "^0.73.2"
-  # Not on npm yet: a pkg.pr.new snapshot of Effect-TS/ui main, pinned by commit.
-  "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9d672ab"
-  "@effect/vitest": "~4.1.7"
+  "@effect/vitest": "~4.2.0"
   "@foldkit/ui": "^0.170.0"
   "@foldkit/vite-plugin": "^0.29.0"
   "@fontsource-variable/caveat": "^5.3.0"
@@ -188,7 +186,7 @@ catalog:
   dotenv: "^17.4.2"
   drizzle-kit: "1.0.0-rc.5"
   drizzle-orm: "1.0.0-rc.5"
-  effect: "~4.1.7"
+  effect: "~4.2.0"
   esbuild: "^0.28.1"
   fflate: "^0.8.3"
   fast-xml-parser: "^5.11.2"
@@ -309,10 +307,10 @@ overrides:
   "@distilled.cloud/daytona-v2>@distilled.cloud/core": "workspace:*"
   "@cloudflare/workers-types": 5.20261117.1
   workerd: 1.20261117.1
-  effect: 4.1.7
-  "@effect/platform-browser": 4.1.7
-  "@effect/sql-d1": 4.1.7
-  "@effect/sql-sqlite-do": 4.1.7
+  effect: 4.2.0
+  "@effect/platform-browser": 4.2.0
+  "@effect/sql-d1": 4.2.0
+  "@effect/sql-sqlite-do": 4.2.0
   drizzle-kit: 1.0.0-rc.5
   drizzle-orm: 1.0.0-rc.5
   # OpenCode is built against a drizzle-orm snapshot with exports rc.5 lacks.
@@ -371,20 +369,20 @@ minimumReleaseAgeExclude:
   - drizzle-orm@1.0.0-rc.5
   - svelte@5.57.3
   - vocs@2.11.1
-  - "@effect/ai-anthropic@4.1.7"
-  - "@effect/ai-openai@4.1.7"
-  - "@effect/atom-react@4.1.7"
-  - "@effect/platform-browser@4.1.7"
-  - "@effect/platform-bun@4.1.7"
-  - "@effect/platform-node-shared@4.1.7"
-  - "@effect/platform-node@4.1.7"
-  - "@effect/sql-d1@4.1.7"
-  - "@effect/sql-libsql@4.1.7"
-  - "@effect/sql-mysql2@4.1.7"
-  - "@effect/sql-pg@4.1.7"
-  - "@effect/sql-sqlite-do@4.1.7"
-  - "@effect/vitest@4.1.7"
-  - effect@4.1.7
+  - "@effect/ai-anthropic@4.2.0"
+  - "@effect/ai-openai@4.2.0"
+  - "@effect/atom-react@4.2.0"
+  - "@effect/platform-browser@4.2.0"
+  - "@effect/platform-bun@4.2.0"
+  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "@effect/sql-d1@4.2.0"
+  - "@effect/sql-libsql@4.2.0"
+  - "@effect/sql-mysql2@4.2.0"
+  - "@effect/sql-pg@4.2.0"
+  - "@effect/sql-sqlite-do@4.2.0"
+  - "@effect/vitest@4.2.0"
+  - effect@4.2.0
   - "@effect/tsgo-darwin-arm64@0.73.2"
   - "@effect/tsgo-darwin-x64@0.73.2"
   - "@effect/tsgo-linux-arm64@0.73.2"
