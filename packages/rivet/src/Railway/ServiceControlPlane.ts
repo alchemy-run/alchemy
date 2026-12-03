@@ -133,9 +133,6 @@ export const ServiceControlPlane = (id: string, props: ServiceControlPlaneProps 
         RIVET__STORAGE__LOG_DIRECTORY: DATA_PATH,
         RIVET__STORAGE__AUTO_PROVISION_PARTITIONS: "true",
         RIVET__TELEMETRY__ENABLED: "false",
-        // Pools reach the engine over the project's private network, which
-        // is IPv6 in older environments: listen on every address.
-        RIVET__API_PUBLIC__HOST: "::",
         ...Object.fromEntries(storage),
         ...props.env,
       };
