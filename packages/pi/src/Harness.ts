@@ -1,5 +1,6 @@
 import { CodeModeConvention, isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import type { JsonSchema } from "@alchemy.run/ai/Declarations";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import {
   isMcpServer,
   type AnyMcpServer,
@@ -8,7 +9,7 @@ import {
 } from "@alchemy.run/ai/McpServer";
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { grantedEnv, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -126,6 +127,13 @@ export interface HarnessOptions<
   readonly acting?: (
     conversationId: string,
   ) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
+   * What the sandboxes of conversations are given, by the start of the
+   * conversation's name. `Pi.HarnessLive` sets it from the bindings each
+   * process mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
 
 /** What a conversation enables: a tool, an MCP server, or a code mode group of them. */
@@ -523,6 +531,20 @@ export const Harness = <
     );
     const sandboxes = sandbox;
     const envFor = sandboxes === undefined ? undefined : makeEnvFor(sandboxes);
+    /**
+     * What a conversation's commands run with: what the bindings its process
+     * mentions give a sandbox. Pi asks for the environment before each tool
+     * call, so this is read again for each one.
+     */
+    const shellEnvOf = Effect.fn(function* (conversationId: number | string) {
+      const all = options.grants ?? [];
+      if (all.length === 0) return undefined;
+      // A conversation is its process's session, by name.
+      const harness = yield* Effect.promise(() => opened!);
+      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+      const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+      return name === undefined ? undefined : yield* grantedEnv(grantsOf(all, name), undefined);
+    });
     const captured = yield* Effect.context<never>();
 
     let opened: Promise<PiHarness> | undefined;
@@ -825,9 +847,9 @@ export const Harness = <
                       : {
                           env: (target) =>
                             Effect.runPromiseWith(base)(
-                              envFor({ ...target, instanceId: storage.id }).pipe(
-                                Effect.catch((error) => Effect.die(new Error(error.message))),
-                              ),
+                              Effect.flatMap(shellEnvOf(target.conversationId), (shellEnv) =>
+                                envFor({ ...target, instanceId: storage.id }, shellEnv),
+                              ).pipe(Effect.catch((error) => Effect.die(new Error(error.message)))),
                             ),
                         }),
                     // With `onWake`, Pi arms no timers of its own: the

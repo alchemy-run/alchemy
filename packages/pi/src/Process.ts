@@ -147,6 +147,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
             tools: options.tools as ReadonlyArray<Listed>,
             // A model's middleware is answered with what each round's session acts as.
             acting: (conversationId) => storedAs(values, conversationId),
+            grants: options.grants,
           }),
           (harness): Engine => ({
             values,

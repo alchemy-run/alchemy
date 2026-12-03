@@ -53,6 +53,18 @@ yield* sandbox.writeFile("/home/user/repo/notes.md", "checked\n");
 
 A tool that uses `AI.Sandbox` makes its Layer require `AI.Sandboxes`. See [Tools](/ai/tools#work-in-the-sandbox).
 
+## Let the sandbox use a binding
+
+A model with a shell runs `git`, not your tool. To let a session's sandbox push to a repository, mention the binding in the [process](/ai/processes#mention-a-binding):
+
+```typescript
+`
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+`
+```
+
+Every command of that process's sessions then runs with what the binding gives: for git, configuration in the command's environment that sends the repository's GitHub URL through a [gateway](/ai/sandbox-gateway#an-agents-sandbox). It is read again for each command, a tool's own `sandbox.exec` included, and nothing is written to the sandbox's disk.
+
 ## Say where sandboxes run
 
 `@alchemy.run/ai` has an `AI.Sandboxes` Layer for each platform, as its own import. Give it the image sandboxes start from:
