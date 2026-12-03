@@ -2,6 +2,7 @@ import * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as organizations from "@distilled.cloud/daytona-v2/organizations";
+import * as roles from "@distilled.cloud/daytona-v2/roles";
 import * as Effect from "effect/Effect";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
@@ -62,6 +63,29 @@ test.provider.skipIf(!session || createOrgs)(
         .deploy(DaytonaV2.Organization("TestOrg", { previewWarningDisabled: true }))
         .pipe(Effect.flip);
       expect(refused).toBeInstanceOf(organizations.EntitlementRequired);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);
+
+// Custom roles are a plan entitlement (`custom_roles`). The role lifecycle runs
+// in the gated test above; without the entitlement this pins the typed rejection
+// in the session's own organization.
+test.provider.skipIf(!session || !!process.env.DAYTONA_TEST_CUSTOM_ROLES)(
+  "a plan without custom roles rejects an organization role with EntitlementRequired",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const refused = yield* stack
+        .deploy(
+          DaytonaV2.OrganizationRole("Reader", {
+            description: "Read-only sandbox role",
+            organizationPermissions: [],
+            projectPermissions: ["read:sandboxes"],
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(refused).toBeInstanceOf(roles.EntitlementRequired);
       yield* stack.destroy();
     }),
   { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
