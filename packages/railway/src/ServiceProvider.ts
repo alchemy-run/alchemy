@@ -258,7 +258,7 @@ const instanceSettingsDelta = (input: {
     buildCommand?: string;
     preDeploy?: { command: string | null };
     startCommand?: string | null;
-    healthcheckPath?: string;
+    healthcheckPath?: string | null;
     healthcheck?: string;
     healthcheckTimeout?: number;
     cronSchedule?: string;
@@ -318,13 +318,21 @@ const instanceSettingsDelta = (input: {
     delta.startCommand = startCommand === null ? "" : startCommand;
     changed = true;
   }
-  changed =
-    assignIfChanged(
-      delta,
-      "healthcheckPath",
-      input.props.healthcheckPath ?? input.props.healthcheck,
-      instance?.healthcheckPath,
-    ) || changed;
+  if (input.props.healthcheckPath === null) {
+    // Railway treats a `null` path as no change; `""` turns the check off.
+    if (undef(instance?.healthcheckPath) !== undefined) {
+      delta.healthcheckPath = "";
+      changed = true;
+    }
+  } else {
+    changed =
+      assignIfChanged(
+        delta,
+        "healthcheckPath",
+        input.props.healthcheckPath ?? input.props.healthcheck,
+        instance?.healthcheckPath,
+      ) || changed;
+  }
   changed =
     assignIfChanged(
       delta,
@@ -1249,11 +1257,14 @@ export const ServiceProvider = () =>
               // Default `/health`, not `/`: user fetch handlers often 404
               // `/` (BucketApi) and Railway treats that as FAILED.
               healthcheckPath:
-                props.healthcheckPath ??
-                props.healthcheck ??
-                (hostedMain !== undefined ? "/health" : undefined),
+                props.healthcheckPath === null
+                  ? null
+                  : (props.healthcheckPath ??
+                    props.healthcheck ??
+                    (hostedMain !== undefined ? "/health" : undefined)),
               healthcheckTimeout:
-                props.healthcheckTimeout ?? (hostedMain !== undefined ? 300 : undefined),
+                props.healthcheckTimeout ??
+                (hostedMain !== undefined && props.healthcheckPath !== null ? 300 : undefined),
             },
           });
           if (instanceDelta !== undefined) {

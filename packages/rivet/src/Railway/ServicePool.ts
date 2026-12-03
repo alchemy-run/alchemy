@@ -91,6 +91,8 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
               build: { install: { rivetkit: options.rivetkitVersion ?? nodes.rivetkitVersion } },
             }),
         publicDomain: false,
+        // Nodes serve no HTTP: Railway marks them live once they start.
+        healthcheckPath: null,
         region: options.region,
         replicas: options.replicas,
         limits: options.limits,

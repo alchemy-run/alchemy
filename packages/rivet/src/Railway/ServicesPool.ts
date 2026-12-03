@@ -56,6 +56,8 @@ export const ServicesPool = (id: string, options: ServicesPoolOptions = {}) =>
         environment,
         image: nodes.image,
         publicDomain: false,
+        // Nodes serve no HTTP: Railway marks them live once they start.
+        healthcheckPath: null,
         region: options.region,
         env: servicesEnvironment(nodes),
       });

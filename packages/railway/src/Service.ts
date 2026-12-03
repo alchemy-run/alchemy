@@ -191,9 +191,11 @@ export interface ServiceProps extends PlatformProps {
   /**
    * HTTP healthcheck path (`/health`). Synced via
    * `serviceInstanceUpdate.healthcheckPath`. Alias of {@link healthcheck}
-   * (Railway IaC `healthcheck: "/health"`).
+   * (Railway IaC `healthcheck: "/health"`). Pass `null` for a service that
+   * serves no HTTP, so Railway marks it live once it starts.
+   * @default "/health" for a `main` program, none otherwise
    */
-  healthcheckPath?: string;
+  healthcheckPath?: string | null;
   /**
    * HTTP healthcheck path. Same as {@link healthcheckPath}; matches
    * Railway IaC `healthcheck`.
