@@ -157,24 +157,29 @@ const toAttrs = (
 const sameText = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
 
-/** Put a parameter value and wait until the server reports it. */
+/**
+ * Put a parameter value and wait until the server reports it. Azure accepts
+ * a write and can drop it while it applies others (the value just never
+ * changes), so the idempotent PUT is re-sent until the value shows up.
+ */
 const putValue = (ref: ConfigurationRef, value: string, source: string) =>
-  Effect.gen(function* () {
-    yield* postgresql
-      .PutConfiguration({ ...ref, properties: { value, source } })
-      .pipe(Effect.retry(whileServerBusy));
-    return yield* waitForProvisioned(
-      `PostgreSQL configuration ${ref.configurationName}`,
-      getConfiguration(ref),
-      (config) =>
-        sameText(config.properties?.value, value)
-          ? undefined
-          : `Updating (reports ${JSON.stringify(config.properties?.value)}, want ${JSON.stringify(value)})`,
-      // A server applies parameter writes one at a time; under load a write
-      // can wait behind others for several minutes.
-      { interval: "10 seconds", times: 60 },
+  postgresql
+    .PutConfiguration({ ...ref, properties: { value, source } })
+    .pipe(
+      Effect.retry(whileServerBusy),
+      Effect.andThen(
+        waitForProvisioned(
+          `PostgreSQL configuration ${ref.configurationName}`,
+          getConfiguration(ref),
+          (config) =>
+            sameText(config.properties?.value, value)
+              ? undefined
+              : `Updating (reports ${JSON.stringify(config.properties?.value)}, want ${JSON.stringify(value)})`,
+          { interval: "10 seconds", times: 12 },
+        ),
+      ),
+      Effect.retry({ while: (e) => e._tag === "Azure.ProvisioningTimedOut", times: 4 }),
     );
-  });
 
 export const ConfigurationProvider = () =>
   Provider.succeed(Configuration, {
@@ -275,15 +280,6 @@ export const ConfigurationProvider = () =>
       // value as an override restores the default behaviour.
       yield* putValue(ref, defaultValue, "user-override").pipe(
         Effect.catchTag([...NOT_FOUND_TAGS], () => Effect.void),
-        // Azure sometimes accepts the reset but keeps reporting the old value
-        // (seen for log_min_duration_statement: 1000 stays after writing the
-        // default -1). Deleting a configuration is a reset, and failing it
-        // would also block deleting the server; leave it with a warning.
-        Effect.catchTag("Azure.ProvisioningTimedOut", (error) =>
-          Effect.logWarning(
-            `PostgreSQL configuration ${ref.configurationName} on ${ref.serverName} was not reset to its default: ${error.message}`,
-          ),
-        ),
       );
     }),
 

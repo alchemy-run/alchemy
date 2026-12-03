@@ -49,14 +49,15 @@ test.provider(
       const reobserved = yield* getConfiguration(group.resourceGroupName, server.serverName);
       expect(reobserved.properties?.value).toEqual("1000");
 
-      // Removing the configuration writes the default back. Azure accepts
-      // that write but, for this parameter, keeps reporting 1000 (late 2026);
-      // the provider then leaves a warning rather than failing the deploy.
+      // Deleting the configuration alone restores the default value.
       const { group: g2, server: s2 } = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* testServer();
         }),
       );
+      const reset = yield* getConfiguration(g2.resourceGroupName, s2.serverName);
+      expect(reset.properties?.value).toEqual(reset.properties?.defaultValue);
+      expect(reset.properties?.value).not.toEqual("1000");
 
       yield* stack.destroy();
       expect(
