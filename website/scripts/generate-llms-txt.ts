@@ -396,7 +396,13 @@ const SECTIONS: Section[] = [
     intro:
       "Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosmos DB, Service Bus, Key Vault, Front Door websites. Bindings assign least-privilege RBAC roles to the host's managed identity.",
     pages: {
-      slugs: ["azure/index", "azure/setup", "azure/local-development"],
+      slugs: [
+        "azure/index",
+        "azure/what-is-azure",
+        "azure/setup",
+        "azure/subscriptions-and-resource-groups",
+        "azure/local-development",
+      ],
     },
   },
   {
@@ -424,7 +430,7 @@ const SECTIONS: Section[] = [
     pages: { directory: "azure/messaging" },
   },
   {
-    heading: "Azure — Security & identity",
+    heading: "Azure — Accounts & access",
     pages: { directory: "azure/security" },
   },
   {

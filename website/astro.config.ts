@@ -2128,11 +2128,22 @@ export default defineConfig({
           label: "Azure",
           items: [
             { label: "Overview", link: "/azure" },
+            { label: "What is Azure?", link: "/azure/what-is-azure" },
             { label: "Setup", link: "/azure/setup" },
-            { label: "Local development", link: "/azure/local-development" },
             {
               label: "Tutorial",
               items: [{ autogenerate: { directory: "azure/tutorial" } }],
+            },
+            {
+              label: "Accounts & access",
+              items: [
+                {
+                  label: "Subscriptions and resource groups",
+                  link: "/azure/subscriptions-and-resource-groups",
+                },
+                { label: "Identity & bindings", link: "/azure/security/identity" },
+                { label: "Key Vault", link: "/azure/security/key-vault" },
+              ],
             },
             {
               label: "Compute",
@@ -2189,13 +2200,6 @@ export default defineConfig({
               ],
             },
             {
-              label: "Security & identity",
-              items: [
-                { label: "Identity & bindings", link: "/azure/security/identity" },
-                { label: "Key Vault", link: "/azure/security/key-vault" },
-              ],
-            },
-            {
               label: "Observability",
               items: [{ label: "Azure Monitor", link: "/azure/observability/monitor" }],
             },
@@ -2203,6 +2207,7 @@ export default defineConfig({
               label: "Networking",
               items: [{ label: "Virtual networks", link: "/azure/networking" }],
             },
+            { label: "Local development", link: "/azure/local-development" },
             providerResourcesEntry("Azure"),
           ],
         },
