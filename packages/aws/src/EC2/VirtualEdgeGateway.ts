@@ -15,12 +15,12 @@ import {
   VIRTUAL_EDGE_UNAVAILABLE,
   waitUntilGone,
   waitUntilReady,
-} from "../internal/VirtualEdgeNetwork.ts";
+} from "../internal/VirtualEdge.ts";
 import type { Providers } from "../Providers.ts";
 
-export type VirtualEdgeNetworkGatewayId = string;
+export type VirtualEdgeGatewayId = string;
 
-export interface VirtualEdgeNetworkGatewayProps {
+export interface VirtualEdgeGatewayProps {
   /**
    * The secondary network to create the gateway in. Its network type must be
    * `virtual-edge`; the gateway lands in the secondary network's
@@ -35,19 +35,19 @@ export interface VirtualEdgeNetworkGatewayProps {
   tags?: Record<string, string>;
 }
 
-export interface VirtualEdgeNetworkGateway extends Resource<
-  "AWS.EC2.VirtualEdgeNetworkGateway",
-  VirtualEdgeNetworkGatewayProps,
+export interface VirtualEdgeGateway extends Resource<
+  "AWS.EC2.VirtualEdgeGateway",
+  VirtualEdgeGatewayProps,
   {
     /**
      * The ID of the virtual edge network gateway.
      */
-    virtualEdgeNetworkGatewayId: VirtualEdgeNetworkGatewayId;
+    virtualEdgeGatewayId: VirtualEdgeGatewayId;
 
     /**
      * The Amazon Resource Name (ARN) of the gateway.
      */
-    virtualEdgeNetworkGatewayArn: string | undefined;
+    virtualEdgeGatewayArn: string | undefined;
 
     /**
      * The secondary network that contains the gateway.
@@ -81,17 +81,17 @@ export interface VirtualEdgeNetworkGateway extends Resource<
   },
   never,
   Providers,
-  VirtualEdgeNetworkGatewayLookup
+  VirtualEdgeGatewayLookup
 > {}
 
 /**
- * Props for {@link VirtualEdgeNetworkGateway.lookup}: find a gateway this
+ * Props for {@link VirtualEdgeGateway.lookup}: find a gateway this
  * stack doesn't manage, in the ambient account and region.
  */
-export type VirtualEdgeNetworkGatewayLookup =
+export type VirtualEdgeGatewayLookup =
   | {
       /** The gateway's id. */
-      virtualEdgeNetworkGatewayId: string;
+      virtualEdgeGatewayId: string;
     }
   | {
       /** The value of its `Name` tag; fails when several match. */
@@ -108,12 +108,14 @@ export type VirtualEdgeNetworkGatewayLookup =
  * internet and the AWS global network. It lives in a `virtual-edge` secondary
  * network and takes that network's Availability Zone.
  *
+ * The EC2 API calls this resource `VirtualEdgeNetworkGateway`.
+ *
  * The gateway owns only its placement and tags. Routing is supplied by
- * {@link VirtualEdgeNetworkGatewayRouteTable},
- * {@link VirtualEdgeNetworkGatewayRoute},
- * {@link VirtualEdgeNetworkGatewayRouteTableAssociation} and
- * {@link VirtualEdgeNetworkRouteServerPeer}; the address space it may
- * announce by {@link VirtualEdgeNetworkGatewayAllowedAdvertisement}.
+ * {@link VirtualEdgeRouteTable},
+ * {@link VirtualEdgeRoute},
+ * {@link VirtualEdgeRouteTableAssociation} and
+ * {@link VirtualEdgeRouteServerPeer}; the address space it may
+ * announce by {@link VirtualEdgeAdvertisement}.
  *
  * Virtual edge networks are part of Amazon EC2 at the edge, a gated preview
  * offered at select edge locations. In an account or Region without access,
@@ -122,14 +124,14 @@ export type VirtualEdgeNetworkGatewayLookup =
  * ### Creating a Gateway
  * **Example:** Gateway in a virtual edge network
  * ```typescript
- * const gateway = yield* AWS.EC2.VirtualEdgeNetworkGateway("EdgeGateway", {
+ * const gateway = yield* AWS.EC2.VirtualEdgeGateway("EdgeGateway", {
  *   secondaryNetworkId: "sn-0123456789abcdef0",
  * });
  * ```
  *
  * **Example:** Gateway with tags
  * ```typescript
- * const gateway = yield* AWS.EC2.VirtualEdgeNetworkGateway("EdgeGateway", {
+ * const gateway = yield* AWS.EC2.VirtualEdgeGateway("EdgeGateway", {
  *   secondaryNetworkId: "sn-0123456789abcdef0",
  *   tags: { Name: "edge-gateway", Site: "dublin" },
  * });
@@ -139,53 +141,51 @@ export type VirtualEdgeNetworkGatewayLookup =
  * ### Routing traffic to the internet
  * **Example:** Gateway, route table, default route and subnet association
  * ```typescript
- * const gateway = yield* AWS.EC2.VirtualEdgeNetworkGateway("EdgeGateway", {
+ * const gateway = yield* AWS.EC2.VirtualEdgeGateway("EdgeGateway", {
  *   secondaryNetworkId: "sn-0123456789abcdef0",
  * });
  *
- * const routeTable = yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTable("EdgeRoutes", {
- *   virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ * const routeTable = yield* AWS.EC2.VirtualEdgeRouteTable("EdgeRoutes", {
+ *   virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *   addressType: "ipv4",
  * });
  *
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRoute("DefaultRoute", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRoute("DefaultRoute", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   ipv4DestinationCidrBlock: "0.0.0.0/0",
  *   targetType: "internet",
  * });
  *
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTableAssociation("EdgeSubnetRoutes", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRouteTableAssociation("EdgeSubnetRoutes", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   secondarySubnetId: "ss-0123456789abcdef0",
  * });
  * ```
  *
  * ### Looking up an existing gateway
- * `VirtualEdgeNetworkGateway.lookup` references a gateway Alchemy doesn't
+ * `VirtualEdgeGateway.lookup` references a gateway Alchemy doesn't
  * manage, found by its id, its `Name` tag, or the secondary network it is in.
  * It is read during plan/deploy and never created, updated or deleted.
  *
  * **Example:** Add a route table to an existing gateway
  * ```typescript
- * const gateway = AWS.EC2.VirtualEdgeNetworkGateway.lookup({
+ * const gateway = AWS.EC2.VirtualEdgeGateway.lookup({
  *   secondaryNetworkId: "sn-0123456789abcdef0",
  * });
  *
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTable("EdgeRoutes", {
- *   virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ * yield* AWS.EC2.VirtualEdgeRouteTable("EdgeRoutes", {
+ *   virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *   addressType: "ipv6",
  * });
  * ```
  *
  * @resource
  */
-export const VirtualEdgeNetworkGateway = Resource<VirtualEdgeNetworkGateway>(
-  "AWS.EC2.VirtualEdgeNetworkGateway",
-);
+export const VirtualEdgeGateway = Resource<VirtualEdgeGateway>("AWS.EC2.VirtualEdgeGateway");
 
 const toAttributes = (gateway: ec2.VirtualEdgeNetworkGateway) => ({
-  virtualEdgeNetworkGatewayId: gateway.VirtualEdgeNetworkGatewayId!,
-  virtualEdgeNetworkGatewayArn: gateway.VirtualEdgeNetworkGatewayArn,
+  virtualEdgeGatewayId: gateway.VirtualEdgeNetworkGatewayId!,
+  virtualEdgeGatewayArn: gateway.VirtualEdgeNetworkGatewayArn,
   secondaryNetworkId: gateway.SecondaryNetworkId!,
   ownerId: gateway.OwnerId,
   availabilityZone: gateway.AvailabilityZone,
@@ -198,10 +198,10 @@ const toAttributes = (gateway: ec2.VirtualEdgeNetworkGateway) => ({
  * The gateway with this id, or `undefined` once it is gone. Observed through
  * a filter so a missing id is an empty page, not an error.
  */
-const findGateway = (virtualEdgeNetworkGatewayId: string) =>
+const findGateway = (virtualEdgeGatewayId: string) =>
   ec2.describeVirtualEdgeNetworkGateways
     .items({
-      Filters: [{ Name: "virtual-edge-network-gateway-id", Values: [virtualEdgeNetworkGatewayId] }],
+      Filters: [{ Name: "virtual-edge-network-gateway-id", Values: [virtualEdgeGatewayId] }],
     })
     .pipe(
       Stream.filter((gateway) => gateway.State !== "delete-complete"),
@@ -209,12 +209,12 @@ const findGateway = (virtualEdgeNetworkGatewayId: string) =>
       Effect.map(Option.getOrUndefined),
     );
 
-export const VirtualEdgeNetworkGatewayProvider = () =>
+export const VirtualEdgeGatewayProvider = () =>
   Provider.effect(
-    VirtualEdgeNetworkGateway,
+    VirtualEdgeGateway,
     Effect.gen(function* () {
       return {
-        stables: ["virtualEdgeNetworkGatewayId", "virtualEdgeNetworkGatewayArn", "ownerId"],
+        stables: ["virtualEdgeGatewayId", "virtualEdgeGatewayArn", "ownerId"],
 
         list: () =>
           ec2.describeVirtualEdgeNetworkGateways.items({}).pipe(
@@ -241,10 +241,10 @@ export const VirtualEdgeNetworkGatewayProvider = () =>
           const found = yield* ec2.describeVirtualEdgeNetworkGateways
             .items({
               Filters: [
-                "virtualEdgeNetworkGatewayId" in props
+                "virtualEdgeGatewayId" in props
                   ? {
                       Name: "virtual-edge-network-gateway-id",
-                      Values: [props.virtualEdgeNetworkGatewayId],
+                      Values: [props.virtualEdgeGatewayId],
                     }
                   : "name" in props
                     ? nameTagFilter(props.name)
@@ -256,9 +256,9 @@ export const VirtualEdgeNetworkGatewayProvider = () =>
               Stream.runCollect,
             );
           const match = yield* single(
-            "AWS.EC2.VirtualEdgeNetworkGateway",
-            "virtualEdgeNetworkGatewayId" in props
-              ? props.virtualEdgeNetworkGatewayId
+            "AWS.EC2.VirtualEdgeGateway",
+            "virtualEdgeGatewayId" in props
+              ? props.virtualEdgeGatewayId
               : "name" in props
                 ? `Name=${props.name}`
                 : `secondaryNetworkId=${props.secondaryNetworkId}`,
@@ -270,8 +270,8 @@ export const VirtualEdgeNetworkGatewayProvider = () =>
         }),
 
         read: Effect.fn(function* ({ id, output }) {
-          if (!output?.virtualEdgeNetworkGatewayId) return undefined;
-          const gateway = yield* findGateway(output.virtualEdgeNetworkGatewayId);
+          if (!output?.virtualEdgeGatewayId) return undefined;
+          const gateway = yield* findGateway(output.virtualEdgeGatewayId);
           if (gateway === undefined || isDeleted(gateway.State)) return undefined;
           const attrs = toAttributes(gateway);
           return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
@@ -281,8 +281,8 @@ export const VirtualEdgeNetworkGatewayProvider = () =>
           const desiredTags = { ...news.tags, ...(yield* createInternalTags(id)) };
 
           // Observe — the cached id, when the gateway behind it still exists.
-          let gateway = output?.virtualEdgeNetworkGatewayId
-            ? yield* findGateway(output.virtualEdgeNetworkGatewayId)
+          let gateway = output?.virtualEdgeGatewayId
+            ? yield* findGateway(output.virtualEdgeGatewayId)
             : undefined;
           if (gateway !== undefined && isDeleted(gateway.State)) gateway = undefined;
 
@@ -318,7 +318,7 @@ export const VirtualEdgeNetworkGatewayProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output, session }) {
-          const gatewayId = output.virtualEdgeNetworkGatewayId;
+          const gatewayId = output.virtualEdgeGatewayId;
           const gateway = yield* findGateway(gatewayId);
           if (gateway === undefined) return;
           if (!isDeleted(gateway.State)) {

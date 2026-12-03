@@ -5,13 +5,13 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { VIRTUAL_EDGE_UNAVAILABLE } from "../internal/VirtualEdgeNetwork.ts";
+import { VIRTUAL_EDGE_UNAVAILABLE } from "../internal/VirtualEdge.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
  * Where a `subnet` route forwards traffic.
  */
-export interface VirtualEdgeNetworkGatewayRouteTarget {
+export interface VirtualEdgeRouteTarget {
   /**
    * The secondary subnet to forward to.
    */
@@ -40,12 +40,12 @@ export interface VirtualEdgeNetworkGatewayRouteTarget {
   weight?: number;
 }
 
-export interface VirtualEdgeNetworkGatewayRouteProps {
+export interface VirtualEdgeRouteProps {
   /**
    * The virtual edge network gateway route table to add the route to.
    * Changing it replaces the route.
    */
-  virtualEdgeNetworkGatewayRouteTableId: string;
+  virtualEdgeRouteTableId: string;
 
   /**
    * The IPv4 CIDR block the route matches. Set exactly one of
@@ -74,7 +74,7 @@ export interface VirtualEdgeNetworkGatewayRouteProps {
    * The targets of a `subnet` route; at least one is required. Not allowed
    * for `blackhole` and `internet` routes.
    */
-  targets?: VirtualEdgeNetworkGatewayRouteTarget[];
+  targets?: VirtualEdgeRouteTarget[];
 
   /**
    * Where the route is advertised. Only `subnet` routes take reachability
@@ -90,14 +90,14 @@ export interface VirtualEdgeNetworkGatewayRouteProps {
   routePreference?: number;
 }
 
-export interface VirtualEdgeNetworkGatewayRoute extends Resource<
-  "AWS.EC2.VirtualEdgeNetworkGatewayRoute",
-  VirtualEdgeNetworkGatewayRouteProps,
+export interface VirtualEdgeRoute extends Resource<
+  "AWS.EC2.VirtualEdgeRoute",
+  VirtualEdgeRouteProps,
   {
     /**
      * The route table that holds the route.
      */
-    virtualEdgeNetworkGatewayRouteTableId: string;
+    virtualEdgeRouteTableId: string;
 
     /**
      * The IPv4 CIDR block the route matches.
@@ -151,9 +151,11 @@ export interface VirtualEdgeNetworkGatewayRoute extends Resource<
 > {}
 
 /**
- * A static route in a {@link VirtualEdgeNetworkGatewayRouteTable}. It tells
+ * A static route in a {@link VirtualEdgeRouteTable}. It tells
  * the gateway where to forward traffic for a destination CIDR block: to the
  * internet, to targets in a secondary subnet, or nowhere.
+ *
+ * The EC2 API calls this resource `VirtualEdgeNetworkGatewayRoute`.
  *
  * A route is identified by its route table and destination. EC2 has no call
  * to change a route, so a change to its target, reachability or preference is
@@ -163,8 +165,8 @@ export interface VirtualEdgeNetworkGatewayRoute extends Resource<
  * ### Routing to the internet
  * **Example:** Default route to the internet
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRoute("DefaultRoute", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRoute("DefaultRoute", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   ipv4DestinationCidrBlock: "0.0.0.0/0",
  *   targetType: "internet",
  * });
@@ -173,8 +175,8 @@ export interface VirtualEdgeNetworkGatewayRoute extends Resource<
  * ### Routing to a secondary subnet
  * **Example:** Advertise a prefix served by two appliances
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRoute("ServicePrefix", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRoute("ServicePrefix", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   ipv4DestinationCidrBlock: "203.0.113.0/24",
  *   targetType: "subnet",
  *   targets: [
@@ -186,12 +188,12 @@ export interface VirtualEdgeNetworkGatewayRoute extends Resource<
  * ```
  * Traffic is balanced across the targets. `reachabilityScopes` announces the
  * prefix; the gateway needs a
- * {@link VirtualEdgeNetworkGatewayAllowedAdvertisement} that covers it.
+ * {@link VirtualEdgeAdvertisement} that covers it.
  *
  * **Example:** Drain one target
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRoute("ServicePrefix", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRoute("ServicePrefix", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   ipv4DestinationCidrBlock: "203.0.113.0/24",
  *   targetType: "subnet",
  *   targets: [
@@ -204,8 +206,8 @@ export interface VirtualEdgeNetworkGatewayRoute extends Resource<
  * ### Dropping traffic
  * **Example:** Blackhole a prefix
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRoute("Blocked", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRoute("Blocked", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   ipv4DestinationCidrBlock: "198.51.100.0/24",
  *   targetType: "blackhole",
  * });
@@ -213,17 +215,15 @@ export interface VirtualEdgeNetworkGatewayRoute extends Resource<
  *
  * @resource
  */
-export const VirtualEdgeNetworkGatewayRoute = Resource<VirtualEdgeNetworkGatewayRoute>(
-  "AWS.EC2.VirtualEdgeNetworkGatewayRoute",
-);
+export const VirtualEdgeRoute = Resource<VirtualEdgeRoute>("AWS.EC2.VirtualEdgeRoute");
 
 type Destination = Pick<
-  VirtualEdgeNetworkGatewayRouteProps,
+  VirtualEdgeRouteProps,
   "ipv4DestinationCidrBlock" | "ipv6DestinationCidrBlock"
 >;
 
 const toAttributes = (route: ec2.VirtualEdgeNetworkGatewayRoute) => ({
-  virtualEdgeNetworkGatewayRouteTableId: route.VirtualEdgeNetworkGatewayRouteTableId!,
+  virtualEdgeRouteTableId: route.VirtualEdgeNetworkGatewayRouteTableId!,
   ipv4DestinationCidrBlock: route.Ipv4DestinationCidrBlock,
   ipv6DestinationCidrBlock: route.Ipv6DestinationCidrBlock,
   targetType: route.TargetType,
@@ -262,7 +262,7 @@ const findRoute = (routeTableId: string, destination: Destination) =>
 /** An order-independent key for the parts of a route that can drift. */
 const routeKey = (route: {
   targetType?: string;
-  targets?: ReadonlyArray<VirtualEdgeNetworkGatewayRouteTarget>;
+  targets?: ReadonlyArray<VirtualEdgeRouteTarget>;
   reachabilityScopes?: ReadonlyArray<string>;
   routePreference?: number;
 }) =>
@@ -283,9 +283,9 @@ const routeKey = (route: {
     routePreference: route.routePreference ?? 1,
   });
 
-export const VirtualEdgeNetworkGatewayRouteProvider = () =>
+export const VirtualEdgeRouteProvider = () =>
   Provider.effect(
-    VirtualEdgeNetworkGatewayRoute,
+    VirtualEdgeRoute,
     Effect.gen(function* () {
       return {
         list: () =>
@@ -300,8 +300,7 @@ export const VirtualEdgeNetworkGatewayRouteProvider = () =>
         diff: Effect.fn(function* ({ news, olds }) {
           if (!isResolved(news)) return;
           if (
-            olds.virtualEdgeNetworkGatewayRouteTableId !==
-              news.virtualEdgeNetworkGatewayRouteTableId ||
+            olds.virtualEdgeRouteTableId !== news.virtualEdgeRouteTableId ||
             olds.ipv4DestinationCidrBlock !== news.ipv4DestinationCidrBlock ||
             olds.ipv6DestinationCidrBlock !== news.ipv6DestinationCidrBlock
           ) {
@@ -315,13 +314,13 @@ export const VirtualEdgeNetworkGatewayRouteProvider = () =>
         // destination).
         read: Effect.fn(function* ({ olds, output }) {
           const identity = output ?? olds;
-          if (identity?.virtualEdgeNetworkGatewayRouteTableId === undefined) return undefined;
-          const route = yield* findRoute(identity.virtualEdgeNetworkGatewayRouteTableId, identity);
+          if (identity?.virtualEdgeRouteTableId === undefined) return undefined;
+          const route = yield* findRoute(identity.virtualEdgeRouteTableId, identity);
           return route === undefined ? undefined : toAttributes(route);
         }),
 
         reconcile: Effect.fn(function* ({ news, session }) {
-          const routeTableId = news.virtualEdgeNetworkGatewayRouteTableId;
+          const routeTableId = news.virtualEdgeRouteTableId;
           const destination =
             news.ipv4DestinationCidrBlock ?? news.ipv6DestinationCidrBlock ?? "unknown";
 
@@ -382,7 +381,7 @@ export const VirtualEdgeNetworkGatewayRouteProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output, session }) {
-          const routeTableId = output.virtualEdgeNetworkGatewayRouteTableId;
+          const routeTableId = output.virtualEdgeRouteTableId;
           // A route goes with its route table, so observe before deleting.
           const route = yield* findRoute(routeTableId, output);
           if (route === undefined) return;

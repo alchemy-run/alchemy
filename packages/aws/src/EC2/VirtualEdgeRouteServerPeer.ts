@@ -14,15 +14,15 @@ import {
   VIRTUAL_EDGE_UNAVAILABLE,
   waitUntilGone,
   waitUntilReady,
-} from "../internal/VirtualEdgeNetwork.ts";
+} from "../internal/VirtualEdge.ts";
 import type { Providers } from "../Providers.ts";
 
-export type VirtualEdgeNetworkRouteServerPeerId = string;
+export type VirtualEdgeRouteServerPeerId = string;
 
 /**
  * BGP settings of a route server peer.
  */
-export interface VirtualEdgeNetworkRouteServerPeerBgpOptions {
+export interface VirtualEdgeRouteServerPeerBgpOptions {
   /**
    * The autonomous system number (ASN) of your side of the BGP session. A
    * private ASN: 64512-65534 or 4200000000-4294967294.
@@ -56,7 +56,7 @@ export interface VirtualEdgeNetworkRouteServerPeerBgpOptions {
   };
 }
 
-export interface VirtualEdgeNetworkRouteServerPeerProps {
+export interface VirtualEdgeRouteServerPeerProps {
   /**
    * The secondary subnet to create the route server peer in.
    */
@@ -94,7 +94,7 @@ export interface VirtualEdgeNetworkRouteServerPeerProps {
   /**
    * BGP settings for the peer.
    */
-  bgpOptions: VirtualEdgeNetworkRouteServerPeerBgpOptions;
+  bgpOptions: VirtualEdgeRouteServerPeerBgpOptions;
 
   /**
    * Tags to assign to the route server peer. Merged with the alchemy
@@ -103,19 +103,19 @@ export interface VirtualEdgeNetworkRouteServerPeerProps {
   tags?: Record<string, string>;
 }
 
-export interface VirtualEdgeNetworkRouteServerPeer extends Resource<
-  "AWS.EC2.VirtualEdgeNetworkRouteServerPeer",
-  VirtualEdgeNetworkRouteServerPeerProps,
+export interface VirtualEdgeRouteServerPeer extends Resource<
+  "AWS.EC2.VirtualEdgeRouteServerPeer",
+  VirtualEdgeRouteServerPeerProps,
   {
     /**
      * The ID of the route server peer.
      */
-    virtualEdgeNetworkRouteServerPeerId: VirtualEdgeNetworkRouteServerPeerId;
+    virtualEdgeRouteServerPeerId: VirtualEdgeRouteServerPeerId;
 
     /**
      * The Amazon Resource Name (ARN) of the route server peer.
      */
-    virtualEdgeNetworkRouteServerPeerArn: string | undefined;
+    virtualEdgeRouteServerPeerArn: string | undefined;
 
     /**
      * The secondary subnet the peer is in.
@@ -189,7 +189,9 @@ export interface VirtualEdgeNetworkRouteServerPeer extends Resource<
  * virtual edge network. It authorizes BGP sessions between one of the
  * subnet's two route server endpoints and the instances in a peer address
  * range; the routes those instances advertise join the routing information
- * base of the subnet's {@link VirtualEdgeNetworkGatewayRouteTable}.
+ * base of the subnet's {@link VirtualEdgeRouteTable}.
+ *
+ * The EC2 API calls this resource `VirtualEdgeNetworkRouteServerPeer`.
  *
  * Each secondary subnet has two route server endpoints, `endpoint-1` and
  * `endpoint-2`, and a peer connects to one of them. With a peer on only one
@@ -202,7 +204,7 @@ export interface VirtualEdgeNetworkRouteServerPeer extends Resource<
  * **Example:** A redundant pair of peers
  * ```typescript
  * for (const routeServerEndpoint of ["endpoint-1", "endpoint-2"] as const) {
- *   yield* AWS.EC2.VirtualEdgeNetworkRouteServerPeer(`Peer-${routeServerEndpoint}`, {
+ *   yield* AWS.EC2.VirtualEdgeRouteServerPeer(`Peer-${routeServerEndpoint}`, {
  *     secondarySubnetId: "ss-0123456789abcdef0",
  *     routeServerEndpoint,
  *     amazonSideAsn: 64512,
@@ -216,7 +218,7 @@ export interface VirtualEdgeNetworkRouteServerPeer extends Resource<
  * ### Detecting failures faster
  * **Example:** Bidirectional Forwarding Detection
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkRouteServerPeer("Peer", {
+ * yield* AWS.EC2.VirtualEdgeRouteServerPeer("Peer", {
  *   secondarySubnetId: "ss-0123456789abcdef0",
  *   routeServerEndpoint: "endpoint-1",
  *   amazonSideAsn: 64512,
@@ -231,13 +233,13 @@ export interface VirtualEdgeNetworkRouteServerPeer extends Resource<
  *
  * @resource
  */
-export const VirtualEdgeNetworkRouteServerPeer = Resource<VirtualEdgeNetworkRouteServerPeer>(
-  "AWS.EC2.VirtualEdgeNetworkRouteServerPeer",
+export const VirtualEdgeRouteServerPeer = Resource<VirtualEdgeRouteServerPeer>(
+  "AWS.EC2.VirtualEdgeRouteServerPeer",
 );
 
 const toAttributes = (peer: ec2.VirtualEdgeNetworkRouteServerPeer) => ({
-  virtualEdgeNetworkRouteServerPeerId: peer.VirtualEdgeNetworkRouteServerPeerId!,
-  virtualEdgeNetworkRouteServerPeerArn: peer.VirtualEdgeNetworkRouteServerPeerArn,
+  virtualEdgeRouteServerPeerId: peer.VirtualEdgeNetworkRouteServerPeerId!,
+  virtualEdgeRouteServerPeerArn: peer.VirtualEdgeNetworkRouteServerPeerArn,
   secondarySubnetId: peer.SecondarySubnetId!,
   routeServerEndpoint: peer.RouteServerEndpoint,
   amazonSideAsn: peer.AmazonSideAsn,
@@ -276,7 +278,7 @@ const findPeer = (peerId: string) =>
     );
 
 /** The creation-time settings of a peer, for comparing old and new props. */
-const settingsKey = (props: VirtualEdgeNetworkRouteServerPeerProps) =>
+const settingsKey = (props: VirtualEdgeRouteServerPeerProps) =>
   JSON.stringify([
     props.secondarySubnetId,
     props.routeServerEndpoint,
@@ -289,16 +291,12 @@ const settingsKey = (props: VirtualEdgeNetworkRouteServerPeerProps) =>
     props.bgpOptions.bfdConfiguration?.multiplier,
   ]);
 
-export const VirtualEdgeNetworkRouteServerPeerProvider = () =>
+export const VirtualEdgeRouteServerPeerProvider = () =>
   Provider.effect(
-    VirtualEdgeNetworkRouteServerPeer,
+    VirtualEdgeRouteServerPeer,
     Effect.gen(function* () {
       return {
-        stables: [
-          "virtualEdgeNetworkRouteServerPeerId",
-          "virtualEdgeNetworkRouteServerPeerArn",
-          "ownerId",
-        ],
+        stables: ["virtualEdgeRouteServerPeerId", "virtualEdgeRouteServerPeerArn", "ownerId"],
 
         list: () =>
           ec2.describeVirtualEdgeNetworkRouteServerPeers.items({}).pipe(
@@ -325,8 +323,8 @@ export const VirtualEdgeNetworkRouteServerPeerProvider = () =>
         }),
 
         read: Effect.fn(function* ({ id, output }) {
-          if (!output?.virtualEdgeNetworkRouteServerPeerId) return undefined;
-          const peer = yield* findPeer(output.virtualEdgeNetworkRouteServerPeerId);
+          if (!output?.virtualEdgeRouteServerPeerId) return undefined;
+          const peer = yield* findPeer(output.virtualEdgeRouteServerPeerId);
           if (peer === undefined || isDeleted(peer.State)) return undefined;
           const attrs = toAttributes(peer);
           return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
@@ -336,8 +334,8 @@ export const VirtualEdgeNetworkRouteServerPeerProvider = () =>
           const desiredTags = { ...news.tags, ...(yield* createInternalTags(id)) };
 
           // Observe — the cached id, when the peer behind it still exists.
-          let peer = output?.virtualEdgeNetworkRouteServerPeerId
-            ? yield* findPeer(output.virtualEdgeNetworkRouteServerPeerId)
+          let peer = output?.virtualEdgeRouteServerPeerId
+            ? yield* findPeer(output.virtualEdgeRouteServerPeerId)
             : undefined;
           if (peer !== undefined && isDeleted(peer.State)) peer = undefined;
 
@@ -390,7 +388,7 @@ export const VirtualEdgeNetworkRouteServerPeerProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output, session }) {
-          const peerId = output.virtualEdgeNetworkRouteServerPeerId;
+          const peerId = output.virtualEdgeRouteServerPeerId;
           const peer = yield* findPeer(peerId);
           if (peer === undefined) return;
           if (!isDeleted(peer.State)) {

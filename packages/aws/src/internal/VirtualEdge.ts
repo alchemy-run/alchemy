@@ -10,9 +10,7 @@ import * as Schedule from "effect/Schedule";
 /**
  * A virtual edge network resource ended in a `*-failed` state.
  */
-export class VirtualEdgeNetworkOperationFailed extends Data.TaggedError(
-  "VirtualEdgeNetworkOperationFailed",
-)<{
+export class VirtualEdgeOperationFailed extends Data.TaggedError("VirtualEdgeOperationFailed")<{
   readonly message: string;
   /** The resource that failed. */
   readonly resource: string;
@@ -23,7 +21,7 @@ export class VirtualEdgeNetworkOperationFailed extends Data.TaggedError(
 /**
  * A virtual edge network resource is still moving between states.
  */
-export class VirtualEdgeNetworkNotSettled extends Data.TaggedError("VirtualEdgeNetworkNotSettled")<{
+export class VirtualEdgeNotSettled extends Data.TaggedError("VirtualEdgeNotSettled")<{
   readonly message: string;
   readonly resource: string;
   readonly state: string | undefined;
@@ -49,7 +47,7 @@ const settle = { schedule: Schedule.spaced("3 seconds"), times: 20 } as const;
 
 /**
  * Re-observe a resource until its create or update completes. Fails with
- * {@link VirtualEdgeNetworkOperationFailed} on a `*-failed` state.
+ * {@link VirtualEdgeOperationFailed} on a `*-failed` state.
  */
 export const waitUntilReady = <
   A extends { State?: string; StateReason?: string },
@@ -61,13 +59,11 @@ export const waitUntilReady = <
 ) =>
   observe.pipe(
     Effect.flatMap(
-      (
-        found,
-      ): Effect.Effect<A, VirtualEdgeNetworkOperationFailed | VirtualEdgeNetworkNotSettled> => {
+      (found): Effect.Effect<A, VirtualEdgeOperationFailed | VirtualEdgeNotSettled> => {
         if (found !== undefined && isReady(found.State)) return Effect.succeed(found);
         if (found?.State?.endsWith("-failed")) {
           return Effect.fail(
-            new VirtualEdgeNetworkOperationFailed({
+            new VirtualEdgeOperationFailed({
               message: `${resource} is ${found.State}${found.StateReason ? `: ${found.StateReason}` : ""}`,
               resource,
               state: found.State,
@@ -75,7 +71,7 @@ export const waitUntilReady = <
           );
         }
         return Effect.fail(
-          new VirtualEdgeNetworkNotSettled({
+          new VirtualEdgeNotSettled({
             message: `${resource} is ${found?.State ?? "not visible yet"}`,
             resource,
             state: found?.State,
@@ -83,12 +79,12 @@ export const waitUntilReady = <
         );
       },
     ),
-    Effect.retry({ while: (e) => e._tag === "VirtualEdgeNetworkNotSettled", ...settle }),
+    Effect.retry({ while: (e) => e._tag === "VirtualEdgeNotSettled", ...settle }),
   );
 
 /**
  * Re-observe a resource until it is gone (no longer listed, or
- * `delete-complete`). Fails with {@link VirtualEdgeNetworkOperationFailed} on
+ * `delete-complete`). Fails with {@link VirtualEdgeOperationFailed} on
  * `delete-failed`.
  */
 export const waitUntilGone = <
@@ -101,13 +97,11 @@ export const waitUntilGone = <
 ) =>
   observe.pipe(
     Effect.flatMap(
-      (
-        found,
-      ): Effect.Effect<void, VirtualEdgeNetworkOperationFailed | VirtualEdgeNetworkNotSettled> => {
+      (found): Effect.Effect<void, VirtualEdgeOperationFailed | VirtualEdgeNotSettled> => {
         if (found === undefined || found.State === "delete-complete") return Effect.void;
         if (found.State === "delete-failed") {
           return Effect.fail(
-            new VirtualEdgeNetworkOperationFailed({
+            new VirtualEdgeOperationFailed({
               message: `${resource} is delete-failed${found.StateReason ? `: ${found.StateReason}` : ""}`,
               resource,
               state: found.State,
@@ -115,7 +109,7 @@ export const waitUntilGone = <
           );
         }
         return Effect.fail(
-          new VirtualEdgeNetworkNotSettled({
+          new VirtualEdgeNotSettled({
             message: `${resource} is ${found.State ?? "still present"}`,
             resource,
             state: found.State,
@@ -123,7 +117,7 @@ export const waitUntilGone = <
         );
       },
     ),
-    Effect.retry({ while: (e) => e._tag === "VirtualEdgeNetworkNotSettled", ...settle }),
+    Effect.retry({ while: (e) => e._tag === "VirtualEdgeNotSettled", ...settle }),
   );
 
 /**

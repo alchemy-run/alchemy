@@ -10,14 +10,14 @@ import {
   VIRTUAL_EDGE_UNAVAILABLE,
   waitUntilGone,
   waitUntilReady,
-} from "../internal/VirtualEdgeNetwork.ts";
+} from "../internal/VirtualEdge.ts";
 import type { Providers } from "../Providers.ts";
 
-export interface VirtualEdgeNetworkGatewayAllowedAdvertisementProps {
+export interface VirtualEdgeAdvertisementProps {
   /**
    * The virtual edge network gateway that may advertise the CIDR block.
    */
-  virtualEdgeNetworkGatewayId: string;
+  virtualEdgeGatewayId: string;
 
   /**
    * The IPAM pool that manages the CIDR block. Requires `ipv4CidrBlock` or
@@ -59,14 +59,14 @@ export interface VirtualEdgeNetworkGatewayAllowedAdvertisementProps {
   types?: Array<"internet" | "aws-global-network">;
 }
 
-export interface VirtualEdgeNetworkGatewayAllowedAdvertisement extends Resource<
-  "AWS.EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement",
-  VirtualEdgeNetworkGatewayAllowedAdvertisementProps,
+export interface VirtualEdgeAdvertisement extends Resource<
+  "AWS.EC2.VirtualEdgeAdvertisement",
+  VirtualEdgeAdvertisementProps,
   {
     /**
      * The virtual edge network gateway that may advertise the CIDR block.
      */
-    virtualEdgeNetworkGatewayId: string;
+    virtualEdgeGatewayId: string;
 
     /**
      * The IPAM pool that manages the CIDR block.
@@ -105,11 +105,13 @@ export interface VirtualEdgeNetworkGatewayAllowedAdvertisement extends Resource<
 > {}
 
 /**
- * Allows a {@link VirtualEdgeNetworkGateway} to advertise a CIDR block, and
+ * Allows a {@link VirtualEdgeGateway} to advertise a CIDR block, and
  * says where: to the internet, or only across the AWS global network. A
  * route's `reachabilityScopes` and the routes a
- * {@link VirtualEdgeNetworkRouteServerPeer} learns over BGP are only
+ * {@link VirtualEdgeRouteServerPeer} learns over BGP are only
  * announced when an allowed advertisement covers them.
+ *
+ * The EC2 API calls this resource `VirtualEdgeNetworkGatewayAllowedAdvertisement`.
  *
  * The CIDR block comes either from an IPAM pool you provisioned (bring your
  * own IP), or from Amazon when you ask for a netmask length. An allowed
@@ -119,8 +121,8 @@ export interface VirtualEdgeNetworkGatewayAllowedAdvertisement extends Resource<
  * ### Advertising your own address space
  * **Example:** Allow a CIDR block from an IPAM pool
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement("PublicPrefix", {
- *   virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ * yield* AWS.EC2.VirtualEdgeAdvertisement("PublicPrefix", {
+ *   virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *   ipamPoolId: "ipam-pool-0123456789abcdef0",
  *   ipv4CidrBlock: "203.0.113.0/24",
  * });
@@ -128,8 +130,8 @@ export interface VirtualEdgeNetworkGatewayAllowedAdvertisement extends Resource<
  *
  * **Example:** Keep a prefix on the AWS global network
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement("BackbonePrefix", {
- *   virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ * yield* AWS.EC2.VirtualEdgeAdvertisement("BackbonePrefix", {
+ *   virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *   ipamPoolId: "ipam-pool-0123456789abcdef0",
  *   ipv6CidrBlock: "2001:db8:1234::/48",
  *   types: ["aws-global-network"],
@@ -139,16 +141,16 @@ export interface VirtualEdgeNetworkGatewayAllowedAdvertisement extends Resource<
  * ### Using Amazon-provided addresses
  * **Example:** Have Amazon allocate a /28
  * ```typescript
- * const advertisement = yield* AWS.EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement(
+ * const advertisement = yield* AWS.EC2.VirtualEdgeAdvertisement(
  *   "AmazonPrefix",
  *   {
- *     virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ *     virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *     ipv4NetmaskLength: 28,
  *   },
  * );
  *
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRoute("AmazonPrefixRoute", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRoute("AmazonPrefixRoute", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   ipv4DestinationCidrBlock: advertisement.ipv4CidrBlock,
  *   targetType: "subnet",
  *   targets: [{ secondarySubnetId: "ss-0123456789abcdef0", ipv4Address: "10.0.0.10" }],
@@ -159,18 +161,14 @@ export interface VirtualEdgeNetworkGatewayAllowedAdvertisement extends Resource<
  *
  * @resource
  */
-export const VirtualEdgeNetworkGatewayAllowedAdvertisement =
-  Resource<VirtualEdgeNetworkGatewayAllowedAdvertisement>(
-    "AWS.EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement",
-  );
+export const VirtualEdgeAdvertisement = Resource<VirtualEdgeAdvertisement>(
+  "AWS.EC2.VirtualEdgeAdvertisement",
+);
 
-type CidrBlock = Pick<
-  VirtualEdgeNetworkGatewayAllowedAdvertisementProps,
-  "ipv4CidrBlock" | "ipv6CidrBlock"
->;
+type CidrBlock = Pick<VirtualEdgeAdvertisementProps, "ipv4CidrBlock" | "ipv6CidrBlock">;
 
 const toAttributes = (advertisement: ec2.VirtualEdgeNetworkGatewayAllowedAdvertisement) => ({
-  virtualEdgeNetworkGatewayId: advertisement.VirtualEdgeNetworkGatewayId!,
+  virtualEdgeGatewayId: advertisement.VirtualEdgeNetworkGatewayId!,
   ipamPoolId: advertisement.IpamPoolId,
   ipv4CidrBlock: advertisement.Ipv4CidrBlock,
   ipv6CidrBlock: advertisement.Ipv6CidrBlock,
@@ -203,9 +201,9 @@ const findAdvertisement = (gatewayId: string, cidr: CidrBlock) =>
 const describe = (gatewayId: string, cidr: CidrBlock) =>
   `allowed advertisement ${cidr.ipv4CidrBlock ?? cidr.ipv6CidrBlock} on ${gatewayId}`;
 
-export const VirtualEdgeNetworkGatewayAllowedAdvertisementProvider = () =>
+export const VirtualEdgeAdvertisementProvider = () =>
   Provider.effect(
-    VirtualEdgeNetworkGatewayAllowedAdvertisement,
+    VirtualEdgeAdvertisement,
     Effect.gen(function* () {
       return {
         stables: ["ipv4CidrBlock", "ipv6CidrBlock", "ownerId"],
@@ -228,7 +226,7 @@ export const VirtualEdgeNetworkGatewayAllowedAdvertisementProvider = () =>
           const typesOf = (types: ReadonlyArray<string> | undefined) =>
             [...(types ?? ["internet"])].sort().join(",");
           if (
-            olds.virtualEdgeNetworkGatewayId !== news.virtualEdgeNetworkGatewayId ||
+            olds.virtualEdgeGatewayId !== news.virtualEdgeGatewayId ||
             olds.ipamPoolId !== news.ipamPoolId ||
             olds.ipv4CidrBlock !== news.ipv4CidrBlock ||
             olds.ipv6CidrBlock !== news.ipv6CidrBlock ||
@@ -243,8 +241,7 @@ export const VirtualEdgeNetworkGatewayAllowedAdvertisementProvider = () =>
         }),
 
         read: Effect.fn(function* ({ olds, output }) {
-          const gatewayId =
-            output?.virtualEdgeNetworkGatewayId ?? olds?.virtualEdgeNetworkGatewayId;
+          const gatewayId = output?.virtualEdgeGatewayId ?? olds?.virtualEdgeGatewayId;
           const cidr = output ?? olds;
           if (
             gatewayId === undefined ||
@@ -258,7 +255,7 @@ export const VirtualEdgeNetworkGatewayAllowedAdvertisementProvider = () =>
         }),
 
         reconcile: Effect.fn(function* ({ news, output, session }) {
-          const gatewayId = news.virtualEdgeNetworkGatewayId;
+          const gatewayId = news.virtualEdgeGatewayId;
 
           // Observe — by the CIDR block: the one passed in, or the one Amazon
           // allocated on an earlier run (only known from `output`).
@@ -305,7 +302,7 @@ export const VirtualEdgeNetworkGatewayAllowedAdvertisementProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output, session }) {
-          const gatewayId = output.virtualEdgeNetworkGatewayId;
+          const gatewayId = output.virtualEdgeGatewayId;
           const advertisement = yield* findAdvertisement(gatewayId, output);
           if (advertisement === undefined) return;
           if (!isDeleted(advertisement.State)) {

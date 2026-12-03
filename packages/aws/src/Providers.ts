@@ -539,12 +539,12 @@ export const providers = () =>
         EC2.SecurityGroupRule,
         EC2.Snapshot,
         EC2.Subnet,
-        EC2.VirtualEdgeNetworkGateway,
-        EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement,
-        EC2.VirtualEdgeNetworkGatewayRoute,
-        EC2.VirtualEdgeNetworkGatewayRouteTable,
-        EC2.VirtualEdgeNetworkGatewayRouteTableAssociation,
-        EC2.VirtualEdgeNetworkRouteServerPeer,
+        EC2.VirtualEdgeGateway,
+        EC2.VirtualEdgeAdvertisement,
+        EC2.VirtualEdgeRoute,
+        EC2.VirtualEdgeRouteTable,
+        EC2.VirtualEdgeRouteTableAssociation,
+        EC2.VirtualEdgeRouteServerPeer,
         EC2.Volume,
         EC2.VolumeAttachment,
         EC2.ClientVpnEndpoint,
@@ -1307,21 +1307,15 @@ export const providers = () =>
             flociDual(EC2.SecurityGroupRule, () => EC2.SecurityGroupRuleProvider()),
             flociDual(EC2.Snapshot, () => EC2.SnapshotProvider()),
             flociDual(EC2.Subnet, () => EC2.SubnetProvider()),
-            flociDual(EC2.VirtualEdgeNetworkGateway, () => EC2.VirtualEdgeNetworkGatewayProvider()),
-            flociDual(EC2.VirtualEdgeNetworkGatewayAllowedAdvertisement, () =>
-              EC2.VirtualEdgeNetworkGatewayAllowedAdvertisementProvider(),
+            flociDual(EC2.VirtualEdgeGateway, () => EC2.VirtualEdgeGatewayProvider()),
+            flociDual(EC2.VirtualEdgeAdvertisement, () => EC2.VirtualEdgeAdvertisementProvider()),
+            flociDual(EC2.VirtualEdgeRoute, () => EC2.VirtualEdgeRouteProvider()),
+            flociDual(EC2.VirtualEdgeRouteTable, () => EC2.VirtualEdgeRouteTableProvider()),
+            flociDual(EC2.VirtualEdgeRouteTableAssociation, () =>
+              EC2.VirtualEdgeRouteTableAssociationProvider(),
             ),
-            flociDual(EC2.VirtualEdgeNetworkGatewayRoute, () =>
-              EC2.VirtualEdgeNetworkGatewayRouteProvider(),
-            ),
-            flociDual(EC2.VirtualEdgeNetworkGatewayRouteTable, () =>
-              EC2.VirtualEdgeNetworkGatewayRouteTableProvider(),
-            ),
-            flociDual(EC2.VirtualEdgeNetworkGatewayRouteTableAssociation, () =>
-              EC2.VirtualEdgeNetworkGatewayRouteTableAssociationProvider(),
-            ),
-            flociDual(EC2.VirtualEdgeNetworkRouteServerPeer, () =>
-              EC2.VirtualEdgeNetworkRouteServerPeerProvider(),
+            flociDual(EC2.VirtualEdgeRouteServerPeer, () =>
+              EC2.VirtualEdgeRouteServerPeerProvider(),
             ),
             flociDual(EC2.Volume, () => EC2.VolumeProvider()),
             flociDual(EC2.VolumeAttachment, () => EC2.VolumeAttachmentProvider()),

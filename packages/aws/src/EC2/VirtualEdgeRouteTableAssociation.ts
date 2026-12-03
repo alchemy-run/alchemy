@@ -14,16 +14,16 @@ import {
   VIRTUAL_EDGE_UNAVAILABLE,
   waitUntilGone,
   waitUntilReady,
-} from "../internal/VirtualEdgeNetwork.ts";
+} from "../internal/VirtualEdge.ts";
 import type { Providers } from "../Providers.ts";
 
-export type VirtualEdgeNetworkGatewayRouteTableAssociationId = string;
+export type VirtualEdgeRouteTableAssociationId = string;
 
 /**
  * How the association treats routes that route server peers in the secondary
  * subnet advertise over BGP.
  */
-export interface VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptions {
+export interface VirtualEdgeRouteTableAssociationBgpOptions {
   /**
    * Whether routes that route server peers advertise are propagated to the
    * forwarding information base (FIB). When `false`, peers still establish
@@ -41,13 +41,13 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptions {
   maxPrefixLength?: number;
 }
 
-export interface VirtualEdgeNetworkGatewayRouteTableAssociationProps {
+export interface VirtualEdgeRouteTableAssociationProps {
   /**
    * The virtual edge network gateway route table to associate. Its address
    * family must match the secondary subnet's CIDR block. Changing it replaces
    * the association.
    */
-  virtualEdgeNetworkGatewayRouteTableId: string;
+  virtualEdgeRouteTableId: string;
 
   /**
    * The secondary subnet to associate the route table with. It must be in
@@ -61,7 +61,7 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociationProps {
    * subnet. EC2 has no call to change them, so a change replaces the
    * association.
    */
-  bgpOptions?: VirtualEdgeNetworkGatewayRouteTableAssociationBgpOptions;
+  bgpOptions?: VirtualEdgeRouteTableAssociationBgpOptions;
 
   /**
    * Tags to assign to the association. Merged with the alchemy ownership tags
@@ -70,24 +70,24 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociationProps {
   tags?: Record<string, string>;
 }
 
-export interface VirtualEdgeNetworkGatewayRouteTableAssociation extends Resource<
-  "AWS.EC2.VirtualEdgeNetworkGatewayRouteTableAssociation",
-  VirtualEdgeNetworkGatewayRouteTableAssociationProps,
+export interface VirtualEdgeRouteTableAssociation extends Resource<
+  "AWS.EC2.VirtualEdgeRouteTableAssociation",
+  VirtualEdgeRouteTableAssociationProps,
   {
     /**
      * The ID of the association.
      */
-    virtualEdgeNetworkGatewayRouteTableAssociationId: VirtualEdgeNetworkGatewayRouteTableAssociationId;
+    virtualEdgeRouteTableAssociationId: VirtualEdgeRouteTableAssociationId;
 
     /**
      * The Amazon Resource Name (ARN) of the association.
      */
-    virtualEdgeNetworkGatewayRouteTableAssociationArn: string | undefined;
+    virtualEdgeRouteTableAssociationArn: string | undefined;
 
     /**
      * The associated virtual edge network gateway route table.
      */
-    virtualEdgeNetworkGatewayRouteTableId: string;
+    virtualEdgeRouteTableId: string;
 
     /**
      * The associated secondary subnet.
@@ -132,16 +132,18 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociation extends Resource
 > {}
 
 /**
- * Associates a {@link VirtualEdgeNetworkGatewayRouteTable} with a secondary
+ * Associates a {@link VirtualEdgeRouteTable} with a secondary
  * subnet, so the gateway routes that subnet's traffic by the table. The
  * association also decides what happens to routes that the subnet's
- * {@link VirtualEdgeNetworkRouteServerPeer}s advertise over BGP.
+ * {@link VirtualEdgeRouteServerPeer}s advertise over BGP.
+ *
+ * The EC2 API calls this resource `VirtualEdgeNetworkGatewayRouteTableAssociation`.
  *
  * ### Associating a Route Table
  * **Example:** Associate a route table with a secondary subnet
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTableAssociation("EdgeSubnetRoutes", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRouteTableAssociation("EdgeSubnetRoutes", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   secondarySubnetId: "ss-0123456789abcdef0",
  * });
  * ```
@@ -149,8 +151,8 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociation extends Resource
  * ### Controlling BGP routes
  * **Example:** Limit how specific advertised routes may be
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTableAssociation("EdgeSubnetRoutes", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRouteTableAssociation("EdgeSubnetRoutes", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   secondarySubnetId: "ss-0123456789abcdef0",
  *   bgpOptions: { maxPrefixLength: 24 },
  * });
@@ -158,8 +160,8 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociation extends Resource
  *
  * **Example:** Accept BGP sessions without using their routes
  * ```typescript
- * yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTableAssociation("EdgeSubnetRoutes", {
- *   virtualEdgeNetworkGatewayRouteTableId: routeTable.virtualEdgeNetworkGatewayRouteTableId,
+ * yield* AWS.EC2.VirtualEdgeRouteTableAssociation("EdgeSubnetRoutes", {
+ *   virtualEdgeRouteTableId: routeTable.virtualEdgeRouteTableId,
  *   secondarySubnetId: "ss-0123456789abcdef0",
  *   bgpOptions: { routePropagationEnabled: false },
  * });
@@ -170,17 +172,15 @@ export interface VirtualEdgeNetworkGatewayRouteTableAssociation extends Resource
  *
  * @resource
  */
-export const VirtualEdgeNetworkGatewayRouteTableAssociation =
-  Resource<VirtualEdgeNetworkGatewayRouteTableAssociation>(
-    "AWS.EC2.VirtualEdgeNetworkGatewayRouteTableAssociation",
-  );
+export const VirtualEdgeRouteTableAssociation = Resource<VirtualEdgeRouteTableAssociation>(
+  "AWS.EC2.VirtualEdgeRouteTableAssociation",
+);
 
 const toAttributes = (association: ec2.VirtualEdgeNetworkGatewayRouteTableAssociation) => ({
-  virtualEdgeNetworkGatewayRouteTableAssociationId:
-    association.VirtualEdgeNetworkGatewayRouteTableAssociationId!,
-  virtualEdgeNetworkGatewayRouteTableAssociationArn:
+  virtualEdgeRouteTableAssociationId: association.VirtualEdgeNetworkGatewayRouteTableAssociationId!,
+  virtualEdgeRouteTableAssociationArn:
     association.VirtualEdgeNetworkGatewayRouteTableAssociationArn,
-  virtualEdgeNetworkGatewayRouteTableId: association.VirtualEdgeNetworkGatewayRouteTableId!,
+  virtualEdgeRouteTableId: association.VirtualEdgeNetworkGatewayRouteTableId!,
   secondarySubnetId: association.SecondarySubnetId!,
   bgpOptions: {
     routePropagationEnabled: association.BgpOptions?.RoutePropagationEnabled,
@@ -213,14 +213,14 @@ const findAssociation = (associationId: string) =>
       Effect.map(Option.getOrUndefined),
     );
 
-export const VirtualEdgeNetworkGatewayRouteTableAssociationProvider = () =>
+export const VirtualEdgeRouteTableAssociationProvider = () =>
   Provider.effect(
-    VirtualEdgeNetworkGatewayRouteTableAssociation,
+    VirtualEdgeRouteTableAssociation,
     Effect.gen(function* () {
       return {
         stables: [
-          "virtualEdgeNetworkGatewayRouteTableAssociationId",
-          "virtualEdgeNetworkGatewayRouteTableAssociationArn",
+          "virtualEdgeRouteTableAssociationId",
+          "virtualEdgeRouteTableAssociationArn",
           "ownerId",
         ],
 
@@ -242,8 +242,7 @@ export const VirtualEdgeNetworkGatewayRouteTableAssociationProvider = () =>
         diff: Effect.fn(function* ({ news, olds }) {
           if (!isResolved(news)) return;
           if (
-            olds.virtualEdgeNetworkGatewayRouteTableId !==
-              news.virtualEdgeNetworkGatewayRouteTableId ||
+            olds.virtualEdgeRouteTableId !== news.virtualEdgeRouteTableId ||
             olds.secondarySubnetId !== news.secondarySubnetId ||
             (olds.bgpOptions?.routePropagationEnabled ?? true) !==
               (news.bgpOptions?.routePropagationEnabled ?? true) ||
@@ -257,10 +256,8 @@ export const VirtualEdgeNetworkGatewayRouteTableAssociationProvider = () =>
         }),
 
         read: Effect.fn(function* ({ id, output }) {
-          if (!output?.virtualEdgeNetworkGatewayRouteTableAssociationId) return undefined;
-          const association = yield* findAssociation(
-            output.virtualEdgeNetworkGatewayRouteTableAssociationId,
-          );
+          if (!output?.virtualEdgeRouteTableAssociationId) return undefined;
+          const association = yield* findAssociation(output.virtualEdgeRouteTableAssociationId);
           if (association === undefined || isDeleted(association.State)) return undefined;
           const attrs = toAttributes(association);
           return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
@@ -270,15 +267,15 @@ export const VirtualEdgeNetworkGatewayRouteTableAssociationProvider = () =>
           const desiredTags = { ...news.tags, ...(yield* createInternalTags(id)) };
 
           // Observe — the cached id, when the association behind it still exists.
-          let association = output?.virtualEdgeNetworkGatewayRouteTableAssociationId
-            ? yield* findAssociation(output.virtualEdgeNetworkGatewayRouteTableAssociationId)
+          let association = output?.virtualEdgeRouteTableAssociationId
+            ? yield* findAssociation(output.virtualEdgeRouteTableAssociationId)
             : undefined;
           if (association !== undefined && isDeleted(association.State)) association = undefined;
 
           // Ensure — create the association when it is missing.
           if (association === undefined) {
             const created = yield* ec2.createVirtualEdgeNetworkGatewayRouteTableAssociation({
-              VirtualEdgeNetworkGatewayRouteTableId: news.virtualEdgeNetworkGatewayRouteTableId,
+              VirtualEdgeNetworkGatewayRouteTableId: news.virtualEdgeRouteTableId,
               SecondarySubnetId: news.secondarySubnetId,
               BgpOptions:
                 news.bgpOptions === undefined
@@ -323,7 +320,7 @@ export const VirtualEdgeNetworkGatewayRouteTableAssociationProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output, session }) {
-          const associationId = output.virtualEdgeNetworkGatewayRouteTableAssociationId;
+          const associationId = output.virtualEdgeRouteTableAssociationId;
           const association = yield* findAssociation(associationId);
           if (association === undefined) return;
           if (!isDeleted(association.State)) {

@@ -14,17 +14,17 @@ import {
   VIRTUAL_EDGE_UNAVAILABLE,
   waitUntilGone,
   waitUntilReady,
-} from "../internal/VirtualEdgeNetwork.ts";
+} from "../internal/VirtualEdge.ts";
 import type { Providers } from "../Providers.ts";
 
-export type VirtualEdgeNetworkGatewayRouteTableId = string;
+export type VirtualEdgeRouteTableId = string;
 
-export interface VirtualEdgeNetworkGatewayRouteTableProps {
+export interface VirtualEdgeRouteTableProps {
   /**
    * The virtual edge network gateway to create the route table in. Changing
    * it replaces the route table.
    */
-  virtualEdgeNetworkGatewayId: string;
+  virtualEdgeGatewayId: string;
 
   /**
    * The address family of the route table. A route table carries routes of
@@ -40,24 +40,24 @@ export interface VirtualEdgeNetworkGatewayRouteTableProps {
   tags?: Record<string, string>;
 }
 
-export interface VirtualEdgeNetworkGatewayRouteTable extends Resource<
-  "AWS.EC2.VirtualEdgeNetworkGatewayRouteTable",
-  VirtualEdgeNetworkGatewayRouteTableProps,
+export interface VirtualEdgeRouteTable extends Resource<
+  "AWS.EC2.VirtualEdgeRouteTable",
+  VirtualEdgeRouteTableProps,
   {
     /**
      * The ID of the route table.
      */
-    virtualEdgeNetworkGatewayRouteTableId: VirtualEdgeNetworkGatewayRouteTableId;
+    virtualEdgeRouteTableId: VirtualEdgeRouteTableId;
 
     /**
      * The Amazon Resource Name (ARN) of the route table.
      */
-    virtualEdgeNetworkGatewayRouteTableArn: string | undefined;
+    virtualEdgeRouteTableArn: string | undefined;
 
     /**
      * The virtual edge network gateway that contains the route table.
      */
-    virtualEdgeNetworkGatewayId: string;
+    virtualEdgeGatewayId: string;
 
     /**
      * The address family of the route table.
@@ -94,29 +94,31 @@ export interface VirtualEdgeNetworkGatewayRouteTable extends Resource<
 > {}
 
 /**
- * A route table of a {@link VirtualEdgeNetworkGateway}. It holds the routes
+ * A route table of a {@link VirtualEdgeGateway}. It holds the routes
  * that decide where the gateway forwards traffic for the secondary subnets
  * associated with it, for one address family.
  *
+ * The EC2 API calls this resource `VirtualEdgeNetworkGatewayRouteTable`.
+ *
  * The route table owns only its placement, address family and tags. Static
- * routes are separate {@link VirtualEdgeNetworkGatewayRoute} resources, and a
- * {@link VirtualEdgeNetworkGatewayRouteTableAssociation} applies the table to
+ * routes are separate {@link VirtualEdgeRoute} resources, and a
+ * {@link VirtualEdgeRouteTableAssociation} applies the table to
  * a secondary subnet. Routes learned over BGP from a
- * {@link VirtualEdgeNetworkRouteServerPeer} join the same table.
+ * {@link VirtualEdgeRouteServerPeer} join the same table.
  *
  * ### Creating a Route Table
  * **Example:** IPv4 route table
  * ```typescript
- * const routeTable = yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTable("EdgeRoutes", {
- *   virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ * const routeTable = yield* AWS.EC2.VirtualEdgeRouteTable("EdgeRoutes", {
+ *   virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *   addressType: "ipv4",
  * });
  * ```
  *
  * **Example:** IPv6 route table with tags
  * ```typescript
- * const routeTable = yield* AWS.EC2.VirtualEdgeNetworkGatewayRouteTable("EdgeRoutesV6", {
- *   virtualEdgeNetworkGatewayId: gateway.virtualEdgeNetworkGatewayId,
+ * const routeTable = yield* AWS.EC2.VirtualEdgeRouteTable("EdgeRoutesV6", {
+ *   virtualEdgeGatewayId: gateway.virtualEdgeGatewayId,
  *   addressType: "ipv6",
  *   tags: { Name: "edge-routes-v6" },
  * });
@@ -126,14 +128,14 @@ export interface VirtualEdgeNetworkGatewayRouteTable extends Resource<
  *
  * @resource
  */
-export const VirtualEdgeNetworkGatewayRouteTable = Resource<VirtualEdgeNetworkGatewayRouteTable>(
-  "AWS.EC2.VirtualEdgeNetworkGatewayRouteTable",
+export const VirtualEdgeRouteTable = Resource<VirtualEdgeRouteTable>(
+  "AWS.EC2.VirtualEdgeRouteTable",
 );
 
 const toAttributes = (routeTable: ec2.VirtualEdgeNetworkGatewayRouteTable) => ({
-  virtualEdgeNetworkGatewayRouteTableId: routeTable.VirtualEdgeNetworkGatewayRouteTableId!,
-  virtualEdgeNetworkGatewayRouteTableArn: routeTable.VirtualEdgeNetworkGatewayRouteTableArn,
-  virtualEdgeNetworkGatewayId: routeTable.VirtualEdgeNetworkGatewayId!,
+  virtualEdgeRouteTableId: routeTable.VirtualEdgeNetworkGatewayRouteTableId!,
+  virtualEdgeRouteTableArn: routeTable.VirtualEdgeNetworkGatewayRouteTableArn,
+  virtualEdgeGatewayId: routeTable.VirtualEdgeNetworkGatewayId!,
   addressType: routeTable.AddressType,
   ownerId: routeTable.OwnerId,
   availabilityZone: routeTable.AvailabilityZone,
@@ -157,16 +159,12 @@ const findRouteTable = (routeTableId: string) =>
       Effect.map(Option.getOrUndefined),
     );
 
-export const VirtualEdgeNetworkGatewayRouteTableProvider = () =>
+export const VirtualEdgeRouteTableProvider = () =>
   Provider.effect(
-    VirtualEdgeNetworkGatewayRouteTable,
+    VirtualEdgeRouteTable,
     Effect.gen(function* () {
       return {
-        stables: [
-          "virtualEdgeNetworkGatewayRouteTableId",
-          "virtualEdgeNetworkGatewayRouteTableArn",
-          "ownerId",
-        ],
+        stables: ["virtualEdgeRouteTableId", "virtualEdgeRouteTableArn", "ownerId"],
 
         list: () =>
           ec2.describeVirtualEdgeNetworkGatewayRouteTables.items({}).pipe(
@@ -185,7 +183,7 @@ export const VirtualEdgeNetworkGatewayRouteTableProvider = () =>
         diff: Effect.fn(function* ({ news, olds }) {
           if (!isResolved(news)) return;
           if (
-            olds.virtualEdgeNetworkGatewayId !== news.virtualEdgeNetworkGatewayId ||
+            olds.virtualEdgeGatewayId !== news.virtualEdgeGatewayId ||
             olds.addressType !== news.addressType
           ) {
             return { action: "replace" } as const;
@@ -193,8 +191,8 @@ export const VirtualEdgeNetworkGatewayRouteTableProvider = () =>
         }),
 
         read: Effect.fn(function* ({ id, output }) {
-          if (!output?.virtualEdgeNetworkGatewayRouteTableId) return undefined;
-          const routeTable = yield* findRouteTable(output.virtualEdgeNetworkGatewayRouteTableId);
+          if (!output?.virtualEdgeRouteTableId) return undefined;
+          const routeTable = yield* findRouteTable(output.virtualEdgeRouteTableId);
           if (routeTable === undefined || isDeleted(routeTable.State)) return undefined;
           const attrs = toAttributes(routeTable);
           return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
@@ -204,15 +202,15 @@ export const VirtualEdgeNetworkGatewayRouteTableProvider = () =>
           const desiredTags = { ...news.tags, ...(yield* createInternalTags(id)) };
 
           // Observe — the cached id, when the route table behind it still exists.
-          let routeTable = output?.virtualEdgeNetworkGatewayRouteTableId
-            ? yield* findRouteTable(output.virtualEdgeNetworkGatewayRouteTableId)
+          let routeTable = output?.virtualEdgeRouteTableId
+            ? yield* findRouteTable(output.virtualEdgeRouteTableId)
             : undefined;
           if (routeTable !== undefined && isDeleted(routeTable.State)) routeTable = undefined;
 
           // Ensure — create the route table when it is missing.
           if (routeTable === undefined) {
             const created = yield* ec2.createVirtualEdgeNetworkGatewayRouteTable({
-              VirtualEdgeNetworkGatewayId: news.virtualEdgeNetworkGatewayId,
+              VirtualEdgeNetworkGatewayId: news.virtualEdgeGatewayId,
               AddressType: news.addressType,
               TagSpecifications: [
                 {
@@ -243,7 +241,7 @@ export const VirtualEdgeNetworkGatewayRouteTableProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output, session }) {
-          const routeTableId = output.virtualEdgeNetworkGatewayRouteTableId;
+          const routeTableId = output.virtualEdgeRouteTableId;
           const routeTable = yield* findRouteTable(routeTableId);
           if (routeTable === undefined) return;
           if (!isDeleted(routeTable.State)) {
