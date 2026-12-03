@@ -14,7 +14,9 @@ import { layerObjects } from "../Host.ts";
  * cluster's Postgres. `name` is the entity that holds the sessions, `main`
  * this file, and `pool` what runs it. Give it the process's Layer with
  * everything a session needs (its harness, model and tools). It gives back
- * the same process: `get(key)` is a handle on that session's entity.
+ * the same process: `get(key)` is a handle on that session's entity. A Pi
+ * harness keeps its conversations in the entity's rows with
+ * `PiCluster.EntityStorage`.
  *
  * Export it as the file's default: the pool's runners load that to run the
  * sessions, and whatever serves the app imports it and provides it.

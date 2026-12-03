@@ -91,7 +91,7 @@ export default AICluster.ProcessSessions(
 );
 ```
 
-Each session is an entity id on whichever runner holds its shard. Pi and OpenCode have no storage Layer for an entity: provide a harness of your own.
+Each session is an entity id on whichever runner holds its shard. On Pi, provide `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) to the harness: conversations live in Pi's tables in the cluster's Postgres (the Durable Object's SQLite on a `DurableObjectPool`) and follow its shard. OpenCode has no storage Layer for an entity: provide a harness of your own.
 
 More: [Effect Cluster](https://alchemy.run/ai/effect-cluster).
 
