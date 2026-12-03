@@ -86,7 +86,11 @@ export const LocalEnv = (options: { readonly cwd: string }): Layer.Layer<Sandbox
  */
 export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
   const installed = new WeakSet<object>();
-  return (target: EnvTarget): Effect.Effect<ExecutionEnv, EnvError, RuntimeContext> =>
+  return (
+    target: EnvTarget,
+    /** Added to the environment of every command the conversation runs. */
+    shellEnv?: Readonly<Record<string, string>>,
+  ): Effect.Effect<ExecutionEnv, EnvError, RuntimeContext> =>
     Effect.gen(function* () {
       const sandbox = yield* sandboxes.open(sandboxKey(target.instanceId, target.conversationId));
       if (MachineTypeId in sandbox) {
@@ -95,6 +99,7 @@ export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
         );
         return new NodeExecutionEnv({
           cwd: target.cwd ?? (sandbox[MachineTypeId] as string),
+          ...(shellEnv === undefined ? {} : { shellEnv: { ...shellEnv } }),
         }) as ExecutionEnv;
       }
       if (!installed.has(sandbox)) {
@@ -120,6 +125,7 @@ export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
         connection: connection as unknown as Connection,
         id: `alchemy-sandbox:${target.conversationId}`,
         cwd,
+        ...(shellEnv === undefined ? {} : { shellEnv: { ...shellEnv } }),
       }) as unknown as ExecutionEnv;
     }).pipe(
       Effect.mapError(
