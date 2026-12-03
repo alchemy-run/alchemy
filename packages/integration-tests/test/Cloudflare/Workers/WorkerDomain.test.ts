@@ -10,8 +10,8 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
-import { stageSuffix } from "../../names.ts";
-import { waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
+import { stageSuffix, testName } from "../../names.ts";
+import { expectWorkerExists, waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -35,6 +35,7 @@ const REDIRECT_NAME_B = `wd4-${domainSuffix}.${zoneName}`;
 const REDIRECT_FROM = `wd5-${domainSuffix}.${zoneName}`;
 const ZONED_HOSTNAME = `wd6-${domainSuffix}.${zoneName}`;
 const ZONED_DRIFT_HOSTNAME = `wd7-${domainSuffix}.${zoneName}`;
+const RENAMED_HOSTNAME = `wd8-${domainSuffix}.${zoneName}`;
 
 const resolveZoneId = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
@@ -378,6 +379,63 @@ test.provider(
             if (workerName) {
               yield* waitForWorkerToBeDeleted(workerName, accountId).pipe(Effect.ignore);
             }
+          }),
+        ),
+      );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],
+    timeout: 300_000,
+  },
+);
+
+// A rename replaces the Worker, creating the new one while the old one still
+// holds the custom domain. The replacement must take the hostname over from
+// its previous generation instead of refusing it as another Worker's.
+test.provider(
+  "renaming a worker moves its custom domain to the replacement",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const nameV1 = testName("alchemy-test-worker-domain-rename-a");
+      const nameV2 = testName("alchemy-test-worker-domain-rename-b");
+
+      yield* stack.destroy();
+      yield* purgeDomains(RENAMED_HOSTNAME);
+
+      const deploy = (name: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Cloudflare.Worker("RenamedDomainWorker", {
+              main,
+              name,
+              workersDev: false,
+              compatibility: { date: "2024-01-01" },
+              domain: RENAMED_HOSTNAME,
+            });
+          }),
+        );
+
+      yield* Effect.gen(function* () {
+        const v1 = yield* deploy(nameV1);
+        expect(v1.workerName).toEqual(nameV1);
+        expect((yield* findAttachment(RENAMED_HOSTNAME))?.service).toEqual(nameV1);
+
+        const v2 = yield* deploy(nameV2);
+        expect(v2.workerName).toEqual(nameV2);
+        expect(v2.urls).toEqual([`https://${RENAMED_HOSTNAME}`]);
+        expect((yield* findAttachment(RENAMED_HOSTNAME))?.service).toEqual(nameV2);
+        yield* expectWorkerExists(nameV2, accountId);
+        yield* waitForWorkerToBeDeleted(nameV1, accountId);
+
+        yield* stack.destroy();
+        yield* waitForWorkerToBeDeleted(nameV2, accountId);
+        expect(yield* listAttachments(RENAMED_HOSTNAME)).toEqual([]);
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy().pipe(Effect.ignore);
+            yield* purgeDomains(RENAMED_HOSTNAME).pipe(Effect.ignore);
           }),
         ),
       );

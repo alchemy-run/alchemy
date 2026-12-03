@@ -1461,6 +1461,7 @@ export const LiveWorkerProvider = () =>
         });
 
       const reconcileDomains = (
+        logicalId: string,
         scriptName: string,
         desired: string[],
         zone?: ZoneReference,
@@ -1516,7 +1517,8 @@ export const LiveWorkerProvider = () =>
           // the hostname is already attached to *this* Worker — that's a
           // no-op for Cloudflare and avoids the "already in use" 409.
           // If it's attached to a *different* Worker, refuse with a
-          // clear message rather than silently re-routing traffic.
+          // clear message rather than silently re-routing traffic, unless
+          // that Worker is this resource's previous generation.
           const attachDomain = Effect.fn(function* (hostname: string) {
             const live = liveByHostname.get(hostname);
             const desiredZoneId =
@@ -1549,7 +1551,21 @@ export const LiveWorkerProvider = () =>
               ),
               Effect.orElseSucceed(() => undefined),
             );
-            if (otherOwner?.id) {
+            // A replacement (e.g. a `name` change) creates the new Worker
+            // before deleting the old one, which still holds the hostname.
+            // The old one carries this resource's ownership tags: move the
+            // hostname over instead of failing.
+            const isPreviousGeneration =
+              otherOwner?.service != null &&
+              (yield* getScriptSettings(accountId, otherOwner.service, undefined).pipe(
+                Effect.map((settings) => hasAlchemyWorkerTags(logicalId, settings.tags ?? [])),
+                Effect.orElseSucceed(() => false),
+              ));
+            if (otherOwner?.id && isPreviousGeneration) {
+              yield* workers
+                .deleteDomain({ accountId, domainId: otherOwner.id })
+                .pipe(Effect.catchTag("DomainNotFound", () => Effect.void));
+            } else if (otherOwner?.id) {
               return yield* Effect.die(
                 new Error(
                   `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
@@ -4473,6 +4489,7 @@ export const LiveWorkerProvider = () =>
             Effect.orElseSucceed(() => []),
           );
           const reconciled = yield* reconcileDomains(
+            id,
             name,
             desiredHostnames,
             domainConfig?.zone,
