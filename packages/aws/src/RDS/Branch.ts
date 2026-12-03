@@ -499,12 +499,17 @@ export const BranchProvider = () =>
               oldScaling.maxCapacity !== newScaling.maxCapacity ||
               oldScaling.autoPauseSeconds !== newScaling.autoPauseSeconds
             ) {
-              // The name is unique within the cluster, so a same-name
-              // replacement has to delete the old branch first.
+              // A generated name changes with the replacement, so the new
+              // branch is created beside the old one and its child branches
+              // move over before the old one is deleted. An explicit name
+              // is unique within the cluster and has to be freed first,
+              // which Aurora refuses while the branch has children.
               return {
                 action: "replace",
                 deleteFirst:
-                  newName === output.branchName && newCluster === output.dbClusterIdentifier,
+                  news.name !== undefined &&
+                  newName === output.branchName &&
+                  newCluster === output.dbClusterIdentifier,
               } as const;
             }
           }

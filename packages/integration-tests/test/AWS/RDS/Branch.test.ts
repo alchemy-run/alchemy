@@ -66,19 +66,21 @@ test.provider(
   "diff: creation settings replace the branch, tags update it in place",
   () =>
     Effect.gen(function* () {
-      const sameName = { action: "replace", deleteFirst: true };
-      expect(yield* callDiff(base, { ...base, ttl: "7 days" })).toEqual(sameName);
-      expect(yield* callDiff(base, { ...base, maxCapacity: 4 })).toEqual(sameName);
-      expect(yield* callDiff(base, { ...base, autoPause: "10 minutes" })).toEqual(sameName);
-      expect(yield* callDiff(base, { ...base, parentBranch: "staging" })).toEqual(sameName);
-      expect(yield* callDiff(base, { ...base, name: "other" })).toEqual({
+      // A generated name changes with the replacement: created first.
+      const replace = { action: "replace", deleteFirst: false };
+      expect(yield* callDiff(base, { ...base, ttl: "7 days" })).toEqual(replace);
+      expect(yield* callDiff(base, { ...base, maxCapacity: 4 })).toEqual(replace);
+      expect(yield* callDiff(base, { ...base, autoPause: "10 minutes" })).toEqual(replace);
+      expect(yield* callDiff(base, { ...base, parentBranch: "staging" })).toEqual(replace);
+      expect(yield* callDiff(base, { cluster: "app-staging" })).toEqual(replace);
+      expect(yield* callDiff(base, { ...base, name: "other" })).toEqual(replace);
+      // An explicit name is unique within the cluster: freed first.
+      const named = { ...base, name: "preview" };
+      expect(yield* callDiff(named, { ...named, maxCapacity: 4 })).toEqual({
         action: "replace",
-        deleteFirst: false,
+        deleteFirst: true,
       });
-      expect(yield* callDiff(base, { cluster: "app-staging" })).toEqual({
-        action: "replace",
-        deleteFirst: false,
-      });
+      expect(yield* callDiff(named, named)).toBeUndefined();
       // The cluster's ARN names the same cluster as its identifier.
       expect(
         yield* callDiff(base, {
