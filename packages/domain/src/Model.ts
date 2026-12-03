@@ -1844,7 +1844,11 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
     | undefined,
 ): Effect.Effect<View.Page<A>> =>
   Effect.gen(function* () {
-    const take = options?.take === undefined ? undefined : Math.max(0, options.take);
+    // A take or cursor that is not a number is no take or cursor at all.
+    const take =
+      options?.take === undefined || Number.isNaN(options.take)
+        ? undefined
+        : Math.max(0, options.take);
     const where = options?.where;
     const limit =
       take === undefined
@@ -1854,7 +1858,7 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
           : Math.max(take + 1, LIST_BATCH);
     const page: Array<A> = [];
     let last: number | null = null;
-    let after = options?.after;
+    let after = Number.isNaN(options?.after) ? undefined : options?.after;
     for (;;) {
       const rows = yield* read({
         ...(options?.order === undefined ? {} : { order: options.order }),

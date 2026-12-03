@@ -691,12 +691,13 @@ const withCaughtUp = <A>(
 
 /**
  * Where an `events` read starts: `after`, or the key's start when it is
- * missing, negative or not a number. Every cursor the domain hands out is a
+ * missing, negative or not finite. Every cursor the domain hands out is a
  * non-negative `seq`, so anything else starts from the beginning, and is
- * judged like any other read (#4039).
+ * judged like any other read (#4039). Not finite matters on a WebSocket too:
+ * each frame carries the cursor as JSON, where `Infinity` is `null`.
  */
 const startOf = (after: number | undefined): number =>
-  after !== undefined && after > 0 ? after : 0;
+  after !== undefined && Number.isFinite(after) && after > 0 ? after : 0;
 
 /** How long a read waits for its `atLeast`, as a command's own wait does. */
 const WAIT_TIMEOUT = Duration.seconds(10);

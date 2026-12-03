@@ -353,6 +353,13 @@ describe("Domain Query", { tags: ["unit", "local"] }, () => {
         },
         { take: 10 },
       ),
+      // A take that is not a number gets the default page size.
+      Story.query(
+        WalletMovements,
+        { wallet: "sam-1" },
+        (page) => expect(page.entries.map((row) => row.amount)).toEqual([1, 2]),
+        { take: Number.NaN },
+      ),
     ).pipe(Effect.provide(Movements.memory)),
   );
 
