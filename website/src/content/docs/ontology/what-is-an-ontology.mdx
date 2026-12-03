@@ -180,13 +180,81 @@ export class BankOntology extends Ontology.Graph("Bank", {
 }) {}
 ```
 
-A **store** keeps its facts and answers its expressions. Which store is a Layer, and the definitions don't change with it.
+A **store** keeps its facts and answers its expressions. Which store is a Layer you provide, and the definitions don't change with it. A test keeps them in memory:
 
-In a SQL database, each kind of thing is a table, each single-valued property a column, and each defined class a view. In a lake, every fact is a row of one append-only table, and the same tables and class views are views over it. In a graph database, individuals are nodes and properties are edges. In each, the store's data is plain: a dashboard, a notebook or another team's service can query it with no knowledge of the ontology.
+```typescript title="test/Bank.test.ts"
+const BankStore = Ontology.MemoryStore(BankOntology);
+```
+
+### In a SQL database
+
+Provide `OntologySql.Store` over a database connection. Each kind of thing is a table, each single-valued property a column, and each defined class a view.
+
+```typescript title="src/BankStore.ts"
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import * as SQL from "@alchemy.run/sql/Postgres";
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.PostgresLayer({ url: hyperdrive.connectionString })),
+);
+```
 
 ```sql
 SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
 ```
+
+See [SQL](/ontology/sql).
+
+### In a graph database
+
+Provide `PropertyGraph.Store` over a graph. Individuals are nodes, and properties are edges and node properties.
+
+```typescript title="src/BankStore.ts"
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Neptune(graph)),
+  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
+);
+```
+
+```cypher
+MATCH (a:Account)-[:HeldBy]->(c:Customer {id: 'sam'}) WHERE a.Balance < 0 RETURN a.id
+```
+
+See [Property graph](/ontology/property-graph).
+
+### In a lake
+
+A lake is appended to, never updated, so it is filled by its own projection: every fact is a row of one table, and the same tables and class views are views over it. Provide the writer for where the table lives.
+
+```typescript title="src/AccountHistory.live.ts"
+import * as Lake from "@alchemy.run/ontology/Lake";
+
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyAWS.Writer(facts)),
+  Layer.provide(AWS.S3Tables.PutRowsHttp),
+);
+```
+
+```sql
+SELECT id FROM overdrawn; -- the same view, in Athena
+```
+
+See [Lake](/ontology/lake).
+
+### In several at once
+
+Each projection has its own Layer, so one model can fill a database and a lake together. `AccountFacts` keeps the current values in Postgres, and `AccountHistory` appends every statement to the lake:
+
+```typescript title="src/Bank.live.ts"
+export const BankLive = Bank.layer(
+  Layer.mergeAll(Facts.toLayer(AccountFacts, BankOntology), AccountHistoryLive),
+).pipe(Layer.provideMerge(BankStore));
+```
+
+In each store the data is plain: a dashboard, a notebook or another team's service can query it with no knowledge of the ontology.
 
 See [Store](/ontology/store).
 
