@@ -67,6 +67,7 @@ const examples = [
   "./examples/cloudflare-agents",
   "./examples/cloudflare-flue",
   "./examples/cloudflare-pi",
+  "./examples/cloudflare-ai-issues",
   "./examples/e2b-agent-sandbox",
   "./examples/e2b-program",
   "./examples/e2b-program-async",
@@ -140,7 +141,7 @@ const examples = [
   // "./examples/railway-website-vinext",
   // "./examples/railway-website-waku",
   // "./examples/railway-website-vocs",
-  "./examples/fly-sprite",
+  // "./examples/fly-sprite", // needs a Sprites token the testing profile does not hold yet
   "./examples/fly-redis",
   "./examples/fly-bucket",
   "./examples/fly-postgres",
@@ -150,6 +151,19 @@ const examples = [
 // two `alchemy dev` sessions ensuring it at the same time race to recreate
 // it on an image bump and hot-swap each other's Lambda code, so they run
 // one at a time. Everything else stays concurrent.
+/**
+ * Examples whose suite is not `bun test` in their directory. `cloudflare-ai-issues`
+ * runs its unit suite (Vitest): its `integ.test.ts`, and the CLI lifecycle, deploy
+ * a GitHub repository under one fixed name, which every stage and every
+ * checkout would share.
+ */
+const testCommands: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "./examples/cloudflare-ai-issues": ["pnpm", "test"],
+};
+
+/** Examples the CLI lifecycle leaves out: see {@link testCommands}. */
+const withoutCliLifecycle: ReadonlySet<string> = new Set(["./examples/cloudflare-ai-issues"]);
+
 const serialGroup = (example: string): string | undefined =>
   example.startsWith("./examples/aws-") ? "floci" : undefined;
 
@@ -468,8 +482,7 @@ const command = Command.make(
         // graph (each sits in `openat` walking the monorepo) and none of them
         // ever spawn the actual test process.
         command: [
-          "bun",
-          "test",
+          ...(testCommands[example] ?? ["bun", "test"]),
           ...(Option.isSome(testNamePattern) ? ["-t", testNamePattern.value] : []),
         ],
         cwd: example,
@@ -492,11 +505,13 @@ const command = Command.make(
 
     const cliResults = yield* runParallel(
       "Example CLI lifecycle",
-      selected.map((example) => ({
-        label: `${example} CLI lifecycle`,
-        command: ["node", "scripts/test-example-cli.ts", example],
-        serial: serialGroup(example),
-      })),
+      selected
+        .filter((example) => !withoutCliLifecycle.has(example))
+        .map((example) => ({
+          label: `${example} CLI lifecycle`,
+          command: ["node", "scripts/test-example-cli.ts", example],
+          serial: serialGroup(example),
+        })),
       env,
       // Each `alchemy dev` session is a CLI, an exec child, sidecars, workerd
       // and a bundler watch loop; 30 at once starve each other past the

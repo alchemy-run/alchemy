@@ -128,10 +128,10 @@ describe.sequential(
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
     describe("binding registration", () => {
-      test.provider("all twenty-three capabilities initialize in the runtime", () =>
+      test.provider("all thirty-one capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(23);
+          expect(response.bound).toHaveLength(31);
         }),
       );
     });
@@ -220,6 +220,28 @@ describe.sequential(
           expect(response.partitionKeys).toEqual(["dt"]);
           expect(response.tables).toContain(response.name);
         }),
+      );
+    });
+
+    describe("SearchAssets", () => {
+      test.provider(
+        "finds the fixture's asset in the catalog",
+        () =>
+          Effect.gen(function* () {
+            // A new asset takes up to a minute to reach the search index.
+            const response = yield* getJson("/search-assets").pipe(
+              Effect.map((body) => body as { found: boolean; name?: string; type?: string }),
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (body) => body.found,
+                times: 18,
+              }),
+            );
+            expect(response.found).toBe(true);
+            expect(response.name).toBe("Alchemy bindings guide");
+            expect(response.type).toBe("amazon::ReferenceLink");
+          }),
+        { timeout: 120_000 },
       );
     });
 
@@ -324,6 +346,44 @@ describe.sequential(
           expect(response.type).toBe("GLUE_SESSIONS");
           expect(response.status).toBe("ACTIVE");
           expect(response.tableArn).toContain(":bucket/aws-glue/table/");
+        }),
+      );
+    });
+
+    describe("GetGlossary / GetGlossaryTerm", () => {
+      test.provider("reads the bound glossary and a term the stack declares", () =>
+        Effect.gen(function* () {
+          const response = (yield* getJson("/glossary")) as {
+            description: string;
+            declared: string;
+          };
+          expect(response.declared).toBe("Declared");
+          expect(typeof response.description).toBe("string");
+        }),
+      );
+    });
+
+    describe("UpdateGlossary", () => {
+      test.provider("changes the bound glossary's description", () =>
+        Effect.gen(function* () {
+          const response = (yield* postJson("/glossary")) as { description: string };
+          expect(response.description).toBe("changed at runtime");
+        }),
+      );
+    });
+
+    describe("CreateGlossaryTerm / ListGlossaryTerms / UpdateGlossaryTerm / DeleteGlossaryTerm", () => {
+      test.provider("makes, changes, lists and deletes a term at runtime", () =>
+        Effect.gen(function* () {
+          const response = yield* postJson("/glossary-terms");
+          expect(response).toEqual({
+            created: "Runtime",
+            duplicate: "AlreadyExistsException",
+            shortDescription: "changed",
+            listed: ["Declared", "Runtime"],
+            gone: "EntityNotFoundException",
+            remaining: ["Declared"],
+          });
         }),
       );
     });

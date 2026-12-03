@@ -18,6 +18,7 @@ import * as Aggregate from "./Aggregate.ts";
 import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
 import * as ExternalSystem from "./ExternalSystem.ts";
+import * as Implemented from "./Implemented.ts";
 import * as InMemory from "./InMemory.ts";
 import type * as Key from "./Key.ts";
 import * as Model from "./Model.ts";
@@ -1081,7 +1082,7 @@ interface StoryOptions<Policies, LE, LR, Systems, Provided = never, Hosted = nev
    * ```typescript
    * const story = Story.make(Board, {
    *   layer: IssueWorkLive,
-   *   host: (board) => AI.layerInMemory(TriagePlayed.pipe(Layer.provide(board))),
+   *   host: (board) => AI.MemorySessions(TriagePlayed.pipe(Layer.provide(board))),
    * });
    * ```
    */
@@ -1246,30 +1247,32 @@ const isStoryFailure = (error: unknown): error is StoryFailure =>
   typeof error === "object" &&
   (error as { readonly _tag?: unknown })._tag === "StoryFailure";
 
-const make =
-  <
-    Name extends string,
-    Provided,
-    Policies,
-    LE = never,
-    LR = never,
-    Systems extends ExternalSystem.Any = never,
-    Cmds extends Command.Any = never,
-    Hosted = never,
-  >(
-    // The model's command classes: each `when` is checked against the one with its tag.
-    domain: Model.ModelClass<Name, Provided, Policies> & {
-      readonly commands: ReadonlyArray<Cmds>;
-    },
-    ...[options = {}]: [Policies] extends [never]
-      ? [options?: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted>]
-      : [
-          options: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted> & {
-            readonly layer: unknown;
-          },
-        ]
-  ) =>
-  <const S extends ReadonlyArray<Step>>(
+const make = <
+  Name extends string,
+  Provided,
+  Policies,
+  LE = never,
+  LR = never,
+  Systems extends ExternalSystem.Any = never,
+  Cmds extends Command.Any = never,
+  Hosted = never,
+>(
+  // The model's command classes: each `when` is checked against the one with its tag.
+  domain: Model.ModelClass<Name, Provided, Policies> & {
+    readonly commands: ReadonlyArray<Cmds>;
+  },
+  ...[options = {}]: [Policies] extends [never]
+    ? [options?: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted>]
+    : [
+        options: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted> & {
+          readonly layer: unknown;
+        },
+      ]
+) => {
+  // Where the implementations this story's Layer holds were written, once a
+  // run has built the model: `Verify` reads the code there.
+  const holds: { implemented: Implemented.Sites | undefined } = { implemented: undefined };
+  const story = <const S extends ReadonlyArray<Step>>(
     ...steps: S & Checked<S, Cmds>
   ): Effect.Effect<
     void,
@@ -1374,6 +1377,7 @@ const make =
 
         const run = Effect.gen(function* () {
           const internals = yield* Model.Internals;
+          holds.implemented = internals.implemented;
           const vault = yield* Vault;
           const cursors = new Map<string, number>();
           // The step that committed each event, by `Aggregate/id#index`.
@@ -2160,6 +2164,8 @@ const make =
         | Vault
       >
     >;
+  return Object.assign(story, { [Implemented.OfStory]: () => holds.implemented });
+};
 
 /**
  * Given / when / then specifications of a domain model, run against the real

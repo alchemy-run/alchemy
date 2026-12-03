@@ -91,6 +91,17 @@ export default GlueTestFunction.make(
     // GLUE_SESSIONS belongs to this fixture; SystemTable.test.ts owns
     // GLUE_JOB_RUNS, so the two suites never toggle the same setting.
     const sessions = yield* Glue.SystemTable("BindingsSessions", { type: "GLUE_SESSIONS" });
+    // A catalog asset for SearchAssets to find.
+    yield* Glue.Asset("BindingsGuide", {
+      type: "amazon::ReferenceLink",
+      name: "Alchemy bindings guide",
+      description: "How the Glue bindings fixture reads its events table.",
+      forms: {
+        "amazon::ReferenceLink": {
+          uri: Output.interpolate`s3://${bucket.bucketName}/guides/bindings.md`,
+        },
+      },
+    });
 
     // Event sources: the deploys prove the EventBridge rule + invoke
     // permission wiring for both Glue detail types.
@@ -133,8 +144,31 @@ export default GlueTestFunction.make(
     const postLineageEvent = yield* Glue.PostLineageEvent();
     const getLineageNode = yield* Glue.GetLineageNode();
     const getSystemTable = yield* Glue.GetSystemTable(sessions);
+    // Glossary bindings. One term is declared; the others are made at runtime.
+    const glossary = yield* Glue.Glossary("BindingsGlossary", {
+      description: "What the bindings fixture's words mean.",
+    });
+    const declared = yield* Glue.GlossaryTerm("Declared", { glossary: glossary.glossaryId });
+    const declaredTermId = yield* declared.termId;
+    const getGlossary = yield* Glue.GetGlossary(glossary);
+    const updateGlossary = yield* Glue.UpdateGlossary(glossary);
+    const createGlossaryTerm = yield* Glue.CreateGlossaryTerm(glossary);
+    const listGlossaryTerms = yield* Glue.ListGlossaryTerms(glossary);
+    const getGlossaryTerm = yield* Glue.GetGlossaryTerm(glossary);
+    const updateGlossaryTerm = yield* Glue.UpdateGlossaryTerm(glossary);
+    const deleteGlossaryTerm = yield* Glue.DeleteGlossaryTerm(glossary);
+
+    // Catalog-wide bindings.
+    const searchAssets = yield* Glue.SearchAssets();
 
     const bound = {
+      getGlossary,
+      updateGlossary,
+      createGlossaryTerm,
+      listGlossaryTerms,
+      getGlossaryTerm,
+      updateGlossaryTerm,
+      deleteGlossaryTerm,
       startJobRun,
       getJobRun,
       getJobRuns,
@@ -158,6 +192,7 @@ export default GlueTestFunction.make(
       postLineageEvent,
       getLineageNode,
       getSystemTable,
+      searchAssets,
     };
 
     return {
@@ -208,6 +243,17 @@ export default GlueTestFunction.make(
             state: JobRun?.JobRunState,
             stopSubmitted: (stopped.SuccessfulSubmissions ?? []).length,
             stopErrors: (stopped.Errors ?? []).length,
+          });
+        }
+
+        // SearchAssets finds the fixture's own asset by its name.
+        if (request.method === "GET" && pathname === "/search-assets") {
+          const { Items } = yield* searchAssets({ SearchText: "Alchemy bindings guide" });
+          const found = (Items ?? []).find((item) => item.Name === "Alchemy bindings guide");
+          return yield* HttpServerResponse.json({
+            found: found !== undefined,
+            name: found?.Name,
+            type: found?.AssetTypeId,
           });
         }
 
@@ -385,6 +431,56 @@ export default GlueTestFunction.make(
           });
         }
 
+        if (request.method === "GET" && pathname === "/glossary") {
+          const glossary = yield* getGlossary();
+          const declared = yield* getGlossaryTerm({ Identifier: yield* declaredTermId });
+          return yield* HttpServerResponse.json({
+            description: glossary.Description,
+            declared: declared.Name,
+          });
+        }
+
+        if (request.method === "POST" && pathname === "/glossary") {
+          yield* updateGlossary({ Description: "changed at runtime" });
+          return yield* HttpServerResponse.json({
+            description: (yield* getGlossary()).Description,
+          });
+        }
+
+        if (request.method === "POST" && pathname === "/glossary-terms") {
+          // A term made, read, changed, listed and deleted at runtime. A
+          // leftover from an interrupted run is deleted first.
+          const names = (terms: { Items?: ReadonlyArray<{ Id?: string; Name?: string }> }) =>
+            terms.Items ?? [];
+          for (const term of names(yield* listGlossaryTerms())) {
+            if (term.Name === "Runtime") yield* deleteGlossaryTerm({ Identifier: term.Id! });
+          }
+          const created = yield* createGlossaryTerm({
+            Name: "Runtime",
+            ShortDescription: "made by the function",
+          });
+          const duplicate = yield* createGlossaryTerm({ Name: "Runtime" }).pipe(
+            Effect.as("created"),
+            Effect.catchTag("AlreadyExistsException", (e) => Effect.succeed(e._tag)),
+          );
+          yield* updateGlossaryTerm({ Identifier: created.Id!, ShortDescription: "changed" });
+          const read = yield* getGlossaryTerm({ Identifier: created.Id! });
+          const listed = names(yield* listGlossaryTerms()).map((term) => term.Name);
+          yield* deleteGlossaryTerm({ Identifier: created.Id! });
+          const gone = yield* getGlossaryTerm({ Identifier: created.Id! }).pipe(
+            Effect.as("found"),
+            Effect.catchTag("EntityNotFoundException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({
+            created: created.Name,
+            duplicate,
+            shortDescription: read.ShortDescription,
+            listed: listed.toSorted(),
+            gone,
+            remaining: names(yield* listGlossaryTerms()).map((term) => term.Name),
+          });
+        }
+
         return yield* HttpServerResponse.json(
           { error: "Not found", method: request.method, pathname },
           { status: 404 },
@@ -395,6 +491,13 @@ export default GlueTestFunction.make(
     Effect.provide(
       Layer.mergeAll(
         Lambda.EventSource,
+        Glue.GetGlossaryHttp,
+        Glue.UpdateGlossaryHttp,
+        Glue.CreateGlossaryTermHttp,
+        Glue.ListGlossaryTermsHttp,
+        Glue.GetGlossaryTermHttp,
+        Glue.UpdateGlossaryTermHttp,
+        Glue.DeleteGlossaryTermHttp,
         Glue.StartJobRunHttp,
         Glue.GetJobRunHttp,
         Glue.GetJobRunsHttp,
@@ -418,6 +521,7 @@ export default GlueTestFunction.make(
         Glue.PostLineageEventHttp,
         Glue.GetLineageNodeHttp,
         Glue.GetSystemTableHttp,
+        Glue.SearchAssetsHttp,
       ),
     ),
   ),

@@ -31,6 +31,7 @@ import {
   UnvalidatedRead,
 } from "./DefinitionError.ts";
 import { type Filter, matches } from "./Filter.ts";
+import * as Implemented from "./Implemented.ts";
 import * as Kernel from "./Kernel.ts";
 import * as Key from "./Key.ts";
 import * as Mention from "./Mention.ts";
@@ -120,8 +121,38 @@ export class Internals extends Context.Service<
       receipt: Aggregate.Receipt,
       options?: { readonly timeout?: Duration.Input },
     ) => Effect.Effect<void, View.ConsistencyTimeout>;
+    /**
+     * Where each policy, projection and saga this model runs was written: the
+     * `toLayer` call of the implementation its Layer holds, by `Kind:name`.
+     * `Verify` reads the code there.
+     */
+    readonly implemented: Implemented.Sites;
   }
 >()("alchemy/Domain/ModelInternals") {}
+
+/**
+ * The key a hosted model's {@link Internals} are also held under, by the
+ * model's name. A context holds one `Internals`, the last model hosted, and
+ * one of these for every model hosted in it.
+ */
+const internalsKey = (modelName: string) =>
+  Context.Service<Internals, Internals["Service"]>(`alchemy/Domain/ModelInternals/${modelName}`);
+
+/**
+ * The {@link Internals} of one model, whichever other models are hosted in
+ * the same context: an Api reads its own model's with it. Falls back to the
+ * context's `Internals` where they were provided on their own.
+ *
+ * @internal
+ */
+export const internalsOf = (model: {
+  readonly modelName: string;
+}): Effect.Effect<Internals["Service"], never, Internals> =>
+  Effect.map(Effect.context<Internals>(), (context) =>
+    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
+      Context.get(context, Internals),
+    ),
+  );
 
 /**
  * The entities that make up a Model.
@@ -1195,7 +1226,19 @@ const build = <A, E, R>(
       caughtUp.set(stream.streamName, caughtUpOf(stream));
     }
 
-    const hosted = Context.add(hosts, Internals, {
+    const implemented = new Map<string, Implemented.Site>();
+    for (const [kind, names] of [
+      ["Policy", definitions.policies.map((policy) => policy.policyName)],
+      ["Projection", definitions.projections.map((projection) => projection.projectionName)],
+      ["Saga", sagas.map((saga) => saga.sagaName)],
+    ] as const)
+      for (const name of names) {
+        const site = Implemented.find(implementations as Context.Context<never>, kind, name);
+        if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+      }
+
+    const internals: Internals["Service"] = {
+      implemented,
       kernel,
       aggregates: aggregateStores,
       views: viewStores,
@@ -1216,7 +1259,14 @@ const build = <A, E, R>(
             : history(platform, () => viewTarget(view.viewName)),
         })),
       ),
-    });
+    };
+    // Under the model's own name too: another model hosted beside this one
+    // replaces `Internals`, and an Api must still find its own model's.
+    const hosted = Context.add(
+      Context.add(hosts, Internals, internals),
+      internalsKey(modelName),
+      internals,
+    );
     return hosted as typeof hosts;
   });
 

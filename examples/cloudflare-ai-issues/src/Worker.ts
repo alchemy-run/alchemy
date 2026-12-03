@@ -15,13 +15,13 @@ import { Board } from "./Board/Board.model.ts";
 import { Issue } from "./Board/Issue.aggregate.ts";
 import { IssueId } from "./Board/Issue.id.ts";
 import { IssueDetail } from "./Board/IssueDetail.view.ts";
-import { IssueWorkLive } from "./Board/IssueWork.policy.ts";
+import { IssueWorkLive } from "./Board/IssueWork.live.ts";
 import { WebApi } from "./Board/WebApi.api.ts";
 import { GitHubIssues } from "./GitHubIssues.ts";
 import { Smart, SmartLlama } from "./Models.ts";
-import { PostAnswerLive } from "./PostAnswer.tool.ts";
+import { PostAnswerLive } from "./PostAnswer.live.ts";
 import { SandboxLive } from "./Sandbox.ts";
-import { SearchIssuesLive } from "./SearchIssues.tool.ts";
+import { SearchIssuesLive } from "./SearchIssues.live.ts";
 import type { SessionRead } from "./SessionRead.ts";
 import { Triage, TriageLive } from "./Triage.process.ts";
 
@@ -55,7 +55,7 @@ const BoardLive = Board.layer(IssueWorkLive).pipe(
  * Triage on Durable Objects: one object per session, which builds the prose
  * with what a session runs on and the board it mentions.
  */
-const TriageSessions = AICloudflare.ProcessSessions(
+const TriageSessions = AICloudflare.DurableObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 
