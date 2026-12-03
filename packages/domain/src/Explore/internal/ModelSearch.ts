@@ -4207,7 +4207,13 @@ const searchWith = Effect.fn(function* (
       longest: 0,
       stories: [] as Array<Story>,
     };
-    for (let walk = 0; walk < options.walks.count && !truncated && !history.late; walk++) {
+    // A search that ran every sequence there is leaves a walk nothing to find.
+    const ranAll = !truncated && !stoppedShort;
+    for (
+      let walk = 0;
+      walk < options.walks.count && !truncated && !history.late && !ranAll;
+      walk++
+    ) {
       let at = nothing;
       let sent = 0;
       // A move that cannot happen, or that changes nothing, is not a step: another is tried.

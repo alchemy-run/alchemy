@@ -196,3 +196,25 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
+
+it.effect(
+  "a search that ran them all samples no longer ones",
+  () =>
+    Effect.gen(function* () {
+      const walks = { count: 20, length: 8, seed: 1 };
+      const source = new URL("./fixtures/Dial.model.ts", import.meta.url);
+      const all = yield* Explore.report(Switches, { source, apis: [SwitchesApi], depth: 6, walks });
+      expect(all.exhausted).toBe(true);
+      expect(all.walks.count).toBe(0);
+      // Stopped by its depth, it goes on to sample.
+      const some = yield* Explore.report(Switches, {
+        source,
+        apis: [SwitchesApi],
+        depth: 1,
+        walks,
+      });
+      expect(some.exhausted).toBe(false);
+      expect(some.walks.count).toBe(20);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
