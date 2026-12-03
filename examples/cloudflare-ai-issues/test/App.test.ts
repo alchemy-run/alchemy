@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import { Board } from "../src/Board/Board.model.ts";
 import { Issue } from "../src/Board/Issue.aggregate.ts";
 import { IssueId } from "../src/Board/Issue.id.ts";
-import { IssueWorkLive } from "../src/Board/IssueWork.policy.ts";
+import { IssueWorkLive } from "../src/Board/IssueWork.live.ts";
 import { LabelIssue } from "../src/Board/LabelIssue.command.ts";
 import { started } from "../src/Board/Said.ts";
 import { WebApi } from "../src/Board/WebApi.api.ts";
@@ -39,7 +39,7 @@ const BoardInMemory = Board.layer(IssueWorkLive).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
 
-const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
 
 const Hosted = Layer.mergeAll(BoardInMemory, TriageInMemory).pipe(Layer.provide(TriageInMemory));
 

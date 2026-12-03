@@ -561,6 +561,22 @@ Rules the reference code follows:
 Document any grant broader than the bound resource (a condition on a
 project-level grant, say) in the binding's JSDoc, with the reason.
 
+A binding runs in a sandbox's gateway with no code of its own. Add
+gateway code only where AGENTS.md "Sandbox gateways" says to:
+
+- a mount, or anything that configures the sandbox and holds no
+  credential, is `Binding.Service(id, { local: true })`;
+- a binding a CLI or an SDK in the sandbox uses directly returns
+  `yield* Gateway.proxy(id, upstream)`, with `allow` set to the requests the
+  gateway may forward, and carries a `Grant` (`alchemy/Sandbox`) so an
+  `AI.Process` can mention it;
+- everything only a gateway runs sits behind one
+  `if (globalThis.__ALCHEMY_GATEWAY__)` at the top of the binding's
+  function. It is a bundler define, so that branch ships only in a
+  gateway's bundle;
+- a binding that reads its credential when its Layer is built fails when
+  it is called, not when it is built, in a gateway.
+
 ### Runtimes
 
 Find every **runtime** in the catalog: a resource that runs the user's

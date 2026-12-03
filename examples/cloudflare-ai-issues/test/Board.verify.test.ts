@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Board } from "../src/Board/Board.model.ts";
 import { BoardApi } from "../src/Board/BoardApi.api.ts";
-import { IssueWorkLive } from "../src/Board/IssueWork.policy.ts";
+import { IssueWorkLive } from "../src/Board/IssueWork.live.ts";
 import { Triage } from "../src/Triage.process.ts";
 
 // Each sequence the explorer finds is also run on the real board, in memory.
@@ -19,7 +19,7 @@ const TriageIdle = AI.scripted(
 );
 const story = Story.make(Board, {
   layer: IssueWorkLive,
-  host: (board) => AI.layerInMemory(TriageIdle.pipe(Layer.provide(board))),
+  host: (board) => AI.MemorySessions(TriageIdle.pipe(Layer.provide(board))),
 });
 
 it.effect(

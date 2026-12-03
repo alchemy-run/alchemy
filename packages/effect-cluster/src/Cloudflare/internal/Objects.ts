@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Predicate from "effect/Predicate";
-import { InstanceSockets, InstanceStorage, SOCKET_HEADER } from "../../Host.ts";
+import { InstanceDatabase, InstanceSockets, InstanceStorage, SOCKET_HEADER } from "../../Host.ts";
 import type { EntityStorage } from "../../internal/EntityRuntime.ts";
 import {
   type EntityObjectStub,
@@ -117,14 +117,11 @@ export const EntityObject = Cloudflare.DurableObject<EntityObjectStub>()(
         // The object's own key-value storage and WebSockets, for platforms
         // built on entities (a Domain model's) to keep each instance's data
         // and live reads in.
-        runtime: Context.add(
-          Context.add(
-            runtime,
-            InstanceStorage,
-            state.storage as unknown as InstanceStorage["Service"],
-          ),
-          InstanceSockets,
-          sockets,
+        runtime: runtime.pipe(
+          Context.add(InstanceStorage, state.storage as unknown as InstanceStorage["Service"]),
+          Context.add(InstanceSockets, sockets),
+          // Its SQLite, for platforms that keep tables of their own in it.
+          Context.add(InstanceDatabase, { kind: "durable-object", storage: state.raw.storage }),
         ) as Context.Context<RuntimeContext>,
         maxEncodedBytes: MAX_ENCODED_BYTES,
         waitUntil: (effect) => state.waitUntil(effect).pipe(Effect.provideContext(runtime)),

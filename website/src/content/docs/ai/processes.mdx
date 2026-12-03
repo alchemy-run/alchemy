@@ -40,6 +40,27 @@ export class Release extends AI.Process<Release>()("Release", {
 
 `Release` now requires `Deploy`'s Layer and a Layer for `AI.Bash`. Leave either out and the program that runs it does not compile.
 
+## Mention a binding
+
+A tool is something the model calls. A binding mentioned in the prose is something the session's sandbox may do by itself, with its own programs. `GitHub.PushRepository` lets it clone, fetch and push one repository with `git`:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
+import { Repo } from "./Repo.ts";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {
+  description: "Fix an issue and push a branch.",
+})`
+  Fix the issue you are given with ${AI.CodingTools}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+` {}
+```
+
+The model reads the mention as `git push https://github.com/acme/app`, and runs `git clone` and `git push` on that URL with its shell. The GitHub token is never in the sandbox: git's requests go through a [gateway](/ai/sandbox-gateway#an-agents-sandbox) that adds it.
+
+`Engineer` now requires `GitHub.PushRepository`'s Layer and `AI.Sandboxes`. A process that doesn't mention the binding gets nothing: its sessions' sandboxes can't reach the repository.
+
 ## Talk to a session
 
 Yielding a process gives a client, and `get` reaches a session by a key you choose. A session's first message makes it. `prompt` sends a message and waits for the answer:
@@ -146,6 +167,24 @@ const older = yield* session.history({ take: 50, order: "desc", after: page.next
 ```
 
 `next` is absent on the last page.
+
+## Delete a session
+
+`delete` removes a session and everything stored for it. Call it on the client, with the session's key:
+
+```typescript
+yield* research.delete("parser");
+```
+
+A session that is working is stopped first. Then its transcript, what is queued for it, who it acts as and its sandbox are removed from the harness's storage, on [every host](/ai/hosting).
+
+The key is then as if it was never used:
+
+```typescript
+const page = yield* research.get("parser").history(); // { items: [] }
+```
+
+A message sent to it starts a new session. Deleting a key nobody used does nothing, so a delete can be retried.
 
 ## A process has no output
 

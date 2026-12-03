@@ -36,6 +36,8 @@ export interface InstanceStorage {
   readonly values?: {
     readonly get: (key: string) => Effect.Effect<string | undefined>;
     readonly put: (key: string, value: string) => Effect.Effect<void>;
+    /** Remove a value. Does nothing when there is none. */
+    readonly delete: (key: string) => Effect.Effect<void>;
   };
 }
 
