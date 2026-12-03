@@ -1,7 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as workflows from "@distilled.cloud/cloudflare/workflows";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
@@ -9,6 +11,8 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { call, now, seedAccounts, seedOne, serving, settledUsage } from "./bench.ts";
+import MoveEuV0 from "./fixtures/move/eu-v0.ts";
+import MoveEuV1 from "./fixtures/move/eu-v1.ts";
 import MoveV0 from "./fixtures/move/v0.ts";
 import MoveV1 from "./fixtures/move/v1.ts";
 import MoveV1b from "./fixtures/move/v1b.ts";
@@ -17,6 +21,7 @@ import {
   boundClasses,
   classesUntil,
   depositsOf,
+  migrationWorkflow,
   movedBy,
   namespacesOf,
   untilListed,
@@ -48,6 +53,7 @@ const { test } = Test.make({
 const DEPTH = Number(process.env.DOMAIN_MOVE_DEPTH ?? 3000);
 const WIDTH = 100;
 const SMALL = 5;
+const EU_WIDTH = 20;
 const widths = (process.env.DOMAIN_MOVE_BENCH_INSTANCES ?? "1000")
   .split(",")
   .filter((size) => size !== "")
@@ -187,6 +193,54 @@ describe("moving a Domain to one class", { tags: ["provider:cloudflare", "live"]
         yield* stack.destroy();
       }),
     { timeout: 2_400_000 },
+  );
+
+  test.provider(
+    "a model in a jurisdiction moves through a migration Workflow in it (#3871)",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const { worker } = yield* stack.deploy(
+          Effect.gen(function* () {
+            return { worker: yield* MoveEuV0 };
+          }),
+        );
+        const url = worker.url!.replace(/\/+$/, "");
+        const scriptName = worker.workerName;
+        yield* serving(url, "v0");
+        yield* seedAccounts(url, EU_WIDTH, SMALL);
+        // The deploy's run moves what Cloudflare lists: wait until it lists them.
+        const legacy = yield* boundClasses(scriptName);
+        yield* untilListed([legacy["Ledger.AccountAggregate"]!], (count) => count >= EU_WIDTH);
+
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            return { worker: yield* MoveEuV1 };
+          }),
+        );
+        yield* serving(url, "v1");
+
+        // The Worker's one migration Workflow is the jurisdiction's, and Cloudflare
+        // runs and stores its instances (their params carry object ids) there.
+        const { accountId } = yield* yield* CloudflareEnvironment;
+        const workflowName = yield* migrationWorkflow(scriptName, "AlchemyDomainMigrationEu");
+        expect(yield* workflows.getWorkflow({ accountId, workflowName })).toMatchObject({
+          jurisdiction: "eu",
+        });
+        // The run kept its pages of ids in the jurisdiction's objects, and moved them all.
+        expect(yield* movedBy(scriptName, "AlchemyDomainMigrationEu")).toBeGreaterThanOrEqual(
+          EU_WIDTH,
+        );
+        for (const i of [0, Math.floor(EU_WIDTH / 2), EU_WIDTH - 1]) {
+          expect(yield* json(url, `/account/b${i}`)).toEqual({ balance: sum(1, SMALL) });
+          expect(yield* depositsOf(url, `b${i}`)).toMatchObject({
+            count: SMALL,
+            total: sum(1, SMALL),
+          });
+        }
+        yield* stack.destroy();
+      }),
+    { timeout: 1_200_000 },
   );
 });
 

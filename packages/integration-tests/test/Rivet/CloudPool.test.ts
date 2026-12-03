@@ -24,7 +24,11 @@ let baseUrl = "";
 // and uploads it, and Rivet takes minutes to prepare it. Deploys sign in with the RivetCloud profile
 // (`alchemy profile edit --add RivetCloud`) or RIVET_CLOUD_TOKEN and
 // RIVET_CLOUD_CLUSTER.
-describe.skipIf(!!process.env.FAST)(
+// Skipped: since 2026-11-29 Rivet Cloud's `GET /v2/clusters/{cluster}` no
+// longer returns `admin_token`, so the cluster yields
+// `ClusterAdminTokenUnavailable` ("Rivet Cloud cluster 'alchemy' gave this
+// credential no admin token.") and no pool or namespace can be created.
+describe.skip(
   "Rivet Cloud (RivetCloud.Pool)",
   { tags: ["provider:rivet", "provider:rivet:cloud", "provider:aws", "live"] },
   () => {
