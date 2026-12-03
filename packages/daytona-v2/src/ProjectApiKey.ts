@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import {
   currentApiKeyContext,
   movesProject,
+  organizationOfProject,
   projectIdFor,
   withControlPlaneAuth,
   type ProjectRef,
@@ -252,6 +253,10 @@ export const ProjectApiKeyProvider = () =>
           Effect.catchTag(["NotFound", "Unauthorized", "Forbidden"], () => Effect.undefined),
         );
 
+        // A key lives in its project's organization; a JWT session's context
+        // doesn't carry one, so ask the project.
+        const orgId = ctx?.orgId ?? output?.orgId ?? (yield* organizationOfProject(projectId));
+
         // Observe
         const byId = output ? yield* getKeyById(projectId, output.keyId) : undefined;
         const observed = byId ?? (yield* findKeyByName(projectId, name));
@@ -276,6 +281,7 @@ export const ProjectApiKeyProvider = () =>
           }
           return {
             ...output,
+            orgId,
             permissions: current.project_permissions,
             expiresAt: current.expires_at ?? undefined,
             syncToV0: current.sync_to_v0,
@@ -317,7 +323,7 @@ export const ProjectApiKeyProvider = () =>
         return {
           keyId: created.id,
           projectId: created.project_id,
-          orgId: ctx?.orgId ?? output?.orgId,
+          orgId,
           name: created.name,
           permissions: created.project_permissions,
           expiresAt: created.expires_at ?? undefined,

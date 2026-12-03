@@ -65,9 +65,10 @@ export interface CreateSecretOptions {
  * ### Per-Tenant Secret Injection
  * **Example:** Store a tenant's token scoped to `api.github.com`
  * ```typescript
- * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "tenant-" });
+ * // Daytona names secrets like environment variables: [A-Za-z_][A-Za-z0-9_]*
+ * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
  * yield* secrets.set({
- *   name: `tenant-${tenantId}-gh`,
+ *   name: `TENANT_${tenantId}_GH`,
  *   value: ghToken,
  *   allowedDomains: ["api.github.com"],
  * });

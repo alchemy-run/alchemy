@@ -96,7 +96,8 @@ export const currentApiKeyContext = Effect.gen(function* () {
   };
 });
 
-const organizationOfProject = (projectId: string) =>
+/** The organization a project belongs to (exactly one). */
+export const organizationOfProject = (projectId: string) =>
   withControlPlaneAuth("DaytonaV2.getProject")(
     projects.getProject({ project_id: projectId }).pipe(Effect.map((p) => p.org_id)),
   );
