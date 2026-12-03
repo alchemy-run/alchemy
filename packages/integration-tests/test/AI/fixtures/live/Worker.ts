@@ -114,7 +114,7 @@ const LookerLive = Looker.toLayer({ description: "Look something up, slowly." })
   Call ${Wait} once, then say how it went.
 `;
 
-const Sessions = AICloudflare.ProcessSessions(
+const Sessions = AICloudflare.DurableObjectSessions(
   LookerLive.pipe(
     Layer.provide(
       Layer.mergeAll(
