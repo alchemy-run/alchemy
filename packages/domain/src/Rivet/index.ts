@@ -1,16 +1,14 @@
-import type { DurableObjectNamespace } from "@alchemy.run/rivet/DurableObject";
 import {
   DurableObjectState,
   type DurableObjectStorage,
 } from "@alchemy.run/rivet/DurableObjectState";
+import { connectObject } from "@alchemy.run/rivet/ObjectHost";
 import type { HttpEffect } from "alchemy/Http";
 import { makeDurableObjectEngine } from "alchemy/Workers/DurableObjectEngine";
 import { ObjectHost } from "alchemy/Workers/ObjectHost";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Headers from "effect/http/Headers";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import type { WorkflowEngine } from "effect/workflow";
 /**
@@ -27,7 +25,6 @@ import {
   type ObjectImpl,
   type Retention,
   runtimeClaim,
-  SUBSCRIPTION_HEADER,
 } from "../DurableObjects.ts";
 import type { Platform, Subscription } from "../Platform.ts";
 
@@ -82,21 +79,7 @@ const engineState = (state: DurableObjectState["Service"]): EngineStateShape => 
  * header, overwriting any a client sent, so the instance can trust it.
  */
 const connectTo = (namespace: Namespace, key: string, subscription: Subscription): HttpEffect =>
-  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- erases RuntimeContext, which the caller's runtime provides at call time
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest;
-    const forwarded = request.modify({
-      headers: Headers.set(
-        request.headers,
-        SUBSCRIPTION_HEADER,
-        JSON.stringify({ key, subscription } satisfies Attachment),
-      ),
-    });
-    const stub = namespace.getByName(key) as unknown as ReturnType<
-      DurableObjectNamespace<{}>["getByName"]
-    >;
-    return yield* stub.fetch(forwarded).pipe(Effect.orDie);
-  }) as HttpEffect;
+  connectObject(namespace, key, JSON.stringify({ key, subscription } satisfies Attachment));
 
 /** Options for {@link layerDurableObjects}. */
 export interface DurableObjectsOptions {

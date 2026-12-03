@@ -12,16 +12,35 @@
  * @module
  */
 import { hostedBy, standsFor } from "alchemy/CapabilityGraph";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { HttpEffect } from "alchemy/HttpEffect";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
-import { ObjectHost, unwrapDefects } from "alchemy/Workers/ObjectHost";
+import {
+  ATTACHMENT_HEADER,
+  ObjectHost,
+  type ObjectSocket,
+  ObjectState,
+  unwrapDefects,
+} from "alchemy/Workers/ObjectHost";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import { declared, HostedTypeId, type DeclaredProcess, type Hosted } from "./Process.ts";
+import * as Stream from "effect/Stream";
+import {
+  declared,
+  HostedTypeId,
+  type DeclaredProcess,
+  type Hosted,
+  type Session,
+} from "./Process.ts";
+import { SessionRequest, SessionSocket, type SessionEvent, type SessionFrame } from "./Session.ts";
 
 /** A value that crosses from a session's instance to its callers. */
 type Wire = unknown;
@@ -33,6 +52,8 @@ export interface Instance {
     method: string,
     args: ReadonlyArray<Wire>,
   ) => Effect.Effect<Wire, never, RuntimeContext>;
+  /** One of the sessions it holds, as itself: what a socket follows and acts on. */
+  readonly session: (key: string) => Session;
 }
 
 /** How to build one instance of a process, handed to whatever keeps the instances. */
@@ -54,6 +75,12 @@ export interface Instances {
   ) => Effect.Effect<Wire, never, RuntimeContext>;
   /** The runtime's binding that holds the instances, when they run apart: it hosts the process. */
   readonly binding?: string;
+  /**
+   * Forward the current request's WebSocket upgrade to the instance of the
+   * session `key`, which keeps the socket with `attachment`. Absent where
+   * instances hold no sockets.
+   */
+  readonly connect?: (key: string, attachment: string) => HttpEffect;
 }
 
 /**
@@ -98,6 +125,7 @@ const instanceOf =
 
       const methods = new Map<string, ReturnType<Hosted["serve"]>>();
       return {
+        session: (key) => hosted.session(service, key),
         call: (key, method, args) =>
           Effect.suspend(() => {
             let served = methods.get(key);
@@ -149,6 +177,10 @@ export const make = <A, E, R, R2>(
                 return hosted === undefined
                   ? Effect.die(new Error(`${process.processName} is not hosted here.`))
                   : hosted.call(key, method, args);
+              },
+              // Read when a session is served: the instances are declared by then.
+              get connect() {
+                return instances.get(process.processName)?.connect;
               },
             },
             () => Context.getUnsafe(local!, process as Context.Key<unknown, unknown>),
@@ -273,12 +305,193 @@ export const layerObjects = <A, E, R>(
       const namespace = yield* objects.declare(
         binding,
         // Each object builds the process for itself: a harness opens on its storage.
-        Effect.map(instance({ apart: true }), ({ call }) => ({ call })),
+        Effect.flatMap(instance({ apart: true }), (instance) =>
+          Effect.map(socketsOf(instance), (sockets) => ({ call: instance.call, ...sockets })),
+        ),
       );
+      const connect = objects.connect;
       return {
         binding,
         call: (key, method, args) =>
           unwrapDefects(namespace.getByName(key).call!(key, method, args)),
+        ...(connect === undefined
+          ? {}
+          : { connect: (key: string, attachment: string) => connect(namespace, key, attachment) }),
       } satisfies Instances;
     }),
   );
+
+// ---------------------------------------------------------------- sockets
+
+const decodeSocket = Schema.decodeUnknownOption(Schema.fromJsonString(SessionSocket));
+const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRequest));
+
+const frame = (frame: SessionFrame) => JSON.stringify(frame);
+
+/**
+ * What an object does for the front ends that follow its sessions: its
+ * `fetch` accepts a socket `serve` forwarded, and its socket handlers carry
+ * out what a front end asks. One fiber per session follows its events and
+ * sends each to every socket of that session.
+ *
+ * A socket outlives the instance: an idle object hibernates with its sockets
+ * open, and loses its fibers. So each socket is kept with the session it
+ * follows and the last item it was sent, and the instance that wakes starts
+ * following again from there.
+ */
+const socketsOf = (instance: Instance) =>
+  Effect.gen(function* () {
+    const state = yield* ObjectState;
+    const runtime = yield* RuntimeContext;
+    const held = state.sockets;
+    if (held === undefined) return {};
+
+    /** The sockets that follow the session `key`, with what each is kept with. */
+    const following = (key: string) =>
+      Effect.map(held.all(), (all) =>
+        all.flatMap((socket) => {
+          const kept = socket.deserializeAttachment<SessionSocket>();
+          return kept !== null && kept.key === key ? [{ socket, kept }] : [];
+        }),
+      );
+
+    /** Send one event to every socket of `key` that has not had it. Gives how many follow. */
+    const deliver = (key: string, event: SessionEvent) =>
+      Effect.gen(function* () {
+        const sockets = yield* following(key);
+        const text = frame(event);
+        for (const { socket, kept } of sockets) {
+          if (event.type === "item" && event.seq <= kept.after) continue;
+          // A socket that went away is no longer listed the next time.
+          yield* Effect.ignoreCause(socket.send(text));
+          if (event.type === "item") socket.serializeAttachment({ ...kept, after: event.seq });
+        }
+        return sockets.length;
+      });
+
+    /** What stops the fiber that follows each session. */
+    const stops = new Map<string, Deferred.Deferred<void>>();
+    const lock = yield* Semaphore.make(1);
+    /**
+     * Follow the session `key` for its sockets, from the item the one
+     * furthest behind was last sent. Run again when a socket joins, so it
+     * is sent the status and what it missed; the others skip what they have.
+     */
+    const follow = (key: string) =>
+      lock.withPermits(1)(
+        Effect.gen(function* () {
+          const running = stops.get(key);
+          if (running !== undefined) yield* Deferred.succeed(running, undefined);
+          stops.delete(key);
+          const sockets = yield* following(key);
+          if (sockets.length === 0) return;
+          const after = Math.min(...sockets.map(({ kept }) => kept.after));
+          const started = yield* Deferred.make<void>();
+          const stop = yield* Deferred.make<void>();
+          stops.set(key, stop);
+          // In the background of the instance, not of the event that started it.
+          yield* state.waitUntil(
+            instance
+              .session(key)
+              .events({ after })
+              .pipe(
+                Stream.mapEffect((event) => deliver(key, event)),
+                Stream.tap(() => Deferred.succeed(started, undefined)),
+                // Nobody follows any more: stop until a socket joins.
+                Stream.takeWhile((count) => count > 0),
+                Stream.runDrain,
+                // The session can no longer be followed: its front ends reconnect.
+                Effect.catchCause(() =>
+                  Effect.flatMap(following(key), (sockets) =>
+                    Effect.forEach(
+                      sockets,
+                      ({ socket }) => Effect.ignoreCause(socket.close(1011, "The session failed")),
+                      { discard: true },
+                    ),
+                  ),
+                ),
+                Effect.raceFirst(Deferred.await(stop)),
+                Effect.ensuring(Deferred.succeed(started, undefined)),
+                Effect.provideService(RuntimeContext, runtime),
+              ),
+          );
+          // The upgrade is answered once the status is sent, so the first
+          // frame a front end reads is where the session stands.
+          yield* Deferred.await(started);
+        }),
+      );
+
+    // An instance that wakes with sockets open follows their sessions again.
+    for (const key of new Set(
+      (yield* held.all()).flatMap((socket) => {
+        const kept = socket.deserializeAttachment<SessionSocket>();
+        return kept === null ? [] : [kept.key];
+      }),
+    )) {
+      yield* follow(key);
+    }
+
+    /** Carry out what a front end asked, if its socket may. */
+    const perform = (kept: SessionSocket, request: SessionRequest) =>
+      Effect.gen(function* () {
+        if (!kept.allow.includes(request.type)) {
+          return `This socket may not ${request.type}.`;
+        }
+        const session = instance.session(kept.key);
+        const options =
+          "requestId" in request && request.requestId !== undefined
+            ? { requestId: request.requestId }
+            : undefined;
+        const done =
+          request.type === "send"
+            ? session.send(request.text, options)
+            : request.type === "steer"
+              ? session.steer(request.text, options)
+              : request.type === "withdraw"
+                ? session.withdraw(request.queued)
+                : session.interrupt;
+        return yield* done.pipe(
+          Effect.as(undefined),
+          Effect.catch((error) =>
+            Effect.succeed(error._tag === "NotStarted" ? "Not started" : error.message),
+          ),
+        );
+      });
+
+    const fetch = Effect.gen(function* () {
+      const request = yield* HttpServerRequest;
+      const header = request.headers[ATTACHMENT_HEADER];
+      if (header === undefined || request.headers.upgrade?.toLowerCase() !== "websocket") {
+        return HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } });
+      }
+      const kept = decodeSocket(header);
+      if (Option.isNone(kept)) {
+        return HttpServerResponse.text("Invalid session socket", { status: 400 });
+      }
+      const [response, socket] = yield* held.accept();
+      socket.serializeAttachment(kept.value);
+      yield* follow(kept.value.key);
+      return response;
+    });
+
+    return {
+      fetch,
+      webSocketMessage: (socket: ObjectSocket, message: unknown) =>
+        Effect.gen(function* () {
+          const kept = socket.deserializeAttachment<SessionSocket>();
+          if (kept === null || typeof message !== "string") return;
+          const request = decodeRequest(message);
+          if (Option.isNone(request)) return;
+          const error = yield* perform(kept, request.value);
+          yield* socket.send(
+            frame({
+              type: "reply",
+              id: request.value.id,
+              ...(error === undefined ? {} : { error }),
+            }),
+          );
+        }).pipe(Effect.provideService(RuntimeContext, runtime), Effect.ignoreCause),
+      webSocketClose: (socket: ObjectSocket) => Effect.ignoreCause(socket.close(1000, "")),
+      webSocketError: (socket: ObjectSocket) => Effect.ignoreCause(socket.close(1011, "")),
+    };
+  });

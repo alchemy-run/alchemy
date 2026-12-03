@@ -250,6 +250,7 @@ for (const harness of ["pi", "opencode"] as const) {
                     !worked && event.item.type === "assistant" && event.item.toolCalls.length === 0
                   );
                 }
+                if (event.type === "live") return false;
                 if (event.status === "working") worked = true;
                 return worked && event.status === "idle" && event.queued.length === 0;
               }),
@@ -272,6 +273,13 @@ for (const harness of ["pi", "opencode"] as const) {
           );
           // The tool is off by a thousand: 1015 can only have come from it.
           expect(JSON.stringify(items)).toContain("1015");
+          // What the turn had not stored yet was reported while it ran: the tool
+          // call before its result, and nothing in flight once it ended.
+          const flying = events.flatMap((event) => (event.type === "live" ? [event] : []));
+          expect(
+            flying.some((event) => event.tools.some((tool) => tool.name.includes("add"))),
+          ).toBe(true);
+          expect(flying.at(-1)).toEqual({ type: "live", text: "", tools: [] });
 
           // Read again from the last item: only the status, nothing repeated.
           const last = items.at(-1)!.seq;

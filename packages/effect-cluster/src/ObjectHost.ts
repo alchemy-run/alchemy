@@ -42,9 +42,11 @@ import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
 import { Rpc } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Socket from "effect/socket/Socket";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { WorkflowEngine } from "effect/workflow";
@@ -385,6 +387,70 @@ const remote =
       ) as never,
   });
 
+/**
+ * Serve a WebSocket (the current request) pushed from the object that owns
+ * `key`, carrying `attachment`. Where the instance has an object of its own
+ * (a Durable Object), that object holds the socket. Elsewhere the caller
+ * holds it: the object accepts over a `Live` call, and each frame it sends
+ * is written to the socket here.
+ */
+export const connectObject = (namespace: Namespace, key: string, attachment: string): HttpEffect =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const stub = namespace.getByName(key) as unknown as {
+      readonly [LIVE_METHOD]: (attachment: string) => Stream.Stream<LiveFrame, unknown>;
+      readonly [CONNECT_METHOD]: (
+        request: Request,
+        attachment: string,
+      ) => Effect.Effect<Response | undefined, unknown>;
+    };
+    // Where the instance has an object of its own (a Durable Object), the
+    // object holds the socket, hibernating in between commits.
+    const upgrade = new Request(new URL(request.url, "http://instance/"), {
+      headers: request.headers as Record<string, string>,
+    });
+    const forwarded = yield* stub[CONNECT_METHOD](upgrade, attachment).pipe(
+      Effect.filterOrFail(
+        (response) => response === undefined || response.status === 101,
+        (response) => new Error(`The WebSocket upgrade answered ${response?.status}`),
+      ),
+      // An object still running the previous deploy's code cannot upgrade.
+      Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 5 }),
+    );
+    if (forwarded !== undefined) {
+      const webSocket = (forwarded as unknown as { readonly webSocket: unknown }).webSocket;
+      return HttpServerResponse.raw(
+        new Response(null, { status: 101, webSocket } as ResponseInit),
+        {
+          status: 101,
+        },
+      );
+    }
+    const frames = stub[LIVE_METHOD](attachment);
+    const socket = yield* request.upgrade;
+    const writer = yield* socket.writer;
+    // The client closed: stop pushing.
+    const closed = Effect.scoped(
+      Effect.flatMap(socket.reader, ({ pull }) => Effect.forever(pull)),
+    ).pipe(Effect.ignore);
+    yield* Effect.raceFirst(
+      frames.pipe(
+        Stream.runForEach((frame) =>
+          writer.write(
+            frame._tag === "Frame" ? frame.text : new Socket.CloseEvent(frame.code, frame.reason),
+          ),
+        ),
+        Effect.catchCause(() =>
+          writer
+            .write(new Socket.CloseEvent(1011, "The socket's object failed"))
+            .pipe(Effect.ignore),
+        ),
+      ),
+      closed,
+    );
+    return HttpServerResponse.empty({ status: 101 });
+  }).pipe(Effect.scoped, Effect.orDie) as HttpEffect;
+
 /** Options for {@link layerObjectHost}. */
 export interface ObjectHostOptions<PoolReq> {
   /**
@@ -502,7 +568,7 @@ export const layerObjectHost = <PoolReq>(
         storagePool,
       );
       const provide = (host: ObjectHost["Service"], runner: ClusterObjects["Service"]["runner"]) =>
-        Context.make(ObjectHost, { ...host, name }).pipe(
+        Context.make(ObjectHost, { ...host, name, connect: connectObject }).pipe(
           Context.add(ClusterObjects, { name, shardGroup, runner }),
         );
 

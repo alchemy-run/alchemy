@@ -1,6 +1,6 @@
 ---
 title: Connect a front end
-description: A front end sends commands and reads the board through your Domain model's Api, and reads an agent's status and transcript from its session. Or serve a session over an RPC interface of your own.
+description: A front end sends commands and reads the board through your Domain model's Api, and reads an agent's status, transcript and answer as it is written from its session, polled or pushed over a socket.
 ---
 
 A front end needs two things from a session: a view of what it does, and a way to act on it. It acts through your [Domain model](/ai/domain): it sends commands, and a policy passes them to the session. It reads what the session does from the session, through a route your Worker serves.
@@ -38,7 +38,7 @@ export const SessionRead = Schema.Struct({ ...SessionState.fields, ...SessionPag
 export type SessionRead = typeof SessionRead.Type;
 ```
 
-The Schemas of a session (`SessionState`, `SessionPage`, `SessionEntry`) are in `@alchemy.run/ai/Session`, which imports only `effect`, so a browser can bundle them. The page asks again every second with the `seq` of the last item it has, and gets only what is new. A session's live `events` stream stays in its object: to push instead of poll, see [serving a session over RPC](#or-serve-the-session-over-rpc).
+The Schemas of a session (`SessionState`, `SessionPage`, `SessionEntry`) are in `@alchemy.run/ai/Session`, which imports only `effect`, so a browser can bundle them. The page asks again every second with the `seq` of the last item it has, and gets only what is new. `status` carries `live` too: the answer as far as the model has written it, and the tools that are running. To push instead of poll, see [Push a session over a socket](#push-a-session-over-a-socket).
 
 ## Serve what the front end may use
 
@@ -960,9 +960,90 @@ export default Alchemy.Stack(
 );
 ```
 
+## Push a session over a socket
+
+A session's object can hold a WebSocket and push every event to it as it happens. The page gets the answer while the model writes it, and the object sleeps with the socket open while the session is idle.
+
+### Serve the session
+
+`serve` answers an upgrade request with a socket held by the object of that session. The Worker decides who is asking first, then forwards:
+
+```typescript title="src/Worker.ts"
+if (area === "live") {
+  return yield* triage.get(number).serve(request);
+}
+```
+
+### Follow it from the page
+
+`SessionClient.events` opens the socket and gives the session's events as a stream. The module imports only `effect`, so a browser can bundle it:
+
+```typescript title="web/src/follow.ts"
+import * as SessionClient from "@alchemy.run/ai/SessionClient";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+export const follow = (issue: string, after: number) =>
+  SessionClient.events(`/live/${issue}`, { after }).pipe(
+    Stream.runForEach((event) => Effect.log(event.type)),
+  );
+```
+
+The first event is the session's status, then every item after `after`. When the socket closes, the stream connects again from the last item it delivered.
+
+### Show the answer as it is written
+
+A `live` event is a snapshot of what the turn has not stored yet. Each one replaces the last:
+
+```typescript title="web/src/draft.ts"
+import type { SessionEvent } from "@alchemy.run/ai/Session";
+
+export interface Draft {
+  readonly text: string;
+  readonly running: ReadonlyArray<string>;
+}
+
+export const draftOf = (draft: Draft, event: SessionEvent): Draft =>
+  event.type === "live"
+    ? {
+        text: event.text,
+        running: event.tools.filter((tool) => tool.status === "running").map((tool) => tool.name),
+      }
+    : draft;
+```
+
+The finished answer arrives as an `item`, and a `live` event with no text and no tools follows it, so the draft clears by itself.
+
+### Let the page send
+
+A served socket only reads. To let the page talk to the session with no model in between, list what it may do:
+
+```typescript title="src/Worker.ts"
+if (area === "chat") {
+  return yield* triage.get(number).serve(request, { allow: ["send", "steer", "interrupt"] });
+}
+```
+
+`SessionClient.connect` gives one connection with the events and those methods:
+
+```typescript title="web/src/chat.ts"
+import * as SessionClient from "@alchemy.run/ai/SessionClient";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+export const chat = (issue: string, text: string, requestId: string) =>
+  Effect.gen(function* () {
+    const session = yield* SessionClient.connect(`/chat/${issue}`);
+    yield* session.send(text, { requestId });
+    yield* session.events.pipe(Stream.runForEach((event) => Effect.log(event.type)));
+  }).pipe(Effect.scoped);
+```
+
+A method the socket was not allowed fails with `SessionRequestFailed`.
+
 ## Or serve the session over RPC
 
-To push a session's events to a page as they happen, or to let a page act on a session with no model in between, serve the session over an [Effect RPC](/cloudflare/apis/effect-rpc) group of your own. A session's live `events` are read where its process's Layer is built, so this is a Durable Object you write that yields the process. Alchemy AI gives the Schemas, and Alchemy serves the group over a WebSocket from that object.
+To give a page an interface of your own (other procedures, your own errors, a middleware), serve the session over an [Effect RPC](/cloudflare/apis/effect-rpc) group. A session's `events` are pushed where its process's Layer is built, so this is a Durable Object you write that yields the process. Alchemy AI gives the Schemas, and Alchemy serves the group over a WebSocket from that object.
 
 ### Define the interface
 

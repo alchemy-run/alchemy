@@ -1,0 +1,177 @@
+/**
+ * A session whose model answers from code, slowly: it writes half an answer,
+ * pauses, calls a tool that takes a while, then answers. Nothing here needs a
+ * provider's credentials, so what a front end can see of a turn while it runs
+ * is all that a case reads.
+ *
+ * - `POST /send/:key` gives the session a message, without waiting
+ * - `GET /state/:key` reads where it stands and its transcript, from outside its object
+ * - `GET /events/:key` follows its events from outside its object until it is idle again
+ * - `GET /socket/:key` serves it over a WebSocket that may `send`
+ * - `GET /watch/:key` serves it over a WebSocket that may only read
+ */
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Pi from "@alchemy.run/pi";
+import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
+import { LanguageModel, Response } from "effect/ai";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+class Slow extends AI.Model<Slow>()("slow") {}
+
+const usage = Response.Usage.make({
+  inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+});
+
+/** How long the model stops in the middle of what it writes. */
+const PAUSE = "1500 millis";
+
+const parts = (...parts: Array<Response.StreamPartEncoded>) => Stream.fromIterable(parts);
+const pause = Stream.fromEffectDrain(Effect.sleep(PAUSE));
+
+/** Takes a while, so a reader can find it running. */
+export class Wait extends AI.Tool<Wait>()("wait", {
+  description: "Wait for a number of milliseconds.",
+  parameters: Schema.Struct({ millis: Schema.Number }),
+  success: Schema.Struct({ waited: Schema.Number }),
+}) {}
+
+const WaitLive = Wait.make(
+  Effect.fn(function* ({ millis }) {
+    yield* Effect.sleep(millis);
+    return { waited: millis };
+  }),
+);
+
+/**
+ * The first request of a turn writes `Looking it up.` in two halves and
+ * calls `wait`. The request that carries the tool's result writes
+ * `It took a while.` in two halves.
+ */
+const SlowLive = Slow.layer(
+  Layer.effect(
+    LanguageModel.LanguageModel,
+    LanguageModel.make({
+      generateText: () =>
+        Effect.succeed([
+          { type: "text", text: "It took a while." },
+          { type: "finish", reason: "stop", usage },
+        ]),
+      streamText: (options) => {
+        const messages = (options.prompt as { readonly content: ReadonlyArray<{ role: string }> })
+          .content;
+        // The last message is the tool's result once the tool ran.
+        return messages.at(-1)?.role === "tool"
+          ? parts(
+              { type: "text-start", id: "answer" },
+              { type: "text-delta", id: "answer", delta: "It took" },
+            ).pipe(
+              Stream.concat(pause),
+              Stream.concat(
+                parts(
+                  { type: "text-delta", id: "answer", delta: " a while." },
+                  { type: "text-end", id: "answer" },
+                  { type: "finish", reason: "stop", usage },
+                ),
+              ),
+            )
+          : parts(
+              { type: "text-start", id: "plan" },
+              { type: "text-delta", id: "plan", delta: "Looking" },
+            ).pipe(
+              Stream.concat(pause),
+              Stream.concat(
+                parts(
+                  { type: "text-delta", id: "plan", delta: " it up." },
+                  { type: "text-end", id: "plan" },
+                  {
+                    type: "tool-call",
+                    id: "call-1",
+                    name: "wait",
+                    params: { millis: 1500 },
+                    providerExecuted: false,
+                  },
+                  { type: "finish", reason: "tool-calls", usage },
+                ),
+              ),
+            );
+      },
+    }),
+  ),
+);
+
+export class Looker extends AI.Process<Looker>()("Looker", {}) {}
+
+const LookerLive = Looker.toLayer({ description: "Look something up, slowly." })`
+  Call ${Wait} once, then say how it went.
+`;
+
+const Sessions = AICloudflare.ProcessSessions(
+  LookerLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Pi.HarnessLive.pipe(Layer.provide(PiCloudflare.DurableObjectStorage)),
+        WaitLive,
+        AI.DefaultModel(Slow).pipe(Layer.provideMerge(SlowLive)),
+      ),
+    ),
+  ),
+);
+
+export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
+  "LiveWorker",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const looker = yield* Looker;
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const [, action, key = ""] = new URL(request.url, "http://live").pathname.split("/");
+        const session = looker.get(key);
+        switch (action) {
+          case "ready":
+            return yield* HttpServerResponse.json({ ready: true });
+          case "send":
+            yield* session.send("Look it up.", { requestId: "first" });
+            return yield* HttpServerResponse.json({ sent: true });
+          case "state":
+            return yield* HttpServerResponse.json({
+              state: yield* session.status,
+              items: (yield* session.history({ take: 100 })).items,
+            });
+          case "events": {
+            let worked = false;
+            const events = yield* session.events().pipe(
+              Stream.takeUntil((event) => {
+                if (event.type !== "status") return false;
+                if (event.status === "working") worked = true;
+                return worked && event.status === "idle";
+              }),
+              Stream.runCollect,
+            );
+            return yield* HttpServerResponse.json(Array.from(events));
+          }
+          case "socket":
+            return yield* session.serve(request, { allow: ["send"] });
+          case "watch":
+            return yield* session.serve(request);
+          default:
+            return HttpServerResponse.text("not found", { status: 404 });
+        }
+      }).pipe(
+        // Answer with the failure, so a case can say what went wrong.
+        Effect.catchCause((cause) =>
+          Effect.succeed(HttpServerResponse.text(Cause.pretty(cause), { status: 500 })),
+        ),
+      ),
+    };
+  }).pipe(Effect.provide(Sessions)),
+) {}

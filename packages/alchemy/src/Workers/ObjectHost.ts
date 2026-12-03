@@ -14,6 +14,7 @@ import type * as Scope from "effect/Scope";
  * @module
  */
 import type { Callbacks } from "../Callback.ts";
+import type { HttpEffect } from "../HttpEffect.ts";
 import type { RuntimeContext } from "../RuntimeContext.ts";
 
 /** Options for {@link ObjectStorage.list}. Keys come back in order. */
@@ -140,6 +141,14 @@ export class ObjectHost extends Context.Service<
      */
     readonly lookup?: (name: string) => Namespace | undefined;
     /**
+     * Forward the current request's WebSocket upgrade to the object `key` of
+     * `namespace`, which accepts it in its `fetch` with `ObjectState.sockets`.
+     * `attachment` reaches that `fetch` under {@link ATTACHMENT_HEADER},
+     * overwriting any a client sent, so the object can trust it. Absent
+     * where objects hold no sockets.
+     */
+    readonly connect?: (namespace: Namespace, key: string, attachment: string) => HttpEffect;
+    /**
      * What the host is called, where every class it holds shares one
      * deployable of that name (a Rivet class, a cluster entity).
      */
@@ -148,9 +157,9 @@ export class ObjectHost extends Context.Service<
 >()("alchemy/Workers/ObjectHost") {}
 
 /**
- * The header an object's `fetch` reads a live read's attachment from. A host
- * that builds the upgrade request itself sets it. The value is Domain's,
- * from before the contract moved here.
+ * The header an object's `fetch` reads a socket's attachment from: what
+ * `ObjectHost`'s `connect` was given. A host that builds the upgrade request
+ * itself sets it. The value is Domain's, from before the contract moved here.
  */
 export const ATTACHMENT_HEADER = "x-domain-subscription";
 

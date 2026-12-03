@@ -1347,6 +1347,65 @@ export const Harness = <
         }
       };
     };
+    /**
+     * Reads a session's log into what its running turn has not stored yet:
+     * the text and reasoning the model is writing, from OpenCode's live-only
+     * delta events, and the tool calls that have no result.
+     */
+    const inFlight = () => {
+      let text = "";
+      let reasoning = "";
+      const tools = new Map<
+        string,
+        { name: string; status: "pending" | "running"; input?: unknown }
+      >();
+      return (event: LogEvent): Extract<SessionEvent, { type: "live" }> => {
+        const data = event.data ?? {};
+        switch (event.type) {
+          case "session.text.started":
+          case "session.text.ended":
+            text = "";
+            break;
+          case "session.text.delta":
+            text += String(data.delta ?? "");
+            break;
+          case "session.reasoning.started":
+          case "session.reasoning.ended":
+            reasoning = "";
+            break;
+          case "session.reasoning.delta":
+            reasoning += String(data.delta ?? "");
+            break;
+          case "session.tool.input.started":
+            tools.set(data.id, { name: data.name, status: "pending" });
+            break;
+          case "session.tool.called":
+            tools.set(data.id, {
+              name: tools.get(data.id)?.name ?? "",
+              status: "running",
+              input: data.input,
+            });
+            break;
+          case "session.tool.success":
+          case "session.tool.failed":
+            tools.delete(data.id);
+            break;
+          case "session.execution.succeeded":
+          case "session.execution.failed":
+          case "session.execution.interrupted":
+            text = "";
+            reasoning = "";
+            tools.clear();
+            break;
+        }
+        return {
+          type: "live",
+          text,
+          ...(reasoning === "" ? {} : { reasoning }),
+          tools: [...tools].map(([callId, tool]) => ({ callId, ...tool })),
+        };
+      };
+    };
     /** Whether OpenCode is working on a session, and what is in its inbox. */
     const statusOf = (sessionID: string) =>
       use(async (client): Promise<Extract<SessionEvent, { type: "status" }>> => {
@@ -1387,8 +1446,10 @@ export const Harness = <
             () => Effect.sync(() => host.inFlight--),
           );
           const fold = folder();
+          const flight = inFlight();
           let live = false;
           let last = "";
+          let lastLive = JSON.stringify({ type: "live", text: "", tools: [] });
           const status = Effect.map(statusOf(sessionID), (next): Array<SessionEvent> => {
             const key = JSON.stringify(next);
             if (key === last) return [];
@@ -1412,6 +1473,14 @@ export const Harness = <
                   const events: Array<SessionEvent> = [];
                   if (folded?.entry !== undefined && folded.entry.seq > after) {
                     events.push({ type: "item", ...folded.entry });
+                  }
+                  // What is in flight follows the item stored with it. The log
+                  // replays stored events first: nothing is in flight until it is live.
+                  const flying = flight(event as LogEvent);
+                  if (live) {
+                    const key = JSON.stringify(flying);
+                    if (key !== lastLive) events.push(flying);
+                    lastLive = key;
                   }
                   if (live && folded?.status === true) events.push(...(yield* status));
                   return events;

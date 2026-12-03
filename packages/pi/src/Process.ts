@@ -10,12 +10,15 @@ import {
   type SessionEntry,
   type SessionEvent,
   type SessionItem,
+  type SessionLive,
+  type SessionState,
 } from "@alchemy.run/ai/Harness";
 import type { AnyModel } from "@alchemy.run/ai/Model";
 import type {
   ConversationView,
   EntryId,
   EntryRecord,
+  LiveState,
   SubmissionId,
 } from "@earendil-works/pi-durable";
 import * as Effect from "effect/Effect";
@@ -80,6 +83,71 @@ const itemsOf = (entry: EntryRecord): ReadonlyArray<SessionEntry> =>
       return [];
     })
     .map((item) => ({ seq: entry.id, item }));
+
+/** Nothing in flight. */
+const NOTHING: SessionLive = { text: "", tools: [] };
+
+/** The text of one kind of part of a partial answer. */
+const partsOf = (content: ReadonlyArray<{ readonly type: string }>, type: string, field: string) =>
+  content
+    .flatMap((part) => {
+      const text = part.type === type ? (part as Record<string, unknown>)[field] : undefined;
+      return typeof text === "string" ? [text] : [];
+    })
+    .join("");
+
+/**
+ * What a conversation has not stored yet, from Pi's `pi.live` document: the
+ * partial answer Pi commits as the model writes it, the tool calls of the
+ * current round, and the calls those tools made themselves.
+ */
+const liveOf = (view: ConversationView): SessionLive => {
+  const live = view.docs["pi.live"] as LiveState | undefined;
+  if (live === undefined) return NOTHING;
+  const content = (live.generation?.message?.content ?? []) as ReadonlyArray<{
+    readonly type: string;
+    readonly id?: string;
+    readonly name?: string;
+    readonly arguments?: unknown;
+  }>;
+  const reasoning = partsOf(content, "thinking", "thinking");
+  const slots = live.tools ?? [];
+  // A call the model is still writing is not a slot yet: its round has not started.
+  const asked = content.flatMap((part): SessionLive["tools"] =>
+    part.type === "toolCall" && part.id !== undefined && part.name !== undefined
+      ? [{ callId: part.id, name: part.name, status: "pending", input: part.arguments }]
+      : [],
+  );
+  return {
+    text: partsOf(content, "text", "text"),
+    ...(reasoning === "" ? {} : { reasoning }),
+    tools: [
+      ...asked.filter((call) => !slots.some((slot) => slot.callId === call.callId)),
+      // A slot with an entry is stored: it is a `tool` item already.
+      ...slots
+        .filter((slot) => slot.entry === undefined)
+        .map((slot) => ({
+          callId: slot.callId,
+          name: slot.name,
+          status: slot.status,
+          ...(slot.output === undefined ? {} : { output: slot.output }),
+        })),
+      ...(live.nestedTools ?? [])
+        .filter((slot) => slot.status !== "done")
+        .map((slot) => ({
+          callId: slot.callId,
+          name: slot.name,
+          status: slot.status,
+          input: slot.arguments,
+          ...(slot.output === undefined ? {} : { output: slot.output }),
+          parent: slot.parentCallId,
+        })),
+    ],
+  };
+};
+
+const inFlight = (live: SessionLive) =>
+  live.text !== "" || live.reasoning !== undefined || live.tools.length > 0;
 
 /** Whether a conversation is working, and what waits in its inbox. */
 const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status" }> => {
@@ -243,6 +311,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                   }
                   let seen = options?.after ?? 0;
                   let last = "";
+                  let lastLive = JSON.stringify(NOTHING);
                   return conversation.watch({ from: (seen + 1) as EntryId }).pipe(
                     Stream.mapEffect((view) =>
                       Effect.gen(function* () {
@@ -274,6 +343,12 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                           for (const item of itemsOf(entry)) events.push({ type: "item", ...item });
                           seen = entry.id;
                         }
+                        // What is in flight follows the items stored with it, so an
+                        // answer is never shown twice: its item, then nothing live.
+                        const live = liveOf(view);
+                        const liveKey = JSON.stringify(live);
+                        if (liveKey !== lastLive) events.push({ type: "live", ...live });
+                        lastLive = liveKey;
                         if (changed && !first) events.push(status);
                         return events;
                       }),
@@ -283,6 +358,18 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                   );
                 }),
               ),
+            state: whenStarted(
+              (conversation): Effect.Effect<SessionState, PiError, any> =>
+                Stream.runHead(conversation.watch({ min: 1 })).pipe(
+                  Effect.map((head): SessionState => {
+                    if (head._tag === "None") return { status: "idle", queued: [] };
+                    const { status, queued } = statusOf(head.value);
+                    const live = liveOf(head.value);
+                    return { status, queued, ...(inFlight(live) ? { live } : {}) };
+                  }),
+                ),
+              { status: "idle", queued: [] },
+            ),
             history: (options) =>
               whenStarted(
                 (conversation) =>

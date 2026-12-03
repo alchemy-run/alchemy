@@ -50,10 +50,46 @@ export const SessionStatus = Schema.Literals(["idle", "working"]);
 /** Whether a session is working on a turn. */
 export type SessionStatus = typeof SessionStatus.Type;
 
+/** One tool call that has not been stored as a `tool` item yet. */
+export const LiveTool = Schema.Struct({
+  /** The call's id: its `tool` item carries it as `callId`. */
+  callId: Schema.String,
+  name: Schema.String,
+  /** `pending` is called and not started, `running` is started, `done` is waiting to be stored. */
+  status: Schema.Literals(["pending", "running", "done"]),
+  /** What the call was made with, as far as the model has written it. */
+  input: Schema.optional(Schema.Unknown),
+  /** What the tool has printed so far. A harness keeps the end of a long output. */
+  output: Schema.optional(Schema.String),
+  /** The call that made this one, when a tool called it (a code mode program's calls). */
+  parent: Schema.optional(Schema.String),
+});
+/** One tool call that has not been stored as a `tool` item yet. */
+export type LiveTool = typeof LiveTool.Type;
+
+/**
+ * What a working session has not stored yet: the answer as far as the model
+ * has written it, and the tool calls that are running. It is a snapshot, so
+ * each one replaces the last, and none of it is in `history`. A harness
+ * updates it a few times a second, not on every token.
+ */
+export const SessionLive = Schema.Struct({
+  /** The answer so far. Empty until the model writes some. */
+  text: Schema.String,
+  /** The model's reasoning so far, where the model shows it. */
+  reasoning: Schema.optional(Schema.String),
+  /** The calls of the current answer that have no `tool` item yet, in call order. */
+  tools: Schema.Array(LiveTool),
+});
+/** What a working session has not stored yet. */
+export type SessionLive = typeof SessionLive.Type;
+
 /** Where a session stands: whether it is working on a turn, and what is queued for it. */
 export const SessionState = Schema.Struct({
   status: SessionStatus,
   queued: Schema.Array(QueuedMessage),
+  /** What the turn that is running has not stored yet. Absent when there is none of it. */
+  live: Schema.optional(SessionLive),
 });
 /** Where a session stands: whether it is working on a turn, and what is queued for it. */
 export type SessionState = typeof SessionState.Type;
@@ -62,6 +98,8 @@ export type SessionState = typeof SessionState.Type;
  * What a session reports. `status` says whether it is working and what is
  * queued: it is the first event of every `events` stream, and is sent again
  * whenever either changes. `item` is a transcript item, stored and numbered.
+ * `live` is what the running turn has not stored yet: each one replaces the
+ * last, and one with no text and no tools says nothing is in flight.
  */
 export const SessionEvent = Schema.Union([
   Schema.Struct({
@@ -70,8 +108,9 @@ export const SessionEvent = Schema.Union([
     queued: Schema.Array(QueuedMessage),
   }),
   Schema.Struct({ type: Schema.Literal("item"), seq: Schema.Number, item: SessionItem }),
+  Schema.Struct({ type: Schema.Literal("live"), ...SessionLive.fields }),
 ]);
-/** What a session reports: its status, or one transcript item. */
+/** What a session reports: its status, one transcript item, or what is in flight. */
 export type SessionEvent = typeof SessionEvent.Type;
 
 /** Which stored items `history` returns. */
@@ -94,3 +133,63 @@ export const SessionPage = Schema.Struct({
 });
 /** A page of a session's items. */
 export type SessionPage = typeof SessionPage.Type;
+
+/** What a front end may do to a session over its socket. Nothing, unless `serve` allows it. */
+export const SessionAction = Schema.Literals(["send", "steer", "withdraw", "interrupt"]);
+/** What a front end may do to a session over its socket. */
+export type SessionAction = typeof SessionAction.Type;
+
+/**
+ * What a front end sends on a session's socket, as JSON text. Each is one
+ * method of the session, refused unless `serve` allowed it, and is answered
+ * by a `reply` frame with the same `id`.
+ */
+export const SessionRequest = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literals(["send", "steer"]),
+    id: Schema.String,
+    text: Schema.String,
+    /** A message sent twice under one id is run once. */
+    requestId: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("withdraw"),
+    id: Schema.String,
+    /** The `QueuedMessage` to take back. */
+    queued: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("interrupt"), id: Schema.String }),
+]);
+/** What a front end sends on a session's socket. */
+export type SessionRequest = typeof SessionRequest.Type;
+
+/**
+ * What a session's socket carries to a front end, as JSON text: every
+ * `SessionEvent`, and a `reply` to each request, with an `error` when the
+ * session could not carry it out.
+ */
+export const SessionFrame = Schema.Union([
+  ...SessionEvent.members,
+  Schema.Struct({
+    type: Schema.Literal("reply"),
+    /** The request this answers. */
+    id: Schema.String,
+    error: Schema.optional(Schema.String),
+  }),
+]);
+/** What a session's socket carries to a front end. */
+export type SessionFrame = typeof SessionFrame.Type;
+
+/**
+ * What a session's socket is kept with, across its object's hibernation:
+ * the session it follows, the last item it was sent, and what it may do.
+ *
+ * @internal
+ */
+export const SessionSocket = Schema.Struct({
+  key: Schema.String,
+  after: Schema.Number,
+  allow: Schema.Array(SessionAction),
+});
+/** @internal */
+export type SessionSocket = typeof SessionSocket.Type;
