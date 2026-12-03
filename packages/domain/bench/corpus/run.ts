@@ -34,6 +34,7 @@ interface Judged {
     readonly shape: string;
     readonly standing: string;
     readonly run?: ReadonlyArray<string>;
+    readonly why?: string;
   }>;
 }
 
@@ -194,6 +195,17 @@ const lines: Array<string> = [
   `Wrong proofs: ${all.wrong}`,
   `Time to verify a model: median ${(at(0.5) / 1000).toFixed(1)}s, nine in ten under ${(at(0.9) / 1000).toFixed(1)}s, longest ${((times.at(-1) ?? 0) / 1000).toFixed(1)}s`,
 ];
+// What stands between the open rules and a proof, most common first.
+const whys = new Map<string, number>();
+for (const model of judged)
+  for (const rule of model.rules)
+    if (verdict(rule) === "open") {
+      const why = `${rule.shape} | ${rule.why ?? "no reason given"}`;
+      whys.set(why, (whys.get(why) ?? 0) + 1);
+    }
+lines.push("", "Why the open rules are not proved:");
+for (const [why, count] of [...whys.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20))
+  lines.push(`${String(count).padStart(5)}  ${why.slice(0, 200)}`);
 for (const model of judged)
   for (const rule of model.rules)
     if (verdict(rule) === "wrong")

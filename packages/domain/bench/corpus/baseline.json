@@ -4,8 +4,8 @@
       "seed": 1,
       "model": "G1",
       "features": ["policy forwards", "saga", "saga careless", "store", "store unguarded"],
-      "millis": 91187,
-      "simMillis": 368,
+      "millis": 85669,
+      "simMillis": 431,
       "simFailures": [],
       "rules": [
         {
@@ -70,47 +70,56 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoOrderLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Ask: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "DepotFilledNoMoreThanCrateDrawn",
@@ -144,8 +153,8 @@
       "seed": 2,
       "model": "G2",
       "features": ["job by hand", "store", "store unguarded"],
-      "millis": 11353,
-      "simMillis": 200,
+      "millis": 10903,
+      "simMillis": 198,
       "simFailures": [],
       "rules": [
         {
@@ -246,7 +255,8 @@
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
@@ -267,8 +277,8 @@
       "seed": 3,
       "model": "G3",
       "features": ["job by hand", "store"],
-      "millis": 13827,
-      "simMillis": 197,
+      "millis": 13818,
+      "simMillis": 198,
       "simFailures": [],
       "rules": [
         {
@@ -372,7 +382,8 @@
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobAskedOfAStore",
@@ -396,8 +407,8 @@
       "seed": 4,
       "model": "G4",
       "features": ["policy forwards", "saga", "store"],
-      "millis": 13393,
-      "simMillis": 286,
+      "millis": 13392,
+      "simMillis": 291,
       "simFailures": [],
       "rules": [
         {
@@ -449,17 +460,20 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
@@ -480,8 +494,8 @@
       "seed": 5,
       "model": "G5",
       "features": ["policy across aggregates", "store"],
-      "millis": 12960,
-      "simMillis": 218,
+      "millis": 10865,
+      "simMillis": 221,
       "simFailures": [],
       "rules": [
         {
@@ -532,17 +546,17 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -550,8 +564,8 @@
       "seed": 6,
       "model": "G6",
       "features": ["job by hand", "policy forwards", "saga careless", "store"],
-      "millis": 82414,
-      "simMillis": 246,
+      "millis": 86985,
+      "simMillis": 283,
       "simFailures": [],
       "rules": [
         {
@@ -619,17 +633,20 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -643,7 +660,8 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneWasDrawn",
@@ -659,7 +677,8 @@
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
@@ -706,8 +725,8 @@
       "seed": 7,
       "model": "G7",
       "features": ["saga", "store"],
-      "millis": 7364,
-      "simMillis": 286,
+      "millis": 7378,
+      "simMillis": 292,
       "simFailures": [],
       "rules": [
         {
@@ -751,17 +770,20 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -769,8 +791,8 @@
       "seed": 8,
       "model": "G8",
       "features": ["saga careless", "store"],
-      "millis": 10179,
-      "simMillis": 284,
+      "millis": 9719,
+      "simMillis": 287,
       "simFailures": [],
       "rules": [
         {
@@ -797,17 +819,20 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -815,8 +840,8 @@
       "seed": 9,
       "model": "G9",
       "features": ["job by hand", "policy across aggregates", "store unguarded"],
-      "millis": 15742,
-      "simMillis": 225,
+      "millis": 17670,
+      "simMillis": 222,
       "simFailures": [],
       "rules": [
         {
@@ -853,17 +878,17 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -892,7 +917,8 @@
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
@@ -913,8 +939,8 @@
       "seed": 10,
       "model": "G10",
       "features": ["store", "store unguarded"],
-      "millis": 5425,
-      "simMillis": 189,
+      "millis": 5139,
+      "simMillis": 195,
       "simFailures": [],
       "rules": [
         {
@@ -997,8 +1023,8 @@
       "seed": 11,
       "model": "G11",
       "features": ["saga", "store", "store unguarded"],
-      "millis": 14964,
-      "simMillis": 415,
+      "millis": 14818,
+      "simMillis": 257,
       "simFailures": [],
       "rules": [
         {
@@ -1068,17 +1094,20 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -1086,8 +1115,8 @@
       "seed": 12,
       "model": "G12",
       "features": ["store"],
-      "millis": 5003,
-      "simMillis": 178,
+      "millis": 4970,
+      "simMillis": 176,
       "simFailures": [],
       "rules": [
         {
@@ -1121,8 +1150,8 @@
       "seed": 13,
       "model": "G13",
       "features": ["saga", "store"],
-      "millis": 10290,
-      "simMillis": 290,
+      "millis": 10673,
+      "simMillis": 296,
       "simFailures": [],
       "rules": [
         {
@@ -1176,17 +1205,20 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -1194,8 +1226,8 @@
       "seed": 14,
       "model": "G14",
       "features": ["store"],
-      "millis": 4968,
-      "simMillis": 180,
+      "millis": 4957,
+      "simMillis": 177,
       "simFailures": [],
       "rules": [
         {
@@ -1229,8 +1261,8 @@
       "seed": 15,
       "model": "G15",
       "features": ["store"],
-      "millis": 4913,
-      "simMillis": 180,
+      "millis": 4902,
+      "simMillis": 181,
       "simFailures": [],
       "rules": [
         {
@@ -1259,8 +1291,8 @@
       "seed": 16,
       "model": "G16",
       "features": ["policy forwards", "saga careless", "store"],
-      "millis": 21371,
-      "simMillis": 266,
+      "millis": 21358,
+      "simMillis": 269,
       "simFailures": [],
       "rules": [
         {
@@ -1325,17 +1357,20 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
@@ -1366,8 +1401,8 @@
       "seed": 17,
       "model": "G17",
       "features": ["store"],
-      "millis": 4891,
-      "simMillis": 183,
+      "millis": 4880,
+      "simMillis": 184,
       "simFailures": [],
       "rules": [
         {
@@ -1421,8 +1456,8 @@
       "seed": 18,
       "model": "G18",
       "features": ["policy across aggregates", "store"],
-      "millis": 7509,
-      "simMillis": 240,
+      "millis": 6567,
+      "simMillis": 227,
       "simFailures": [],
       "rules": [
         {
@@ -1463,17 +1498,17 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -1481,8 +1516,8 @@
       "seed": 19,
       "model": "G19",
       "features": ["saga", "store"],
-      "millis": 20597,
-      "simMillis": 324,
+      "millis": 20835,
+      "simMillis": 347,
       "simFailures": [],
       "rules": [
         {
@@ -1513,52 +1548,62 @@
         {
           "name": "NoTicketLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Ask: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoOrderLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Ask: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -1566,8 +1611,8 @@
       "seed": 20,
       "model": "G20",
       "features": ["policy across aggregates", "policy forwards", "store"],
-      "millis": 34962,
-      "simMillis": 237,
+      "millis": 33778,
+      "simMillis": 238,
       "simFailures": [],
       "rules": [
         {
@@ -1651,22 +1696,22 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateMirrorsAPurse",
@@ -1688,8 +1733,8 @@
       "seed": 21,
       "model": "G21",
       "features": ["saga careless", "store"],
-      "millis": 10088,
-      "simMillis": 307,
+      "millis": 10060,
+      "simMillis": 287,
       "simFailures": [],
       "rules": [
         {
@@ -1731,17 +1776,20 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -1749,8 +1797,8 @@
       "seed": 22,
       "model": "G22",
       "features": ["job by hand", "policy forwards", "store", "store unguarded"],
-      "millis": 59793,
-      "simMillis": 215,
+      "millis": 102806,
+      "simMillis": 217,
       "simFailures": [],
       "rules": [
         {
@@ -1833,7 +1881,8 @@
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
@@ -1889,7 +1938,8 @@
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
@@ -1909,7 +1959,7 @@
         {
           "name": "VatFilledNoMoreThanDepotDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatMirrorsADepot",
@@ -1934,8 +1984,8 @@
       "seed": 23,
       "model": "G23",
       "features": ["store"],
-      "millis": 5132,
-      "simMillis": 209,
+      "millis": 5460,
+      "simMillis": 185,
       "simFailures": [],
       "rules": [
         {
@@ -1969,8 +2019,8 @@
       "seed": 24,
       "model": "G24",
       "features": ["store unguarded"],
-      "millis": 6919,
-      "simMillis": 185,
+      "millis": 7189,
+      "simMillis": 181,
       "simFailures": [],
       "rules": [
         {
@@ -2013,8 +2063,8 @@
       "seed": 25,
       "model": "G25",
       "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
-      "millis": 25933,
-      "simMillis": 244,
+      "millis": 24332,
+      "simMillis": 239,
       "simFailures": [],
       "rules": [
         {
@@ -2094,17 +2144,17 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotFilledNoMoreThanCrateDrawn",
@@ -2141,8 +2191,8 @@
       "seed": 26,
       "model": "G26",
       "features": ["policy across aggregates", "saga careless", "store"],
-      "millis": 50515,
-      "simMillis": 309,
+      "millis": 52428,
+      "simMillis": 293,
       "simFailures": [],
       "rules": [
         {
@@ -2204,27 +2254,32 @@
         {
           "name": "NoOrderLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Ask: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoJobLeftAsked",
@@ -2246,17 +2301,20 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -2264,8 +2322,8 @@
       "seed": 27,
       "model": "G27",
       "features": ["store"],
-      "millis": 4801,
-      "simMillis": 186,
+      "millis": 5237,
+      "simMillis": 183,
       "simFailures": [],
       "rules": [
         {
@@ -2294,8 +2352,8 @@
       "seed": 28,
       "model": "G28",
       "features": ["store"],
-      "millis": 2449,
-      "simMillis": 178,
+      "millis": 2435,
+      "simMillis": 177,
       "simFailures": [],
       "rules": [
         {
@@ -2338,8 +2396,8 @@
       "seed": 29,
       "model": "G29",
       "features": ["policy across aggregates", "store"],
-      "millis": 7144,
-      "simMillis": 228,
+      "millis": 6419,
+      "simMillis": 230,
       "simFailures": [],
       "rules": [
         {
@@ -2387,17 +2445,17 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -2405,8 +2463,8 @@
       "seed": 30,
       "model": "G30",
       "features": ["saga careless", "store", "store unguarded"],
-      "millis": 53839,
-      "simMillis": 284,
+      "millis": 54439,
+      "simMillis": 285,
       "simFailures": [],
       "rules": [
         {
@@ -2496,22 +2554,26 @@
         {
           "name": "JobDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -2532,22 +2594,26 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -2561,7 +2627,7 @@
         "store",
         "store unguarded"
       ],
-      "millis": 45067,
+      "millis": 45407,
       "simMillis": 280,
       "simFailures": [],
       "rules": [
@@ -2625,27 +2691,32 @@
         {
           "name": "NoTicketLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Ask: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -2660,17 +2731,20 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "PurseFilledNoMoreThanVatDrawn",
@@ -2689,8 +2763,8 @@
       "seed": 32,
       "model": "G32",
       "features": ["job by hand", "store"],
-      "millis": 6015,
-      "simMillis": 187,
+      "millis": 5941,
+      "simMillis": 186,
       "simFailures": [],
       "rules": [
         {
@@ -2739,7 +2813,8 @@
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "OrderAskedOfAStore",
@@ -2758,8 +2833,8 @@
       "seed": 33,
       "model": "G33",
       "features": ["policy across aggregates", "store", "store unguarded"],
-      "millis": 40817,
-      "simMillis": 239,
+      "millis": 24228,
+      "simMillis": 237,
       "simFailures": [],
       "rules": [
         {
@@ -2830,17 +2905,17 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -2855,17 +2930,17 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -2873,8 +2948,8 @@
       "seed": 34,
       "model": "G34",
       "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
-      "millis": 95720,
-      "simMillis": 247,
+      "millis": 64838,
+      "simMillis": 248,
       "simFailures": [],
       "rules": [
         {
@@ -2960,17 +3035,17 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -2985,17 +3060,17 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatFilledNoMoreThanDepotDrawn",
@@ -3027,8 +3102,8 @@
       "seed": 35,
       "model": "G35",
       "features": ["policy across aggregates", "store"],
-      "millis": 8384,
-      "simMillis": 230,
+      "millis": 7251,
+      "simMillis": 221,
       "simFailures": [],
       "rules": [
         {
@@ -3076,17 +3151,17 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -3094,8 +3169,8 @@
       "seed": 36,
       "model": "G36",
       "features": ["job by hand", "saga", "store unguarded"],
-      "millis": 30683,
-      "simMillis": 264,
+      "millis": 30747,
+      "simMillis": 267,
       "simFailures": [],
       "rules": [
         {
@@ -3164,17 +3239,20 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -3190,7 +3268,8 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketDoneWasDrawn",
@@ -3212,7 +3291,8 @@
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
@@ -3237,8 +3317,8 @@
       "seed": 37,
       "model": "G37",
       "features": ["saga", "store", "store unguarded"],
-      "millis": 11086,
-      "simMillis": 289,
+      "millis": 10795,
+      "simMillis": 274,
       "simFailures": [],
       "rules": [
         {
@@ -3297,17 +3377,20 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "checked",
+          "why": "Finish: it can break the rule from a model the rules allow"
         }
       ]
     },
@@ -3315,8 +3398,8 @@
       "seed": 38,
       "model": "G38",
       "features": ["store unguarded"],
-      "millis": 5809,
-      "simMillis": 185,
+      "millis": 5830,
+      "simMillis": 186,
       "simFailures": [],
       "rules": [
         {
@@ -3383,8 +3466,8 @@
       "seed": 39,
       "model": "G39",
       "features": ["policy across aggregates", "store"],
-      "millis": 8907,
-      "simMillis": 237,
+      "millis": 8219,
+      "simMillis": 225,
       "simFailures": [],
       "rules": [
         {
@@ -3425,17 +3508,17 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -3443,8 +3526,8 @@
       "seed": 40,
       "model": "G40",
       "features": ["policy forwards", "store", "store unguarded"],
-      "millis": 8379,
-      "simMillis": 222,
+      "millis": 8897,
+      "simMillis": 202,
       "simFailures": [],
       "rules": [
         {
@@ -3524,7 +3607,7 @@
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     }

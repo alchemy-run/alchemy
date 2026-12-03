@@ -82,9 +82,42 @@ export interface Followed {
   readonly slots: ReadonlyArray<Slot>;
   /** Each instance the step touched, as the reactions left it: its state, and what they recorded on it. */
   readonly instances: ReadonlyArray<{ readonly state: V; readonly events: ReadonlyArray<V> }>;
+  /**
+   * Each instance the reactions reached that the step did not start from: the
+   * state it was in, any its rules allow, and what the reactions left of it.
+   */
+  readonly reached?: ReadonlyArray<{
+    readonly agg: string;
+    readonly id: V;
+    readonly before: V;
+    readonly state: V;
+    readonly events: ReadonlyArray<V>;
+  }>;
   /** Why the reactions are not followed to their end: the step proves nothing. */
   readonly stopped: string | undefined;
 }
+
+/** The instances a step's reactions reached, as the model held them before the step and after. */
+const reachedBy = (
+  followed: Followed,
+): { readonly before: Array<Inst>; readonly after: Array<Inst> } => {
+  const before = (followed.reached ?? []).map((one, index): Inst => ({
+    agg: one.agg,
+    id: one.id,
+    state: one.before,
+    recorded: [],
+    history: `the events of reached${index + 1}`,
+    given: `what reached${index + 1} gave`,
+  }));
+  return {
+    before,
+    after: before.map((inst, index) => ({
+      ...inst,
+      state: followed.reached![index]!.state,
+      recorded: [...followed.reached![index]!.events],
+    })),
+  };
+};
 
 /** A view a proof follows. */
 export interface View {
@@ -838,13 +871,17 @@ export const rows = Effect.fn(function* (
                     stepped.inputs,
                   ),
                 );
+                const further = reachedBy(followed);
                 return {
-                  before: [inst],
-                  after: [after].map((one, index) => ({
-                    ...one,
-                    state: followed.instances[index]!.state,
-                    recorded: [...one.recorded, ...followed.instances[index]!.events],
-                  })),
+                  before: [inst, ...further.before],
+                  after: [
+                    ...[after].map((one, index) => ({
+                      ...one,
+                      state: followed.instances[index]!.state,
+                      recorded: [...one.recorded, ...followed.instances[index]!.events],
+                    })),
+                    ...further.after,
+                  ],
                   others: true,
                   slots: followed.slots,
                 };
@@ -892,13 +929,17 @@ export const rows = Effect.fn(function* (
                   stepped.inputs,
                 ),
               );
+              const further = reachedBy(followed);
               return {
-                before,
-                after: after.map((one, index) => ({
-                  ...one,
-                  state: followed.instances[index]!.state,
-                  recorded: [...one.recorded, ...followed.instances[index]!.events],
-                })),
+                before: [...before, ...further.before],
+                after: [
+                  ...after.map((one, index) => ({
+                    ...one,
+                    state: followed.instances[index]!.state,
+                    recorded: [...one.recorded, ...followed.instances[index]!.events],
+                  })),
+                  ...further.after,
+                ],
                 others: true,
                 slots: followed.slots,
               };

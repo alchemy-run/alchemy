@@ -119,6 +119,15 @@ console.log(
         name: rule.name,
         shape: rule.shape,
         standing: found?.standing ?? "missing",
+        // Why it is not proved, without the file it points into.
+        why:
+          found?.standing === "checked" && found.unproved
+            ? `${found.unproved.by.replace(/^[A-Z][a-z]+\.(Open|Fill|Draw|Close|Ask|Finish|Drop)[A-Z][a-z]+$/, "$1")}: ${
+                "reason" in found.unproved.verdict
+                  ? String(found.unproved.verdict.reason).replace(/\S+\.model\.ts:\d+: /, "")
+                  : found.unproved.verdict._tag
+              }`
+            : undefined,
         run: violated.has(rule.name) ? violated.get(rule.name) : undefined,
       };
     }),

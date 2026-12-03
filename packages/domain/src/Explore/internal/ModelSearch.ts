@@ -1875,6 +1875,11 @@ const searchWith = Effect.fn(function* (
     const focus = options.focus ? aggs.find((agg) => agg.name === options.focus) : undefined;
     /** In the sequence being run: why the one instance does not stand for every one. */
     let strayed: string | undefined;
+    /**
+     * Set while a proof follows a step's reactions: the state each instance they
+     * reached past the step's own was in before, in the order they were reached.
+     */
+    let further: Array<V> | undefined;
     /** The same, of a sequence that can happen. */
     let foreign: string | undefined;
     /** The rules about each instance of the aggregate, which are the ones looked at. */
@@ -2405,6 +2410,20 @@ const searchWith = Effect.fn(function* (
         const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
         const ast = Symbolic.typeOf(agg.cls.definition.id);
         if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
+        if (further) {
+          // A proof's step reaches an instance it did not start from: in any state its rules allow.
+          const name = `${agg.name}#${run.declarations.size}.reached`;
+          const state = yield* Paths.assumed(interpreter, agg.definition, `${name}.state`);
+          sequence.instances.push({
+            agg,
+            id: pin(address, `${name}.id`),
+            state,
+            version: 0,
+            any: true,
+          });
+          further.push(state);
+          return sequence.instances.length - 1;
+        }
         if (focus) {
           // Another instance of the aggregate itself: what the one does reaches past it.
           if (agg === focus)
@@ -4828,6 +4847,7 @@ const searchWith = Effect.fn(function* (
                 sequence = begin({ ...nothing, run: proving.current.run });
                 anyModel = [];
                 const slots = anyModel;
+                const befores: Array<V> = [];
                 return yield* Effect.gen(function* () {
                   for (const [index, one] of recorded.entries()) {
                     const agg = aggs.find((agg) => agg.name === one.agg)!;
@@ -4882,19 +4902,30 @@ const searchWith = Effect.fn(function* (
                     }
                   }
                   const first = sequence.trail.length;
+                  further = befores;
                   if (reacting_) yield* drain();
                   else sequence.queue.length = 0;
+                  const eventsOf = (index: number) =>
+                    sequence.trail
+                      .slice(first)
+                      .flatMap((entry) =>
+                        entry.decided
+                          ? entry.decided.parts.flatMap((part) =>
+                              part.instance === index ? part.events : [],
+                            )
+                          : entry.instance === index && entry.applied._tag === "Changed"
+                            ? entry.applied.events
+                            : [],
+                      );
                   // What the proof has no model for: a reaction that reaches an instance in a
                   // state it does not know, and one that leaves something to happen later.
                   const stopped = !reacting_
                     ? undefined
-                    : sequence.instances.length > recorded.length
-                      ? "a policy sends a command to an instance the step did not touch"
-                      : sequence.timers.length > 0
-                        ? "a policy schedules a command for later"
-                        : sequence.unsettled
-                          ? "the policies were still reacting after the most reactions followed"
-                          : undefined;
+                    : sequence.timers.length > 0
+                      ? "a policy schedules a command for later"
+                      : sequence.unsettled
+                        ? "the policies were still reacting after the most reactions followed"
+                        : undefined;
                   return {
                     slots: slots.map((slot) => ({
                       view: slot.view.name,
@@ -4918,11 +4949,20 @@ const searchWith = Effect.fn(function* (
                               : [],
                         ),
                     })),
+                    // The instances the reactions reached past the step's own.
+                    reached: sequence.instances.slice(recorded.length).map((instance, index) => ({
+                      agg: instance.agg.name,
+                      id: instance.id,
+                      before: befores[index]!,
+                      state: instance.state,
+                      events: eventsOf(recorded.length + index),
+                    })),
                     stopped,
                   };
                 }).pipe(
                   Effect.ensuring(
                     Effect.sync(() => {
+                      further = undefined;
                       anyModel = undefined;
                       interpreter.current.run = before;
                       sequence = begin(nothing);

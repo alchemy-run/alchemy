@@ -4,8 +4,10 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Api from "../src/Api.ts";
 import type * as Model from "../src/Model.ts";
+import { Funnel, FunnelApi } from "./fixtures/Funnel.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Sieve, SieveApi } from "./fixtures/Sieve.model.ts";
+import { Spout, SpoutApi } from "./fixtures/Spout.model.ts";
 
 // Rules that add and subtract what every instance holds and what every event records. Both
 // models came from `bench/corpus`, which first showed that none of these was proved.
@@ -52,6 +54,30 @@ it.effect(
       expect(sieve["Sieve.PurseNeverOverdrawn"]).toMatchObject({ standing: "broken" });
       // What it holds is still what came in less what went out, below nothing or not.
       expect(sieve["Sieve.PurseHoldsWhatCameIn"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule a policy keeps by sending to another aggregate is proved: the step reaches an instance in any state",
+  () =>
+    Effect.gen(function* () {
+      // Whatever is drawn from a purse, a policy puts into a crate nobody else can fill: the
+      // crate it reaches is one the step did not start from, in any state its rules allow.
+      const funnel = yield* rules(Funnel, FunnelApi, "Funnel");
+      expect(funnel["Funnel.CrateFilledNoMoreThanPurseDrawn"]).toMatchObject({
+        standing: "proved",
+      });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a policy that puts in one more than was drawn breaks it, and is not proved",
+  () =>
+    Effect.gen(function* () {
+      const spout = yield* rules(Spout, SpoutApi, "Spout");
+      expect(spout["Spout.CrateFilledNoMoreThanPurseDrawn"]).toMatchObject({ standing: "broken" });
     }),
   120_000,
 );
