@@ -2,9 +2,11 @@
 // authenticating through the job's OIDC token (npm trusted publishing).
 //
 // Versions already on npm are skipped, so a release that failed part-way can
-// be re-run. Every tarball is attempted; the command fails afterwards if any
-// publish failed. Results are logged and, in GitHub Actions, written to the
-// job summary.
+// be re-run. A version an earlier run published that npm is still processing
+// (not yet visible to `pnpm view`) is rejected with "Cannot publish over
+// previously staged version"; it is skipped too. Every tarball is attempted;
+// the command fails afterwards if any publish failed. Results are logged and,
+// in GitHub Actions, written to the job summary.
 //
 // Usage: node scripts/release/publish.ts [--dir release-packages]
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -45,34 +47,34 @@ interface Result {
   readonly detail: string;
 }
 
-/** Runs a command, returning its exit code and captured stdout. */
-const run = Effect.fn(function* (
-  command: string,
-  args: ReadonlyArray<string>,
-  options: { readonly inherit?: boolean } = {},
-) {
+/** Runs a command, returning its exit code and captured stdout and stderr. */
+const run = Effect.fn(function* (command: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner;
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
-        ChildProcess.make(command, [...args], {
-          stdout: options.inherit ? "inherit" : "pipe",
-          stderr: options.inherit ? "inherit" : "ignore",
-        }),
+        ChildProcess.make(command, [...args], { stdout: "pipe", stderr: "pipe" }),
       );
-      const [stdout, exitCode] = yield* Effect.all(
+      const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          options.inherit
-            ? Effect.succeed("")
-            : handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
           handle.exitCode,
         ],
         { concurrency: "unbounded" },
       );
-      return { exitCode: Number(exitCode), stdout: stdout.trim() };
+      return { exitCode: Number(exitCode), stdout: stdout.trim(), stderr: stderr.trim() };
     }),
   );
 });
+
+/**
+ * npm's reply when a version was already accepted by an earlier publish but is
+ * not visible to `pnpm view` yet.
+ */
+const isStagedVersionConflict = (output: string) =>
+  // pnpm wraps its error box, prefixing continuation lines with `│`.
+  output.replace(/[│\s]+/g, " ").includes("Cannot publish over previously staged version");
 
 /** `name@version` from the tarball's `package/package.json`. */
 const specOf = Effect.fn(function* (tarball: string) {
@@ -97,11 +99,26 @@ const publishOne = Effect.fn(function* (tarball: string) {
   }
 
   yield* Console.log(`- ${spec}: publishing`);
-  const published = yield* run(
-    "pnpm",
-    ["publish", tarball, "--access", "public", "--no-git-checks"],
-    { inherit: true },
-  );
+  const published = yield* run("pnpm", [
+    "publish",
+    tarball,
+    "--access",
+    "public",
+    "--no-git-checks",
+  ]);
+  if (published.stdout !== "") yield* Console.log(published.stdout);
+  if (published.stderr !== "") yield* Console.error(published.stderr);
+  if (
+    published.exitCode !== 0 &&
+    isStagedVersionConflict(`${published.stdout}\n${published.stderr}`)
+  ) {
+    yield* Console.log(`- ${spec}: already published, still processing on npm, skipped`);
+    return {
+      spec,
+      outcome: "skipped",
+      detail: "already published, still processing on npm",
+    } satisfies Result;
+  }
   if (published.exitCode !== 0) {
     yield* Console.error(`- ${spec}: publish failed (exit code ${published.exitCode})`);
     return {
