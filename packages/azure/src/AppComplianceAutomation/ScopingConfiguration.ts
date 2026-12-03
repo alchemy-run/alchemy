@@ -176,9 +176,17 @@ export const ScopingConfigurationProvider = () =>
           userToken: token,
         }),
       );
+      // `default` is a singleton: after a delete, GET still answers with an
+      // empty configuration (`answers: []`) instead of 404.
       yield* waitUntilGone(
         `app compliance scoping configuration of ${output.reportName}`,
-        getConfiguration(output.reportName),
+        getConfiguration(output.reportName).pipe(
+          Effect.map((config) =>
+            config === undefined || (config.properties.answers ?? []).length === 0
+              ? undefined
+              : config,
+          ),
+        ),
       );
     }),
 
