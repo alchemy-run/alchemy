@@ -48,8 +48,8 @@ Keep each pending write as its own line, so the app can show, queue and retry it
 ```typescript title="src/Deposits.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { StatementLine } from "@bank/domain/Account/Statement.view";
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
@@ -180,7 +180,7 @@ The adapter does not reduce entries into state. Read the View as a query, or fol
 ```typescript title="test/Deposits.test.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { StatementLine } from "@bank/domain/Account/Statement.view";
-import { Story } from "@effect/ui/testing";
+import { Story } from "effect/ui/testing";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Bank } from "../src/Bank.ts";

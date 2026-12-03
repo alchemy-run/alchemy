@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@alchemy.run/test";
-// Part 6 of the Domain tutorial: the Effect UI app's Story and Scene tests,
-// over the tutorial's bank Api.
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Story } from "@effect/ui/testing";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+// Part 6 of the Domain tutorial: the Effect UI app's Story and Scene tests,
+// over the tutorial's bank Api.
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
 import { NotOpen } from "./tutorial-bank/Bank.model.ts";
 import { CustomerId } from "./tutorial-bank/Customer.id.ts";
 import { BankMessage, BankNoDeps, BankUI } from "./tutorial-bank/web/Bank.ts";

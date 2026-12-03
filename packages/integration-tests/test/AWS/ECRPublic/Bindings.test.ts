@@ -95,10 +95,10 @@ describe.sequential(
     afterAll(sharedStack.destroy(), { timeout: 120_000 });
 
     describe("binding registration", () => {
-      test.provider("all 12 capabilities initialize in the runtime", (_stack) =>
+      test.provider("all 17 capabilities initialize in the runtime", (_stack) =>
         Effect.gen(function* () {
           const response = yield* getJson("/bindings");
-          expect((response as any).bound).toHaveLength(12);
+          expect((response as any).bound).toHaveLength(17);
         }),
       );
     });
@@ -210,6 +210,66 @@ describe.sequential(
           Effect.gen(function* () {
             const response = (yield* getJson("/image-tags")) as any;
             expect(response.count).toBeGreaterThanOrEqual(1);
+          }),
+        { timeout: 60_000 },
+      );
+    });
+
+    describe("ListPublisherReports", () => {
+      test.provider(
+        "lists the registry's publisher reports",
+        (_stack) =>
+          Effect.gen(function* () {
+            const response = (yield* getJson("/publisher-reports")) as any;
+            expect(response.count).toBeGreaterThanOrEqual(0);
+          }),
+        { timeout: 60_000 },
+      );
+    });
+
+    describe("GetDownloadUrlForPublisherReport", () => {
+      test.provider(
+        "reports a typed not-found for an unknown report (proving the grant)",
+        (_stack) =>
+          Effect.gen(function* () {
+            const response = (yield* getJson("/publisher-report-url")) as any;
+            expect(response.tag).toBe("PublisherReportNotFoundException");
+          }),
+        { timeout: 60_000 },
+      );
+    });
+
+    describe("DescribeEntitledRepositories", () => {
+      test.provider(
+        "lists the account's entitlements (proving the Marketplace grants)",
+        (_stack) =>
+          Effect.gen(function* () {
+            const response = (yield* getJson("/entitled-repositories")) as any;
+            expect(response.count).toBeGreaterThanOrEqual(0);
+          }),
+        { timeout: 60_000 },
+      );
+    });
+
+    describe("DescribeEntitledImages", () => {
+      test.provider(
+        "is refused without an entitlement (proving the grant)",
+        (_stack) =>
+          Effect.gen(function* () {
+            const response = (yield* getJson("/entitled-images")) as any;
+            expect(response.tag).toBe("EntitlementNotFoundException");
+          }),
+        { timeout: 60_000 },
+      );
+    });
+
+    describe("DescribeEntitledImageTags", () => {
+      test.provider(
+        "is refused without an entitlement (proving the grant)",
+        (_stack) =>
+          Effect.gen(function* () {
+            const response = (yield* getJson("/entitled-image-tags")) as any;
+            expect(response.tag).toBe("EntitlementNotFoundException");
           }),
         { timeout: 60_000 },
       );

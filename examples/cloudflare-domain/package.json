@@ -35,7 +35,6 @@
     "@alchemy.run/test": "workspace:*",
     "@cloudflare/workers-types": "catalog:",
     "@effect/platform-browser": "catalog:",
-    "@effect/ui": "catalog:",
     "@effect/vitest": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"

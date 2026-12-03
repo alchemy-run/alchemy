@@ -1,11 +1,11 @@
 import * as Domain from "@alchemy.run/domain";
-import { BrowserHost } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
+import { BrowserHost } from "effect/ui/html";
 import { BankApi } from "../BankApi.api.ts";
 import { CustomerId } from "../Customer.id.ts";
 import { Bank } from "./Bank.ts";

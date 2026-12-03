@@ -336,7 +336,7 @@ The Notes Worker serves better-auth's routes under `/api/auth` and the NotesApi 
 
 ## Install Effect UI
 
-<PackageManagers add="@effect/ui" dev="vite" />
+<PackageManagers add="effect/ui" dev="vite" />
 
 Effect UI is in public preview and isn't on npm yet: install a snapshot build as its [README](https://github.com/Effect-TS/ui#snapshots) describes.
 
@@ -349,7 +349,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     entries: ["src/web/entry.ts"],
-    include: ["effect", "effect/Function", "effect/http", "@effect/ui", "@effect/ui/html"],
+    include: ["effect", "effect/Function", "effect/http", "effect/ui", "effect/ui/html"],
   },
 });
 ```
@@ -418,8 +418,8 @@ better-auth's client returns a Promise of `{ data, error }`. `callAuth` runs a c
 ```typescript
 // src/web/Notes.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -589,7 +589,7 @@ export const NotesApp = NotesAppNoDeps.pipe(Component.provide(SignInLive));
 ```typescript
 // src/web/entry.ts
 import * as Domain from "@alchemy.run/domain";
-import { BrowserHost } from "@effect/ui/html";
+import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -718,8 +718,8 @@ Open the app's URL, sign in with GitHub or Google, and write a note.
 
 ```typescript
 // test/Notes.app.test.ts
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Story } from "@effect/ui/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

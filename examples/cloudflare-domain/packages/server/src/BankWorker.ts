@@ -15,6 +15,7 @@ import { SiftFraudCheck } from "./Fraud/SiftFraudCheck.ts";
 import { D1LedgerStore } from "./Ledger/D1LedgerStore.ts";
 import { MfaChallengeLive } from "./MfaChallenge.ts";
 import { Observability } from "./Observability.ts";
+import { ReceiptKeyLive } from "./Receipts.ts";
 import { actorOf, SessionKey, SessionKeyLive, SessionLive, sessionRoute } from "./Session.ts";
 import { StripePayments } from "./Settlement/StripePayments.ts";
 import { StripeSettlements } from "./Settlement/StripeSettlements.ts";
@@ -30,6 +31,7 @@ const BankLive = Layer.mergeAll(
   MfaChallengeLive,
   Stripe.ConsumeEventsLive,
   Observability,
+  ReceiptKeyLive,
 ).pipe(
   Layer.provideMerge(SessionKeyLive),
   Layer.provideMerge(Bank.layer(BankHandlers)),

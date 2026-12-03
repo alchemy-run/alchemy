@@ -1,11 +1,11 @@
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { NotesApi } from "../NotesApi.api.ts";
 import { UserId } from "../User.id.ts";
 import { auth, callAuth } from "./auth.ts";

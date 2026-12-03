@@ -11,6 +11,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
@@ -134,7 +135,11 @@ const Hosted = Counters.layer(
       ),
     ),
   ),
-).pipe(Layer.provideMerge(InMemory));
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(InMemory, Domain.SecretReceiptKey(Redacted.make("live-reads-receipt-key"))),
+  ),
+);
 const InProcess = Layer.effect(CounterApi.Client, CounterApi.clientInProcess).pipe(
   Layer.provideMerge(Hosted),
 );
@@ -169,7 +174,7 @@ const SocketWire = Layer.unwrap(
 );
 
 type Client = Effect.Success<typeof CounterApi.client>;
-type Receipt = { readonly stream: string; readonly version: number };
+type Receipt = { readonly stream: string; readonly version: number; readonly sig?: string };
 type Frame = { readonly envelope: { readonly seq: number } } | Domain.Read.CaughtUp;
 
 /** A key's live reads, the same for a view and a stream. */
@@ -305,36 +310,56 @@ for (const [transport, layer] of [
     it.live("a refused read looks the same for a key with history and one without", () =>
       Effect.gen(function* () {
         const api = yield* seed;
+        const signed = yield* api.Increment({ id: "c-2", by: 1 });
         for (const key of ["c-1", "c-0"]) {
-          // A version neither key has reached: a read with `atLeast` waits a fixed time, then is refused.
-          const atLeast = { stream: `Counter/${key}`, version: 9 };
-          const padded = <A, E>(refused: Effect.Effect<A, E>) =>
-            Effect.flip(refused).pipe(
-              Effect.timed,
-              Effect.map(([took, refusal]) => {
-                // Never the consistency timeout's 10 seconds, nor at once.
-                expect(Duration.toMillis(took)).toBeGreaterThanOrEqual(1_000);
-                return refusal;
-              }),
-            );
-          const refusals = yield* Effect.all(
-            [
-              padded(api.HiddenTotals.get(key, { atLeast })),
-              padded(api.HiddenTotals.snapshot(key, { atLeast })),
-              padded(api.HiddenTotals.list(key, { atLeast })),
-              api.HiddenTotals.events(key).pipe(Stream.runHead, Effect.flip),
-              api.HiddenTotals.events(key, { after: 9 }).pipe(Stream.runHead, Effect.flip),
-              api.HiddenTotals.watch(key).pipe(Stream.runHead, Effect.flip),
-              padded(api.HiddenBumps.peek(key, { atLeast })),
-              api.HiddenBumps.list(key).pipe(Effect.flip),
-              api.HiddenBumps.events(key).pipe(Stream.runHead, Effect.flip),
-              api.HiddenBumps.events(key, { after: 9 }).pipe(Stream.runHead, Effect.flip),
-              api.HiddenBumps.watch(key).pipe(Stream.runHead, Effect.flip),
-            ],
-            { concurrency: "unbounded" },
-          ).pipe(Effect.timeout("3 seconds"));
-          expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(11).fill("Hidden"));
+          // Writes the Api never signed: a refused read waits for none of them.
+          for (const atLeast of [
+            { stream: `Counter/${key}`, version: 9 },
+            { stream: `Counter/${key}`, version: 9, sig: "forged" },
+            // Another write's signature does not sign this one.
+            { stream: `Counter/${key}`, version: 9, sig: signed.sig },
+          ]) {
+            const atOnce = <A, E>(refused: Effect.Effect<A, E>) =>
+              Effect.flip(refused).pipe(
+                Effect.timed,
+                Effect.map(([took, refusal]) => {
+                  // Refused without waiting for a write the caller may not have
+                  // made. A read that waited would take the 10-second
+                  // consistency wait; 2 seconds leaves room for a loaded runner.
+                  expect(Duration.toMillis(took)).toBeLessThan(2_000);
+                  return refusal;
+                }),
+              );
+            const refusals = yield* Effect.all(
+              [
+                atOnce(api.HiddenTotals.get(key, { atLeast })),
+                atOnce(api.HiddenTotals.snapshot(key, { atLeast })),
+                atOnce(api.HiddenTotals.list(key, { atLeast })),
+                api.HiddenTotals.events(key).pipe(Stream.runHead, Effect.flip),
+                api.HiddenTotals.events(key, { after: 9 }).pipe(Stream.runHead, Effect.flip),
+                api.HiddenTotals.watch(key).pipe(Stream.runHead, Effect.flip),
+                atOnce(api.HiddenBumps.peek(key, { atLeast })),
+                api.HiddenBumps.list(key).pipe(Effect.flip),
+                api.HiddenBumps.events(key).pipe(Stream.runHead, Effect.flip),
+                api.HiddenBumps.events(key, { after: 9 }).pipe(Stream.runHead, Effect.flip),
+                api.HiddenBumps.watch(key).pipe(Stream.runHead, Effect.flip),
+              ],
+              { concurrency: "unbounded" },
+            ).pipe(Effect.timeout("3 seconds"));
+            expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(11).fill("Hidden"));
+          }
         }
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("a command's receipt carries the Api's signature", () =>
+      Effect.gen(function* () {
+        const api = yield* seed;
+        const receipt = yield* api.Increment({ id: "c-1", by: 1 });
+        expect(receipt.sig).toEqual(expect.any(String));
+        expect(receipt.commits).toEqual([
+          { stream: receipt.stream, version: receipt.version, sig: receipt.sig },
+        ]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 

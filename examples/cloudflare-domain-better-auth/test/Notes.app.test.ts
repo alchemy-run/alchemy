@@ -1,8 +1,8 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Story } from "@effect/ui/testing";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
 import { NotYours } from "../src/NotYours.rejection.ts";
 import { UserId } from "../src/User.id.ts";
 import { NotebookNoDeps, NotesAppNoDeps, NotesMessage, NotesUI, SignIn } from "../src/web/Notes.ts";

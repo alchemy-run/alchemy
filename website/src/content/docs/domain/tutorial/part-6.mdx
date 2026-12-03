@@ -10,9 +10,9 @@ Build a browser app with [Effect UI](https://ui.effect.website): sign in, open y
 
 ## Install
 
-<PackageManagers add="@effect/ui @effect/platform-browser" dev="vite" />
+<PackageManagers add="effect@~4.2.0 @effect/platform-browser" dev="vite" />
 
-Effect UI is in public preview and isn't on npm yet: install a snapshot build as its [README](https://github.com/Effect-TS/ui#snapshots) describes.
+Effect UI ships in `effect` from 4.2, under `effect/ui`.
 
 ## Add the browser's types
 
@@ -35,7 +35,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     entries: ["src/web/entry.ts"],
-    include: ["effect", "effect/Function", "effect/http", "@effect/ui", "@effect/ui/html"],
+    include: ["effect", "effect/Function", "effect/http", "effect/ui", "effect/ui/html"],
   },
 });
 ```
@@ -191,7 +191,7 @@ export const BankUI = DomainEffectUI.make(BankApi);
 ```diff lang="typescript"
 // src/web/Bank.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
-+import { UiSchema } from "@effect/ui";
++import { UiSchema } from "effect/ui";
 +import * as Schema from "effect/Schema";
 import { BankApi } from "../BankApi.api.ts";
 // ...
@@ -212,9 +212,9 @@ A message is everything that can happen to the app: a click, or the answer to a 
 ```diff lang="typescript"
 // src/web/Bank.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
--import { UiSchema } from "@effect/ui";
-+import { Command, UiSchema } from "@effect/ui";
-+import { Html } from "@effect/ui/html";
+-import { UiSchema } from "effect/ui";
++import { Command, UiSchema } from "effect/ui";
++import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 +import { AccountId } from "../Account.id.ts";
 import { BankApi } from "../BankApi.api.ts";
@@ -286,9 +286,9 @@ The `AccountSummary` view is a query keyed by the account. The bank pushes every
 ```diff lang="typescript"
 // src/web/Bank.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
--import { Command, UiSchema } from "@effect/ui";
-+import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+-import { Command, UiSchema } from "effect/ui";
++import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 +import * as Option from "effect/Option";
 +import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -325,8 +325,8 @@ Before the account opens, the page offers to open it. After, it shows the balanc
 
 ```typescript
 // test/Bank.app.test.ts
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Story } from "@effect/ui/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -402,7 +402,7 @@ A Story drives the component's `update` and a Scene drives its view, with no bro
 ```typescript
 // src/web/entry.ts
 import * as Domain from "@alchemy.run/domain";
-import { BrowserHost } from "@effect/ui/html";
+import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";

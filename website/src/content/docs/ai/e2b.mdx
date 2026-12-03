@@ -1,0 +1,57 @@
+---
+title: E2B
+description: Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Run a harness's [sandboxes](/ai/sandboxes) on [E2B](/e2b). Each sandbox starts from an E2B template, and pausing one keeps its memory and files.
+
+## Install
+
+<PackageManagers add="@alchemy.run/e2b" />
+
+`@alchemy.run/e2b` is an optional peer of `@alchemy.run/ai`. Add `E2B.providers()` to your Stack and sign in to E2B with your profile, as [Setup](/e2b/setup) shows.
+
+## Start sandboxes from a template
+
+`AIE2B.Sandboxes` takes the template every sandbox starts from:
+
+```typescript title="src/Sandbox.ts"
+import * as AIE2B from "@alchemy.run/ai/E2B";
+import * as E2B from "@alchemy.run/e2b";
+
+const Base = E2B.Template("Base", {
+  image: "node:22-bookworm",
+});
+
+export const Sandbox = AIE2B.Sandboxes(Base);
+```
+
+The deploy builds the template. See [Templates](/e2b/templates).
+
+## Timeout
+
+E2B kills a sandbox `timeout` seconds after its last use, 600 by default:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIE2B from "@alchemy.run/ai/E2B";
+import * as E2B from "@alchemy.run/e2b";
+
+const Base = E2B.Template("Base", {
+  image: "node:22-bookworm",
+});
+
+-export const Sandbox = AIE2B.Sandboxes(Base);
++export const Sandbox = AIE2B.Sandboxes(Base, {
++  timeout: 1800,
++});
+```
+
+## Keys and suspending
+
+E2B finds a key's sandbox by its `key` metadata. `open` connects to a running or paused sandbox, which resumes a paused one, or creates it. `suspend` pauses it, keeping its memory and files. A sandbox E2B killed after `timeout` is gone, and the next `open` creates an empty one.
+
+## The image
+
+The template's image needs the commands Pi installs its daemon with and OpenCode's coding tools run. `node:22-bookworm` has them all. See [What the image needs](/ai/sandboxes#what-the-image-needs).

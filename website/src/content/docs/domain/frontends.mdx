@@ -19,7 +19,7 @@ Effect UI is the recommended frontend for a Domain model. It is built on Effect 
 That shape makes a component testable the way an aggregate is. A domain story gives a model commands and checks the events it records. An Effect UI Story gives a component messages and checks the Commands it runs and the Model it ends with. Nothing runs until the test resolves it:
 
 ```typescript title="test/Bank.app.test.ts"
-import { Story } from "@effect/ui/testing";
+import { Story } from "effect/ui/testing";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

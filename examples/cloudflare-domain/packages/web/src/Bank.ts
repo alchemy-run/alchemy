@@ -4,8 +4,6 @@ import { StatementLine } from "@bank/domain/Account/Statement.view";
 import { CustomerId } from "@bank/domain/Customer/Customer.id";
 import { Username } from "@bank/domain/Customer/Username";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { Command, Component, Head, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,6 +12,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { Command, Component, Head, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 /**
  * The CustomerApi as Effect UI Commands, queries and Subscriptions. History
@@ -114,7 +114,7 @@ export class Deliver extends Command.Service<Deliver>()("bank/Deliver", {
 export const DeliverLive = Deliver.toLayer(
   Effect.gen(function* () {
     // The adapter's own Commands: they classify a failure as Rejected,
-    // Denied or Unknown, and keep the id a retry needs.
+    // Denied, Reused or Unknown, and keep the id a retry needs.
     const deposit = yield* BankUI.DepositMoney;
     const withdraw = yield* BankUI.WithdrawMoney;
     const send = (accountId: AccountId, { commandId, kind, amount }: Intent) =>
@@ -132,6 +132,13 @@ export const DeliverLive = Deliver.toLayer(
               commandId,
               result: "Denied",
               reason: Option.some(error._tag),
+            }),
+          // The id was sent before with another input: final, like a rejection.
+          Reused: () =>
+            Effect.succeed<Outcome>({
+              commandId,
+              result: "Rejected",
+              reason: Option.some("CommandIdReused"),
             }),
         }),
         // Unknown: the write may have committed, so retry with the same id.

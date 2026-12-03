@@ -2,13 +2,13 @@ import { AccountId } from "@bank/domain/Account/Account.id";
 import { CustomerId } from "@bank/domain/Customer/Customer.id";
 import { Username } from "@bank/domain/Customer/Username";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { Component } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import { BankUI, History } from "../src/Bank.ts";
 import { Client } from "./Domain.ts";
 

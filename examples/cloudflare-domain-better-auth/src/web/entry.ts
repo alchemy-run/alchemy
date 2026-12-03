@@ -1,9 +1,9 @@
 import * as Domain from "@alchemy.run/domain";
-import { BrowserHost } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
+import { BrowserHost } from "effect/ui/html";
 import { NotesApi } from "../NotesApi.api.ts";
 import { UserId } from "../User.id.ts";
 import { auth, callAuth } from "./auth.ts";

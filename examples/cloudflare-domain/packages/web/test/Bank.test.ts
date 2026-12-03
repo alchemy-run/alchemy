@@ -1,13 +1,13 @@
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { StatementLine } from "@bank/domain/Account/Statement.view";
 import { CustomerId } from "@bank/domain/Customer/Customer.id";
-import { Component } from "@effect/ui";
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Story } from "@effect/ui/testing";
 import { describe, expect, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
 import {
   BankMessage,
   BankNoDeps,
@@ -165,7 +165,7 @@ describe("offline-capable, recording intents", () => {
       expect(head(s.model)).toMatchObject({ commandId: "s:0", ack: "Queued" });
       expect(shownBalance(s.model)).toEqual(Option.some(6_000));
       // While offline the app follows neither the balance nor the statement.
-      expect(s.subscriptions).toEqual(["@effect/ui/html/connectivity"]);
+      expect(s.subscriptions).toEqual(["effect/ui/html/connectivity"]);
       s.send(BankMessage.ChangedConnectivity({ online: true })).expectExact(Deliver);
       expect(head(s.model).ack).toBe("Pending");
       s.resolve(Deliver, accepted("s:0")).resolve(SaveIntents, Component.noop);

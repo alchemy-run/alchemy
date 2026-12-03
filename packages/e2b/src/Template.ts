@@ -19,11 +19,8 @@ import {
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envStrings } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -354,6 +351,7 @@ export const Template: Platform<Template, ServerHost, Main<ServerHost>, HostRunt
   lookup(props: { name: string }): Template;
 } = Platform("E2B.Template", {
   createRuntimeContext: createContainerRuntimeContext("E2B.Template"),
+  sandbox: {},
 });
 
 /** A template by id, or by name (alias). */

@@ -137,7 +137,7 @@ export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
 });
 ```
 
-A failure is `Rejected`, `Denied` or `Unknown`, and a Command defect is `Unknown` too. Retry `Unknown` with the original id, since the write may have committed. A key change restarts a read and a cursor change doesn't; interruption ends it without a Message. `toMessage` and `onCaughtUp` also receive the key, so a Model that keeps several keys files each snapshot under its own.
+A failure is `Rejected`, `Denied`, `Reused` or `Unknown`, and a Command defect is `Unknown` too. `Reused` means the id was sent before with another input and nothing was applied: send again with a new id. Retry `Unknown` with the original id, since the write may have committed. A key change restarts a read and a cursor change doesn't; interruption ends it without a Message. `toMessage` and `onCaughtUp` also receive the key, so a Model that keeps several keys files each snapshot under its own.
 
 More: [Integrate with Foldkit: Send a command from update](https://alchemy.run/domain/foldkit#send-a-command-from-update), [Follow a View's state](https://alchemy.run/domain/foldkit#follow-a-views-state).
 

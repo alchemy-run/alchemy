@@ -214,6 +214,9 @@
       "path": "./packages/domain/test/types/tsconfig.json"
     },
     {
+      "path": "./packages/domain/test/tsconfig.json"
+    },
+    {
       "path": "./packages/docker/tsconfig.json"
     },
     {
@@ -417,6 +420,9 @@
     },
     {
       "path": "./examples/cloudflare-ai-issues/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-ai-git-push/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-opencode-github/tsconfig.json"

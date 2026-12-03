@@ -59,7 +59,7 @@ my-app/
 | --- | --- | --- |
 | domain | every Domain building block, Apis, middleware declarations, request contexts, ports (`Context.Service` interfaces) with memory implementations, stories | `@alchemy.run/domain`, `@alchemy.run/domain/Story` (tests), `effect` |
 | server | the Worker, `*Live` middleware, external system adapters, port implementations (D1, HTTP), event sources (Stripe webhooks), Api tests | domain, `@alchemy.run/cloudflare`, `@alchemy.run/domain/Cloudflare`, provider packages |
-| web | the Effect UI app and its Worker | domain (Api, ids, value schemas), `@alchemy.run/domain` (client protocols), `@effect/ui` |
+| web | the Effect UI app and its Worker | domain (Api, ids, value schemas), `@alchemy.run/domain` (client protocols), `effect/ui` |
 
 Split a file when it mixes the two sides. For example, `Session.middleware.ts` (the domain declares it) and `Session.ts` (the server implements it).
 
@@ -91,7 +91,7 @@ import { CustomerApi } from "@acme/domain/CustomerApi.api";
 
 Inside a package, import with relative paths and the `.ts` extension (`./Account.id.ts`). Across packages, import without the extension (`@acme/domain/Account/Account.id`). Don't add barrel files.
 
-`server` depends on `@acme/domain` (`workspace:*`), `alchemy` and `effect`. `web` depends on `@acme/domain`, `alchemy`, `effect` and `@effect/ui`, with `vite` and `vitest` as devDependencies. The root depends on `@acme/server` and `alchemy`.
+`server` depends on `@acme/domain` (`workspace:*`), `alchemy` and `effect`. `web` depends on `@acme/domain`, `alchemy`, `effect` and `effect/ui`, with `vite` and `vitest` as devDependencies. The root depends on `@acme/server` and `alchemy`.
 
 ## TypeScript
 

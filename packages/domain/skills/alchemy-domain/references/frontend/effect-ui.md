@@ -1,6 +1,6 @@
 # Effect UI
 
-`@alchemy.run/domain/EffectUI` turns a Domain Api into Effect UI Commands, queries and Subscriptions. It is experimental, and `@effect/ui` is not on npm yet: install it from a pkg.pr.new snapshot. The snippets below use the bank example's `CustomerApi` (`examples/cloudflare-domain`).
+`@alchemy.run/domain/EffectUI` turns a Domain Api into Effect UI Commands, queries and Subscriptions. It is experimental. Install `effect@~4.2.0` in the web package. The snippets below use the bank example's `CustomerApi` (`examples/cloudflare-domain`).
 
 More: [Integrate with Effect UI](https://alchemy.run/domain/effect-ui).
 
@@ -43,13 +43,13 @@ More: [Integrate with Effect UI: Update the query cache](https://alchemy.run/dom
 
 ## Send a command
 
-Map the Command's success and its typed failure where `update` issues it. Retry `Unknown` with the `commandId` it carries, since the write may have committed:
+Map the Command's success and its typed failure where `update` issues it. A failure is `Rejected`, `Denied`, `Reused` or `Unknown`. `Reused` means the id was sent before with another input and nothing was applied: send again with a new id. Retry `Unknown` with the `commandId` it carries, since the write may have committed:
 
 ```ts
 // packages/web/src/Deposit.ts
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
 
@@ -107,8 +107,8 @@ Declare a View in the component's `queries`. Every component reading the same ke
 ```ts
 // packages/web/src/Summary.ts
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -152,8 +152,8 @@ import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { Component } from "@effect/ui";
-import { BrowserHost } from "@effect/ui/html";
+import { Component } from "effect/ui";
+import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -207,9 +207,9 @@ A Story drives `update` and a Scene drives the view, with no server or browser: 
 // packages/web/test/Deposit.test.ts
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Component } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

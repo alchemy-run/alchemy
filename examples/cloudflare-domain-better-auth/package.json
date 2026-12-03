@@ -20,7 +20,6 @@
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/domain": "workspace:*",
     "@effect/platform-browser": "catalog:",
-    "@effect/ui": "catalog:",
     "alchemy": "workspace:*",
     "better-auth": "catalog:",
     "effect": "catalog:"

@@ -18,7 +18,6 @@
     "@alchemy.run/domain": "workspace:*",
     "@bank/domain": "workspace:*",
     "@effect/platform-browser": "catalog:",
-    "@effect/ui": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },

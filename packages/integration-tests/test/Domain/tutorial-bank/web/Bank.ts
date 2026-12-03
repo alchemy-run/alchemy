@@ -1,9 +1,9 @@
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { AccountId } from "../Account.id.ts";
 import { BankApi } from "../BankApi.api.ts";
 import { CustomerId } from "../Customer.id.ts";
