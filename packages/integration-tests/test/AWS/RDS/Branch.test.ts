@@ -11,12 +11,20 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import * as rds from "@distilled.cloud/aws/rds";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Provider from "alchemy/Provider";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import RdsBranchConnectFunctionLive, {
+  RdsBranchConnectFunction,
+} from "./fixtures/branch-connect-handler.ts";
+import { RdsBranchConnectInfra } from "./fixtures/branch-connect-infra.ts";
 
 // Branching is in preview in us-east-2, eu-central-1 and ap-south-1 only, so
 // the suite runs the profile's own environment moved to one of them.
@@ -316,5 +324,128 @@ test.provider.skipIf(!!process.env.FAST)(
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:lambda", "provider:aws:rds", "live"],
     timeout: 3_600_000,
+  },
+);
+
+class NotReady extends Data.TaggedError("NotReady")<{
+  readonly message: string;
+}> {}
+
+// A fresh function URL (DNS, IAM propagation, VPC ENI attachment), paused
+// branch compute and the first TLS handshake take a while to settle.
+const send = (request: HttpClientRequest.HttpClientRequest) =>
+  HttpClient.execute(request).pipe(
+    Effect.flatMap((response) =>
+      response.status === 200
+        ? response.json
+        : Effect.flatMap(response.text, (body) =>
+            Effect.fail(
+              new NotReady({
+                message: `${request.method} ${request.url} -> ${response.status}: ${body}`,
+              }),
+            ),
+          ),
+    ),
+    Effect.tapError((error) => Effect.logWarning(error.message)),
+    Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 36 }),
+  );
+
+// Aurora's shortest branch lifetime is one hour, so this case spends an hour
+// waiting for the branch to expire, on top of the cluster's create and the
+// Lambda's ENI release on destroy.
+test.provider.skipIf(!!process.env.FAST)(
+  "a Function connects to a branch with the cluster's secret and IAM auth, and to the branch re-forked after it expires",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        const { network, endpointSecurityGroup, db, branch } = yield* RdsBranchConnectInfra;
+        // The Lambda sits in isolated subnets; it reaches Secrets Manager
+        // through an interface endpoint.
+        yield* AWS.EC2.VpcEndpoint("BranchConnectSecretsManagerEndpoint", {
+          vpcId: network.vpcId,
+          serviceName: `com.amazonaws.${BRANCH_REGION}.secretsmanager`,
+          vpcEndpointType: "Interface",
+          subnetIds: network.privateSubnetIds,
+          securityGroupIds: [endpointSecurityGroup.groupId],
+          privateDnsEnabled: true,
+        });
+        const fn = yield* RdsBranchConnectFunction;
+        return {
+          functionUrl: fn.functionUrl,
+          clusterIdentifier: db.cluster.dbClusterIdentifier,
+          clusterEndpoint: db.cluster.endpoint,
+          branch,
+        };
+      }).pipe(Effect.provide(RdsBranchConnectFunctionLive));
+
+      // Connects both ways, at the branch's own endpoint.
+      const roundTrip = Effect.fn(function* (deployed: {
+        functionUrl: string | undefined;
+        clusterEndpoint: string | undefined;
+        branch: Branch["Attributes"];
+      }) {
+        expect(deployed.functionUrl).toBeTruthy();
+        const baseUrl = deployed.functionUrl!.replace(/\/+$/, "");
+        expect(deployed.branch.endpoint).toBeDefined();
+        expect(deployed.branch.endpoint).not.toBe(deployed.clusterEndpoint);
+
+        expect(yield* send(HttpClientRequest.get(`${baseUrl}/connect-info`))).toEqual({
+          host: deployed.branch.endpoint,
+          port: 5432,
+          database: "app",
+          username: "app",
+          hasPassword: true,
+          ssl: true,
+        });
+        // The cluster's password works on the branch; bootstraps the IAM
+        // user there.
+        expect(yield* send(HttpClientRequest.post(`${baseUrl}/setup-iam-user`))).toEqual({
+          rows: [{ user: "app" }],
+        });
+        // Only works when `rds-db:connect` targets the branch's resource id.
+        expect(yield* send(HttpClientRequest.get(`${baseUrl}/iam-user`))).toEqual({
+          rows: [{ user: "app_iam" }],
+        });
+      });
+
+      const created = yield* stack.deploy(program);
+      expect(created.branch.ttlSeconds).toBe(3600);
+      yield* roundTrip(created);
+
+      // Aurora deletes the branch when its hour is up.
+      const expired = yield* describeBranch(
+        created.clusterIdentifier,
+        created.branch.branchName,
+      ).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("1 minute"),
+          until: (branch) => branch === undefined,
+          times: 90,
+        }),
+      );
+      expect(expired).toBeUndefined();
+
+      // The next deploy forks a fresh branch under the same name, and the
+      // Function follows it to its new endpoint and resource id.
+      expect((yield* stack.plan(program)).resources.BranchConnectBranch).toMatchObject({
+        action: "update",
+      });
+      const reforked = yield* stack.deploy(program);
+      expect(reforked.branch.branchName).toBe(created.branch.branchName);
+      expect(reforked.branch.branchResourceId).not.toBe(created.branch.branchResourceId);
+      expect(reforked.branch.status).toBe("available");
+      yield* roundTrip(reforked);
+
+      yield* stack.destroy();
+
+      expect(
+        yield* describeBranch(reforked.clusterIdentifier, reforked.branch.branchName),
+      ).toBeUndefined();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:lambda", "provider:aws:rds", "live"],
+    timeout: 10_800_000,
   },
 );
