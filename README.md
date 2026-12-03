@@ -18,7 +18,29 @@ Model your business as a verifiable domain model, the work as AI processes, and 
 
 </div>
 
----
+The model, an AI process that works on it, and the infrastructure that serves it, in one file:
+
+```typescript
+// the model: what the business is, and the rules it keeps
+export class Bank extends Domain.Model("Bank", {
+  aggregates: [Account, Customer],
+  views: [AccountSummary],
+}) {}
+
+// an AI process: it can read and send only what its prose mentions
+export class FraudReview extends AI.Process("FraudReview")`
+  Read ${Bank.AccountSummary}. If it looks
+  stolen, send ${Bank.FreezeAccount}.
+` {}
+
+// the infrastructure: a Worker serving the API, its ledger in D1
+export default Cloudflare.Worker(
+  "Api", { main: import.meta.url },
+  CustomerApi.pipe(Effect.provide(BankD1)),
+);
+```
+
+Stories and proofs verify the rules, the type checker verifies the infrastructure, and Layers ground it in any platform. Swap `Cloudflare.Worker` and `BankD1` for `AWS.Lambda.Function` and `BankDynamoDB` and the same program runs on AWS.
 
 ## Declare the model
 
