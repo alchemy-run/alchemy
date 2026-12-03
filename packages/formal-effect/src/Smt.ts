@@ -308,9 +308,52 @@ export const split = (query: Query): ReadonlyArray<Part> => {
   for (const [index, name] of names.entries())
     parts.get(find(name))?.declarations.push(query.declarations[index]!);
   return [...parts.values()].map((each) => ({
-    query: { declarations: each.declarations, assertions: each.assertions, values: each.values },
+    query: renamed({
+      declarations: each.declarations,
+      assertions: each.assertions,
+      values: each.values,
+    }),
     values: each.at,
   }));
+};
+
+/** A declaration of one input: its name, and its sort. */
+const INPUT = /^\(declare-const (\|[^|]+\|) ([A-Za-z]+)\)$/;
+
+/**
+ * A question with each input named by where it first stands. The third
+ * command of one sequence asks of its inputs what the fifth of another asks
+ * of its own: under these names the two are one question, asked once. As it
+ * is, when something it declares is not an input.
+ */
+const renamed = (query: Query): Query => {
+  const sorts = new Map<string, string>();
+  for (const declaration of query.declarations) {
+    const input = INPUT.exec(declaration);
+    if (!input) return query;
+    sorts.set(input[1]!, input[2]!);
+  }
+  const names = new Map<string, string>();
+  const rename = (text: string): string =>
+    text.replace(TOKEN, (token) => {
+      if (!token.startsWith("|")) return token;
+      let name = names.get(token);
+      if (name === undefined) {
+        name = `|$${names.size}|`;
+        names.set(token, name);
+      }
+      return name;
+    });
+  const assertions = query.assertions.map(rename);
+  const values = query.values.map(rename);
+  const declarations: Array<string> = [];
+  for (const [name, to] of names) {
+    const sort = sorts.get(name);
+    // An input nothing declares: the solver says so of the question as it was written.
+    if (sort === undefined) return query;
+    declarations.push(`(declare-const ${to} ${sort})`);
+  }
+  return { declarations, assertions, values };
 };
 
 /** The meter a solver counts on: none, unless one is provided. */

@@ -272,11 +272,11 @@ Proved: for every state and every input, after any number of commands
   ✓ Bank.ARegisteredCustomerHoldsTheirName
 
 Checked: in every sequence of up to 2 commands through CustomerApi, SupportApi, with each event delivered twice, each reaction also run behind the others that wait, each step of a saga run twice, every answer FraudCheck can give
-12,453 sequences, 4,910 states, 20 not run further: each left the model as an earlier one did
+10,876 sequences, 3,673 states, 25 not run further: each left the model as an earlier one did
   ✓ Bank.TransfersLoseNoMoney
   ✓ Bank.NoTransferLeftPending
   ✓ Bank.LedgerIsGivenEveryDeposit
-  ✓ Bank.EveryTransferEnds  holds at the end of the 3,187 sequences that ran their course
+  ✓ Bank.EveryTransferEnds  holds at the end of the 2,334 sequences that ran their course
 
 Reached: a sequence of commands gets there
   ✓ Bank.AnAccountHoldsMoney
@@ -567,7 +567,7 @@ Scoring twice is harmless. Refunding a payment twice is not: pass the vendor an 
 
 `depth` is the most commands callers send in a sequence. What policies, sagas and schedules do in reaction doesn't count, so two commands reach a long way. The default is 2.
 
-Each fault multiplies the sequences. On the example bank, the default run is 12,453 sequences and 200 walks, in about 15 seconds. Three commands with neither fault is 28,723 sequences in about 20 seconds, and three with every fault is 82,547 in about 40. To go deeper for less, turn the faults off:
+Each fault multiplies the sequences. On the example bank, the default run is 10,876 sequences and 200 walks, in about 12 seconds. Three commands with neither fault is 20,045 sequences in about 15 seconds, and three with every fault is 34,794 in about 25. To go deeper for less, turn the faults off:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 Verify.model(Bank, {
