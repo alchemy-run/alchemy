@@ -94,7 +94,7 @@ There the Layer deploys the entity and reaches it through the pool's gateway. Se
 
 ## Bring a harness
 
-A session needs a harness that keeps its conversation where the session runs. `PiCluster.EntityStorage` keeps a Pi harness's conversations in the entity's own storage, rows of the cluster's Postgres, so they follow the session to whichever runner holds its shard:
+A session needs a harness that keeps its conversation where the session runs. `PiCluster.EntityStorage` keeps a Pi harness's conversations in Pi's tables beside the entity: in the cluster's Postgres, or in the Durable Object's SQLite on a `DurableObjectPool`. They follow the session to whichever runner holds its shard:
 
 ```typescript title="src/Harness.ts"
 import * as AI from "@alchemy.run/ai";

@@ -389,44 +389,35 @@ export class PostgresStorage implements Storage {
     _context: Context,
   ): Promise<CommitResult> {
     return this.#track(async () => {
-      const self = this;
       let candidateNextId = this.#nextId;
       const { seqs, refused } = await toPromise(
         this.#sql.withTransaction(
-          Effect.gen(function* () {
+          Effect.gen({ self: this }, function* () {
             // Its own lock, not the one the object's key-value storage takes.
-            yield* self.#query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 1))`);
-            const metadata = yield* self.#one<{ next_id: string; next_seq: string }>(
-              `SELECT next_id, next_seq FROM ${self.#t.metadata} WHERE object = $1 FOR UPDATE`,
+            yield* this.#query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 1))`);
+            const metadata = yield* this.#one<{ next_id: string; next_seq: string }>(
+              `SELECT next_id, next_seq FROM ${this.#t.metadata} WHERE object = $1 FOR UPDATE`,
             );
             let next = Number(metadata!.next_seq);
             const seqs: Array<Seq> = [];
             let refused: { readonly error: unknown } | undefined;
             for (const writes of batches) {
-              const checked = yield* Effect.result(
-                Effect.gen(function* () {
-                  const actions = yield* check(() => self.#prepareDocumentActions(writes));
-                  yield* self.#checkGlobalIds(writes);
-                  yield* self.#checkDocumentActions(actions);
-                  yield* self.#resolveCopies(actions);
-                  return actions;
-                }),
-              );
+              const checked = yield* Effect.result(this.#checkBatch(writes));
               // Only Pi's own checks refuse a batch; the database's failures fail the call.
               if (checked._tag === "Failure") {
-                if (checked.failure._tag !== "Refused") return yield* Effect.fail(checked.failure);
+                if (checked.failure._tag !== "Refused") return yield* checked.failure;
                 refused = { error: checked.failure.error };
                 break;
               }
               const seq = seqOf(next++);
-              for (const write of writes) yield* self.#applyTableWrite(write, seq);
-              yield* self.#applyDocumentActions(checked.success, seq);
+              for (const write of writes) yield* this.#applyTableWrite(write, seq);
+              yield* this.#applyDocumentActions(checked.success, seq);
               seqs.push(seq);
-              candidateNextId = Math.max(candidateNextId, self.#candidateNextId(writes));
+              candidateNextId = Math.max(candidateNextId, this.#candidateNextId(writes));
             }
             if (seqs.length > 0) {
-              yield* self.#query(
-                `UPDATE ${self.#t.metadata} SET next_id = ?, next_seq = ? WHERE object = $1`,
+              yield* this.#query(
+                `UPDATE ${this.#t.metadata} SET next_id = ?, next_seq = ? WHERE object = $1`,
                 Math.max(Number(metadata!.next_id), candidateNextId),
                 next,
               );
@@ -441,6 +432,19 @@ export class PostgresStorage implements Storage {
       return refused === undefined
         ? { stored: seqs.length }
         : { stored: seqs.length, refused: refused.error };
+    });
+  }
+
+  /** Pi's own checks of one batch, copies resolved, before it writes anything. */
+  #checkBatch(
+    writes: readonly StorageWrite[],
+  ): Effect.Effect<Map<number, DocumentAction>, Refused | SqlError> {
+    return Effect.gen({ self: this }, function* () {
+      const actions = yield* check(() => this.#prepareDocumentActions(writes));
+      yield* this.#checkGlobalIds(writes);
+      yield* this.#checkDocumentActions(actions);
+      yield* this.#resolveCopies(actions);
+      return actions;
     });
   }
 
@@ -460,9 +464,8 @@ export class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<ConversationRecord, Cursor>> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
+      Effect.gen({ self: this }, function* () {
         const start = yield* check(() => scanStart(query.order, cursor, "ascending"));
         const scan = scanSql(start);
         const clauses = [scan.clause];
@@ -475,8 +478,8 @@ export class PostgresStorage implements Storage {
           clauses.push("owner_task_id = ?");
           params.push(query.ownerTaskId);
         }
-        const rows = yield* self.#query<{ record: string }>(
-          `SELECT record FROM ${self.#t.conversations} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ${scan.direction} LIMIT ?`,
+        const rows = yield* this.#query<{ record: string }>(
+          `SELECT record FROM ${this.#t.conversations} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ${scan.direction} LIMIT ?`,
           ...params,
           limit + 1,
         );
@@ -503,9 +506,8 @@ export class PostgresStorage implements Storage {
     idOrContext: unknown,
     context?: Context,
   ): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
+      Effect.gen({ self: this }, function* () {
         const entryId =
           context === undefined
             ? idOrConversationId
@@ -517,15 +519,15 @@ export class PostgresStorage implements Storage {
         }
         let conversation: ConversationRecord | undefined;
         if (context !== undefined) {
-          conversation = yield* self.#conversation(idOrConversationId as ConversationId);
+          conversation = yield* this.#conversation(idOrConversationId as ConversationId);
           if (conversation === undefined) {
             return yield* refuse(
               new StorageRequestError(`Unknown conversation: ${idOrConversationId}`),
             );
           }
         }
-        const row = yield* self.#one<{ record: string; commit_seq: string }>(
-          `SELECT record, commit_seq FROM ${self.#t.entries} WHERE object = $1 AND id = ?`,
+        const row = yield* this.#one<{ record: string; commit_seq: string }>(
+          `SELECT record, commit_seq FROM ${this.#t.entries} WHERE object = $1 AND id = ?`,
           entryId,
         );
         if (row === undefined) return undefined;
@@ -535,7 +537,7 @@ export class PostgresStorage implements Storage {
           while (conversation.id !== entry.conversationId) {
             if (conversation.parent === undefined) return undefined;
             upper = Math.min(upper, conversation.parent.at);
-            conversation = (yield* self.#conversation(conversation.parent.conversationId))!;
+            conversation = (yield* this.#conversation(conversation.parent.conversationId))!;
           }
           if (entry.id > upper) return undefined;
         }
@@ -549,10 +551,9 @@ export class PostgresStorage implements Storage {
     atOrBeforeEntryId: EntryId | undefined,
     _context: Context,
   ): Promise<(EntryRecord & { readonly head: EntryId }) | undefined> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
-        let conversation = yield* self.#conversation(conversationId);
+      Effect.gen({ self: this }, function* () {
+        let conversation = yield* this.#conversation(conversationId);
         if (conversation === undefined) {
           return yield* refuse(new StorageRequestError(`Unknown conversation: ${conversationId}`));
         }
@@ -560,12 +561,12 @@ export class PostgresStorage implements Storage {
         while (true) {
           const row =
             upper === undefined
-              ? yield* self.#one<{ record: string }>(
-                  `SELECT record FROM ${self.#t.entries} WHERE object = $1 AND conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1`,
+              ? yield* this.#one<{ record: string }>(
+                  `SELECT record FROM ${this.#t.entries} WHERE object = $1 AND conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1`,
                   conversation.id,
                 )
-              : yield* self.#one<{ record: string }>(
-                  `SELECT record FROM ${self.#t.entries} WHERE object = $1 AND conversation_id = ? AND head IS NOT NULL AND id <= ? ORDER BY id DESC LIMIT 1`,
+              : yield* this.#one<{ record: string }>(
+                  `SELECT record FROM ${this.#t.entries} WHERE object = $1 AND conversation_id = ? AND head IS NOT NULL AND id <= ? ORDER BY id DESC LIMIT 1`,
                   conversation.id,
                   upper,
                 );
@@ -575,7 +576,7 @@ export class PostgresStorage implements Storage {
           if (conversation.parent === undefined) return undefined;
           upper =
             upper === undefined ? conversation.parent.at : Math.min(upper, conversation.parent.at);
-          conversation = (yield* self.#conversation(conversation.parent.conversationId))!;
+          conversation = (yield* this.#conversation(conversation.parent.conversationId))!;
         }
       }),
     );
@@ -587,12 +588,11 @@ export class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<EntryRecord, Cursor>> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
+      Effect.gen({ self: this }, function* () {
         const { order, after } = yield* check(() => scanStart(query.order, cursor, "descending"));
-        if (order === "ascending") return yield* self.#entriesAscending(query, limit, after);
-        let conversation = yield* self.#conversation(query.conversationId);
+        if (order === "ascending") return yield* this.#entriesAscending(query, limit, after);
+        let conversation = yield* this.#conversation(query.conversationId);
         if (conversation === undefined) {
           return yield* refuse(
             new StorageRequestError(`Unknown conversation: ${query.conversationId}`),
@@ -612,8 +612,8 @@ export class PostgresStorage implements Storage {
             clauses.push("id <= ?");
             params.push(upper);
           }
-          const rows = yield* self.#query<{ record: string }>(
-            `SELECT record FROM ${self.#t.entries} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id DESC LIMIT ?`,
+          const rows = yield* this.#query<{ record: string }>(
+            `SELECT record FROM ${this.#t.entries} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id DESC LIMIT ?`,
             ...params,
             limit + 1 - values.length,
           );
@@ -622,7 +622,7 @@ export class PostgresStorage implements Storage {
           upper =
             upper === undefined ? conversation.parent.at : Math.min(upper, conversation.parent.at);
           if (query.minEntryId !== undefined && upper < query.minEntryId) break;
-          conversation = (yield* self.#conversation(conversation.parent.conversationId))!;
+          conversation = (yield* this.#conversation(conversation.parent.conversationId))!;
         }
         return page(values, limit, "descending");
       }),
@@ -631,10 +631,9 @@ export class PostgresStorage implements Storage {
 
   /** Oldest first: the fork chain's segments from the root conversation forward, each up to its fork point. */
   #entriesAscending(query: EntryQuery, limit: number, after: number | undefined) {
-    const self = this;
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const segments: Array<{ conversationId: number; upper: number | undefined }> = [];
-      let conversation = yield* self.#conversation(query.conversationId);
+      let conversation = yield* this.#conversation(query.conversationId);
       if (conversation === undefined) {
         return yield* refuse(
           new StorageRequestError(`Unknown conversation: ${query.conversationId}`),
@@ -647,7 +646,7 @@ export class PostgresStorage implements Storage {
         upper =
           upper === undefined ? conversation.parent.at : Math.min(upper, conversation.parent.at);
         if (query.minEntryId !== undefined && upper < query.minEntryId) break;
-        conversation = (yield* self.#conversation(conversation.parent.conversationId))!;
+        conversation = (yield* this.#conversation(conversation.parent.conversationId))!;
       }
       let lower: number | undefined = query.minEntryId;
       if (after !== undefined) lower = Math.max(lower ?? after + 1, after + 1);
@@ -663,8 +662,8 @@ export class PostgresStorage implements Storage {
           clauses.push("id <= ?");
           params.push(segment.upper);
         }
-        const rows = yield* self.#query<{ record: string }>(
-          `SELECT record FROM ${self.#t.entries} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ASC LIMIT ?`,
+        const rows = yield* this.#query<{ record: string }>(
+          `SELECT record FROM ${this.#t.entries} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ASC LIMIT ?`,
           ...params,
           limit + 1 - values.length,
         );
@@ -693,9 +692,8 @@ export class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<StoredTask, Cursor>> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
+      Effect.gen({ self: this }, function* () {
         const start = yield* check(() => scanStart(query.order, cursor, "ascending"));
         const scan = scanSql(start);
         const clauses = [scan.clause];
@@ -720,8 +718,8 @@ export class PostgresStorage implements Storage {
           clauses.push("background = ?");
           params.push(query.background ? 1 : 0);
         }
-        const rows = yield* self.#query<{ record: string }>(
-          `SELECT record FROM ${self.#t.tasks} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ${scan.direction} LIMIT ?`,
+        const rows = yield* this.#query<{ record: string }>(
+          `SELECT record FROM ${this.#t.tasks} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ${scan.direction} LIMIT ?`,
           ...params,
           limit + 1,
         );
@@ -752,9 +750,8 @@ export class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<SubmissionRecord, Cursor>> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
+      Effect.gen({ self: this }, function* () {
         const start = yield* check(() => scanStart(query.order, cursor, "ascending"));
         const scan = scanSql(start);
         const clauses = [scan.clause];
@@ -767,8 +764,8 @@ export class PostgresStorage implements Storage {
           clauses.push("status = ?");
           params.push(query.status);
         }
-        const rows = yield* self.#query<{ record: string }>(
-          `SELECT record FROM ${self.#t.submissions} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ${scan.direction} LIMIT ?`,
+        const rows = yield* this.#query<{ record: string }>(
+          `SELECT record FROM ${this.#t.submissions} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id ${scan.direction} LIMIT ?`,
           ...params,
           limit + 1,
         );
@@ -839,9 +836,8 @@ export class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<DocumentRecord, Cursor>> {
-    const self = this;
     return this.#read(
-      Effect.gen(function* () {
+      Effect.gen({ self: this }, function* () {
         const scope = scopeColumns(query.scope);
         const clauses = ["scope_kind = ?", "owner_id = ?", "id > ?"];
         const params: Array<Param> = [
@@ -859,8 +855,8 @@ export class PostgresStorage implements Storage {
           clauses.push("created_at <= ?", "(retired_at IS NULL OR retired_at > ?)");
           params.push(query.at, query.at);
         }
-        const rows = yield* self.#query<{ record: string }>(
-          `SELECT record FROM ${self.#t.documents} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
+        const rows = yield* this.#query<{ record: string }>(
+          `SELECT record FROM ${this.#t.documents} WHERE object = $1 AND ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
           ...params,
           limit + 1,
         );
@@ -919,10 +915,9 @@ export class PostgresStorage implements Storage {
     documentId: DocumentId | number,
     at: DocumentPoint,
   ): Effect.Effect<StoredDocument | undefined, Refused | SqlError> {
-    const self = this;
-    return Effect.gen(function* () {
-      const row = yield* self.#one<{ record: string }>(
-        `SELECT record FROM ${self.#t.documents} WHERE object = $1 AND id = ?`,
+    return Effect.gen({ self: this }, function* () {
+      const row = yield* this.#one<{ record: string }>(
+        `SELECT record FROM ${this.#t.documents} WHERE object = $1 AND id = ?`,
         documentId,
       );
       if (row === undefined) return undefined;
@@ -934,8 +929,8 @@ export class PostgresStorage implements Storage {
       }
       if (!isAliveAt(record, at)) return undefined;
       const upper = at === "current" ? Number.MAX_SAFE_INTEGER : at;
-      const base = yield* self.#one<{ seq: string; version: number; content: string }>(
-        `SELECT seq, version, content FROM ${self.#t.documentRevisions}
+      const base = yield* this.#one<{ seq: string; version: number; content: string }>(
+        `SELECT seq, version, content FROM ${this.#t.documentRevisions}
           WHERE object = $1 AND document_id = ? AND kind = 'base' AND seq <= ? ORDER BY seq DESC LIMIT 1`,
         documentId,
         upper,
@@ -944,8 +939,8 @@ export class PostgresStorage implements Storage {
         return yield* refuse(new Error(`Document ${documentId} is missing a required base`));
       }
       let value = parseJson<JsonObject>(base.content);
-      const tail = yield* self.#query<{ kind: string; version: number; content: string }>(
-        `SELECT kind, version, content FROM ${self.#t.documentRevisions}
+      const tail = yield* this.#query<{ kind: string; version: number; content: string }>(
+        `SELECT kind, version, content FROM ${this.#t.documentRevisions}
           WHERE object = $1 AND document_id = ? AND seq > ? AND seq <= ? ORDER BY seq`,
         documentId,
         Number(base.seq),
@@ -973,16 +968,15 @@ export class PostgresStorage implements Storage {
   }
 
   #checkGlobalIds(writes: readonly StorageWrite[]) {
-    const self = this;
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const claimed = new Map<number, string>();
       for (const write of writes) {
         if (write.type === "document.change" || write.type === "document.retire") continue;
         const document = write.type === "document.create" || write.type === "document.copy";
         const table = document ? "document" : write.type;
         const written = document ? write.record.id : write.value.id;
-        const existing = (yield* self.#one<{ record_type: string }>(
-          `SELECT record_type FROM ${self.#t.recordIds} WHERE object = $1 AND id = ?`,
+        const existing = (yield* this.#one<{ record_type: string }>(
+          `SELECT record_type FROM ${this.#t.recordIds} WHERE object = $1 AND id = ?`,
           written,
         ))?.record_type;
         const earlier = claimed.get(written);
@@ -1056,8 +1050,7 @@ export class PostgresStorage implements Storage {
   }
 
   #checkDocumentActions(actions: Map<number, DocumentAction>) {
-    const self = this;
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const liveCounts = new Map<string, number>();
       for (const [documentId, action] of actions) {
         if (action.copy !== undefined && actions.has(action.copy.id)) {
@@ -1065,8 +1058,8 @@ export class PostgresStorage implements Storage {
             new Error(`Document copy ${documentId} source is changed in the copy batch`),
           );
         }
-        const row = yield* self.#one<{ record: string }>(
-          `SELECT record FROM ${self.#t.documents} WHERE object = $1 AND id = ?`,
+        const row = yield* this.#one<{ record: string }>(
+          `SELECT record FROM ${this.#t.documents} WHERE object = $1 AND id = ?`,
           documentId,
         );
         const existing = row === undefined ? undefined : parseJson<DocumentRecord>(row.record);
@@ -1080,8 +1073,8 @@ export class PostgresStorage implements Storage {
           return yield* refuse(new Error(`Document ${documentId} is retired`));
         }
         if (action.content?.kind === "delta") {
-          const previous = yield* self.#one<{ version: number }>(
-            `SELECT version FROM ${self.#t.documentRevisions} WHERE object = $1 AND document_id = ? ORDER BY seq DESC LIMIT 1`,
+          const previous = yield* this.#one<{ version: number }>(
+            `SELECT version FROM ${this.#t.documentRevisions} WHERE object = $1 AND document_id = ? ORDER BY seq DESC LIMIT 1`,
             documentId,
           );
           if (previous === undefined) {
@@ -1096,7 +1089,7 @@ export class PostgresStorage implements Storage {
         const record = (action.create ?? existing)!;
         const key = addressKey(record);
         let live = liveCounts.get(key);
-        if (live === undefined) live = (yield* self.#hasCurrentDocument(record)) ? 1 : 0;
+        if (live === undefined) live = (yield* this.#hasCurrentDocument(record)) ? 1 : 0;
         if (action.retire && existing !== undefined) live--;
         if (action.create !== undefined && !action.retire) live++;
         liveCounts.set(key, live);
@@ -1128,8 +1121,7 @@ export class PostgresStorage implements Storage {
 
   /** Resolve each copy to a base of its source's state before this batch, which may not change the source. */
   #resolveCopies(actions: Map<number, DocumentAction>) {
-    const self = this;
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       for (const [documentId, action] of actions) {
         if (action.copy === undefined) continue;
         const copy = action.copy;
@@ -1137,13 +1129,11 @@ export class PostgresStorage implements Storage {
           new Refused({
             error: new Error(`Document copy ${documentId} was rejected`, { cause }),
           });
-        const stored = yield* self
-          .#materializeDocument(copy.id, copy.at)
-          .pipe(Effect.catchTag("Refused", (refusal) => Effect.fail(rejected(refusal.error))));
+        const stored = yield* this.#materializeDocument(copy.id, copy.at).pipe(
+          Effect.catchTag("Refused", (refusal) => Effect.fail(rejected(refusal.error))),
+        );
         if (stored === undefined) {
-          return yield* Effect.fail(
-            rejected(new Error(`Fork source document ${copy.id} cannot be read`)),
-          );
+          return yield* rejected(new Error(`Fork source document ${copy.id} cannot be read`));
         }
         const create = action.create!;
         if (
@@ -1154,8 +1144,8 @@ export class PostgresStorage implements Storage {
           stored.record.history !== create.history ||
           stored.record.fork !== create.fork
         ) {
-          return yield* Effect.fail(
-            rejected(new Error(`Fork source document ${copy.id} does not match the copied record`)),
+          return yield* rejected(
+            new Error(`Fork source document ${copy.id} does not match the copied record`),
           );
         }
         action.content = { kind: "base", version: stored.version, value: stored.value };
@@ -1172,13 +1162,12 @@ export class PostgresStorage implements Storage {
   }
 
   #applyTableWrite(write: StorageWrite, seq: Seq) {
-    const self = this;
     const t = this.#t;
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       switch (write.type) {
         case "conversation":
-          yield* self.#claimId(write.value.id, "conversation");
-          yield* self.#query(
+          yield* this.#claimId(write.value.id, "conversation");
+          yield* this.#query(
             `INSERT INTO ${t.conversations} (object, id, owner_conversation_id, owner_task_id, record) VALUES ($1, ?, ?, ?, ?)`,
             write.value.id,
             write.value.owner?.conversationId ?? null,
@@ -1187,8 +1176,8 @@ export class PostgresStorage implements Storage {
           );
           break;
         case "entry":
-          yield* self.#claimId(write.value.id, "entry");
-          yield* self.#query(
+          yield* this.#claimId(write.value.id, "entry");
+          yield* this.#query(
             `INSERT INTO ${t.entries} (object, id, conversation_id, head, commit_seq, record) VALUES ($1, ?, ?, ?, ?, ?)`,
             write.value.id,
             write.value.conversationId,
@@ -1198,8 +1187,8 @@ export class PostgresStorage implements Storage {
           );
           break;
         case "task":
-          yield* self.#claimId(write.value.id, "task");
-          yield* self.#query(
+          yield* this.#claimId(write.value.id, "task");
+          yield* this.#query(
             `INSERT INTO ${t.tasks} (object, id, conversation_id, kind, status, abort_requested, background, record)
               VALUES ($1, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT (object, id) DO UPDATE SET conversation_id = excluded.conversation_id, kind = excluded.kind,
@@ -1215,8 +1204,8 @@ export class PostgresStorage implements Storage {
           );
           break;
         case "submission":
-          yield* self.#claimId(write.value.id, "submission");
-          yield* self.#query(
+          yield* this.#claimId(write.value.id, "submission");
+          yield* this.#query(
             `INSERT INTO ${t.submissions} (object, id, conversation_id, request_id, status, record) VALUES ($1, ?, ?, ?, ?, ?)
               ON CONFLICT (object, id) DO UPDATE SET conversation_id = excluded.conversation_id,
               request_id = excluded.request_id, status = excluded.status, record = excluded.record`,
@@ -1234,9 +1223,8 @@ export class PostgresStorage implements Storage {
   }
 
   #applyDocumentActions(actions: Map<number, DocumentAction>, seq: Seq) {
-    const self = this;
     const t = this.#t;
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       for (const [documentId, action] of actions) {
         // Copies were resolved to their content by `#resolveCopies`.
         const content = action.content;
@@ -1248,8 +1236,8 @@ export class PostgresStorage implements Storage {
             ...(action.retire ? { retiredAt: seq } : {}),
           } as DocumentRecord;
           const parts = addressParts(record);
-          yield* self.#claimId(documentId, "document");
-          yield* self.#query(
+          yield* this.#claimId(documentId, "document");
+          yield* this.#query(
             `INSERT INTO ${t.documents}
               (object, id, kind, family, key_value, scope_kind, owner_id, created_at, retired_at, record)
               VALUES ($1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1264,7 +1252,7 @@ export class PostgresStorage implements Storage {
             encodeJson(record),
           );
         } else {
-          const row = yield* self.#one<{ record: string }>(
+          const row = yield* this.#one<{ record: string }>(
             `SELECT record FROM ${t.documents} WHERE object = $1 AND id = ?`,
             documentId,
           );
@@ -1273,12 +1261,12 @@ export class PostgresStorage implements Storage {
         if (content !== undefined) {
           // A document that keeps only its current content drops what came before a new base.
           if (content.kind === "base" && isCurrentOnly(record)) {
-            yield* self.#query(
+            yield* this.#query(
               `DELETE FROM ${t.documentRevisions} WHERE object = $1 AND document_id = ?`,
               documentId,
             );
           }
-          yield* self.#query(
+          yield* this.#query(
             `INSERT INTO ${t.documentRevisions} (object, document_id, seq, kind, version, content) VALUES ($1, ?, ?, ?, ?, ?)`,
             documentId,
             seq,
@@ -1290,7 +1278,7 @@ export class PostgresStorage implements Storage {
         if (action.retire) {
           if (action.create === undefined) {
             record = { ...record, retiredAt: seq };
-            yield* self.#query(
+            yield* this.#query(
               `UPDATE ${t.documents} SET retired_at = ?, record = ? WHERE object = $1 AND id = ?`,
               seq,
               encodeJson(record),
@@ -1298,7 +1286,7 @@ export class PostgresStorage implements Storage {
             );
           }
           if (isCurrentOnly(record)) {
-            yield* self.#query(
+            yield* this.#query(
               `DELETE FROM ${t.documentRevisions} WHERE object = $1 AND document_id = ?`,
               documentId,
             );

@@ -21,6 +21,10 @@ const stack = Core.scratchStack(testOptions, "PiObjects", import.meta.url);
 
 let url = "";
 
+interface Session {
+  readonly items: ReadonlyArray<unknown>;
+}
+
 const fresh = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}`;
 
 /** Deploy the stack with `generation` served to the sessions' `PI_GENERATION`. */
@@ -41,10 +45,10 @@ const deploy = (generation: string) =>
   });
 
 /** GET a route of the front, retried while a fresh workers.dev URL starts serving. */
-const get = <T>(path: string, times = 30) =>
+const get = <T>(path: string, times = 8) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client.get(`${url}${path}`);
+    const response = yield* client.get(`${url}${path}`).pipe(Effect.timeout("60 seconds"));
     if (response.status !== 200) {
       return yield* Effect.fail(
         new Error(`${path} answered ${response.status}: ${yield* response.text}`),
@@ -77,28 +81,34 @@ describe.skipIf(!!process.env.FAST)(
         const key = fresh("restart");
         const before = yield* get<{ answer: string }>(`/ask/Recorder/${key}?text=first`);
         expect(before.answer).toBe('heard: ["first"]');
-        const control = yield* get<{ answer: string }>(`/ask/Forgetful/${key}?text=first`);
-        expect(control.answer).toBe('heard: ["first"]');
+        const heard = yield* get<{ answer: string }>(`/ask/Forgetful/${key}?text=first`);
+        expect(heard.answer).toBe('heard: ["first"]');
 
         // A new version of the pool's Worker: each idle object starts again on its next call.
-        yield* deploy(fresh("generation"));
-
-        // The control forgets once its object runs the new version: a probe is all it heard.
-        let probe = 0;
-        const forgot = yield* Effect.suspend(() =>
-          get<{ answer: string }>(`/ask/Forgetful/${key}?text=probe-${++probe}`),
-        ).pipe(
+        const generation = fresh("generation");
+        yield* deploy(generation);
+        yield* get<{ value: string }>("/generation").pipe(
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
-            until: (reply) => reply.answer === `heard: ["probe-${probe}"]`,
-            times: 40,
+            until: (current) => current.value === generation,
+            times: 60,
           }),
         );
-        expect(forgot.answer).toBe(`heard: ["probe-${probe}"]`);
+        // Cloudflare moves an object to the new version once it has been idle
+        // a while (minutes, when it was just used). Reading the control's
+        // history adds nothing to it; it is empty once its object started again.
+        const control = yield* get<Session>(`/session/Forgetful/${key}`).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("45 seconds"),
+            until: (session) => session.items.length === 0,
+            times: 12,
+          }),
+        );
+        expect(control.items).toHaveLength(0);
         const after = yield* get<{ answer: string }>(`/ask/Recorder/${key}?text=second`);
         expect(after.answer).toBe('heard: ["first","second"]');
       }),
-      { timeout: 600_000 },
+      { timeout: 900_000 },
     );
   },
 );
