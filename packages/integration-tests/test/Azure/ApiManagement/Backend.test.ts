@@ -72,7 +72,7 @@ test.provider(
       const observed = yield* getBackend(rg, svc, "httpbin");
       expect(observed.properties?.url).toEqual("https://httpbin.org");
       expect(observed.properties?.protocol).toEqual("http");
-      expect(observed.properties?.credentials?.header?.["x-test"]).toEqual(["alchemy"]);
+      // Credentials are write-only: a GET no longer returns their values.
 
       // In-place update: URL, description, and TLS validation.
       yield* stack.deploy(

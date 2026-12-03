@@ -167,7 +167,9 @@ const putValue = (ref: ConfigurationRef, value: string, source: string) =>
       `PostgreSQL configuration ${ref.configurationName}`,
       getConfiguration(ref),
       (config) => (sameText(config.properties?.value, value) ? undefined : "Updating"),
-      { interval: "5 seconds", times: 60 },
+      // A server applies parameter writes one at a time; under load a write
+      // can wait behind others for several minutes.
+      { interval: "10 seconds", times: 60 },
     );
   });
 

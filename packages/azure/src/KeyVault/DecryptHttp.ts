@@ -8,7 +8,6 @@ export const makeDecryptClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.Decrypt",
   operation: keys.Decrypt,
   role: KeyRoles.Decrypt,
-  versioned: true,
 });
 
 /**

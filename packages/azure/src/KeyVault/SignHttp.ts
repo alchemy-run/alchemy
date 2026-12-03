@@ -8,7 +8,6 @@ export const makeSignClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.Sign",
   operation: keys.Sign,
   role: KeyRoles.Sign,
-  versioned: true,
 });
 
 /**

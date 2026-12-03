@@ -37,8 +37,13 @@ const program = (props: {
     return { group, license };
   });
 
-// A deactivated license is free; seconds.
-test.provider(
+// A deactivated license is free; seconds. Gated: the testing subscription
+// cannot enroll in Extended Security Updates, and Azure now refuses even a
+// deactivated license ("ESU enrollment is not available."; see the probe).
+// Set AZURE_TEST_ESU=1 on a subscription that can.
+const runEsu = !!process.env.AZURE_TEST_ESU;
+
+test.provider.skipIf(!runEsu)(
   "create, update, replace, and delete a license",
   (stack) =>
     Effect.gen(function* () {
@@ -95,4 +100,20 @@ test.provider(
       expect(yield* waitGone(getLicense(rg, replaced.license.licenseName))).toEqual("gone");
     }).pipe(logLevel),
   { tags, timeout: 600_000 },
+);
+
+// Free, nothing is created: a subscription without ESU enrollment is
+// refused with a typed error.
+test.provider.skipIf(runEsu)(
+  "a subscription without ESU enrollment is refused licenses",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const failed = yield* stack
+        .deploy(program({ target: "Windows Server 2012", edition: "Standard", processors: 8 }))
+        .pipe(Effect.flip);
+      expect(failed._tag).toEqual("HybridComputeEsuNotAvailable");
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags, timeout: 300_000 },
 );

@@ -31,11 +31,11 @@ const program = (
   protector: { autoRotationEnabled: boolean } | undefined,
 ) =>
   Effect.gen(function* () {
-    const { group, server, keys } = yield* cmkServer(password, ["Tde"]);
+    const { group, server, keyUris } = yield* cmkServer(password, ["Tde"]);
     const serverKey = yield* Azure.Sql.ServerKey("TdeKey", {
       resourceGroup: group.resourceGroupName,
       server: server.serverName,
-      uri: keys[0]!.keyUriWithVersion,
+      uri: keyUris[0]!,
     });
     const encryption =
       protector === undefined

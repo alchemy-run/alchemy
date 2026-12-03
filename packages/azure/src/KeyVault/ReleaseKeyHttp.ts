@@ -8,7 +8,6 @@ export const makeReleaseKeyClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.ReleaseKey",
   operation: keys.Release,
   role: KeyRoles.Release,
-  versioned: true,
 });
 
 /**

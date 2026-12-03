@@ -98,8 +98,8 @@ const KeyGrants: Effect.Effect<Grant> = Effect.gen(function* () {
 /**
  * Build the impl Effect of an operation on one key (`GetKey`, `Encrypt`,
  * `RotateKey`, …): the runtime callable injects the bound {@link Key}'s
- * vault URL and name (and the latest version when the operation takes
- * `keyVersion` and the caller omits it); the deploy-time half assigns
+ * vault URL and name (an operation that takes `keyVersion` addresses the
+ * latest version when the caller omits it); the deploy-time half assigns
  * `role` on the key.
  */
 export const makeKeyOperationBinding = <
@@ -114,8 +114,6 @@ export const makeKeyOperationBinding = <
   operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
   /** Role assigned on the key. */
   role: KeyRole;
-  /** Whether the request has a `keyVersion` path label. */
-  versioned?: boolean;
 }) =>
   Effect.gen(function* () {
     const grant = yield* KeyGrants;
@@ -132,8 +130,7 @@ export const makeKeyOperationBinding = <
         const base = yield* vaultBaseUrl;
         const name = yield* keyName;
         return yield* op({
-          // An empty `keyVersion` segment addresses the latest version.
-          ...(options.versioned ? { keyVersion: "" } : {}),
+          // Without `keyVersion` the operation addresses the latest version.
           ...request,
           vaultBaseUrl: base,
           keyName: name,

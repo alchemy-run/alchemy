@@ -8,7 +8,6 @@ export const makeGetKeyClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.GetKey",
   operation: keys.GetKey,
   role: KeyRoles.Read,
-  versioned: true,
 });
 
 /**

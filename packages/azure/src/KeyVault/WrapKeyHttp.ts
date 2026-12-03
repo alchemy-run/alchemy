@@ -8,7 +8,6 @@ export const makeWrapKeyClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.WrapKey",
   operation: keys.WrapKey,
   role: KeyRoles.Wrap,
-  versioned: true,
 });
 
 /**

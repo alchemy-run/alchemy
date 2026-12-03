@@ -8,9 +8,11 @@ import { baseWorkspace, logLevel, subscription, tags, waitGone } from "./util.ts
 
 /** JSON of a response with its secrets revealed (a bare Redacted is `{}`). */
 const revealedJson = (value: unknown) =>
-  JSON.stringify(value, (_key, field) =>
-    RedactedValue.isRedacted(field) ? RedactedValue.value(field) : field,
-  );
+  JSON.stringify(value, function (this: Record<string, unknown>, key, field) {
+    // `toJSON` has already run on `field`; the holder still has the Redacted.
+    const raw = this[key];
+    return RedactedValue.isRedacted(raw) ? RedactedValue.value(raw) : field;
+  });
 const { test } = Test.make({ providers: Azure.providers() });
 
 const getConnection = (resourceGroupName: string, workspaceName: string, connectionName: string) =>

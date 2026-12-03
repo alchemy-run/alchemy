@@ -8,7 +8,6 @@ export const makeVerifyClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.Verify",
   operation: keys.Verify,
   role: KeyRoles.Verify,
-  versioned: true,
 });
 
 /**

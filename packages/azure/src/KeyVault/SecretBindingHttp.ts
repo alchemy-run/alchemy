@@ -202,7 +202,7 @@ export const makeReadSecretClient = Effect.gen(function* () {
   return (address: SecretAddress): ReadSecretClient => ({
     get: Effect.fn(`${address.tag}.get`)(function* (version?: string) {
       const where = yield* address.at;
-      const bundle = yield* getSecret({ ...where, secretVersion: version ?? "" });
+      const bundle = yield* getSecret({ ...where, secretVersion: version });
       if (bundle.value === undefined) {
         return yield* new SecretValueMissing({
           secretName: where.secretName,

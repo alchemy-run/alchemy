@@ -8,7 +8,6 @@ export const makeUpdateKeyClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.UpdateKey",
   operation: keys.UpdateKey,
   role: KeyRoles.Update,
-  versioned: true,
 });
 
 /**

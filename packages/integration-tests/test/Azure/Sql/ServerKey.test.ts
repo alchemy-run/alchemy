@@ -21,11 +21,11 @@ const getKey = (resourceGroupName: string, serverName: string, keyName: string) 
 
 const program = (password: Redacted.Redacted<string>, which: 0 | 1) =>
   Effect.gen(function* () {
-    const { group, server, keys } = yield* cmkServer(password, ["KeyA", "KeyB"]);
+    const { group, server, keyUris } = yield* cmkServer(password, ["KeyA", "KeyB"]);
     const serverKey = yield* Azure.Sql.ServerKey("TdeKey", {
       resourceGroup: group.resourceGroupName,
       server: server.serverName,
-      uri: keys[which]!.keyUriWithVersion,
+      uri: keyUris[which]!,
     });
     return { group, server, serverKey };
   });

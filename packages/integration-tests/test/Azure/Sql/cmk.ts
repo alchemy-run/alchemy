@@ -1,4 +1,5 @@
 import * as Azure from "@alchemy.run/azure";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { sqlServer } from "./harness.ts";
@@ -42,5 +43,11 @@ export const cmkServer = (password: Redacted.Redacted<string>, keyNames: readonl
         keySize: 2048,
       }),
     );
-    return { group, server, vault, access, keys };
+    // A server key is usable only once the server may wrap keys in the vault:
+    // registered before the role assignment lands, Azure's async create fails
+    // in the background and the key never appears. Each URI resolves after it.
+    const keyUris = keys.map((key) =>
+      Output.all(access.roleAssignmentId, key.keyUriWithVersion).pipe(Output.map(([, uri]) => uri)),
+    );
+    return { group, server, vault, access, keys, keyUris };
   });

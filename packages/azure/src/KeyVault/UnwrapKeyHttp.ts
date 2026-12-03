@@ -8,7 +8,6 @@ export const makeUnwrapKeyClient = makeKeyOperationBinding({
   tag: "Azure.KeyVault.UnwrapKey",
   operation: keys.UnwrapKey,
   role: KeyRoles.Unwrap,
-  versioned: true,
 });
 
 /**

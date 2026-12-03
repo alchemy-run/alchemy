@@ -6,6 +6,7 @@ import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { sameJson } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName, subsetMatches } from "./Common.ts";
@@ -261,7 +262,7 @@ export const BackendProvider = () =>
         : Unowned(attrs);
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const { subscriptionId } = yield* AzureEnvironment.current;
       yield* ensureRegistered(subscriptionId, "Microsoft.ApiManagement");
       const { resourceGroup, serviceName } = news;
@@ -281,9 +282,16 @@ export const BackendProvider = () =>
       };
 
       // Observe, then create or sync with one upsert when anything differs.
+      // Credentials are write-only (a GET answers them as null), so the
+      // previous props are their only baseline; without them (adoption)
+      // the backend is re-sent.
       const observed = yield* getBackend(subscriptionId, resourceGroup, serviceName, name);
+      const { credentials: _credentials, ...readable } = desired;
       const current =
-        observed !== undefined && subsetMatches(desired, observed.properties)
+        observed !== undefined &&
+        olds !== undefined &&
+        subsetMatches(readable, observed.properties) &&
+        sameJson(olds.credentials, news.credentials)
           ? observed
           : yield* apim.BackendCreateOrUpdate({
               subscriptionId,

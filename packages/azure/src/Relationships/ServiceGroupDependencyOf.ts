@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -144,6 +145,14 @@ const getRelationship = (serviceGroupName: string, name: string) =>
     relationships.GetDependencyOfRelationshipsByServiceGroup({
       serviceGroupName,
       name,
+    }),
+  ).pipe(
+    // The creator's access to a service group created moments ago is still
+    // propagating ("If access was recently granted, please refresh").
+    Effect.retry({
+      while: (e) => e._tag === "AuthorizationFailed",
+      schedule: Schedule.spaced("10 seconds"),
+      times: 12,
     }),
   );
 

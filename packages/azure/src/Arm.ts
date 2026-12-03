@@ -246,9 +246,18 @@ export const isOwned = (id: string, tags: Record<string, string | undefined> | u
   hasAlchemyTags(id, tagRecord(tags));
 
 /** User-facing tags (ownership tags stripped). */
+/**
+ * Azure manages `hidden-*` tags itself (`hidden-title` for a display name,
+ * `hidden-link:<id>` for related resources); they are not the user's.
+ */
+const isAzureManagedTag = (key: string) => key.startsWith("hidden-");
+
+const withoutAzureManagedTags = (tags: Record<string, string>) =>
+  Object.fromEntries(Object.entries(tags).filter(([key]) => !isAzureManagedTag(key)));
+
 export const userTags = (
   tags: Record<string, string | undefined> | undefined,
-): Record<string, string> => stripInternalTags(tagRecord(tags));
+): Record<string, string> => withoutAzureManagedTags(stripInternalTags(tagRecord(tags)));
 
 /**
  * True when the observed tags differ from the desired tags. ARM replaces
@@ -258,7 +267,13 @@ export const tagsDiffer = (
   observed: Record<string, string | undefined> | undefined,
   desired: Record<string, string>,
 ) => {
-  const { removed, upsert } = diffTags(tagRecord(observed), desired);
+  // Azure-managed tags only count when the desired tags name them.
+  const current = Object.fromEntries(
+    Object.entries(tagRecord(observed)).filter(
+      ([key]) => !isAzureManagedTag(key) || key in desired,
+    ),
+  );
+  const { removed, upsert } = diffTags(current, desired);
   return removed.length > 0 || upsert.length > 0;
 };
 
