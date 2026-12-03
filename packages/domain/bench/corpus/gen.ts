@@ -99,6 +99,12 @@ export const generate = (seed: number): { readonly source: string; readonly meta
   // In one model of four a job that was dropped can be asked again. Whatever ran for it
   // the first time has run: a saga under its key does not run twice.
   const again = (Math.imul(seed, 2654435761) >>> 0) % 4 === 0 && jobs.length > 0;
+  // What a caller can do to a job while it is asked, in two models of three. Where
+  // something reacts to a job at once, a job is asked only until that has run: a caller
+  // gets there only by landing between the two.
+  const meanwhile = (["none", "cancel", "hurry"] as const)[
+    ((Math.imul(seed, 2654435761) >>> 8) >>> 0) % 3
+  ]!;
   const forwards: Array<Forward> = [];
   if (stores.length > 1 && chance(0.6))
     forwards.push({
@@ -225,8 +231,30 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       `export class ${n}Asked extends Domain.Event("${n}Asked", { from: Schema.String, amount: Amount }) {}`,
       `export class ${n}Finished extends Domain.Event("${n}Finished", {}) {}`,
       `export class ${n}Dropped extends Domain.Event("${n}Dropped", {}) {}`,
+      ...(meanwhile === "cancel"
+        ? [`export class ${n}Cancelled extends Domain.Event("${n}Cancelled", {}) {}`]
+        : meanwhile === "hurry"
+          ? [`export class ${n}Hurried extends Domain.Event("${n}Hurried", {}) {}`]
+          : []),
       `export class ${n}Refused extends Domain.Rejection("${n}Refused", {}) {}`,
       ``,
+      ...(meanwhile === "cancel"
+        ? [
+            `export class Cancel${n} extends Domain.Command("Cancel${n}", {`,
+            `  input: { id: Schema.String },`,
+            `  events: [${n}Cancelled],`,
+            `  rejects: [${n}Refused],`,
+            `}) {}`,
+          ]
+        : meanwhile === "hurry"
+          ? [
+              `export class Hurry${n} extends Domain.Command("Hurry${n}", {`,
+              `  input: { id: Schema.String },`,
+              `  events: [${n}Hurried],`,
+              `  rejects: [${n}Refused],`,
+              `}) {}`,
+            ]
+          : []),
       `export class Ask${n} extends Domain.Command("Ask${n}", {`,
       `  input: { id: Schema.String, from: Schema.String, amount: Amount },`,
       `  events: [${n}Asked],`,
@@ -247,12 +275,12 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       `  id: Schema.String,`,
       `  state: Schema.Union([`,
       `    Schema.TaggedStruct("New", {}),`,
-      `    Schema.TaggedStruct("Asked", { from: Schema.String, amount: Schema.Int }),`,
-      `    Schema.TaggedStruct("Done", { amount: Schema.Int }),`,
+      `    Schema.TaggedStruct("Asked", { from: Schema.String, amount: Schema.Int, hurried: Schema.Boolean }),`,
+      `    Schema.TaggedStruct("Done", { amount: Schema.Int, hurried: Schema.Boolean }),`,
       `    Schema.TaggedStruct("Dropped", {}),`,
       `  ]),`,
       `  initial: { _tag: "New" },`,
-      `  commands: [Ask${n}, Finish${n}, Drop${n}],`,
+      `  commands: [Ask${n}, Finish${n}, Drop${n}${meanwhile === "cancel" ? `, Cancel${n}` : meanwhile === "hurry" ? `, Hurry${n}` : ""}],`,
       `  keyOf: (cmd) => cmd.id,`,
       `  decide: {`,
       `    Ask${n}: (state, command) =>`,
@@ -261,17 +289,37 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       `        : new ${n}Refused(),`,
       `    Finish${n}: (state) => (state._tag === "Asked" ? [new ${n}Finished({})] : new ${n}Refused()),`,
       `    Drop${n}: (state) => (state._tag === "Asked" ? [new ${n}Dropped({})] : new ${n}Refused()),`,
+      ...(meanwhile === "cancel"
+        ? [
+            `    Cancel${n}: (state) => (state._tag === "Asked" ? [new ${n}Cancelled({})] : new ${n}Refused()),`,
+          ]
+        : meanwhile === "hurry"
+          ? [
+              `    Hurry${n}: (state) => (state._tag === "Asked" ? [new ${n}Hurried({})] : new ${n}Refused()),`,
+            ]
+          : []),
       `  },`,
       `  evolve: {`,
-      `    ${n}Asked: (_, event) => ({ _tag: "Asked" as const, from: event.from, amount: event.amount }),`,
+      `    ${n}Asked: (_, event) => ({ _tag: "Asked" as const, from: event.from, amount: event.amount, hurried: false }),`,
       `    ${n}Finished: (state) =>`,
-      `      state._tag === "Asked" ? { _tag: "Done" as const, amount: state.amount } : state,`,
+      `      state._tag === "Asked" ? { _tag: "Done" as const, amount: state.amount, hurried: state.hurried } : state,`,
       `    ${n}Dropped: () => ({ _tag: "Dropped" as const }),`,
+      ...(meanwhile === "cancel"
+        ? [`    ${n}Cancelled: () => ({ _tag: "Dropped" as const }),`]
+        : meanwhile === "hurry"
+          ? [
+              `    ${n}Hurried: (state) => (state._tag === "Asked" ? { ...state, hurried: true } : state),`,
+            ]
+          : []),
       `  },`,
       `}) {}`,
       ``,
     );
     commands.push({ tag: `Ask${n}`, fields: { id: "id", from: `ref:${s}`, amount: "amount" } });
+    if (meanwhile === "cancel") commands.push({ tag: `Cancel${n}`, fields: { id: "id" } });
+    if (meanwhile === "hurry") commands.push({ tag: `Hurry${n}`, fields: { id: "id" } });
+    if (meanwhile !== "none")
+      features.add(`job can be ${meanwhile === "cancel" ? "cancelled" : "hurried"}`);
     // Where something reacts to a job, callers only ask: what ends it is the reaction's.
     if (job.reaction === "none" || job.reaction === "policy")
       commands.push(
@@ -459,6 +507,14 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       "sum: across aggregates",
       `total(m.${n}.map((each) => (each.state._tag === "Done" ? each.state.amount : 0))) <= ${events(s, `${s}Drawn`)}`,
     );
+    if (meanwhile === "cancel")
+      rule(`${n}NeverCancelled`, "count: nothing of a kind", `${count(n, `${n}Cancelled`)} === 0`);
+    if (meanwhile === "hurry")
+      rule(
+        `No${n}DoneInAHurry`,
+        "each: never in a state",
+        `m.${n}.every((each) => each.state._tag !== "Done" || !each.state.hurried)`,
+      );
     // True only where nothing but the reaction draws, and it draws once for each job: a
     // step run twice draws twice.
     rule(

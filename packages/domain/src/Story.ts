@@ -222,6 +222,10 @@ export interface Probed {
   readonly internals: Model.Internals["Service"];
   /** Every instance that has committed, in the order each first did. */
   readonly instances: ReadonlyArray<{ readonly aggregate: string; readonly id: string }>;
+  /** When what reacts runs: a probe may send commands between one reaction and the next. */
+  readonly control: InMemory.Control;
+  /** The instances that have committed so far, read again: a probe that sends commands makes more. */
+  readonly committed: () => ReadonlyArray<{ readonly aggregate: string; readonly id: string }>;
 }
 
 /** The step with this `_tag`. */
@@ -1566,11 +1570,19 @@ const make = <
                 break;
               }
               case "Probe": {
-                const instances = new Map<string, { aggregate: string; id: string }>();
-                for (const { aggregate, id } of platform.control.commits)
-                  instances.set(`${aggregate}/${id}`, { aggregate, id });
+                const committed = () => {
+                  const instances = new Map<string, { aggregate: string; id: string }>();
+                  for (const { aggregate, id } of platform.control.commits)
+                    instances.set(`${aggregate}/${id}`, { aggregate, id });
+                  return [...instances.values()];
+                };
                 const result = yield* s
-                  .run({ internals, instances: [...instances.values()] })
+                  .run({
+                    internals,
+                    instances: committed(),
+                    control: platform.control,
+                    committed,
+                  })
                   .pipe(Effect.result);
                 if (result._tag === "Failure") return yield* fail(result.failure);
                 break;

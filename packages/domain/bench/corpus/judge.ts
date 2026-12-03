@@ -91,6 +91,67 @@ for (let walk = 0; walk < walks; walk++) {
   )
     failures.push(String(exit.cause).slice(0, 400));
 }
+
+// The same, with commands landing where they can on a real platform: before what reacts to
+// the last one has run, and between two steps of a saga. Each rule is called wherever
+// nothing is left to react, which is where a model's rule is said to hold.
+const between = new Map<string, ReadonlyArray<string>>();
+for (let walk = 0; walk < walks; walk++) {
+  const next = random(seed * 104729 + walk);
+  const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(next() * from.length)]!;
+  const sent: Array<string> = [];
+  const exit = await Effect.runPromiseExit(
+    story(
+      loose,
+      probe(({ internals, control, committed }) =>
+        Effect.gen(function* () {
+          // A story is run once for each order of its concurrent work: each starts over.
+          sent.length = 0;
+          const look = Effect.gen(function* () {
+            const world: Record<string, Array<unknown>> = {};
+            for (const name of meta.aggregates) world[name] = [];
+            for (const { aggregate, id } of committed()) {
+              const store = internals.aggregates.get(aggregate)!;
+              const { state } = yield* store.state(id);
+              const events = store.events ? yield* store.events(id) : [];
+              world[aggregate]!.push({ id, state, events: events.map((each) => each.event) });
+            }
+            for (const rule of meta.rules) {
+              if (between.has(rule.name)) continue;
+              if (!model.invariants[rule.name](world)) between.set(rule.name, [...sent]);
+            }
+          });
+          let commands = 0;
+          for (let turn = 0; turn < length * 8; turn++) {
+            if (commands < length && next() < 0.45) {
+              const command = pick(meta.commands);
+              const input: Record<string, unknown> = {};
+              for (const [field, kind] of Object.entries(command.fields))
+                input[field] =
+                  kind === "amount" ? pick([1, 1, 2, 5, 60]) : pick(["a", "b", "house"]);
+              sent.push(`${command.tag}(${JSON.stringify(input)})`);
+              commands++;
+              yield* internals.commands
+                .get(command.tag)!
+                .send(new module[command.tag](input), { commandId: `walk:${turn}` })
+                .pipe(Effect.ignore);
+            } else if (yield* control.step) sent.push("(one reaction runs)");
+            else if (commands >= length) break;
+            if (yield* control.idle) yield* look;
+          }
+          yield* control.drain;
+          yield* look;
+        }).pipe(Effect.mapError(String)),
+      ),
+    ) as Effect.Effect<void, Error, never>,
+  );
+  if (
+    exit._tag === "Failure" &&
+    !String(exit.cause).includes("committed events no step asserts") &&
+    failures.length < 3
+  )
+    failures.push(`between: ${String(exit.cause).slice(0, 400)}`);
+}
 const simMillis = Math.round(performance.now() - simBegan);
 
 const began = performance.now();
@@ -149,12 +210,16 @@ console.log(
                   : found.unproved.verdict._tag
               }`
             : undefined,
+        // Broken only where a command lands between an event and what reacts to it.
+        between: violated.has(rule.name) ? undefined : between.get(rule.name),
         run: violated.has(rule.name)
           ? violated.get(rule.name)
-          : rechecked.broken.includes(rule.name) ||
-              rechecked.disagreements.some((text) => text.includes(rule.name))
-            ? ["a search that looks again at proved rules breaks it"]
-            : undefined,
+          : between.has(rule.name)
+            ? between.get(rule.name)
+            : rechecked.broken.includes(rule.name) ||
+                rechecked.disagreements.some((text) => text.includes(rule.name))
+              ? ["a search that looks again at proved rules breaks it"]
+              : undefined,
       };
     }),
   }),

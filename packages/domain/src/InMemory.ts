@@ -99,6 +99,13 @@ export interface Control {
    * those it produces) until the queue is empty.
    */
   readonly drain: Effect.Effect<void>;
+  /**
+   * With `manual`: run one queued item, until every run it started is
+   * finished or waiting, and no more. `false` when nothing was queued. A
+   * command sent between two of these lands between an event and what reacts
+   * to it, or between two steps of a saga, as one can on a real platform.
+   */
+  readonly step: Effect.Effect<boolean>;
   /** `true` when nothing is queued and every running policy is suspended. */
   readonly idle: Effect.Effect<boolean>;
   /**
@@ -453,6 +460,35 @@ export const make = (
     ? drainManual
     : fireDue.pipe(Effect.andThen(deliverAll));
 
+  /** One queued item, as `drainManual` runs each. */
+  const step: Effect.Effect<boolean> = quiet.pipe(
+    Effect.andThen(fireDue),
+    Effect.andThen(quiet),
+    Effect.andThen(
+      Effect.suspend(() => {
+        const from = commits.length;
+        return startNext.pipe(
+          Effect.flatMap((label) =>
+            label === undefined
+              ? Effect.succeed(false)
+              : quiet.pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      options.ran?.(
+                        label,
+                        commits.slice(from).map(({ aggregate, id }) => `${aggregate}/${id}`),
+                      );
+                      notify();
+                      return true;
+                    }),
+                  ),
+                ),
+          ),
+        );
+      }),
+    ),
+  );
+
   const enqueueWork = (work: ReadonlyArray<Work>) =>
     Effect.suspend(() => {
       pending.push(...work);
@@ -549,6 +585,7 @@ export const make = (
 
   const control: Control = {
     drain,
+    step,
     idle: Effect.sync(
       () => pending.length === 0 && !draining && running === waitingRuns - pollingRuns,
     ),
