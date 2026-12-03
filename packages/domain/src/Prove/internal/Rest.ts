@@ -306,7 +306,11 @@ export const make = (
         for (const tail of tails) {
           const adds = tail.sample && !tail.rewrite ? yield* addedBy(tail, fn!, site) : undefined;
           if (adds === undefined) plain.push(tail);
-          else shares.push(summary(run, `${tail.key}.sum{${adds}}`, "Real").text);
+          else {
+            const answer = summary(run, `${tail.key}.sum{${adds}}`, "Real").text;
+            note(run, { part: tail.key, kind: "sum", fn: fn!, site, answer, sample: tail.sample! });
+            shares.push(answer);
+          }
         }
         if (plain.length === 0) {
           const whole = number(sum);
@@ -415,12 +419,8 @@ export const make = (
           `${same ? tail.key : rewritten(tail)}.${name}(${fnKey(fn)})`,
           "Bool",
         ).text;
-        if (tail.sample && !tail.rewrite) {
-          const known = asked.get(run) ?? [];
-          if (!known.some((one) => one.answer === answer))
-            known.push({ part: tail.key, kind: name, fn, site, answer, sample: tail.sample });
-          asked.set(run, known);
-        }
+        if (tail.sample && !tail.rewrite)
+          note(run, { part: tail.key, kind: name, fn, site, answer, sample: tail.sample });
         parts.push(answer);
       }
       const [first] = parts;
@@ -475,15 +475,40 @@ export const make = (
 /** What a rule asked of a part it could not look into: whether a function holds of every item, or of some. */
 interface Asked {
   readonly part: string;
-  readonly kind: "every" | "some";
+  /** With `sum`: what the items come to under a function that adds something for each. */
+  readonly kind: "every" | "some" | "sum";
   readonly fn: V;
   readonly site: Value.Site;
-  /** The input that says: a boolean. */
+  /** The input that says: a boolean, or for a sum the number. */
   readonly answer: string;
+  /** Where it was asked: in what a proof assumes, in what it has to show, or in both. */
+  readonly sides: Set<Side>;
   readonly sample: (name: string) => Eval<Sample>;
 }
 
 const asked = new WeakMap<Value.Run, Array<Asked>>();
+
+/** What a proof is reading the rules for: what it assumes, or what it has to show. */
+export type Side = "assumed" | "shown";
+
+const sides = new WeakMap<Value.Run, Side>();
+
+/**
+ * Say which a run is reading the rules for from here. An answer is tied to an
+ * item only where that can help: "not every" in what is to be shown, "some"
+ * in what is assumed. The others would only add ways through the proof.
+ */
+export const reading = (run: Value.Run, side: Side): void => void sides.set(run, side);
+
+/** Note what a rule asked of a part, once for each answer, with the side it was asked on. */
+const note = (run: Value.Run, one: Omit<Asked, "sides">): void => {
+  const known = asked.get(run) ?? [];
+  const side = sides.get(run) ?? "shown";
+  const before = known.find((other) => other.answer === one.answer);
+  if (before) before.sides.add(side);
+  else known.push({ ...one, sides: new Set([side]) });
+  asked.set(run, known);
+};
 
 /**
  * Say what follows from what the rules asked of the parts a proof does not
@@ -512,20 +537,59 @@ export const close = (interpreter: Interpreter): Eval<void> =>
       });
     const and = (parts: ReadonlyArray<string>): string =>
       parts.length === 0 ? "true" : parts.length === 1 ? parts[0]! : `(and ${parts.join(" ")})`;
+    /** What a function given to `reduce` adds for an item: `undefined` where it does not add. */
+    const adds = (fn: V, item: V, site: Value.Site, name: string): Eval<string | undefined> =>
+      Effect.gen(function* () {
+        const so = run.constant(`${name}.so far`, "Int");
+        const gave = yield* interpreter.call(fn, [{ _tag: "Term", term: so }, item, PLACE], site);
+        if (gave._tag !== "Term") return undefined;
+        if (gave.term.text === so.text) return "0";
+        const added = gave.term.text.startsWith(`(+ ${so.text} `)
+          ? gave.term.text.slice(so.text.length + 4, -1)
+          : undefined;
+        return added === undefined || added.includes(so.text) ? undefined : added;
+      });
     /** The item each answer speaks of, and the condition under which there is one. */
     const items: Array<{ readonly one: Asked; readonly item: Sample; readonly there: string }> = [];
-    for (const [index, one] of known.entries()) {
-      const item = yield* one.sample(`item#${index}`);
-      const there = one.kind === "every" ? Smt.not(one.answer) : one.answer;
-      const said = yield* holds(one.fn, item.value, one.site);
-      run.assume(
-        `(=> ${there} ${and([...item.facts, one.kind === "every" ? Smt.not(said) : said])})`,
-      );
-      items.push({ one, item, there });
-    }
-    for (const { one } of items)
+    const tie = (ones: ReadonlyArray<Asked>): Eval<void> =>
+      Effect.gen(function* () {
+        for (const one of ones) {
+          // "Every item" that is assumed, and "some item" that is to be shown, need no item of their own.
+          if (one.kind === "every" && !one.sides.has("shown")) continue;
+          if (one.kind === "some" && !one.sides.has("assumed")) continue;
+          const name = `item#${items.length}`;
+          const there =
+            one.kind === "sum"
+              ? `(not (= ${one.answer} 0.0))`
+              : one.kind === "every"
+                ? Smt.not(one.answer)
+                : one.answer;
+          // Whether there is such an item is a side of the path: where there is none, nothing
+          // more is read, and where no input allows one, the path is not taken.
+          if (!(yield* interpreter.branch(there))) continue;
+          const item = yield* one.sample(name);
+          if (one.kind === "sum") {
+            // It comes to something: some item adds something.
+            const added = yield* adds(one.fn, item.value, one.site, name);
+            if (added === undefined) continue;
+            run.assume(and([...item.facts, `(not (= ${added} 0))`]));
+            items.push({ one, item, there: "true" });
+            continue;
+          }
+          const said = yield* holds(one.fn, item.value, one.site);
+          run.assume(and([...item.facts, one.kind === "every" ? Smt.not(said) : said]));
+          items.push({ one, item, there: "true" });
+        }
+      });
+    yield* tie(known);
+    // What follows is said of what is assumed.
+    sides.set(run, "assumed");
+    for (const one of known)
       for (const other of items) {
-        if (other.one === one || other.one.part !== one.part) continue;
+        if (other.one === one || other.one.part !== one.part || one.kind === "sum") continue;
+        // What was said of every item, where it is assumed; of none, where it is to be shown.
+        if (one.kind === "every" && !one.sides.has("assumed")) continue;
+        if (one.kind === "some" && !one.sides.has("shown")) continue;
         const said = yield* holds(one.fn, other.item.value, one.site);
         run.assume(
           one.kind === "every"
@@ -533,6 +597,9 @@ export const close = (interpreter: Interpreter): Eval<void> =>
             : `(=> (and ${other.there} ${Smt.not(one.answer)}) ${Smt.not(said)})`,
         );
       }
+    // Saying those of each item asked more, of other parts: each new answer is tied to an
+    // item of its own, once, and no further.
+    yield* tie((asked.get(run) ?? []).filter((one) => !known.includes(one)));
   });
 
 const misreads = new WeakMap<Value.Run, string>();

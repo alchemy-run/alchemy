@@ -80,6 +80,13 @@ export interface ModelOptions extends Source.Reading {
     readonly count: number;
     readonly apis: ReadonlyArray<URL | string>;
   };
+  /**
+   * Look at each rule in every sequence though it is proved. A proof holds
+   * of every sequence, so this finds nothing unless the proof is wrong: a
+   * sequence that breaks a proved rule is reported in `disagreements`.
+   * @default false
+   */
+  readonly recheck?: boolean;
   /** @internal One share of a search: what a worker is started with. */
   readonly share?: ModelSearch.Options["share"];
   /**
@@ -391,6 +398,7 @@ const reportModel = (
           seed: options.walks?.seed ?? 1,
         },
         merge: options.merge ?? true,
+        ...(options.recheck ? { recheck: true } : {}),
         ...(options.share ? { share: options.share } : {}),
         ...(shares ? { dispatch: () => Fiber.join(shares) } : {}),
       },

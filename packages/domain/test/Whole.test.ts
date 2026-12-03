@@ -1,3 +1,4 @@
+import * as Explore from "@alchemy.run/domain/Explore";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -233,6 +234,9 @@ it.effect(
       expect(mall["Mall.BestIsAtLeastNow"]).toMatchObject({ standing: "proved" });
       // A projection's rows, found by the sale they are of.
       expect(mall["Mall.EverySaleHasAReceipt"]).toMatchObject({ standing: "proved" });
+      // Each shop's takings are the sum of its sales. A shop with no takings yet has no sale
+      // that stands, by the rule below: a sum that came to something would have a sale behind it.
+      expect(mall["Mall.TakingsAreTheSales"]).toMatchObject({ standing: "proved" });
       // The rule a longer one leans on: each sale that stands was counted somewhere.
       expect(mall["Mall.AShopWithASaleHasTakings"]).toMatchObject({ standing: "proved" });
       // Takings go down on a refund: the rule that says they never do is broken.
@@ -267,4 +271,37 @@ it.effect(
       expect(report.explored.disagreements).toEqual([]);
     }),
   120_000,
+);
+
+it.effect(
+  "a search that looks again at every proved rule finds none of them broken",
+  () =>
+    Effect.gen(function* () {
+      // A proof says a rule holds of every sequence. Here each sequence is asked too.
+      for (const [model, api, file] of [
+        [Mall, MallApi, "Mall"],
+        [Shop, ShopApi, "Shop"],
+        [Post, PostApi, "Parcel"],
+        [Wires, WiresApi, "Wire"],
+        [Tills, TillsApi, "Till"],
+        [Election, ElectionApi, "Vote"],
+        [Vault, VaultApi, "Vault"],
+      ] as const) {
+        const report = yield* Explore.report(model, {
+          source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+          apis: [api],
+          depth: 3,
+          recheck: true,
+        }).pipe(Effect.provide(NodeServices.layer));
+        expect(report.disagreements, file).toEqual([]);
+        expect(
+          report.rules.some((rule) => rule.proved),
+          file,
+        ).toBe(true);
+        // What it proved, it looked at in every state it reached.
+        for (const rule of report.rules)
+          if (rule.proved) expect(rule.states, `${file} ${rule.name}`).toBeGreaterThan(0);
+      }
+    }),
+  300_000,
 );

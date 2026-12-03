@@ -424,6 +424,7 @@ const across = Effect.fn(function* (
       const moved = yield* step(run);
       if (!moved) return undefined;
       const apart = [...moved.before, ...moved.after];
+      Rest.reading(run, "assumed");
       // One the prover cannot read on the model before is left out, which only weakens what is assumed.
       const before: Array<string> = [];
       for (const other of assumed) {
@@ -438,8 +439,13 @@ const across = Effect.fn(function* (
           Rest.forget(run);
           continue;
         }
-        if (held !== undefined) before.push(held);
+        // What is assumed is a condition of the path: a side of a test it rules out is not taken.
+        if (held !== undefined) {
+          before.push("true");
+          run.assume(held);
+        }
       }
+      Rest.reading(run, "shown");
       const after = yield* holds(
         interpreter,
         subject,

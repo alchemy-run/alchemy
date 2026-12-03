@@ -312,6 +312,8 @@ export interface Options {
   readonly walks: { readonly count: number; readonly length: number; readonly seed: number };
   /** Run a sequence no further when an earlier one of as many commands left the same model. */
   readonly merge: boolean;
+  /** Look at a rule in every sequence though it is proved: a sequence that breaks one says the proof is wrong. */
+  readonly recheck?: boolean;
   /**
    * One share of the longest sequences: what a worker runs. It runs every
    * shorter sequence as the whole search does, to know what the longest go on
@@ -4220,7 +4222,7 @@ const searchWith = Effect.fn(function* (
                     located.rules.definition!,
                     world(played),
                     undefined,
-                    provedRelations,
+                    options.recheck ? undefined : provedRelations,
                   )),
                 ];
                 // A relation that is not proved, on every choice of the instances there are.
