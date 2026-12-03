@@ -875,6 +875,7 @@ export default defineConfig({
               label: "Networking & edge",
               items: [
                 { label: "VPC & networking", link: "/aws/networking" },
+                { label: "EC2 at the edge", link: "/aws/networking/edge" },
                 {
                   label: "Custom domains",
                   link: "/aws/networking/custom-domains",
