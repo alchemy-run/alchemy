@@ -32,7 +32,9 @@ const program = (props: { location: string; displayName: string; tags: Record<st
   });
 
 // Dev centers are free; ~1-3 minutes per create.
-test.provider(
+// Slow: each dev center delete takes about five minutes, and the test
+// deletes two (the replaced one and the last); skipped with --fast.
+test.provider.skipIf(!!process.env.FAST)(
   "create, update, replace, and delete a dev center",
   (stack) =>
     Effect.gen(function* () {
@@ -77,5 +79,5 @@ test.provider(
         yield* waitGone(getDevCenter(group.resourceGroupName, replaced.center.devCenterName)),
       ).toEqual("gone");
     }).pipe(logLevel),
-  { tags, timeout: 900_000 },
+  { tags, timeout: 1_800_000 },
 );

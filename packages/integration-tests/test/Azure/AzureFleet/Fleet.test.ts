@@ -149,7 +149,9 @@ const program = (props: {
   });
 
 // At most two 1-vCPU VMs (~$0.03/hour each) for ~20 minutes: < $0.05.
-test.provider(
+// Slow: the fleet scales to two real VMs, and deleting it deletes them
+// (10+ minutes under load); skipped with --fast.
+test.provider.skipIf(!!process.env.FAST)(
   "create, replace, scale, and delete a compute fleet",
   (stack) =>
     Effect.gen(function* () {
@@ -209,5 +211,5 @@ test.provider(
         "gone",
       );
     }).pipe(withVcpus(2), logLevel),
-  { tags, timeout: 900_000 },
+  { tags, timeout: 1_800_000 },
 );
