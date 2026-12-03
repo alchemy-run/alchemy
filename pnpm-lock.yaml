@@ -673,6 +673,9 @@ catalogs:
     takumi-js:
       specifier: ^2.15.1
       version: 2.15.1
+    tedious:
+      specifier: ^20.4.3
+      version: 20.4.3
     termcut:
       specifier: 1.4.4
       version: 1.4.4
@@ -13401,6 +13404,9 @@ importers:
       pg:
         specifier: 'catalog:'
         version: 8.23.1
+      tedious:
+        specifier: 'catalog:'
+        version: 20.4.3(supports-color@10.2.2)
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta

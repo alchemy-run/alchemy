@@ -46,7 +46,9 @@ export const sqlLiteral = (value: unknown, dialect?: MigrationDialect): string =
   // GoogleSQL escapes with backslashes; `''` is two adjacent literals.
   return dialect === "googlesql"
     ? `'${text.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`
-    : `'${text.replaceAll("'", "''")}'`;
+    : dialect === "tsql"
+      ? `N'${text.replaceAll("'", "''")}'`
+      : `'${text.replaceAll("'", "''")}'`;
 };
 
 /**
@@ -94,9 +96,11 @@ export const inlineSqlParams = (
 export const quoteIdentifier = (identifier: string, dialect: MigrationDialect): string =>
   dialect === "mysql"
     ? `\`${identifier.replaceAll("`", "``")}\``
-    : dialect === "googlesql"
-      ? `\`${identifier.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``
-      : `"${identifier.replaceAll('"', '""')}"`;
+    : dialect === "tsql"
+      ? `[${identifier.replaceAll("]", "]]")}]`
+      : dialect === "googlesql"
+        ? `\`${identifier.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``
+        : `"${identifier.replaceAll('"', '""')}"`;
 
 /**
  * A bookkeeping column reference. GoogleSQL reserves `hash`, so its

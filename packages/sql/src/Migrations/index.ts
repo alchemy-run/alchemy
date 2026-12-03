@@ -14,6 +14,7 @@ export {
   rowsFromCells,
   withMySqlConnection,
   withMySqlExecutor,
+  withTsqlExecutor,
   withPgClient,
   withPgExecutor,
   type ConnectOptions,
@@ -33,6 +34,7 @@ export {
 } from "./Format.ts";
 export { classifyTable, tableColumns, type TableShape } from "./Introspect.ts";
 export { makeMySQLMigrationExecutor } from "./MySQLExecutor.ts";
+export { makeTsqlMigrationExecutor } from "./TsqlExecutor.ts";
 export { makePgMigrationExecutor } from "./PgExecutor.ts";
 export {
   inlineSqlParams,

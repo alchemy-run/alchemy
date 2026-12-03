@@ -78,6 +78,16 @@ const createTableSql = (
   name TEXT,
   applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );`;
+    case "tsql":
+      // T-SQL has no CREATE TABLE IF NOT EXISTS.
+      return `IF OBJECT_ID(${sqlLiteral(table, dialect)}, N'U') IS NULL
+CREATE TABLE ${quoted} (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  hash NVARCHAR(MAX) NOT NULL,
+  created_at BIGINT,
+  name NVARCHAR(MAX),
+  applied_at DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET()
+);`;
   }
 };
 
@@ -98,7 +108,9 @@ const insertSql = (
 const renameSql = (from: string, to: string, dialect: MigrationDialect): string =>
   dialect === "mysql"
     ? `RENAME TABLE ${quoteIdentifier(from, dialect)} TO ${quoteIdentifier(to, dialect)};`
-    : `ALTER TABLE ${quoteIdentifier(from, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
+    : dialect === "tsql"
+      ? `EXEC sp_rename ${sqlLiteral(from, dialect)}, ${sqlLiteral(to, dialect)};`
+      : `ALTER TABLE ${quoteIdentifier(from, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
 
 /**
  * Rebuild an in-place table (legacy Alchemy 3-column / oldest 2-column /
