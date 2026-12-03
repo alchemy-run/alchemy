@@ -6,7 +6,8 @@
  * that call: it follows exactly the implementations the Layer holds, wherever
  * their files are.
  *
- * Nothing is recorded in a deployed runtime.
+ * A bundle is one file, so in a deployed runtime no call site is found and the
+ * Layer is returned as it is.
  *
  * @module
  */
@@ -24,24 +25,21 @@ export interface Site {
 /** What a model is made of that a Layer implements. */
 export type Kind = "Policy" | "Projection" | "Saga";
 
-const OWN = (() => {
-  const url = import.meta.url;
-  const file = url.startsWith("file://") ? decodeURI(url.slice(7)) : url;
-  return file.slice(0, file.lastIndexOf("/") + 1);
-})();
+const FRAME = /((?:file:\/\/)?\/[^\s():]+\.[cm]?[jt]sx?)(?:\?[^\s():]*)?:(\d+):(\d+)/;
 
 /**
- * The first frame of a stack that is neither this package's nor a
- * dependency's: the file that called `toLayer`.
+ * The file that called `toLayer`, from a stack captured in this file: the
+ * first frame outside this package and outside any dependency. The stack's
+ * own first frame is this file, which says where the package is.
  */
 export const siteOf = (stack: string | undefined): Site | undefined => {
+  let own: string | undefined;
   for (const line of (stack ?? "").split("\n").slice(1)) {
-    const match = /((?:file:\/\/)?\/[^\s():]+\.[cm]?[jt]sx?)(?:\?[^\s():]*)?:(\d+):(\d+)/.exec(
-      line,
-    );
+    const match = FRAME.exec(line);
     if (!match) continue;
     const file = match[1]!.startsWith("file://") ? decodeURI(match[1]!.slice(7)) : match[1]!;
-    if (file.startsWith(OWN) || file.includes("/node_modules/")) continue;
+    own ??= file.slice(0, file.lastIndexOf("/") + 1);
+    if (file.startsWith(own) || file.includes("/node_modules/")) continue;
     return { file, line: Number(match[2]), column: Number(match[3]) };
   }
   return undefined;
@@ -58,7 +56,6 @@ export const at = <A, E, R>(
   name: string,
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, R> => {
-  if (globalThis.__ALCHEMY_RUNTIME__) return layer;
   const site = siteOf(new Error("toLayer").stack);
   if (site === undefined) return layer;
   // A key per implementation, beside the implementation's own: merging two
