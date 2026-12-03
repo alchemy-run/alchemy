@@ -4,9 +4,16 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { consumptionApi, logLevel, subscriptionId, tags, untilGone } from "./fixture.ts";
+import {
+  consumptionApi,
+  consumptionServices,
+  logLevel,
+  subscriptionId,
+  tags,
+  untilGone,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getApiDiagnostic = (resourceGroupName: string, serviceName: string, apiId: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>

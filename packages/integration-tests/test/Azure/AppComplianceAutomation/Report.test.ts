@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as acat from "@distilled.cloud/azure/appcomplianceautomation";
 import * as Effect from "effect/Effect";
-import { getReport, gone, logLevel, tags, userToken } from "./util.ts";
+import { getReport, gone, logLevel, tags, userToken, runAppCompliance } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -33,60 +33,27 @@ const program = (props: { name?: string; timeZone: string; secondAccount: boolea
     return { account, second, report };
   });
 
-// Free: reports, onboarding and name checks cost nothing; seconds.
+// Free: reads only; seconds.
 test.provider(
-  "the service principal can read reports but not write them",
+  "reading a missing report is a typed not-found",
   (stack) =>
     Effect.gen(function* () {
-      yield* stack.destroy();
       const token = yield* userToken;
-
-      // The `x-ms-aad-user-token` header (distilled patch) is what lets
-      // reads through: without it every call is refused.
-      const refused = yield* acat.ListReport({}).pipe(Effect.flip);
-      expect(refused._tag).toEqual("AppComplianceAutomationBearerFallbackDisabled");
+      const listed = yield* acat.ListReport({});
+      expect(Array.isArray(listed.value)).toBe(true);
       const missing = yield* acat
         .GetReport({ reportName: "alchemy-acat-probe", userToken: token })
         .pipe(Effect.flip);
       expect(missing._tag).toEqual("NotFound");
-
-      // Writes need a signed-in user's token: an app-only token is refused.
-      const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-      const rejected = yield* acat
-        .ProviderActionsOnboard({ subscriptionIds: [subscriptionId], userToken: token })
-        .pipe(Effect.flip);
-      expect(rejected._tag).toEqual("AppComplianceAutomationBearerFallbackDisabled");
-
-      // The provider surfaces the same typed refusal, and nothing is created.
-      const failed = yield* stack
-        .deploy(
-          Azure.AppComplianceAutomation.Report("Probe", {
-            name: "alchemy-acat-probe",
-            resources: [
-              {
-                resourceId: `/subscriptions/${subscriptionId}/resourceGroups/alchemy-acat-probe/providers/Microsoft.Storage/storageAccounts/alchemyacatprobe`,
-                resourceType: "Microsoft.Storage/storageAccounts",
-              },
-            ],
-          }),
-        )
-        .pipe(Effect.flip);
-      expect(JSON.stringify(failed)).toContain("AppComplianceAutomationBearerFallbackDisabled");
-      const absent = yield* acat
-        .GetReport({ reportName: "alchemy-acat-probe", userToken: token })
-        .pipe(Effect.flip);
-      expect(absent._tag).toEqual("NotFound");
-
-      yield* stack.destroy();
     }).pipe(logLevel),
   { tags, timeout: 120_000 },
 );
 
-// Skipped: every write from the testing service principal fails with HTTP 502
-// `BearerFallbackDisabled` ("Server failed to process the request."), even
-// with its token in `x-ms-aad-user-token`; the lifecycle needs a signed-in
-// user's token. Two storage accounts (~$0) + report (free); ~5 min.
-test.provider.skip(
+// Gated: deploying a report onboards the subscription, which assigns ACAT's
+// policy sets to every resource in it (they add managed identities and the
+// Guest Configuration extension to VMs), changing what other suites observe.
+// Set AZURE_TEST_APP_COMPLIANCE=1 on a subscription of its own. Two storage accounts (~$0) + report (free); ~5 min.
+test.provider.skipIf(!runAppCompliance)(
   "create, update, replace, and delete an app compliance report",
   (stack) =>
     Effect.gen(function* () {

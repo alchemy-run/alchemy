@@ -13,24 +13,31 @@ const tags = ["provider:azure", "provider:azure:advisor", "live"];
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 /**
- * Advisor generates recommendations itself, so the test suppresses two of
- * the subscription-level recommendations every subscription carries (e.g.
- * "create Service Health alerts"), picked in a stable order. Security
+ * Advisor generates recommendations itself and resolves them when their
+ * condition stops holding (another suite's Service Health alert resolves the
+ * subscription's "create Service Health alerts"), so the test takes them as
+ * candidates, subscription-scope first, in a stable order. Security
  * recommendations cannot be suppressed (Defender for Cloud owns them).
  */
-const subscriptionRecommendations = Effect.gen(function* () {
+const candidateRecommendations = Effect.gen(function* () {
   const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-  const scope = `/subscriptions/${subscriptionId}`;
+  const subscription = `/subscriptions/${subscriptionId}`;
   const page = yield* advisor.ListRecommendations({ subscriptionId });
-  const ids = (page.value ?? [])
-    .filter(
-      (rec) =>
-        rec.properties?.resourceMetadata?.resourceId?.toLowerCase() === scope &&
-        rec.properties.category !== "Security",
-    )
-    .flatMap((rec) => (rec.name === undefined ? [] : [rec.name]))
-    .sort();
-  return { scope, ids };
+  return (page.value ?? [])
+    .flatMap((rec) => {
+      const resourceUri = rec.properties?.resourceMetadata?.resourceId;
+      return rec.name === undefined ||
+        resourceUri === undefined ||
+        rec.properties?.category === "Security"
+        ? []
+        : [{ resourceUri, recommendationId: rec.name }];
+    })
+    .sort(
+      (a, b) =>
+        Number(b.resourceUri.toLowerCase() === subscription) -
+          Number(a.resourceUri.toLowerCase() === subscription) ||
+        a.recommendationId.localeCompare(b.recommendationId),
+    );
 });
 
 const getSuppression = (resourceUri: string, recommendationId: string, name: string) =>
@@ -61,12 +68,18 @@ const ttlMs = (ttl: string | undefined) => {
   );
 };
 
-const program = (props: { resourceUri: string; recommendationId: string; ttl?: string }) =>
+const program = (props: {
+  resourceUri: string;
+  recommendationId: string;
+  ttl?: string;
+  name?: string;
+}) =>
   Effect.gen(function* () {
     const suppression = yield* Azure.Advisor.Suppression("Snooze", {
       resourceUri: props.resourceUri,
       recommendationId: props.recommendationId,
       ttl: props.ttl,
+      name: props.name,
     });
     return { suppression };
   });
@@ -78,13 +91,28 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { scope, ids } = yield* subscriptionRecommendations;
-      expect(ids.length).toBeGreaterThanOrEqual(2);
-      const [first, second] = ids as [string, string];
-
-      // Create: snooze for one day.
-      const created = yield* stack.deploy(
-        program({ resourceUri: scope, recommendationId: first, ttl: "1.00:00:00" }),
+      // Create: snooze for one day, on the first candidate that still
+      // stands when it is suppressed.
+      const candidates = yield* candidateRecommendations;
+      expect(candidates.length).toBeGreaterThanOrEqual(1);
+      const snooze = (candidate: (typeof candidates)[number]) =>
+        stack
+          .deploy(program({ ...candidate, ttl: "1.00:00:00" }))
+          .pipe(Effect.map((deployed) => ({ ...candidate, deployed })));
+      const {
+        resourceUri: scope,
+        recommendationId: first,
+        deployed: created,
+      } = yield* candidates.slice(1, 10).reduce(
+        (attempt, candidate) =>
+          attempt.pipe(
+            // Resolved, or its resource deleted since Advisor listed it.
+            Effect.catchTag(
+              ["AdvisorRecommendationResolved", "ResourceGroupNotFound", "ResourceNotFound"],
+              () => stack.destroy().pipe(Effect.andThen(snooze(candidate))),
+            ),
+          ),
+        snooze(candidates[0]!),
       );
       const name = created.suppression.name;
       expect(created.suppression.recommendationId).toEqual(first);
@@ -127,18 +155,19 @@ test.provider(
       const dismissedObserved = yield* getSuppression(scope, first, name);
       expect(dismissedObserved.properties?.ttl).toEqual("");
 
-      // Replacement: another recommendation; the first is reactivated.
+      // Replacement: a new name; the old suppression is deleted.
+      const renamed = `alchemy-${stack.stage}-snooze`.replace(/[^A-Za-z0-9-]/g, "-");
       const replaced = yield* stack.deploy(
-        program({ resourceUri: scope, recommendationId: second, ttl: "1.00:00:00" }),
+        program({ resourceUri: scope, recommendationId: first, ttl: "1.00:00:00", name: renamed }),
       );
-      expect(replaced.suppression.recommendationId).toEqual(second);
+      expect(replaced.suppression.name).toEqual(renamed);
       expect(yield* waitGone(getSuppression(scope, first, name))).toEqual("gone");
-      const moved = yield* getSuppression(scope, second, replaced.suppression.name);
+      const moved = yield* getSuppression(scope, first, renamed);
       expect(moved.properties?.suppressionId).toEqual(replaced.suppression.suppressionId);
       expect(replaced.suppression.suppressionId).not.toEqual(created.suppression.suppressionId);
 
       yield* stack.destroy();
-      expect(yield* waitGone(getSuppression(scope, second, replaced.suppression.name))).toEqual(
+      expect(yield* waitGone(getSuppression(scope, first, replaced.suppression.name))).toEqual(
         "gone",
       );
     }).pipe(logLevel),

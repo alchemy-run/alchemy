@@ -1,4 +1,5 @@
 import * as Azure from "@alchemy.run/azure";
+import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -10,6 +11,18 @@ export const logLevel = Effect.provideService(
 );
 
 export const tags = ["provider:azure", "provider:azure:apimanagement", "live"];
+
+/**
+ * Held by every test that creates a Consumption API Management service, across
+ * all files. A subscription allows 20 Consumption services (soft-deleted ones
+ * included), and a create-first replacement briefly holds two; past the quota,
+ * creates fail with "Maximum of 20 Consumption SKU services are allowed".
+ * Tests queue for a permit without it counting against their timeouts.
+ */
+export const consumptionServices: Limit = {
+  label: "azure-apim-consumption",
+  permits: Number(process.env.ALCHEMY_TEST_AZURE_APIM_PERMITS ?? 8),
+};
 
 /**
  * Resource group + Consumption API Management service shared by the child

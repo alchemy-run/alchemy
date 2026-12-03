@@ -5,8 +5,9 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { consumptionServices } from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -104,7 +105,7 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:azure", "provider:azure:apimanagement", "live"],
-    timeout: 600_000,
+    timeout: 900_000,
   },
 );
 
@@ -135,6 +136,6 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:azure", "provider:azure:apimanagement", "live"],
-    timeout: 600_000,
+    timeout: 900_000,
   },
 );

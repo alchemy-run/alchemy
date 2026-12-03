@@ -5,9 +5,16 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { consumptionService, logLevel, subscriptionId, tags } from "./fixture.ts";
+import { reveal } from "../secret.ts";
+import {
+  consumptionService,
+  logLevel,
+  subscriptionId,
+  tags,
+  consumptionServices,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const GRAPH = "https://graph.microsoft.com";
 const VAULT = "https://vault.azure.net";
@@ -92,9 +99,9 @@ test.provider(
       const observed = yield* getProvider(rg, svc, "alchemy-entra");
       expect(observed.properties?.displayName).toEqual("Entra");
       expect(observed.properties?.identityProvider).toEqual("aad");
-      expect(observed.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri).toEqual(
-        GRAPH,
-      );
+      expect(
+        reveal(observed.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri),
+      ).toEqual(GRAPH);
 
       // In-place update: display name and grant parameters.
       yield* stack.deploy(
@@ -106,7 +113,9 @@ test.provider(
       );
       const updated = yield* getProvider(rg, svc, "alchemy-entra");
       expect(updated.properties?.displayName).toEqual("Entra ID");
-      expect(updated.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri).toEqual(VAULT);
+      expect(
+        reveal(updated.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri),
+      ).toEqual(VAULT);
 
       // Replacement: a new identifier creates a new provider and deletes the old.
       const replaced = yield* stack.deploy(
@@ -128,5 +137,5 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
-  { tags, timeout: 600_000 },
+  { tags, timeout: 900_000 },
 );

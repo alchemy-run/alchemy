@@ -3,9 +3,16 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
-import { consumptionApi, logLevel, subscriptionId, tags, untilGone } from "./fixture.ts";
+import {
+  consumptionApi,
+  consumptionServices,
+  logLevel,
+  subscriptionId,
+  tags,
+  untilGone,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getRelease = (
   resourceGroupName: string,

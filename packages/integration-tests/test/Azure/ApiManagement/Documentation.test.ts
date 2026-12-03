@@ -11,9 +11,10 @@ import {
   subscriptionId,
   tags,
   untilGone,
+  consumptionServices,
 } from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getDoc = (resourceGroupName: string, serviceName: string, documentationId: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>

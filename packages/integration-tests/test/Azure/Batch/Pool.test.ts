@@ -56,8 +56,35 @@ const program = (props: {
     return { group, account, pool };
   });
 
+// New subscriptions get a Batch pool quota of 0 until Azure approves an
+// increase, so the testing subscription can create no pool. The probe pins
+// the typed refusal; set AZURE_TEST_BATCH_POOLS=1 on a subscription with pool
+// quota to run the lifecycle.
+const poolsEntitled = !!process.env.AZURE_TEST_BATCH_POOLS;
+
+// Free: the account runs no pool; seconds.
+test.provider.skipIf(poolsEntitled)(
+  "a subscription without pool quota rejects a pool with BatchPoolQuotaReached",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const failed = yield* stack
+        .deploy(
+          program({
+            vmSize: "Standard_A1_v2",
+            metadata: { stage: "v1" },
+            tags: { team: "render" },
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(failed._tag).toEqual("BatchPoolQuotaReached");
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags, timeout: 600_000 },
+);
+
 // Pools stay at 0 nodes, so no VM ever bills: $0.
-test.provider(
+test.provider.skipIf(!poolsEntitled)(
   "create, update, replace, and delete a batch pool",
   (stack) =>
     Effect.gen(function* () {

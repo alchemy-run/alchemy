@@ -242,6 +242,8 @@ describe("Azure Automation bindings on an Azure Function", { tags }, () => {
       Effect.gen(function* () {
         const { sleeper } = yield* stack;
         const jobName = yield* seedJob(sleeper);
+        // A stop sent while the job is still New or Activating is dropped.
+        expect(yield* untilJobStatus(jobName, ["Running"])).toEqual("Running");
         const body = yield* call(`/stop-job?job=${jobName}`);
         expectOk(body);
         expect(yield* untilJobStatus(jobName, ["Stopped"])).toEqual("Stopped");

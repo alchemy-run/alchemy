@@ -94,7 +94,7 @@ test.provider(
       expect(observed.properties?.provisioningState).toEqual("Succeeded");
       expect(observed.properties?.sourceAddressPrefix).toEqual("Internet");
       expect(observed.properties?.destinationPortRange).toEqual("443");
-      expect(observed.properties?.description).toMatch(/^https in \[alchemy .+\/AllowHttps\]$/);
+      expect(observed.properties?.description).toMatch(/^https in \[alchemy [0-9a-f]{16}\]$/);
       const denied = yield* getRule(
         group.resourceGroupName,
         nsg.networkSecurityGroupName,

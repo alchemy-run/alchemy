@@ -4,9 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import { runExpensive } from "../gates.ts";
-import { logLevel, subscriptionId, tags, untilGone } from "./fixture.ts";
+import { logLevel, subscriptionId, tags, untilGone, consumptionServices } from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getConnection = (
   resourceGroupName: string,

@@ -5,9 +5,15 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { consumptionService, logLevel, subscriptionId, tags } from "./fixture.ts";
+import {
+  consumptionService,
+  logLevel,
+  subscriptionId,
+  tags,
+  consumptionServices,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 /** Read through the name-filtered list (the single GET is stale after writes). */
 const findAuthorization = (resourceGroupName: string, serviceName: string, name: string) =>

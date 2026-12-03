@@ -25,6 +25,7 @@ import {
   vmLocation,
   waitComputeGone,
   waitComputeProvisioned,
+  waitRunCommandFinished,
   whileComputeBusy,
   type RunCommandSourceProps,
 } from "./common.ts";
@@ -230,7 +231,7 @@ export const VirtualMachineDiagnosticRunCommandProvider = () =>
           })
           .pipe(Effect.retry(whileComputeBusy));
       }
-      observed = yield* waitComputeProvisioned(label, get);
+      observed = yield* waitRunCommandFinished(label, get, news.asyncExecution);
 
       // Sync tags.
       if (tagsDiffer(observed.tags, tags)) {

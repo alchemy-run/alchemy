@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as acat from "@distilled.cloud/azure/appcomplianceautomation";
 import * as Effect from "effect/Effect";
-import { gone, logLevel, reportProgram, tags, userToken } from "./util.ts";
+import { gone, logLevel, reportProgram, tags, userToken, runAppCompliance } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -15,7 +15,7 @@ const getEvidence = (reportName: string, evidenceName: string) =>
 const program = (props: { name?: string; filePath: string }) =>
   Effect.gen(function* () {
     const { report } = yield* reportProgram;
-    const evidence = yield* Azure.AppComplianceAutomation.Evidence("Evidence", {
+    const evidence = yield* Azure.AppComplianceAutomation.Evidence("Proof", {
       reportName: report.reportName,
       name: props.name,
       filePath: props.filePath,
@@ -36,10 +36,9 @@ test.provider(
   { tags, timeout: 120_000 },
 );
 
-// Skipped: the parent report cannot be created by the testing service
-// principal: HTTP 502 `BearerFallbackDisabled` ("Server failed to process the
-// request."), see Report.test.ts. Storage account (~$0) + report (free); ~5 min.
-test.provider.skip(
+// Gated behind AZURE_TEST_APP_COMPLIANCE=1: the parent report onboards the
+// subscription (see util.ts). Storage account (~$0) + report (free); ~5 min.
+test.provider.skipIf(!runAppCompliance)(
   "create, update, replace, and delete app compliance evidence",
   (stack) =>
     Effect.gen(function* () {

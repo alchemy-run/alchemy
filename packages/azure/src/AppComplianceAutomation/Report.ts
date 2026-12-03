@@ -132,9 +132,12 @@ export interface Report extends Resource<
  * :::
  *
  * :::caution
- * Microsoft.AppComplianceAutomation acts on behalf of the caller. It refuses
- * report writes from an app-only (service principal) token with HTTP 502
- * `BearerFallbackDisabled`, so deploy reports as a signed-in user.
+ * Onboarding a subscription assigns two policy sets to it
+ * (`acat-built-in-policy-set` and `acat-custom-policy-set`). They apply to
+ * every resource in the subscription, not only the assessed ones: among
+ * others, they add a system-assigned managed identity and the Guest
+ * Configuration extension to virtual machines that have none. Destroying the
+ * report leaves the subscription onboarded.
  * :::
  *
  * @see https://learn.microsoft.com/microsoft-365-app-certification/docs/acat-overview
@@ -264,7 +267,7 @@ export const ReportProvider = () =>
       );
 
       // Observe.
-      let observed = yield* getReport(name);
+      const observed = yield* getReport(name);
 
       // The service assesses only resources of onboarded subscriptions;
       // onboarding is idempotent.
@@ -281,42 +284,32 @@ export const ReportProvider = () =>
         });
       }
 
-      // Ensure.
-      if (observed === undefined) {
-        yield* acat.ReportCreateOrUpdate({
-          reportName: name,
-          userToken: token,
-          properties: {
-            resources,
-            timeZone,
-            triggerTime,
-            offerGuid: news.offerGuid,
-            storageInfo: news.storageInfo,
-          },
-        });
-        observed = yield* wait;
+      // Ensure and sync: the report PUT is a full upsert. (PATCH answers
+      // 400 "Invalid parameters" for any change, so drift is converged with
+      // the same PUT that creates the report.)
+      const current = observed?.properties;
+      const inSync =
+        current !== undefined &&
+        resourcesMatch(current.resources, resources) &&
+        current.timeZone === timeZone &&
+        sameInstant(current.triggerTime, triggerTime) &&
+        (news.offerGuid === undefined || current.offerGuid === news.offerGuid) &&
+        storageMatches(current.storageInfo, news.storageInfo);
+      if (inSync && observed !== undefined) {
+        return toAttrs(name, observed);
       }
-
-      // Sync each mutable setting against the observed report.
-      const current = observed.properties;
-      const patch: acat.ReportPatchPropertiesInput = {
-        resources: resourcesMatch(current.resources, resources) ? undefined : resources,
-        timeZone: current.timeZone === timeZone ? undefined : timeZone,
-        triggerTime: sameInstant(current.triggerTime, triggerTime) ? undefined : triggerTime,
-        offerGuid:
-          news.offerGuid === undefined || current.offerGuid === news.offerGuid
-            ? undefined
-            : news.offerGuid,
-        storageInfo: storageMatches(current.storageInfo, news.storageInfo)
-          ? undefined
-          : news.storageInfo,
-      };
-      if (Object.values(patch).some((value) => value !== undefined)) {
-        yield* acat.UpdateReport({ reportName: name, userToken: token, properties: patch });
-        observed = yield* wait;
-      }
-
-      return toAttrs(name, observed);
+      yield* acat.ReportCreateOrUpdate({
+        reportName: name,
+        userToken: token,
+        properties: {
+          resources,
+          timeZone,
+          triggerTime,
+          offerGuid: news.offerGuid ?? current?.offerGuid,
+          storageInfo: news.storageInfo ?? current?.storageInfo,
+        },
+      });
+      return toAttrs(name, yield* wait);
     }),
 
     delete: Effect.fn(function* ({ output }) {

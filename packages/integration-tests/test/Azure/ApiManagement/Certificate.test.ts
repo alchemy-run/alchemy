@@ -11,9 +11,16 @@ import {
   PFX_TWO,
   PFX_TWO_THUMBPRINT,
 } from "./certificates.ts";
-import { consumptionService, logLevel, subscriptionId, tags, untilGone } from "./fixture.ts";
+import {
+  consumptionService,
+  logLevel,
+  subscriptionId,
+  tags,
+  untilGone,
+  consumptionServices,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getCertificate = (resourceGroupName: string, serviceName: string, certificateId: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>
@@ -77,5 +84,5 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
-  { tags, timeout: 600_000 },
+  { tags, timeout: 900_000 },
 );

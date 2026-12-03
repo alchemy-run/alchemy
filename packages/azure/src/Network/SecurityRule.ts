@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as network from "@distilled.cloud/azure/network";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -77,7 +78,7 @@ export interface SecurityRuleProps {
   destinationApplicationSecurityGroupIds?: string[];
   /**
    * Description shown in the portal. Alchemy appends an ownership marker
-   * (`[alchemy <stack>/<stage>/<id>]`); the whole value is limited to 140
+   * (`[alchemy <hash of stack/stage/id>]`); the whole value is limited to 140
    * characters.
    */
   description?: string;
@@ -160,9 +161,17 @@ type Observed = network.GetSecurityRuleResponse;
 
 const MARKER = /\s*\[alchemy [^\]]+\]$/;
 
+/**
+ * `[alchemy <hash>]`: a hash of the stack, stage and logical ID at a fixed
+ * length, because a rule's whole description is limited to 140 characters
+ * and a readable `<stack>/<stage>/<id>` can exceed it on its own.
+ */
 const ownershipMarker = Effect.fn(function* (id: string) {
   const { stack, stage } = yield* stackAndStage;
-  return `[alchemy ${stack}/${stage}/${id}]`;
+  const hash = yield* Effect.sync(() =>
+    createHash("sha256").update(`${stack}/${stage}/${id}`).digest("hex").slice(0, 16),
+  );
+  return `[alchemy ${hash}]`;
 });
 
 const userDescription = (description: string | undefined) => {

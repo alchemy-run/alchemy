@@ -86,7 +86,7 @@ export default class AttestFunction extends Azure.Functions.Function<AttestFunct
         switch (url.pathname) {
           case "/policy":
             return yield* respond(
-              Effect.map(getPolicy({ attestationType: "SgxEnclave" }), (r) => r.token),
+              Effect.map(getPolicy({ attestationType: "SgxEnclave" }), (r) => reveal(r.token)),
             );
           case "/set-policy":
             return yield* respond(

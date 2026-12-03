@@ -349,13 +349,13 @@ describe.skipIf(!runExpensive)(
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (listed) => listed.length >= expected.length,
-              times: 12,
+              times: 36,
             }),
             Effect.provide(azure),
           );
           expect(grants).toEqual(expected);
         }),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

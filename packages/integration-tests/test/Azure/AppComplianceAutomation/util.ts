@@ -11,6 +11,14 @@ export const logLevel = Effect.provideService(
   process.env.DEBUG ? "Debug" : "Info",
 );
 
+/**
+ * Deploying a report onboards its subscription, which assigns ACAT's policy
+ * sets to every resource there (they add managed identities and the Guest
+ * Configuration extension to VMs). Lifecycle tests run only when
+ * AZURE_TEST_APP_COMPLIANCE=1, on a subscription of their own.
+ */
+export const runAppCompliance = !!process.env.AZURE_TEST_APP_COMPLIANCE;
+
 export const tags = ["provider:azure", "provider:azure:appcomplianceautomation", "live"];
 
 /** The `x-ms-aad-user-token` header every App Compliance Automation call needs. */

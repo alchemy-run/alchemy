@@ -128,7 +128,7 @@ describe("Azure Batch ARM bindings on an Azure Function", { tags }, () => {
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
           until: (grants) => grants.length >= expected.length,
-          times: 24,
+          times: 48,
         }),
       );
       expect(grants).toEqual(expected);

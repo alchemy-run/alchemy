@@ -129,7 +129,15 @@ describe(
           const { principalId, providerId } = yield* stack;
           expectOk(yield* call("/metadata"));
           const scope = providerId.toLowerCase();
-          expect(yield* grantsOf(principalId ?? "")).toEqual([
+          // The role-assignment list trails new assignments.
+          const grants = yield* grantsOf(principalId ?? "").pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (grants) => grants.length >= 2,
+              times: 36,
+            }),
+          );
+          expect(grants).toEqual([
             `Microsoft.Attestation/attestationProviders/attestation/read ${scope}`,
             `Microsoft.Attestation/attestationProviders/attestation/write ${scope}`,
           ]);

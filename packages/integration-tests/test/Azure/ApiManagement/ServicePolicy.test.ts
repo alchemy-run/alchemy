@@ -3,9 +3,15 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
-import { consumptionService, logLevel, subscriptionId, tags } from "./fixture.ts";
+import {
+  consumptionService,
+  logLevel,
+  subscriptionId,
+  tags,
+  consumptionServices,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getPolicy = (resourceGroupName: string, serviceName: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>
@@ -73,5 +79,5 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
-  { tags, timeout: 600_000 },
+  { tags, timeout: 900_000 },
 );

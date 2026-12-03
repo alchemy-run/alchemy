@@ -989,8 +989,15 @@ describe(
         "assigns two custom roles, scoped to the communication service: Read+Write and Write",
         Effect.gen(function* () {
           const out = yield* stack;
-          const { grants } = yield* grantsOf(out.principalId!);
           const scope = out.communicationServiceId.toLowerCase();
+          // The role-assignment list trails new assignments.
+          const { grants } = yield* grantsOf(out.principalId!).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: ({ grants }) => grants.filter((g) => g.startsWith(`${scope} `)).length >= 2,
+              times: 36,
+            }),
+          );
           const R = "Microsoft.Communication/CommunicationServices/Read";
           const W = "Microsoft.Communication/CommunicationServices/Write";
           // Email, SMS, and Rooms share Read+Write; Identity has Write only;

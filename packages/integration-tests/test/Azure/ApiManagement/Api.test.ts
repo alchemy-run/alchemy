@@ -5,9 +5,16 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
-import { consumptionService, logLevel, subscriptionId, tags, untilGone } from "./fixture.ts";
+import {
+  consumptionService,
+  logLevel,
+  subscriptionId,
+  tags,
+  untilGone,
+  consumptionServices,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: consumptionServices, providers: Azure.providers() });
 
 const getApi = (resourceGroupName: string, serviceName: string, apiId: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>
@@ -84,6 +91,13 @@ test.provider(
       // The API is live on the gateway and demands a subscription key.
       const client = yield* HttpClient.HttpClient;
       const response = yield* client.get(`${first.service.gatewayUrl}/pets/pets`).pipe(
+        // A new Consumption gateway serves a certificate for another host
+        // for a short while after it is created.
+        Effect.retry({
+          while: (error) => error.reason._tag === "TransportError",
+          schedule: Schedule.spaced("5 seconds"),
+          times: 24,
+        }),
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
           until: (res) => res.status === 401,
@@ -126,5 +140,5 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
-  { tags, timeout: 600_000 },
+  { tags, timeout: 900_000 },
 );

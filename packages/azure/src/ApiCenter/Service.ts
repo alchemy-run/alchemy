@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import {
   collectAll,
   desiredTags,
@@ -255,11 +256,21 @@ export const ServiceProvider = () =>
         !identityInSync(news.identity, observed.identity)
       ) {
         // Sync tags and identity against the observed service.
-        yield* apicenter.UpdateService({
-          ...where,
-          tags,
-          identity: toRequestIdentity(news.identity),
-        });
+        yield* apicenter
+          .UpdateService({
+            ...where,
+            tags,
+            identity: toRequestIdentity(news.identity),
+          })
+          .pipe(
+            // The service updates itself shortly after creation; a write in
+            // that window loses the ETag race and succeeds on retry.
+            Effect.retry({
+              while: (error) => error._tag === "PreconditionFailed",
+              schedule: Schedule.spaced("3 seconds"),
+              times: 10,
+            }),
+          );
       }
 
       const fresh = yield* waitForProvisioned(
