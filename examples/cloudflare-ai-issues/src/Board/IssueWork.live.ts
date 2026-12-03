@@ -7,7 +7,7 @@ import { replied, started } from "./Said.ts";
 /**
  * What the policy does. It holds Triage, so it is apart from the policy's
  * declaration: the web app imports the declaration (through the board's
- * model), never the process, its tools or what they bind.
+ * model), never the process or its tools.
  */
 export const IssueWorkLive = IssueWork.toLayer(
   Effect.gen(function* () {
