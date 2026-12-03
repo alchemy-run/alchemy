@@ -25,6 +25,8 @@ export * from "./GetObjectRetention.ts";
 export * from "./GetObjectRetentionHttp.ts";
 export * from "./GetObjectTagging.ts";
 export * from "./GetObjectTaggingHttp.ts";
+export * from "./GetPart.ts";
+export * from "./GetPartHttp.ts";
 export * from "./HeadObject.ts";
 export * from "./HeadObjectHttp.ts";
 export * from "./ListMultipartUploads.ts";

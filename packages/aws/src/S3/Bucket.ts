@@ -201,6 +201,14 @@ export interface BucketProps {
    */
   requestPayer?: "BucketOwner" | "Requester";
   /**
+   * Storage class S3 gives a new object written without an
+   * `x-amz-storage-class` header. A class named on the write still wins, and
+   * objects already in the bucket keep theirs. S3 has no call that deletes
+   * the setting: removing this prop puts the bucket back to `STANDARD`.
+   * @default "STANDARD"
+   */
+  defaultStorageClass?: s3.BucketDefaultStorageClass;
+  /**
    * Static-website hosting configuration.
    */
   website?: BucketWebsite;
@@ -308,6 +316,8 @@ export interface Bucket extends Resource<
     transferAcceleration?: string;
     /** Request payer, observed when `requestPayer` is set. */
     requestPayer?: string;
+    /** Default storage class, observed when `defaultStorageClass` is set. */
+    defaultStorageClass?: string;
     /** Website hosting configuration, observed when `website` is set. */
     website?: {
       indexDocument?: s3.IndexDocument;
@@ -442,6 +452,19 @@ export interface BucketLookup {
  *   },
  * });
  * ```
+ *
+ * ### Default Storage Class
+ * **Example:** Store new objects in Intelligent-Tiering
+ * ```typescript
+ * const bucket = yield* S3.Bucket("my-bucket", {
+ *   defaultStorageClass: "INTELLIGENT_TIERING",
+ * });
+ * ```
+ *
+ * S3 gives this class to every object written without an
+ * `x-amz-storage-class` header. Changing it updates the bucket in place and
+ * leaves the objects already there in their class; removing the prop puts the
+ * bucket back to `STANDARD`.
  *
  * ### Default Bucket Encryption
  * **Example:** Use the default encryption settings
@@ -1634,6 +1657,41 @@ export const BucketProvider = () =>
         return yield* settle(read, (observed) => observed === requestPayer);
       });
 
+      const readDefaultStorageClass = (bucketName: string) =>
+        s3
+          .getBucketDefaultStorageClass({ Bucket: bucketName })
+          .pipe(Effect.map((r) => r.DefaultStorageClassConfiguration?.DefaultStorageClass));
+
+      const syncDefaultStorageClass = Effect.fn(function* ({
+        bucketName,
+        defaultStorageClass,
+        session,
+        previous,
+      }: {
+        bucketName: string;
+        defaultStorageClass?: s3.BucketDefaultStorageClass;
+        session: ScopedPlanStatusSession;
+        /** The last observed projection (`output`); a divergence forces the write. */
+        previous?: string;
+      }) {
+        // S3 has no delete for this setting and reports a bucket that never
+        // had one as STANDARD, so a removed prop is reverted by putting
+        // STANDARD once; after that the aspect is unmanaged again.
+        const desired = defaultStorageClass ?? (previous === undefined ? undefined : "STANDARD");
+        if (desired === undefined) return undefined;
+        const read = readDefaultStorageClass(bucketName);
+        const current = yield* read;
+        if (current !== desired || !settled(previous, current)) {
+          yield* s3.putBucketDefaultStorageClass({
+            Bucket: bucketName,
+            DefaultStorageClassConfiguration: { DefaultStorageClass: desired },
+          });
+          yield* session.note(`Updated default storage class: ${bucketName}`);
+          yield* settle(read, (observed) => observed === desired);
+        }
+        return defaultStorageClass === undefined ? undefined : desired;
+      });
+
       const projectWebsite = (
         w: s3.GetBucketWebsiteOutput | s3.WebsiteConfiguration | undefined,
       ) => ({
@@ -1916,6 +1974,9 @@ export const BucketProvider = () =>
             requestPayer: managed(props.requestPayer !== undefined, () =>
               readRequestPayment(bucketName),
             ),
+            defaultStorageClass: managed(props.defaultStorageClass !== undefined, () =>
+              readDefaultStorageClass(bucketName),
+            ),
             website: managed(props.website !== undefined, () => readBucketWebsite(bucketName)),
             replication: managed(props.replication !== undefined, () =>
               readBucketReplication(bucketName),
@@ -2191,6 +2252,13 @@ export const BucketProvider = () =>
             session,
           });
 
+          const defaultStorageClass = yield* syncDefaultStorageClass({
+            bucketName: resolved.bucketName,
+            previous: output?.defaultStorageClass,
+            defaultStorageClass: news.defaultStorageClass,
+            session,
+          });
+
           const website = yield* syncBucketWebsite({
             bucketName: resolved.bucketName,
             previous: output?.website,
@@ -2265,6 +2333,7 @@ export const BucketProvider = () =>
             logging,
             transferAcceleration,
             requestPayer,
+            defaultStorageClass,
             website,
             replication,
             intelligentTiering,
