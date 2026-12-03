@@ -14,6 +14,17 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
+/**
+ * The lineage graph has no delete API, so every run posts the same job and
+ * datasets and the suite owns one standing set of nodes.
+ */
+export const LINEAGE_NAMESPACE = "alchemy-glue-bindings";
+export const LINEAGE_JOB = "lineage-fixture";
+export const LINEAGE_INPUT = "fixture_input";
+export const LINEAGE_OUTPUT = "fixture_output";
+/** A fixed OpenLineage run id (a UUID), reused by every run. */
+const LINEAGE_RUN_ID = "0193a8f0-5c1e-7000-8000-a1c4e3b00001";
+
 export class GlueTestFunction extends Lambda.Function<Lambda.Function>()("GlueTestFunction") {}
 
 export default GlueTestFunction.make(
@@ -77,6 +88,10 @@ export default GlueTestFunction.make(
       },
     });
 
+    // GLUE_SESSIONS belongs to this fixture; SystemTable.test.ts owns
+    // GLUE_JOB_RUNS, so the two suites never toggle the same setting.
+    const sessions = yield* Glue.SystemTable("BindingsSessions", { type: "GLUE_SESSIONS" });
+
     // Event sources: the deploys prove the EventBridge rule + invoke
     // permission wiring for both Glue detail types.
     yield* Glue.consumeJobEvents({ states: ["FAILED", "TIMEOUT"] }, (events) =>
@@ -114,6 +129,11 @@ export default GlueTestFunction.make(
     const deletePartition = yield* Glue.DeletePartition(table);
     const batchDeletePartition = yield* Glue.BatchDeletePartition(table);
 
+    // Account-level lineage bindings and the system table read.
+    const postLineageEvent = yield* Glue.PostLineageEvent();
+    const getLineageNode = yield* Glue.GetLineageNode();
+    const getSystemTable = yield* Glue.GetSystemTable(sessions);
+
     const bound = {
       startJobRun,
       getJobRun,
@@ -135,6 +155,9 @@ export default GlueTestFunction.make(
       batchUpdatePartition,
       deletePartition,
       batchDeletePartition,
+      postLineageEvent,
+      getLineageNode,
+      getSystemTable,
     };
 
     return {
@@ -306,6 +329,62 @@ export default GlueTestFunction.make(
           });
         }
 
+        // Post a START and a COMPLETE run event, then a malformed one for the
+        // typed InvalidInputException: proves PostLineageEvent.
+        if (request.method === "POST" && pathname === "/lineage") {
+          const eventTime = yield* Effect.sync(() => new Date().toISOString());
+          const event = (eventType: string) =>
+            JSON.stringify({
+              eventType,
+              eventTime,
+              run: { runId: LINEAGE_RUN_ID },
+              job: { namespace: LINEAGE_NAMESPACE, name: LINEAGE_JOB },
+              inputs: [{ namespace: LINEAGE_NAMESPACE, name: LINEAGE_INPUT }],
+              outputs: [{ namespace: LINEAGE_NAMESPACE, name: LINEAGE_OUTPUT }],
+              producer: "https://alchemy.run",
+              schemaURL: "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent",
+            });
+          yield* postLineageEvent({ Event: event("START") });
+          yield* postLineageEvent({ Event: event("COMPLETE") });
+          const malformed = yield* postLineageEvent({ Event: "{}" }).pipe(
+            Effect.map(() => "accepted" as const),
+            Effect.catchTag("InvalidInputException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ eventTime, malformed });
+        }
+
+        // Read one lineage node by source identifier. Glue builds the graph
+        // in the background, so a node that isn't there yet is the typed
+        // EntityNotFoundException: proves GetLineageNode.
+        if (request.method === "GET" && pathname === "/lineage-node") {
+          const node = yield* getLineageNode({
+            Identifier: url.searchParams.get("identifier") ?? "",
+          }).pipe(
+            Effect.map((r) => ({
+              tag: "Ok" as const,
+              id: r.Id,
+              typeName: r.TypeName,
+              sourceIdentifier: r.SourceIdentifier,
+              eventTimestamp: r.EventTimestamp?.toISOString(),
+              upstream: (r.UpstreamNodes ?? []).map((n) => n.Id),
+              downstream: (r.DownstreamNodes ?? []).map((n) => n.Id),
+            })),
+            Effect.catchTag("EntityNotFoundException", (e) => Effect.succeed({ tag: e._tag })),
+          );
+          return yield* HttpServerResponse.json(node);
+        }
+
+        // GetSystemTable reads the bound system table's status (injected
+        // type): proves the op and its grant.
+        if (request.method === "GET" && pathname === "/system-table") {
+          const table = yield* getSystemTable();
+          return yield* HttpServerResponse.json({
+            type: table.SystemTableType,
+            status: table.Status,
+            tableArn: table.TableArn,
+          });
+        }
+
         return yield* HttpServerResponse.json(
           { error: "Not found", method: request.method, pathname },
           { status: 404 },
@@ -336,6 +415,9 @@ export default GlueTestFunction.make(
         Glue.BatchUpdatePartitionHttp,
         Glue.DeletePartitionHttp,
         Glue.BatchDeletePartitionHttp,
+        Glue.PostLineageEventHttp,
+        Glue.GetLineageNodeHttp,
+        Glue.GetSystemTableHttp,
       ),
     ),
   ),

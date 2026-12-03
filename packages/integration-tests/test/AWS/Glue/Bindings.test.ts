@@ -8,7 +8,13 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
-import GlueTestFunctionLive, { GlueTestFunction } from "./handler";
+import GlueTestFunctionLive, {
+  GlueTestFunction,
+  LINEAGE_INPUT,
+  LINEAGE_JOB,
+  LINEAGE_NAMESPACE,
+  LINEAGE_OUTPUT,
+} from "./handler";
 
 const testOptions = { providers: AWS.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -122,10 +128,10 @@ describe.sequential(
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
     describe("binding registration", () => {
-      test.provider("all twenty capabilities initialize in the runtime", () =>
+      test.provider("all twenty-three capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(20);
+          expect(response.bound).toHaveLength(23);
         }),
       );
     });
@@ -244,6 +250,81 @@ describe.sequential(
             expect(response.remaining).toBe(0);
           }),
         { timeout: 120_000 },
+      );
+    });
+
+    describe("PostLineageEvent / GetLineageNode", () => {
+      type LineageNode = {
+        tag: "Ok" | "EntityNotFoundException";
+        id: string;
+        typeName: string;
+        sourceIdentifier: string;
+        eventTimestamp: string;
+        upstream: string[];
+        downstream: string[];
+      };
+      const node = (identifier: string) =>
+        getJson(`/lineage-node?identifier=${encodeURIComponent(identifier)}`).pipe(
+          Effect.map((response) => response as LineageNode),
+        );
+
+      test.provider(
+        "posts a run and reads the job with its input and output datasets",
+        () =>
+          Effect.gen(function* () {
+            const posted = (yield* postJson("/lineage")) as {
+              eventTime: string;
+              malformed: string;
+            };
+            expect(posted.malformed).toBe("InvalidInputException");
+
+            // The graph keeps the nodes of earlier runs, so wait until the
+            // job node carries this run's event time (stored to the second).
+            const since = Math.floor(Date.parse(posted.eventTime) / 1000) * 1000;
+            const job = yield* node(`${LINEAGE_NAMESPACE}.${LINEAGE_JOB}`).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (n) => n.tag === "Ok" && Date.parse(n.eventTimestamp) >= since,
+                times: 24,
+              }),
+            );
+            expect(job).toMatchObject({ tag: "Ok", typeName: "JobLineageNode" });
+
+            const input = yield* node(`${LINEAGE_NAMESPACE}/${LINEAGE_INPUT}`);
+            const output = yield* node(`${LINEAGE_NAMESPACE}/${LINEAGE_OUTPUT}`);
+            expect(input).toMatchObject({ tag: "Ok", typeName: "DatasetLineageNode" });
+            expect(output).toMatchObject({ tag: "Ok", typeName: "DatasetLineageNode" });
+            expect(job.upstream).toContain(input.id);
+            expect(job.downstream).toContain(output.id);
+            expect(output.upstream).toContain(job.id);
+
+            // A node id addresses the same node as its source identifier.
+            const byId = yield* node(job.id);
+            expect(byId.sourceIdentifier).toBe(`${LINEAGE_NAMESPACE}.${LINEAGE_JOB}`);
+          }),
+        { timeout: 180_000 },
+      );
+
+      test.provider("a node that doesn't exist is the typed not-found", () =>
+        Effect.gen(function* () {
+          const missing = yield* node(`${LINEAGE_NAMESPACE}.missing-job`);
+          expect(missing.tag).toBe("EntityNotFoundException");
+        }),
+      );
+    });
+
+    describe("GetSystemTable", () => {
+      test.provider("reads the bound system table's live status", () =>
+        Effect.gen(function* () {
+          const response = (yield* getJson("/system-table")) as {
+            type: string;
+            status: string;
+            tableArn: string;
+          };
+          expect(response.type).toBe("GLUE_SESSIONS");
+          expect(response.status).toBe("ACTIVE");
+          expect(response.tableArn).toContain(":bucket/aws-glue/table/");
+        }),
       );
     });
 

@@ -17,7 +17,13 @@ const sharedStack = Core.scratchStack(testOptions, "LakeFormationBindings");
 // over 60s on a fresh deploy.
 const readinessPolicy = Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(75)]);
 
+// The fixture adds its role to the account's data lake settings, a
+// read-modify-write that LakeFormation.test.ts also performs, so the deploy
+// and destroy take the label those cases hold.
+const SETTINGS_LOCK = "aws:lakeformation-data-lake-settings";
+
 let baseUrl: string;
+let functionRoleArn: string;
 
 class TransientUpstream extends Data.TaggedError("TransientUpstream")<{
   readonly status: number;
@@ -64,14 +70,22 @@ describe.sequential(
         yield* sharedStack.destroy();
 
         yield* Effect.logInfo("LakeFormation test setup: deploying fixture");
-        const { functionUrl } = yield* sharedStack.deploy(
+        const { functionUrl, roleArn } = yield* sharedStack.deploy(
           Effect.gen(function* () {
-            return yield* LakeFormationTestFunction;
+            const fn = yield* LakeFormationTestFunction;
+            // AnalyzeAccess answers only data lake administrators and
+            // read-only administrators. The settings resource adds the
+            // function's role and removes it again on destroy.
+            yield* AWS.LakeFormation.DataLakeSettings("BindingsSettings", {
+              readOnlyAdmins: [fn.roleArn],
+            });
+            return { functionUrl: fn.functionUrl, roleArn: fn.roleArn };
           }).pipe(Effect.provide(LakeFormationTestFunctionLive)),
         );
 
         expect(functionUrl).toBeTruthy();
         baseUrl = functionUrl!.replace(/\/+$/, "");
+        functionRoleArn = roleArn;
 
         const readinessUrl = `${baseUrl}/bindings`;
         yield* HttpClient.get(readinessUrl).pipe(
@@ -86,16 +100,16 @@ describe.sequential(
           Effect.retry({ schedule: readinessPolicy }),
         );
       }),
-      { timeout: 240_000 },
+      { timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
 
-    afterAll(sharedStack.destroy(), { timeout: 120_000 });
+    afterAll(sharedStack.destroy(), { timeout: 120_000, exclusive: SETTINGS_LOCK });
 
     describe("binding registration", () => {
-      test.provider("all 11 capabilities initialize in the runtime", (_stack) =>
+      test.provider("all 12 capabilities initialize in the runtime", (_stack) =>
         Effect.gen(function* () {
           const response = yield* getJson("/bindings");
-          expect((response as any).bound).toHaveLength(11);
+          expect((response as any).bound).toHaveLength(12);
         }),
       );
     });
@@ -246,6 +260,45 @@ describe.sequential(
             ]).toContain(response.tag);
           }),
         { timeout: 60_000 },
+      );
+    });
+
+    describe("AnalyzeAccess", () => {
+      test.provider(
+        "returns the function role's effective access on the catalog, a database and a table",
+        (_stack) =>
+          Effect.gen(function* () {
+            // A just-added read-only administrator and a just-attached
+            // policy are refused for a few seconds, with the typed
+            // AccessDeniedException.
+            const response = (yield* getJson(
+              `/analyze-access?principal=${encodeURIComponent(functionRoleArn)}`,
+            ).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (r) => (r as { tag: string }).tag === "Ok",
+                times: 12,
+              }),
+            )) as { tag: string; principal: string; actions: string[]; grants: number };
+            // A read-only administrator can describe every database.
+            expect(response).toMatchObject({ tag: "Ok", principal: functionRoleArn });
+            expect(response.actions).toContain("DESCRIBE");
+            expect(response.grants).toBeGreaterThan(0);
+
+            // The table and the catalog itself resolve through the same
+            // binding grant.
+            for (const on of ["table", "catalog"]) {
+              const scoped = yield* getJson(
+                `/analyze-access?on=${on}&principal=${encodeURIComponent(functionRoleArn)}`,
+              );
+              expect({ on, ...(scoped as object) }).toMatchObject({
+                on,
+                tag: "Ok",
+                principal: functionRoleArn,
+              });
+            }
+          }),
+        { timeout: 120_000 },
       );
     });
 
