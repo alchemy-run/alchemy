@@ -1,0 +1,1946 @@
+{
+  "seconds": 60,
+  "depths": 10,
+  "models": [
+    {
+      "model": "Ladder",
+      "proofs": {
+        "millis": 178,
+        "rules": 1,
+        "standing": {
+          "checked": 1
+        },
+        "unproved": ["Ladder.NobodyReachesTheTop"],
+        "solver": {
+          "asked": 4,
+          "remembered": 2,
+          "millis": 88
+        },
+        "megabytes": 368
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 178,
+          "sequences": 2,
+          "states": 2,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 4,
+            "remembered": 2,
+            "millis": 88
+          },
+          "megabytes": 372
+        },
+        {
+          "depth": 2,
+          "millis": 181,
+          "sequences": 8,
+          "states": 10,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 4,
+            "remembered": 2,
+            "millis": 88
+          },
+          "megabytes": 370
+        },
+        {
+          "depth": 3,
+          "millis": 197,
+          "sequences": 32,
+          "states": 42,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 12,
+            "remembered": 8,
+            "millis": 100
+          },
+          "megabytes": 370
+        },
+        {
+          "depth": 4,
+          "millis": 268,
+          "sequences": 128,
+          "states": 170,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 44,
+            "remembered": 36,
+            "millis": 156
+          },
+          "megabytes": 392
+        },
+        {
+          "depth": 5,
+          "millis": 371,
+          "sequences": 512,
+          "states": 682,
+          "complete": 5,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NobodyReachesTheTop",
+              "steps": 5
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 174,
+            "remembered": 156,
+            "millis": 221
+          },
+          "megabytes": 434
+        },
+        {
+          "depth": 6,
+          "millis": 582,
+          "sequences": 2048,
+          "states": 2730,
+          "complete": 6,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NobodyReachesTheTop",
+              "steps": 5
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 686,
+            "remembered": 653,
+            "millis": 298
+          },
+          "megabytes": 463
+        },
+        {
+          "depth": 7,
+          "millis": 1292,
+          "sequences": 8192,
+          "states": 10922,
+          "complete": 7,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NobodyReachesTheTop",
+              "steps": 5
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 2734,
+            "remembered": 2669,
+            "millis": 519
+          },
+          "megabytes": 554
+        },
+        {
+          "depth": 8,
+          "millis": 3643,
+          "sequences": 32768,
+          "states": 43690,
+          "complete": 8,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NobodyReachesTheTop",
+              "steps": 5
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 10926,
+            "remembered": 10797,
+            "millis": 985
+          },
+          "megabytes": 858
+        },
+        {
+          "depth": 9,
+          "millis": 12499,
+          "sequences": 131072,
+          "states": 174762,
+          "complete": 9,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NobodyReachesTheTop",
+              "steps": 5
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 43694,
+            "remembered": 43437,
+            "millis": 2055
+          },
+          "megabytes": 1925
+        },
+        {
+          "depth": 10,
+          "millis": 47305,
+          "sequences": 524288,
+          "states": 699050,
+          "complete": 10,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NobodyReachesTheTop",
+              "steps": 5
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 174766,
+            "remembered": 174253,
+            "millis": 3937
+          },
+          "megabytes": 4645
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "NobodyReachesTheTop",
+          "depth": 5
+        }
+      ],
+      "stopped": "every depth to 10"
+    },
+    {
+      "model": "Tally",
+      "proofs": {
+        "millis": 198,
+        "rules": 1,
+        "standing": {
+          "checked": 1
+        },
+        "unproved": ["Tally.AnOpenRoundScoresTwo"],
+        "solver": {
+          "asked": 3,
+          "remembered": 1,
+          "millis": 95
+        },
+        "megabytes": 370
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 191,
+          "sequences": 2,
+          "states": 6,
+          "complete": 1,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "AnOpenRoundScoresTwo",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 7,
+            "remembered": 5,
+            "millis": 93
+          },
+          "megabytes": 366
+        },
+        {
+          "depth": 2,
+          "millis": 210,
+          "sequences": 10,
+          "states": 30,
+          "complete": 2,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "AnOpenRoundScoresTwo",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 9,
+            "remembered": 5,
+            "millis": 109
+          },
+          "megabytes": 367
+        },
+        {
+          "depth": 3,
+          "millis": 227,
+          "sequences": 14,
+          "states": 18,
+          "complete": 3,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "AnOpenRoundScoresTwo",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 17,
+            "remembered": 11,
+            "millis": 124
+          },
+          "megabytes": 366
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "AnOpenRoundScoresTwo",
+          "depth": 1
+        }
+      ],
+      "stopped": "nothing more after 3 commands"
+    },
+    {
+      "model": "Tickets",
+      "proofs": {
+        "millis": 192,
+        "rules": 1,
+        "standing": {
+          "checked": 1
+        },
+        "unproved": ["Tickets.OneTicketPerSeat"],
+        "solver": {
+          "asked": 3,
+          "remembered": 1,
+          "millis": 93
+        },
+        "megabytes": 347
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 211,
+          "sequences": 4,
+          "states": 10,
+          "complete": 1,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 5,
+            "remembered": 1,
+            "millis": 113
+          },
+          "megabytes": 367
+        },
+        {
+          "depth": 2,
+          "millis": 252,
+          "sequences": 42,
+          "states": 82,
+          "complete": 2,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 10,
+            "remembered": 2,
+            "millis": 136
+          },
+          "megabytes": 379
+        },
+        {
+          "depth": 3,
+          "millis": 481,
+          "sequences": 57,
+          "states": 32,
+          "complete": 3,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 48,
+            "remembered": 2,
+            "millis": 359
+          },
+          "megabytes": 412
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "OneTicketPerSeat",
+          "depth": 1
+        }
+      ],
+      "stopped": "nothing more after 3 commands"
+    },
+    {
+      "model": "Booth",
+      "proofs": {
+        "millis": 196,
+        "rules": 1,
+        "standing": {
+          "checked": 1
+        },
+        "unproved": ["Booth.OneTicketPerSeat"],
+        "solver": {
+          "asked": 4,
+          "remembered": 1,
+          "millis": 97
+        },
+        "megabytes": 370
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 233,
+          "sequences": 12,
+          "states": 22,
+          "complete": 1,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 8,
+            "remembered": 1,
+            "millis": 124
+          },
+          "megabytes": 369
+        },
+        {
+          "depth": 2,
+          "millis": 316,
+          "sequences": 99,
+          "states": 162,
+          "complete": 2,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 19,
+            "remembered": 3,
+            "millis": 156
+          },
+          "megabytes": 415
+        },
+        {
+          "depth": 3,
+          "millis": 707,
+          "sequences": 126,
+          "states": 54,
+          "complete": 3,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 106,
+            "remembered": 3,
+            "millis": 531
+          },
+          "megabytes": 431
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "OneTicketPerSeat",
+          "depth": 1
+        }
+      ],
+      "stopped": "nothing more after 3 commands"
+    },
+    {
+      "model": "Booking",
+      "proofs": {
+        "millis": 193,
+        "rules": 1,
+        "standing": {
+          "checked": 1
+        },
+        "unproved": ["Booking.OneTicketPerSeat"],
+        "solver": {
+          "asked": 3,
+          "remembered": 1,
+          "millis": 94
+        },
+        "megabytes": 365
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 218,
+          "sequences": 6,
+          "states": 14,
+          "complete": 1,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 6,
+            "remembered": 1,
+            "millis": 119
+          },
+          "megabytes": 369
+        },
+        {
+          "depth": 2,
+          "millis": 294,
+          "sequences": 63,
+          "states": 116,
+          "complete": 2,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 13,
+            "remembered": 3,
+            "millis": 145
+          },
+          "megabytes": 397
+        },
+        {
+          "depth": 3,
+          "millis": 582,
+          "sequences": 90,
+          "states": 54,
+          "complete": 3,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "OneTicketPerSeat",
+              "steps": 3
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 70,
+            "remembered": 3,
+            "millis": 444
+          },
+          "megabytes": 395
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "OneTicketPerSeat",
+          "depth": 1
+        }
+      ],
+      "stopped": "nothing more after 3 commands"
+    },
+    {
+      "model": "Chores",
+      "proofs": {
+        "millis": 222,
+        "rules": 1,
+        "standing": {
+          "checked": 1
+        },
+        "unproved": ["Chores.EveryChoreIsDropped"],
+        "solver": {
+          "asked": 8,
+          "remembered": 2,
+          "millis": 123
+        },
+        "megabytes": 366
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 218,
+          "sequences": 2,
+          "states": 3,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 8,
+            "remembered": 2,
+            "millis": 121
+          },
+          "megabytes": 370
+        },
+        {
+          "depth": 2,
+          "millis": 263,
+          "sequences": 10,
+          "states": 11,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 16,
+            "remembered": 2,
+            "millis": 162
+          },
+          "megabytes": 369
+        },
+        {
+          "depth": 3,
+          "millis": 310,
+          "sequences": 20,
+          "states": 24,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 26,
+            "remembered": 6,
+            "millis": 203
+          },
+          "megabytes": 377
+        },
+        {
+          "depth": 4,
+          "millis": 370,
+          "sequences": 45,
+          "states": 50,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 43,
+            "remembered": 12,
+            "millis": 260
+          },
+          "megabytes": 373
+        },
+        {
+          "depth": 5,
+          "millis": 429,
+          "sequences": 72,
+          "states": 64,
+          "complete": 5,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 50,
+            "remembered": 16,
+            "millis": 312
+          },
+          "megabytes": 379
+        },
+        {
+          "depth": 6,
+          "millis": 421,
+          "sequences": 92,
+          "states": 74,
+          "complete": 6,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 60,
+            "remembered": 23,
+            "millis": 304
+          },
+          "megabytes": 388
+        },
+        {
+          "depth": 7,
+          "millis": 513,
+          "sequences": 102,
+          "states": 74,
+          "complete": 7,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 70,
+            "remembered": 23,
+            "millis": 388
+          },
+          "megabytes": 388
+        }
+      ],
+      "reach": 10,
+      "breaks": [],
+      "stopped": "nothing more after 7 commands"
+    },
+    {
+      "model": "Club",
+      "proofs": {
+        "millis": 1735,
+        "rules": 2,
+        "standing": {
+          "proved": 2
+        },
+        "unproved": [],
+        "solver": {
+          "asked": 775,
+          "remembered": 245,
+          "millis": 1495
+        },
+        "megabytes": 453
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 1744,
+          "sequences": 2,
+          "states": 1,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 775,
+            "remembered": 245,
+            "millis": 1504
+          },
+          "megabytes": 471
+        },
+        {
+          "depth": 2,
+          "millis": 1724,
+          "sequences": 11,
+          "states": 4,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 779,
+            "remembered": 245,
+            "millis": 1490
+          },
+          "megabytes": 451
+        },
+        {
+          "depth": 3,
+          "millis": 1790,
+          "sequences": 35,
+          "states": 11,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 781,
+            "remembered": 245,
+            "millis": 1544
+          },
+          "megabytes": 456
+        },
+        {
+          "depth": 4,
+          "millis": 1802,
+          "sequences": 111,
+          "states": 27,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 789,
+            "remembered": 245,
+            "millis": 1552
+          },
+          "megabytes": 452
+        },
+        {
+          "depth": 5,
+          "millis": 1953,
+          "sequences": 273,
+          "states": 69,
+          "complete": 5,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 807,
+            "remembered": 245,
+            "millis": 1690
+          },
+          "megabytes": 455
+        },
+        {
+          "depth": 6,
+          "millis": 2312,
+          "sequences": 763,
+          "states": 165,
+          "complete": 6,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 855,
+            "remembered": 245,
+            "millis": 2010
+          },
+          "megabytes": 471
+        },
+        {
+          "depth": 7,
+          "millis": 3057,
+          "sequences": 1761,
+          "states": 417,
+          "complete": 7,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 963,
+            "remembered": 245,
+            "millis": 2698
+          },
+          "megabytes": 485
+        },
+        {
+          "depth": 8,
+          "millis": 5134,
+          "sequences": 4759,
+          "states": 993,
+          "complete": 8,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 1251,
+            "remembered": 245,
+            "millis": 4622
+          },
+          "megabytes": 527
+        },
+        {
+          "depth": 9,
+          "millis": 9909,
+          "sequences": 10789,
+          "states": 2505,
+          "complete": 9,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 1899,
+            "remembered": 245,
+            "millis": 9053
+          },
+          "megabytes": 594
+        },
+        {
+          "depth": 10,
+          "millis": 24487,
+          "sequences": 28883,
+          "states": 5961,
+          "complete": 10,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 3627,
+            "remembered": 245,
+            "millis": 22695
+          },
+          "megabytes": 658
+        }
+      ],
+      "reach": 10,
+      "breaks": [],
+      "stopped": "every depth to 10"
+    },
+    {
+      "model": "Kiosk",
+      "proofs": {
+        "millis": 233,
+        "rules": 2,
+        "standing": {
+          "proved": 1,
+          "unreached": 1
+        },
+        "unproved": [],
+        "solver": {
+          "asked": 11,
+          "remembered": 2,
+          "millis": 130
+        },
+        "megabytes": 369
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 225,
+          "sequences": 2,
+          "states": 1,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 11,
+            "remembered": 2,
+            "millis": 127
+          },
+          "megabytes": 369
+        },
+        {
+          "depth": 2,
+          "millis": 240,
+          "sequences": 5,
+          "states": 4,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 15,
+            "remembered": 4,
+            "millis": 140
+          },
+          "megabytes": 370
+        },
+        {
+          "depth": 3,
+          "millis": 250,
+          "sequences": 14,
+          "states": 13,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 17,
+            "remembered": 5,
+            "millis": 148
+          },
+          "megabytes": 370
+        },
+        {
+          "depth": 4,
+          "millis": 279,
+          "sequences": 41,
+          "states": 43,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 26,
+            "remembered": 10,
+            "millis": 172
+          },
+          "megabytes": 372
+        },
+        {
+          "depth": 5,
+          "millis": 377,
+          "sequences": 131,
+          "states": 143,
+          "complete": 5,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 56,
+            "remembered": 32,
+            "millis": 255
+          },
+          "megabytes": 407
+        },
+        {
+          "depth": 6,
+          "millis": 545,
+          "sequences": 431,
+          "states": 493,
+          "complete": 6,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 156,
+            "remembered": 116,
+            "millis": 381
+          },
+          "megabytes": 438
+        },
+        {
+          "depth": 7,
+          "millis": 837,
+          "sequences": 1481,
+          "states": 1718,
+          "complete": 7,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 506,
+            "remembered": 434,
+            "millis": 572
+          },
+          "megabytes": 455
+        },
+        {
+          "depth": 8,
+          "millis": 1703,
+          "sequences": 5156,
+          "states": 6128,
+          "complete": 8,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 1731,
+            "remembered": 1595,
+            "millis": 1102
+          },
+          "megabytes": 572
+        },
+        {
+          "depth": 9,
+          "millis": 3861,
+          "sequences": 18386,
+          "states": 22004,
+          "complete": 9,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 6141,
+            "remembered": 5877,
+            "millis": 2077
+          },
+          "megabytes": 814
+        },
+        {
+          "depth": 10,
+          "millis": 10094,
+          "sequences": 66014,
+          "states": 80216,
+          "complete": 10,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 22017,
+            "remembered": 21497,
+            "millis": 4149
+          },
+          "megabytes": 1306
+        }
+      ],
+      "reach": 10,
+      "breaks": [],
+      "stopped": "every depth to 10"
+    },
+    {
+      "model": "Mall",
+      "proofs": {
+        "millis": 222,
+        "rules": 4,
+        "standing": {
+          "checked": 4
+        },
+        "unproved": [
+          "Mall.TakingsAreTheSales",
+          "Mall.BestIsAtLeastNow",
+          "Mall.EverySaleHasAReceipt",
+          "Mall.TakingsNeverFall"
+        ],
+        "solver": {
+          "asked": 8,
+          "remembered": 0,
+          "millis": 120
+        },
+        "megabytes": 368
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 221,
+          "sequences": 6,
+          "states": 4,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 8,
+            "remembered": 0,
+            "millis": 119
+          },
+          "megabytes": 373
+        },
+        {
+          "depth": 2,
+          "millis": 353,
+          "sequences": 27,
+          "states": 20,
+          "complete": 2,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "TakingsNeverFall",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 30,
+            "remembered": 0,
+            "millis": 234
+          },
+          "megabytes": 399
+        },
+        {
+          "depth": 3,
+          "millis": 417,
+          "sequences": 55,
+          "states": 27,
+          "complete": 3,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "TakingsNeverFall",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 55,
+            "remembered": 0,
+            "millis": 288
+          },
+          "megabytes": 393
+        },
+        {
+          "depth": 4,
+          "millis": 493,
+          "sequences": 74,
+          "states": 17,
+          "complete": 4,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "TakingsNeverFall",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 68,
+            "remembered": 0,
+            "millis": 357
+          },
+          "megabytes": 396
+        },
+        {
+          "depth": 5,
+          "millis": 542,
+          "sequences": 92,
+          "states": 16,
+          "complete": 5,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "TakingsNeverFall",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 74,
+            "remembered": 0,
+            "millis": 403
+          },
+          "megabytes": 400
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "TakingsNeverFall",
+          "depth": 2
+        }
+      ],
+      "stopped": "nothing more after 5 commands"
+    },
+    {
+      "model": "Roster",
+      "proofs": {
+        "millis": 267,
+        "rules": 2,
+        "standing": {
+          "proved": 1,
+          "reached": 1
+        },
+        "unproved": [],
+        "solver": {
+          "asked": 14,
+          "remembered": 4,
+          "millis": 162
+        },
+        "megabytes": 386
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 245,
+          "sequences": 3,
+          "states": 1,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 14,
+            "remembered": 4,
+            "millis": 143
+          },
+          "megabytes": 369
+        },
+        {
+          "depth": 2,
+          "millis": 272,
+          "sequences": 7,
+          "states": 3,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 18,
+            "remembered": 4,
+            "millis": 170
+          },
+          "megabytes": 375
+        },
+        {
+          "depth": 3,
+          "millis": 279,
+          "sequences": 15,
+          "states": 7,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 19,
+            "remembered": 4,
+            "millis": 175
+          },
+          "megabytes": 371
+        },
+        {
+          "depth": 4,
+          "millis": 314,
+          "sequences": 31,
+          "states": 15,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 23,
+            "remembered": 4,
+            "millis": 207
+          },
+          "megabytes": 375
+        },
+        {
+          "depth": 5,
+          "millis": 370,
+          "sequences": 63,
+          "states": 31,
+          "complete": 5,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 31,
+            "remembered": 4,
+            "millis": 257
+          },
+          "megabytes": 377
+        },
+        {
+          "depth": 6,
+          "millis": 497,
+          "sequences": 127,
+          "states": 63,
+          "complete": 6,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 47,
+            "remembered": 4,
+            "millis": 373
+          },
+          "megabytes": 392
+        },
+        {
+          "depth": 7,
+          "millis": 853,
+          "sequences": 255,
+          "states": 127,
+          "complete": 7,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 79,
+            "remembered": 4,
+            "millis": 708
+          },
+          "megabytes": 417
+        },
+        {
+          "depth": 8,
+          "millis": 1336,
+          "sequences": 511,
+          "states": 255,
+          "complete": 8,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 143,
+            "remembered": 4,
+            "millis": 1158
+          },
+          "megabytes": 422
+        },
+        {
+          "depth": 9,
+          "millis": 2390,
+          "sequences": 1023,
+          "states": 511,
+          "complete": 9,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 271,
+            "remembered": 4,
+            "millis": 2164
+          },
+          "megabytes": 431
+        },
+        {
+          "depth": 10,
+          "millis": 4839,
+          "sequences": 2047,
+          "states": 1023,
+          "complete": 10,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 527,
+            "remembered": 4,
+            "millis": 4502
+          },
+          "megabytes": 477
+        }
+      ],
+      "reach": 10,
+      "breaks": [],
+      "stopped": "every depth to 10"
+    },
+    {
+      "model": "Safe",
+      "proofs": {
+        "millis": 523,
+        "rules": 2,
+        "standing": {
+          "proved": 2
+        },
+        "unproved": [],
+        "solver": {
+          "asked": 37,
+          "remembered": 1,
+          "millis": 324
+        },
+        "megabytes": 532
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 293,
+          "sequences": 6,
+          "states": 2,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 22,
+            "remembered": 1,
+            "millis": 184
+          },
+          "megabytes": 373
+        },
+        {
+          "depth": 2,
+          "millis": 307,
+          "sequences": 28,
+          "states": 12,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 26,
+            "remembered": 1,
+            "millis": 197
+          },
+          "megabytes": 374
+        },
+        {
+          "depth": 3,
+          "millis": 401,
+          "sequences": 127,
+          "states": 65,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 35,
+            "remembered": 1,
+            "millis": 280
+          },
+          "megabytes": 400
+        },
+        {
+          "depth": 4,
+          "millis": 702,
+          "sequences": 611,
+          "states": 319,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 89,
+            "remembered": 1,
+            "millis": 537
+          },
+          "megabytes": 424
+        },
+        {
+          "depth": 5,
+          "millis": 2448,
+          "sequences": 3119,
+          "states": 1651,
+          "complete": 5,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 353,
+            "remembered": 1,
+            "millis": 2126
+          },
+          "megabytes": 483
+        },
+        {
+          "depth": 6,
+          "millis": 12103,
+          "sequences": 16671,
+          "states": 8907,
+          "complete": 6,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 1721,
+            "remembered": 1,
+            "millis": 11032
+          },
+          "megabytes": 624
+        }
+      ],
+      "reach": 6,
+      "breaks": [],
+      "stopped": "7 commands: over 60s"
+    },
+    {
+      "model": "Shop",
+      "proofs": {
+        "millis": 280,
+        "rules": 4,
+        "standing": {
+          "checked": 2,
+          "broken": 2
+        },
+        "unproved": ["Shop.OnlyBigOrdersAreHeld", "Shop.SpendIsTheTotal"],
+        "solver": {
+          "asked": 15,
+          "remembered": 1,
+          "millis": 157
+        },
+        "megabytes": 382
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 325,
+          "sequences": 22,
+          "states": 36,
+          "complete": 1,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NoOrderIsBig",
+              "steps": 1
+            },
+            {
+              "name": "NoOrderIsHeld",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 27,
+            "remembered": 1,
+            "millis": 190
+          },
+          "megabytes": 383
+        },
+        {
+          "depth": 2,
+          "millis": 2812,
+          "sequences": 812,
+          "states": 1418,
+          "complete": 2,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NoOrderIsBig",
+              "steps": 1
+            },
+            {
+              "name": "NoOrderIsHeld",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 799,
+            "remembered": 1,
+            "millis": 2284
+          },
+          "megabytes": 490
+        },
+        {
+          "depth": 3,
+          "millis": 3628,
+          "sequences": 912,
+          "states": 198,
+          "complete": 3,
+          "truncated": false,
+          "broken": [
+            {
+              "name": "NoOrderIsBig",
+              "steps": 1
+            },
+            {
+              "name": "NoOrderIsHeld",
+              "steps": 2
+            }
+          ],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 899,
+            "remembered": 1,
+            "millis": 3042
+          },
+          "megabytes": 474
+        }
+      ],
+      "reach": 10,
+      "breaks": [
+        {
+          "name": "NoOrderIsBig",
+          "depth": 1
+        },
+        {
+          "name": "NoOrderIsHeld",
+          "depth": 1
+        }
+      ],
+      "stopped": "nothing more after 3 commands"
+    },
+    {
+      "model": "Tills",
+      "proofs": {
+        "millis": 295,
+        "rules": 3,
+        "standing": {
+          "proved": 2,
+          "checked": 1
+        },
+        "unproved": ["Tills.HoldsWhatWasStocked"],
+        "solver": {
+          "asked": 25,
+          "remembered": 1,
+          "millis": 188
+        },
+        "megabytes": 377
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 321,
+          "sequences": 8,
+          "states": 4,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 25,
+            "remembered": 1,
+            "millis": 215
+          },
+          "megabytes": 383
+        },
+        {
+          "depth": 2,
+          "millis": 386,
+          "sequences": 36,
+          "states": 27,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 44,
+            "remembered": 1,
+            "millis": 263
+          },
+          "megabytes": 384
+        },
+        {
+          "depth": 3,
+          "millis": 798,
+          "sequences": 176,
+          "states": 124,
+          "complete": 3,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 138,
+            "remembered": 1,
+            "millis": 623
+          },
+          "megabytes": 442
+        },
+        {
+          "depth": 4,
+          "millis": 2738,
+          "sequences": 932,
+          "states": 644,
+          "complete": 4,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 632,
+            "remembered": 1,
+            "millis": 2362
+          },
+          "megabytes": 487
+        },
+        {
+          "depth": 5,
+          "millis": 15008,
+          "sequences": 5272,
+          "states": 3634,
+          "complete": 5,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 3438,
+            "remembered": 1,
+            "millis": 13509
+          },
+          "megabytes": 579
+        }
+      ],
+      "reach": 5,
+      "breaks": [],
+      "stopped": "6 commands: over 60s"
+    },
+    {
+      "model": "Bank",
+      "proofs": {
+        "millis": 6268,
+        "rules": 16,
+        "standing": {
+          "proved": 11,
+          "checked": 4,
+          "unreached": 1
+        },
+        "unproved": [
+          "Bank.TransfersLoseNoMoney",
+          "Bank.NoTransferLeftPending",
+          "Bank.LedgerIsGivenEveryDeposit",
+          "Bank.EveryTransferEnds"
+        ],
+        "solver": {
+          "asked": 1787,
+          "remembered": 207,
+          "millis": 5540
+        },
+        "megabytes": 626
+      },
+      "searches": [
+        {
+          "depth": 1,
+          "millis": 5090,
+          "sequences": 130,
+          "states": 113,
+          "complete": 1,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 1610,
+            "remembered": 203,
+            "millis": 4584
+          },
+          "megabytes": 505
+        },
+        {
+          "depth": 2,
+          "millis": 17991,
+          "sequences": 11341,
+          "states": 8922,
+          "complete": 2,
+          "truncated": false,
+          "broken": [],
+          "unread": 0,
+          "undecided": 0,
+          "disagreements": 0,
+          "solver": {
+            "asked": 7364,
+            "remembered": 2794,
+            "millis": 13560
+          },
+          "megabytes": 772
+        }
+      ],
+      "reach": 2,
+      "breaks": [],
+      "stopped": "3 commands: over 60s"
+    }
+  ]
+}

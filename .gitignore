@@ -110,3 +110,4 @@ build:*
 .pkg
 # formal-effect's conformance tests write each table as a file of functions while they run.
 packages/formal-effect/test/conformance/*.generated.ts
+packages/domain/bench/latest.json

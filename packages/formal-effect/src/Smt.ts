@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -208,6 +209,25 @@ export interface Solver {
   readonly check: (query: Query) => Effect.Effect<Answer, SolverError>;
 }
 
+/** What the solvers made under it were asked, for whoever measures a run. */
+export interface Meter {
+  /** The questions asked. */
+  asked: number;
+  /** The ones asked before, and answered from memory. */
+  remembered: number;
+  /** The time the solver took over the rest, in milliseconds. */
+  millis: number;
+}
+
+/** A meter with nothing counted. */
+export const meter = (): Meter => ({ asked: 0, remembered: 0, millis: 0 });
+
+/** The meter a solver counts on: none, unless one is provided. */
+export const Metered = Context.Reference<Meter | undefined>(
+  "@alchemy.run/formal-effect/Smt/Metered",
+  { defaultValue: () => undefined },
+);
+
 /** A symbol without its quotes. */
 const bare = (text: string): string =>
   text.startsWith("|") && text.endsWith("|") ? text.slice(1, -1) : text;
@@ -303,6 +323,7 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
   // A fresh solver, fixed seeds and a limit of work, not time: the same text gets the same
   // answer. Paths ask the same question many times over, so it is asked once.
   const answered = new Map<string, Answer>();
+  const metered = yield* Effect.service(Metered);
 
   const check = Effect.fn(function* (query: Query) {
     const sorts = sortsOf(query.declarations);
@@ -363,7 +384,12 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
     });
 
     const known = answered.get(text);
-    if (known) return known;
+    if (metered) metered.asked++;
+    if (known) {
+      if (metered) metered.remembered++;
+      return known;
+    }
+    const began = metered ? performance.now() : 0;
     // A solver remembers what it was told to declare, so each query gets its own.
     const answer: Answer = yield* Effect.acquireUseRelease(
       call("z3 failed", text, () => {
@@ -374,6 +400,7 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
       ask,
       (handle) => Effect.sync(() => Z3.solver_dec_ref(context, handle)),
     );
+    if (metered) metered.millis += performance.now() - began;
     if (answered.size >= ANSWERED) answered.clear();
     answered.set(text, answer);
     return answer;
