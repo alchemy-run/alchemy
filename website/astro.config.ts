@@ -884,7 +884,20 @@ export default defineConfig({
             },
             {
               label: "Observability",
-              items: [{ label: "CloudWatch", link: "/aws/observability/cloudwatch" }],
+              items: [
+                { label: "Overview", link: "/aws/observability/overview" },
+                { label: "CloudWatch", link: "/aws/observability/cloudwatch" },
+                { label: "Logs", link: "/aws/observability/logs" },
+                { label: "OpenTelemetry", link: "/aws/observability/opentelemetry" },
+                { label: "Traces", link: "/aws/observability/traces" },
+                { label: "SLOs", link: "/aws/observability/slos" },
+                { label: "CloudWatch Omni", link: "/aws/observability/omni" },
+                {
+                  label: "Canaries & real-user monitoring",
+                  link: "/aws/observability/canaries-and-rum",
+                },
+                { label: "Prometheus & Grafana", link: "/aws/observability/prometheus-grafana" },
+              ],
             },
             {
               label: "Frontend",

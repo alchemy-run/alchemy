@@ -120,12 +120,7 @@ const endpoint = (service: string, signal: string) =>
  *       }),
  *     };
  *   }).pipe(
- *     Effect.provide(
- *       Layer.mergeAll(
- *         AWS.Lambda.FunctionBinding,
- *         AWS.CloudWatch.Telemetry({ metrics: true, logs: stream }),
- *       ),
- *     ),
+ *     Effect.provide(AWS.CloudWatch.Telemetry({ metrics: true, logs: stream })),
  *   ),
  * );
  * ```

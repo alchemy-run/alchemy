@@ -1,31 +1,18 @@
 ---
 title: CloudWatch
-description: How CloudWatch collects logs and metrics from every AWS service, and how alarms and dashboards declared next to your resources watch them.
+description: How CloudWatch collects metrics from every AWS service, how alarms and dashboards declared next to your resources watch them, and how one account sees every other account's telemetry.
 ---
 
 import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
 
-CloudWatch is where AWS reports on itself. Every service publishes **metrics** to it without being asked: a Function's invocations and errors, a Queue's depth, a Table's throttled requests. Every Function writes its **logs** to it. **Alarms** watch metrics and tell you when something crosses a line, and **dashboards** put the metrics you care about on one screen.
+CloudWatch is where AWS reports on itself. Every service publishes **metrics** to it without being asked: a Function's invocations and errors, a Queue's depth, a Table's throttled requests. Every Function writes its [logs](/aws/observability/logs) to it. **Alarms** watch metrics and tell you when something crosses a line, and **dashboards** put the metrics you care about on one screen.
 
 ## Metrics come from every service
 
 A **metric** is a series of numbers over time, identified by a **namespace**, a name and **dimensions**. Lambda reports `Errors` in the `AWS/Lambda` namespace, with a `FunctionName` dimension for each Function. SQS reports `ApproximateNumberOfMessagesVisible` per `QueueName`.
 
-You don't publish these. They exist as soon as the resource does, so an alarm or a dashboard can watch them from the first deploy.
-
-## Logs go to log groups
-
-Everything a Function writes to its output lands in a **log group** named after it, `/aws/lambda/<name>`. ECS tasks get a log group too. Set how long they're kept on the runtime, or they're kept forever:
-
-```typescript title="src/api.ts"
-{ main: import.meta.url, logging: { retention: "2 weeks" } }
-```
-
-Read a runtime's logs from your terminal:
-
-```sh
-alchemy logs Api --tail
-```
+You don't publish these. They exist as soon as the resource does, so an alarm or a dashboard can watch them from the first deploy. Metrics your own code reports go through [OpenTelemetry](/aws/observability/opentelemetry).
 
 ## Alarm on a metric
 
@@ -85,6 +72,19 @@ const errors = yield* AWS.CloudWatch.Alarm("ApiErrors", {
 
 Because alarms are declared in the Stack, each stage gets its own. Point production's at a pager and every other stage's at nothing.
 
+## Combine alarms
+
+One failure often trips several alarms at once. A **composite alarm** combines their states with a rule, so you're paged once:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.CloudWatch.CompositeAlarm("ApiUnhealthy", {
+  AlarmRule: Output.interpolate`ALARM("${errors.alarmName}") OR ALARM("${latency.alarmName}")`,
+  AlarmActions: [alerts.topicArn],
+});
+```
+
+Alarm names are generated per stage, so build the rule from each alarm's `alarmName`.
+
 ## Put metrics on a dashboard
 
 A **dashboard** is a grid of widgets. Its body is a plain object, built from the Function's name once it's known:
@@ -116,19 +116,53 @@ yield* AWS.CloudWatch.Dashboard("Api", {
 
 Widgets can also show text, a grid of alarm states, or a Logs Insights query. A change to a dashboard is a change in a pull request, reviewed like any other.
 
-## Combine alarms
+## See every account from one
 
-One failure often trips several alarms at once. A **composite alarm** combines their states with a rule, so you're paged once:
+Each account's CloudWatch holds only that account's telemetry. With **cross-account observability**, one monitoring account sees the metrics and log groups of the others. The monitoring account creates a **sink**, and each source account creates a **link** to it:
+
+<Tree
+  nodes={[
+    { id: "monitoring", label: "monitoring", type: "account", icon: "brand:aws" },
+    { id: "sink", label: "MonitoringSink", type: "OAM Sink", parent: "monitoring", icon: "eye", tone: "accent" },
+    { id: "prod", label: "prod", type: "account", icon: "brand:aws" },
+    { id: "prodlink", label: "ToMonitoring", type: "OAM Link", parent: "prod", icon: "link" },
+    { id: "staging", label: "staging", type: "account", icon: "brand:aws" },
+    { id: "staginglink", label: "ToMonitoring", type: "OAM Link", parent: "staging", icon: "link" },
+  ]}
+  areas={["monitoring monitoring", "prod staging"]}
+  links={[
+    { from: "prodlink", to: "sink", label: "shares" },
+    { from: "staginglink", to: "sink", label: "shares" },
+  ]}
+  caption="Each source account's link shares its metrics and log groups with the monitoring account's sink. Dashboards and alarms in the monitoring account can then use them."
+/>
+
+The monitoring account (`111122223333` here) declares the sink, with a policy naming the source accounts that may link to it:
 
 ```typescript title="alchemy.run.ts"
-yield* AWS.CloudWatch.CompositeAlarm("ApiUnhealthy", {
-  AlarmRule: Output.interpolate`ALARM("${errors.alarmName}") OR ALARM("${latency.alarmName}")`,
-  AlarmActions: [alerts.topicArn],
+const sink = yield* AWS.OAM.Sink("MonitoringSink", {
+  policy: {
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Principal: { AWS: ["222233334444", "333344445555"] },
+        Action: ["oam:CreateLink", "oam:UpdateLink"],
+        Resource: "*",
+      },
+    ],
+  },
 });
 ```
 
-Alarm names are generated per stage, so build the rule from each alarm's `alarmName`.
+Each source account's Stack links to it by the sink's ARN:
 
-## Your own telemetry
+```typescript title="alchemy.run.ts"
+yield* AWS.OAM.Link("ToMonitoring", {
+  labelTemplate: "$AccountName",
+  resourceTypes: ["AWS::CloudWatch::Metric", "AWS::Logs::LogGroup"],
+  sinkIdentifier: "arn:aws:oam:us-east-1:111122223333:sink/1c72e9ec-4d4a-4e1f-8d35-25d7c1c36e94",
+});
+```
 
-CloudWatch's built-in metrics describe your resources from the outside. To see inside your code, its spans, structured logs and custom metrics, export OpenTelemetry from your Effect program. See [Observability](/testing/observability), and [Axiom](/axiom) for a backend declared in the same Stack.
+See [Accounts and regions](/aws/accounts-and-regions) for deploying one Stack per account.
