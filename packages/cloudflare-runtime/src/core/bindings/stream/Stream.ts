@@ -142,9 +142,15 @@ export const StreamLive = Layer.effect(
         // The `StreamBinding` entrypoint, reached through the storage owner
         // (see `SharedStorage`). `videos` and `watermarks` return RPC
         // targets, which the registry proxy terminates and forwards.
+        // Preview URLs use the bound Worker's public URL when it has one,
+        // even when another runtime hosts the simulator.
+        const bindingProps = worker.publicUrl
+          ? { props: { json: JSON.stringify({ publicUrl: worker.publicUrl }) } }
+          : {};
         let streamService: WorkerdConfig.ServiceDesignator = {
           name: SERVICE_STREAM,
           entrypoint: STREAM_BINDING_ENTRYPOINT,
+          ...bindingProps,
         };
 
         return {
@@ -154,7 +160,11 @@ export const StreamLive = Layer.effect(
                 Effect.all([
                   loopback.api.route(LOOPBACK_TARGET_STREAM, handler),
                   SharedStorage.route(
-                    { name: SERVICE_STREAM, entrypoint: STREAM_BINDING_ENTRYPOINT },
+                    {
+                      name: SERVICE_STREAM,
+                      entrypoint: STREAM_BINDING_ENTRYPOINT,
+                      ...bindingProps,
+                    },
                     {
                       rpcProperties: ["videos", "watermarks"],
                     },
