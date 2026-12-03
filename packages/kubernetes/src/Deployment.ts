@@ -12,11 +12,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost as ServerHostService,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost as ServerHostService } from "alchemy/Runtime/ServerHost";
 import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";

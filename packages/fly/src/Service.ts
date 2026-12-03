@@ -15,7 +15,7 @@ import type { Input } from "alchemy/Input";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { LookupMethod, Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { yieldDeclared } from "alchemy/Util/effect";
@@ -959,7 +959,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * **Example:** ServerHost.run
  * ```typescript
- * import { ServerHost } from "alchemy/Runtime/Process";
+ * import { ServerHost } from "alchemy/Runtime/ServerHost";
  *
  * export default class Worker extends Fly.Service<Worker>()(
  *   "Worker",

@@ -99,6 +99,12 @@ interface Instance {
   ) => Effect.Effect<TestWorker>;
   /** Stop every runtime of the instance (Miniflare's `dispose()`). */
   readonly dispose: Effect.Effect<void>;
+  /** Start a Worker in a scope of its own, so it can stop while the instance runs. */
+  readonly startScoped: (
+    name: string,
+    script: string,
+    bindings: ReadonlyArray<BindingHook<any>>,
+  ) => Effect.Effect<{ readonly worker: TestWorker; readonly stop: Effect.Effect<void> }>;
 }
 
 /**
@@ -127,6 +133,21 @@ const makeInstance = Effect.fn(function* (options: InstanceOptions) {
         Effect.orDie,
       ) as Effect.Effect<TestWorker>,
     dispose: Scope.close(scope, Exit.void),
+    startScoped: Effect.fn(function* (
+      name: string,
+      script: string,
+      bindings: ReadonlyArray<BindingHook<any>>,
+    ) {
+      const workerScope = yield* Scope.fork(scope);
+      const worker = (yield* startTestWorker({
+        name,
+        compatibilityDate,
+        compatibilityFlags: [],
+        modules: [{ name: "main.js", type: "ESModule", content: script }],
+        bindings: [...bindings],
+      }).pipe(Effect.provide(context), Scope.provide(workerScope), Effect.orDie)) as TestWorker;
+      return { worker, stop: Scope.close(workerScope, Exit.void) };
+    }),
   } satisfies Instance;
 });
 
@@ -692,6 +713,32 @@ describe("shared storage", () => {
           bindings,
         );
         expect((yield* text(restarted, "/")).body).toBe("persisted");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "a replacement started before its predecessor stops reaches storage at once",
+    () =>
+      Effect.gen(function* () {
+        // `alchemy dev` restarts a changed Worker make-before-break inside
+        // one process: the replacement boots while the old runtime still
+        // owns storage, then the old one stops. The replacement's first
+        // request after that must reach the new owner, not the stopped one.
+        const dirs = yield* sharedDirectories;
+        const instance = yield* makeInstance(dirs);
+        const bindings = [KvNamespace.local({ binding: "NS", id: "NS" })];
+        const previous = yield* instance.startScoped("worker", KV_WORKER, bindings);
+        expect((yield* text(previous.worker, "/?key=k", put("persisted"))).body).toBe("ok");
+
+        const replacement = yield* instance.startScoped("worker", KV_WORKER, bindings);
+        yield* previous.stop;
+
+        const result = yield* text(replacement.worker, "/?key=k").pipe(
+          Effect.timeout("1 second"),
+          Effect.exit,
+        );
+        expect(result).toEqual(Exit.succeed({ status: 200, body: "persisted" }));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     { timeout: 60_000 },
   );
