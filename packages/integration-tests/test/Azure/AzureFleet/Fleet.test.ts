@@ -9,8 +9,9 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { withVcpus } from "../gates.ts";
 import { ensureQuota } from "../quota.ts";
+import { virtualMachines } from "../vm-limit.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const tags = ["provider:azure", "provider:azure:azurefleet", "live"];
 

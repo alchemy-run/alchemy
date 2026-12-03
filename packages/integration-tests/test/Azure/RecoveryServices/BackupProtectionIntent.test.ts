@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { runExpensive, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import {
   createVault,
   deleteVault,
@@ -17,7 +18,7 @@ import {
   waitGone,
 } from "./vault.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const VAULT = "alchemy-test-rsv-intent";
 

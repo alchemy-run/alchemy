@@ -13,8 +13,9 @@ import {
   vmNetwork,
 } from "../Compute/helpers.ts";
 import { withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const tags = ["provider:azure", "provider:azure:serialconsole", "live"];
 

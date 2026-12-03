@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
 import { withPublicIps, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import { AsyncVm, AsyncVmContainer } from "./fixtures/async-stack.ts";
 import EffectVm, { VmFiles } from "./fixtures/effect-vm.ts";
 import {
@@ -23,7 +24,7 @@ import {
   vmNetwork,
 } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const getVm = (resourceGroupName: string, vmName: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>

@@ -5,9 +5,10 @@ import * as sqlvm from "@distilled.cloud/azure/sqlvirtualmachine";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { runExpensive, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import { LOCATION, logLevel, subscription, tags, waitGone } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const getSqlVm = (resourceGroupName: string, sqlVirtualMachineName: string) =>
   Effect.flatMap(subscription, (subscriptionId) =>

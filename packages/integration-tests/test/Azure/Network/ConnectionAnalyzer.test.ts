@@ -5,9 +5,10 @@ import * as network from "@distilled.cloud/azure/network";
 import * as Effect from "effect/Effect";
 import { ensureFeature } from "../features.ts";
 import { runExpensive, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import { logLevel, subscriptionId, tags, untilGone } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 // A VM source: Standard_D2as_v4 (~$0.10/hour) plus disk, ~10-15 minutes
 // with the Network Watcher agent install. Runs only with

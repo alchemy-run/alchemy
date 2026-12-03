@@ -5,9 +5,10 @@ import * as compute from "@distilled.cloud/azure/compute";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import { logLevel, subscriptionId, tags, uniformScaleSet, untilGone } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const getRunCommand = (resourceGroupName: string, vmScaleSetName: string, runCommandName: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>

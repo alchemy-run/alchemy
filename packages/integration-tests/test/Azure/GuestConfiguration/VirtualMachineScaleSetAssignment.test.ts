@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as guestconfiguration from "@distilled.cloud/azure/guestconfiguration";
 import * as Effect from "effect/Effect";
 import { runPaidOnly, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import {
   logLevel,
   PUBLIC_KEY,
@@ -16,7 +17,7 @@ import {
   whileLookupFails,
 } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 // The scale set list endpoint is not served (404); GET answers 200 with an
 // embedded error when there is no assignment to show.

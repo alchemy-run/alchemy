@@ -5,6 +5,7 @@ import * as devtestlabs from "@distilled.cloud/azure/devtestlabs";
 import * as Effect from "effect/Effect";
 import { PUBLIC_KEY_1 } from "../Compute/helpers.ts";
 import { runExpensive, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import {
   caller,
   LAB_VM_SIZE,
@@ -15,7 +16,7 @@ import {
   waitGone,
 } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const getDisk = (resourceGroupName: string, labName: string, userName: string, name: string) =>
   Effect.gen(function* () {

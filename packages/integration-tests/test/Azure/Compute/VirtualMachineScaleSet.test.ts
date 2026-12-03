@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/azure/compute";
 import * as Effect from "effect/Effect";
 import { withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import {
   logLevel,
   PUBLIC_KEY_1,
@@ -15,7 +16,7 @@ import {
   vmNetwork,
 } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const getScaleSet = (resourceGroupName: string, vmScaleSetName: string) =>
   Effect.flatMap(subscriptionId, (subscriptionId) =>

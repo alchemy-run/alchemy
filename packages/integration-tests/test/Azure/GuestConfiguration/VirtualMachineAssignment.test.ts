@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as guestconfiguration from "@distilled.cloud/azure/guestconfiguration";
 import * as Effect from "effect/Effect";
 import { withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import {
   logLevel,
   PUBLIC_KEY,
@@ -16,7 +17,7 @@ import {
   whileLookupFails,
 } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 // Observed through the list: GET intermittently fails with
 // GuestConfigurationMachineLookupFailed for minutes after VM creation.

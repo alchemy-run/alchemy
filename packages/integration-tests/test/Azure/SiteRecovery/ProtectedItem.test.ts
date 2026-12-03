@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as asr from "@distilled.cloud/azure/recoveryservicessiterecovery";
 import * as Effect from "effect/Effect";
 import { runExpensive, withVcpus } from "../gates.ts";
+import { virtualMachines } from "../vm-limit.ts";
 import {
   logLevel,
   protectedItemStack,
@@ -13,7 +14,7 @@ import {
   waitGone,
 } from "./shared.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 
 const getItem = (where: {
   rg: string;

@@ -204,7 +204,13 @@ describe(
           const body = yield* call("SendEmail", {
             senderAddress: `DoNotReply@${sender}`,
             content: { subject: "alchemy SendEmail binding", plainText: "SendEmail" },
-            recipients: { to: [{ address: "alchemy-send-email@example.com" }] },
+            // example.com accepts no mail, so each message bounces and Azure
+            // suppresses that address for later sends
+            // (EmailDroppedAllRecipientsSuppressed). A fresh address per run
+            // keeps the send itself the thing under test.
+            recipients: {
+              to: [{ address: `alchemy-send-email+${crypto.randomUUID()}@example.com` }],
+            },
           });
           expectOk(body);
           expect(body.result.id).toMatch(/^[0-9a-f-]{36}$/);
