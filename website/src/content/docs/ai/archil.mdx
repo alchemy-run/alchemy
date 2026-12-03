@@ -21,7 +21,11 @@ Run a harness's [sandboxes](/ai/sandboxes) on [Archil](/archil). Each sandbox st
 import * as AIArchil from "@alchemy.run/ai/Archil";
 import * as Archil from "@alchemy.run/archil";
 
-export const Sandbox = AIArchil.Sandboxes(Archil.Image("Base", { image: "node:22-bookworm" }));
+const Base = Archil.Image("Base", {
+  image: "node:22-bookworm",
+});
+
+export const Sandbox = AIArchil.Sandboxes(Base);
 ```
 
 The deploy builds the image. See [Images](/archil/compute/images).

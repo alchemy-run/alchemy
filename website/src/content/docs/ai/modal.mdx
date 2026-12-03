@@ -22,12 +22,15 @@ import * as AIModal from "@alchemy.run/ai/Modal";
 import * as Modal from "@alchemy.run/modal";
 import * as Effect from "effect/Effect";
 
-export const Sandbox = AIModal.Sandboxes(
-  Effect.gen(function* () {
-    const app = yield* Modal.App("App", {});
-    return yield* Modal.Image("Base", { app, image: "node:22-bookworm" });
-  }),
-);
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
+export const Sandbox = AIModal.Sandboxes(Base);
 ```
 
 The deploy builds the image. See [Images](/modal/sandboxes/images).
@@ -36,14 +39,23 @@ The deploy builds the image. See [Images](/modal/sandboxes/images).
 
 Modal ends a sandbox idle for `idleTimeout`, `"10 minutes"` by default:
 
-```typescript title="src/Sandbox.ts"
-export const Sandbox = AIModal.Sandboxes(
-  Effect.gen(function* () {
-    const app = yield* Modal.App("App", {});
-    return yield* Modal.Image("Base", { app, image: "node:22-bookworm" });
-  }),
-  { idleTimeout: "30 minutes" },
-);
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
+-export const Sandbox = AIModal.Sandboxes(Base);
++export const Sandbox = AIModal.Sandboxes(Base, {
++  idleTimeout: "30 minutes",
++});
 ```
 
 ## Keys and suspending

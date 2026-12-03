@@ -21,7 +21,11 @@ Run a harness's [sandboxes](/ai/sandboxes) on [E2B](/e2b). Each sandbox starts f
 import * as AIE2B from "@alchemy.run/ai/E2B";
 import * as E2B from "@alchemy.run/e2b";
 
-export const Sandbox = AIE2B.Sandboxes(E2B.Template("Base", { image: "node:22-bookworm" }));
+const Base = E2B.Template("Base", {
+  image: "node:22-bookworm",
+});
+
+export const Sandbox = AIE2B.Sandboxes(Base);
 ```
 
 The deploy builds the template. See [Templates](/e2b/templates).
@@ -30,10 +34,18 @@ The deploy builds the template. See [Templates](/e2b/templates).
 
 E2B kills a sandbox `timeout` seconds after its last use, 600 by default:
 
-```typescript title="src/Sandbox.ts"
-export const Sandbox = AIE2B.Sandboxes(E2B.Template("Base", { image: "node:22-bookworm" }), {
-  timeout: 1800,
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIE2B from "@alchemy.run/ai/E2B";
+import * as E2B from "@alchemy.run/e2b";
+
+const Base = E2B.Template("Base", {
+  image: "node:22-bookworm",
 });
+
+-export const Sandbox = AIE2B.Sandboxes(Base);
++export const Sandbox = AIE2B.Sandboxes(Base, {
++  timeout: 1800,
++});
 ```
 
 ## Keys and suspending

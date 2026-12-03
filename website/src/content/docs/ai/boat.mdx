@@ -21,9 +21,11 @@ Run a harness's [sandboxes](/ai/sandboxes) on [Boat](/boat). Each sandbox starts
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
 
-export const Sandbox = AIBoat.Sandboxes(
-  Boat.Snapshot("Base", { run: ["npm install --global pnpm"] }),
-);
+const Base = Boat.Snapshot("Base", {
+  run: ["npm install --global pnpm"],
+});
+
+export const Sandbox = AIBoat.Sandboxes(Base);
 ```
 
 The deploy builds the snapshot. See [Snapshots & forks](/boat/sandboxes/snapshots).
@@ -32,11 +34,19 @@ The deploy builds the snapshot. See [Snapshots & forks](/boat/sandboxes/snapshot
 
 `type` is the size of each sandbox, `"small"` by default. Boat stops a sandbox `autoStop` after its last use, `"10 minutes"` by default:
 
-```typescript title="src/Sandbox.ts"
-export const Sandbox = AIBoat.Sandboxes(
-  Boat.Snapshot("Base", { run: ["npm install --global pnpm"] }),
-  { type: "large", autoStop: "30 minutes" },
-);
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIBoat from "@alchemy.run/ai/Boat";
+import * as Boat from "@alchemy.run/boat";
+
+const Base = Boat.Snapshot("Base", {
+  run: ["npm install --global pnpm"],
+});
+
+-export const Sandbox = AIBoat.Sandboxes(Base);
++export const Sandbox = AIBoat.Sandboxes(Base, {
++  type: "large",
++  autoStop: "30 minutes",
++});
 ```
 
 The sizes are `"small"`, `"default"`, `"large"` and `"xlarge"`.
