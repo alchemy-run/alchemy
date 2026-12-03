@@ -268,6 +268,7 @@ Proved: for every state and every input, after any number of commands
   ✓ Account.OnlyAnAgentChangesTheOwner
   ✓ RegisterCustomer.TheNameGoesToWhoRegistered
   ✓ RegisterCustomer.OnlyAFreeNameIsClaimed
+  ✓ Bank.LedgerIsGivenEveryDeposit
   ✓ Bank.AClaimedNameBelongsToItsCustomer
   ✓ Bank.ARegisteredCustomerHoldsTheirName
 
@@ -275,7 +276,6 @@ Checked: in every sequence of up to 2 commands through CustomerApi, SupportApi, 
 10,876 sequences, 3,673 states, 25 not run further: each left the model as an earlier one did
   ✓ Bank.TransfersLoseNoMoney
   ✓ Bank.NoTransferLeftPending
-  ✓ Bank.LedgerIsGivenEveryDeposit
   ✓ Bank.EveryTransferEnds  holds at the end of the 2,334 sequences that ran their course
 
 Reached: a sequence of commands gets there
@@ -336,13 +336,17 @@ invariants: {
 
 The proof takes one step from any model the rules allow: a new instance, one command, or one decision. It looks at the instances the step touches. What all the others add up to is the same before the step and after it, so it cancels. A rule every step keeps holds after any number of them, on any number of instances.
 
-It reads `map`, `filter`, `flatMap`, `every`, `some`, `length` and a `reduce` that adds. A rule is searched instead when it reads an item by its place, a view or a projection, or the events of a model that has a rewrite or a compaction. It is also searched when some step does not keep it by itself, such as a rule that holds only once a saga has finished. The report says which step, and what the proof could not follow:
+It reads `map`, `filter`, `flatMap`, `every`, `some`, `length` and a `reduce` that adds. A projection is a row for each event it was given, so a rule can count its rows against the events.
+
+A rewrite and a compaction are steps too. A rewrite stands in a rule's way only where it changes what the rule reads of an event: the bank's `ForgetOwner` blanks a name, and a rule that counts deposits is proved across it. After either, the state is folded again, so a rule that reads the state is searched.
+
+A rule is also searched when it reads an item by its place or a view, and when some step does not keep it by itself, such as a rule that holds only once a saga has finished. The report says which step, and what the proof could not follow:
 
 ```text
+  ✓ Bank.TransfersLoseNoMoney
+      not proved for Account.DebitTransfer: it can break the rule from a model the rules allow
   ✓ Bank.NoTransferLeftPending
       not proved for Transfer.RequestTransfer: it can break the rule from a model the rules allow
-  ✓ Bank.LedgerIsGivenEveryDeposit
-      not proved for a model with nothing in it: the rule reads Ledger, which a proof does not follow
 ```
 
 **Reached** is the answer to a `sometimes` rule: the sequence that gets there, run on the real code.

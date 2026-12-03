@@ -1,9 +1,11 @@
 import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
 import type * as Smt from "@alchemy.run/formal-effect/Smt";
 import * as Solve from "@alchemy.run/formal-effect/Solve";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import type * as Aggregate from "../../Aggregate.ts";
+import * as History from "./History.ts";
 import * as Induction from "./Induction.ts";
 import * as Paths from "./Paths.ts";
 import * as Rest from "./Rest.ts";
@@ -33,13 +35,45 @@ export interface Subject {
   readonly names: ReadonlyArray<string>;
   readonly aggs: ReadonlyArray<Agg>;
   readonly decisions: ReadonlyArray<Induction.DecisionImpl>;
+  /** The rewrites of the model: each changes the events one instance holds, or removes it. */
+  readonly rewrites: ReadonlyArray<Rewrite>;
+  /** The compactions of the model, each with its aggregate: one puts a roll-up where events were. */
+  readonly compactions: ReadonlyArray<{ readonly name: string; readonly agg: string }>;
   /**
-   * Something changes the events an instance holds after they are recorded: a
-   * rule that reads them is not proved by what each command records.
+   * A rewrite or a compaction is not written where the prover reads it: a
+   * rule that reads events is not proved by what each command records.
    */
-  readonly rewritten: boolean;
-  /** The views and projections a rule can read, by name: a proof does not follow them. */
+  readonly unread: boolean;
+  /** The projections given every event of some classes, as its instance records it. */
+  readonly projections: ReadonlyArray<Projection>;
+  /** The views, and the projections keyed some other way, by name: a proof does not follow them. */
   readonly views: ReadonlyArray<string>;
+}
+
+/** An event class: its tag, and the schema of each field. */
+export interface EventClass {
+  readonly tag: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+export interface Rewrite {
+  readonly name: string;
+  readonly agg: string;
+  /** It removes the instance. */
+  readonly deletes: boolean;
+  readonly written: History.Written;
+  /** The schema of each field of its input. */
+  readonly fields: Readonly<Record<string, unknown>>;
+  /** Every class of event an instance of its aggregate can hold. */
+  readonly events: ReadonlyArray<EventClass>;
+}
+
+export interface Projection {
+  readonly name: string;
+  /** The aggregates it reads, by name. */
+  readonly sources: ReadonlyArray<string>;
+  /** The classes of event it is given. */
+  readonly on: ReadonlyArray<unknown>;
 }
 
 /** How far one invariant is proved: the step the proof fails on or could not read, and why. */
@@ -59,6 +93,14 @@ interface Inst {
   readonly recorded: ReadonlyArray<V>;
   /** It held events before the step, which the proof does not look into: by this name. */
   readonly history: string | undefined;
+  /** What every projection was given of it before the step, by this name. */
+  readonly given: string | undefined;
+  /** A rewrite changed the events it held. */
+  readonly rewrite?: Rest.Rewriting;
+  /** Its state is no longer what the proof knew: why. */
+  readonly lost?: string;
+  /** A rewrite removed it: what projections were given of it, the proof no longer knows. */
+  readonly gone?: true;
 }
 
 /** The model a rule is given: each aggregate's known instances, and the rest of them. */
@@ -70,19 +112,23 @@ const world = (
   others: boolean,
 ): V => {
   const instance = (inst: Inst): V => {
-    const fields: Record<string, V> = { id: inst.id, state: inst.state };
-    if (subject.rewritten)
+    const fields: Record<string, V> = { id: inst.id };
+    if (inst.lost === undefined) fields.state = inst.state;
+    else Rest.unknown(interpreter, fields, "state", inst.lost);
+    if (subject.unread)
       Rest.unknown(
         interpreter,
         fields,
         "events",
-        "the events an instance recorded, which a rewrite or a compaction of the model changes",
+        "the events an instance recorded, which a rewrite or a compaction the prover does not read changes",
       );
     else
       fields.events = Rest.make(
         interpreter,
         inst.recorded,
-        inst.history === undefined ? [] : [{ key: inst.history }],
+        inst.history === undefined
+          ? []
+          : [{ key: inst.history, ...(inst.rewrite ? { rewrite: inst.rewrite } : {}) }],
       );
     return Value.obj(fields);
   };
@@ -91,11 +137,38 @@ const world = (
       agg.name,
       Rest.make(
         interpreter,
-        known.filter((inst) => inst.agg === agg.name).map(instance),
+        known.filter((inst) => inst.agg === agg.name && !inst.gone).map(instance),
         others ? [{ key: `the other ${agg.name}` }] : [],
       ),
     ]),
   );
+  // A projection holds a row for each event it was given: the ones the step recorded,
+  // and what it was given before, which no step takes back.
+  for (const projection of subject.projections) {
+    const from = known.filter((inst) => projection.sources.includes(inst.agg));
+    lists[projection.name] = Rest.make(
+      interpreter,
+      from.flatMap((inst) =>
+        inst.recorded
+          .filter((event) => event._tag === "Obj" && projection.on.includes(event.brand?.cls))
+          .map((event) => Value.obj({ id: inst.id, event, state: Value.undef })),
+      ),
+      [
+        ...from.flatMap((inst) =>
+          inst.given === undefined
+            ? []
+            : [
+                {
+                  key: `${inst.given} to ${projection.name}`,
+                  // A row holds the event as a rewrite left it.
+                  ...(inst.rewrite?.rows ? { rewrite: inst.rewrite.rows } : {}),
+                },
+              ],
+        ),
+        ...(others ? [{ key: `the other rows of ${projection.name}` }] : []),
+      ],
+    );
+  }
   for (const view of subject.views)
     Rest.unknown(interpreter, lists, view, `${view}, which a proof does not follow`);
   return Value.obj(lists);
@@ -190,8 +263,140 @@ const existing = (interpreter: Interpreter, agg: Agg, label: string): Value.Eval
     const run = interpreter.current.run;
     const id: V = { _tag: "Term", term: run.constant(`${label}.id`, "String") };
     const state = yield* Paths.assumed(interpreter, agg.definition, `${label}.state`);
-    return { agg: agg.name, id, state, recorded: [], history: `the events of ${label}` };
+    return {
+      agg: agg.name,
+      id,
+      state,
+      recorded: [],
+      history: `the events of ${label}`,
+      given: `what ${label} gave`,
+    };
   });
+
+/**
+ * What a rewrite does to a list of events, for a proof: whether a function
+ * the rule gives the list says the same of each event rewritten. It is asked
+ * of any event of each class the rewrite changes, with any input.
+ */
+const rewriting = Effect.fn(function* (interpreter: Interpreter, rewrite: Rewrite) {
+  const handlers = Paths.property(rewrite.written, "events");
+  const handled = new Set(
+    handlers?.type === "ObjectExpression"
+      ? (handlers.properties as ReadonlyArray<Value.Node>).flatMap((p) =>
+          p.type === "Property" && !p.computed ? [String(p.key.name ?? p.key.value)] : [],
+        )
+      : [],
+  );
+  /** Every event the rewrite changes, each with what it becomes: `false` once `each` says so. */
+  const pairs = (
+    each: (event: V, made: ReadonlyArray<V>, run: Value.Run) => Value.Eval<boolean>,
+  ): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      const outer = interpreter.current.run;
+      // An event it changes that the proof has no class for: what becomes of it is not known.
+      for (const tag of handled) if (!rewrite.events.some((cls) => cls.tag === tag)) return false;
+      try {
+        for (const cls of rewrite.events) {
+          if (!handled.has(cls.tag)) continue;
+          let prefix: ReadonlyArray<number> | undefined = [];
+          let paths = 0;
+          while (prefix) {
+            if (++paths > Induction.MAX_PATHS) return false;
+            const run = new Value.Run(prefix);
+            interpreter.current.run = run;
+            const ok = yield* Effect.gen(function* () {
+              const fields: Record<string, V> = { _tag: Value.str(cls.tag) };
+              for (const [key, schema] of Object.entries(cls.fields)) {
+                const ast = Symbolic.typeOf(schema);
+                if (key !== "_tag" && ast)
+                  fields[key] = Symbolic.field(ast, `event.${key}`, key, run);
+              }
+              const event = Value.obj(fields, { kind: "Event", cls });
+              const input: Record<string, V> = { _tag: Value.str(rewrite.name) };
+              for (const [key, schema] of Object.entries(rewrite.fields)) {
+                const ast = Symbolic.typeOf(schema);
+                if (key !== "_tag" && ast)
+                  input[key] = Symbolic.symbolic(ast, `rewrite.${key}`, run);
+              }
+              const id: V = { _tag: "Term", term: run.constant("id", "String") };
+              const stamped = Paths.stamp("", run);
+              const made = yield* History.rewritten(
+                interpreter,
+                rewrite.written,
+                [event],
+                Value.obj(input),
+                {
+                  id,
+                  stream: Value.term("String", `(str.++ "${rewrite.agg}/" ${Paths.addressOf(id)})`),
+                  version: { _tag: "Term", term: run.constant("version", "Int") },
+                  now: stamped.now,
+                  commandId: stamped.commandId,
+                },
+              );
+              return (yield* each(event, made, run)) && Rest.misread(run) === undefined;
+            }).pipe(
+              Effect.catchTags({
+                // A path no event takes says nothing; code the prover does not read says no.
+                Infeasible: () => Effect.succeed(true),
+                Rejected: () => Effect.succeed(true),
+                NotTranslated: () => Effect.succeed(false),
+              }),
+            );
+            if (!ok) return false;
+            prefix = Value.nextPrefix(run.taken);
+          }
+        }
+        return true;
+      } finally {
+        interpreter.current.run = outer;
+      }
+    });
+  const keeps = yield* pairs((_event, made) => Effect.succeed(made.length === 1));
+  /** The rewrite as it is of `item(event)`: the event itself, or a row that holds it. */
+  const of = (
+    what: string,
+    item: (event: V, run: Value.Run) => V,
+    rows: Rest.Rewriting | undefined,
+  ): Rest.Rewriting => {
+    const known = new Map<string, boolean>();
+    return {
+      name: `${rewrite.name} of ${what}`,
+      keeps,
+      rows,
+      same: (fn, site) =>
+        Effect.gen(function* () {
+          const key = Rest.fnKey(fn);
+          const before = known.get(key);
+          if (before !== undefined) return before;
+          const same =
+            keeps &&
+            (yield* pairs((event, made, run) =>
+              Effect.gen(function* () {
+                const was = yield* interpreter.call(fn, [item(event, run), Rest.PLACE], site);
+                const is = yield* interpreter.call(fn, [item(made[0]!, run), Rest.PLACE], site);
+                return Rest.show(was, 0) === Rest.show(is, 0);
+              }),
+            ));
+          known.set(key, same);
+          return same;
+        }),
+    };
+  };
+  return of(
+    "events",
+    (event) => event,
+    of(
+      "rows",
+      (event, run) =>
+        Value.obj({
+          id: { _tag: "Term", term: run.constant("row.id", "String") },
+          event,
+          state: Value.undef,
+        }),
+      undefined,
+    ),
+  );
+});
 
 /**
  * How far each invariant is proved. Each step has to keep the invariant by
@@ -204,11 +409,71 @@ export const rows = Effect.fn(function* (
   subject: Subject,
 ) {
   const made: Array<Row> = [];
+  const rewritings = new Map<string, Rest.Rewriting>();
+  if (subject.names.length > 0)
+    for (const rewrite of subject.rewrites)
+      if (!rewrite.deletes) rewritings.set(rewrite.name, yield* rewriting(interpreter, rewrite));
   for (const name of subject.names) {
+    const agg = (name: string) => subject.aggs.find((agg) => agg.name === name);
     const steps: Array<{
       readonly by: string;
       readonly step: (run: Value.Run) => Value.Eval<Moved | undefined>;
     }> = [
+      // A rewrite changes the events one instance holds, and so the state they fold to.
+      ...subject.rewrites.flatMap((rewrite) => {
+        const of = agg(rewrite.agg);
+        return of
+          ? [
+              {
+                by: `the rewrite ${rewrite.name}`,
+                step: () =>
+                  Effect.gen(function* () {
+                    const inst = yield* existing(interpreter, of, "it");
+                    return {
+                      before: [inst],
+                      after: rewrite.deletes
+                        ? [{ ...inst, gone: true as const, given: `${inst.given}, since removed` }]
+                        : [
+                            {
+                              ...inst,
+                              rewrite: rewritings.get(rewrite.name)!,
+                              lost: `the state of an instance whose events ${rewrite.name} rewrote`,
+                            },
+                          ],
+                      others: true,
+                    };
+                  }),
+              },
+            ]
+          : [];
+      }),
+      // A compaction puts a roll-up where the events of one instance were.
+      ...subject.compactions.flatMap((compaction) => {
+        const of = agg(compaction.agg);
+        return of
+          ? [
+              {
+                by: `the compaction ${compaction.name}`,
+                step: () =>
+                  Effect.gen(function* () {
+                    const inst = yield* existing(interpreter, of, "it");
+                    return {
+                      before: [inst],
+                      after: [
+                        {
+                          ...inst,
+                          history: `${inst.history} rolled up by ${compaction.name}`,
+                          given: `${inst.given}, since rolled up`,
+                          lost: `the state of an instance whose events ${compaction.name} rolled up`,
+                        },
+                      ],
+                      others: true,
+                    };
+                  }),
+              },
+            ]
+          : [];
+      }),
       // A model with nothing in it: there is nothing to assume, and the rule has to hold.
       {
         by: "a model with nothing in it",
@@ -227,6 +492,7 @@ export const rows = Effect.fn(function* (
                 state: agg.initial,
                 recorded: [],
                 history: undefined,
+                given: undefined,
               },
             ],
             others: true,
@@ -280,6 +546,7 @@ export const rows = Effect.fn(function* (
               state: slot.state,
               recorded: [],
               history: `the events of read${index + 1}`,
+              given: `what read${index + 1} gave`,
             }));
             return {
               before,

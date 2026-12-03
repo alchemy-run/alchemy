@@ -61,8 +61,9 @@ it.effect(
         // These are about several instances: no sequence of two commands breaks them.
         "Bank.TransfersLoseNoMoney": "checked",
         "Bank.NoTransferLeftPending": "checked",
-        // What the Ledger projection is given, against what the accounts recorded.
-        "Bank.LedgerIsGivenEveryDeposit": "checked",
+        // What the Ledger projection is given, against what the accounts recorded: every
+        // command keeps the two counts level, and the rewrite leaves a deposit a deposit.
+        "Bank.LedgerIsGivenEveryDeposit": "proved",
         "Bank.AClaimedNameBelongsToItsCustomer": "proved",
         "Bank.ARegisteredCustomerHoldsTheirName": "proved",
         "Bank.EveryTransferEnds": "checked",

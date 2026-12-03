@@ -66,14 +66,14 @@ For each of thirteen fixture models and the example bank:
 
 | | |
 | --- | --- |
-| Rules proved | 20 of 41 |
-| Rules settled | 26 of 41 |
+| Rules proved | 21 of 41 |
+| Rules settled | 27 of 41 |
 | Rules a search broke, as written to | 8 |
-| Rules true, and checked only to a depth | 4 |
+| Rules true, and checked only to a depth | 3 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
 | Reach | 129 of 140 |
 
-The four rules that are true and checked only to a depth are the gap, and all are the bank's: no transfer loses money, none is left pending, the ledger is given every deposit, and every transfer ends. A deeper search will not close them. Two hold only once a saga has finished, so no single command keeps them. One reads a projection, and one reads events in a model whose rewrites change them.
+The three rules that are true and checked only to a depth are the gap, and all are the bank's: no transfer loses money, none is left pending, and every transfer ends. A deeper search will not close them. Each holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in.
 
 ## What keeps a merge honest
 

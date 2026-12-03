@@ -287,7 +287,7 @@ export interface RewriteRow {
 }
 
 /** Each event as a rewrite leaves it: kept, replaced, or removed. */
-const rewritten = (
+export const rewritten = (
   interpreter: Interpreter,
   written: Written,
   events: ReadonlyArray<V>,

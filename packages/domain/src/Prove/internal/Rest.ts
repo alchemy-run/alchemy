@@ -18,6 +18,19 @@ type Eval<A> = Value.Eval<A>;
  */
 export interface Tail {
   readonly key: string;
+  /** The part holds events a rewrite has since changed: what it held, each as the rewrite leaves it. */
+  readonly rewrite?: Rewriting;
+}
+
+/** A rewrite of events, as far as a proof needs to know what it does to a list of them. */
+export interface Rewriting {
+  readonly name: string;
+  /** Whether a function gives for each event what it gives for the event rewritten. */
+  readonly same: (fn: V, site: Value.Site) => Eval<boolean>;
+  /** Whether it leaves one event for each event it found. */
+  readonly keeps: boolean;
+  /** The same, of the rows a projection holds of the events: each row with its event rewritten. */
+  readonly rows: Rewriting | undefined;
 }
 
 /** What a list of the model holds: the items a proof knows, and the parts it does not. */
@@ -33,7 +46,7 @@ const heldBy = (value: V): Held | undefined =>
   value._tag === "Obj" ? held.get(value.fields) : undefined;
 
 /** The place of an item in a list of the model: the rest has places the proof does not know. */
-const PLACE: V = { _tag: "Opaque", what: "the place of an item in a list of the model" };
+export const PLACE: V = { _tag: "Opaque", what: "the place of an item in a list of the model" };
 
 const identities = new WeakMap<object, number>();
 let made = 0;
@@ -64,7 +77,7 @@ const namesIn = (node: unknown, into: Set<string>): void => {
  * around it. Past a depth the text is its own, so that nothing unlike is
  * taken for the same.
  */
-const show = (value: V, depth: number): string => {
+export const show = (value: V, depth: number): string => {
   if (depth > 8) return `?${made++}`;
   switch (value._tag) {
     case "Num":
@@ -99,7 +112,7 @@ const show = (value: V, depth: number): string => {
 };
 
 /** A function the code gave a list: where it is written, and each value it holds from around it. */
-const fnKey = (fn: V, depth = 0): string => {
+export const fnKey = (fn: V, depth = 0): string => {
   if (fn._tag !== "Fn") return identity(fn);
   const names = new Set<string>();
   namesIn(fn.node, names);
@@ -159,14 +172,37 @@ export const make = (
   items: ReadonlyArray<V>,
   tails: ReadonlyArray<Tail>,
 ): V => {
-  const over = (name: string, fn: V): ReadonlyArray<Tail> =>
-    tails.map((tail) => ({ key: `${tail.key}.${name}(${fnKey(fn)})` }));
+  /** The part as it is read where the rewrite matters: other than it was. */
+  const rewritten = (tail: Tail): string =>
+    tail.rewrite ? `${tail.key}.rewritten(${tail.rewrite.name})` : tail.key;
+  /**
+   * Each part after `map`, `filter` or `flatMap`. Where the function gives for
+   * a rewritten event what it gave for the event, the rewrite makes no
+   * difference to what comes of it. A filter keeps the events themselves,
+   * so what it keeps is still rewritten.
+   */
+  const over = (
+    name: "map" | "filter" | "flatMap",
+    fn: V,
+    site: Value.Site,
+  ): Eval<ReadonlyArray<Tail>> =>
+    Effect.gen(function* () {
+      const made: Array<Tail> = [];
+      for (const tail of tails) {
+        const same = tail.rewrite ? yield* tail.rewrite.same(fn, site) : true;
+        made.push({
+          key: `${same ? tail.key : rewritten(tail)}.${name}(${fnKey(fn)})`,
+          ...(same && name === "filter" && tail.rewrite ? { rewrite: tail.rewrite } : {}),
+        });
+      }
+      return made;
+    });
   const fields: Record<string, V> = {
     map: native("map", ([fn], site) =>
       Effect.gen(function* () {
         const out: Array<V> = [];
         for (const item of items) out.push(yield* interpreter.call(fn!, [item, PLACE], site));
-        return make(interpreter, out, over("map", fn!));
+        return make(interpreter, out, yield* over("map", fn!, site));
       }),
     ),
     filter: native("filter", ([fn], site) =>
@@ -175,13 +211,13 @@ export const make = (
         for (const item of items)
           if (yield* interpreter.decide(yield* interpreter.call(fn!, [item, PLACE], site), site))
             out.push(item);
-        return make(interpreter, out, over("filter", fn!));
+        return make(interpreter, out, yield* over("filter", fn!, site));
       }),
     ),
     flatMap: native("flatMap", ([fn], site) =>
       Effect.gen(function* () {
         const out: Array<V> = [];
-        const rest: Array<Tail> = [...over("flatMap", fn!)];
+        const rest: Array<Tail> = [...(yield* over("flatMap", fn!, site))];
         for (const item of items) {
           const gave = yield* interpreter.call(fn!, [item, PLACE], site);
           const list = heldBy(gave);
@@ -225,7 +261,7 @@ export const make = (
         // The rest may hold numbers that are not whole: what it adds up to is any number.
         return Value.term(
           "Real",
-          `(+ ${total} ${tails.map((tail) => summary(run, `${tail.key}.sum`, "Real").text).join(" ")})`,
+          `(+ ${total} ${tails.map((tail) => summary(run, `${rewritten(tail)}.sum`, "Real").text).join(" ")})`,
         );
       }),
     ),
@@ -242,8 +278,12 @@ export const make = (
         );
         parts.push(typeof truth === "boolean" ? String(truth) : truth);
       }
-      for (const tail of tails)
-        parts.push(summary(run, `${tail.key}.${name}(${fnKey(fn)})`, "Bool").text);
+      for (const tail of tails) {
+        const same = tail.rewrite ? yield* tail.rewrite.same(fn, site) : true;
+        parts.push(
+          summary(run, `${same ? tail.key : rewritten(tail)}.${name}(${fnKey(fn)})`, "Bool").text,
+        );
+      }
       const [first] = parts;
       return Value.term(
         "Bool",
@@ -261,7 +301,11 @@ export const make = (
       if (tails.length === 0) return Value.num(items.length);
       const run = interpreter.current.run;
       const counts = tails.map((tail) => {
-        const count = summary(run, `${tail.key}.length`, "Int");
+        const count = summary(
+          run,
+          `${tail.rewrite && !tail.rewrite.keeps ? rewritten(tail) : tail.key}.length`,
+          "Int",
+        );
         run.assume(`(>= ${count.text} 0)`);
         return count.text;
       });

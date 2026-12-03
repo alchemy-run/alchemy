@@ -6,6 +6,14 @@ import type * as Api from "../src/Api.ts";
 import type * as Model from "../src/Model.ts";
 import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
 import { Leaky, LeakyApi, Tills, TillsApi } from "./fixtures/Till.model.ts";
+import {
+  Forgetting,
+  ForgettingApi,
+  Tampering,
+  TamperingApi,
+  Vault,
+  VaultApi,
+} from "./fixtures/Vault.model.ts";
 import { Election, ElectionApi } from "./fixtures/Vote.model.ts";
 
 // A model's invariant about many instances at once is proved for every
@@ -103,6 +111,63 @@ it.effect(
       const election = yield* rules(Election, ElectionApi, "Vote");
       expect(election["Election.TheFirstBallotIsLight"]?.unproved).toMatchObject({
         verdict: { _tag: "Unknown", reason: "the rule reads 0 of a list of the model" },
+      });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a projection's rows are counted against the events its instances recorded",
+  () =>
+    Effect.gen(function* () {
+      const vault = yield* rules(Vault, VaultApi, "Vault");
+      expect(vault["Vault.ASlipForEveryDeposit"]).toMatchObject({ standing: "proved" });
+      expect(vault["Vault.HoldsWhatWasPaidIn"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rewrite that leaves alone what a rule reads of the events does not stand in its way",
+  () =>
+    Effect.gen(function* () {
+      // It changes who a coffer belongs to. The rule counts deposits.
+      const forgetting = yield* rules(Forgetting, ForgettingApi, "Vault");
+      expect(forgetting["Forgetting.ASlipForEveryDeposit"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule that reads a state is not proved where a rewrite folds the state again",
+  () =>
+    Effect.gen(function* () {
+      const forgetting = yield* rules(Forgetting, ForgettingApi, "Vault");
+      expect(forgetting["Forgetting.HoldsWhatWasPaidIn"]).toMatchObject({
+        standing: "checked",
+        unproved: { by: "the rewrite ForgetOwner" },
+      });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rewrite that removes or changes the events a rule reads leaves the rule checked",
+  () =>
+    Effect.gen(function* () {
+      const tampering = yield* rules(Tampering, TamperingApi, "Vault");
+      // Dropping the deposits leaves the slips for them.
+      expect(tampering["Tampering.ASlipForEveryDeposit"]).toMatchObject({
+        standing: "checked",
+        unproved: { by: "the rewrite DropDeposits" },
+      });
+      // Counting the events a coffer holds: fewer, once the deposits are gone.
+      expect(tampering["Tampering.AtLeastAsManyEventsAsSlips"]).toMatchObject({
+        standing: "checked",
+        unproved: { by: "the rewrite DropDeposits" },
+      });
+      expect(tampering["Tampering.DepositsWereAllPositive"]).toMatchObject({
+        standing: "checked",
       });
     }),
   120_000,

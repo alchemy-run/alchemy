@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
+import type * as CompactionClass from "../../Compaction.ts";
 import type * as Decision from "../../Decision.ts";
 import * as ExternalSystem from "../../ExternalSystem.ts";
 import * as Implemented from "../../Implemented.ts";
@@ -24,11 +25,13 @@ import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
 import * as Engine from "../../Prove/internal/Engine.ts";
+import * as History from "../../Prove/internal/History.ts";
 import * as Induction from "../../Prove/internal/Induction.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
 import * as Suggest from "../../Prove/internal/Suggest.ts";
 import * as Whole from "../../Prove/internal/Whole.ts";
+import type * as RewriteClass from "../../Rewrite.ts";
 import type { Move } from "./Search.ts";
 import { lift, stateTags, tagOf } from "./Search.ts";
 
@@ -311,6 +314,8 @@ export interface ModelLike {
     readonly policies: ReadonlyArray<unknown>;
     readonly projections?: ReadonlyArray<unknown>;
     readonly streams?: ReadonlyArray<unknown>;
+    readonly rewrites?: ReadonlyArray<RewriteClass.Any>;
+    readonly compactions?: ReadonlyArray<CompactionClass.Any>;
   };
   readonly sagas?: ReadonlyArray<unknown>;
   readonly queries?: ReadonlyArray<unknown>;
@@ -1125,6 +1130,39 @@ export const locate = Effect.fn(function* (
           : lists[at]!.every((one) => chosen.includes(one) || go(at + 1, [...chosen, one]));
       return go(0, []);
     };
+  /** Every class of event an instance of an aggregate can hold: what its commands and the decisions record. */
+  const eventsOf = (agg: Agg): ReadonlyArray<Whole.EventClass> => [
+    ...new Set([
+      ...[...agg.commands, ...decisions.map((decision) => decision.command)].flatMap(
+        (command) => command.events,
+      ),
+      // The events it holds that no command records: a roll-up, or one imported.
+      ...((agg.cls.definition as { readonly events?: ReadonlyArray<unknown> }).events ?? []),
+    ] as unknown as ReadonlyArray<Whole.EventClass>),
+  ];
+  const rewrites = (model.definitions.rewrites ?? []).flatMap(
+    (rewrite): ReadonlyArray<Whole.Rewrite> => {
+      const written = History.rewriteIn(modules, rewrite);
+      const agg = aggregates.find((agg) => agg.cls === rewrite.definition.of);
+      return written && agg
+        ? [
+            {
+              name: rewrite.rewriteName,
+              agg: agg.name,
+              deletes: rewrite.definition.delete === true,
+              written,
+              fields: (rewrite as unknown as { readonly fields: Readonly<Record<string, unknown>> })
+                .fields,
+              events: eventsOf(agg),
+            },
+          ]
+        : [];
+    },
+  );
+  const compactions = (model.definitions.compactions ?? []).flatMap((compaction) => {
+    const agg = aggregates.find((agg) => agg.cls === compaction.definition.of);
+    return agg ? [{ name: compaction.compactionName, agg: agg.name }] : [];
+  });
   const rules = {
     definition: declared,
     names: [
@@ -1136,10 +1174,24 @@ export const locate = Effect.fn(function* (
     each,
     /** The views and projections a rule is given a list of, by name. */
     lists: views.map((view) => view.name),
-    /** A rewrite or a compaction changes the events an instance holds: a proof takes them as recorded. */
-    rewritten:
-      declared !== undefined &&
-      ["rewrites", "compactions"].some((key) => Paths.property(declared, key) !== undefined),
+    /** The projections given each event as its instance records it, under the instance's own id. */
+    given: views.flatMap((view): ReadonlyArray<Whole.Projection> =>
+      view.kind === "projection" &&
+      Paths.property(view.definition, "keyOf") === undefined &&
+      [...view.sources.keys()].every((source) => aggregates.some((agg) => agg.cls === source))
+        ? [{ name: view.name, sources: [...view.sources.values()], on: view.on }]
+        : [],
+    ),
+    rewrites,
+    compactions,
+    /** A rewrite or a compaction the prover found no definition of: what it does to events is not known. */
+    unread:
+      rewrites.length < (model.definitions.rewrites ?? []).length ||
+      compactions.length < (model.definitions.compactions ?? []).length ||
+      (declared !== undefined &&
+        (model.definitions.rewrites ?? []).length + (model.definitions.compactions ?? []).length ===
+          0 &&
+        ["rewrites", "compactions"].some((key) => Paths.property(declared, key) !== undefined)),
     real: {
       ...Object.fromEntries(relations.map((relation) => [relation.name, everywhere(relation)])),
       ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
@@ -1409,8 +1461,13 @@ const searchWith = Effect.fn(function* (
           ),
           aggs,
           decisions,
-          rewritten: located.rules.rewritten,
-          views: located.rules.lists,
+          rewrites: located.rules.rewrites,
+          compactions: located.rules.compactions,
+          unread: located.rules.unread,
+          projections: located.rules.given,
+          views: located.rules.lists.filter(
+            (name) => !located.rules.given.some((projection) => projection.name === name),
+          ),
         })
       : [];
   for (const row of wholeRows) if (row.proved) provedRelations.add(row.name);
