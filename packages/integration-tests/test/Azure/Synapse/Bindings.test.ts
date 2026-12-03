@@ -15,12 +15,13 @@ import {
   probe,
 } from "../arm-action-bindings.ts";
 import { runExpensive } from "../gates.ts";
-import { untilGone } from "./fixture.ts";
+import { untilGone, synapseWorkspaces } from "./fixture.ts";
 import SynapseFunction, { Pool, Workspace } from "./fixtures/function.ts";
 
 const tags = ["provider:azure", "provider:azure:synapse", "live"];
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: synapseWorkspaces,
   providers: Azure.providers(),
   state: Alchemy.localState(),
 });

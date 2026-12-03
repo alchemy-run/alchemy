@@ -4,9 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as syms from "@distilled.cloud/azure/synapse-data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { lakeWorkspace, logLevel, withWorkspaceSlot } from "./fixture.ts";
+import { lakeWorkspace, logLevel, withWorkspaceSlot, synapseWorkspaces } from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 const endpointOf = (workspace: string) => `https://${workspace}.dev.azuresynapse.net`;
 

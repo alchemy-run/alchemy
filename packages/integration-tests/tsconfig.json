@@ -76,6 +76,9 @@
     // Read by vocs's own toolchain (the fixture's tsconfig types it); the
     // inferred `defineConfig` type is not portable from this composite project.
     "test/Azure/Website/fixtures/vocs-app/vocs.config.ts",
+    // Build output the Azure website tests write into their fixtures
+    // (gitignored): bundled third-party code, not this project's sources.
+    "test/Azure/Website/fixtures/*/dist",
     // Copied over a clone of the Effect UI fixture; its imports resolve only
     // inside that clone.
     "test/Cloudflare/Website/effect-ui-env",

@@ -67,9 +67,10 @@ test.provider.skip(
   { tags, timeout: AVS_TIMEOUT },
 );
 
-// Ungated probe (a resource group only): the free trial has no AVS host
-// quota, so creating a private cloud fails with the typed quota error and
-// nothing is left behind.
+// Ungated probe (a resource group only): without AVS host quota (granted only
+// through a support request), creating a private cloud fails with the typed
+// quota error and nothing is left behind. The probe checks the quota first and
+// refuses to run where a create could succeed (~$30/hour).
 test.provider(
   "the free trial rejects private clouds with a typed quota error",
   (stack) =>
@@ -91,6 +92,15 @@ test.provider(
         privateCloudName: "alchemy-quota-probe",
       };
       yield* ensureRegistered(subscriptionId, "Microsoft.AVS");
+      const quota = yield* vmware.CheckLocationQuotaAvailability({
+        subscriptionId,
+        location: "eastus",
+      });
+      if (quota.quotaEnabled === "Enabled") {
+        return yield* Effect.die(
+          "this subscription has AVS host quota: the probe would create a billed private cloud",
+        );
+      }
       const error = yield* vmware
         .PrivateCloudsCreateOrUpdate({
           ...where,

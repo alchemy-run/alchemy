@@ -5,9 +5,16 @@ import * as synapse from "@distilled.cloud/azure/synapse";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { runExpensive } from "../gates.ts";
-import { LOCATION, PASSWORD, logLevel, untilGone, withWorkspaceSlot } from "./fixture.ts";
+import {
+  LOCATION,
+  PASSWORD,
+  logLevel,
+  untilGone,
+  withWorkspaceSlot,
+  synapseWorkspaces,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 const KEY_NAME = "cmk";
 

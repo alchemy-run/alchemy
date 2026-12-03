@@ -1,34 +1,28 @@
 import * as Azure from "@alchemy.run/azure";
+import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
 import * as synapse from "@distilled.cloud/azure/synapse";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 
 // The free trial refuses new SQL servers (and so Synapse workspaces) in eastus
 // (`SqlServerRegionDoesNotAllowProvisioning`).
 export const LOCATION = "centralus";
 
 /**
- * The subscription caps Synapse workspaces (a third
- * concurrent create fails with `WorkspaceCreateOrUpdateApiFailed`: "Reached
- * the maximum number of Synapse workspaces"). Tests that create a workspace
- * hold one slot for their whole body.
+ * Held by every Synapse test file that creates a workspace, across files.
+ * The subscription caps Synapse workspaces ("Reached the maximum number of
+ * Synapse workspaces", `SynapseWorkspaceQuotaExceeded`), and a create-first
+ * replacement briefly holds two. Tests queue for the permit without it
+ * counting against their timeouts.
  */
-const workspaceSlots = Semaphore.makeUnsafe(2);
+export const synapseWorkspaces: Limit = { label: "azure-synapse-workspaces", permits: 1 };
 
-/** Run a test body while holding one Synapse workspace slot. */
+/** Kept for call sites; the file-level {@link synapseWorkspaces} limit does the queueing. */
 export const withWorkspaceSlot = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  workspaceSlots.withPermits(1)(self);
-
-/**
- * A fixture suite's workspace outlives any one test: take a slot before its
- * `beforeAll` deploy and give it back after its `afterAll` destroy.
- */
-export const takeWorkspaceSlot = workspaceSlots.take(1);
-export const releaseWorkspaceSlot = workspaceSlots.release(1);
+  self;
 
 /** Deterministic test password (the workspace is torn down by every test). */
 export const PASSWORD = Redacted.make("Alchemy!Synapse-Test-2026");

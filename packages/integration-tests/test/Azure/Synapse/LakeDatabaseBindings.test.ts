@@ -14,13 +14,14 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { releaseWorkspaceSlot, takeWorkspaceSlot } from "./fixture.ts";
+import { synapseWorkspaces } from "./fixture.ts";
 import SynLakeFunction, {
   DATABASE,
   DDL_DATABASE,
   Workspace,
 } from "./fixtures/lake-database-function.ts";
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: synapseWorkspaces,
   providers: Azure.providers(),
   state: Alchemy.localState(),
 });
@@ -171,7 +172,7 @@ const Stack = Alchemy.Stack(
 // A workspace is free while idle (serverless SQL only, no pools); the lake
 // account and Flex Consumption cost cents. ~8-12 min deploy (workspace
 // provisioning).
-const stack = beforeAll(Effect.andThen(takeWorkspaceSlot, deploy(Stack)), { timeout: 1_500_000 });
+const stack = beforeAll(deploy(Stack), { timeout: 1_500_000 });
 
 /** Deployer credentials and environment for out-of-band checks. */
 const azure = Layer.mergeAll(Azure.environmentFromAuthProvider(), Azure.fromAuthProvider()).pipe(
@@ -340,7 +341,4 @@ describe(
   },
 );
 
-afterAll.skipIf(!!process.env.NO_DESTROY)(
-  destroy(Stack).pipe(Effect.ensuring(releaseWorkspaceSlot)),
-  { timeout: 1_500_000 },
-);
+afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 1_500_000 });

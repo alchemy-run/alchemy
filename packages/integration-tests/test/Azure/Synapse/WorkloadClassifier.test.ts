@@ -4,9 +4,16 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as synapse from "@distilled.cloud/azure/synapse";
 import * as Effect from "effect/Effect";
 import { runExpensive } from "../gates.ts";
-import { lakeSqlPool, logLevel, poolPath, untilGone, withWorkspaceSlot } from "./fixture.ts";
+import {
+  lakeSqlPool,
+  logLevel,
+  poolPath,
+  untilGone,
+  withWorkspaceSlot,
+  synapseWorkspaces,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 const program = (importance: "normal" | "high") =>
   Effect.gen(function* () {

@@ -10,9 +10,10 @@ import {
   ROTATED_PASSWORD,
   untilGone,
   withWorkspaceSlot,
+  synapseWorkspaces,
 } from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 // A workspace is free while idle (no pools); provisioning takes ~3-8 min.
 test.provider(

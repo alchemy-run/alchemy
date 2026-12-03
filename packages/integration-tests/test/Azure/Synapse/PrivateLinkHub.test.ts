@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as synapse from "@distilled.cloud/azure/synapse";
 import * as Effect from "effect/Effect";
-import { LOCATION, logLevel, untilGone } from "./fixture.ts";
+import { LOCATION, logLevel, untilGone, synapseWorkspaces } from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 const getHub = (resourceGroupName: string, privateLinkHubName: string) =>
   Effect.gen(function* () {

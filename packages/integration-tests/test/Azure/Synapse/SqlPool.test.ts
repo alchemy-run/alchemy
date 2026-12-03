@@ -4,9 +4,16 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as synapse from "@distilled.cloud/azure/synapse";
 import * as Effect from "effect/Effect";
 import { runExpensive } from "../gates.ts";
-import { lakeSqlPool, logLevel, poolPath, untilGone, withWorkspaceSlot } from "./fixture.ts";
+import {
+  lakeSqlPool,
+  logLevel,
+  poolPath,
+  untilGone,
+  withWorkspaceSlot,
+  synapseWorkspaces,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 // A DW100c pool costs ~$1.20-1.51 per started hour (scaling to DW200c
 // doubles that for the rest of the hour) and takes ~5-10 min to create.

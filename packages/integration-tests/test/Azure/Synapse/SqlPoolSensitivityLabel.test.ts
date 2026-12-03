@@ -5,9 +5,15 @@ import * as synapse from "@distilled.cloud/azure/synapse";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { runExpensive } from "../gates.ts";
-import { lakeSqlPool, logLevel, poolPath, withWorkspaceSlot } from "./fixture.ts";
+import {
+  lakeSqlPool,
+  logLevel,
+  poolPath,
+  withWorkspaceSlot,
+  synapseWorkspaces,
+} from "./fixture.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: synapseWorkspaces, providers: Azure.providers() });
 
 /**
  * A sensitivity label must reference an existing column, which only T-SQL
