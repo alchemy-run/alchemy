@@ -15,7 +15,7 @@ import type { DurableObjectExport } from "../DurableObject.ts";
 import { makeDurableObjectInstance, type DurableObjectInstance } from "../DurableObjectBridge.ts";
 import type { Pin, WorkerBuild } from "../Worker.ts";
 import { dispatchAlarmCallbacks, initializeAlarmCallbacks } from "./AlarmCallback.ts";
-import { counted, OwnsAlarmCallbacks } from "./DurableObjectMove.ts";
+import { countedAlarm, OwnsAlarmCallbacks } from "./DurableObjectMove.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
 import { fromWebSocket } from "./WebSocket.ts";
 
@@ -112,7 +112,7 @@ export const makeDurableObjectBridge =
         const state = this.#state;
         await this.#core.execute((instance) =>
           // On an object being moved, the alarm is work under way: its seal waits for it.
-          counted(
+          countedAlarm(
             state.storage,
             // An object whose stored callbacks belong to code it no longer runs
             // (its data is moving to another object) handles the alarm itself.
