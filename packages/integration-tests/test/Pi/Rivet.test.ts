@@ -55,7 +55,7 @@ const restartNodes = Effect.gen(function* () {
     "service",
     "ls",
     "--filter",
-    "label=alchemy::id=PiRivetPool",
+    "label=alchemy::id=PiRivetPoolNodes",
     "--filter",
     `label=alchemy::stack=${stack.name}`,
     "--filter",
