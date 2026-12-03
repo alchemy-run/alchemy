@@ -22,6 +22,12 @@ export {
   DurableObjectContainerConflict,
   DurableObjectContainersOnEffectNativeClass,
 } from "./ContainerConfiguration.ts";
+export type {
+  ContainerSnapshotsOptions,
+  ContainerWorkspaceOptions,
+  PersistentContainer,
+  PersistentContainerStartOptions,
+} from "./ContainerPersistence.ts";
 export { ContainerPlatform } from "./ContainerPlatform.ts";
 export * from "./ContainerProvider.ts";
 export {
