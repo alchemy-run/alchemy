@@ -373,6 +373,7 @@ function makeEngine(
               workflow,
               invocation.executionId,
             );
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the engine hosts every workflow, so a registration's execute is type-erased
             const result = yield* execute(payload as object, invocation.executionId).pipe(
               EffectWorkflow.intoResult,
               Effect.provide(
@@ -504,6 +505,7 @@ function makeEngine(
                     generation === 0
                       ? `${activity.name}/${attempt}`
                       : `${activity.name}/${attempt}/resumed-${generation}`,
+                  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- an activity of any workflow, encoded
                   effect: activity.executeEncoded.pipe(
                     EffectWorkflow.intoResult,
                     Effect.catchCauseIf(
