@@ -329,11 +329,14 @@ export const generate = (seed: number): { readonly source: string; readonly meta
         ...(job.reaction === "careless" ? [`      if (!took) return;`] : []),
         `      yield* Activity.make({`,
         `        name: "record",`,
-        `        execute: ${
+        `        execute: (${
           job.reaction === "careless"
             ? `jobs.send(new Finish${n}({ id: job }))`
             : `took ? jobs.send(new Finish${n}({ id: job })) : jobs.send(new Drop${n}({ id: job }))`
-        },`,
+        }).pipe(`,
+        `          Effect.asVoid,`,
+        `          Effect.catchTag("${n}Refused", () => Effect.void),`,
+        `        ),`,
         `      });`,
         `    });`,
         `  }),`,
@@ -475,7 +478,7 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       rule(
         `${t}MirrorsA${f}`,
         "exists: one among another aggregate",
-        `m.${t}.every((each) => m.${f}.some((other) => other.id === each.id) || each.state._tag !== "Closed")`,
+        `m.${t}.every((each) => each.state._tag === "New" || m.${f}.some((other) => other.id === each.id))`,
       );
   }
 

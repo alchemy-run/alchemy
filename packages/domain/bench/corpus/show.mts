@@ -1,6 +1,7 @@
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+if (process.env.X_EXIT) setTimeout(() => process.exit(0), Number(process.env.X_EXIT));
 const [file, name] = process.argv.slice(2);
 const m: any = await import(file!);
 const report = await Effect.runPromise(

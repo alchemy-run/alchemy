@@ -183,6 +183,58 @@ const anyEvent = (
   return Value.obj(fields);
 };
 
+/**
+ * Any one event an aggregate records, under a name, with every field any
+ * value its schema allows. Classes that hold the same fields are read as one:
+ * which of them it is is an input, and which group a side of the path.
+ */
+const recordedBy = (interpreter: Interpreter, agg: Agg, name: string): Value.Eval<V> =>
+  Effect.gen(function* () {
+    const classes = (
+      agg.cls as unknown as { readonly definition: { readonly events: ReadonlyArray<EventClass> } }
+    ).definition.events;
+    const groups: Array<Array<EventClass>> = [];
+    for (const cls of classes) {
+      const keys = Object.keys(cls.fields).filter((key) => key !== "_tag");
+      const like = groups.find(([first]) => {
+        const others = Object.keys(first!.fields).filter((key) => key !== "_tag");
+        return (
+          others.length === keys.length &&
+          keys.every((key) => first!.fields[key] === cls.fields[key])
+        );
+      });
+      if (like) like.push(cls);
+      else groups.push([cls]);
+    }
+    const run = interpreter.current.run;
+    const kind = run.constant(`${name}.kind`, "Int");
+    for (const [index, group] of groups.entries()) {
+      if (index < groups.length - 1 && !(yield* interpreter.branch(`(= ${kind.text} ${index})`)))
+        continue;
+      const [cls] = group;
+      const tag = run.constant(`${name}._tag`, "String");
+      if (group.length > 1)
+        run.assume(
+          `(or ${group.map((each) => `(= ${tag.text} ${JSON.stringify(each.tag)})`).join(" ")})`,
+        );
+      const fields: Record<string, V> = {
+        _tag: group.length > 1 ? { _tag: "Term", term: tag } : Value.str(cls!.tag),
+      };
+      for (const [key, schema] of Object.entries(cls!.fields)) {
+        const ast = Symbolic.typeOf(schema);
+        if (key === "_tag") continue;
+        if (!ast)
+          return yield* Value.notTranslated(
+            Paths.siteOf(agg.definition),
+            `${key} of ${cls!.tag} is not a schema`,
+          );
+        fields[key] = Symbolic.field(ast, `${name}.${index}.${key}`, key, run);
+      }
+      return group.length > 1 ? Value.obj(fields) : Value.obj(fields, { kind: "Event", cls });
+    }
+    return yield* new Value.Infeasible();
+  });
+
 /** The model a rule is given: each aggregate's known instances, and the rest of them. */
 const world = (
   interpreter: Interpreter,
@@ -196,6 +248,24 @@ const world = (
   slots: ReadonlyArray<Slot> | undefined,
   side: "before" | "after",
 ): V => {
+  /** Any one event of a part of an instance's events, where no rewrite or compaction changes them. */
+  const eventSample = (
+    name: string,
+    part: string,
+  ): { readonly loose?: true; readonly sample?: (label: string) => Value.Eval<Rest.Sample> } => {
+    const agg = subject.aggs.find((each) => each.name === name);
+    return !agg || subject.unread || subject.rewrites.length + subject.compactions.length > 0
+      ? {}
+      : {
+          // It says what an event is like, for a sum over them: no rule is tied to one.
+          loose: true as const,
+          sample: (label: string) =>
+            Effect.map(recordedBy(interpreter, agg, `${part}.${label}`), (value) => ({
+              value,
+              facts: [],
+            })),
+        };
+  };
   const instance = (inst: Inst): V => {
     const fields: Record<string, V> = { id: inst.id };
     if (inst.lost === undefined) fields.state = inst.state;
@@ -213,7 +283,13 @@ const world = (
         inst.recorded,
         inst.history === undefined
           ? []
-          : [{ key: inst.history, ...(inst.rewrite ? { rewrite: inst.rewrite } : {}) }],
+          : [
+              {
+                key: inst.history,
+                ...(inst.rewrite ? { rewrite: inst.rewrite } : {}),
+                ...eventSample(inst.agg, inst.history),
+              },
+            ],
       );
     return Value.obj(fields);
   };
@@ -254,7 +330,7 @@ const world = (
                       fields.events = Rest.make(
                         interpreter,
                         [],
-                        [{ key: `the events of ${name}` }],
+                        [{ key: `the events of ${name}`, ...eventSample(agg.name, name) }],
                       );
                     return { value: Value.obj(fields), facts: [] };
                   }),
@@ -453,7 +529,7 @@ const across = Effect.fn(function* (
         world(interpreter, subject, moved.after, moved.others, apart, moved.slots, "after"),
       );
       // What the rule asked of the instances the step did not touch, tied to one of them.
-      yield* Rest.close(interpreter);
+      yield* Rest.close(interpreter, solver);
       return `(=> ${before.length === 1 ? before[0]! : `(and ${before.join(" ")})`} ${after})`;
     }).pipe(
       Effect.map((condition) => ({ _tag: "Ran", condition }) as const),

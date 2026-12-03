@@ -135,6 +135,12 @@ export type V =
        * and how it compares with a whole number.
        */
       readonly quotient?: { readonly dividend: string; readonly divisor: number };
+      /**
+       * A real number to the solver that is known to be a whole one: whole
+       * numbers added up, however many. JavaScript adds those exactly, so
+       * `+`, `-` and `*` of it are translated.
+       */
+      readonly whole?: true;
     }
   | { readonly _tag: "Obj"; readonly fields: Readonly<Record<string, V>>; readonly brand?: Brand }
   | { readonly _tag: "Arr"; readonly items: ReadonlyArray<V> }

@@ -2851,7 +2851,11 @@ export const makeUnsafe = (
       const [l, r] = Compare.promote(x, y);
       // A solver counts exactly, and JavaScript rounds: a tenth and two tenths are not
       // three tenths there. Whole numbers agree, and so does comparing any two numbers.
-      if (l.sort === "Real" && (operator === "+" || operator === "-" || operator === "*"))
+      // A whole number, though the solver has it as a real one.
+      const exact = (value: V, sort: string): boolean =>
+        sort === "Int" || (value._tag === "Term" && value.whole === true);
+      const whole = l.sort === "Real" && exact(a, x.sort) && exact(b, y.sort);
+      if (l.sort === "Real" && !whole && (operator === "+" || operator === "-" || operator === "*"))
         return fail(
           site,
           `applies ${operator} to numbers that may not be whole, which JavaScript rounds and the prover does not`,
@@ -2865,7 +2869,12 @@ export const makeUnsafe = (
       const text = `(${operator} ${l.text} ${r.text})`;
       return Effect.succeed<V>(
         operator === "+" || operator === "-" || operator === "*"
-          ? { _tag: "Term", term: { sort: l.sort, text }, ...(big ? { big: true as const } : {}) }
+          ? {
+              _tag: "Term",
+              term: { sort: l.sort, text },
+              ...(big ? { big: true as const } : {}),
+              ...(whole ? { whole: true as const } : {}),
+            }
           : Value.term("Bool", text),
       );
     }

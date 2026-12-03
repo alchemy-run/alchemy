@@ -46,7 +46,7 @@ const violated = new Map<string, ReadonlyArray<string>>();
 const failures: Array<string> = [];
 const story = Story.make(model, module.Live ? { layer: module.Live } : ({} as never)) as (
   ...steps: ReadonlyArray<unknown>
-) => Effect.Effect<void, unknown>;
+) => Effect.Effect<void, Error>;
 
 const simBegan = performance.now();
 for (let walk = 0; walk < walks; walk++) {
@@ -81,7 +81,7 @@ for (let walk = 0; walk < walks; walk++) {
       ),
     );
   }
-  const exit = await Effect.runPromiseExit(story(...steps) as Effect.Effect<void, unknown, never>);
+  const exit = await Effect.runPromiseExit(story(...steps) as Effect.Effect<void, Error, never>);
   // A story ends by asking that every event was asserted: these assert none, so that is not a failure.
   if (
     exit._tag === "Failure" &&

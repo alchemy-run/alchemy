@@ -4,8 +4,8 @@
       "seed": 1,
       "model": "G1",
       "features": ["policy forwards", "saga", "saga careless", "store", "store unguarded"],
-      "millis": 25638,
-      "simMillis": 391,
+      "millis": 91187,
+      "simMillis": 368,
       "simFailures": [],
       "rules": [
         {
@@ -21,7 +21,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -31,7 +31,7 @@
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotNeverOverdrawn",
@@ -46,7 +46,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotDrawsNoMoreThanFills",
@@ -131,7 +131,12 @@
         {
           "name": "DepotMirrorsACrate",
           "shape": "exists: one among another aggregate",
-          "standing": "proved"
+          "standing": "broken",
+          "run": [
+            "DrawDepot({\"id\":\"house\",\"amount\":1})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "OpenDepot({\"id\":\"b\",\"amount\":60})"
+          ]
         }
       ]
     },
@@ -139,8 +144,8 @@
       "seed": 2,
       "model": "G2",
       "features": ["job by hand", "store", "store unguarded"],
-      "millis": 10518,
-      "simMillis": 214,
+      "millis": 11353,
+      "simMillis": 200,
       "simFailures": [],
       "rules": [
         {
@@ -151,12 +156,12 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatNeverOverdrawn",
@@ -182,7 +187,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -262,8 +267,8 @@
       "seed": 3,
       "model": "G3",
       "features": ["job by hand", "store"],
-      "millis": 8096,
-      "simMillis": 204,
+      "millis": 13827,
+      "simMillis": 197,
       "simFailures": [],
       "rules": [
         {
@@ -284,7 +289,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -294,7 +299,7 @@
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseNeverOverdrawn",
@@ -326,7 +331,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseClosedCount",
@@ -391,8 +396,8 @@
       "seed": 4,
       "model": "G4",
       "features": ["policy forwards", "saga", "store"],
-      "millis": 16136,
-      "simMillis": 348,
+      "millis": 13393,
+      "simMillis": 286,
       "simFailures": [],
       "rules": [
         {
@@ -409,12 +414,12 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateNeverOverdrawn",
@@ -424,12 +429,12 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -475,8 +480,8 @@
       "seed": 5,
       "model": "G5",
       "features": ["policy across aggregates", "store"],
-      "millis": 11495,
-      "simMillis": 308,
+      "millis": 12960,
+      "simMillis": 218,
       "simFailures": [],
       "rules": [
         {
@@ -487,7 +492,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotNeverOverdrawn",
@@ -502,7 +507,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -512,7 +517,7 @@
         {
           "name": "DepotDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -545,8 +550,8 @@
       "seed": 6,
       "model": "G6",
       "features": ["job by hand", "policy forwards", "saga careless", "store"],
-      "millis": 21636,
-      "simMillis": 271,
+      "millis": 82414,
+      "simMillis": 246,
       "simFailures": [],
       "rules": [
         {
@@ -567,7 +572,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -577,7 +582,7 @@
         {
           "name": "DepotDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatNeverOverdrawn",
@@ -587,12 +592,12 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoJobLeftAsked",
@@ -682,7 +687,18 @@
         {
           "name": "VatMirrorsADepot",
           "shape": "exists: one among another aggregate",
-          "standing": "proved"
+          "standing": "broken",
+          "run": [
+            "CloseDepot({\"id\":\"b\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})",
+            "FinishTicket({\"id\":\"b\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"a\",\"amount\":1})",
+            "FillVat({\"id\":\"house\",\"amount\":60})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "FillVat({\"id\":\"house\",\"amount\":1})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})"
+          ]
         }
       ]
     },
@@ -690,8 +706,8 @@
       "seed": 7,
       "model": "G7",
       "features": ["saga", "store"],
-      "millis": 6932,
-      "simMillis": 322,
+      "millis": 7364,
+      "simMillis": 286,
       "simFailures": [],
       "rules": [
         {
@@ -715,7 +731,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -753,8 +769,8 @@
       "seed": 8,
       "model": "G8",
       "features": ["saga careless", "store"],
-      "millis": 11455,
-      "simMillis": 376,
+      "millis": 10179,
+      "simMillis": 284,
       "simFailures": [],
       "rules": [
         {
@@ -765,7 +781,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -799,8 +815,8 @@
       "seed": 9,
       "model": "G9",
       "features": ["job by hand", "policy across aggregates", "store unguarded"],
-      "millis": 13945,
-      "simMillis": 241,
+      "millis": 15742,
+      "simMillis": 225,
       "simFailures": [],
       "rules": [
         {
@@ -822,7 +838,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoJobLeftAsked",
@@ -897,8 +913,8 @@
       "seed": 10,
       "model": "G10",
       "features": ["store", "store unguarded"],
-      "millis": 8013,
-      "simMillis": 236,
+      "millis": 5425,
+      "simMillis": 189,
       "simFailures": [],
       "rules": [
         {
@@ -933,7 +949,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -963,7 +979,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -973,7 +989,7 @@
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -981,8 +997,8 @@
       "seed": 11,
       "model": "G11",
       "features": ["saga", "store", "store unguarded"],
-      "millis": 11333,
-      "simMillis": 271,
+      "millis": 14964,
+      "simMillis": 415,
       "simFailures": [],
       "rules": [
         {
@@ -998,7 +1014,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -1032,7 +1048,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseClosedCount",
@@ -1070,8 +1086,8 @@
       "seed": 12,
       "model": "G12",
       "features": ["store"],
-      "millis": 9580,
-      "simMillis": 253,
+      "millis": 5003,
+      "simMillis": 178,
       "simFailures": [],
       "rules": [
         {
@@ -1087,7 +1103,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseClosedCount",
@@ -1097,7 +1113,7 @@
         {
           "name": "PurseDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -1105,8 +1121,8 @@
       "seed": 13,
       "model": "G13",
       "features": ["saga", "store"],
-      "millis": 18418,
-      "simMillis": 349,
+      "millis": 10290,
+      "simMillis": 290,
       "simFailures": [],
       "rules": [
         {
@@ -1130,12 +1146,12 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotNeverOverdrawn",
@@ -1145,7 +1161,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -1178,8 +1194,8 @@
       "seed": 14,
       "model": "G14",
       "features": ["store"],
-      "millis": 18135,
-      "simMillis": 208,
+      "millis": 4968,
+      "simMillis": 180,
       "simFailures": [],
       "rules": [
         {
@@ -1195,7 +1211,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -1205,7 +1221,7 @@
         {
           "name": "DepotDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -1213,8 +1229,8 @@
       "seed": 15,
       "model": "G15",
       "features": ["store"],
-      "millis": 15888,
-      "simMillis": 465,
+      "millis": 4913,
+      "simMillis": 180,
       "simFailures": [],
       "rules": [
         {
@@ -1230,7 +1246,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -1243,8 +1259,8 @@
       "seed": 16,
       "model": "G16",
       "features": ["policy forwards", "saga careless", "store"],
-      "millis": 19660,
-      "simMillis": 2095,
+      "millis": 21371,
+      "simMillis": 266,
       "simFailures": [],
       "rules": [
         {
@@ -1270,7 +1286,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseClosedCount",
@@ -1285,12 +1301,12 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -1336,7 +1352,13 @@
         {
           "name": "CrateMirrorsAPurse",
           "shape": "exists: one among another aggregate",
-          "standing": "proved"
+          "standing": "broken",
+          "run": [
+            "FillCrate({\"id\":\"a\",\"amount\":1})",
+            "FillPurse({\"id\":\"b\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":1})"
+          ]
         }
       ]
     },
@@ -1344,8 +1366,8 @@
       "seed": 17,
       "model": "G17",
       "features": ["store"],
-      "millis": 18197,
-      "simMillis": 384,
+      "millis": 4891,
+      "simMillis": 183,
       "simFailures": [],
       "rules": [
         {
@@ -1371,7 +1393,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -1386,12 +1408,12 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -1399,8 +1421,8 @@
       "seed": 18,
       "model": "G18",
       "features": ["policy across aggregates", "store"],
-      "millis": 8762,
-      "simMillis": 398,
+      "millis": 7509,
+      "simMillis": 240,
       "simFailures": [],
       "rules": [
         {
@@ -1421,7 +1443,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -1459,8 +1481,8 @@
       "seed": 19,
       "model": "G19",
       "features": ["saga", "store"],
-      "millis": 16672,
-      "simMillis": 390,
+      "millis": 20597,
+      "simMillis": 324,
       "simFailures": [],
       "rules": [
         {
@@ -1476,7 +1498,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -1486,7 +1508,7 @@
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -1544,8 +1566,8 @@
       "seed": 20,
       "model": "G20",
       "features": ["policy across aggregates", "policy forwards", "store"],
-      "millis": 15806,
-      "simMillis": 274,
+      "millis": 34962,
+      "simMillis": 237,
       "simFailures": [],
       "rules": [
         {
@@ -1574,7 +1596,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseClosedCount",
@@ -1604,7 +1626,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -1614,7 +1636,7 @@
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -1651,14 +1673,13 @@
           "shape": "exists: one among another aggregate",
           "standing": "broken",
           "run": [
-            "FinishOrder({\"id\":\"house\"})",
-            "ClosePurse({\"id\":\"b\"})",
-            "DrawPurse({\"id\":\"b\",\"amount\":60})",
-            "OpenCrate({\"id\":\"a\",\"amount\":60})",
-            "OpenCrate({\"id\":\"a\",\"amount\":2})",
-            "DropOrder({\"id\":\"house\"})",
-            "ClosePurse({\"id\":\"b\"})",
-            "CloseCrate({\"id\":\"a\"})"
+            "CloseCrate({\"id\":\"a\"})",
+            "OpenPurse({\"id\":\"b\",\"amount\":1})",
+            "AskOrder({\"id\":\"a\",\"from\":\"house\",\"amount\":2})",
+            "DropOrder({\"id\":\"b\"})",
+            "CloseCrate({\"id\":\"a\"})",
+            "ClosePurse({\"id\":\"a\"})",
+            "OpenCrate({\"id\":\"house\",\"amount\":60})"
           ]
         }
       ]
@@ -1667,8 +1688,8 @@
       "seed": 21,
       "model": "G21",
       "features": ["saga careless", "store"],
-      "millis": 16699,
-      "simMillis": 567,
+      "millis": 10088,
+      "simMillis": 307,
       "simFailures": [],
       "rules": [
         {
@@ -1679,12 +1700,12 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoJobLeftAsked",
@@ -1728,8 +1749,8 @@
       "seed": 22,
       "model": "G22",
       "features": ["job by hand", "policy forwards", "store", "store unguarded"],
-      "millis": 28730,
-      "simMillis": 297,
+      "millis": 59793,
+      "simMillis": 215,
       "simFailures": [],
       "rules": [
         {
@@ -1746,7 +1767,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatNeverOverdrawn",
@@ -1768,7 +1789,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -1893,7 +1914,19 @@
         {
           "name": "VatMirrorsADepot",
           "shape": "exists: one among another aggregate",
-          "standing": "broken"
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"b\"})",
+            "DropOrder({\"id\":\"house\"})",
+            "FillDepot({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"a\",\"amount\":5})",
+            "DropOrder({\"id\":\"b\"})",
+            "AskTicket({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "DropOrder({\"id\":\"b\"})",
+            "CloseVat({\"id\":\"house\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"a\",\"amount\":60})"
+          ]
         }
       ]
     },
@@ -1901,8 +1934,8 @@
       "seed": 23,
       "model": "G23",
       "features": ["store"],
-      "millis": 9992,
-      "simMillis": 208,
+      "millis": 5132,
+      "simMillis": 209,
       "simFailures": [],
       "rules": [
         {
@@ -1918,7 +1951,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -1928,7 +1961,7 @@
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -1936,8 +1969,8 @@
       "seed": 24,
       "model": "G24",
       "features": ["store unguarded"],
-      "millis": 9932,
-      "simMillis": 208,
+      "millis": 6919,
+      "simMillis": 185,
       "simFailures": [],
       "rules": [
         {
@@ -1960,7 +1993,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseDrawsNoMoreThanFills",
@@ -1980,8 +2013,8 @@
       "seed": 25,
       "model": "G25",
       "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
-      "millis": 22353,
-      "simMillis": 283,
+      "millis": 25933,
+      "simMillis": 244,
       "simFailures": [],
       "rules": [
         {
@@ -2009,7 +2042,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -2041,12 +2074,12 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -2090,7 +2123,17 @@
         {
           "name": "DepotMirrorsACrate",
           "shape": "exists: one among another aggregate",
-          "standing": "proved"
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillCrate({\"id\":\"b\",\"amount\":1})",
+            "OpenCrate({\"id\":\"house\",\"amount\":1})",
+            "OpenCrate({\"id\":\"b\",\"amount\":2})",
+            "FillDepot({\"id\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":1})",
+            "OpenDepot({\"id\":\"a\",\"amount\":60})"
+          ]
         }
       ]
     },
@@ -2098,8 +2141,8 @@
       "seed": 26,
       "model": "G26",
       "features": ["policy across aggregates", "saga careless", "store"],
-      "millis": 35795,
-      "simMillis": 492,
+      "millis": 50515,
+      "simMillis": 309,
       "simFailures": [],
       "rules": [
         {
@@ -2120,7 +2163,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -2151,7 +2194,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -2221,8 +2264,8 @@
       "seed": 27,
       "model": "G27",
       "features": ["store"],
-      "millis": 18482,
-      "simMillis": 367,
+      "millis": 4801,
+      "simMillis": 186,
       "simFailures": [],
       "rules": [
         {
@@ -2238,12 +2281,12 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -2251,8 +2294,8 @@
       "seed": 28,
       "model": "G28",
       "features": ["store"],
-      "millis": 5352,
-      "simMillis": 724,
+      "millis": 2449,
+      "simMillis": 178,
       "simFailures": [],
       "rules": [
         {
@@ -2277,7 +2320,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseClosedCount",
@@ -2287,7 +2330,7 @@
         {
           "name": "PurseDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         }
       ]
     },
@@ -2295,8 +2338,8 @@
       "seed": 29,
       "model": "G29",
       "features": ["policy across aggregates", "store"],
-      "millis": 12332,
-      "simMillis": 487,
+      "millis": 7144,
+      "simMillis": 228,
       "simFailures": [],
       "rules": [
         {
@@ -2324,12 +2367,12 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -2362,8 +2405,8 @@
       "seed": 30,
       "model": "G30",
       "features": ["saga careless", "store", "store unguarded"],
-      "millis": 31797,
-      "simMillis": 636,
+      "millis": 53839,
+      "simMillis": 284,
       "simFailures": [],
       "rules": [
         {
@@ -2405,7 +2448,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -2433,7 +2476,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -2518,8 +2561,8 @@
         "store",
         "store unguarded"
       ],
-      "millis": 37991,
-      "simMillis": 324,
+      "millis": 45067,
+      "simMillis": 280,
       "simFailures": [],
       "rules": [
         {
@@ -2557,7 +2600,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -2572,12 +2615,12 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -2646,8 +2689,8 @@
       "seed": 32,
       "model": "G32",
       "features": ["job by hand", "store"],
-      "millis": 8113,
-      "simMillis": 443,
+      "millis": 6015,
+      "simMillis": 187,
       "simFailures": [],
       "rules": [
         {
@@ -2658,7 +2701,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -2715,8 +2758,8 @@
       "seed": 33,
       "model": "G33",
       "features": ["policy across aggregates", "store", "store unguarded"],
-      "millis": 22856,
-      "simMillis": 312,
+      "millis": 40817,
+      "simMillis": 239,
       "simFailures": [],
       "rules": [
         {
@@ -2745,7 +2788,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -2772,7 +2815,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoJobLeftAsked",
@@ -2830,8 +2873,8 @@
       "seed": 34,
       "model": "G34",
       "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
-      "millis": 56436,
-      "simMillis": 1128,
+      "millis": 95720,
+      "simMillis": 247,
       "simFailures": [],
       "rules": [
         {
@@ -2852,7 +2895,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotDrawsNoMoreThanFills",
@@ -2892,7 +2935,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -2902,7 +2945,7 @@
         {
           "name": "VatDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -2975,9 +3018,7 @@
             "CloseVat({\"id\":\"a\"})",
             "FinishOrder({\"id\":\"house\"})",
             "DrawVat({\"id\":\"b\",\"amount\":1})",
-            "OpenVat({\"id\":\"b\",\"amount\":1})",
-            "DropTicket({\"id\":\"b\"})",
-            "CloseVat({\"id\":\"b\"})"
+            "OpenVat({\"id\":\"b\",\"amount\":1})"
           ]
         }
       ]
@@ -2986,8 +3027,8 @@
       "seed": 35,
       "model": "G35",
       "features": ["policy across aggregates", "store"],
-      "millis": 13803,
-      "simMillis": 664,
+      "millis": 8384,
+      "simMillis": 230,
       "simFailures": [],
       "rules": [
         {
@@ -3015,7 +3056,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -3053,8 +3094,8 @@
       "seed": 36,
       "model": "G36",
       "features": ["job by hand", "saga", "store unguarded"],
-      "millis": 16899,
-      "simMillis": 281,
+      "millis": 30683,
+      "simMillis": 264,
       "simFailures": [],
       "rules": [
         {
@@ -3080,7 +3121,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateNeverOverdrawn",
@@ -3103,7 +3144,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -3196,8 +3237,8 @@
       "seed": 37,
       "model": "G37",
       "features": ["saga", "store", "store unguarded"],
-      "millis": 19249,
-      "simMillis": 1031,
+      "millis": 11086,
+      "simMillis": 289,
       "simFailures": [],
       "rules": [
         {
@@ -3216,7 +3257,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotNeverOverdrawn",
@@ -3236,7 +3277,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotClosedCount",
@@ -3274,8 +3315,8 @@
       "seed": 38,
       "model": "G38",
       "features": ["store unguarded"],
-      "millis": 9721,
-      "simMillis": 239,
+      "millis": 5809,
+      "simMillis": 185,
       "simFailures": [],
       "rules": [
         {
@@ -3294,7 +3335,7 @@
         {
           "name": "DepotHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "DepotDrawsNoMoreThanFills",
@@ -3329,7 +3370,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -3342,8 +3383,8 @@
       "seed": 39,
       "model": "G39",
       "features": ["policy across aggregates", "store"],
-      "millis": 10522,
-      "simMillis": 527,
+      "millis": 8907,
+      "simMillis": 237,
       "simFailures": [],
       "rules": [
         {
@@ -3364,7 +3405,7 @@
         {
           "name": "VatHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "VatClosedCount",
@@ -3402,8 +3443,8 @@
       "seed": 40,
       "model": "G40",
       "features": ["policy forwards", "store", "store unguarded"],
-      "millis": 14003,
-      "simMillis": 292,
+      "millis": 8379,
+      "simMillis": 222,
       "simFailures": [],
       "rules": [
         {
@@ -3426,7 +3467,7 @@
         {
           "name": "PurseHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "PurseDrawsNoMoreThanFills",
@@ -3468,7 +3509,7 @@
         {
           "name": "CrateHoldsWhatCameIn",
           "shape": "sum: states against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateClosedCount",
@@ -3478,7 +3519,7 @@
         {
           "name": "CrateDrawsNoMoreThanFills",
           "shape": "sum: events against events",
-          "standing": "checked"
+          "standing": "proved"
         },
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
