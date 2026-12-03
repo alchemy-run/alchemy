@@ -140,6 +140,16 @@ const assignmentsOf = (principalId: string) =>
         subscriptionId,
         _filter: `principalId eq '${principalId}'`,
       }),
+    ).pipe(
+      // The list lags new assignments by a few seconds.
+      Effect.repeat({
+        schedule: Schedule.spaced("5 seconds"),
+        until: (all) =>
+          Array.from(all).some(
+            (a) => !/\/storageaccounts\/[^/]+$/.test(a.properties?.scope?.toLowerCase() ?? ""),
+          ),
+        times: 24,
+      }),
     );
     return Array.from(assignments).filter(
       (a) => !/\/storageaccounts\/[^/]+$/.test(a.properties?.scope?.toLowerCase() ?? ""),
@@ -180,7 +190,7 @@ describe(
           expect(body.result).toEqual({
             value: { redacted: READ_VALUE },
             pinned: { redacted: READ_VALUE },
-            missing: "SecretNotFound",
+            missing: "KeyVaultSecretNotFound",
           });
         }),
         { timeout: 300_000 },
@@ -392,7 +402,7 @@ describe(
           expectOk(yield* call("/delete"));
           const body = yield* call("/purge");
           expectOk(body);
-          expect(body.result.after).toEqual("SecretNotFound");
+          expect(body.result.after).toEqual("KeyVaultSecretNotFound");
         }),
         { timeout: 300_000 },
       );

@@ -183,7 +183,14 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
             );
 
           case "/backup":
-            return yield* respond(Effect.map(backupSecret(), (backup) => ({ blob: backup.value })));
+            return yield* respond(
+              Effect.map(backupSecret(), (backup) => ({
+                // The backup blob is secret: unwrap it to hand it to the test.
+                blob: Redacted.isRedacted(backup.value)
+                  ? Redacted.value(backup.value)
+                  : backup.value,
+              })),
+            );
           case "/delete":
             return yield* respond(
               Effect.map(deleteSecret(), (deleted) => ({

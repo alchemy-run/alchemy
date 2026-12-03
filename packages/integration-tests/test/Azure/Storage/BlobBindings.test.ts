@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import BlobBindingsFunction, {
   BlobAccount,
   BlobService,
@@ -1563,23 +1564,25 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
           const out = yield* outputs;
           const { subscriptionId } = yield* Azure.AzureEnvironment.current;
           // The role assignment list lags new assignments by a few seconds.
-          const page = yield* authorization
-            .ListRoleAssignmentForSubscription({
+          const assignments = yield* Stream.runCollect(
+            authorization.ListRoleAssignmentForSubscription.items({
               subscriptionId,
               _filter: `principalId eq '${out.principalId}'`,
-            })
-            .pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("5 seconds"),
-                until: (result) =>
-                  Object.values(out.ids).every((id) =>
-                    result.value.some(
-                      (a) => a.properties?.scope?.toLowerCase() === id.toLowerCase(),
-                    ),
+            }),
+          ).pipe(
+            // Every page, polled: the list lags new assignments by a few seconds.
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (all) =>
+                Object.values(out.ids).every((id) =>
+                  Array.from(all).some(
+                    (a) => a.properties?.scope?.toLowerCase() === id.toLowerCase(),
                   ),
-                times: 24,
-              }),
-            );
+                ),
+              times: 24,
+            }),
+          );
+          const page = { value: Array.from(assignments) };
           const byScope = new Map<string, string[]>();
           for (const a of page.value) {
             const scope = a.properties?.scope?.toLowerCase() ?? "";

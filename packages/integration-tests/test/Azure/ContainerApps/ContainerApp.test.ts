@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { withManagedEnvironment } from "../gates.ts";
 import { reveal } from "../secret.ts";
 import {
@@ -217,11 +218,14 @@ const pollOk = (url: string) =>
 const roleAssignmentsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
-    return page.value
+    // Every page: a filtered list can answer an empty first page with a `nextLink`.
+    const assignments = yield* Stream.runCollect(
+      authorization.ListRoleAssignmentForSubscription.items({
+        subscriptionId,
+        _filter: `principalId eq '${principalId}'`,
+      }),
+    );
+    return Array.from(assignments)
       .map(
         (a) =>
           `${a.properties?.scope?.toLowerCase()}|${a.properties?.roleDefinitionId?.split("/").pop()}`,

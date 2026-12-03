@@ -13,6 +13,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import EventHubBindingsFunction, {
   BasicTelemetry,
   Data,
@@ -165,11 +166,21 @@ const receivedEvent = (id: string) =>
 const assignmentsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const page = yield* authorization.ListRoleAssignmentForSubscription({
-      subscriptionId,
-      _filter: `principalId eq '${principalId}'`,
-    });
-    return page.value.map(
+    // Every page (a filtered list can answer an empty first page with a
+    // `nextLink`), polled: the list lags new assignments by a few seconds.
+    const assignments = yield* Stream.runCollect(
+      authorization.ListRoleAssignmentForSubscription.items({
+        subscriptionId,
+        _filter: `principalId eq '${principalId}'`,
+      }),
+    ).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("5 seconds"),
+        until: (all) => all.length > 0,
+        times: 24,
+      }),
+    );
+    return Array.from(assignments).map(
       (a) =>
         `${a.properties?.roleDefinitionId?.split("/").pop()} ${a.properties?.scope?.toLowerCase()}`,
     );
