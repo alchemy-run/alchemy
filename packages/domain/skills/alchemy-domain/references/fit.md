@@ -8,7 +8,14 @@ More: [When to use Domain](https://alchemy.run/domain/when-to-use).
 
 Ask one question of every requirement: can a write be wrong? "A withdrawal can't exceed the balance" can, so it's a command on an aggregate. "A customer can change their display name" can't, so it's a row in a table.
 
-Put a requirement in the model when it has a rule to protect, a history someone will ask for, a process that waits, or a screen that follows it live. Leave it out when it's a record anyone may overwrite, a file, a click or a metric.
+Domain is for transactional business software: banking, orders and payments, bookings, inventory, subscriptions, approvals, marketplaces, multiplayer and collaborative apps. Put a requirement in the model when it is one of these:
+
+- **Transactional data and views derived from it.** A record of things that happened, and screens that summarize it.
+- **A business rule.** A write that can be wrong and costs something when it is.
+- **Coordination.** Steps across people and systems that wait, time out or have to be undone.
+- **Live shared state.** One thing several people or agents watch and act on.
+
+Leave it out when it is content or settings anyone with access may overwrite, a control loop or telemetry written many times a second, a pipeline of steps with no state to protect (a plain Effect workflow), or a question across everything (analytics, search, reports).
 
 Tell the user where you put each requirement and why, before you write code. Don't model a plain record to keep the app uniform, and don't move a rule into a route to save a command.
 

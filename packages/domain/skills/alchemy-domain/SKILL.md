@@ -13,7 +13,7 @@ Docs: https://alchemy.run/domain, with every page listed in https://alchemy.run/
 
 Work in this order. Each step has a reference file with templates.
 
-1. **Decide what belongs in the model.** Rules, history, processes and live state do. Search, reports, plain records, files and public API shapes sit beside it. See [references/fit.md](references/fit.md).
+1. **Decide what belongs in the model.** Transactional data and its derived views, business rules, coordination that waits, and live shared state do. Search, reports, plain records, files and public API shapes sit beside it. See [references/fit.md](references/fit.md).
 2. **Break the requirements down** into building blocks. See [references/modeling.md](references/modeling.md).
 3. **Lay out the monorepo**: a domain package, a server package, a web package, with one kind-suffixed file per block. See [references/layout.md](references/layout.md).
 4. **Write each block** from its template. See [references/building-blocks.md](references/building-blocks.md).

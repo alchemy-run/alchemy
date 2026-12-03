@@ -7,7 +7,7 @@ import Tree from "../../../components/diagrams/Tree.astro";
 
 Domain keeps every rule of your business in one place, and a record of every fact it decided. In return, every change is a command, every read comes from a model built for one question, and what you record stays recorded.
 
-Use it for the part of your app that has rules. Keep a database for search and reports, and an ordinary Effect `HttpApi` for plain routes. All of it runs in one Worker.
+Use it for the transactional part of your app: the rules, the record of what happened, and the processes built on it. Keep a database for search and reports, and an ordinary Effect `HttpApi` for plain routes. All of it runs in one Worker.
 
 <Tree
   areas={["worker bank", "worker d1"]}
@@ -35,11 +35,39 @@ Use it for the part of your app that has rules. Keep a database for search and r
 
 ## Where it fits
 
-Reach for Domain when a wrong write costs something: a balance that can't go below zero, a seat sold once, an approval that must arrive before a deadline. An aggregate decides each of those against its own state, one command at a time, so two requests can never both win.
+Domain is for transactional business software: systems where people and programs ask for things, rules decide whether they happen, and everyone then reads the result. Banking, orders and payments, bookings, inventory, subscriptions and billing, approvals, marketplaces, multiplayer and collaborative apps are all this shape.
 
-It also fits when the history is the product. Every event is kept, in order, with who caused it. A statement, an audit trail and "what did this look like last Tuesday" are views over events you already have.
+Four things mark a good fit. An app needs only one of them.
 
-Processes that wait, screens that update live and agents that act on your behalf fit too: a [saga](/domain/saga) carries the steps, a [view](/domain/view) pushes each change, and an [Api](/domain/api) limits what a client may send.
+### Transactional data, and views derived from it
+
+The data is a record of things that happened: money moved, an order shipped, a seat was booked. Screens show summaries of that record, like a balance, a statement or a dashboard.
+
+Here the events are the data, and every screen is a [view](/domain/view) over them. A new screen is a new view over history you already have, with nothing to migrate.
+
+### Business rules
+
+A write can be wrong, and a wrong one costs something: a balance below zero, a seat sold twice, a refund larger than the payment. An [aggregate](/domain/aggregate) decides each command against its own state, one at a time, so two requests can never both win.
+
+The rules are also the part of your app worth testing hardest. A [story](/domain/story) tests each one in memory, in the business's words.
+
+### Coordination between people and systems
+
+Work passes through steps, and some of them wait: a transfer waits a day for approval, an order waits for a payment provider, a sign-up expires if nobody confirms it. A [saga](/domain/saga) carries the steps and undoes them when a later one fails, a [policy](/domain/policy) starts the next thing when a fact is recorded, and a [deadline](/domain/deadlines) ends a wait.
+
+This is orchestration of a business process, where each step is itself a decision someone can refuse. To run a pipeline of steps with no state of its own to protect, an [Effect workflow](/cloudflare/compute/effect-workflows) is enough.
+
+### State that many clients follow live
+
+Several people or agents look at the same thing and act on it: a shared board, a game room, an order a customer and a courier both track. Each view pushes its changes to whoever watches it, and an [Api](/domain/api) limits what each kind of client may send and see.
+
+### What it isn't for
+
+Control software, where a loop reads sensors and drives a machine many times a second, needs writes faster and cheaper than a durable commit. Domain can hold what the operators decide, like a setpoint change and who made it, while the loop itself runs elsewhere.
+
+Content and settings, like pages, profiles and preferences, are records anyone with access may overwrite. A table serves them with less code.
+
+Analytics, search and reporting read across everything at once. They are stores a model feeds, not a model.
 
 ## What it costs
 
