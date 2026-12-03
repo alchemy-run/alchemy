@@ -104,8 +104,6 @@ A broken invariant fails with the shortest sequence that breaks it, written as a
 
 A proved model still knows nothing about the cloud. A Layer answers each of its contracts with a real platform: Durable Objects for the aggregates, a database for the ledger, a vendor for payments. Swap a Layer and the same program runs in memory, on your machine, or on another platform.
 
-The Worker that serves the model is declared in the same program, so deploying it deploys the model:
-
 ```typescript
 const BankLive = Bank.layer(BankHandlers).pipe(
   // the ledger projection writes to a D1 database
@@ -121,7 +119,13 @@ const BankLive = Bank.layer(BankHandlers).pipe(
     ),
   ),
 );
+```
 
+## Deploy it on a Worker
+
+The Worker that serves the model is declared in the same program, so deploying it deploys the model:
+
+```typescript
 export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
   "BankWorker",
   { main: import.meta.url },
@@ -130,6 +134,10 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
     return { fetch: customerApi.fetch };
   }).pipe(Effect.provide(BankLive)),
 ) {}
+```
+
+```sh
+pnpm alchemy deploy
 ```
 
 There are no Durable Object classes, bindings or IAM policies to write. Each Layer owns the resources and the access it needs, and the type checker rejects a Worker that leaves one of the model's contracts unanswered.
