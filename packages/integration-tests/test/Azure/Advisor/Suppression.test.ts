@@ -97,8 +97,15 @@ const program = (props: {
     return { suppression };
   });
 
-// Free: suppressions are metadata on existing recommendations.
-test.provider(
+// Free: suppressions are metadata on existing recommendations. Gated: the
+// test can't create a recommendation (Advisor refreshes them over hours),
+// and on the shared testing subscription every one it lists either belongs
+// to a resource group another suite already deleted or is resolved by the
+// time it is suppressed (`AdvisorRecommendationResolved`; the
+// subscription's one recommendation tracks the unmanaged VNet count, which
+// other suites keep changing). Set AZURE_TEST_ADVISOR=1 on a subscription
+// with standing recommendations.
+test.provider.skipIf(!process.env.AZURE_TEST_ADVISOR)(
   "snooze, extend, dismiss, replace, and delete an Advisor suppression",
   (stack) =>
     Effect.gen(function* () {
