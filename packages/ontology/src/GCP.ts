@@ -1,0 +1,209 @@
+/**
+ * An ontology on Google Cloud: its lake's rows are streamed into a BigQuery
+ * table, and BigQuery answers what the lake holds.
+ *
+ * ```typescript
+ * import * as OntologyGCP from "@alchemy.run/ontology/GCP";
+ * ```
+ *
+ * @module
+ */
+import { Dataset } from "@alchemy.run/gcp/BigQuery/Dataset";
+import { InsertAll } from "@alchemy.run/gcp/BigQuery/InsertAll";
+import { Query } from "@alchemy.run/gcp/BigQuery/Query";
+import { decodeRows } from "@alchemy.run/gcp/BigQuery/Rows";
+import { Table, type TableField } from "@alchemy.run/gcp/BigQuery/Table";
+import * as GCPBindings from "@alchemy.run/gcp/GCPBindings";
+import { grantFor } from "@alchemy.run/gcp/HttpBinding";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { termOf } from "./Expression.ts";
+import * as Lake from "./Lake.ts";
+import { StoreError } from "./Store.ts";
+import type { Terms } from "./Vocabulary.ts";
+
+/**
+ * The columns of a lake's table, as a BigQuery table's schema: one per
+ * field of `Lake.Row`.
+ */
+export const columns: Array<TableField> = [
+  { name: "term", type: "STRING", mode: "REQUIRED" },
+  { name: "subject", type: "STRING", mode: "REQUIRED" },
+  { name: "op", type: "STRING", mode: "REQUIRED" },
+  { name: "text", type: "STRING" },
+  { name: "integer", type: "INTEGER" },
+  { name: "decimal", type: "FLOAT" },
+  { name: "boolean", type: "BOOLEAN" },
+  { name: "seq", type: "INTEGER", mode: "REQUIRED" },
+  { name: "at", type: "INTEGER", mode: "REQUIRED" },
+];
+
+/**
+ * An ontology's data lake in BigQuery, declared whole: a dataset named
+ * after the ontology, and in it the table the lake's rows are written to.
+ * The lake's views are made in the same dataset.
+ *
+ * **Example:** The bank's lake
+ * ```typescript
+ * const lake = yield* OntologyGCP.DataLake(BankOntology, { location: "US" });
+ *
+ * // rows in
+ * export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+ *   Layer.provide(OntologyGCP.Writer(lake.table)),
+ *   Layer.provide(GCP.BigQuery.InsertAllHttp),
+ * );
+ *
+ * // answers out
+ * export const BankLake = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyGCP.BigQuery(lake)),
+ *   Layer.provide(GCP.BigQuery.QueryHttp),
+ * );
+ * ```
+ */
+export const DataLake = Effect.fn(function* (
+  ontology: Terms,
+  props: {
+    /**
+     * Where the dataset is kept (`US`, `EU`, `us-central1`, …).
+     * @default BigQuery's own default
+     */
+    readonly location?: string;
+    /**
+     * Delete the tables and views in the dataset when it is destroyed.
+     * @default false
+     */
+    readonly forceDestroy?: boolean;
+  } = {},
+) {
+  const { name } = termOf(ontology);
+  const dataset = yield* Dataset(`${name}Lake`, {
+    location: props.location,
+    forceDestroy: props.forceDestroy,
+  });
+  const table = yield* Table(`${name}Facts`, {
+    datasetId: dataset.datasetId,
+    tableId: "facts",
+    schema: columns,
+  });
+  return { dataset, table };
+});
+
+/**
+ * A `Lake.Writer` that streams the lake's rows into a BigQuery table.
+ *
+ * A projection delivers a row at least once. Each row is sent with an
+ * insert id of its term, subject and place, so BigQuery drops one sent
+ * twice in a short while, and the lake's views read one written twice as
+ * one.
+ *
+ * **Example:** The Layer that writes an account's statements
+ * ```typescript
+ * export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+ *   Layer.provide(OntologyGCP.Writer(lake.table)),
+ *   Layer.provide(GCP.BigQuery.InsertAllHttp),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides Lake.Writer
+ * @peer @alchemy.run/gcp
+ * @product BigQuery
+ */
+export const Writer = <E = never, R = never>(
+  table: Table | Effect.Effect<Table, E, R>,
+): Layer.Layer<Lake.Writer, E, InsertAll | R> =>
+  Layer.effect(
+    Lake.Writer,
+    Effect.gen(function* () {
+      const insertAll = yield* InsertAll(Effect.isEffect(table) ? yield* table : table);
+      return {
+        write: (rows) =>
+          insertAll({
+            rows: rows.map((row) => ({
+              insertId: `${row.term}/${row.subject}/${row.seq}`,
+              json: row,
+            })),
+          }).pipe(
+            Effect.mapError(
+              (cause) => new Lake.WriteError({ message: `BigQuery refused the rows.`, cause }),
+            ),
+            Effect.flatMap((response) =>
+              (response.insertErrors ?? []).length > 0
+                ? Effect.fail(
+                    new Lake.WriteError({
+                      message: `BigQuery refused ${response.insertErrors!.length} of the rows.`,
+                      cause: response.insertErrors,
+                    }),
+                  )
+                : Effect.void,
+            ),
+          ),
+      };
+    }),
+  );
+
+/**
+ * A `Lake.Engine` on BigQuery: the lake's views are views of the lake's
+ * dataset, and each read of the store is a query job.
+ *
+ * BigQuery takes a recursive query only at the top of a statement, so an
+ * ontology with a transitive property is refused when its store is built.
+ *
+ * **Example:** Ask BigQuery what the lake holds
+ * ```typescript
+ * export const BankLake = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyGCP.BigQuery(lake)),
+ *   Layer.provide(GCP.BigQuery.QueryHttp),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides Lake.Engine
+ * @peer @alchemy.run/gcp
+ * @product BigQuery
+ */
+export const BigQuery = (options: {
+  /** The dataset the lake's table is in, and its views are made in. */
+  readonly dataset: Dataset;
+}): Layer.Layer<Lake.Engine, never, Query> =>
+  Layer.effect(
+    Lake.Engine,
+    Effect.gen(function* () {
+      const { dataset } = options;
+      const runQuery = yield* Query(dataset);
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        const bind = yield* GCPBindings.Bind;
+        // The views are made, and the store's own writes land, in the dataset.
+        yield* bind`Ontology.BigQuery(${dataset})`({
+          iam: [
+            grantFor({ role: "roles/bigquery.dataEditor", on: "bigquery.dataset" }, dataset.name),
+          ],
+        });
+      }
+      const project = yield* dataset.project;
+      const datasetId = yield* dataset.datasetId;
+      return {
+        dialect: "bigquery" as const,
+        schema: Effect.all([project, datasetId]).pipe(Effect.map(([p, d]) => `${p}.${d}`)),
+        query: Effect.fn(function* (sql: string) {
+          const response = yield* runQuery({ query: sql, timeoutMs: 120_000 }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new StoreError({
+                  message: `BigQuery refused${"message" in cause && cause.message ? ` (${String(cause.message)})` : ""}: ${sql}`,
+                  cause,
+                }),
+            ),
+          );
+          if (response.jobComplete !== true) {
+            return yield* new StoreError({
+              message: `BigQuery did not answer in two minutes: ${sql}`,
+            });
+          }
+          return decodeRows(response.schema, response.rows);
+          // A store's reads are asked where the store runs.
+        }, Effect.provide(RuntimeContext.phantom)),
+      };
+    }),
+  );

@@ -11887,6 +11887,9 @@ importers:
       '@alchemy.run/domain':
         specifier: workspace:*
         version: link:../domain
+      '@alchemy.run/gcp':
+        specifier: workspace:*
+        version: link:../gcp
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3

@@ -206,11 +206,26 @@ export const columnType = (type: ValueType, dialect: Dialect): string => {
 /**
  * A statement as a dialect writes it. The compiler quotes every name with
  * double quotes; BigQuery reads those as text, and quotes names with
- * backticks.
+ * backticks. `schema` is the dataset its tables and views are in.
  */
-export const render = (sql: string, dialect: Dialect): string => {
+export const render = (sql: string, dialect: Dialect, schema?: string): string => {
   if (dialect !== "bigquery") return sql;
+  // A BigQuery view names the dataset of every table and view it reads.
+  const within = schema === undefined ? undefined : `\`${schema.replaceAll("`", "")}\`.`;
   let out = "";
+  let code = "";
+  // BigQuery has no bare UNION: the kind that drops repeats is named.
+  const flush = () => {
+    const united = code.replaceAll(/\bUNION\b(?!\s+(?:ALL|DISTINCT)\b)/g, "UNION DISTINCT");
+    out +=
+      within === undefined
+        ? united
+        : united.replaceAll(
+            /\b(FROM|JOIN|INTO|VIEW(?: IF EXISTS)?|TABLE(?: IF (?:NOT )?EXISTS)?) (`[^`]+`)(?!\.)/g,
+            (_, keyword: string, name: string) => `${keyword} ${within}${name}`,
+          );
+    code = "";
+  };
   for (let i = 0; i < sql.length; i++) {
     const c = sql[i]!;
     if (c === "'") {
@@ -218,16 +233,18 @@ export const render = (sql: string, dialect: Dialect): string => {
       const start = i;
       i++;
       while (i < sql.length && (sql[i] !== "'" || sql[i + 1] === "'")) i += sql[i] === "'" ? 2 : 1;
+      flush();
       out += sql.slice(start, i + 1);
     } else if (c === '"') {
       const start = i + 1;
       i++;
       while (i < sql.length && (sql[i] !== '"' || sql[i + 1] === '"')) i += sql[i] === '"' ? 2 : 1;
-      out += `\`${sql.slice(start, i).replaceAll('""', '"')}\``;
+      code += `\`${sql.slice(start, i).replaceAll('""', '"')}\``;
     } else {
-      out += c;
+      code += c;
     }
   }
+  flush();
   return out;
 };
 

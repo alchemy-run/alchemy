@@ -636,6 +636,12 @@ export class Engine extends Context.Service<
      * which it is. It is read on the store's first statement.
      */
     readonly table?: Effect.Effect<string>;
+    /**
+     * Where the engine keeps the table and views, when a statement must
+     * say so: a BigQuery dataset, as `project.dataset`. It is read on the
+     * store's first statement.
+     */
+    readonly schema?: Effect.Effect<string>;
     /** Run one statement and give back its rows, each by column name. */
     readonly query: (
       sql: string,
@@ -682,13 +688,16 @@ export const EngineStore = <Name extends string>(
     Effect.gen(function* () {
       const engine = yield* Engine;
       const from = options.from ?? engine.table;
+      const schema = yield* Effect.cached(engine.schema ?? Effect.succeed(undefined));
+      const written = (text: string) =>
+        Effect.map(schema, (within) => render(text, engine.dialect, within));
       if (from === undefined || typeof from === "string") {
         return yield* over(
           ontology,
           engine.dialect,
           // An engine that reads a lake has no transactions: a lake's writes need none.
           {
-            run: (text) => engine.query(render(text, engine.dialect)),
+            run: (text) => Effect.flatMap(written(text), engine.query),
             transaction: (effect) => effect,
           },
           { ...options, from },
@@ -701,8 +710,8 @@ export const EngineStore = <Name extends string>(
         engine.dialect,
         {
           run: (text) =>
-            Effect.flatMap(named, (name) =>
-              engine.query(render(text, engine.dialect).replaceAll(marked, name)),
+            Effect.flatMap(Effect.all([named, written(text)]), ([name, statement]) =>
+              engine.query(statement.replaceAll(marked, name)),
             ),
           transaction: (effect) => effect,
         },

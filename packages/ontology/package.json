@@ -55,6 +55,7 @@
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/domain": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "alchemy": "workspace:*",
@@ -65,11 +66,15 @@
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/domain": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {
     "@alchemy.run/aws": {
+      "optional": true
+    },
+    "@alchemy.run/gcp": {
       "optional": true
     },
     "@alchemy.run/cloudflare": {
