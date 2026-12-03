@@ -2531,7 +2531,7 @@ export default defineConfig({
                 { label: "Process graph", link: "/ai/process-graphs" },
                 { label: "Model", link: "/ai/models" },
                 { label: "Tool", link: "/ai/tools" },
-                { label: "Acting for a user", link: "/ai/acting-for-users" },
+                { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },

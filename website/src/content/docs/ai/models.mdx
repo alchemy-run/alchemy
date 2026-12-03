@@ -203,7 +203,7 @@ export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, Sp
 export const SmartLive = Smart.layer(languageModel).pipe(Layer.provide(SpendCapLive));
 ```
 
-A refusal fails the round. See [Acting for a user](/ai/acting-for-users#meter-every-round-on-a-model).
+A refusal fails the round. See [Delegation](/ai/delegation#meter-or-cap-each-users-spend).
 
 ## List models on a harness
 

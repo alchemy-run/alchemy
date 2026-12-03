@@ -111,7 +111,7 @@ export const FastLive = AIOpenAI.Model(Fast, { model: "gpt-5.4-mini" });
 
 More: [Back it with an LLM](https://alchemy.run/ai/models#back-it-with-an-llm), [Use Anthropic](https://alchemy.run/ai/models#use-anthropic), [Use OpenAI](https://alchemy.run/ai/models#use-openai), [Set the default model](https://alchemy.run/ai/models#set-the-default-model).
 
-## Acting for a user
+## Delegation
 
 A tool or a model may list Effect RPC middleware. A session of a process that mentions it is started `as` what the middleware provides, and every call runs through the middleware as that person:
 
@@ -131,7 +131,7 @@ yield* support.start("ada-1", { as: Customer.context("ada"), model: Smart });
 - A handler reads `yield* Customer` only when its tool lists a middleware that provides it.
 - A middleware that only says who is calling needs no Layer; one that checks something (`requires: Customer`) needs one where the process runs.
 
-More: [Acting for a user](https://alchemy.run/ai/acting-for-users).
+More: [Delegation](https://alchemy.run/ai/delegation).
 
 ## An MCP server
 
