@@ -71,7 +71,7 @@ export const BankStore = PropertyGraph.Store(BankOntology).pipe(
     PropertyGraph.Neo4j({
       url: "https://abc123.databases.neo4j.io",
       user: "neo4j",
-      password: Config.redacted("NEO4J_PASSWORD"),
+      password: Config.Redacted("NEO4J_PASSWORD"),
     }),
   ),
 );
@@ -89,7 +89,7 @@ export const BankStore = PropertyGraph.Store(BankOntology).pipe(
     OntologyBolt.Database({
       url: "bolt://memgraph.internal:7687",
       user: "memgraph",
-      password: Config.redacted("MEMGRAPH_PASSWORD"),
+      password: Config.Redacted("MEMGRAPH_PASSWORD"),
     }),
   ),
 );

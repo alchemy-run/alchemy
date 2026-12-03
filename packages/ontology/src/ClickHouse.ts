@@ -31,7 +31,7 @@ import { StoreError } from "./Store.ts";
  *   Layer.provide(
  *     OntologyClickHouse.Engine({
  *       url: "https://abc123.us-east-1.aws.clickhouse.cloud:8443",
- *       password: Config.redacted("CLICKHOUSE_PASSWORD"),
+ *       password: Config.Redacted("CLICKHOUSE_PASSWORD"),
  *     }),
  *   ),
  * );

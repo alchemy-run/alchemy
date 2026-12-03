@@ -243,7 +243,7 @@ export const Store = <Name extends string>(
  *     PropertyGraph.Neo4j({
  *       url: "https://abc123.databases.neo4j.io",
  *       user: "neo4j",
- *       password: Config.redacted("NEO4J_PASSWORD"),
+ *       password: Config.Redacted("NEO4J_PASSWORD"),
  *     }),
  *   ),
  * );

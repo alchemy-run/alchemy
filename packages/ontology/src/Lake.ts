@@ -630,7 +630,7 @@ export const eventsToLayer = <
       const encoders = new Map(
         projection.events.map((event) => [
           event.tag,
-          Schema.encodeUnknownSync(
+          Schema.encodeUnknownEffect(
             Schema.toCodecJson(event) as unknown as Schema.Codec<unknown, unknown>,
           ),
         ]),
@@ -647,7 +647,7 @@ export const eventsToLayer = <
         for (const { key, event, envelope, position } of batch) {
           const encode = encoders.get(event._tag);
           if (encode === undefined) continue;
-          const { _tag, ...fields } = encode(event) as { readonly _tag: string };
+          const { _tag, ...fields } = (yield* encode(event)) as { readonly _tag: string };
           rows.push({
             term: _tag,
             // An aggregate key is a ref: its id is the subject.
@@ -663,9 +663,10 @@ export const eventsToLayer = <
             at: DateTime.toEpochMillis(envelope.at),
           });
         }
-        // The lake is this projection's own: a write it refuses is a defect, and is retried.
-        if (rows.length > 0) yield* writer.write(rows).pipe(Effect.orDie);
-      }) as never;
+        if (rows.length > 0) yield* writer.write(rows);
+        // An event the model recorded is one its own schema encodes, and the lake is
+        // this projection's own: a write it refuses is a defect, and is retried.
+      }, Effect.orDie) as never;
     }),
     options.batch ? { batch: options.batch } : {},
   ) as Layer.Layer<DomainProjection.Identifier<P>, never, Writer>;

@@ -44,7 +44,7 @@ const plain = (value: unknown): unknown => {
  *     OntologyBolt.Database({
  *       url: "bolt://memgraph.internal:7687",
  *       user: "memgraph",
- *       password: Config.redacted("MEMGRAPH_PASSWORD"),
+ *       password: Config.Redacted("MEMGRAPH_PASSWORD"),
  *     }),
  *   ),
  * );
