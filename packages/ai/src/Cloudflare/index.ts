@@ -5,6 +5,6 @@
  *
  * @module
  */
-export * from "./ProcessSessions.ts";
+export * from "./DurableObjectSessions.ts";
 export * from "./Eval.ts";
 export * from "./Model.ts";

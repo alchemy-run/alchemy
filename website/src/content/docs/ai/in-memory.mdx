@@ -1,13 +1,13 @@
 ---
 title: In memory
-description: Host a process in one program's memory with AI.layerInMemory, and play it with AI.scripted in place of a model, for tests and single-process apps.
+description: Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.
 ---
 
 Host a process in memory to test it, or to run it in a single process. Its sessions live in the program that builds the Layer.
 
 ## Host the process in memory
 
-`AI.layerInMemory` hosts the process's Layer in this program. `AI.scripted` plays the process in place of a model: it stores each message, runs your function as the turn, and stores its answer.
+`AI.MemorySessions` hosts the process's Layer in this program. `AI.scripted` plays the process in place of a model: it stores each message, runs your function as the turn, and stores its answer.
 
 ```typescript title="test/Workshop.ts"
 import * as AI from "@alchemy.run/ai";
@@ -33,7 +33,7 @@ const EngineerPlayed = AI.scripted(
 
 const WorkshopInMemory = Workshop.layer(TaskWorkLive).pipe(Layer.provide(Domain.InMemory));
 
-const EngineerInMemory = AI.layerInMemory(
+const EngineerInMemory = AI.MemorySessions(
   EngineerPlayed.pipe(Layer.provide(WorkshopInMemory)),
 );
 

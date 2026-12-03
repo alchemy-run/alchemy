@@ -8,8 +8,7 @@ import * as Redacted from "effect/Redacted";
  * invocation-style fixtures (effect-worker via `ReadSecret`, async-worker via
  * the `env` async binding) exercise the same client surface over `fetch`:
  *
- * - `yield* client` — the client is itself an `Effect` resolving to the value
- * - `client.get()` — the explicit callable
+ * - `client.get()` — reads the value
  * - `client.raw` — the underlying `SecretsStoreSecret` binding
  *
  * Returns `undefined` for unmatched paths so the worker shell can 404.
@@ -17,13 +16,11 @@ import * as Redacted from "effect/Redacted";
 export const secretRoutes = (client: ReadSecretClient, url: URL) =>
   Effect.gen(function* () {
     if (url.pathname === "/secret") {
-      // The client is an Effect that resolves to the redacted value.
-      const direct = yield* client.pipe(Effect.orDie);
       const viaGet = yield* client.get().pipe(Effect.orDie);
       const raw = yield* client.raw.pipe(Effect.orDie);
       const viaRaw = yield* Effect.promise(() => raw.get());
       return yield* HttpServerResponse.json({
-        value: Redacted.value(direct),
+        value: Redacted.value(viaGet),
         viaGet: Redacted.value(viaGet),
         viaRaw,
       });

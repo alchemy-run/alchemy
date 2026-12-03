@@ -292,7 +292,7 @@ command. Give the Layer that hosts the process's sessions the gateway the
 same way:
 
 ```typescript
-const EngineerSessions = AICloudflare.ProcessSessions(EngineerLive.pipe(Layer.provide(Harness)));
+const EngineerSessions = AICloudflare.DurableObjectSessions(EngineerLive.pipe(Layer.provide(Harness)));
 
 export const Live = EngineerSessions.pipe(
   Layer.provide(GitHub.PushRepositoryHttp),
