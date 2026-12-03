@@ -577,7 +577,15 @@ Verify.model(Bank, {
 });
 ```
 
-Two sequences of as many commands that leave the same model are followed by the same things, so only the first is run further. The report counts the others as not run further.
+Two sequences that leave the same model are followed by the same things, so only the first is run further. The report counts the others as not run further.
+
+A model with few states runs out of new ones before it runs out of commands. The search has then run the sequences of any length, and the report says so:
+
+```text
+Checked: in every sequence of any number of commands, on up to 2 of each aggregate, through SwitchesApi
+```
+
+The rules it kept hold however many commands callers send, for as many instances as the search made. `instances` sets how many that is. A model that counts or adds never runs out: each command leaves a state no sequence left before.
 
 `walks` sets how many longer sequences are sampled, how long each is, and the seed. More of them cost seconds, not minutes, and a sequence a walk finds isn't the shortest one that breaks the rule.
 

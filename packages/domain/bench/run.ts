@@ -78,6 +78,8 @@ interface Search {
   readonly sequences: number;
   readonly states: number;
   readonly complete: number;
+  /** The search ran out of new models: it ran the sequences of any length. */
+  readonly exhausted?: boolean;
   readonly truncated: boolean;
   readonly broken: ReadonlyArray<{ readonly name: string; readonly steps: number }>;
   readonly unread: number;
@@ -96,6 +98,8 @@ interface Measured {
    * that ran dry has run every sequence there is, so it reaches as far as is asked.
    */
   readonly reach: number;
+  /** A search ran out of new models: what it checked holds of the sequences of any length. */
+  readonly exhausted?: boolean;
   /** The rules a search broke, each with the fewest commands a search that broke it ran to. */
   readonly breaks: ReadonlyArray<{ readonly name: string; readonly depth: number }>;
   /** Why the search stopped where it did. */
@@ -162,6 +166,11 @@ const measure = async (each: Case): Promise<Measured> => {
     }
     const search = { depth, ...(found as Omit<Search, "depth">) };
     searches.push(search);
+    if (search.exhausted) {
+      stopped = `no new model after ${depth} commands`;
+      dry = true;
+      break;
+    }
     // A search that ran no more sequences than the one before has run them all.
     const before = searches.at(-2);
     if (before && before.sequences === search.sequences) {
@@ -176,6 +185,7 @@ const measure = async (each: Case): Promise<Measured> => {
     proofs: typeof proofs === "string" ? { failed: proofs } : (proofs as Proofs),
     searches,
     reach: dry ? depths : (searches.at(-1)?.depth ?? 0),
+    exhausted: dry,
     breaks: [...new Set(searches.flatMap((search) => search.broken.map((rule) => rule.name)))].map(
       (name) => ({
         name,
@@ -292,6 +302,28 @@ lines.push(
       baseline &&
         total(
           (each) => provedOf(each.proofs),
+          baseline.models.filter((each) => models.some((now) => now.model === each.model)),
+        ),
+      false,
+    ),
+);
+// A rule holds of every sequence when it is proved, or when a search that ran them all kept it.
+const settledOf = (each: Measured): number =>
+  "failed" in each.proofs
+    ? 0
+    : provedOf(each.proofs) +
+      (each.exhausted
+        ? each.proofs.unproved.filter(
+            (name) => !each.breaks?.some((broken) => name.endsWith(`.${broken.name}`)),
+          ).length
+        : 0);
+lines.push(
+  `  settled ${total(settledOf, models)} of ${total((each) => rulesOf(each.proofs), models)} rules hold of the sequences of any length: proved, or kept by a search that ran them all` +
+    change(
+      total(settledOf, models),
+      baseline &&
+        total(
+          settledOf,
           baseline.models.filter((each) => models.some((now) => now.model === each.model)),
         ),
       false,
