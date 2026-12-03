@@ -36,7 +36,7 @@ The count grows by about 18 times for each command on the bank:
 | 3 commands | 26,606 | 12s |
 | 4 commands | 472,498 | 4.6 min |
 
-`workers` runs the longest sequences in several processes. Eight of them ran the bank's four commands in about 1 min 40 s on a machine that was busy with other work, against 4.6 min in one. `BENCH_WORKERS=8 pnpm bench` measures with them.
+`workers` runs the longest sequences in several processes. Eight of them ran the bank's four commands in 1 min 26 s on a 14-core machine that was doing other work, against 4.6 min in one. Twelve took longer, 1 min 49 s: each process is given 8 GB and repeats the shorter sequences. `BENCH_WORKERS=8 pnpm bench` measures with them.
 
 `depth` is the length of a sequence, not the number of commands an aggregate has. A model of one aggregate with two or three commands searches ten deep in about a second.
 
@@ -60,9 +60,9 @@ For each of thirteen fixture models and the example bank:
 | reach | The most commands every sequence was run for inside the time limit. A search that ran out reaches as far as is asked. |
 | breaks | The rules a search broke. A fixture breaks some on purpose, so this must not change. |
 | settled | The rules that hold of the sequences of any length: proved, or kept by a search that ran out. |
-| time | The seconds of each search both this run and the baseline made. |
+| time | The seconds each search worked, where both this run and the baseline made it. It is the processor's time, not the clock's: a machine busy with other work stretches the clock and hardly moves this. |
 
-`BENCH_SECONDS` sets the limit of one search (60), and `BENCH_DEPTHS` the most commands (10). Each search runs in a process of its own. Counts are the same on any machine; times compare only on the machine that recorded the baseline.
+`BENCH_SECONDS` sets the limit of one search (60), and `BENCH_DEPTHS` the most commands (10). Each search runs in a process of its own. Counts are the same on any machine; times compare only on the machine that recorded the baseline. Two runs one after the other on a busy machine came within 3% of each other.
 
 ## Where it stands
 

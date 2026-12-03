@@ -5,7 +5,8 @@
     {
       "model": "Ladder",
       "proofs": {
-        "millis": 284,
+        "millis": 213,
+        "cpu": 1143,
         "rules": 1,
         "standing": {
           "checked": 1
@@ -14,14 +15,15 @@
         "solver": {
           "asked": 9,
           "remembered": 2,
-          "millis": 174
+          "millis": 113
         },
-        "megabytes": 364
+        "megabytes": 360
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 212,
+          "millis": 213,
+          "cpu": 1139,
           "sequences": 2,
           "states": 2,
           "merged": 0,
@@ -35,13 +37,14 @@
           "solver": {
             "asked": 9,
             "remembered": 2,
-            "millis": 114
+            "millis": 115
           },
-          "megabytes": 362
+          "megabytes": 359
         },
         {
           "depth": 2,
-          "millis": 231,
+          "millis": 214,
+          "cpu": 1152,
           "sequences": 8,
           "states": 10,
           "merged": 0,
@@ -55,13 +58,14 @@
           "solver": {
             "asked": 9,
             "remembered": 2,
-            "millis": 118
+            "millis": 114
           },
-          "megabytes": 364
+          "megabytes": 360
         },
         {
           "depth": 3,
           "millis": 251,
+          "cpu": 1230,
           "sequences": 23,
           "states": 30,
           "merged": 3,
@@ -75,13 +79,14 @@
           "solver": {
             "asked": 17,
             "remembered": 8,
-            "millis": 146
+            "millis": 147
           },
-          "megabytes": 377
+          "megabytes": 375
         },
         {
           "depth": 4,
-          "millis": 297,
+          "millis": 274,
+          "cpu": 1262,
           "sequences": 38,
           "states": 50,
           "merged": 18,
@@ -95,13 +100,14 @@
           "solver": {
             "asked": 37,
             "remembered": 24,
-            "millis": 186
+            "millis": 165
           },
-          "megabytes": 378
+          "megabytes": 381
         },
         {
           "depth": 5,
-          "millis": 329,
+          "millis": 326,
+          "cpu": 1356,
           "sequences": 56,
           "states": 74,
           "merged": 32,
@@ -120,13 +126,14 @@
           "solver": {
             "asked": 59,
             "remembered": 38,
-            "millis": 206
+            "millis": 207
           },
-          "megabytes": 391
+          "megabytes": 392
         },
         {
           "depth": 6,
           "millis": 356,
+          "cpu": 1415,
           "sequences": 77,
           "states": 102,
           "merged": 49,
@@ -145,13 +152,14 @@
           "solver": {
             "asked": 83,
             "remembered": 55,
-            "millis": 228
+            "millis": 230
           },
-          "megabytes": 402
+          "megabytes": 398
         },
         {
           "depth": 7,
-          "millis": 415,
+          "millis": 400,
+          "cpu": 1524,
           "sequences": 101,
           "states": 134,
           "merged": 69,
@@ -170,13 +178,14 @@
           "solver": {
             "asked": 111,
             "remembered": 73,
-            "millis": 277
+            "millis": 264
           },
-          "megabytes": 397
+          "megabytes": 399
         },
         {
           "depth": 8,
-          "millis": 467,
+          "millis": 487,
+          "cpu": 1695,
           "sequences": 128,
           "states": 170,
           "merged": 92,
@@ -195,13 +204,14 @@
           "solver": {
             "asked": 143,
             "remembered": 93,
-            "millis": 320
+            "millis": 334
           },
-          "megabytes": 422
+          "megabytes": 420
         },
         {
           "depth": 9,
-          "millis": 529,
+          "millis": 531,
+          "cpu": 1762,
           "sequences": 158,
           "states": 210,
           "merged": 118,
@@ -220,13 +230,14 @@
           "solver": {
             "asked": 179,
             "remembered": 115,
-            "millis": 366
+            "millis": 355
           },
-          "megabytes": 427
+          "megabytes": 425
         },
         {
           "depth": 10,
-          "millis": 694,
+          "millis": 582,
+          "cpu": 1780,
           "sequences": 191,
           "states": 254,
           "merged": 147,
@@ -245,9 +256,9 @@
           "solver": {
             "asked": 219,
             "remembered": 139,
-            "millis": 495
+            "millis": 415
           },
-          "megabytes": 425
+          "megabytes": 423
         }
       ],
       "reach": 10,
@@ -263,7 +274,8 @@
     {
       "model": "Tally",
       "proofs": {
-        "millis": 283,
+        "millis": 250,
+        "cpu": 1205,
         "rules": 1,
         "standing": {
           "checked": 1
@@ -272,14 +284,15 @@
         "solver": {
           "asked": 9,
           "remembered": 1,
-          "millis": 162
+          "millis": 150
         },
-        "megabytes": 379
+        "megabytes": 374
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 261,
+          "millis": 251,
+          "cpu": 1213,
           "sequences": 2,
           "states": 6,
           "merged": 0,
@@ -298,13 +311,14 @@
           "solver": {
             "asked": 13,
             "remembered": 5,
-            "millis": 158
+            "millis": 150
           },
-          "megabytes": 377
+          "megabytes": 373
         },
         {
           "depth": 2,
-          "millis": 276,
+          "millis": 270,
+          "cpu": 1258,
           "sequences": 10,
           "states": 30,
           "merged": 0,
@@ -323,13 +337,14 @@
           "solver": {
             "asked": 15,
             "remembered": 5,
-            "millis": 167
+            "millis": 164
           },
-          "megabytes": 383
+          "megabytes": 378
         },
         {
           "depth": 3,
-          "millis": 288,
+          "millis": 291,
+          "cpu": 1285,
           "sequences": 14,
           "states": 18,
           "merged": 0,
@@ -348,9 +363,9 @@
           "solver": {
             "asked": 23,
             "remembered": 11,
-            "millis": 175
+            "millis": 180
           },
-          "megabytes": 378
+          "megabytes": 380
         }
       ],
       "reach": 10,
@@ -366,7 +381,8 @@
     {
       "model": "Tickets",
       "proofs": {
-        "millis": 227,
+        "millis": 220,
+        "cpu": 1152,
         "rules": 1,
         "standing": {
           "checked": 1
@@ -375,14 +391,15 @@
         "solver": {
           "asked": 5,
           "remembered": 1,
-          "millis": 123
+          "millis": 121
         },
-        "megabytes": 372
+        "megabytes": 376
       },
       "searches": [
         {
           "depth": 1,
           "millis": 242,
+          "cpu": 1209,
           "sequences": 4,
           "states": 10,
           "merged": 0,
@@ -401,13 +418,14 @@
           "solver": {
             "asked": 7,
             "remembered": 1,
-            "millis": 140
+            "millis": 142
           },
-          "megabytes": 380
+          "megabytes": 373
         },
         {
           "depth": 2,
-          "millis": 273,
+          "millis": 267,
+          "cpu": 1258,
           "sequences": 42,
           "states": 82,
           "merged": 0,
@@ -426,13 +444,14 @@
           "solver": {
             "asked": 12,
             "remembered": 3,
-            "millis": 152
+            "millis": 149
           },
-          "megabytes": 398
+          "megabytes": 394
         },
         {
           "depth": 3,
-          "millis": 366,
+          "millis": 361,
+          "cpu": 1431,
           "sequences": 57,
           "states": 32,
           "merged": 0,
@@ -451,9 +470,9 @@
           "solver": {
             "asked": 50,
             "remembered": 21,
-            "millis": 234
+            "millis": 233
           },
-          "megabytes": 397
+          "megabytes": 403
         }
       ],
       "reach": 10,
@@ -469,7 +488,8 @@
     {
       "model": "Booth",
       "proofs": {
-        "millis": 299,
+        "millis": 249,
+        "cpu": 1205,
         "rules": 1,
         "standing": {
           "checked": 1
@@ -478,14 +498,15 @@
         "solver": {
           "asked": 6,
           "remembered": 1,
-          "millis": 177
+          "millis": 146
         },
-        "megabytes": 378
+        "megabytes": 375
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 291,
+          "millis": 276,
+          "cpu": 1273,
           "sequences": 12,
           "states": 22,
           "merged": 0,
@@ -504,13 +525,14 @@
           "solver": {
             "asked": 10,
             "remembered": 2,
-            "millis": 172
+            "millis": 166
           },
-          "megabytes": 387
+          "megabytes": 383
         },
         {
           "depth": 2,
-          "millis": 560,
+          "millis": 335,
+          "cpu": 1388,
           "sequences": 99,
           "states": 162,
           "merged": 0,
@@ -529,13 +551,14 @@
           "solver": {
             "asked": 21,
             "remembered": 9,
-            "millis": 190
+            "millis": 174
           },
           "megabytes": 429
         },
         {
           "depth": 3,
-          "millis": 572,
+          "millis": 458,
+          "cpu": 1602,
           "sequences": 126,
           "states": 54,
           "merged": 0,
@@ -554,9 +577,9 @@
           "solver": {
             "asked": 108,
             "remembered": 69,
-            "millis": 331
+            "millis": 279
           },
-          "megabytes": 431
+          "megabytes": 430
         }
       ],
       "reach": 10,
@@ -572,7 +595,8 @@
     {
       "model": "Booking",
       "proofs": {
-        "millis": 236,
+        "millis": 221,
+        "cpu": 1153,
         "rules": 1,
         "standing": {
           "checked": 1
@@ -581,14 +605,15 @@
         "solver": {
           "asked": 5,
           "remembered": 1,
-          "millis": 131
+          "millis": 121
         },
-        "megabytes": 375
+        "megabytes": 372
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 246,
+          "millis": 242,
+          "cpu": 1206,
           "sequences": 6,
           "states": 14,
           "merged": 0,
@@ -607,13 +632,14 @@
           "solver": {
             "asked": 8,
             "remembered": 1,
-            "millis": 141
+            "millis": 139
           },
-          "megabytes": 374
+          "megabytes": 376
         },
         {
           "depth": 2,
-          "millis": 306,
+          "millis": 276,
+          "cpu": 1280,
           "sequences": 63,
           "states": 116,
           "merged": 0,
@@ -632,13 +658,14 @@
           "solver": {
             "asked": 15,
             "remembered": 5,
-            "millis": 168
+            "millis": 147
           },
-          "megabytes": 401
+          "megabytes": 394
         },
         {
           "depth": 3,
-          "millis": 413,
+          "millis": 392,
+          "cpu": 1492,
           "sequences": 90,
           "states": 54,
           "merged": 0,
@@ -657,9 +684,9 @@
           "solver": {
             "asked": 72,
             "remembered": 35,
-            "millis": 262
+            "millis": 248
           },
-          "megabytes": 413
+          "megabytes": 409
         }
       ],
       "reach": 10,
@@ -675,7 +702,8 @@
     {
       "model": "Chores",
       "proofs": {
-        "millis": 243,
+        "millis": 241,
+        "cpu": 1200,
         "rules": 1,
         "standing": {
           "checked": 1
@@ -684,14 +712,15 @@
         "solver": {
           "asked": 8,
           "remembered": 2,
-          "millis": 140
+          "millis": 144
         },
         "megabytes": 380
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 239,
+          "millis": 238,
+          "cpu": 1208,
           "sequences": 2,
           "states": 3,
           "merged": 0,
@@ -705,13 +734,14 @@
           "solver": {
             "asked": 8,
             "remembered": 2,
-            "millis": 140
+            "millis": 141
           },
-          "megabytes": 383
+          "megabytes": 376
         },
         {
           "depth": 2,
-          "millis": 304,
+          "millis": 285,
+          "cpu": 1274,
           "sequences": 10,
           "states": 11,
           "merged": 0,
@@ -725,13 +755,14 @@
           "solver": {
             "asked": 16,
             "remembered": 2,
-            "millis": 196
+            "millis": 182
           },
-          "megabytes": 375
+          "megabytes": 373
         },
         {
           "depth": 3,
-          "millis": 345,
+          "millis": 313,
+          "cpu": 1327,
           "sequences": 20,
           "states": 24,
           "merged": 0,
@@ -745,13 +776,14 @@
           "solver": {
             "asked": 26,
             "remembered": 7,
-            "millis": 208
+            "millis": 205
           },
           "megabytes": 378
         },
         {
           "depth": 4,
-          "millis": 366,
+          "millis": 365,
+          "cpu": 1423,
           "sequences": 45,
           "states": 50,
           "merged": 0,
@@ -765,13 +797,14 @@
           "solver": {
             "asked": 43,
             "remembered": 15,
-            "millis": 250
+            "millis": 251
           },
-          "megabytes": 390
+          "megabytes": 388
         },
         {
           "depth": 5,
-          "millis": 379,
+          "millis": 380,
+          "cpu": 1440,
           "sequences": 72,
           "states": 64,
           "merged": 0,
@@ -785,13 +818,14 @@
           "solver": {
             "asked": 50,
             "remembered": 19,
-            "millis": 261
+            "millis": 258
           },
-          "megabytes": 393
+          "megabytes": 392
         },
         {
           "depth": 6,
           "millis": 406,
+          "cpu": 1494,
           "sequences": 92,
           "states": 74,
           "merged": 0,
@@ -805,13 +839,14 @@
           "solver": {
             "asked": 60,
             "remembered": 26,
-            "millis": 277
+            "millis": 278
           },
-          "megabytes": 398
+          "megabytes": 395
         },
         {
           "depth": 7,
-          "millis": 531,
+          "millis": 460,
+          "cpu": 1598,
           "sequences": 102,
           "states": 74,
           "merged": 0,
@@ -825,9 +860,9 @@
           "solver": {
             "asked": 70,
             "remembered": 26,
-            "millis": 363
+            "millis": 329
           },
-          "megabytes": 397
+          "megabytes": 396
         }
       ],
       "reach": 10,
@@ -838,7 +873,8 @@
     {
       "model": "Club",
       "proofs": {
-        "millis": 1154,
+        "millis": 552,
+        "cpu": 1697,
         "rules": 2,
         "standing": {
           "proved": 2
@@ -847,14 +883,15 @@
         "solver": {
           "asked": 775,
           "remembered": 531,
-          "millis": 711
+          "millis": 331
         },
-        "megabytes": 424
+        "megabytes": 425
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 937,
+          "millis": 551,
+          "cpu": 1671,
           "sequences": 2,
           "states": 1,
           "merged": 0,
@@ -868,13 +905,14 @@
           "solver": {
             "asked": 775,
             "remembered": 531,
-            "millis": 565
+            "millis": 332
           },
-          "megabytes": 431
+          "megabytes": 420
         },
         {
           "depth": 2,
-          "millis": 1103,
+          "millis": 594,
+          "cpu": 1777,
           "sequences": 11,
           "states": 4,
           "merged": 0,
@@ -888,13 +926,14 @@
           "solver": {
             "asked": 779,
             "remembered": 531,
-            "millis": 662
+            "millis": 371
           },
-          "megabytes": 447
+          "megabytes": 436
         },
         {
           "depth": 3,
-          "millis": 765,
+          "millis": 597,
+          "cpu": 1776,
           "sequences": 35,
           "states": 11,
           "merged": 0,
@@ -908,13 +947,14 @@
           "solver": {
             "asked": 781,
             "remembered": 532,
-            "millis": 450
+            "millis": 370
           },
-          "megabytes": 436
+          "megabytes": 438
         },
         {
           "depth": 4,
-          "millis": 665,
+          "millis": 635,
+          "cpu": 1845,
           "sequences": 88,
           "states": 21,
           "merged": 2,
@@ -928,13 +968,14 @@
           "solver": {
             "asked": 789,
             "remembered": 533,
-            "millis": 416
+            "millis": 402
           },
-          "megabytes": 442
+          "megabytes": 440
         },
         {
           "depth": 5,
-          "millis": 851,
+          "millis": 691,
+          "cpu": 1949,
           "sequences": 153,
           "states": 37,
           "merged": 5,
@@ -948,13 +989,14 @@
           "solver": {
             "asked": 801,
             "remembered": 533,
-            "millis": 553
+            "millis": 453
           },
-          "megabytes": 447
+          "megabytes": 438
         },
         {
           "depth": 6,
-          "millis": 1239,
+          "millis": 749,
+          "cpu": 2027,
           "sequences": 246,
           "states": 54,
           "merged": 14,
@@ -968,13 +1010,14 @@
           "solver": {
             "asked": 821,
             "remembered": 536,
-            "millis": 787
+            "millis": 505
           },
-          "megabytes": 445
+          "megabytes": 441
         },
         {
           "depth": 7,
-          "millis": 1124,
+          "millis": 874,
+          "cpu": 2208,
           "sequences": 274,
           "states": 55,
           "merged": 26,
@@ -988,13 +1031,14 @@
           "solver": {
             "asked": 842,
             "remembered": 536,
-            "millis": 773
+            "millis": 614
           },
-          "megabytes": 438
+          "megabytes": 446
         },
         {
           "depth": 8,
-          "millis": 1131,
+          "millis": 999,
+          "cpu": 2272,
           "sequences": 288,
           "states": 56,
           "merged": 31,
@@ -1008,13 +1052,14 @@
           "solver": {
             "asked": 850,
             "remembered": 537,
-            "millis": 788
+            "millis": 709
           },
-          "megabytes": 446
+          "megabytes": 443
         },
         {
           "depth": 9,
-          "millis": 957,
+          "millis": 914,
+          "cpu": 2270,
           "sequences": 288,
           "states": 55,
           "merged": 33,
@@ -1028,9 +1073,9 @@
           "solver": {
             "asked": 853,
             "remembered": 537,
-            "millis": 684
+            "millis": 655
           },
-          "megabytes": 443
+          "megabytes": 445
         }
       ],
       "reach": 10,
@@ -1041,7 +1086,8 @@
     {
       "model": "Kiosk",
       "proofs": {
-        "millis": 261,
+        "millis": 259,
+        "cpu": 1239,
         "rules": 2,
         "standing": {
           "proved": 1,
@@ -1051,14 +1097,15 @@
         "solver": {
           "asked": 11,
           "remembered": 3,
-          "millis": 160
+          "millis": 157
         },
-        "megabytes": 382
+        "megabytes": 375
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 261,
+          "millis": 255,
+          "cpu": 1230,
           "sequences": 2,
           "states": 1,
           "merged": 0,
@@ -1072,13 +1119,14 @@
           "solver": {
             "asked": 11,
             "remembered": 3,
-            "millis": 161
+            "millis": 156
           },
-          "megabytes": 381
+          "megabytes": 377
         },
         {
           "depth": 2,
-          "millis": 413,
+          "millis": 263,
+          "cpu": 1246,
           "sequences": 5,
           "states": 4,
           "merged": 0,
@@ -1092,13 +1140,14 @@
           "solver": {
             "asked": 15,
             "remembered": 5,
-            "millis": 292
+            "millis": 165
           },
-          "megabytes": 383
+          "megabytes": 376
         },
         {
           "depth": 3,
-          "millis": 413,
+          "millis": 278,
+          "cpu": 1273,
           "sequences": 14,
           "states": 13,
           "merged": 0,
@@ -1112,13 +1161,14 @@
           "solver": {
             "asked": 17,
             "remembered": 6,
-            "millis": 226
+            "millis": 172
           },
-          "megabytes": 384
+          "megabytes": 382
         },
         {
           "depth": 4,
-          "millis": 396,
+          "millis": 299,
+          "cpu": 1318,
           "sequences": 32,
           "states": 33,
           "merged": 3,
@@ -1132,13 +1182,14 @@
           "solver": {
             "asked": 26,
             "remembered": 11,
-            "millis": 262
+            "millis": 189
           },
-          "megabytes": 392
+          "megabytes": 381
         },
         {
           "depth": 5,
-          "millis": 594,
+          "millis": 328,
+          "cpu": 1350,
           "sequences": 65,
           "states": 69,
           "merged": 12,
@@ -1152,13 +1203,14 @@
           "solver": {
             "asked": 46,
             "remembered": 23,
-            "millis": 411
+            "millis": 213
           },
-          "megabytes": 405
+          "megabytes": 393
         },
         {
           "depth": 6,
-          "millis": 576,
+          "millis": 394,
+          "cpu": 1522,
           "sequences": 116,
           "states": 128,
           "merged": 31,
@@ -1172,13 +1224,14 @@
           "solver": {
             "asked": 82,
             "remembered": 45,
-            "millis": 373
+            "millis": 266
           },
-          "megabytes": 411
+          "megabytes": 402
         },
         {
           "depth": 7,
-          "millis": 828,
+          "millis": 488,
+          "cpu": 1662,
           "sequences": 194,
           "states": 217,
           "merged": 64,
@@ -1192,13 +1245,14 @@
           "solver": {
             "asked": 141,
             "remembered": 82,
-            "millis": 572
+            "millis": 337
           },
           "megabytes": 429
         },
         {
           "depth": 8,
-          "millis": 1243,
+          "millis": 630,
+          "cpu": 1879,
           "sequences": 302,
           "states": 345,
           "merged": 117,
@@ -1212,13 +1266,14 @@
           "solver": {
             "asked": 230,
             "remembered": 137,
-            "millis": 884
+            "millis": 451
           },
-          "megabytes": 433
+          "megabytes": 427
         },
         {
           "depth": 9,
-          "millis": 1097,
+          "millis": 829,
+          "cpu": 2161,
           "sequences": 452,
           "states": 521,
           "merged": 195,
@@ -1232,13 +1287,14 @@
           "solver": {
             "asked": 358,
             "remembered": 217,
-            "millis": 834
+            "millis": 611
           },
-          "megabytes": 439
+          "megabytes": 431
         },
         {
           "depth": 10,
-          "millis": 1429,
+          "millis": 1100,
+          "cpu": 2555,
           "sequences": 647,
           "states": 756,
           "merged": 306,
@@ -1252,7 +1308,7 @@
           "solver": {
             "asked": 534,
             "remembered": 325,
-            "millis": 1021
+            "millis": 828
           },
           "megabytes": 444
         }
@@ -1265,7 +1321,8 @@
     {
       "model": "Mall",
       "proofs": {
-        "millis": 267,
+        "millis": 261,
+        "cpu": 1215,
         "rules": 4,
         "standing": {
           "checked": 4
@@ -1279,14 +1336,15 @@
         "solver": {
           "asked": 9,
           "remembered": 0,
-          "millis": 155
+          "millis": 158
         },
-        "megabytes": 366
+        "megabytes": 363
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 255,
+          "millis": 256,
+          "cpu": 1201,
           "sequences": 6,
           "states": 4,
           "merged": 0,
@@ -1300,13 +1358,14 @@
           "solver": {
             "asked": 9,
             "remembered": 0,
-            "millis": 152
+            "millis": 153
           },
           "megabytes": 364
         },
         {
           "depth": 2,
-          "millis": 361,
+          "millis": 358,
+          "cpu": 1384,
           "sequences": 27,
           "states": 20,
           "merged": 0,
@@ -1325,13 +1384,14 @@
           "solver": {
             "asked": 31,
             "remembered": 3,
-            "millis": 239
+            "millis": 238
           },
-          "megabytes": 397
+          "megabytes": 400
         },
         {
           "depth": 3,
-          "millis": 435,
+          "millis": 402,
+          "cpu": 1465,
           "sequences": 55,
           "states": 27,
           "merged": 0,
@@ -1350,13 +1410,14 @@
           "solver": {
             "asked": 56,
             "remembered": 17,
-            "millis": 291
+            "millis": 268
           },
           "megabytes": 407
         },
         {
           "depth": 4,
-          "millis": 401,
+          "millis": 392,
+          "cpu": 1457,
           "sequences": 74,
           "states": 17,
           "merged": 0,
@@ -1375,13 +1436,14 @@
           "solver": {
             "asked": 69,
             "remembered": 31,
-            "millis": 259
+            "millis": 253
           },
-          "megabytes": 419
+          "megabytes": 415
         },
         {
           "depth": 5,
-          "millis": 407,
+          "millis": 404,
+          "cpu": 1494,
           "sequences": 92,
           "states": 16,
           "merged": 0,
@@ -1400,9 +1462,9 @@
           "solver": {
             "asked": 75,
             "remembered": 35,
-            "millis": 262
+            "millis": 261
           },
-          "megabytes": 429
+          "megabytes": 420
         }
       ],
       "reach": 10,
@@ -1418,7 +1480,8 @@
     {
       "model": "Roster",
       "proofs": {
-        "millis": 242,
+        "millis": 235,
+        "cpu": 1170,
         "rules": 2,
         "standing": {
           "proved": 1,
@@ -1428,14 +1491,15 @@
         "solver": {
           "asked": 14,
           "remembered": 6,
-          "millis": 138
+          "millis": 133
         },
-        "megabytes": 362
+        "megabytes": 359
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 238,
+          "millis": 231,
+          "cpu": 1169,
           "sequences": 3,
           "states": 1,
           "merged": 0,
@@ -1449,13 +1513,14 @@
           "solver": {
             "asked": 14,
             "remembered": 6,
-            "millis": 133
+            "millis": 131
           },
-          "megabytes": 366
+          "megabytes": 360
         },
         {
           "depth": 2,
-          "millis": 280,
+          "millis": 270,
+          "cpu": 1268,
           "sequences": 7,
           "states": 3,
           "merged": 0,
@@ -1469,13 +1534,14 @@
           "solver": {
             "asked": 18,
             "remembered": 7,
-            "millis": 175
+            "millis": 168
           },
-          "megabytes": 380
+          "megabytes": 381
         },
         {
           "depth": 3,
-          "millis": 286,
+          "millis": 281,
+          "cpu": 1276,
           "sequences": 15,
           "states": 7,
           "merged": 0,
@@ -1489,13 +1555,14 @@
           "solver": {
             "asked": 19,
             "remembered": 7,
-            "millis": 179
+            "millis": 176
           },
-          "megabytes": 377
+          "megabytes": 374
         },
         {
           "depth": 4,
-          "millis": 321,
+          "millis": 300,
+          "cpu": 1308,
           "sequences": 23,
           "states": 11,
           "merged": 2,
@@ -1509,13 +1576,14 @@
           "solver": {
             "asked": 23,
             "remembered": 7,
-            "millis": 205
+            "millis": 193
           },
-          "megabytes": 377
+          "megabytes": 378
         },
         {
           "depth": 5,
-          "millis": 336,
+          "millis": 318,
+          "cpu": 1327,
           "sequences": 28,
           "states": 13,
           "merged": 5,
@@ -1529,13 +1597,14 @@
           "solver": {
             "asked": 27,
             "remembered": 7,
-            "millis": 224
+            "millis": 210
           },
-          "megabytes": 383
+          "megabytes": 379
         },
         {
           "depth": 6,
-          "millis": 338,
+          "millis": 327,
+          "cpu": 1359,
           "sequences": 28,
           "states": 13,
           "merged": 7,
@@ -1549,9 +1618,9 @@
           "solver": {
             "asked": 29,
             "remembered": 7,
-            "millis": 226
+            "millis": 219
           },
-          "megabytes": 382
+          "megabytes": 383
         }
       ],
       "reach": 10,
@@ -1562,7 +1631,8 @@
     {
       "model": "Safe",
       "proofs": {
-        "millis": 512,
+        "millis": 491,
+        "cpu": 1735,
         "rules": 2,
         "standing": {
           "proved": 2
@@ -1571,14 +1641,15 @@
         "solver": {
           "asked": 37,
           "remembered": 9,
-          "millis": 311
+          "millis": 297
         },
-        "megabytes": 508
+        "megabytes": 501
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 281,
+          "millis": 268,
+          "cpu": 1259,
           "sequences": 6,
           "states": 2,
           "merged": 0,
@@ -1592,13 +1663,14 @@
           "solver": {
             "asked": 22,
             "remembered": 6,
-            "millis": 171
+            "millis": 162
           },
-          "megabytes": 382
+          "megabytes": 380
         },
         {
           "depth": 2,
-          "millis": 293,
+          "millis": 286,
+          "cpu": 1286,
           "sequences": 28,
           "states": 12,
           "merged": 0,
@@ -1612,13 +1684,14 @@
           "solver": {
             "asked": 26,
             "remembered": 8,
-            "millis": 181
+            "millis": 176
           },
-          "megabytes": 380
+          "megabytes": 378
         },
         {
           "depth": 3,
-          "millis": 326,
+          "millis": 298,
+          "cpu": 1310,
           "sequences": 105,
           "states": 53,
           "merged": 2,
@@ -1632,13 +1705,14 @@
           "solver": {
             "asked": 35,
             "remembered": 15,
-            "millis": 200
+            "millis": 181
           },
-          "megabytes": 393
+          "megabytes": 391
         },
         {
           "depth": 4,
-          "millis": 360,
+          "millis": 344,
+          "cpu": 1393,
           "sequences": 303,
           "states": 154,
           "merged": 19,
@@ -1652,13 +1726,14 @@
           "solver": {
             "asked": 77,
             "remembered": 51,
-            "millis": 213
+            "millis": 206
           },
-          "megabytes": 405
+          "megabytes": 404
         },
         {
           "depth": 5,
-          "millis": 477,
+          "millis": 437,
+          "cpu": 1560,
           "sequences": 798,
           "states": 412,
           "merged": 70,
@@ -1672,13 +1747,14 @@
           "solver": {
             "asked": 185,
             "remembered": 147,
-            "millis": 277
+            "millis": 254
           },
-          "megabytes": 435
+          "megabytes": 427
         },
         {
           "depth": 6,
-          "millis": 683,
+          "millis": 636,
+          "cpu": 1901,
           "sequences": 1986,
           "states": 1036,
           "merged": 208,
@@ -1692,13 +1768,14 @@
           "solver": {
             "asked": 455,
             "remembered": 393,
-            "millis": 370
+            "millis": 346
           },
-          "megabytes": 450
+          "megabytes": 451
         },
         {
           "depth": 7,
-          "millis": 1146,
+          "millis": 1079,
+          "cpu": 2672,
           "sequences": 4758,
           "states": 2500,
           "merged": 556,
@@ -1712,13 +1789,14 @@
           "solver": {
             "asked": 1103,
             "remembered": 993,
-            "millis": 564
+            "millis": 534
           },
-          "megabytes": 505
+          "megabytes": 503
         },
         {
           "depth": 8,
-          "millis": 2143,
+          "millis": 2015,
+          "cpu": 4092,
           "sequences": 11094,
           "states": 5860,
           "merged": 1396,
@@ -1732,13 +1810,14 @@
           "solver": {
             "asked": 2615,
             "remembered": 2413,
-            "millis": 931
+            "millis": 878
           },
           "megabytes": 565
         },
         {
           "depth": 9,
-          "millis": 4718,
+          "millis": 4089,
+          "cpu": 6585,
           "sequences": 25350,
           "states": 13444,
           "merged": 3364,
@@ -1752,13 +1831,14 @@
           "solver": {
             "asked": 6071,
             "remembered": 5701,
-            "millis": 1821
+            "millis": 1539
           },
-          "megabytes": 711
+          "megabytes": 721
         },
         {
           "depth": 10,
-          "millis": 9531,
+          "millis": 8737,
+          "cpu": 11826,
           "sequences": 57030,
           "states": 30340,
           "merged": 7876,
@@ -1772,9 +1852,9 @@
           "solver": {
             "asked": 13847,
             "remembered": 13181,
-            "millis": 3093
+            "millis": 2795
           },
-          "megabytes": 823
+          "megabytes": 874
         }
       ],
       "reach": 10,
@@ -1785,7 +1865,8 @@
     {
       "model": "Shop",
       "proofs": {
-        "millis": 342,
+        "millis": 317,
+        "cpu": 1328,
         "rules": 4,
         "standing": {
           "checked": 2,
@@ -1795,14 +1876,15 @@
         "solver": {
           "asked": 33,
           "remembered": 10,
-          "millis": 207
+          "millis": 190
         },
         "megabytes": 399
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 353,
+          "millis": 329,
+          "cpu": 1346,
           "sequences": 22,
           "states": 36,
           "merged": 0,
@@ -1825,13 +1907,14 @@
           "solver": {
             "asked": 45,
             "remembered": 21,
-            "millis": 207
+            "millis": 194
           },
-          "megabytes": 414
+          "megabytes": 408
         },
         {
           "depth": 2,
-          "millis": 814,
+          "millis": 810,
+          "cpu": 2100,
           "sequences": 812,
           "states": 1418,
           "merged": 0,
@@ -1854,13 +1937,14 @@
           "solver": {
             "asked": 817,
             "remembered": 747,
-            "millis": 340
+            "millis": 339
           },
-          "megabytes": 478
+          "megabytes": 476
         },
         {
           "depth": 3,
-          "millis": 854,
+          "millis": 750,
+          "cpu": 2024,
           "sequences": 912,
           "states": 198,
           "merged": 0,
@@ -1883,7 +1967,7 @@
           "solver": {
             "asked": 917,
             "remembered": 865,
-            "millis": 266
+            "millis": 259
           },
           "megabytes": 482
         }
@@ -1905,7 +1989,8 @@
     {
       "model": "Tills",
       "proofs": {
-        "millis": 376,
+        "millis": 305,
+        "cpu": 1307,
         "rules": 3,
         "standing": {
           "proved": 3
@@ -1914,14 +1999,15 @@
         "solver": {
           "asked": 28,
           "remembered": 3,
-          "millis": 233
+          "millis": 192
         },
-        "megabytes": 384
+        "megabytes": 383
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 327,
+          "millis": 309,
+          "cpu": 1300,
           "sequences": 8,
           "states": 4,
           "merged": 0,
@@ -1935,13 +2021,14 @@
           "solver": {
             "asked": 28,
             "remembered": 3,
-            "millis": 206
+            "millis": 197
           },
-          "megabytes": 387
+          "megabytes": 381
         },
         {
           "depth": 2,
-          "millis": 337,
+          "millis": 323,
+          "cpu": 1331,
           "sequences": 36,
           "states": 27,
           "merged": 0,
@@ -1955,13 +2042,14 @@
           "solver": {
             "asked": 29,
             "remembered": 3,
-            "millis": 208
+            "millis": 203
           },
-          "megabytes": 394
+          "megabytes": 390
         },
         {
           "depth": 3,
-          "millis": 444,
+          "millis": 427,
+          "cpu": 1539,
           "sequences": 176,
           "states": 124,
           "merged": 0,
@@ -1975,13 +2063,14 @@
           "solver": {
             "asked": 47,
             "remembered": 6,
-            "millis": 289
+            "millis": 278
           },
-          "megabytes": 415
+          "megabytes": 420
         },
         {
           "depth": 4,
-          "millis": 926,
+          "millis": 834,
+          "cpu": 2186,
           "sequences": 918,
           "states": 634,
           "merged": 1,
@@ -1995,13 +2084,14 @@
           "solver": {
             "asked": 131,
             "remembered": 22,
-            "millis": 644
+            "millis": 573
           },
-          "megabytes": 448
+          "megabytes": 451
         },
         {
           "depth": 5,
-          "millis": 2920,
+          "millis": 2722,
+          "cpu": 4681,
           "sequences": 5076,
           "states": 3496,
           "merged": 8,
@@ -2015,13 +2105,14 @@
           "solver": {
             "asked": 563,
             "remembered": 127,
-            "millis": 2106
+            "millis": 1961
           },
-          "megabytes": 558
+          "megabytes": 556
         },
         {
           "depth": 6,
-          "millis": 16128,
+          "millis": 13245,
+          "cpu": 16676,
           "sequences": 28932,
           "states": 19934,
           "merged": 54,
@@ -2035,9 +2126,9 @@
           "solver": {
             "asked": 2955,
             "remembered": 753,
-            "millis": 10348
+            "millis": 9761
           },
-          "megabytes": 827
+          "megabytes": 837
         }
       ],
       "reach": 6,
@@ -2048,7 +2139,8 @@
     {
       "model": "Bank",
       "proofs": {
-        "millis": 1775,
+        "millis": 1616,
+        "cpu": 3681,
         "rules": 16,
         "standing": {
           "proved": 12,
@@ -2063,14 +2155,15 @@
         "solver": {
           "asked": 2635,
           "remembered": 2476,
-          "millis": 885
+          "millis": 806
         },
-        "megabytes": 656
+        "megabytes": 652
       },
       "searches": [
         {
           "depth": 1,
-          "millis": 1228,
+          "millis": 1293,
+          "cpu": 2822,
           "sequences": 130,
           "states": 113,
           "merged": 0,
@@ -2084,13 +2177,14 @@
           "solver": {
             "asked": 2458,
             "remembered": 2326,
-            "millis": 589
+            "millis": 587
           },
-          "megabytes": 508
+          "megabytes": 510
         },
         {
           "depth": 2,
-          "millis": 3632,
+          "millis": 2585,
+          "cpu": 4891,
           "sequences": 2688,
           "states": 2116,
           "merged": 25,
@@ -2104,13 +2198,14 @@
           "solver": {
             "asked": 6267,
             "remembered": 6080,
-            "millis": 1180
+            "millis": 813
           },
-          "megabytes": 592
+          "megabytes": 590
         },
         {
           "depth": 3,
-          "millis": 12558,
+          "millis": 10693,
+          "cpu": 14426,
           "sequences": 26606,
           "states": 21088,
           "merged": 305,
@@ -2124,9 +2219,9 @@
           "solver": {
             "asked": 16950,
             "remembered": 16637,
-            "millis": 1656
+            "millis": 1467
           },
-          "megabytes": 822
+          "megabytes": 850
         }
       ],
       "reach": 3,
