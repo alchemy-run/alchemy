@@ -1,9 +1,11 @@
 /**
- * `PiCluster.EntityStorage` on the storage an Effect Cluster entity has: rows of a
- * real Postgres in Docker that the suite deploys, through the cluster's own
- * `objectStorage`. Every case has an object of its own, so they run together.
+ * `PiCluster.EntityStorage` on what an Effect Cluster entity has on a pool
+ * without objects of its own: its rows in a real Postgres in Docker that the
+ * suite deploys, through the cluster's own `objectStorage`, and Pi's tables
+ * beside them. Every case has an object of its own, so they run together.
  */
 import * as Docker from "@alchemy.run/docker";
+import { InstanceDatabase } from "@alchemy.run/effect-cluster/Host";
 import { migrate, objectStorage } from "@alchemy.run/effect-cluster/ObjectHost";
 import * as Pi from "@alchemy.run/pi";
 import * as PiCluster from "@alchemy.run/pi/EffectCluster";
@@ -15,7 +17,7 @@ import { ROOT_CONVERSATION_ID, type Storage as PiStorage } from "@earendil-works
 import { commitWrites, registerStorageConformance } from "@earendil-works/pi-durable/testing";
 import { PgClient } from "@effect/sql-pg";
 import { makeInputGate } from "alchemy/Workers/InputGate";
-import { ObjectState, type ObjectStorage } from "alchemy/Workers/ObjectHost";
+import { ObjectState } from "alchemy/Workers/ObjectHost";
 import { storageCallbacks } from "alchemy/Workers/StorageCallbacks";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -48,30 +50,35 @@ const storageOf = (object: string) =>
     return objectStorage(sql, object, yield* makeInputGate);
   });
 
-/** What `PiCluster.EntityStorage` gives a harness yielded in an entity with `storage`. */
-const instanceIn = (storage: ObjectStorage) =>
+/** What `PiCluster.EntityStorage` gives a harness yielded in the entity `object`, as the host runs it. */
+const instanceIn = (object: string) =>
   Effect.gen(function* () {
-    return yield* (yield* Pi.Storage).instance;
-  }).pipe(
-    Effect.provide(PiCluster.EntityStorage),
-    Effect.provideService(ObjectState, {
-      storage,
-      exclusive: (effect) => effect,
-      waitUntil: (effect) => Effect.asVoid(Effect.forkDetach(effect)),
-    }),
-    // The callbacks every object host gives an instance, on the same rows.
-    Effect.provide(
-      storageCallbacks(storage, {
-        set: (at) => storage.put("~alarm", at),
-        get: Effect.map(storage.get<number>("~alarm"), (at) => at ?? null),
-      }).callbacks,
-    ),
-  );
+    const sql = yield* SqlClient;
+    const storage = yield* storageOf(object);
+    return yield* Effect.gen(function* () {
+      return yield* (yield* Pi.Storage).instance;
+    }).pipe(
+      Effect.provide(PiCluster.EntityStorage),
+      Effect.provideService(ObjectState, {
+        storage,
+        exclusive: (effect) => effect,
+        waitUntil: (effect) => Effect.asVoid(Effect.forkDetach(effect)),
+      }),
+      Effect.provideService(InstanceDatabase, { kind: "postgres", sql, object }),
+      // The callbacks every object host gives an instance, on the same rows.
+      Effect.provide(
+        storageCallbacks(storage, {
+          set: (at) => storage.put("~alarm", at),
+          get: Effect.map(storage.get<number>("~alarm"), (at) => at ?? null),
+        }).callbacks,
+      ),
+    );
+  });
 
 /** Pi's storage of the object `object`, opened as an instance that starts opens it. */
 const open = (object: string) =>
   Effect.gen(function* () {
-    const instance = yield* instanceIn(yield* storageOf(object));
+    const instance = yield* instanceIn(object);
     return yield* instance.open("pi_");
   });
 
@@ -163,11 +170,11 @@ describe("PiCluster.EntityStorage", { tags }, () => {
     onDatabase(
       Effect.gen(function* () {
         const object = fresh("id");
-        const first = yield* instanceIn(yield* storageOf(object));
-        const again = yield* instanceIn(yield* storageOf(object));
+        const first = yield* instanceIn(object);
+        const again = yield* instanceIn(object);
         expect(first.id).toBeTruthy();
         expect(again.id).toBe(first.id);
-        const other = yield* instanceIn(yield* storageOf(fresh("id")));
+        const other = yield* instanceIn(fresh("id"));
         expect(other.id).not.toBe(first.id);
       }),
     ),
@@ -177,7 +184,7 @@ describe("PiCluster.EntityStorage", { tags }, () => {
     "the harness wakes the object through the callbacks its host gives it",
     onDatabase(
       Effect.gen(function* () {
-        const instance = yield* instanceIn(yield* storageOf(fresh("callbacks")));
+        const instance = yield* instanceIn(fresh("callbacks"));
         expect(instance.evictable).toBe(true);
         expect(instance.callbacks).toBeDefined();
       }),
@@ -189,10 +196,46 @@ describe("PiCluster.EntityStorage", { tags }, () => {
     onDatabase(
       Effect.gen(function* () {
         const object = fresh("values");
-        const first = yield* instanceIn(yield* storageOf(object));
+        const first = yield* instanceIn(object);
         yield* first.values!.put("who", "alice");
-        const again = yield* instanceIn(yield* storageOf(object));
+        const again = yield* instanceIn(object);
         expect(yield* again.values!.get("who")).toBe("alice");
+      }),
+    ),
+  );
+
+  test(
+    "a record updated in place is kept once, and read as it is now",
+    onDatabase(
+      Effect.gen(function* () {
+        const object = fresh("in-place");
+        const storage = yield* open(object);
+        const commit = (writes: Parameters<typeof commitWrites>[1]) =>
+          Effect.promise(() => commitWrites(storage, writes, BACKGROUND_CONTEXT));
+        yield* commit([{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }]);
+        const taskId = yield* Effect.promise(() => storage.mintId<never>());
+        const task = (phase: number) => ({
+          id: taskId,
+          conversationId: ROOT_CONVERSATION_ID,
+          kind: "test.task",
+          version: 1,
+          input: { value: taskId },
+          state: { status: "pending" as const, checkpoint: { phase } },
+          background: false,
+          abortRequested: false,
+        });
+        for (let phase = 0; phase < 20; phase++) {
+          yield* commit([{ type: "task", value: task(phase) as never }]);
+        }
+        const sql = yield* SqlClient;
+        const rows = yield* sql<{
+          count: string;
+        }>`SELECT count(*) AS count FROM pi_tasks WHERE object = ${object}`;
+        expect(Number(rows[0]!.count)).toBe(1);
+        // An object that starts again reads the task as it is now.
+        const again = yield* open(object);
+        const read = yield* Effect.promise(() => again.task(taskId, BACKGROUND_CONTEXT));
+        expect(read).toEqual(task(19));
       }),
     ),
   );
