@@ -217,10 +217,101 @@ export interface Meter {
   remembered: number;
   /** The time the solver took over the rest, in milliseconds. */
   millis: number;
+  /** The times the solver itself ran: once for each part of a question no earlier question had. */
+  solved: number;
 }
 
 /** A meter with nothing counted. */
-export const meter = (): Meter => ({ asked: 0, remembered: 0, millis: 0 });
+export const meter = (): Meter => ({ asked: 0, remembered: 0, millis: 0, solved: 0 });
+
+/** A string, or a quoted symbol: a `|` inside a string is not the start of a symbol. */
+const TOKEN = /"(?:[^"]|"")*"|\|[^|]+\|/g;
+
+/** The symbol a declaration declares. */
+const DECLARED = /^\(declare-(?:const|fun) (\|[^|]+\|) /;
+
+/** A part of a question, and where each value it reads back stands in the whole. */
+interface Part {
+  readonly query: Query;
+  readonly values: ReadonlyArray<number>;
+}
+
+/**
+ * A question as the parts that share no symbol. Every assertion can hold at
+ * once exactly when those of each part can, and a part is a far smaller
+ * question, which many other questions have too: a path asks about its newest
+ * condition beside all it has already been asked about.
+ *
+ * The parts come newest first: a question that cannot hold usually fails on
+ * what was added last. One part, the whole, when a declaration is not of one
+ * quoted symbol.
+ */
+export const split = (query: Query): ReadonlyArray<Part> => {
+  const whole = [{ query, values: query.values.map((_, index) => index) }];
+  const parent = new Map<string, string>();
+  const find = (name: string): string => {
+    let root = name;
+    for (let up = parent.get(root); up !== undefined && up !== root; up = parent.get(root))
+      root = up;
+    for (let at = name; at !== root;) {
+      const up = parent.get(at) ?? root;
+      parent.set(at, root);
+      at = up;
+    }
+    return root;
+  };
+  /** The symbols of a formula as one, named by the first. Text with none shares the empty name. */
+  const join = (text: string): string => {
+    let first: string | undefined;
+    for (const token of text.match(TOKEN) ?? []) {
+      if (!token.startsWith("|")) continue;
+      if (first === undefined) first = find(token);
+      else parent.set(find(token), first);
+    }
+    return first ?? "";
+  };
+  const names: Array<string> = [];
+  for (const declaration of query.declarations) {
+    const name = DECLARED.exec(declaration)?.[1];
+    if (name === undefined) return whole;
+    names.push(name);
+  }
+  const asserted = query.assertions.map(join);
+  const read = query.values.map(join);
+  interface Building {
+    readonly declarations: Array<string>;
+    readonly assertions: Array<string>;
+    readonly values: Array<string>;
+    readonly at: Array<number>;
+  }
+  const parts = new Map<string, Building>();
+  const part = (name: string): Building => {
+    const root = find(name);
+    let found = parts.get(root);
+    if (!found) {
+      found = { declarations: [], assertions: [], values: [], at: [] };
+      parts.set(root, found);
+    }
+    return found;
+  };
+  // In the order of the newest assertion, then of the values.
+  for (let index = asserted.length - 1; index >= 0; index--) part(asserted[index]!);
+  for (const name of read) part(name);
+  for (const [index, name] of asserted.entries())
+    part(name).assertions.push(query.assertions[index]!);
+  for (const [index, name] of read.entries()) {
+    const into = part(name);
+    into.values.push(query.values[index]!);
+    into.at.push(index);
+  }
+  // A symbol nothing asserts about and nothing reads is in no part.
+  for (const [index, name] of names.entries())
+    parts.get(find(name))?.declarations.push(query.declarations[index]!);
+  return [...parts.values()].map((each) => ({
+    query: { declarations: each.declarations, assertions: each.assertions, values: each.values },
+    values: each.at,
+  }));
+};
 
 /** The meter a solver counts on: none, unless one is provided. */
 export const Metered = Context.Reference<Meter | undefined>(
@@ -328,7 +419,7 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
   const answered = new Map<string, Answer>();
   const metered = yield* Effect.service(Metered);
 
-  const check = Effect.fn(function* (query: Query) {
+  const one = Effect.fn(function* (query: Query) {
     const sorts = sortsOf(query.declarations);
     const reads: Array<string> = [];
     for (const [index, value] of query.values.entries()) {
@@ -392,11 +483,8 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
     });
 
     const known = answered.get(text);
-    if (metered) metered.asked++;
-    if (known) {
-      if (metered) metered.remembered++;
-      return known;
-    }
+    if (known) return known;
+    if (metered) metered.solved++;
     const began = metered ? performance.now() : 0;
     // A solver remembers what it was told to declare, so each query gets its own.
     const answer: Answer = yield* Effect.acquireUseRelease(
@@ -412,6 +500,35 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
     if (answered.size >= ANSWERED) answered.clear();
     answered.set(text, answer);
     return answer;
+  });
+
+  // The parts of a question are asked one at a time, and each is remembered by itself.
+  const check = Effect.fn(function* (query: Query) {
+    if (metered) metered.asked++;
+    const before = metered?.solved ?? 0;
+    const values: Array<number | bigint | string | boolean | undefined> = [];
+    const fractions: Array<Fraction | undefined> = [];
+    let unknown: string | undefined;
+    for (const part of split(query)) {
+      const answer = yield* one(part.query);
+      if (answer._tag === "Unsat") {
+        if (metered && metered.solved === before) metered.remembered++;
+        return answer;
+      }
+      if (answer._tag === "Unknown") unknown ??= answer.reason;
+      else
+        for (const [index, at] of part.values.entries()) {
+          values[at] = answer.values[index];
+          fractions[at] = answer.fractions[index];
+        }
+    }
+    if (metered && metered.solved === before) metered.remembered++;
+    if (unknown !== undefined) return { _tag: "Unknown", reason: unknown } as const;
+    return {
+      _tag: "Sat",
+      values: query.values.map((_, index) => values[index]),
+      fractions: query.values.map((_, index) => fractions[index]),
+    } as const;
   });
   return { check };
 });
