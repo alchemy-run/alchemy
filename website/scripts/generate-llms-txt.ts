@@ -644,6 +644,14 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Anthropic",
+    intro:
+      "Claude Managed Agents as Stack resources: agents, environments, vaults and credentials, memory stores, skills and scheduled deployments, plus bindings that start sessions, read and write memory, and call the Messages API from any Worker or Function.",
+    pages: {
+      slugs: ["anthropic/index", "anthropic/setup"],
+    },
+  },
+  {
     heading: "E2B",
     intro:
       "E2B sandboxes for agents: what E2B is, team and API keys, network rules and egress secrets, templates, sandboxes from any Worker, warm snapshots and forks, programs baked into templates, volumes, and lifecycle events.",

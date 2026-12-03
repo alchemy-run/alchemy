@@ -1,0 +1,41 @@
+---
+title: Setup
+description: Connect alchemy to the Claude Platform — a workspace, its API key, and profiles.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Create a workspace for your stack in the [Claude Console](https://platform.claude.com/settings/workspaces), and an API key in it. Install `@alchemy.run/anthropic`:
+
+<PackageManagers add="@alchemy.run/anthropic" />
+
+Register the provider next to your cloud's:
+
+```typescript
+// alchemy.run.ts
+import * as Anthropic from "@alchemy.run/anthropic";
+
+providers: Layer.mergeAll(Cloudflare.providers(), Anthropic.providers()),
+```
+
+Run `alchemy profile edit --add Anthropic` and paste the key. It is entered interactively and saved under `~/.alchemy/credentials/<profile>/`.
+
+Everything a stack declares lives in the key's workspace. Use one workspace per stage to keep a stage's agents, vaults and memory apart from another's.
+
+## Environment variables
+
+Alchemy reads `ANTHROPIC_API_KEY` whenever it is set, in CI or not, and uses it instead of the profile. `ANTHROPIC_BASE_URL` and `ANTHROPIC_VERSION` are optional.
+
+:::caution
+Tools that run on a Claude API key, such as Claude Code, often export `ANTHROPIC_API_KEY` into your shell. A deploy from that shell goes to that key's workspace, not your profile's. Unset the variable for the deploy:
+
+```sh
+env -u ANTHROPIC_API_KEY -u ANTHROPIC_BASE_URL alchemy deploy
+```
+:::
+
+See [Profiles](/environments/profiles) for how credentials are stored and switched.
+
+## Next steps
+
+- [Anthropic overview](/anthropic) — resources and bindings.
