@@ -514,6 +514,11 @@ interface Moved {
  * before and asked of the model after. `undefined` when every path keeps it,
  * and otherwise why the step does not prove it.
  */
+const BREAKS = "it can break the rule from a model the rules allow";
+
+/** The most paths a proof takes where each sum is tied to an item: they double with each sum. */
+const TIED_PATHS = 512;
+
 const across = Effect.fn(function* (
   solver: Smt.Solver,
   interpreter: Interpreter,
@@ -523,10 +528,28 @@ const across = Effect.fn(function* (
   assumed: ReadonlyArray<string>,
   step: (run: Value.Run) => Value.Eval<Moved | undefined>,
 ) {
+  // First without tying a sum to an item, which most proofs do not need and which doubles
+  // the paths for each sum. One that fails for want of it is tried again with it.
+  const plain = yield* acrossWith(solver, interpreter, subject, name, assumed, step, false);
+  if (plain !== BREAKS) return plain;
+  const tied = yield* acrossWith(solver, interpreter, subject, name, assumed, step, true);
+  return tied === undefined ? undefined : BREAKS;
+});
+
+const acrossWith = Effect.fn(function* (
+  solver: Smt.Solver,
+  interpreter: Interpreter,
+  subject: Subject,
+  name: string,
+  assumed: ReadonlyArray<string>,
+  step: (run: Value.Run) => Value.Eval<Moved | undefined>,
+  sums: boolean,
+) {
   let paths = 0;
   let prefix: ReadonlyArray<number> | undefined = [];
+  const limit = sums ? TIED_PATHS : Induction.MAX_PATHS;
   while (prefix) {
-    if (++paths > Induction.MAX_PATHS) return `it has more than ${Induction.MAX_PATHS} paths`;
+    if (++paths > limit) return `it has more than ${limit} paths`;
     const run = new Value.Run(prefix);
     interpreter.current.run = run;
     const taken = yield* Effect.gen(function* () {
@@ -562,7 +585,7 @@ const across = Effect.fn(function* (
         world(interpreter, subject, moved.after, moved.others, apart, moved.slots, "after"),
       );
       // What the rule asked of the instances the step did not touch, tied to one of them.
-      yield* Rest.close(interpreter, solver);
+      yield* Rest.close(interpreter, solver, sums);
       return `(=> ${before.length === 1 ? before[0]! : `(and ${before.join(" ")})`} ${after})`;
     }).pipe(
       Effect.map((condition) => ({ _tag: "Ran", condition }) as const),
@@ -582,7 +605,7 @@ const across = Effect.fn(function* (
     if (run.bounds.size > 0) return "it reads a list the prover tries only up to a length";
     if (taken._tag !== "Ran" || taken.condition === undefined) continue;
     const answer = yield* Solve.solve(solver, run, taken.condition);
-    if (answer._tag === "Sat") return "it can break the rule from a model the rules allow";
+    if (answer._tag === "Sat") return BREAKS;
     if (answer._tag === "Unknown") return `the solver gave up: ${answer.reason}`;
   }
   return undefined;
@@ -954,22 +977,23 @@ export const rows = Effect.fn(function* (
     // one that is kept alone is something the rest may then start from.
     const alone: Array<string> = [];
     for (const name of subject.names) {
-      let kept = true;
-      for (const { by, step } of steps) {
-        const why = yield* across(
-          solver,
-          interpreter,
-          subject,
-          name,
-          [name, ...subject.lemmas, ...alone],
-          step,
-        );
-        if (why === undefined) continue;
-        failed.set(name, { by, why });
-        kept = false;
+      // With nothing else assumed first: every rule assumed is read on each path and
+      // makes more of them, and most rules are kept without the others.
+      const others = [...subject.lemmas, ...alone];
+      for (const assumed of others.length > 0 ? [[name], [name, ...others]] : [[name]]) {
+        let kept = true;
+        for (const { by, step } of steps) {
+          const why = yield* across(solver, interpreter, subject, name, assumed, step);
+          if (why === undefined) continue;
+          failed.set(name, { by, why });
+          kept = false;
+          break;
+        }
+        if (!kept) continue;
+        failed.delete(name);
+        alone.push(name);
         break;
       }
-      if (kept) alone.push(name);
     }
     const standing = new Set(subject.names.filter((name) => !alone.includes(name)));
     // The rest together: each with the others still standing, and with what was kept alone.

@@ -29,6 +29,7 @@ interface Judged {
   readonly millis: number;
   readonly failed?: string;
   readonly simFailures?: ReadonlyArray<string>;
+  readonly disagreements?: ReadonlyArray<string>;
   readonly rules: ReadonlyArray<{
     readonly name: string;
     readonly shape: string;
@@ -210,6 +211,9 @@ for (const model of judged)
   for (const rule of model.rules)
     if (verdict(rule) === "wrong")
       lines.push(`  WRONG ${model.model}.${rule.name}: ${rule.run!.join(", ")}`);
+for (const model of judged)
+  for (const text of model.disagreements ?? [])
+    lines.push(`  DISAGREES ${model.model}: ${text.slice(0, 300)}`);
 for (const each of failed)
   lines.push(`  could not finish G${each.seed}: ${String(each.failed).slice(0, 300)}`);
 
@@ -234,4 +238,6 @@ if (keep) {
   writeFileSync(baselineFile, `${JSON.stringify({ models }, null, 2)}\n`);
   console.log(`\nKept as ${baselineFile}`);
 }
-process.exit(all.wrong > 0 ? 1 : 0);
+process.exit(
+  all.wrong > 0 || judged.some((model) => (model.disagreements ?? []).length > 0) ? 1 : 0,
+);

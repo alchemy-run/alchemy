@@ -2927,6 +2927,13 @@ const searchWith = Effect.fn(function* (
         );
       const index = runOf(saga, key);
       const existing = index === undefined ? undefined : sequence.sagas[index];
+      // A proof's step starts from any model: a run under this key may have started long
+      // before, and starting it again does nothing. Whether it had is a side of the path.
+      if (further && existing === undefined) {
+        const run = interpreter.current.run;
+        const before = run.constant(`${saga.name}#${run.declarations.size}.ran before`, "Bool");
+        if (run.branch(before.text)) return Effect.succeed(handle(saga, key));
+      }
       if (existing?.input === undefined) {
         const at = index ?? sequence.sagas.length;
         sequence.sagas[at] = {
@@ -4796,12 +4803,8 @@ const searchWith = Effect.fn(function* (
     // from any model the rules allow. It counts where every aggregate's own rules are
     // proved, since the proof starts each instance from a state they allow.
     const stateful = located.views.filter((view) => view.kind === "view" && view.stateful);
-    /** Whether a proof follows the policies: there are some, each one is read, and no saga waits. */
-    const canReact =
-      policies.length > 0 &&
-      located.sagas.length === 0 &&
-      skipped.size === 0 &&
-      located.skipped.length === 0;
+    /** Whether a proof follows the policies and the sagas they start: there are some, and each one is read. */
+    const canReact = policies.length > 0 && skipped.size === 0 && located.skipped.length === 0;
     let reacting_ = canReact;
     const wholeOf = (names: ReadonlyArray<string>) =>
       located.rules.definition && aggs.every(settled)
@@ -4921,11 +4924,13 @@ const searchWith = Effect.fn(function* (
                   // state it does not know, and one that leaves something to happen later.
                   const stopped = !reacting_
                     ? undefined
-                    : sequence.timers.length > 0
-                      ? "a policy schedules a command for later"
-                      : sequence.unsettled
-                        ? "the policies were still reacting after the most reactions followed"
-                        : undefined;
+                    : sequence.sagas.some((saga) => !saga.done)
+                      ? "a saga is left waiting"
+                      : sequence.timers.length > 0
+                        ? "a policy schedules a command for later"
+                        : sequence.unsettled
+                          ? "the policies were still reacting after the most reactions followed"
+                          : undefined;
                   return {
                     slots: slots.map((slot) => ({
                       view: slot.view.name,

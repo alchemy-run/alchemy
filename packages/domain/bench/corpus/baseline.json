@@ -4,9 +4,10 @@
       "seed": 1,
       "model": "G1",
       "features": ["policy forwards", "saga", "saga careless", "store", "store unguarded"],
-      "millis": 85669,
-      "simMillis": 431,
+      "millis": 17565,
+      "simMillis": 320,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -70,26 +71,34 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "CloseCrate({\"id\":\"b\"})",
+            "OpenCrate({\"id\":\"b\",\"amount\":60})",
+            "DrawDepot({\"id\":\"house\",\"amount\":2})",
+            "AskOrder({\"id\":\"house\",\"from\":\"b\",\"amount\":60})"
+          ]
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -100,26 +109,34 @@
         {
           "name": "OrderDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "OpenCrate({\"id\":\"house\",\"amount\":2})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})",
+            "CloseCrate({\"id\":\"b\"})",
+            "OpenCrate({\"id\":\"b\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":1})"
+          ]
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "DepotFilledNoMoreThanCrateDrawn",
@@ -153,9 +170,10 @@
       "seed": 2,
       "model": "G2",
       "features": ["job by hand", "store", "store unguarded"],
-      "millis": 10903,
-      "simMillis": 198,
+      "millis": 6707,
+      "simMillis": 199,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -253,6 +271,12 @@
           ]
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": ["OpenVat({\"id\":\"b\",\"amount\":2})", "DrawVat({\"id\":\"b\",\"amount\":1})"]
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "checked",
@@ -277,9 +301,10 @@
       "seed": 3,
       "model": "G3",
       "features": ["job by hand", "store"],
-      "millis": 13818,
-      "simMillis": 198,
+      "millis": 6217,
+      "simMillis": 197,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -380,6 +405,22 @@
           ]
         },
         {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DropJob({\"id\":\"a\"})",
+            "DrawPurse({\"id\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"house\",\"from\":\"a\",\"amount\":60})",
+            "ClosePurse({\"id\":\"house\"})",
+            "OpenPurse({\"id\":\"house\",\"amount\":2})",
+            "OpenPurse({\"id\":\"b\",\"amount\":1})",
+            "DrawPurse({\"id\":\"b\",\"amount\":1})",
+            "OpenPurse({\"id\":\"house\",\"amount\":1})",
+            "FinishJob({\"id\":\"house\"})"
+          ]
+        },
+        {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
           "standing": "checked",
@@ -407,9 +448,10 @@
       "seed": 4,
       "model": "G4",
       "features": ["policy forwards", "saga", "store"],
-      "millis": 13392,
+      "millis": 8578,
       "simMillis": 291,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -460,20 +502,22 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
@@ -494,9 +538,10 @@
       "seed": 5,
       "model": "G5",
       "features": ["policy across aggregates", "store"],
-      "millis": 10865,
-      "simMillis": 221,
+      "millis": 6565,
+      "simMillis": 220,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -549,6 +594,17 @@
           "standing": "proved"
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DrawDepot({\"id\":\"house\",\"amount\":1})",
+            "CloseDepot({\"id\":\"b\"})",
+            "OpenDepot({\"id\":\"a\",\"amount\":5})",
+            "DrawDepot({\"id\":\"a\",\"amount\":2})"
+          ]
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -564,9 +620,10 @@
       "seed": 6,
       "model": "G6",
       "features": ["job by hand", "policy forwards", "saga careless", "store"],
-      "millis": 86985,
-      "simMillis": 283,
+      "millis": 14542,
+      "simMillis": 248,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -633,20 +690,28 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":60})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "DrawDepot({\"id\":\"b\",\"amount\":2})"
+          ]
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -666,6 +731,17 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"b\",\"amount\":1})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":1})",
+            "AskTicket({\"id\":\"house\",\"from\":\"a\",\"amount\":1})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
           "standing": "broken",
           "run": [
             "FillVat({\"id\":\"b\",\"amount\":1})",
@@ -725,9 +801,10 @@
       "seed": 7,
       "model": "G7",
       "features": ["saga", "store"],
-      "millis": 7378,
-      "simMillis": 292,
+      "millis": 6108,
+      "simMillis": 290,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -770,20 +847,22 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -791,9 +870,10 @@
       "seed": 8,
       "model": "G8",
       "features": ["saga careless", "store"],
-      "millis": 9719,
-      "simMillis": 287,
+      "millis": 8872,
+      "simMillis": 300,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -819,20 +899,22 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -840,9 +922,10 @@
       "seed": 9,
       "model": "G9",
       "features": ["job by hand", "policy across aggregates", "store unguarded"],
-      "millis": 17670,
-      "simMillis": 222,
+      "millis": 9209,
+      "simMillis": 230,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -881,6 +964,22 @@
           "standing": "proved"
         },
         {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "FinishTicket({\"id\":\"house\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"b\",\"amount\":60})",
+            "OpenCrate({\"id\":\"b\",\"amount\":1})",
+            "FinishTicket({\"id\":\"b\"})",
+            "FinishJob({\"id\":\"house\"})",
+            "FinishJob({\"id\":\"house\"})",
+            "AskJob({\"id\":\"a\",\"from\":\"a\",\"amount\":1})",
+            "FinishJob({\"id\":\"b\"})",
+            "DrawCrate({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -904,6 +1003,19 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "AskJob({\"id\":\"a\",\"from\":\"b\",\"amount\":5})",
+            "DrawCrate({\"id\":\"house\",\"amount\":2})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":60})",
+            "AskJob({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "DropJob({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})"
+          ]
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
           "standing": "broken",
           "run": [
             "AskJob({\"id\":\"a\",\"from\":\"b\",\"amount\":5})",
@@ -939,9 +1051,10 @@
       "seed": 10,
       "model": "G10",
       "features": ["store", "store unguarded"],
-      "millis": 5139,
-      "simMillis": 195,
+      "millis": 4979,
+      "simMillis": 204,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -1023,9 +1136,10 @@
       "seed": 11,
       "model": "G11",
       "features": ["saga", "store", "store unguarded"],
-      "millis": 14818,
-      "simMillis": 257,
+      "millis": 7816,
+      "simMillis": 294,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -1094,20 +1208,22 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -1115,9 +1231,10 @@
       "seed": 12,
       "model": "G12",
       "features": ["store"],
-      "millis": 4970,
-      "simMillis": 176,
+      "millis": 5782,
+      "simMillis": 204,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -1150,9 +1267,10 @@
       "seed": 13,
       "model": "G13",
       "features": ["saga", "store"],
-      "millis": 10673,
-      "simMillis": 296,
+      "millis": 7726,
+      "simMillis": 325,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -1205,20 +1323,22 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -1226,9 +1346,10 @@
       "seed": 14,
       "model": "G14",
       "features": ["store"],
-      "millis": 4957,
-      "simMillis": 177,
+      "millis": 5655,
+      "simMillis": 200,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -1261,9 +1382,10 @@
       "seed": 15,
       "model": "G15",
       "features": ["store"],
-      "millis": 4902,
-      "simMillis": 181,
+      "millis": 5148,
+      "simMillis": 199,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -1291,9 +1413,10 @@
       "seed": 16,
       "model": "G16",
       "features": ["policy forwards", "saga careless", "store"],
-      "millis": 21358,
-      "simMillis": 269,
+      "millis": 8298,
+      "simMillis": 283,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -1357,20 +1480,22 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "CrateFilledNoMoreThanPurseDrawn",
@@ -1401,9 +1526,10 @@
       "seed": 17,
       "model": "G17",
       "features": ["store"],
-      "millis": 4880,
-      "simMillis": 184,
+      "millis": 4583,
+      "simMillis": 187,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -1456,9 +1582,10 @@
       "seed": 18,
       "model": "G18",
       "features": ["policy across aggregates", "store"],
-      "millis": 6567,
-      "simMillis": 227,
+      "millis": 4963,
+      "simMillis": 230,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -1501,6 +1628,11 @@
           "standing": "proved"
         },
         {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
+        },
+        {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -1516,9 +1648,10 @@
       "seed": 19,
       "model": "G19",
       "features": ["saga", "store"],
-      "millis": 20835,
-      "simMillis": 347,
+      "millis": 11017,
+      "simMillis": 333,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -1554,26 +1687,35 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"a\",\"amount\":5})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "CloseVat({\"id\":\"b\"})",
+            "AskOrder({\"id\":\"b\",\"from\":\"b\",\"amount\":60})",
+            "DrawVat({\"id\":\"house\",\"amount\":60})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})"
+          ]
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -1584,26 +1726,38 @@
         {
           "name": "OrderDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "CloseVat({\"id\":\"b\"})",
+            "FillVat({\"id\":\"house\",\"amount\":1})",
+            "OpenVat({\"id\":\"b\",\"amount\":1})",
+            "FillVat({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "CloseVat({\"id\":\"house\"})",
+            "DrawVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"house\",\"amount\":5})",
+            "AskTicket({\"id\":\"a\",\"from\":\"house\",\"amount\":2})"
+          ]
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -1611,9 +1765,10 @@
       "seed": 20,
       "model": "G20",
       "features": ["policy across aggregates", "policy forwards", "store"],
-      "millis": 33778,
-      "simMillis": 238,
+      "millis": 8760,
+      "simMillis": 237,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -1699,6 +1854,11 @@
           "standing": "proved"
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -1733,9 +1893,10 @@
       "seed": 21,
       "model": "G21",
       "features": ["saga careless", "store"],
-      "millis": 10060,
+      "millis": 8434,
       "simMillis": 287,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -1776,20 +1937,22 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -1797,9 +1960,10 @@
       "seed": 22,
       "model": "G22",
       "features": ["job by hand", "policy forwards", "store", "store unguarded"],
-      "millis": 102806,
-      "simMillis": 217,
+      "millis": 14164,
+      "simMillis": 215,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -1879,6 +2043,21 @@
           ]
         },
         {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":60})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":5})",
+            "FinishOrder({\"id\":\"a\"})",
+            "CloseVat({\"id\":\"a\"})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"a\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
           "standing": "checked",
@@ -1936,6 +2115,21 @@
           ]
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "OpenDepot({\"id\":\"b\",\"amount\":60})",
+            "OpenDepot({\"id\":\"house\",\"amount\":60})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":5})",
+            "FinishOrder({\"id\":\"a\"})",
+            "CloseVat({\"id\":\"a\"})",
+            "OpenVat({\"id\":\"house\",\"amount\":1})",
+            "AskOrder({\"id\":\"house\",\"from\":\"a\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})"
+          ]
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "checked",
@@ -1984,9 +2178,10 @@
       "seed": 23,
       "model": "G23",
       "features": ["store"],
-      "millis": 5460,
-      "simMillis": 185,
+      "millis": 4834,
+      "simMillis": 184,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -2019,9 +2214,10 @@
       "seed": 24,
       "model": "G24",
       "features": ["store unguarded"],
-      "millis": 7189,
-      "simMillis": 181,
+      "millis": 6822,
+      "simMillis": 182,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -2063,9 +2259,10 @@
       "seed": 25,
       "model": "G25",
       "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
-      "millis": 24332,
-      "simMillis": 239,
+      "millis": 9136,
+      "simMillis": 235,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -2147,6 +2344,11 @@
           "standing": "proved"
         },
         {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
+        },
+        {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -2191,9 +2393,10 @@
       "seed": 26,
       "model": "G26",
       "features": ["policy across aggregates", "saga careless", "store"],
-      "millis": 52428,
-      "simMillis": 293,
+      "millis": 8062,
+      "simMillis": 262,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -2254,32 +2457,32 @@
         {
           "name": "NoOrderLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked",
-          "why": "Ask: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoJobLeftAsked",
@@ -2301,20 +2504,31 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DropOrder({\"id\":\"a\"})",
+            "FinishOrder({\"id\":\"house\"})",
+            "FinishOrder({\"id\":\"a\"})",
+            "OpenDepot({\"id\":\"a\",\"amount\":60})",
+            "FinishOrder({\"id\":\"b\"})",
+            "FinishOrder({\"id\":\"house\"})",
+            "DrawDepot({\"id\":\"a\",\"amount\":60})"
+          ]
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -2322,9 +2536,10 @@
       "seed": 27,
       "model": "G27",
       "features": ["store"],
-      "millis": 5237,
-      "simMillis": 183,
+      "millis": 4688,
+      "simMillis": 185,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -2352,9 +2567,10 @@
       "seed": 28,
       "model": "G28",
       "features": ["store"],
-      "millis": 2435,
-      "simMillis": 177,
+      "millis": 2550,
+      "simMillis": 183,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -2396,9 +2612,10 @@
       "seed": 29,
       "model": "G29",
       "features": ["policy across aggregates", "store"],
-      "millis": 6419,
-      "simMillis": 230,
+      "millis": 5452,
+      "simMillis": 229,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -2448,6 +2665,11 @@
           "standing": "proved"
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -2463,9 +2685,10 @@
       "seed": 30,
       "model": "G30",
       "features": ["saga careless", "store", "store unguarded"],
-      "millis": 54439,
-      "simMillis": 285,
+      "millis": 9328,
+      "simMillis": 286,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -2554,26 +2777,35 @@
         {
           "name": "JobDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"house\",\"amount\":1})",
+            "FillVat({\"id\":\"a\",\"amount\":5})",
+            "OpenDepot({\"id\":\"b\",\"amount\":5})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":5})"
+          ]
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -2594,26 +2826,36 @@
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "FillVat({\"id\":\"house\",\"amount\":1})",
+            "FillVat({\"id\":\"a\",\"amount\":5})",
+            "OpenDepot({\"id\":\"b\",\"amount\":5})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "OpenVat({\"id\":\"b\",\"amount\":60})",
+            "AskTicket({\"id\":\"house\",\"from\":\"b\",\"amount\":5})",
+            "DrawDepot({\"id\":\"b\",\"amount\":5})"
+          ]
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -2627,9 +2869,10 @@
         "store",
         "store unguarded"
       ],
-      "millis": 45407,
-      "simMillis": 280,
+      "millis": 11719,
+      "simMillis": 287,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -2691,32 +2934,42 @@
         {
           "name": "NoTicketLeftAsked",
           "shape": "each: never in a state",
-          "standing": "checked",
-          "why": "Ask: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketDoneAsksSomething",
           "shape": "each: a bound on a field",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"b\",\"amount\":2})",
+            "AskTicket({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"b\",\"amount\":2})",
+            "FinishTicket({\"id\":\"a\"})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"a\",\"amount\":5})",
+            "DrawPurse({\"id\":\"a\",\"amount\":5})"
+          ]
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoOrderLeftAsked",
@@ -2731,20 +2984,32 @@
         {
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DrawVat({\"id\":\"b\",\"amount\":2})",
+            "AskTicket({\"id\":\"house\",\"from\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"b\",\"amount\":2})",
+            "FinishTicket({\"id\":\"a\"})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})",
+            "OpenPurse({\"id\":\"a\",\"amount\":5})",
+            "DrawPurse({\"id\":\"a\",\"amount\":5})"
+          ]
         },
         {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "OrderAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "PurseFilledNoMoreThanVatDrawn",
@@ -2763,9 +3028,10 @@
       "seed": 32,
       "model": "G32",
       "features": ["job by hand", "store"],
-      "millis": 5941,
-      "simMillis": 186,
+      "millis": 5712,
+      "simMillis": 191,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -2811,6 +3077,21 @@
           ]
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "DrawPurse({\"id\":\"house\",\"amount\":60})",
+            "FillPurse({\"id\":\"a\",\"amount\":1})",
+            "OpenPurse({\"id\":\"b\",\"amount\":60})",
+            "FillPurse({\"id\":\"a\",\"amount\":2})",
+            "AskOrder({\"id\":\"b\",\"from\":\"a\",\"amount\":1})",
+            "DropOrder({\"id\":\"a\"})",
+            "DropOrder({\"id\":\"house\"})",
+            "FinishOrder({\"id\":\"b\"})"
+          ]
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "checked",
@@ -2833,9 +3114,10 @@
       "seed": 33,
       "model": "G33",
       "features": ["policy across aggregates", "store", "store unguarded"],
-      "millis": 24228,
-      "simMillis": 237,
+      "millis": 8139,
+      "simMillis": 238,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -2908,6 +3190,19 @@
           "standing": "proved"
         },
         {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "OpenDepot({\"id\":\"house\",\"amount\":5})",
+            "FillDepot({\"id\":\"a\",\"amount\":1})",
+            "OpenDepot({\"id\":\"house\",\"amount\":5})",
+            "FinishJob({\"id\":\"b\"})",
+            "DrawDepot({\"id\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -2933,6 +3228,19 @@
           "standing": "proved"
         },
         {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "FillDepot({\"id\":\"house\",\"amount\":5})",
+            "OpenDepot({\"id\":\"house\",\"amount\":5})",
+            "FillDepot({\"id\":\"a\",\"amount\":1})",
+            "OpenDepot({\"id\":\"house\",\"amount\":5})",
+            "FinishJob({\"id\":\"b\"})",
+            "DrawDepot({\"id\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -2948,9 +3256,10 @@
       "seed": 34,
       "model": "G34",
       "features": ["policy across aggregates", "policy forwards", "store", "store unguarded"],
-      "millis": 64838,
+      "millis": 11296,
       "simMillis": 248,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -3038,6 +3347,11 @@
           "standing": "proved"
         },
         {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
+        },
+        {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -3061,6 +3375,12 @@
           "name": "OrderDoneWasDrawn",
           "shape": "sum: across aggregates",
           "standing": "proved"
+        },
+        {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": ["OpenVat({\"id\":\"a\",\"amount\":60})", "DrawVat({\"id\":\"a\",\"amount\":60})"]
         },
         {
           "name": "OrderEndsOnce",
@@ -3102,9 +3422,10 @@
       "seed": 35,
       "model": "G35",
       "features": ["policy across aggregates", "store"],
-      "millis": 7251,
-      "simMillis": 221,
+      "millis": 6026,
+      "simMillis": 227,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -3154,6 +3475,18 @@
           "standing": "proved"
         },
         {
+          "name": "OrderDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "OpenVat({\"id\":\"b\",\"amount\":2})",
+            "CloseVat({\"id\":\"house\"})",
+            "AskOrder({\"id\":\"house\",\"from\":\"house\",\"amount\":5})",
+            "OpenVat({\"id\":\"a\",\"amount\":2})",
+            "DrawVat({\"id\":\"a\",\"amount\":2})"
+          ]
+        },
+        {
           "name": "OrderEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -3169,9 +3502,10 @@
       "seed": 36,
       "model": "G36",
       "features": ["job by hand", "saga", "store unguarded"],
-      "millis": 30747,
-      "simMillis": 267,
+      "millis": 13295,
+      "simMillis": 270,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",
@@ -3239,20 +3573,22 @@
         {
           "name": "JobDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "JobAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "NoTicketLeftAsked",
@@ -3274,6 +3610,23 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
+          "standing": "broken",
+          "run": [
+            "DropTicket({\"id\":\"a\"})",
+            "CloseCrate({\"id\":\"house\"})",
+            "AskTicket({\"id\":\"b\",\"from\":\"house\",\"amount\":1})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"house\"})",
+            "FillCrate({\"id\":\"house\",\"amount\":2})",
+            "DropTicket({\"id\":\"house\"})",
+            "AskJob({\"id\":\"b\",\"from\":\"b\",\"amount\":1})",
+            "CloseCrate({\"id\":\"house\"})",
+            "FinishTicket({\"id\":\"b\"})"
+          ]
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
           "standing": "broken",
           "run": [
             "DropTicket({\"id\":\"a\"})",
@@ -3317,9 +3670,10 @@
       "seed": 37,
       "model": "G37",
       "features": ["saga", "store", "store unguarded"],
-      "millis": 10795,
-      "simMillis": 274,
+      "millis": 7096,
+      "simMillis": 272,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "CrateNeverOverdrawn",
@@ -3377,20 +3731,22 @@
         {
           "name": "TicketDoneWasDrawn",
           "shape": "sum: across aggregates",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
+        },
+        {
+          "name": "TicketDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "proved"
         },
         {
           "name": "TicketEndsOnce",
           "shape": "count: events against events",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         },
         {
           "name": "TicketAskedOfAStore",
           "shape": "exists: one among another aggregate",
-          "standing": "checked",
-          "why": "Finish: it can break the rule from a model the rules allow"
+          "standing": "proved"
         }
       ]
     },
@@ -3398,9 +3754,10 @@
       "seed": 38,
       "model": "G38",
       "features": ["store unguarded"],
-      "millis": 5830,
-      "simMillis": 186,
+      "millis": 5446,
+      "simMillis": 184,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "DepotNeverOverdrawn",
@@ -3466,9 +3823,10 @@
       "seed": 39,
       "model": "G39",
       "features": ["policy across aggregates", "store"],
-      "millis": 8219,
+      "millis": 6178,
       "simMillis": 225,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "VatNeverOverdrawn",
@@ -3511,6 +3869,19 @@
           "standing": "proved"
         },
         {
+          "name": "JobDoneIsWhatWasDrawn",
+          "shape": "sum: across aggregates, equal",
+          "standing": "broken",
+          "run": [
+            "CloseVat({\"id\":\"b\"})",
+            "OpenVat({\"id\":\"house\",\"amount\":2})",
+            "AskJob({\"id\":\"b\",\"from\":\"b\",\"amount\":1})",
+            "OpenVat({\"id\":\"a\",\"amount\":1})",
+            "FinishJob({\"id\":\"a\"})",
+            "DrawVat({\"id\":\"house\",\"amount\":1})"
+          ]
+        },
+        {
           "name": "JobEndsOnce",
           "shape": "count: events against events",
           "standing": "proved"
@@ -3526,9 +3897,10 @@
       "seed": 40,
       "model": "G40",
       "features": ["policy forwards", "store", "store unguarded"],
-      "millis": 8897,
-      "simMillis": 202,
+      "millis": 7245,
+      "simMillis": 203,
       "simFailures": [],
+      "disagreements": [],
       "rules": [
         {
           "name": "PurseNeverOverdrawn",

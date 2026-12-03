@@ -669,7 +669,16 @@ const note = (run: Value.Run, one: Omit<Asked, "sides">): void => {
  * Only consequences are assumed: a path stays one that can happen. It is
  * called once every rule has been read on the model before and after.
  */
-export const close = (interpreter: Interpreter, solver: Smt.Solver): Eval<void> =>
+export const close = (
+  interpreter: Interpreter,
+  solver: Smt.Solver,
+  /**
+   * Tie each sum that comes to something to an item that adds something. It
+   * is a side of the path for every sum, so the paths double with each: a
+   * proof asks for it only once it has failed without.
+   */
+  sums: boolean,
+): Eval<void> =>
   Effect.gen(function* () {
     const run = interpreter.current.run;
     const known = [...(asked.get(run) ?? [])];
@@ -717,6 +726,7 @@ export const close = (interpreter: Interpreter, solver: Smt.Solver): Eval<void> 
           // "Every item" that is assumed, and "some item" that is to be shown, need no item of their own.
           if (one.kind === "every" && !one.sides.has("shown")) continue;
           if (one.kind === "some" && !one.sides.has("assumed")) continue;
+          if (one.kind === "sum" && !sums) continue;
           const name = `item#${items.length}`;
           const there =
             one.kind === "sum"

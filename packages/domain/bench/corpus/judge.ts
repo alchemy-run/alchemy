@@ -1,7 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loose, probe, Story } from "@alchemy.run/domain/Story";
 // Judges one generated model twice, in a process of its own, and prints a line of JSON.
 //
 //   node judge.ts <seed> [walks] [length]
@@ -11,6 +10,8 @@ import { loose, probe, Story } from "@alchemy.run/domain/Story";
 //   each one every rule is called as the JavaScript it is, on what the
 //   instances hold. Nothing of the verifier is in that run, so a rule it
 //   proved and a run breaks is a proof that is wrong.
+import * as Explore from "@alchemy.run/domain/Explore";
+import { loose, probe, Story } from "@alchemy.run/domain/Story";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -101,6 +102,25 @@ const verified = await Effect.runPromise(
 );
 const millis = Math.round(performance.now() - began);
 
+// A search skips a rule that is proved. This one looks at every rule all the same, with
+// delivery going wrong as it can: an event given twice, a saga's step run twice, a reaction
+// run late. The real runs above have none of that, so only this finds a proof that
+// forgot it.
+const rechecked = await Effect.runPromise(
+  Explore.report(model, { source: file, apis: [api], depth: 2, recheck: true }).pipe(
+    Effect.provide(NodeServices.layer),
+  ),
+).then(
+  (report) => ({
+    disagreements: report.disagreements,
+    broken: report.rules.flatMap((rule) => (rule.proved && rule.broken ? [rule.name] : [])),
+  }),
+  (error: unknown) => ({
+    disagreements: [`recheck failed: ${String(error).slice(0, 300)}`],
+    broken: [] as Array<string>,
+  }),
+);
+
 console.log(
   JSON.stringify({
     seed,
@@ -109,6 +129,7 @@ console.log(
     millis,
     simMillis,
     simFailures: failures,
+    disagreements: rechecked.disagreements,
     ...("failed" in verified ? { failed: verified.failed } : {}),
     rules: meta.rules.map((rule) => {
       const found =
@@ -128,7 +149,12 @@ console.log(
                   : found.unproved.verdict._tag
               }`
             : undefined,
-        run: violated.has(rule.name) ? violated.get(rule.name) : undefined,
+        run: violated.has(rule.name)
+          ? violated.get(rule.name)
+          : rechecked.broken.includes(rule.name) ||
+              rechecked.disagreements.some((text) => text.includes(rule.name))
+            ? ["a search that looks again at proved rules breaks it"]
+            : undefined,
       };
     }),
   }),

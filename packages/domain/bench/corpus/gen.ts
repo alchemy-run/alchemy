@@ -96,6 +96,9 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       store: pick(stores),
       reaction: pick(["none", "policy", "saga", "saga", "careless"] as const),
     });
+  // In one model of four a job that was dropped can be asked again. Whatever ran for it
+  // the first time has run: a saga under its key does not run twice.
+  const again = (Math.imul(seed, 2654435761) >>> 0) % 4 === 0 && jobs.length > 0;
   const forwards: Array<Forward> = [];
   if (stores.length > 1 && chance(0.6))
     forwards.push({
@@ -253,7 +256,7 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       `  keyOf: (cmd) => cmd.id,`,
       `  decide: {`,
       `    Ask${n}: (state, command) =>`,
-      `      state._tag === "New"`,
+      `      state._tag === "New"${again ? ` || state._tag === "Dropped"` : ""}`,
       `        ? [new ${n}Asked({ from: command.from, amount: command.amount })]`,
       `        : new ${n}Refused(),`,
       `    Finish${n}: (state) => (state._tag === "Asked" ? [new ${n}Finished({})] : new ${n}Refused()),`,
@@ -356,6 +359,7 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       );
     }
     if (job.reaction === "none") features.add("job by hand");
+    if (again) features.add("job asked again");
   }
 
   for (const forward of forwards) {
@@ -454,6 +458,13 @@ export const generate = (seed: number): { readonly source: string; readonly meta
       `${n}DoneWasDrawn`,
       "sum: across aggregates",
       `total(m.${n}.map((each) => (each.state._tag === "Done" ? each.state.amount : 0))) <= ${events(s, `${s}Drawn`)}`,
+    );
+    // True only where nothing but the reaction draws, and it draws once for each job: a
+    // step run twice draws twice.
+    rule(
+      `${n}DoneIsWhatWasDrawn`,
+      "sum: across aggregates, equal",
+      `total(m.${n}.map((each) => (each.state._tag === "Done" ? each.state.amount : 0))) === ${events(s, `${s}Drawn`)}`,
     );
     rule(
       `${n}EndsOnce`,
