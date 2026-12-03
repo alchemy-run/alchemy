@@ -14,20 +14,24 @@ import * as Option from "effect/Option";
 import { PiError } from "../Errors.ts";
 import { PostgresStorage } from "../internal/postgres.ts";
 import { fromPi } from "../internal/promise.ts";
+import { removeFromSqlite } from "../internal/remove.ts";
 import { type InstanceStorage, Storage } from "../Storage.ts";
 
 /** Where an entity keeps the id its harness's sandboxes are keyed on. */
 const INSTANCE_ID = "pi:instance";
 
+const notInEntity = new PiError({
+  message: "PiCluster.EntityStorage is only available inside an Effect Cluster entity",
+});
+
+/** A conversation is removed only from a storage the harness opened. */
+const notOpen = new PiError({ message: "The storage is not open: nothing is stored in it yet." });
+
 const outside: InstanceStorage = {
   id: "",
   evictable: false,
-  open: () =>
-    Effect.fail(
-      new PiError({
-        message: "PiCluster.EntityStorage is only available inside an Effect Cluster entity",
-      }),
-    ),
+  open: () => Effect.fail(notInEntity),
+  remove: () => Effect.fail(notInEntity),
 };
 
 /**
@@ -71,7 +75,6 @@ export const EntityStorage: Layer.Layer<Storage> = Layer.succeed(Storage, {
       yield* storage.put(INSTANCE_ID, id);
     }
     const callbacks = yield* Effect.serviceOption(Callbacks);
-    const backing = database.value;
     return {
       id,
       evictable: Option.isSome(callbacks),
@@ -79,16 +82,40 @@ export const EntityStorage: Layer.Layer<Storage> = Layer.succeed(Storage, {
       values: {
         get: (key) => storage.get<string>(`alchemy:${key}`),
         put: (key, value) => storage.put(`alchemy:${key}`, value),
+        delete: (key) => Effect.asVoid(storage.delete(`alchemy:${key}`)),
       },
-      open: (prefix) =>
-        fromPi(async () => {
-          if (backing.kind === "postgres") {
-            return PostgresStorage.open(backing.sql, backing.object, prefix);
-          }
-          const { openDurableObjectSqliteStorage } =
-            await import("@earendil-works/pi-durable/storage/sqlite/cloudflare");
-          return openDurableObjectSqliteStorage(backing.storage as never, { prefix });
-        }),
+      ...opening(database.value),
     } satisfies InstanceStorage;
   }),
 });
+
+/**
+ * Opening Pi's tables in the entity's database, and removing a conversation
+ * from them: in the Durable Object's SQLite, or the entity's rows of the
+ * cluster's Postgres.
+ */
+const opening = (
+  database: InstanceDatabase["Service"],
+): Pick<InstanceStorage, "open" | "remove"> => {
+  let remove: ((conversationId: number) => Effect.Effect<void, PiError>) | undefined;
+  return {
+    open: (prefix) =>
+      fromPi(async () => {
+        if (database.kind === "postgres") {
+          const storage = await PostgresStorage.open(database.sql, database.object, prefix);
+          remove = (conversationId) => storage.remove(conversationId);
+          return storage;
+        }
+        const [{ DurableObjectSqliteDatabase }, { SqliteStorage }] = await Promise.all([
+          import("@earendil-works/pi-durable/storage/sqlite/cloudflare"),
+          import("@earendil-works/pi-durable/storage/sqlite"),
+        ]);
+        // The database is kept: a removal runs on it, in line with Pi's own writes.
+        const sqlite = new DurableObjectSqliteDatabase(database.storage as never);
+        remove = (conversationId) => removeFromSqlite(sqlite, prefix, conversationId);
+        return SqliteStorage.open(sqlite, { prefix });
+      }),
+    remove: (conversationId) =>
+      Effect.suspend(() => (remove === undefined ? Effect.fail(notOpen) : remove(conversationId))),
+  };
+};

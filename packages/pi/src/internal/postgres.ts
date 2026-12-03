@@ -47,6 +47,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { PiError } from "../Errors.ts";
+import { messageOf } from "./promise.ts";
 
 type StoredTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
 type Order = "ascending" | "descending";
@@ -866,6 +868,90 @@ export class PostgresStorage implements Storage {
         );
       }),
     );
+  }
+
+  /**
+   * Remove a conversation's rows, with the conversations its tasks own, in
+   * one transaction holding the object's lock: Pi's own storage only
+   * appends. One that another conversation was forked from is refused.
+   */
+  remove(conversationId: number): Effect.Effect<void, PiError> {
+    const sql = this.#sql;
+    const t = this.#t;
+    const object = this.#object;
+    return sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql.unsafe(`SELECT pg_advisory_xact_lock(hashtextextended($1, 1))`, [object]);
+          // The conversation, and every conversation a task of one of them owns.
+          const doomed = (yield* sql.unsafe<{ id: string }>(
+            `WITH RECURSIVE doomed(id) AS (
+              SELECT id FROM ${t.conversations} WHERE object = $1 AND id = $2
+              UNION
+              SELECT owned.id FROM ${t.conversations} AS owned
+                JOIN doomed ON owned.owner_conversation_id = doomed.id
+                WHERE owned.object = $1
+            ) SELECT id FROM doomed`,
+            [object, conversationId],
+          )).map((row) => Number(row.id));
+          const parents = yield* sql.unsafe<{ id: string; parent: string }>(
+            `SELECT id, record::jsonb #>> '{parent,conversationId}' AS parent
+              FROM ${t.conversations}
+              WHERE object = $1 AND record::jsonb #>> '{parent,conversationId}' IS NOT NULL`,
+            [object],
+          );
+          for (const { id, parent } of parents) {
+            if (doomed.includes(Number(parent)) && !doomed.includes(Number(id))) {
+              return new PiError({
+                message: `Conversation ${parent} cannot be removed: conversation ${id} was forked from it and reads its entries.`,
+              });
+            }
+          }
+          for (const id of doomed) {
+            // A document belongs to a conversation, or to one of its tasks.
+            const documents = `SELECT id FROM ${t.documents}
+              WHERE object = $1 AND ((scope_kind = 'conversation' AND owner_id = $2)
+                OR (scope_kind = 'task' AND owner_id IN (
+                  SELECT id FROM ${t.tasks} WHERE object = $1 AND conversation_id = $2)))`;
+            const params = [object, id];
+            yield* sql.unsafe(
+              `DELETE FROM ${t.documentRevisions} WHERE object = $1 AND document_id IN (${documents})`,
+              params,
+            );
+            // Every record's id is also claimed in one table of its own.
+            yield* sql.unsafe(
+              `DELETE FROM ${t.recordIds} WHERE object = $1 AND (id = $2
+                OR id IN (${documents})
+                OR id IN (SELECT id FROM ${t.entries} WHERE object = $1 AND conversation_id = $2)
+                OR id IN (SELECT id FROM ${t.tasks} WHERE object = $1 AND conversation_id = $2)
+                OR id IN (SELECT id FROM ${t.submissions} WHERE object = $1 AND conversation_id = $2))`,
+              params,
+            );
+            yield* sql.unsafe(
+              `DELETE FROM ${t.documents} WHERE object = $1 AND id IN (${documents})`,
+              params,
+            );
+            for (const table of [t.entries, t.submissions, t.tasks]) {
+              yield* sql.unsafe(
+                `DELETE FROM ${table} WHERE object = $1 AND conversation_id = $2`,
+                params,
+              );
+            }
+            yield* sql.unsafe(
+              `DELETE FROM ${t.conversations} WHERE object = $1 AND id = $2`,
+              params,
+            );
+          }
+          return undefined;
+        }),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PiError({ message: `Removing a conversation: ${messageOf(cause)}`, cause }),
+        ),
+        Effect.flatMap((refused) => (refused === undefined ? Effect.void : Effect.fail(refused))),
+      );
   }
 
   /** Refuses new calls, then waits for the ones underway. The cluster's pool stays open. */

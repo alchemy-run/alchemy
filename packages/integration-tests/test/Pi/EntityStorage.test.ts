@@ -241,6 +241,44 @@ describe("PiCluster.EntityStorage", { tags }, () => {
   );
 
   test(
+    "removing a conversation removes its rows, and leaves the object's others",
+    onDatabase(
+      Effect.gen(function* () {
+        const object = fresh("remove");
+        const instance = yield* instanceIn(object);
+        const storage = yield* instance.open("pi_");
+        const commit = (writes: Parameters<typeof commitWrites>[1]) =>
+          Effect.promise(() => commitWrites(storage, writes, BACKGROUND_CONTEXT));
+        const other = yield* Effect.promise(() => storage.mintId<never>());
+        yield* commit([
+          { type: "conversation", value: { id: ROOT_CONVERSATION_ID } },
+          { type: "conversation", value: { id: other } },
+        ]);
+        const entry = yield* Effect.promise(() => storage.mintId<never>());
+        yield* commit([
+          { type: "entry", value: { id: entry, conversationId: other, kind: "message" } as never },
+        ]);
+        yield* instance.remove(other);
+        const sql = yield* SqlClient;
+        const left = yield* sql<{ conversations: string; entries: string }>`SELECT
+          (SELECT count(*) FROM pi_conversations WHERE object = ${object}) AS conversations,
+          (SELECT count(*) FROM pi_entries WHERE object = ${object}) AS entries`;
+        expect(Number(left[0]!.conversations)).toBe(1);
+        expect(Number(left[0]!.entries)).toBe(0);
+        const again = yield* open(object);
+        expect(yield* Effect.promise(() => again.conversation(other, BACKGROUND_CONTEXT))).toBe(
+          undefined,
+        );
+        expect(
+          (yield* Effect.promise(() =>
+            again.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT),
+          ))?.id,
+        ).toBe(ROOT_CONVERSATION_ID);
+      }),
+    ),
+  );
+
+  test(
     "a second owner of an object's storage is refused, and overwrites nothing",
     onDatabase(
       Effect.gen(function* () {
