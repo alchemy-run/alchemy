@@ -68,11 +68,11 @@ For each of thirteen fixture models and the example bank:
 | Rules proved | 19 of 41 |
 | Rules settled | 25 of 41 |
 | Rules a search broke, as written to | 8 |
-| Rules true and only checked | 5 |
+| Rules true, and checked only to a depth | 5 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
 | Reach | 129 of 140 |
 
-The five rules that are true and only checked are the gap. Four are the bank's: no transfer loses money, none is left pending, the ledger is given every deposit, and every transfer ends. The fifth is that the tills hold what was stocked. They are about many instances at once, and a deeper search will not close them: each needs a proof that assumes the rule on any model, applies one command with everything that reacts to it, and shows the rule still holds.
+The five rules that are true and checked only to a depth are the gap. Four are the bank's: no transfer loses money, none is left pending, the ledger is given every deposit, and every transfer ends. The fifth is that the tills hold what was stocked. They are about many instances at once, and a deeper search will not close them: each needs a proof that assumes the rule on any model, applies one command with everything that reacts to it, and shows the rule still holds.
 
 ## What keeps a merge honest
 
