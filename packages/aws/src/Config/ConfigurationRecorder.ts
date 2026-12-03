@@ -191,6 +191,23 @@ const retryWhileInvalidRole = <A, E extends { readonly _tag: string }, R>(
     schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(20)]),
   });
 
+/**
+ * `StartConfigurationRecorder` requires a delivery channel. A channel
+ * declared in the same deploy can only be created once the recorder exists,
+ * so it may still be in flight (or backing off) when the recorder starts,
+ * surfacing as `NoAvailableDeliveryChannelException` — retry on a bounded
+ * schedule (~40s) while the channel catches up.
+ *
+ * @internal
+ */
+const retryWhileNoDeliveryChannel = <A, E extends { readonly _tag: string }, R>(
+  self: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.retry(self, {
+    while: (e) => e._tag === "NoAvailableDeliveryChannelException",
+    schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(20)]),
+  });
+
 export const ConfigurationRecorderProvider = () =>
   Provider.effect(
     ConfigurationRecorder,
@@ -359,9 +376,11 @@ export const ConfigurationRecorderProvider = () =>
                 ),
               );
             if (news.recording && !status) {
-              yield* config.startConfigurationRecorder({
-                ConfigurationRecorderName: name,
-              });
+              yield* retryWhileNoDeliveryChannel(
+                config.startConfigurationRecorder({
+                  ConfigurationRecorderName: name,
+                }),
+              );
             } else if (!news.recording && status) {
               yield* config.stopConfigurationRecorder({
                 ConfigurationRecorderName: name,
