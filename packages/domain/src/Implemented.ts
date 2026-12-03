@@ -6,8 +6,9 @@
  * that call: it follows exactly the implementations the Layer holds, wherever
  * their files are.
  *
- * A bundle is one file, so in a deployed runtime no call site is found and the
- * Layer is returned as it is.
+ * Only where a model is built to be tested: a bundle is built with
+ * `__ALCHEMY_RUNTIME__` folded to `true`, which leaves `toLayer` returning its
+ * Layer as it is and none of this in the deployed code.
  *
  * @module
  */
@@ -56,6 +57,8 @@ export const at = <A, E, R>(
   name: string,
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, R> => {
+  // Folded to `true` in every bundle, which drops the rest of this file from it.
+  if (globalThis.__ALCHEMY_RUNTIME__) return layer;
   const site = siteOf(new Error("toLayer").stack);
   if (site === undefined) return layer;
   // A key per implementation, beside the implementation's own: merging two
