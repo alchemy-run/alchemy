@@ -1,11 +1,6 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { describe, expect, it } from "@alchemy.run/test";
-import { Command, Component, Query, Route, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlServer } from "@effect/ui/html";
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,6 +16,11 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Component, Query, Route, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlServer } from "effect/ui/html";
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import {
   Client,
   Counter as CounterAggregate,
