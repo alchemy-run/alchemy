@@ -1557,7 +1557,12 @@ export const LiveWorkerProvider = () =>
             // hostname over instead of failing.
             const owner =
               otherOwner?.id && otherOwner.service
-                ? { domainId: otherOwner.id, service: otherOwner.service }
+                ? {
+                    domainId: otherOwner.id,
+                    service: otherOwner.service,
+                    zoneId: otherOwner.zoneId ?? undefined,
+                    previewsEnabled: otherOwner.previewsEnabled === true,
+                  }
                 : undefined;
             const previousGeneration = owner
               ? yield* workers
@@ -1586,16 +1591,30 @@ export const LiveWorkerProvider = () =>
             // Detach from the previous generation only once everything the
             // attach needs is resolved, so the hostname is unattached as
             // briefly as possible.
-            if (previousGeneration) {
-              yield* workers
-                .deleteDomain({ accountId, domainId: previousGeneration.domainId })
-                .pipe(Effect.catchTag("DomainNotFound", () => Effect.void));
-            }
+            const detachPrevious = previousGeneration
+              ? workers
+                  .deleteDomain({ accountId, domainId: previousGeneration.domainId })
+                  .pipe(Effect.catchTag("DomainNotFound", () => Effect.void))
+              : Effect.void;
+            // If the new Worker doesn't get the hostname (a failure, or an
+            // interruption such as a sibling hostname failing), give it back
+            // to the previous generation, which still serves.
+            const restorePrevious = previousGeneration
+              ? workers
+                  .putDomain({
+                    accountId,
+                    hostname,
+                    service: previousGeneration.service,
+                    zoneId: previousGeneration.zoneId ?? zoneId,
+                    ...(previousGeneration.previewsEnabled ? { previewsEnabled: true } : {}),
+                  })
+                  .pipe(Effect.ignore)
+              : Effect.void;
             // Same eventual-consistency window as `setWorkerSubdomain`:
             // PUT /accounts/.../workers/domains right after `putScript`
             // can return `WorkerNotFound` until Cloudflare's script
             // registry has propagated. Retry on that specific tag.
-            const res = yield* workers
+            const attach = workers
               .putDomain({
                 accountId,
                 hostname,
@@ -1616,21 +1635,10 @@ export const LiveWorkerProvider = () =>
                   while: (error) => error._tag === "HostnameAlreadyInUse",
                   schedule: workerDomainConflictSchedule,
                 }),
-                // If the new Worker can't take the hostname, give it back to
-                // the previous generation, which still serves.
-                Effect.tapError(() =>
-                  previousGeneration
-                    ? workers
-                        .putDomain({
-                          accountId,
-                          hostname,
-                          service: previousGeneration.service,
-                          zoneId,
-                        })
-                        .pipe(Effect.ignore)
-                    : Effect.void,
-                ),
               );
+            const res = yield* Effect.andThen(detachPrevious, attach).pipe(
+              Effect.onError(() => restorePrevious),
+            );
             return { hostname, id: res.id ?? "", zoneId: res.zoneId ?? zoneId };
           });
 
