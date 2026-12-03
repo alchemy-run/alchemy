@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 /**
- * Runs `deleting` over `Pi.SqliteFile` on Node.js and prints what it left,
+ * Runs `deleting` over `Pi.SqliteFileStorage` on Node.js and prints what it left,
  * as JSON. The test runner is Bun, where the file is opened with
  * `bun:sqlite`; this is the same case where it is opened with `node:sqlite`:
  * `node PiSqliteFile.ts <path to the file>`.
@@ -22,6 +22,6 @@ const read = Effect.sync(() => {
   return JSON.stringify(rows);
 });
 
-const report = await Effect.runPromise(deleting(Pi.SqliteFile(path), read));
+const report = await Effect.runPromise(deleting(Pi.SqliteFileStorage(path), read));
 process.stdout.write(`${JSON.stringify(report)}\n`);
 process.exit(0);

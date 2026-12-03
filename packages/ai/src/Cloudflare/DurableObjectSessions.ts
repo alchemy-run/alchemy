@@ -9,7 +9,7 @@ import {
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Layer from "effect/Layer";
-import { layerObjects } from "../Host.ts";
+import { ObjectSessions } from "../Host.ts";
 
 /**
  * Host a process on Cloudflare Durable Objects: each session in an object
@@ -27,7 +27,7 @@ import { layerObjects } from "../Host.ts";
  * The Worker is the entrypoint, so there is no name and no `main` to give.
  * Props, when you pass them first, say where Cloudflare keeps the objects
  * (`jurisdiction`, `locationHint`). To move the sessions to another
- * platform, give the same Layer to `AIRivet.ProcessSessions` or `AICluster.ProcessSessions`.
+ * platform, give the same Layer to `AIRivet.DurableObjectSessions` or `AICluster.EntitySessions`.
  *
  * The Layer may need the process it provides, as a Domain model whose
  * policy holds it does: this provides it, inside each object and out.
@@ -47,7 +47,7 @@ import { layerObjects } from "../Host.ts";
  *   Layer.provide(Layer.mergeAll(PiCloudflare.DurableObjectStorage, SmartLive)),
  * );
  *
- * export const EngineerSessions = AICloudflare.ProcessSessions(
+ * export const EngineerSessions = AICloudflare.DurableObjectSessions(
  *   EngineerLive.pipe(Layer.provide(Harness)),
  * );
  * ```
@@ -63,7 +63,7 @@ import { layerObjects } from "../Host.ts";
  *   Layer.provide(DomainCloudflare.layerDurableObjects()),
  * );
  *
- * const EngineerSessions = AICloudflare.ProcessSessions(
+ * const EngineerSessions = AICloudflare.DurableObjectSessions(
  *   EngineerLive.pipe(Layer.provide(Layer.mergeAll(Harness, WorkshopLive))),
  * );
  *
@@ -87,7 +87,7 @@ import { layerObjects } from "../Host.ts";
  *
  * @layer
  */
-export const ProcessSessions: {
+export const DurableObjectSessions: {
   <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, Exclude<R, A> | Worker>;
   <A, E, R>(
     props: ObjectHostOptions,
@@ -97,5 +97,5 @@ export const ProcessSessions: {
   ...args: [Layer.Layer<A, E, R>] | [ObjectHostOptions, Layer.Layer<A, E, R>]
 ): Layer.Layer<A, E, Exclude<R, A> | Worker> => {
   const [props, layer] = args.length === 1 ? [undefined, args[0]] : args;
-  return layerObjects(layer).pipe(Layer.provide(layerObjectHost(props)));
+  return ObjectSessions(layer).pipe(Layer.provide(layerObjectHost(props)));
 };

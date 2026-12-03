@@ -19,7 +19,7 @@ const TriageIdle = AI.scripted(
 );
 const story = Story.make(Board, {
   layer: IssueWorkLive,
-  host: (board) => AI.layerInMemory(TriageIdle.pipe(Layer.provide(board))),
+  host: (board) => AI.MemorySessions(TriageIdle.pipe(Layer.provide(board))),
 });
 
 it.effect(

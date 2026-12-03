@@ -871,7 +871,7 @@ export const open = Effect.fn(function* (flags: Flags) {
 });
 ```
 
-`AI.scripted` plays `Triage` in place of a model, and `AI.layerInMemory` hosts it as the real one is hosted. `Sessions` reads the session itself, so the page sees a status and a transcript with no network:
+`AI.scripted` plays `Triage` in place of a model, and `AI.MemorySessions` hosts it as the real one is hosted. `Sessions` reads the session itself, so the page sees a status and a transcript with no network:
 
 ```typescript title="test/App.test.ts"
 const TriagePlayed = AI.scripted(
@@ -891,7 +891,7 @@ const BoardInMemory = Board.layer(IssueWorkLive).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
 
-const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
 
 const Hosted = Layer.mergeAll(BoardInMemory, TriageInMemory).pipe(Layer.provide(TriageInMemory));
 

@@ -107,7 +107,7 @@ export const MemoryStorage: Layer.Layer<Storage> = Layer.succeed(Storage, {
  * @layer
  * @provides Pi.Storage
  */
-export const SqliteFile = (path: string): Layer.Layer<Storage> =>
+export const SqliteFileStorage = (path: string): Layer.Layer<Storage> =>
   Layer.succeed(Storage, {
     instance: Effect.sync((): InstanceStorage => {
       let opened: { readonly database: SqlDatabase; readonly prefix: string } | undefined;

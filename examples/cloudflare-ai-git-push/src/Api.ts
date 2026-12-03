@@ -24,7 +24,9 @@ const Harness = Layer.mergeAll(
 );
 
 /** A Durable Object for each session of the Engineer. */
-const EngineerSessions = AICloudflare.ProcessSessions(EngineerLive.pipe(Layer.provide(Harness)));
+const EngineerSessions = AICloudflare.DurableObjectSessions(
+  EngineerLive.pipe(Layer.provide(Harness)),
+);
 
 /**
  * The gateway that holds the GitHub token. Only `GitHub.PushRepository`
