@@ -188,7 +188,9 @@ export interface AuroraProps {
     tags?: Record<string, Input<string>>;
   };
   /**
-   * Whether to enable the Aurora Data API.
+   * Whether to enable the Aurora Data API. Turn it off to fork the cluster
+   * with `AWS.RDS.Branch`: a cluster with the Data API enabled can't be
+   * branched.
    * @default true
    */
   dataApi?: boolean;
