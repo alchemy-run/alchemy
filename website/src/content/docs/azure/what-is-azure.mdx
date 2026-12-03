@@ -11,10 +11,10 @@ Take one small app: an Azure Function that writes files to a Blob container. You
 
 <Tree
   nodes={[
-    { id: "tenant", label: "contoso.onmicrosoft.com", type: "Entra tenant", icon: "brand:azure", areas: ["identity sub"], colGap: 3 },
+    { id: "tenant", label: "contoso.onmicrosoft.com", type: "Entra tenant", icon: "brand:azure", areas: ["identity sub"], phoneAreas: ["identity", "sub"], colGap: 3 },
     { id: "identity", label: "Api", type: "managed identity", parent: "tenant", icon: "id-card" },
     { id: "sub", label: "Azure subscription 1", type: "subscription", parent: "tenant", icon: "folder", areas: ["rg"] },
-    { id: "rg", label: "MyApp-dev", type: "resource group · eastus", parent: "sub", dashed: true, icon: "map-pin", areas: ["api account"], colGap: 3 },
+    { id: "rg", label: "MyApp-dev", type: "resource group · eastus", parent: "sub", dashed: true, icon: "map-pin", areas: ["api account"], phoneAreas: ["api account"], colGap: 3 },
     { id: "api", label: "Api", type: "Function App", parent: "rg", tone: "accent", icon: "square-function" },
     { id: "account", label: "Data", type: "storage account", parent: "rg", icon: "database", areas: ["files"] },
     { id: "files", label: "Files", type: "Blob container", parent: "account", icon: "archive" },

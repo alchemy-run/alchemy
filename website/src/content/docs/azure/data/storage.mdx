@@ -3,9 +3,24 @@ title: Blob and Table storage
 description: Create an Azure Storage account, read and write blobs from an Azure Function with Read, Write, and ReadWrite bindings, and keep key/value entities in Table storage.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 An Azure Storage account holds blob containers, queues, tables, and file
 shares. Declare an account and a container, bind the container to your
 Function, and `get`, `put`, `list`, and `delete` blobs.
+
+<Tree
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "account", label: "Data", type: "storage account", icon: "database", areas: ["files jobs", "users share"], colGap: 3 },
+    { id: "files", label: "Files", type: "Blob container", parent: "account", icon: "archive" },
+    { id: "jobs", label: "Jobs", type: "queue", parent: "account", icon: "inbox" },
+    { id: "users", label: "Users", type: "table", parent: "account", icon: "table" },
+    { id: "share", label: "Shared", type: "file share", parent: "account", icon: "hard-drive" },
+  ]}
+  links={[{ from: "api", to: "files", label: "reads & writes" }]}
+  caption="One storage account holds blob containers, queues, tables and file shares under one name. A binding gives the Function a role on the one container it uses, not the account."
+/>
 
 ## Create an account and a container
 

@@ -3,9 +3,33 @@ title: Service Bus
 description: Send to Service Bus queues and topics from an Azure Function, consume them with native triggers or peek-lock receives, filter subscriptions, and dead-letter failures.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 Service Bus is Azure's message broker. A queue hands each message to one
 receiver. A topic copies each message to every subscription, and each
 consumer reads its own subscription.
+
+<Tree
+  areas={["ns worker", "ns billing", "ns email"]}
+  phoneAreas={["ns worker", "ns billing", "ns email"]}
+  colGap={4}
+  nodes={[
+    { id: "ns", label: "Bus", type: "Service Bus namespace", icon: "radio-tower", areas: ["orders", "events"] },
+    { id: "orders", label: "Orders", type: "queue", parent: "ns", icon: "inbox" },
+    { id: "events", label: "Events", type: "topic", parent: "ns", icon: "radio-tower", areas: ["subBilling", "subEmail"] },
+    { id: "subBilling", label: "billing", type: "subscription", parent: "events", icon: "inbox" },
+    { id: "subEmail", label: "email", type: "subscription", parent: "events", icon: "inbox" },
+    { id: "worker", label: "Worker", type: "Azure Function", icon: "square-function" },
+    { id: "billing", label: "Billing", type: "Azure Function", icon: "square-function" },
+    { id: "email", label: "Email", type: "Azure Function", icon: "square-function" },
+  ]}
+  links={[
+    { from: "orders", to: "worker", dashed: true },
+    { from: "subBilling", to: "billing", dashed: true },
+    { from: "subEmail", to: "email", dashed: true },
+  ]}
+  caption="A queue hands each message to one receiver. A topic copies each message into every subscription, and each consumer reads its own copy."
+/>
 
 ## Create a namespace and a queue
 

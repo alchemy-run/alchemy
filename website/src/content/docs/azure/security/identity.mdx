@@ -3,6 +3,8 @@ title: Identity & bindings
 description: See which identity an Azure binding assigns its role to, which role it assigns on which resource, how hosts outside Azure sign in, and how removing a binding revokes the role.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 On Azure, giving code access to a resource takes three steps: turn on a
 managed identity for the host, assign a role on the resource, and point
 the SDK at the identity. A binding does all three in the line that gives
@@ -16,6 +18,27 @@ The line assigns **Storage Blob Data Contributor** on that one container,
 puts the settings the client needs into the host's environment, and
 returns a typed client for your handlers. No keys or connection strings
 reach your code.
+
+<Tree
+  areas={["api tenant files", "worker tenant files"]}
+  phoneAreas={["api worker", "tenant tenant", "files files"]}
+  colGap={5.5}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "worker", label: "Edge", type: "Cloudflare Worker", icon: "brand:cloudflare" },
+    { id: "tenant", label: "your tenant", type: "Microsoft Entra ID", icon: "brand:azure", areas: ["mi", "app"], phoneAreas: ["mi app"], colGap: 1 },
+    { id: "mi", label: "Api", type: "managed identity", parent: "tenant", icon: "id-card" },
+    { id: "app", label: "Edge", type: "Entra app", parent: "tenant", icon: "id-card" },
+    { id: "files", label: "Files", type: "Blob container", icon: "archive" },
+  ]}
+  links={[
+    { from: "api", to: "mi", label: "runs as" },
+    { from: "worker", to: "app", label: "signs in as" },
+    { from: "mi", to: "files", label: "Contributor" },
+    { from: "app", to: "files", label: "Reader" },
+  ]}
+  caption="A host on Azure runs as its own managed identity and holds no secret. A host outside Azure gets an Entra application with a client secret. Either way, each binding assigns one role, here Storage Blob Data Contributor or Reader, on one resource."
+/>
 
 ## Bind a resource to a Function
 

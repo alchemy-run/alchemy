@@ -3,6 +3,8 @@ title: Azure Functions
 description: Run an Effect HTTP handler on Azure Functions (Flex Consumption) with Azure.Functions.Function — bindings that grant roles to its managed identity, timers, event triggers, and scaling.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 `Azure.Functions.Function` runs an Effect program on Azure Functions
 (Flex Consumption, Node.js 22). You write a `fetch` handler. Alchemy
 bundles it, creates the function app with a system-assigned managed
@@ -13,6 +15,18 @@ Alchemy also creates the app's `FC1` plan, a storage account for the
 Functions host, and a blob container for deployment packages. The host
 reaches its storage with the managed identity, so no connection string
 exists.
+
+<Tree
+  nodes={[
+    { id: "rg", label: "MyApp-dev", type: "resource group", icon: "map-pin", dashed: true, areas: ["plan host"], phoneAreas: ["plan", "host"], colGap: 5 },
+    { id: "plan", label: "Api plan", type: "FC1 · Flex Consumption", parent: "rg", icon: "folder", areas: ["api"] },
+    { id: "api", label: "Api", type: "Function App", parent: "plan", tone: "accent", icon: "square-function" },
+    { id: "host", label: "Api host", type: "storage account", parent: "rg", icon: "database", areas: ["pkg"] },
+    { id: "pkg", label: "deployments", type: "Blob container", parent: "host", icon: "package" },
+  ]}
+  links={[{ from: "api", to: "pkg", label: "runs from" }]}
+  caption="One Function is three resources: a Flex Consumption plan, the Function App on it, and a storage account whose container holds the deployed package. The app reads it as its own managed identity."
+/>
 
 :::caution[Cold starts]
 An idle app has no instances. The first request after a deploy or an idle

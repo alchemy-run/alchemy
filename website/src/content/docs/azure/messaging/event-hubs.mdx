@@ -3,9 +3,29 @@ title: Event Hubs
 description: Send events to an Azure event hub from an Azure Function, route them with partition keys, and consume them in batches with a native Event Hubs trigger.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 Event Hubs ingests high-volume event streams, such as telemetry and
 logs. Events land in partitions and stay for the retention period. Each
 consumer group reads the stream at its own position.
+
+<Tree
+  areas={["hub alerts", "hub archive"]}
+  phoneAreas={["hub hub", "alerts archive"]}
+  colGap={3.5}
+  nodes={[
+    { id: "hub", label: "Readings", type: "event hub", icon: "radio-tower", areas: ["p0", "p1"] },
+    { id: "p0", label: "partition 0", type: "kept for the retention period", parent: "hub", icon: "inbox" },
+    { id: "p1", label: "partition 1", type: "kept for the retention period", parent: "hub", icon: "inbox" },
+    { id: "alerts", label: "alerts", type: "consumer group · at the end", icon: "square-function" },
+    { id: "archive", label: "archive", type: "consumer group · an hour behind", icon: "square-function" },
+  ]}
+  links={[
+    { from: "hub", to: "alerts", label: "reads" },
+    { from: "hub", to: "archive", label: "reads" },
+  ]}
+  caption="Reading doesn't remove events. Each consumer group keeps its own position in every partition, so two consumers read the same stream at their own pace."
+/>
 
 ## Create a namespace and an event hub
 
