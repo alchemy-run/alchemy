@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Api from "../src/Api.ts";
 import type * as Model from "../src/Model.ts";
+import { Post, PostApi } from "./fixtures/Parcel.model.ts";
 import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
 import { Leaky, LeakyApi, Tills, TillsApi } from "./fixtures/Till.model.ts";
 import {
@@ -186,6 +187,35 @@ it.effect(
       expect(wires["Wires.NoMoneyIsLostInFlight"]).toMatchObject({ standing: "proved" });
       // A wire that was sent and has not landed holds money no purse does.
       expect(wires["Wires.ThePursesHoldWhatWasPutIn"]).toMatchObject({ standing: "broken" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule that finds one instance among all the others is proved",
+  () =>
+    Effect.gen(function* () {
+      const post = yield* rules(Post, PostApi, "Parcel");
+      // Of every label: some parcel has its id and was shipped. The step touches one label and
+      // one parcel; of any other label, the parcel it had before is the parcel it has after.
+      expect(post["Post.APrintedLabelHasAShippedParcel"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "the same rule of something a later command undoes is broken, not proved",
+  () =>
+    Effect.gen(function* () {
+      const post = yield* rules(Post, PostApi, "Parcel");
+      // A parcel is lost after its label is printed.
+      expect(post["Post.APrintedLabelHasAParcelThatIsNotLost"]).toMatchObject({
+        standing: "broken",
+      });
+      expect(post["Post.EveryParcelButTwoIsShipped"]).toMatchObject({
+        standing: "checked",
+        unproved: { by: "a new Parcel" },
+      });
     }),
   120_000,
 );

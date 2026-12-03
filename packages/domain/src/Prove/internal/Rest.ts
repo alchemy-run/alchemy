@@ -20,6 +20,20 @@ export interface Tail {
   readonly key: string;
   /** The part holds events a rewrite has since changed: what it held, each as the rewrite leaves it. */
   readonly rewrite?: Rewriting;
+  /**
+   * Any one item of the part, under a name: its inputs are the run's, and
+   * what is assumed of them is what holds of every item of the part. With it
+   * a proof can speak of "some other item": the one a rule fails on, or the
+   * one that makes a rule hold.
+   */
+  readonly sample?: (name: string) => Eval<Sample>;
+}
+
+/** One item of a part a proof does not look into, and what holds of it for being there. */
+export interface Sample {
+  readonly value: V;
+  /** What is so of the item if there is one: a part that was filtered holds only what passed. */
+  readonly facts: ReadonlyArray<string>;
 }
 
 /** A rewrite of events, as far as a proof needs to know what it does to a list of them. */
@@ -190,9 +204,39 @@ export const make = (
       const made: Array<Tail> = [];
       for (const tail of tails) {
         const same = tail.rewrite ? yield* tail.rewrite.same(fn, site) : true;
+        const sample = tail.rewrite ? undefined : tail.sample;
         made.push({
           key: `${same ? tail.key : rewritten(tail)}.${name}(${fnKey(fn)})`,
           ...(same && name === "filter" && tail.rewrite ? { rewrite: tail.rewrite } : {}),
+          // An item of what `map` gives is the function of an item; of what `filter`
+          // keeps, an item the function holds of.
+          ...(sample && name === "map"
+            ? {
+                sample: (label: string) =>
+                  Effect.gen(function* () {
+                    const item = yield* sample(label);
+                    return {
+                      value: yield* interpreter.call(fn, [item.value, PLACE], site),
+                      facts: item.facts,
+                    };
+                  }),
+              }
+            : sample && name === "filter"
+              ? {
+                  sample: (label: string) =>
+                    Effect.gen(function* () {
+                      const item = yield* sample(label);
+                      const truth = yield* interpreter.truth(
+                        yield* interpreter.call(fn, [item.value, PLACE], site),
+                        site,
+                      );
+                      return {
+                        value: item.value,
+                        facts: [...item.facts, typeof truth === "boolean" ? String(truth) : truth],
+                      };
+                    }),
+                }
+              : {}),
         });
       }
       return made;
@@ -296,9 +340,18 @@ export const make = (
       }
       for (const tail of tails) {
         const same = tail.rewrite ? yield* tail.rewrite.same(fn, site) : true;
-        parts.push(
-          summary(run, `${same ? tail.key : rewritten(tail)}.${name}(${fnKey(fn)})`, "Bool").text,
-        );
+        const answer = summary(
+          run,
+          `${same ? tail.key : rewritten(tail)}.${name}(${fnKey(fn)})`,
+          "Bool",
+        ).text;
+        if (tail.sample && !tail.rewrite) {
+          const known = asked.get(run) ?? [];
+          if (!known.some((one) => one.answer === answer))
+            known.push({ part: tail.key, kind: name, fn, site, answer, sample: tail.sample });
+          asked.set(run, known);
+        }
+        parts.push(answer);
       }
       const [first] = parts;
       return Value.term(
@@ -348,6 +401,69 @@ export const make = (
   held.set(guarded, { items, tails });
   return Value.obj(guarded);
 };
+
+/** What a rule asked of a part it could not look into: whether a function holds of every item, or of some. */
+interface Asked {
+  readonly part: string;
+  readonly kind: "every" | "some";
+  readonly fn: V;
+  readonly site: Value.Site;
+  /** The input that says: a boolean. */
+  readonly answer: string;
+  readonly sample: (name: string) => Eval<Sample>;
+}
+
+const asked = new WeakMap<Value.Run, Array<Asked>>();
+
+/**
+ * Say what follows from what the rules asked of the parts a proof does not
+ * look into. Each answer is an input, and by itself says nothing. Here it is
+ * tied to an item:
+ *
+ * - "not every item" means there is one the function fails on;
+ * - "some item" means there is one it holds of;
+ * - and each of those items is in the part, so whatever was said of every
+ *   item, or of none, is so of it.
+ *
+ * Only consequences are assumed: a path stays one that can happen. It is
+ * called once every rule has been read on the model before and after.
+ */
+export const close = (interpreter: Interpreter): Eval<void> =>
+  Effect.gen(function* () {
+    const run = interpreter.current.run;
+    const known = [...(asked.get(run) ?? [])];
+    const holds = (fn: V, item: V, site: Value.Site): Eval<string> =>
+      Effect.gen(function* () {
+        const made = yield* interpreter.truth(
+          yield* interpreter.call(fn, [item, PLACE], site),
+          site,
+        );
+        return typeof made === "boolean" ? String(made) : made;
+      });
+    const and = (parts: ReadonlyArray<string>): string =>
+      parts.length === 0 ? "true" : parts.length === 1 ? parts[0]! : `(and ${parts.join(" ")})`;
+    /** The item each answer speaks of, and the condition under which there is one. */
+    const items: Array<{ readonly one: Asked; readonly item: Sample; readonly there: string }> = [];
+    for (const [index, one] of known.entries()) {
+      const item = yield* one.sample(`item#${index}`);
+      const there = one.kind === "every" ? Smt.not(one.answer) : one.answer;
+      const said = yield* holds(one.fn, item.value, one.site);
+      run.assume(
+        `(=> ${there} ${and([...item.facts, one.kind === "every" ? Smt.not(said) : said])})`,
+      );
+      items.push({ one, item, there });
+    }
+    for (const { one } of items)
+      for (const other of items) {
+        if (other.one === one || other.one.part !== one.part) continue;
+        const said = yield* holds(one.fn, other.item.value, one.site);
+        run.assume(
+          one.kind === "every"
+            ? `(=> (and ${other.there} ${one.answer}) ${said})`
+            : `(=> (and ${other.there} ${Smt.not(one.answer)}) ${Smt.not(said)})`,
+        );
+      }
+  });
 
 const misreads = new WeakMap<Value.Run, string>();
 

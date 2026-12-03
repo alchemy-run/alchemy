@@ -110,6 +110,8 @@ const world = (
   known: ReadonlyArray<Inst>,
   /** Whether the model holds instances the proof does not look into. */
   others: boolean,
+  /** Every instance the step touched, before it or after: none of the others is one of them. */
+  apart: ReadonlyArray<Inst>,
 ): V => {
   const instance = (inst: Inst): V => {
     const fields: Record<string, V> = { id: inst.id };
@@ -138,7 +140,44 @@ const world = (
       Rest.make(
         interpreter,
         known.filter((inst) => inst.agg === agg.name && !inst.gone).map(instance),
-        others ? [{ key: `the other ${agg.name}` }] : [],
+        others
+          ? [
+              {
+                key: `the other ${agg.name}`,
+                // Any one of the others: no instance the step touched, in any state its rules allow.
+                sample: (name: string) =>
+                  Effect.gen(function* () {
+                    const run = interpreter.current.run;
+                    const id: V = { _tag: "Term", term: run.constant(`${name}.id`, "String") };
+                    for (const other of apart)
+                      if (other.agg === agg.name)
+                        run.assume(
+                          `(not (= ${Paths.addressOf(id)!} ${Paths.addressOf(other.id)!}))`,
+                        );
+                    const state = yield* Paths.assumed(
+                      interpreter,
+                      agg.definition,
+                      `${name}.state`,
+                    );
+                    const fields: Record<string, V> = { id, state };
+                    if (subject.unread || subject.rewrites.length + subject.compactions.length > 0)
+                      Rest.unknown(
+                        interpreter,
+                        fields,
+                        "events",
+                        "the events of an instance the step did not touch, in a model whose events are rewritten",
+                      );
+                    else
+                      fields.events = Rest.make(
+                        interpreter,
+                        [],
+                        [{ key: `the events of ${name}` }],
+                      );
+                    return { value: Value.obj(fields), facts: [] };
+                  }),
+              },
+            ]
+          : [],
       ),
     ]),
   );
@@ -220,18 +259,21 @@ const across = Effect.fn(function* (
     const taken = yield* Effect.gen(function* () {
       const moved = yield* step(run);
       if (!moved) return undefined;
+      const apart = [...moved.before, ...moved.after];
       const before = yield* holds(
         interpreter,
         subject,
         name,
-        world(interpreter, subject, moved.before, moved.others),
+        world(interpreter, subject, moved.before, moved.others, apart),
       );
       const after = yield* holds(
         interpreter,
         subject,
         name,
-        world(interpreter, subject, moved.after, moved.others),
+        world(interpreter, subject, moved.after, moved.others, apart),
       );
+      // What the rule asked of the instances the step did not touch, tied to one of them.
+      yield* Rest.close(interpreter);
       return `(=> ${before} ${after})`;
     }).pipe(
       Effect.map((condition) => ({ _tag: "Ran", condition }) as const),
