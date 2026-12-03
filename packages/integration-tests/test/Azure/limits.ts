@@ -13,3 +13,14 @@ export const virtualMachines: Limit = {
   label: "azure-virtual-machines",
   permits: Number(process.env.ALCHEMY_TEST_AZURE_VM_PERMITS ?? 4),
 };
+
+/**
+ * Suites that run container groups share this limit. Container Instances
+ * allows 10 standard cores per region on a new pay-as-you-go subscription.
+ * Past that, a group's restart (an in-place update) waits in `Creating`
+ * for over ten minutes instead of failing, so the suites take turns.
+ */
+export const containerInstances: Limit = {
+  label: "azure-container-instances",
+  permits: Number(process.env.ALCHEMY_TEST_AZURE_ACI_PERMITS ?? 2),
+};

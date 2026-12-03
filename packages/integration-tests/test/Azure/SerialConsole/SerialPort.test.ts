@@ -13,7 +13,7 @@ import {
   vmNetwork,
 } from "../Compute/helpers.ts";
 import { withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 

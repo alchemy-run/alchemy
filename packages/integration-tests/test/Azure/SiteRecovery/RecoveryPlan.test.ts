@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as asr from "@distilled.cloud/azure/recoveryservicessiterecovery";
 import * as Effect from "effect/Effect";
 import { runExpensive, withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { logLevel, protectedItemStack, subscription, tags, waitGone } from "./shared.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });

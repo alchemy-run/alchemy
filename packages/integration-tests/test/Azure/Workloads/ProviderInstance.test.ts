@@ -5,7 +5,7 @@ import * as workloads from "@distilled.cloud/azure/workloads";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { runExpensive, withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { AMS_LOCATION, logLevel, monitorStack, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });

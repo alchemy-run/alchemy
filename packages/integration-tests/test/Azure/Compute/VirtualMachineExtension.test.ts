@@ -5,7 +5,7 @@ import * as compute from "@distilled.cloud/azure/compute";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import {
   logLevel,
   PUBLIC_KEY_1,

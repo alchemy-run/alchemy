@@ -12,10 +12,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { containerInstances } from "../limits.ts";
 import { AsyncAciContainer, AsyncContainer } from "./fixtures/async-stack.ts";
 import EffectContainer from "./fixtures/effect-container.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: containerInstances,
   providers: Azure.providers(),
   state: Alchemy.localState(),
 });
@@ -322,7 +324,14 @@ describe.sequential("effect program", () => {
       Effect.gen(function* () {
         const out = yield* effect;
         expect(out.principalId).toMatch(/^[0-9a-f-]{36}$/);
-        const before = yield* roleAssignmentsOf(out.principalId!);
+        // The role-assignment list trails a new assignment by minutes.
+        const before = yield* roleAssignmentsOf(out.principalId!).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("5 seconds"),
+            until: (assignments) => assignments.length > 0,
+            times: 36,
+          }),
+        );
         // BlobContainerReadWrite: Storage Blob Data Contributor on the container.
         expect(before.length).toBe(1);
         expect(before[0]).toMatch(

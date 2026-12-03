@@ -8,8 +8,8 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { withVcpus } from "../gates.ts";
+import { virtualMachines } from "../limits.ts";
 import { ensureQuota } from "../quota.ts";
-import { virtualMachines } from "../vm-limit.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
 

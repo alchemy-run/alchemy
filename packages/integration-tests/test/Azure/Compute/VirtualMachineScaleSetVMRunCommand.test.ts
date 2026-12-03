@@ -5,7 +5,7 @@ import * as compute from "@distilled.cloud/azure/compute";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { logLevel, subscriptionId, tags, uniformScaleSet, untilGone } from "./helpers.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });

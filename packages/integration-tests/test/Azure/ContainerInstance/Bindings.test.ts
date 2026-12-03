@@ -13,9 +13,11 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { containerInstances } from "../limits.ts";
 import AciFunction, { Worker } from "./fixtures/function.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: containerInstances,
   providers: Azure.providers(),
   state: Alchemy.localState(),
 });

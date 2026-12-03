@@ -5,7 +5,7 @@ import * as devtestlabs from "@distilled.cloud/azure/devtestlabs";
 import * as Effect from "effect/Effect";
 import { PUBLIC_KEY_1, VM_LOCATION, VM_SIZE, vmNetwork } from "../Compute/helpers.ts";
 import { withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });

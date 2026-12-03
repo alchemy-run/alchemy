@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
 import { withPublicIps, withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { AsyncVm, AsyncVmContainer } from "./fixtures/async-stack.ts";
 import EffectVm, { VmFiles } from "./fixtures/effect-vm.ts";
 import {

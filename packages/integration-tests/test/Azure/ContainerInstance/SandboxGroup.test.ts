@@ -7,8 +7,9 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { ensureFeature } from "../features.ts";
 import { runPaidOnly } from "../gates.ts";
+import { containerInstances } from "../limits.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: containerInstances, providers: Azure.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 

@@ -5,7 +5,7 @@ import * as network from "@distilled.cloud/azure/network";
 import * as Effect from "effect/Effect";
 import { ensureFeature } from "../features.ts";
 import { runExpensive, withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { logLevel, subscriptionId, tags, untilGone } from "./helpers.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });

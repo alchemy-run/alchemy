@@ -5,7 +5,7 @@ import * as automation from "@distilled.cloud/azure/automation";
 import * as Effect from "effect/Effect";
 import { PUBLIC_KEY_1, VM_LOCATION, VM_SIZE } from "../Compute/helpers.ts";
 import { withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import { account, logLevel, sharedAccountTest, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });

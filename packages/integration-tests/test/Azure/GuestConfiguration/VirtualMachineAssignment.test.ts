@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as guestconfiguration from "@distilled.cloud/azure/guestconfiguration";
 import * as Effect from "effect/Effect";
 import { withVcpus } from "../gates.ts";
-import { virtualMachines } from "../vm-limit.ts";
+import { virtualMachines } from "../limits.ts";
 import {
   logLevel,
   PUBLIC_KEY,
