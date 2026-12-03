@@ -1376,6 +1376,14 @@ export const normalizeFunctionUrl = (
  * });
  * ```
  *
+ * **Example:** Execution role under a permissions boundary
+ * ```typescript
+ * const func = yield* AWS.Lambda.Function("BoundedFunction", {
+ *   main: "./src/handler.ts",
+ *   permissionsBoundary: "arn:aws:iam::123456789012:policy/runtime-boundary",
+ * });
+ * ```
+ *
  * ### Custom Domains
  * Function URLs cannot serve a custom hostname, so `domain` puts an API
  * Gateway v2 HTTP API in front of the Function (payload 2.0 — the same
@@ -3567,7 +3575,11 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
-            permissionsBoundary: news.permissionsBoundary,
+            // A boundary from a resource in the cycle is not known yet;
+            // reconcile puts it on the role once it resolves.
+            permissionsBoundary: isResolved(news.permissionsBoundary)
+              ? news.permissionsBoundary
+              : undefined,
           });
           yield* syncLogGroupGuard({ roleName, functionName });
           yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
