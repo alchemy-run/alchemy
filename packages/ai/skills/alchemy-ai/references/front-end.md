@@ -39,7 +39,7 @@ More: [Serve what the front end may use](https://alchemy.run/ai/front-end#serve-
 
 ## Build the page so it never waits
 
-Follow the `alchemy-domain` skill's `references/frontend/foldkit.md` for the client, `DomainFoldkit.make`, and hosting with `Cloudflare.Website.Foldkit`. On top of it, for a page over sessions:
+Follow [Integrate with Foldkit](https://alchemy.run/domain/foldkit) for the client, `DomainFoldkit.make`, and hosting with `Cloudflare.Website.Foldkit`. On top of it, for a page over sessions:
 
 - Keep what was read of each thing the page opened, keyed by its id, and resume each transcript from the `seq` of its last item.
 - Show a new issue or a reply the moment it is submitted, in a `pending` list. Drop it when the board's copy arrives (the item in the transcript), and take it back with its words when the command fails.

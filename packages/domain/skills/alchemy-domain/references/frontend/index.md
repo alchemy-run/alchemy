@@ -2,7 +2,7 @@
 
 Drive a Domain Api from a browser app in the web package. The Api's client gives the browser typed commands, queries and live reads, with no hand-written fetch code and no copied schemas.
 
-Use [Effect UI](effect-ui.md) for a new app. It is event-driven like the domain: Commands send domain commands, queries and Subscriptions bring reads in, and `update` folds Messages into the Model. Its Stories and Scenes test a component the way the domain's stories test a model, with messages in and Commands and query results out. Keep an app written with [Foldkit](foldkit.md) on its adapter. Any other framework can run the Api's client with an Effect runtime.
+Use [Effect UI](effect-ui.md). It is event-driven like the domain: Commands send domain commands, queries and Subscriptions bring reads in, and `update` folds Messages into the Model. Its Stories and Scenes test a component the way the domain's stories test a model, with messages in and Commands and query results out. Any other framework can run the Api's client with an Effect runtime.
 
 More: [Frontends](https://alchemy.run/domain/frontends).
 
@@ -24,13 +24,13 @@ export default {
 };
 ```
 
-Deploy it with `Cloudflare.Website.EffectUI` (or `Cloudflare.Website.Foldkit`), `main: "src/worker.ts"`, the server bound as `BANK`, and `assets: { runWorkerFirst: ["/api", "/api/*"] }`.
+Deploy it with `Cloudflare.Website.EffectUI`, `main: "src/worker.ts"`, the server bound as `BANK`, and `assets: { runWorkerFirst: ["/api", "/api/*"] }`.
 
 More: [Sessions](https://alchemy.run/domain/sessions), [Cloudflare: Effect UI](https://alchemy.run/cloudflare/frontend/effect-ui).
 
 ## Trace the browser
 
-Effect UI and Foldkit both run every Command in a span, and Api calls carry the trace to the server, live reads too. Give the app an OTLP tracer that exports to its own origin, and collect the spans in the server Worker with `Telemetry.relay`, which forwards them with the server's credentials. Never put an ingest token in the browser.
+Effect UI runs every Command in a span, and Api calls carry the trace to the server, live reads too. Give the app an OTLP tracer that exports to its own origin, and collect the spans in the server Worker with `Telemetry.relay`, which forwards them with the server's credentials. Never put an ingest token in the browser.
 
 More: [Observability: Trace the browser](https://alchemy.run/domain/observability#trace-the-browser).
 
