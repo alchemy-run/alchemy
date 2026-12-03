@@ -180,40 +180,6 @@ There are no Durable Object classes, bindings or IAM policies to write. Each Lay
 pnpm add alchemy@latest @alchemy.run/cloudflare@latest effect @effect/platform-bun @effect/platform-node
 ```
 
-## GitHub Action
-
-Use the root action to deploy `prod` from `main`, deploy PR previews as
-`staging-{number}`, and destroy PR previews when the PR closes:
-
-```yaml
-- uses: alchemy-run/alchemy@main
-  env:
-    CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-```
-
-The workflow must install the `alchemy` CLI before this action runs.
-
-## Bootstrap with an AI coding agent
-
-Paste this into Claude Code, Cursor, or any agent that can fetch a URL:
-
-```
-You are an Alchemy expert. Read https://alchemy.run/llms.txt to load the
-full documentation index, then act as my pair on this project.
-
-Goal: help me set up, build, test, and deploy a cloud application with
-`alchemy`: a verifiable domain model, AI processes, and infrastructure as
-code in one typed Effect program.
-
-Follow the patterns from the docs and the /examples folder. Stay idiomatic
-to Effect: use Layers for wiring, return Effects from lifecycle code, and
-keep the model, infra and runtime in the same program. Specify behavior as
-stories and state invariants before changing the model. Ask before introducing new
-dependencies or breaking conventions.
-```
-
 ## Learn more
 
 - [What is Alchemy?](https://alchemy.run/what-is-alchemy) — the framework in 2 minutes
