@@ -137,6 +137,15 @@ export interface Found {
   readonly merged: number;
   /** A policy sent or scheduled a command for another instance than the one whose event it reacted to. */
   readonly crossed: boolean;
+  /**
+   * For the search of one instance among any others: the rules about each
+   * instance of its aggregate that it kept, where what it saw of the one is
+   * all any of them does. `undefined` where it is not.
+   */
+  readonly focused?: {
+    readonly rules: ReadonlyArray<string>;
+    readonly eventually: ReadonlyArray<string>;
+  };
   /** For a worker: what its share of the longest sequences came to. */
   readonly shared?: Shared;
   /**
@@ -327,6 +336,12 @@ export interface Options {
   /** The search of one instance by itself, which starts no other. */
   readonly alone?: boolean;
   /**
+   * The search of one instance of this aggregate among any others: callers
+   * send commands to it alone, and every other instance a reaction reaches is
+   * in any state its rules allow, anew at each command.
+   */
+  readonly focus?: string;
+  /**
    * One share of the longest sequences: what a worker runs. It runs every
    * shorter sequence as the whole search does, to know what the longest go on
    * from, and then each of the longest that falls to it.
@@ -504,6 +519,8 @@ interface SagaImpl {
   readonly module: Module;
   /** The handler's construction: the argument of `toLayer`. */
   readonly node: Node;
+  /** The aggregates its handler names, so may send to: `undefined` when it names a saga. */
+  readonly writes: ReadonlySet<unknown> | undefined;
 }
 
 /** What an activity gave when it ran. A run that resumes reads it and does not run the activity again. */
@@ -545,6 +562,8 @@ interface Instance {
   readonly id: V;
   readonly state: V;
   readonly version: number;
+  /** One the sequence knows nothing of: it holds any number of events. */
+  readonly any?: boolean;
 }
 
 /** What a decision did to one of the instances it read. */
@@ -1061,7 +1080,7 @@ export const locate = Effect.fn(function* (
   }
 
   /** The aggregates a handler's code names. Two handlers that name none in common cannot write the same instance. */
-  const writesOf = Effect.fnUntraced(function* (module: Module, node: Node) {
+  const writesOf = Effect.fnUntraced(function* (module: Module, node: Node, self?: unknown) {
     const names = new Map<string, Node>();
     walk(node, (inner) => {
       if (inner.type === "Identifier" && typeof inner.name === "string")
@@ -1074,7 +1093,7 @@ export const locate = Effect.fn(function* (
         .pipe(Effect.result);
       if (Result.isFailure(value) || value.success._tag !== "Host") continue;
       const host = value.success.value;
-      if ((model.sagas ?? []).includes(host)) return undefined;
+      if (host !== self && (model.sagas ?? []).includes(host)) return undefined;
       if (aggregates.some((agg) => agg.cls === host)) writes.add(host);
       // A decision it names writes to every aggregate the decision reads.
       for (const decision of decisions)
@@ -1132,6 +1151,7 @@ export const locate = Effect.fn(function* (
         rejects: (cls.definition.rejects ?? []).map((rejection) => rejection.tag),
         module: handler.module,
         node: handler.node,
+        writes: yield* writesOf(handler.module, handler.node, cls),
       });
   }
   unread.push(
@@ -1370,7 +1390,8 @@ export const search = Effect.fn(function* (
   options: Options,
 ) {
   {
-    const found = yield* searchAll(solver, proving, loader, located, external, options);
+    const whole = yield* searchAll(solver, proving, loader, located, external, options);
+    const found = yield* amongOthers(solver, proving, loader, located, external, options, whole);
     // What holds in the end, where the search did not run every sequence: one instance of
     // each aggregate is searched by itself, as far as it goes. Where that runs out, and no
     // instance has anything to do with another, what it saw of one is all any of them does.
@@ -1419,6 +1440,66 @@ export const search = Effect.fn(function* (
       })),
     };
   }
+});
+
+/**
+ * A rule about each instance of one aggregate, where the search did not prove
+ * it: one instance of the aggregate is searched among any others, as far as it
+ * goes. Callers send commands to it alone. Every other instance its reactions
+ * reach starts in any state its rules allow, and is any again at the next
+ * command, so whatever the rest of the model does to them is covered. Where
+ * that runs out, and nothing but the one's own reactions writes to it, what it
+ * saw of the one is all any of them does.
+ */
+const amongOthers = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+  found: Found,
+) {
+  const definition = located.rules.definition;
+  if (!definition || found.shared || options.share || options.alone || options.focus) return found;
+  const open = new Map<string, { rules: Array<string>; eventually: Array<string> }>();
+  const on = (aggregate: string) => {
+    if (!open.has(aggregate)) open.set(aggregate, { rules: [], eventually: [] });
+    return open.get(aggregate)!;
+  };
+  for (const rule of found.rules) {
+    const each = rule.broken || rule.proved ? undefined : Paths.eachOf(definition, rule.name);
+    if (each) on(each.aggregate).rules.push(rule.name);
+  }
+  for (const rule of found.eventually) {
+    const each =
+      rule.broken || rule.proved ? undefined : Paths.eachOf(definition, rule.name, "eventually");
+    if (each) on(each.aggregate).eventually.push(rule.name);
+  }
+  const rules = new Set<string>();
+  const eventually = new Set<string>();
+  const { dispatch: _, ...rest } = options;
+  for (const aggregate of open.keys()) {
+    const one = yield* searchAll(solver, proving, loader, located, external, {
+      ...rest,
+      focus: aggregate,
+      depth: ALONE_DEPTH,
+      budget: Math.min(options.budget, ALONE_BUDGET),
+      walks: { ...options.walks, count: 0 },
+    });
+    for (const name of one.focused?.rules ?? []) rules.add(name);
+    for (const name of one.focused?.eventually ?? []) eventually.add(name);
+  }
+  if (rules.size + eventually.size === 0) return found;
+  return {
+    ...found,
+    rules: found.rules.map((rule) =>
+      rules.has(rule.name) && !rule.broken ? { ...rule, proved: true, unproved: undefined } : rule,
+    ),
+    eventually: found.eventually.map((rule) =>
+      eventually.has(rule.name) && !rule.broken ? { ...rule, proved: true } : rule,
+    ),
+  };
 });
 
 /** How many commands one instance by itself is searched for: far more than any that runs out takes. */
@@ -1790,6 +1871,42 @@ const searchWith = Effect.fn(function* (
     let origin: { readonly agg: unknown; readonly id: string | undefined } | undefined;
     /** A policy sent or scheduled a command for another instance than the one it reacted to. */
     let crossed = false;
+    /** The aggregate one instance of which is searched among any others. */
+    const focus = options.focus ? aggs.find((agg) => agg.name === options.focus) : undefined;
+    /** In the sequence being run: why the one instance does not stand for every one. */
+    let strayed: string | undefined;
+    /** The same, of a sequence that can happen. */
+    let foreign: string | undefined;
+    /** The rules about each instance of the aggregate, which are the ones looked at. */
+    const eachOn = (key: "invariants" | "eventually", names: ReadonlyArray<string>) =>
+      new Set(
+        focus && located.rules.definition
+          ? names.filter(
+              (name) =>
+                Paths.eachOf(located.rules.definition!, name, key)?.aggregate === focus.name,
+            )
+          : [],
+      );
+    const focusRules = eachOn("invariants", located.rules.names);
+    const focusLater = eachOn("eventually", located.rules.later);
+    const brokenInFocus = new Set<string>();
+    /**
+     * What makes one instance stand for every one: only its own events' reactions
+     * write to its aggregate. A policy that may send to the aggregate reacts to it,
+     * and no decision reads it. That each such reaction keeps to the instance whose
+     * event it reacted to is seen as the sequences run.
+     */
+    const focusable =
+      focus !== undefined &&
+      skipped.size === 0 &&
+      located.skipped.length === 0 &&
+      aggs.every(settled) &&
+      decisions.every((decision) => !Object.values(decision.aggs).includes(focus)) &&
+      policies.every(
+        (policy) =>
+          policy.from === focus.cls ||
+          (policy.writes !== undefined && !policy.writes.has(focus.cls)),
+      );
     /**
      * Set while a proof folds a step's events into the views: the keys it
      * folded into, each with what the view held under it before.
@@ -1987,7 +2104,9 @@ const searchWith = Effect.fn(function* (
             held && ast
               ? Symbolic.symbolic(
                   ast,
-                  `${view.name}#${anyModel.length + 1}.state`,
+                  focus
+                    ? `${view.name}#${interpreter.current.run.declarations.size}.any.state`
+                    : `${view.name}#${anyModel.length + 1}.state`,
                   interpreter.current.run,
                 )
               : undefined;
@@ -2075,7 +2194,13 @@ const searchWith = Effect.fn(function* (
       const call = `${cls.systemName}.${op}`;
       if (!ast)
         return Effect.fail(Value.notTranslated(site, `${call} answers something with no schema`));
-      const value = Symbolic.symbolic(ast, `answer${sequence.calls.length + 1}.${call}`, run);
+      const value = Symbolic.symbolic(
+        ast,
+        focus
+          ? `answer#${run.declarations.size}.${call}`
+          : `answer${sequence.calls.length + 1}.${call}`,
+        run,
+      );
       sequence.calls.push({
         at: sequence.trail.length,
         by: reacting,
@@ -2181,7 +2306,7 @@ const searchWith = Effect.fn(function* (
           agg.definition,
           command,
           instance.state,
-          versionOf(instance.version),
+          versionOf(instance),
           label,
           {
             id: instance.id,
@@ -2267,26 +2392,45 @@ const searchWith = Effect.fn(function* (
     );
 
     /** The instance a policy's command goes to: one there already, or a new one. */
-    const resolve = (agg: Agg, address: V, text: string): number => {
-      const run = interpreter.current.run;
-      for (const [index, instance] of sequence.instances.entries()) {
-        if (instance.agg !== agg) continue;
-        const other = textOf(instance.id)!;
-        if (text === other) return index;
-        if (address._tag === "Str" && instance.id._tag === "Str") continue;
-        if (run.branch(`(= ${text} ${other})`)) return index;
-      }
-      const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
-      const ast = Symbolic.typeOf(agg.cls.definition.id);
-      if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
-      sequence.instances.push({
-        agg,
-        id: pin(address, `${agg.name}#${made}.id`),
-        state: agg.initial,
-        version: 0,
+    const resolve = (agg: Agg, address: V, text: string): Eval<number> =>
+      Effect.gen(function* () {
+        const run = interpreter.current.run;
+        for (const [index, instance] of sequence.instances.entries()) {
+          if (instance.agg !== agg) continue;
+          const other = textOf(instance.id)!;
+          if (text === other) return index;
+          if (address._tag === "Str" && instance.id._tag === "Str") continue;
+          if (run.branch(`(= ${text} ${other})`)) return index;
+        }
+        const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
+        const ast = Symbolic.typeOf(agg.cls.definition.id);
+        if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
+        if (focus) {
+          // Another instance of the aggregate itself: what the one does reaches past it.
+          if (agg === focus)
+            strayed = `a reaction sends a command to another ${focus.name} than the one whose event it reacted to`;
+          // Any other instance is one the sequence knows nothing of: in any state its rules allow.
+          const name = `${agg.name}#${run.declarations.size}.any`;
+          sequence.instances.push({
+            agg,
+            id: pin(address, `${name}.id`),
+            state:
+              agg === focus
+                ? agg.initial
+                : yield* Paths.assumed(interpreter, agg.definition, `${name}.state`),
+            version: 0,
+            any: agg !== focus,
+          });
+          return sequence.instances.length - 1;
+        }
+        sequence.instances.push({
+          agg,
+          id: pin(address, `${agg.name}#${made}.id`),
+          state: agg.initial,
+          version: 0,
+        });
+        return sequence.instances.length - 1;
       });
-      return sequence.instances.length - 1;
-    };
 
     /** Decide one command across the instances it names, in the run of the current sequence. */
     const applyDecision: (
@@ -2320,7 +2464,7 @@ const searchWith = Effect.fn(function* (
               site,
               `${decision.name} reads ${name} by something that is not an id`,
             );
-          const index = resolve(agg, id, text);
+          const index = yield* resolve(agg, id, text);
           if (
             capped &&
             sequence.instances.filter((instance) => instance.agg === agg).length > options.instances
@@ -2331,7 +2475,7 @@ const searchWith = Effect.fn(function* (
             definition: agg.definition,
             id: instance.id,
             state: instance.state,
-            version: versionOf(instance.version),
+            version: versionOf(instance),
           };
           return { index, slot };
         });
@@ -2534,7 +2678,7 @@ const searchWith = Effect.fn(function* (
       function* (agg: Agg, command: V | undefined, site: Site) {
         const to = yield* addressed(agg, command, site, "sends");
         if (origin?.agg !== agg.cls || origin.id !== to.text) crossed = true;
-        const index = resolve(agg, to.address, to.text);
+        const index = yield* resolve(agg, to.address, to.text);
         // A command's id comes from the delivery and its place in it: the instance that
         // took it once gives the same answer again, and does nothing more.
         const scope = scopeOf();
@@ -2557,7 +2701,7 @@ const searchWith = Effect.fn(function* (
         if (applied._tag === "Rejected")
           return yield* new Value.Rejected({ rejection: applied.rejection });
         return Value.obj({
-          version: versionOf(sequence.instances[index]!.version),
+          version: versionOf(sequence.instances[index]!),
           events: { _tag: "Arr", items: applied._tag === "Changed" ? applied.events : [] },
           reply: Value.undef,
         });
@@ -3874,6 +4018,46 @@ const searchWith = Effect.fn(function* (
       return true;
     });
 
+    /**
+     * The same for the search of one instance among any others: whether the
+     * sequence can happen, and which rules about the one it breaks. There is
+     * no story to tell of it: the other instances started in no state a
+     * sequence put them in.
+     */
+    const glance = Effect.fn(function* (run: Value.Run, played: Sequence) {
+      const answer = yield* Solve.solve(solver, run, "false");
+      if (answer._tag === "Unsat") return false;
+      if (answer._tag === "Unknown") gaveUp(answer.reason);
+      if (played.unsettled) unsettled++;
+      if (strayed !== undefined) {
+        foreign = strayed;
+        truncated = true;
+      }
+      for (const [mark, checks] of [
+        [" ", played.rules],
+        ["~", played.later],
+      ] as const)
+        for (const check of checks) {
+          if (Result.isFailure(check.condition)) {
+            const error = check.condition.failure;
+            unread.set(`${error.file}:${error.line}`, error);
+            brokenInFocus.add(`${mark}${check.name}`);
+            continue;
+          }
+          if (check.condition.success === "true") {
+            // A rule left out is given as kept without a look.
+            if ((mark === " " ? focusRules : focusLater).has(check.name))
+              look(`${mark}${check.name}`);
+            continue;
+          }
+          look(`${mark}${check.name}`);
+          if (brokenInFocus.has(`${mark}${check.name}`)) continue;
+          const broke = yield* Solve.solve(solver, run, check.condition.success);
+          if (broke._tag !== "Unsat") brokenInFocus.add(`${mark}${check.name}`);
+        }
+      return true;
+    });
+
     /** Every instance in a sequence, by aggregate, with its state and the events it recorded. */
     /** The events one instance recorded, first to last. */
     const recorded = (trail: ReadonlyArray<Entry>, index: number): ReadonlyArray<V> =>
@@ -3889,8 +4073,18 @@ const searchWith = Effect.fn(function* (
      * How many events an instance holds, for the code that reads it. Looking at it
      * is what makes it part of what a sequence left.
      */
-    const versionOf = (version: number): V =>
-      Object.defineProperties({} as { _tag: "Num"; value: number }, {
+    const versionOf = (instance: Instance): V => {
+      if (instance.any) {
+        const run = interpreter.current.run;
+        const term = run.constant(
+          `${instance.agg.name}#${run.declarations.size}.any.version`,
+          "Int",
+        );
+        run.assume(`(>= ${term.text} 0)`);
+        return { _tag: "Term", term };
+      }
+      const version = instance.version;
+      return Object.defineProperties({} as { _tag: "Num"; value: number }, {
         _tag: {
           enumerable: true,
           get: () => {
@@ -3903,6 +4097,7 @@ const searchWith = Effect.fn(function* (
         },
         value: { enumerable: true, value: version },
       });
+    };
 
     const world = (played: Sequence): V =>
       Value.obj({
@@ -4262,7 +4457,11 @@ const searchWith = Effect.fn(function* (
       while (prefix) {
         if (history.late) return;
         // One instance by itself has reached another: it stands for nothing more, and stops.
-        if ((!pick && sequences >= options.budget) || (options.alone && crossed)) {
+        if (
+          (!pick && sequences >= options.budget) ||
+          (options.alone && crossed) ||
+          foreign !== undefined
+        ) {
           truncated = true;
           return;
         }
@@ -4274,6 +4473,9 @@ const searchWith = Effect.fn(function* (
         delivering = undefined;
         working = undefined;
         stopped = undefined;
+        strayed = undefined;
+        // Every key of a view is one the sequence knows nothing of.
+        if (focus) anyModel = [];
         const ran = yield* Effect.suspend(() => move(run)).pipe(
           Effect.flatMap(() => drain()),
           Effect.result,
@@ -4299,9 +4501,36 @@ const searchWith = Effect.fn(function* (
           continue;
         }
         const played = sequence;
+        if (focus) {
+          anyModel = undefined;
+          // Only the one instance is kept, with what is still to happen to it: every other
+          // instance, and every view, is anything again at the next command.
+          const id = played.instances[0] ? textOf(played.instances[0].id) : undefined;
+          for (const saga of played.sagas)
+            if (
+              textOf(saga.key) !== id &&
+              (saga.saga.writes === undefined || saga.saga.writes.has(focus.cls))
+            )
+              strayed = `${saga.saga.name}, which may send to ${focus.name}, runs under another key than the ${focus.name} whose event started it`;
+          played.instances.length = Math.min(played.instances.length, 1);
+          played.views.length = 0;
+          played.fed.length = 0;
+          played.calls.length = 0;
+          // What another instance answered is forgotten with it: asked again, it answers as any would.
+          for (const [slot, receipt] of played.receipts)
+            if (receipt.instance !== 0) played.receipts.delete(slot);
+          played.decisions.clear();
+          const kept = played.sagas.filter((saga) => textOf(saga.key) === id);
+          played.sagas.length = 0;
+          played.sagas.push(...kept);
+          played.timers = played.timers.filter((timer) => timer.agg === focus);
+        }
         const changed = played.trail
           .slice(from.trail.length)
           .some((entry) => entry.applied._tag === "Changed");
+        // A schedule that came due and changed nothing still left less to come: what follows
+        // is run from there too, and its end looked at.
+        const moved = changed || played.timers.length !== from.timers.length;
         // Nothing is left to react: this is where the model's invariants are looked at.
         const rules =
           changed && !played.unsettled && located.rules.definition
@@ -4313,9 +4542,14 @@ const searchWith = Effect.fn(function* (
                     located.rules.definition!,
                     world(played),
                     undefined,
-                    options.recheck ? undefined : provedRelations,
+                    focus
+                      ? new Set(located.rules.names.filter((name) => !focusRules.has(name)))
+                      : options.recheck
+                        ? undefined
+                        : provedRelations,
                   )),
                 ];
+                if (focus) return made;
                 // A relation that is not proved, on every choice of the instances there are.
                 for (const relation of located.rules.relations) {
                   // An invariant about each instance is looked at with the invariants, above.
@@ -4363,7 +4597,7 @@ const searchWith = Effect.fn(function* (
         const later =
           !played.unsettled &&
           played.timers.length === 0 &&
-          (changed || ending) &&
+          (moved || ending) &&
           located.rules.definition &&
           located.rules.later.length > 0
             ? yield* Paths.checks(
@@ -4371,12 +4605,15 @@ const searchWith = Effect.fn(function* (
                 located.rules.definition,
                 world(played),
                 undefined,
-                undefined,
+                focus
+                  ? new Set(located.rules.later.filter((name) => !focusLater.has(name)))
+                  : undefined,
                 "eventually",
               ).pipe(Effect.result)
             : Result.succeed([]);
         // What can happen is looked at wherever the invariants are.
         const possible =
+          !focus &&
           changed &&
           !played.unsettled &&
           located.rules.definition &&
@@ -4403,14 +4640,16 @@ const searchWith = Effect.fn(function* (
         if (pick) prefix = undefined;
         const canGoOn = ending
           ? !played.unsettled && played.timers.length > 0
-          : changed && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
+          : moved && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
         moving = from.length + 1;
-        const feasible = yield* visit(run, played, from.trail.length, canGoOn);
+        const feasible = focus
+          ? yield* glance(run, played)
+          : yield* visit(run, played, from.trail.length, canGoOn);
         if (
           feasible &&
           !ending &&
           !pick &&
-          changed &&
+          moved &&
           (played.unsettled || from.length + 1 >= options.depth)
         )
           stoppedShort = true;
@@ -4472,8 +4711,10 @@ const searchWith = Effect.fn(function* (
                 further,
                 () => {
                   sequence.timers = sequence.timers.slice(1);
-                  const index = resolve(timer.agg, timer.address, textOf(timer.address)!);
-                  return apply(timer.agg, index, timer.cls, timer.command, timer);
+                  return Effect.flatMap(
+                    resolve(timer.agg, timer.address, textOf(timer.address)!),
+                    (index) => apply(timer.agg, index, timer.cls, timer.command, timer),
+                  );
                 },
                 true,
               );
@@ -4489,13 +4730,16 @@ const searchWith = Effect.fn(function* (
     /** Each move that can follow a sequence: a caller's command, or a schedule that comes due. */
     const moves = (from: Open): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => [
       ...externals.flatMap(({ agg, command }) => {
+        // Callers send to the one instance alone: a new one first, then that one.
+        if (focus && agg !== focus) return [];
         const existing = from.instances.flatMap((instance, index) =>
           instance.agg === agg ? [index] : [],
         );
-        const targets: ReadonlyArray<number | undefined> = [
-          ...existing,
-          ...(existing.length < options.instances ? [undefined] : []),
-        ];
+        const targets: ReadonlyArray<number | undefined> = focus
+          ? existing.length > 0
+            ? [0]
+            : [undefined]
+          : [...existing, ...(existing.length < options.instances ? [undefined] : [])];
         return targets.map((target) => (run: Value.Run) => {
           let index = target;
           if (index === undefined) {
@@ -4512,11 +4756,12 @@ const searchWith = Effect.fn(function* (
           return apply(agg, index, command, undefined);
         });
       }),
-      ...decided.map((decision) => () => applyDecision(decision, undefined, true)),
+      ...(focus ? [] : decided).map((decision) => () => applyDecision(decision, undefined, true)),
       ...from.timers.map((timer, at) => () => {
         sequence.timers = sequence.timers.filter((_, index) => index !== at);
-        const index = resolve(timer.agg, timer.address, textOf(timer.address)!);
-        return apply(timer.agg, index, timer.cls, timer.command, timer);
+        return Effect.flatMap(resolve(timer.agg, timer.address, textOf(timer.address)!), (index) =>
+          apply(timer.agg, index, timer.cls, timer.command, timer),
+        );
       }),
     ];
 
@@ -4707,6 +4952,8 @@ const searchWith = Effect.fn(function* (
       (row) => apart.find((other) => other.name === row.name && other.proved) ?? row,
     );
 
+    // Something else may write to the one instance: searching it says nothing of the others.
+    if (focus && !focusable) truncated = true;
     let open: Array<Open> = [nothing];
     let complete = 0;
     let shared: Shared | undefined;
@@ -4907,8 +5154,22 @@ const searchWith = Effect.fn(function* (
           )
         : [],
     );
+    // One instance among any others: it ran every sequence there is of the one, nothing
+    // but its own events' reactions wrote to it.
+    const focused =
+      focus && focusable && !truncated && !stoppedShort && !history.late && foreign === undefined
+        ? {
+            rules: [...focusRules].filter(
+              (name) => !brokenInFocus.has(` ${name}`) && (looked.get(` ${name}`) ?? 0) > 0,
+            ),
+            eventually: [...focusLater].filter(
+              (name) => !brokenInFocus.has(`~${name}`) && (looked.get(`~${name}`) ?? 0) > 0,
+            ),
+          }
+        : undefined;
     const found: Found = {
       ...(shared ? { shared } : {}),
+      ...(focused ? { focused } : {}),
       crossed,
       shares: ranIn,
       sequences,

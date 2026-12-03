@@ -58,15 +58,18 @@ it.effect(
         "ContactDetails.AnAddressIsSealedForItsCustomer": "proved",
         "RegisterCustomer.TheNameGoesToWhoRegistered": "proved",
         "RegisterCustomer.OnlyAFreeNameIsClaimed": "proved",
-        // These are about several instances: no sequence of two commands breaks them.
+        // This is about several instances: no sequence of two commands breaks it.
         "Bank.TransfersLoseNoMoney": "checked",
-        "Bank.NoTransferLeftPending": "checked",
+        // No command keeps this by itself: a transfer is requested, and the saga ends it. One
+        // transfer among accounts in any state their rules allow, followed to the end of what
+        // it does, shows every one ends.
+        "Bank.NoTransferLeftPending": "proved",
         // What the Ledger projection is given, against what the accounts recorded: every
         // command keeps the two counts level, and the rewrite leaves a deposit a deposit.
         "Bank.LedgerIsGivenEveryDeposit": "proved",
         "Bank.AClaimedNameBelongsToItsCustomer": "proved",
         "Bank.ARegisteredCustomerHoldsTheirName": "proved",
-        "Bank.EveryTransferEnds": "checked",
+        "Bank.EveryTransferEnds": "proved",
         // What the bank must be able to do: a sequence of commands gets there.
         "Bank.AnAccountHoldsMoney": "reached",
       });
