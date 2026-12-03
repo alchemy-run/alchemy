@@ -548,6 +548,10 @@ const renderModel = (report: ModelReport): string => {
   const out: Array<string> = [
     `${report.model}: every sequence of up to ${report.depth} ${report.depth === 1 ? "command" : "commands"} through ${report.apis.join(", ")}, with the policies and sagas that react and the schedules that come due`,
     `${count(report.sequences)} sequences, ${count(report.states)} states${
+      report.merged > 0
+        ? `, ${count(report.merged)} not run further: each left the model as an earlier one did`
+        : ""
+    }${
       report.truncated
         ? ` (stopped at the budget: every sequence of up to ${report.complete} commands was run, and some of ${report.complete + 1})`
         : ""

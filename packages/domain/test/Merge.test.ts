@@ -129,6 +129,11 @@ it.effect(
       expect(some.rules[0]?.broken).toHaveLength(5);
       // A climber is its rung and how many commands it took: not which came first.
       expect(some.sequences * 10).toBeLessThan(every.sequences);
+      // The report says how many it did not run further, and nothing of them when it ran all.
+      expect(Explore.render(some)).toContain(
+        `${some.merged.toLocaleString("en-US")} not run further: each left the model as an earlier one did`,
+      );
+      expect(Explore.render(every)).not.toContain("not run further");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

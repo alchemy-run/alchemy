@@ -1097,7 +1097,11 @@ export const render = (report: Report | AggregateReport): string => {
       `Checked: in every sequence of up to ${explored.depth} ${explored.depth === 1 ? "command" : "commands"} through ${explored.apis.join(", ")}${
         faults.length > 0 ? `, with ${faults.join(", ")}` : ""
       }`,
-      `${count(explored.sequences)} sequences, ${count(explored.states)} states`,
+      `${count(explored.sequences)} sequences, ${count(explored.states)} states${
+        explored.merged > 0
+          ? `, ${count(explored.merged)} not run further: each left the model as an earlier one did`
+          : ""
+      }`,
       ...checked.flatMap((rule) => {
         if (rule.kind === "eventually")
           return [
