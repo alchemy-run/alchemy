@@ -46,6 +46,11 @@ const columns = (
   comment,
 }));
 
+/** Whether two records say the same of the same keys. */
+const sameEntries = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([key, value]) => b[key] === value);
+
 interface Registered {
   readonly comment?: string | null;
   readonly properties?: Readonly<Record<string, string>> | null;
@@ -144,8 +149,11 @@ export const publish = Effect.fn(function* (
     );
     if (ok) return body;
     // What is not there is an answer, not a failure.
-    if (missing.includes(String(body.error_code))) return undefined;
-    return yield* refused(body, String(body.message ?? `status ${response.status}`));
+    if (typeof body.error_code === "string" && missing.includes(body.error_code)) return undefined;
+    return yield* refused(
+      body,
+      typeof body.message === "string" ? body.message : `status ${response.status}`,
+    );
   });
   const json = (request: HttpClientRequest.HttpClientRequest, body: unknown) =>
     HttpClientRequest.bodyJsonUnsafe(request, body);
@@ -202,8 +210,7 @@ export const publish = Effect.fn(function* (
     registered.data_source_format === wanted.data_source_format &&
     registered.storage_location?.replace(/\/+$/, "") ===
       wanted.storage_location.replace(/\/+$/, "") &&
-    JSON.stringify(Object.entries(registered.properties ?? {}).sort()) ===
-      JSON.stringify(Object.entries(defined).sort());
+    sameEntries(registered.properties ?? {}, defined);
   if (!same) {
     // Unity Catalog changes nothing of a table: it is registered again. Its files are not touched.
     if (registered !== undefined) {
