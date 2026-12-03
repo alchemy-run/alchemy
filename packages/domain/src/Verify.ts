@@ -1109,7 +1109,12 @@ export const render = (report: Report | AggregateReport): string => {
     ...some(explored.systems.length, "external system", "external systems"),
   ];
   const out: Array<string> = [`${report.model}: ${parts.join(", ")}`, ""];
-  const named = (rules: ReadonlyArray<Rule>) => rules.map((rule) => `  ✓ ${rule.name}`);
+  const named = (rules: ReadonlyArray<Rule>) =>
+    rules.map(
+      (rule) =>
+        // A rule about the end holds there, and not after each command.
+        `  ✓ ${rule.name}${rule.kind === "eventually" ? "  in the end, once nothing is left to come due" : ""}`,
+    );
 
   const proved = report.rules.filter((rule) => rule.standing === "proved");
   if (proved.length > 0)

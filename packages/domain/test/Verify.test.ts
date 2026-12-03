@@ -32,8 +32,12 @@ it.effect(
         story: Story.make(Chores, { layer: Layer.mergeAll(ReminderLive, GiveUpLive) }),
       });
       expect(report.rules).toMatchObject([
-        { name: "Chores.EveryChoreIsDropped", kind: "eventually", standing: "checked" },
+        // One chore by itself runs out of things to do, and no chore reaches another.
+        { name: "Chores.EveryChoreIsDropped", kind: "eventually", standing: "proved" },
       ]);
+      expect(Verify.render(report)).toContain(
+        "✓ Chores.EveryChoreIsDropped  in the end, once nothing is left to come due",
+      );
       // Start, then the nudge an hour later, then the drop a day after that.
       expect(report.runs.length).toBeGreaterThan(0);
       expect(report.runs.filter((run) => run.failure !== undefined)).toEqual([]);

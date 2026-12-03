@@ -962,7 +962,7 @@ Relations are proved together: each proof takes every relation to hold before th
 
 Arithmetic on numbers that may not be whole isn't proved. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. Code that adds, subtracts or multiplies such numbers is reported as not supported. Keep money in whole cents, which is exact.
 
-`eventually` is checked on the sequences that run their course, not proved for all of them.
+`eventually` is checked on the sequences that run their course. It is proved for all of them in one case: the rule says one thing of each instance, the model has no saga, decision or view, and no policy sends or schedules a command for another instance than the one whose event it reacted to. One instance by itself is then run until it has nothing new to do, and what it does is all any of them does.
 
 What a projection writes isn't checked, nor what a stream or a query gives. A rule can say what a projection is given, and a story runs its handler, but nothing compares the table it writes with the model. Test that with [stories](/domain/testing-models).
 
