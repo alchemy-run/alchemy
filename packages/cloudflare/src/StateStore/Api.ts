@@ -45,7 +45,10 @@ export const STATE_STORE_SCRIPT_NAME = DEFAULT_STATE_STORE_NAME;
 // layer. The Worker stores them as before; the bump makes every Alchemy from
 // before StateEncryption refuse the store, instead of reading a ciphertext
 // envelope as the secret.
-export const STATE_STORE_VERSION = 9 as const;
+// v10: Store calls ride out the Durable Object internal errors that follow a
+// store's first deploy, and an entry under a lost key reads as absent instead
+// of failing the request (#1399).
+export const STATE_STORE_VERSION = 10 as const;
 
 /**
  * The stack older Alchemy versions deployed the store itself with. Those
