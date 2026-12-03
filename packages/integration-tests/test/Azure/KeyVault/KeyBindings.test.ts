@@ -84,10 +84,14 @@ const call = (route: string, body: unknown = {}, until: (body: Body) => boolean 
     ).pipe(
       Effect.timeout("60 seconds"),
       Effect.flatMap((response) => response.json),
-      Effect.map((json) => json as Body),
-      Effect.flatMap((answer) => (until(answer) ? Effect.succeed(answer) : Effect.fail(answer))),
+      Effect.map((json) => json as Body | null),
+      // The Functions front end can answer a cold start with a bare `null`
+      // body; keep polling until the app itself answers.
+      Effect.flatMap((answer) =>
+        answer !== null && until(answer) ? Effect.succeed(answer) : Effect.fail(answer),
+      ),
       Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 48 }),
-      Effect.catch((answer) => Effect.succeed(answer as Body)),
+      Effect.catch((answer) => Effect.succeed((answer ?? { ok: false, error: "null body" }) as Body)),
     );
   });
 
