@@ -46,21 +46,9 @@ export interface WriteMemoryStoreClient {
   put(
     path: string,
     content: string,
-  ): Effect.Effect<
-    MemoryDocument,
-    | memoryStores.ListMemoriesError
-    | memoryStores.CreateMemoryError
-    | memoryStores.UpdateMemoryError,
-    RuntimeContext
-  >;
+  ): Effect.Effect<MemoryDocument, memoryStores.CreateMemoryError, RuntimeContext>;
   /** Deletes the document at a path. Deleting one that is gone succeeds. */
-  delete(
-    path: string,
-  ): Effect.Effect<
-    void,
-    memoryStores.ListMemoriesError | memoryStores.DeleteMemoryError,
-    RuntimeContext
-  >;
+  delete(path: string): Effect.Effect<void, memoryStores.DeleteMemoryError, RuntimeContext>;
 }
 
 const toDocument = (memory: memoryStores.BetaManagedAgentsMemory): MemoryDocument => ({
