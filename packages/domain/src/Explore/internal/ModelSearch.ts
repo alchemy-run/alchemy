@@ -1021,6 +1021,25 @@ export const locate = Effect.fn(function* (
       real: relation.holds as unknown as Relations.Relation["real"],
     });
   }
+  // An invariant that says one thing of each instance of one aggregate is proved as a
+  // relation over that aggregate is: from any state the rules allow, through every command.
+  const each = new Set<string>();
+  for (const name of declared ? Paths.invariantNames(declared) : []) {
+    const said = Paths.eachOf(declared!, name);
+    const agg = said && aggregates.find((agg) => agg.name === said.aggregate);
+    const real = (model.invariants as Record<string, ((model: unknown) => boolean) | undefined>)?.[
+      name
+    ];
+    if (!agg || !real || relations.some((relation) => relation.name === name)) continue;
+    each.add(name);
+    relations.push({
+      name,
+      over: { each: { cls: agg.cls, definition: agg.definition, initial: agg.initial } },
+      aggs: [agg],
+      // The real invariant, on a model that holds the one instance.
+      real: (on) => real({ [agg.name]: [on.each] }),
+    });
+  }
   /** A relation on what a real model holds: every choice of instances, no two the same. */
   const everywhere =
     (relation: (typeof relations)[number]) =>
@@ -1042,12 +1061,14 @@ export const locate = Effect.fn(function* (
     definition: declared,
     names: [
       ...(declared ? Paths.invariantNames(declared) : []),
-      ...relations.map((relation) => relation.name),
+      ...relations.flatMap((relation) => (each.has(relation.name) ? [] : [relation.name])),
     ],
     relations,
+    /** The relations that are invariants about each instance of one aggregate. */
+    each,
     real: {
-      ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
       ...Object.fromEntries(relations.map((relation) => [relation.name, everywhere(relation)])),
+      ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
     },
     later: declared ? Paths.namesOf(declared, "eventually") : [],
     realLater: (model.eventually ?? {}) as unknown as Record<string, (model: unknown) => boolean>,
@@ -3973,7 +3994,9 @@ const searchWith = Effect.fn(function* (
                 ];
                 // A relation that is not proved, on every choice of the instances there are.
                 for (const relation of located.rules.relations) {
-                  if (provedRelations.has(relation.name)) continue;
+                  // An invariant about each instance is looked at with the invariants, above.
+                  if (provedRelations.has(relation.name) || located.rules.each.has(relation.name))
+                    continue;
                   const names = Object.keys(relation.over);
                   /** Every choice of instances for its names, no two the same. */
                   const choices: Array<ReadonlyArray<Instance>> = [];
@@ -4284,7 +4307,9 @@ const searchWith = Effect.fn(function* (
       decisions: decisions.map((decision) => decision.name),
       rules: [...ruled].map(([name, story]) => {
         const row = relationRows.find((row) => row.name === name);
-        const isRelation = located.rules.relations.some((relation) => relation.name === name);
+        const isRelation = located.rules.relations.some(
+          (relation) => relation.name === name && !located.rules.each.has(name),
+        );
         return {
           name,
           kind: isRelation ? ("relation" as const) : ("invariant" as const),

@@ -310,6 +310,16 @@ Assumed
 
 **Checked** means no sequence that was run breaks the rule. A model's invariants are about many instances at once, which a solver can't decide in general, so they are searched: every sequence of a few commands, with everything that follows from each.
 
+One shape of model invariant is proved instead: one that says the same thing of each instance of one aggregate, from its id and state alone.
+
+```typescript title="packages/domain/src/Switches.model.ts"
+invariants: {
+  NoSwitchBreaks: (switches) => switches.Switch.every((held) => !held.state.broken),
+},
+```
+
+It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command. One that reads the events, another instance or a view is searched.
+
 **Reached** is the answer to a `sometimes` rule: the sequence that gets there, run on the real code.
 
 **Sampled** reaches past that. A rule that takes five commands to break is out of reach of every sequence of two, so longer ones are run too: 200 walks of up to 12 commands, each command picked at random. The seed makes them the same on every run, so a failure repeats.

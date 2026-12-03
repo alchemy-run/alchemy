@@ -660,10 +660,91 @@ export const relationNode = (model: Definition, name: string): Node | undefined 
 };
 
 /** The names of the relations a model's file declares where the prover can read them. */
-export const relationNames = (model: Definition): ReadonlyArray<string> =>
-  relationsOf(model)
+export const relationNames = (model: Definition): ReadonlyArray<string> => [
+  ...relationsOf(model)
     .map((p) => String(p.key.name ?? p.key.value))
-    .filter((name) => relationNode(model, name) !== undefined);
+    .filter((name) => relationNode(model, name) !== undefined),
+  ...invariantNames(model).filter((name) => eachOf(model, name) !== undefined),
+];
+
+/** Whether anything under a node is one of these: nodes are plain objects and arrays of them. */
+const anyNode = (node: unknown, is: (node: Node) => boolean): boolean => {
+  if (Array.isArray(node)) return node.some((item) => anyNode(item, is));
+  if (typeof node !== "object" || node === null) return false;
+  if (typeof (node as Node).type === "string" && is(node as Node)) return true;
+  return Object.values(node).some((held) => anyNode(held, is));
+};
+
+/**
+ * A model's invariant that says one thing of each instance of one aggregate:
+ * `(model) => model.Account.every((account) => ...)`, where what stands for
+ * the dots reads the instance's id and state and nothing else of the model.
+ * It says what a relation over that one aggregate says, so it is proved as
+ * one. `undefined` for an invariant of any other shape.
+ */
+export const eachOf = (
+  model: Definition,
+  name: string,
+): { readonly aggregate: string; readonly holds: Node } | undefined => {
+  const written = property(model, "invariants");
+  const rule: Node | undefined =
+    written?.type === "ObjectExpression"
+      ? (written.properties as ReadonlyArray<Node>).find(
+          (p) => p.type === "Property" && !p.computed && (p.key.name ?? p.key.value) === name,
+        )?.value
+      : undefined;
+  if (rule?.type !== "ArrowFunctionExpression" || rule.async || rule.params.length !== 1)
+    return undefined;
+  const world: Node = rule.params[0];
+  if (world.type !== "Identifier") return undefined;
+  const body: Node =
+    rule.body.type === "BlockStatement" &&
+    rule.body.body.length === 1 &&
+    rule.body.body[0].type === "ReturnStatement"
+      ? rule.body.body[0].argument
+      : rule.body;
+  if (body?.type !== "CallExpression" || body.optional || body.arguments.length !== 1)
+    return undefined;
+  const callee: Node = body.callee;
+  if (
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    callee.optional ||
+    callee.property.name !== "every"
+  )
+    return undefined;
+  const list: Node = callee.object;
+  if (
+    list.type !== "MemberExpression" ||
+    list.computed ||
+    list.optional ||
+    list.object.type !== "Identifier" ||
+    list.object.name !== world.name
+  )
+    return undefined;
+  const holds: Node = body.arguments[0];
+  if (
+    holds.type !== "ArrowFunctionExpression" ||
+    holds.async ||
+    holds.params.length !== 1 ||
+    holds.params[0].type !== "Identifier"
+  )
+    return undefined;
+  // It reads the model again, or the events an instance recorded: a relation is given neither.
+  if (
+    anyNode(
+      holds,
+      (node) =>
+        (node.type === "Identifier" && node.name === world.name) ||
+        (node.type === "MemberExpression" && (node.computed || node.property.name === "events")) ||
+        (node.type === "Property" && (node.key.name ?? node.key.value) === "events") ||
+        node.type === "SpreadElement" ||
+        node.type === "RestElement",
+    )
+  )
+    return undefined;
+  return { aggregate: String(list.property.name), holds };
+};
 
 /** A relation on one instance for each of its names, as a formula. It may split the path. */
 export const relationHolds = (
@@ -674,6 +755,18 @@ export const relationHolds = (
 ): Eval<string> =>
   Effect.gen(function* () {
     const site = siteOf(model);
+    const each = eachOf(model, name);
+    if (each) {
+      // An invariant about each instance: what it says of one is the function `every` is given.
+      const [one] = Object.values(on);
+      const said = yield* interpreter.evaluate(each.holds, interpreter.moduleEnv(model.module));
+      const value = yield* strict(
+        interpreter.call(said, [Value.obj({ id: one!.id, state: one!.state })], site),
+        site,
+        name,
+      );
+      return formula(yield* interpreter.truth(value, site));
+    }
     const node = relationNode(model, name);
     if (!node) return yield* Value.notTranslated(site, `the relation ${name} is not written here`);
     const holds = yield* interpreter.evaluate(node, interpreter.moduleEnv(model.module));
