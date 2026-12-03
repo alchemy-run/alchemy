@@ -165,6 +165,8 @@ export interface ModelReport extends ModelSearch.Found {
   readonly model: string;
   readonly apis: ReadonlyArray<string>;
   readonly depth: number;
+  /** The most instances of one aggregate a sequence addresses. */
+  readonly instances: number;
   /** The functions the explorer did not read, and took to be pure, by name. */
   readonly opaque: ReadonlyArray<string>;
 }
@@ -274,6 +276,7 @@ const reportModel = (
       model: model.modelName,
       apis: options.apis.map((api) => api.apiName),
       depth,
+      instances: options.instances ?? 2,
       ...found,
       opaque: loader.opaques(),
     };
@@ -544,9 +547,18 @@ const modelLines = (story: ModelSearch.Story, indent: string): ReadonlyArray<str
   });
 };
 
+/**
+ * How far a search of a model went. One that ran out of sequences before it
+ * ran out of commands has run them all: a longer one only repeats a shorter.
+ */
+export const reachOf = (report: ModelReport): string =>
+  report.exhausted
+    ? `any number of commands, on up to ${report.instances} of each aggregate`
+    : `up to ${report.depth} ${report.depth === 1 ? "command" : "commands"}`;
+
 const renderModel = (report: ModelReport): string => {
   const out: Array<string> = [
-    `${report.model}: every sequence of up to ${report.depth} ${report.depth === 1 ? "command" : "commands"} through ${report.apis.join(", ")}, with the policies and sagas that react and the schedules that come due`,
+    `${report.model}: every sequence of ${reachOf(report)} through ${report.apis.join(", ")}, with the policies and sagas that react and the schedules that come due`,
     `${count(report.sequences)} sequences, ${count(report.states)} states${
       report.merged > 0
         ? `, ${count(report.merged)} not run further: each left the model as an earlier one did`

@@ -91,6 +91,7 @@ console.log(
     sequences: report.sequences,
     states: report.states,
     merged: report.merged,
+    exhausted: report.exhausted,
     complete: report.complete,
     truncated: report.truncated,
     // What the search found: a rule broken, with how many steps the shortest story takes.

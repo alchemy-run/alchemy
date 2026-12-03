@@ -1094,7 +1094,7 @@ export const render = (report: Report | AggregateReport): string => {
   const checked = report.rules.filter((rule) => rule.standing === "checked");
   if (checked.length > 0)
     out.push(
-      `Checked: in every sequence of up to ${explored.depth} ${explored.depth === 1 ? "command" : "commands"} through ${explored.apis.join(", ")}${
+      `Checked: in every sequence of ${Explore.reachOf(explored)} through ${explored.apis.join(", ")}${
         faults.length > 0 ? `, with ${faults.join(", ")}` : ""
       }`,
       `${count(explored.sequences)} sequences, ${count(explored.states)} states${

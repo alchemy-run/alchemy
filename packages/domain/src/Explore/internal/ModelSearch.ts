@@ -130,6 +130,12 @@ export interface Found {
    * one of as many commands did: what follows one follows the other.
    */
   readonly merged: number;
+  /**
+   * No sequence was stopped for having the most commands: each one either changed
+   * nothing, or left the model as an earlier one did. What the search found then
+   * holds of the sequences of any length, with as many instances as it made.
+   */
+  readonly exhausted: boolean;
   readonly truncated: boolean;
   /** The most commands in a sequence for which every sequence was run. */
   readonly complete: number;
@@ -1122,15 +1128,14 @@ export const search = Effect.fn(function* (
   external: ReadonlyArray<unknown>,
   options: Options,
 ) {
-  const history: History = { read: false, late: false };
-  const found = yield* searchWith(solver, proving, loader, located, external, options, history);
-  if (!history.late) return found;
-  // A rule read what an instance recorded after sequences that differ only in that
-  // were taken for one: every sequence is run again, told apart by what it recorded.
-  return yield* searchWith(solver, proving, loader, located, external, options, {
-    read: true,
-    late: false,
-  });
+  // What the code read of an instance's past after sequences that differ only in that
+  // were taken for one: every sequence is run again, told apart by it. Twice at most.
+  const history: History = { read: false, versions: false, late: false };
+  for (;;) {
+    history.late = false;
+    const found = yield* searchWith(solver, proving, loader, located, external, options, history);
+    if (!history.late) return found;
+  }
 });
 
 /**
@@ -1140,6 +1145,8 @@ export const search = Effect.fn(function* (
  */
 interface History {
   read: boolean;
+  /** Whether any code has read how many events an instance holds: its version, or an event's place. */
+  versions: boolean;
   /** One did only after sequences were merged without them: the search starts over. */
   late: boolean;
 }
@@ -1393,6 +1400,8 @@ const searchWith = Effect.fn(function* (
     let unsettled = 0;
     let sequences = 0;
     let merged = 0;
+    /** A sequence could have gone on, and did not only because it had the most commands. */
+    let stoppedShort = false;
     let truncated = false;
 
     /**
@@ -1853,7 +1862,7 @@ const searchWith = Effect.fn(function* (
           agg.definition,
           command,
           instance.state,
-          Value.num(instance.version),
+          versionOf(instance.version),
           label,
           {
             id: instance.id,
@@ -2003,7 +2012,7 @@ const searchWith = Effect.fn(function* (
             definition: agg.definition,
             id: instance.id,
             state: instance.state,
-            version: Value.num(instance.version),
+            version: versionOf(instance.version),
           };
           return { index, slot };
         });
@@ -2228,7 +2237,7 @@ const searchWith = Effect.fn(function* (
         if (applied._tag === "Rejected")
           return yield* new Value.Rejected({ rejection: applied.rejection });
         return Value.obj({
-          version: Value.num(sequence.instances[index]!.version),
+          version: versionOf(sequence.instances[index]!.version),
           events: { _tag: "Arr", items: applied._tag === "Changed" ? applied.events : [] },
           reply: Value.undef,
         });
@@ -3539,6 +3548,25 @@ const searchWith = Effect.fn(function* (
             : [],
       );
 
+    /**
+     * How many events an instance holds, for the code that reads it. Looking at it
+     * is what makes it part of what a sequence left.
+     */
+    const versionOf = (version: number): V =>
+      Object.defineProperties({} as { _tag: "Num"; value: number }, {
+        _tag: {
+          enumerable: true,
+          get: () => {
+            if (!history.versions) {
+              history.versions = true;
+              if (merged > 0) history.late = true;
+            }
+            return "Num";
+          },
+        },
+        value: { enumerable: true, value: version },
+      });
+
     const world = (played: Sequence): V =>
       Value.obj({
         ...Object.fromEntries(
@@ -3629,7 +3657,11 @@ const searchWith = Effect.fn(function* (
         return at;
       };
       const rest: Array<string> = [];
-      for (const condition of run.conditions) {
+      for (const written of run.conditions) {
+        // The side of a test that failed twice over is the test.
+        let condition = written;
+        while (condition.startsWith("(not (not ") && condition.endsWith("))"))
+          condition = condition.slice(10, -2);
         const match = /^\(= (\|[^|]+\|) (\|[^|]+\|)\)$/.exec(condition);
         const [a, b] = match ? [find(match[1]!), find(match[2]!)] : [undefined, undefined];
         if (
@@ -3707,12 +3739,12 @@ const searchWith = Effect.fn(function* (
       let state: string;
       try {
         state = write({
-          length: next.length,
           instances: next.instances.map((instance, index) => ({
             agg: instance.agg.name,
             id: instance.id,
             state: instance.state,
-            version: instance.version,
+            // How many events each holds, once any code has read it of any.
+            version: history.versions ? instance.version : undefined,
             // What each instance recorded, once a rule of the model has read it of any.
             events: history.read ? recorded(next.trail, index) : undefined,
           })),
@@ -3737,7 +3769,72 @@ const searchWith = Effect.fn(function* (
       const symbols = (formula: string): ReadonlyArray<string> =>
         (formula.match(/"(?:[^"]|"")*"|\|[^|]+\|/g) ?? []).filter((token) => token.startsWith("|"));
       const held = new Set(symbols(state));
-      const conditions = [...new Set(rest.map(rewrite))];
+      let conditions = [...new Set(rest.map(rewrite))];
+      // An input the state does not hold, that the path only puts between others, is
+      // left out with what it was put between: the time of an earlier command says
+      // only that the last one came no sooner. Some value for it is there exactly
+      // when each thing it is no less than is no more than each it is no more than.
+      const BOUND = /^\((>=|<=) (\|[^|]+\||\d+) (\|[^|]+\||\d+)\)$/;
+      for (let more = true; more;) {
+        more = false;
+        const about = new Map<string, Array<string>>();
+        for (const condition of conditions)
+          for (const name of new Set(symbols(condition))) {
+            const own = about.get(name);
+            if (own) own.push(condition);
+            else about.set(name, [condition]);
+          }
+        for (const [name, own] of about) {
+          // A whole number a `number` holds: so is each it is put between, or the
+          // limits of one would be lost with it.
+          if (
+            held.has(name) ||
+            run.bigs.has(name) ||
+            run.declarations.get(name) !== `(declare-const ${name} Int)`
+          )
+            continue;
+          const least: Array<string> = [];
+          const most: Array<string> = [];
+          let between = true;
+          for (const condition of own) {
+            const bound = BOUND.exec(condition);
+            if (!bound) {
+              between = false;
+              break;
+            }
+            const [high, low] = bound[1] === ">=" ? [bound[2]!, bound[3]!] : [bound[3]!, bound[2]!];
+            if (high === low) continue;
+            const other = high === name ? low : high;
+            if (
+              other.startsWith("|")
+                ? run.bigs.has(other) ||
+                  run.declarations.get(other) !== `(declare-const ${other} Int)`
+                : BigInt(other) > BigInt(Number.MAX_SAFE_INTEGER)
+            ) {
+              between = false;
+              break;
+            }
+            if (high === name) least.push(low);
+            else most.push(high);
+          }
+          if (!between) continue;
+          const made: Array<string> = [];
+          for (const low of least)
+            for (const high of most) {
+              if (low === high) continue;
+              const numbers = !low.startsWith("|") && !high.startsWith("|");
+              // Two numbers the wrong way round: no value is between them, and the path says so itself.
+              if (numbers && BigInt(high) < BigInt(low)) between = false;
+              if (!numbers) made.push(`(>= ${high} ${low})`);
+            }
+          if (!between) continue;
+          conditions = [
+            ...new Set([...conditions.filter((condition) => !own.includes(condition)), ...made]),
+          ];
+          more = true;
+          break;
+        }
+      }
       // An input written as itself, where only its term would have been rewritten, is still tied to the one it gave way to.
       for (const name of held) {
         const to = find(name);
@@ -3853,6 +3950,8 @@ const searchWith = Effect.fn(function* (
               sequences++;
               continue;
             }
+            // Code the search did not read: what follows it was not run.
+            stoppedShort = true;
             // Code of a policy's or saga's own, not of a command it sent: leave it out.
             if (reacting !== undefined && stopped !== error)
               return yield* new PolicyUnread({ policy: reacting, error });
@@ -3946,6 +4045,7 @@ const searchWith = Effect.fn(function* (
             : Result.succeed([]);
         prefix = Value.nextPrefix(run.taken);
         if (Result.isFailure(rules) || Result.isFailure(later) || Result.isFailure(possible)) {
+          stoppedShort = true;
           sequences++;
           continue;
         }
@@ -3959,6 +4059,14 @@ const searchWith = Effect.fn(function* (
           : changed && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
         moving = from.length + 1;
         const feasible = yield* visit(run, played, from.trail.length, canGoOn);
+        if (
+          feasible &&
+          !ending &&
+          !pick &&
+          changed &&
+          (played.unsettled || from.length + 1 >= options.depth)
+        )
+          stoppedShort = true;
         const fresh =
           [...played.ran.policies].some((name) => !followed.has(name)) ||
           [...played.ran.sagas].some((name) => !started.has(name)) ||
@@ -4084,6 +4192,8 @@ const searchWith = Effect.fn(function* (
       if (!truncated) complete++;
       open = longer;
     }
+    // Nothing was left to run before the most commands were sent: the longer ones are run too.
+    if (!truncated && !stoppedShort && !history.late) complete = options.depth;
 
     // Past the sequences every one of which was run: walks, each a command picked at
     // random after another, as far as `length`. A rule that takes many commands to
@@ -4145,6 +4255,7 @@ const searchWith = Effect.fn(function* (
       sequences,
       states,
       merged,
+      exhausted: !truncated && !stoppedShort,
       truncated,
       complete,
       invariants: [...broken.values()].map((entry) => ({

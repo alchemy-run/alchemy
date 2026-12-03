@@ -7,6 +7,7 @@ import type * as Model from "../src/Model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Chores, ChoresApi } from "./fixtures/Chore.model.ts";
 import { Club, ClubApi } from "./fixtures/Club.model.ts";
+import { Dials, DialsApi, Switches, SwitchesApi } from "./fixtures/Dial.model.ts";
 import { Gates, GatesApi } from "./fixtures/Gate.model.ts";
 import { Kiosk, KioskApi } from "./fixtures/Kiosk.model.ts";
 import { Ladder, LadderApi } from "./fixtures/Ladder.model.ts";
@@ -65,6 +66,8 @@ const models: ReadonlyArray<readonly [Model.Any, Api.Any, string, number]> = [
   [Booking, BookingApi, "Booking", 3],
   [Chores, ChoresApi, "Chore", 4],
   [Club, ClubApi, "Club", 5],
+  [Dials, DialsApi, "Dial", 5],
+  [Switches, SwitchesApi, "Dial", 4],
   [Gates, GatesApi, "Gate", 3],
   [Kiosk, KioskApi, "Kiosk", 6],
   [Mall, MallApi, "Mall", 4],
@@ -145,6 +148,51 @@ it.effect(
       // Armed late and armed early leave the same state, and the gate fires only after the second.
       const some = yield* explore(Gates, GatesApi, "Gate", 2, true);
       expect(some.rules[0]?.broken).toHaveLength(2);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a search that runs out of new models has run the sequences of any length",
+  () =>
+    Effect.gen(function* () {
+      // Two switches, each on or off: four models, however many flips.
+      const some = yield* explore(Switches, SwitchesApi, "Dial", 50, true);
+      expect(some.exhausted).toBe(true);
+      expect(some.complete).toBe(50);
+      expect(some.sequences).toBeLessThan(40);
+      expect(some.rules[0]?.broken).toBeUndefined();
+      expect(Explore.render(some)).toContain(
+        "every sequence of any number of commands, on up to 2 of each aggregate",
+      );
+      // Run without merging, it stops where it was told to.
+      const every = yield* explore(Switches, SwitchesApi, "Dial", 4, false);
+      expect(every.exhausted).toBe(false);
+      expect(Explore.render(every)).toContain("every sequence of up to 4 commands");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a search stopped by its depth does not say it ran them all",
+  () =>
+    Effect.gen(function* () {
+      // A climber's rung grows with every climb: there is always a model not seen yet.
+      const some = yield* explore(Ladder, LadderApi, "Ladder", 4, true);
+      expect(some.exhausted).toBe(false);
+      expect(some.complete).toBe(4);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "instances the same but for how many events they hold are two, once code reads that",
+  () =>
+    Effect.gen(function* () {
+      // Three turns leave the dial as one does, and the fourth sticks.
+      const some = yield* explore(Dials, DialsApi, "Dial", 5, true);
+      expect(some.rules[0]?.broken).toHaveLength(4);
+      expect(some.exhausted).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

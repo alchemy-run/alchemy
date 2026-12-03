@@ -298,19 +298,29 @@ export const folded = (
       const fold = yield* interpreter.member(evolve, tag.value, site);
       if (fold._tag === "Undef")
         return yield* Value.notTranslated(site, `evolve has no handler for ${tag.value}`);
-      const envelope = Value.obj({
-        id: on.id,
-        stream: on.stream,
-        seq:
-          on.version._tag === "Num"
-            ? Value.num(on.version.value + index + 1)
-            : on.version._tag === "Term"
-              ? Value.term("Int", `(+ ${on.version.term.text} ${index + 1})`)
-              : on.version,
-        at: on.now,
-        commandId: on.commandId,
-        correlationId: on.commandId,
-      });
+      const envelope = Value.obj(
+        // The place of the event in its stream is worked out when the code reads it: a
+        // search tells apart two instances by their versions only once something has.
+        Object.defineProperty(
+          {
+            id: on.id,
+            stream: on.stream,
+            at: on.now,
+            commandId: on.commandId,
+            correlationId: on.commandId,
+          } as Record<string, V>,
+          "seq",
+          {
+            enumerable: true,
+            get: (): V =>
+              on.version._tag === "Num"
+                ? Value.num(on.version.value + index + 1)
+                : on.version._tag === "Term"
+                  ? Value.term("Int", `(+ ${on.version.term.text} ${index + 1})`)
+                  : on.version,
+          },
+        ),
+      );
       next = yield* strict(
         interpreter.call(fold, [next, event, envelope], site),
         site,
