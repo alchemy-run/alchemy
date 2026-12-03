@@ -176,7 +176,12 @@ export const WorkspaceRoleAssignmentProvider = () =>
       if (props === undefined) return undefined;
       const roleAssignmentId =
         output?.roleAssignmentId ?? (yield* deterministicGuid(id, instanceId));
-      const observed = yield* getAssignment(props.workspace, roleAssignmentId);
+      const observed = yield* getAssignment(props.workspace, roleAssignmentId).pipe(
+        // The workspace firewall no longer admits the deployer (see delete):
+        // the assignment cannot be observed, so keep what was recorded.
+        Effect.catchTag("SynapseClientIpNotAllowed", () => Effect.succeed("unobservable" as const)),
+      );
+      if (observed === "unobservable") return output;
       if (observed === undefined) return undefined;
       return toAttrs(roleAssignmentId, {
         workspace: props.workspace,

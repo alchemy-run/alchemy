@@ -276,7 +276,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (assignments) => assignments.length === 0,
-        times: 12,
+        times: 36,
       }),
     );
     expect(remaining).toEqual([]);

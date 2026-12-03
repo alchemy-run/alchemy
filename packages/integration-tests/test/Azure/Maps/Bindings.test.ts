@@ -707,7 +707,7 @@ describe("Azure Maps bindings on an Azure Function", { tags: ["provider:azure", 
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (found) => found.length >= 8,
-            times: 12,
+            times: 36,
           }),
         );
         expect(grants).toEqual([

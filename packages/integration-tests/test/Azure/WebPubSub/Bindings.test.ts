@@ -819,7 +819,7 @@ describe(
             Effect.repeat({
               schedule: Schedule.spaced("10 seconds"),
               until: (found) => found.length >= expected.length,
-              times: 12,
+              times: 36,
             }),
           );
           for (const grant of grants) {
@@ -833,7 +833,7 @@ describe(
           // One shared custom role per data action (the cleanup check below finds them by marker).
           expect(yield* stackRoles).toHaveLength(expected.length);
         }).pipe(Effect.provide(azure)),
-        { timeout: 240_000 },
+        { timeout: 300_000 },
       );
     });
   },
@@ -877,7 +877,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (names) => names.length === 0,
-        times: 12,
+        times: 36,
       }),
     );
     expect(left).toEqual([]);

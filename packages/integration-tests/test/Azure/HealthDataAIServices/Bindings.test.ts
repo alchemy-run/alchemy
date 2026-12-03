@@ -342,12 +342,12 @@ describe(
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (found) => found.length >= 4,
-              times: 12,
+              times: 36,
             }),
           );
           expect(grants).toEqual(["Batch/delete", "Batch/read", "Batch/write", "Realtime/action"]);
         }),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

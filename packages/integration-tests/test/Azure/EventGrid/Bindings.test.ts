@@ -519,7 +519,7 @@ describe(
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (list) => list.length >= 5,
-              times: 12,
+              times: 36,
             }),
           );
           const grants: string[] = [];

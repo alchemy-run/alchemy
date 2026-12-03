@@ -323,20 +323,30 @@ describe(
           const out = yield* stack;
           expect(out.principalId).toMatch(/^[0-9a-f-]{36}$/);
           const { subscriptionId } = yield* Azure.AzureEnvironment.current;
+          const group = out.groupId.toLowerCase();
+          const namespace = out.namespaceId.toLowerCase();
+          // Every page (a filtered list can answer an empty first page with a
+          // `nextLink`), polled: the list trails new assignments by minutes.
           const page = {
-            // Every page: a filtered list can answer an empty first page with a
-            // `nextLink`.
             value: Array.from(
               yield* Stream.runCollect(
                 authorization.ListRoleAssignmentForSubscription.items({
                   subscriptionId,
                   _filter: `principalId eq '${out.principalId}'`,
                 }),
+              ).pipe(
+                Effect.repeat({
+                  schedule: Schedule.spaced("5 seconds"),
+                  until: (listed) =>
+                    Array.from(listed).filter((a) => {
+                      const scope = a.properties?.scope?.toLowerCase() ?? "";
+                      return scope === group || scope === namespace;
+                    }).length >= 3,
+                  times: 36,
+                }),
               ),
             ),
           };
-          const group = out.groupId.toLowerCase();
-          const namespace = out.namespaceId.toLowerCase();
           const grants: string[] = [];
           for (const assignment of page.value) {
             const scope = assignment.properties?.scope?.toLowerCase() ?? "";
@@ -366,7 +376,7 @@ describe(
             [`group ${reader}`, `namespace ${reader}`, `namespace ${writer}`].sort(),
           );
         }).pipe(Effect.provide(azure)),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

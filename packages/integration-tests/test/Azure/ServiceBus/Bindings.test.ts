@@ -681,12 +681,12 @@ describe(
             Effect.repeat({
               schedule: Schedule.spaced("10 seconds"),
               until: (found) => found.length >= expected.length,
-              times: 12,
+              times: 36,
             }),
           );
           expect(assignments).toEqual(expected);
         }).pipe(Effect.provide(azure)),
-        { timeout: 180_000 },
+        { timeout: 300_000 },
       );
     });
   },

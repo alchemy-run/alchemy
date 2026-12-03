@@ -1058,7 +1058,7 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (b) => b.ok && (b.result.Blobs ?? []).length > 0,
-            times: 12,
+            times: 36,
           }),
         );
         expectOk(body);
@@ -1541,7 +1541,7 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (b) => b.ok && (b.result.Blobs ?? []).length > 0,
-            times: 12,
+            times: 36,
           }),
         );
         expectOk(body);

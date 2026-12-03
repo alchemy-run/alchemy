@@ -202,7 +202,7 @@ const grantsOf = (principalId: string) =>
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (found) => found.length >= EXPECTED_GRANTS,
-        times: 12,
+        times: 36,
       }),
     );
     const grants: string[] = [];
@@ -984,7 +984,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (assignments) => assignments.length === 0,
-        times: 12,
+        times: 36,
       }),
     );
     expect(remaining.map((a) => a.properties?.scope)).toEqual([]);

@@ -151,18 +151,31 @@ export const ServerKeyProvider = () =>
 
       // Observe, then ensure. A key is identified by its URI; nothing else
       // is mutable.
-      const observed = yield* get;
-      if (observed === undefined) {
-        yield* sql.ServerKeysCreateOrUpdate({
-          ...serverPath(subscriptionId, scope),
-          keyName: name,
-          properties: { serverKeyType: "AzureKeyVault", uri: news.uri },
-        });
-      }
-      const fresh = yield* waitForProvisioned(`sql server key ${name}`, get, () => undefined, {
-        interval: "3 seconds",
-        times: 60,
+      // Registration runs asynchronously, and it fails silently (the key
+      // just never appears) while the server's access to the vault is still
+      // propagating. Re-send the idempotent PUT until the key shows up.
+      const register = sql.ServerKeysCreateOrUpdate({
+        ...serverPath(subscriptionId, scope),
+        keyName: name,
+        properties: { serverKeyType: "AzureKeyVault", uri: news.uri },
       });
+      const registerAndWait = register.pipe(
+        Effect.andThen(
+          waitForProvisioned(`sql server key ${name}`, get, () => undefined, {
+            interval: "3 seconds",
+            times: 20,
+          }),
+        ),
+      );
+      const observed = yield* get;
+      const fresh =
+        observed ??
+        (yield* registerAndWait.pipe(
+          Effect.retry({
+            while: (e) => e._tag === "Azure.ProvisioningTimedOut",
+            times: 5,
+          }),
+        ));
       return toAttrs(scope, name, news.uri, fresh);
     }),
 

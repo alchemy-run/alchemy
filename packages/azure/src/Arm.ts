@@ -245,7 +245,6 @@ export const desiredTags = Effect.fn(function* (
 export const isOwned = (id: string, tags: Record<string, string | undefined> | undefined) =>
   hasAlchemyTags(id, tagRecord(tags));
 
-/** User-facing tags (ownership tags stripped). */
 /**
  * Azure manages `hidden-*` tags itself (`hidden-title` for a display name,
  * `hidden-link:<id>` for related resources); they are not the user's.
@@ -255,6 +254,7 @@ const isAzureManagedTag = (key: string) => key.startsWith("hidden-");
 const withoutAzureManagedTags = (tags: Record<string, string>) =>
   Object.fromEntries(Object.entries(tags).filter(([key]) => !isAzureManagedTag(key)));
 
+/** User-facing tags (ownership and Azure-managed tags stripped). */
 export const userTags = (
   tags: Record<string, string | undefined> | undefined,
 ): Record<string, string> => withoutAzureManagedTags(stripInternalTags(tagRecord(tags)));
