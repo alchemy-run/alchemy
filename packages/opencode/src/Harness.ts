@@ -223,6 +223,14 @@ export interface Session {
    * tool call starts one again, empty. The session keeps its transcript.
    */
   readonly removeSandbox: Effect.Effect<void, OpenCodeError, RuntimeContext>;
+  /**
+   * Delete the session and everything OpenCode stored for it. What is in
+   * its inbox is withdrawn and the prompt that is running stopped; its
+   * sandbox is removed; then OpenCode removes the session with its
+   * transcript, and its name is free again. Does nothing when there is no
+   * session with the name.
+   */
+  readonly delete: Effect.Effect<void, OpenCodeError, RuntimeContext>;
 }
 
 /** A harness: sessions, and the models and tools they may use. */
@@ -945,15 +953,15 @@ export const Harness = <
                   name,
                   options: { baseURL: `https://${MODEL_HOST}/v1`, apiKey: name },
                   models: Object.fromEntries(
-                    models.map(({ model }) => [
+                    models.map(({ model, service }) => [
                       model.modelName,
                       {
                         name: model.modelName,
                         tool_call: true,
-                        attachment: model.options.images === true,
+                        attachment: service.options.images === true,
                         limit: {
-                          context: model.options.contextWindow ?? 128_000,
-                          output: model.options.maxTokens ?? 8192,
+                          context: service.options.contextWindow ?? 128_000,
+                          output: service.options.maxTokens ?? 8192,
                         },
                       },
                     ]),
@@ -1587,6 +1595,43 @@ export const Harness = <
         ),
         suspendSandbox: onSandbox(sessionName, (sandboxes, key) => sandboxes.suspend(key)),
         removeSandbox: onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key)),
+        delete: Effect.gen(function* () {
+          const sessionID = sessionIdFor(sessionName);
+          const exists = yield* use(
+            (client) =>
+              client.session.get({ sessionID }).then(
+                () => true,
+                () => false,
+              ),
+            "session",
+          );
+          if (!exists) return;
+          // Stopped before the lock is asked for: a prompt that is waiting for its answer holds it.
+          const inbox = yield* use((client) => client.session.inbox.list({ sessionID }), "inbox");
+          yield* Effect.forEach(
+            inbox,
+            (item) =>
+              use(
+                (client) => client.session.inbox.cancel({ sessionID, inboxID: item.id }),
+                "withdraw",
+              ),
+            { discard: true },
+          );
+          yield* use((client) => client.session.interrupt({ sessionID }), "interrupt");
+          yield* Effect.gen(function* () {
+            yield* use((client) => client.experimental.session.wait({ sessionID }), "wait");
+            yield* onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key));
+            yield* use((client) => client.session.remove({ sessionID }), "remove");
+            // What this instance remembers of the session goes with it.
+            sessionIds.delete(sessionName);
+            namesById.delete(sessionID);
+            fresh.delete(sessionID);
+            for (const key of applied.keys()) {
+              if (key.startsWith(`${sessionID}:`)) applied.delete(key);
+            }
+            if (wake !== undefined) yield* Effect.ignore(wake.cancel(sessionID));
+          }).pipe(lockOf(sessionName).withPermits(1));
+        }).pipe(Effect.ensuring(closeSoon)),
       };
     };
 

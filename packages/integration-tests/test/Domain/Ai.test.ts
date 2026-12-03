@@ -749,6 +749,13 @@ class Clerk extends (AI.Process<Clerk>()("Clerk", {
   Use ${Vaults.Vault}.
 `) {}
 
+/** Mentions a command of each of two models hosted in the same process. */
+class Banker extends (AI.Process<Banker>()("Banker", {
+  description: "Look after one owner's vault and wallet.",
+})`
+  Put valuables away with ${Vaults.Store}, and cash in with ${Wallets.Deposit}.
+`) {}
+
 describe("Domain: a model a process mentions", { tags: ["unit", "local"] }, () => {
   const VaultsLive = Vaults.layer(Layer.empty).pipe(Layer.provide(InMemory));
   const never = Smart.layer(Layer.succeed(LanguageModel.LanguageModel, undefined as never));
@@ -847,6 +854,28 @@ describe("Domain: a model a process mentions", { tags: ["unit", "local"] }, () =
     ),
   );
 
+  it.effect("deleting a session removes who it acted as, so it must be started again", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const keeper = yield* Keeper;
+        yield* keeper.start("ada", { as: Owner.context("ada") });
+        yield* keeper.start("bob", { as: Owner.context("bob") });
+        yield* keeper.get("ada").send("Here is 30.");
+
+        yield* keeper.delete("ada");
+        // Neither the session nor who it acted as is kept; Bob's are.
+        expect([...harness.sessions.keys()]).toEqual(["Keeper/bob"]);
+        expect([...harness.values.keys()]).toEqual(["as:Keeper/bob"]);
+
+        // The key acts as nobody again: it takes no message until it is started.
+        const error = yield* Effect.flip(keeper.get("ada").send("Here is 5."));
+        expect(error._tag).toBe("NotStarted");
+        yield* keeper.start("ada", { as: Owner.context("grace") });
+        expect(harness.values.get("as:Keeper/ada")).toBe(JSON.stringify({ "Test/Owner": "grace" }));
+      }),
+    ),
+  );
+
   it.effect("refuses to start a session that acts as nobody", () =>
     run(() =>
       Effect.gen(function* () {
@@ -926,6 +955,40 @@ describe("Domain: a model a process mentions", { tags: ["unit", "local"] }, () =
       Layer.succeed(Challenge, (effect) => effect),
     ),
   );
+
+  it.effect("sends each mention's command to its own model, when the prose mentions two", () => {
+    // Each model is its own Layer, on the same platform, in the same process.
+    const wallets = Wallets.layer(Layer.merge(RatesLive, BalanceLive)).pipe(
+      Layer.provide(InMemory),
+    );
+    return run((harness) =>
+      Effect.gen(function* () {
+        const banker = yield* Banker;
+        yield* banker.start("ada", { as: Owner.context("ada") });
+        yield* banker.get("ada").send("Here is 30, twice.");
+        expect(harness.sessions.get("Banker/ada")!.tools).toEqual([
+          "Vaults_Store_send",
+          "Wallets_Deposit_send",
+        ]);
+
+        const stored = yield* harness.call(
+          "Vaults_Store_send",
+          { input: { vaultId: "ada-vault", amount: 30 }, consistency: "strong" },
+          "call-1",
+          "Banker/ada",
+        );
+        expect(stored).toMatchObject({ isError: false, structured: { reply: { balance: 30 } } });
+
+        const deposited = yield* harness.call(
+          "Wallets_Deposit_send",
+          { input: { walletId: "ada-wallet", amount: 7 }, consistency: "strong" },
+          "call-2",
+          "Banker/ada",
+        );
+        expect(deposited).toMatchObject({ isError: false, structured: { reply: { balance: 7 } } });
+      }).pipe(Effect.provide(wallets)),
+    );
+  });
 
   it("requires a Layer for a middleware that checks something, and none for one that says who is calling", () => {
     type Requires<P> = P extends Effect.Effect<any, any, infer R> ? R : never;
