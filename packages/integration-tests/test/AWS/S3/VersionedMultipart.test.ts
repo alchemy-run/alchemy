@@ -30,6 +30,7 @@ const actions = {
   UploadPartCopySource: ["s3:GetObject", "s3:GetObjectVersion"],
   UploadPartCopyUnboundSource: [],
   ListParts: ["s3:ListMultipartUploadParts"],
+  GetPart: ["s3:GetObject", "s3:GetObjectVersion", "s3:GetIncompleteUpload"],
   ListMultipartUploads: ["s3:ListBucketMultipartUploads"],
   CompleteMultipartUpload: ["s3:PutObject"],
   AbortMultipartUpload: ["s3:AbortMultipartUpload"],
@@ -44,6 +45,7 @@ const bucketInfo = Schema.Array(
       "UploadPartCopySource",
       "UploadPartCopyUnboundSource",
       "ListParts",
+      "GetPart",
       "ListMultipartUploads",
       "CompleteMultipartUpload",
       "AbortMultipartUpload",
@@ -136,7 +138,7 @@ const assertPermissions = Effect.gen(function* () {
         (action) =>
           `Allow ${action} ${bucket.bucketArn}${bucket.binding === "ListMultipartUploads" ? "" : "/*"}`,
       ),
-      ...(bucket.binding === "UploadPartCopySource"
+      ...(bucket.binding === "UploadPartCopySource" || bucket.binding === "GetPart"
         ? [`Allow s3:ListBucket ${bucket.bucketArn}`]
         : []),
     ])
@@ -288,7 +290,7 @@ beforeAll(
       }),
     );
     expect(buckets.map((bucket) => bucket.binding).sort()).toEqual(Object.keys(actions).sort());
-    expect(new Set(buckets.map((bucket) => bucket.bucketName)).size).toBe(9);
+    expect(new Set(buckets.map((bucket) => bucket.bucketName)).size).toBe(10);
     yield* Core.withProviders(assertPermissions, options, "S3VersionedMultipart");
   }),
   { timeout: 120_000, retry: 0 },
@@ -805,6 +807,107 @@ describe(
               expect(secondPage.IsTruncated).toBe(false);
               expect(secondPage.Parts).toEqual([{ PartNumber: 2, ETag: second.ETag, Size: 11 }]);
               yield* assertVersions(Bucket, Key, versions);
+            }),
+          );
+        }),
+      { timeout: 120_000, retry: 0 },
+    );
+  },
+);
+
+describe(
+  "GetPart",
+  { tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "provider:aws:s3", "live"] },
+  () => {
+    const readPart = Schema.Struct({
+      Body: Schema.String,
+      ETag: Schema.String,
+      ContentLength: Schema.Number,
+      ContentRange: Schema.optional(Schema.String),
+      MultipartUploadStatus: Schema.String,
+    });
+
+    test.provider(
+      "rejects an aborted upload and a part that was never uploaded with typed errors",
+      () =>
+        Effect.gen(function* () {
+          const Bucket = bucketFor("GetPart");
+          const Key = "versioned-multipart/get-part-missing.txt";
+          yield* withUpload(Bucket, Key, (UploadId) =>
+            Effect.gen(function* () {
+              yield* S3.uploadPart({ Bucket, Key, UploadId, PartNumber: 1, Body: "only part" });
+              expect(
+                yield* post(
+                  "/part",
+                  { Key, UploadId, PartNumber: 2 },
+                  Schema.Struct({ tag: Schema.Literal("NoSuchPart") }),
+                  404,
+                ),
+              ).toEqual({ tag: "NoSuchPart" });
+              yield* S3.abortMultipartUpload({ Bucket, Key, UploadId });
+              expect(
+                yield* post("/part", { Key, UploadId, PartNumber: 1 }, noSuchUpload, 404),
+              ).toEqual({ tag: "NoSuchUpload" });
+            }),
+          );
+        }),
+      { timeout: 120_000, retry: 0 },
+    );
+
+    test.provider(
+      "reads one part of an upload while it is in progress and after it completes",
+      () =>
+        Effect.gen(function* () {
+          const Bucket = bucketFor("GetPart");
+          const Key = "versioned-multipart/get-part.txt";
+          const versions = yield* seedVersions(Bucket, Key);
+          yield* withUpload(Bucket, Key, (UploadId) =>
+            Effect.gen(function* () {
+              const head = yield* Effect.sync(() => "d".repeat(minimumPartSize));
+              const tail = "second part read through Lambda";
+              const first = yield* S3.uploadPart({
+                Bucket,
+                Key,
+                UploadId,
+                PartNumber: 1,
+                Body: head,
+              });
+              const second = yield* S3.uploadPart({
+                Bucket,
+                Key,
+                UploadId,
+                PartNumber: 2,
+                Body: tail,
+              });
+              expect(yield* post("/part", { Key, UploadId, PartNumber: 2 }, readPart)).toEqual({
+                Body: tail,
+                ETag: second.ETag!,
+                ContentLength: tail.length,
+                MultipartUploadStatus: "IN_PROGRESS",
+              });
+              const ranged = yield* post(
+                "/part",
+                { Key, UploadId, PartNumber: 1, Range: "bytes=0-9" },
+                readPart,
+              );
+              expect(ranged.Body).toBe("d".repeat(10));
+              expect(ranged.ETag).toBe(first.ETag);
+              expect(ranged.ContentRange).toBe(`bytes 0-9/${minimumPartSize}`);
+              yield* assertVersions(Bucket, Key, versions);
+              yield* S3.completeMultipartUpload({
+                Bucket,
+                Key,
+                UploadId,
+                MultipartUpload: {
+                  Parts: [
+                    { PartNumber: 1, ETag: first.ETag! },
+                    { PartNumber: 2, ETag: second.ETag! },
+                  ],
+                },
+              });
+              const completed = yield* post("/part", { Key, UploadId, PartNumber: 2 }, readPart);
+              expect(completed.Body).toBe(tail);
+              expect(completed.MultipartUploadStatus).toBe("COMPLETED");
             }),
           );
         }),

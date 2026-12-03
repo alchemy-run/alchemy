@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -31,7 +32,7 @@ export interface GetObjectTagging extends Binding.Service<
   ) => Effect.Effect<
     (
       request: GetObjectTaggingRequest,
-    ) => Effect.Effect<S3.GetObjectTaggingOutput, S3.GetObjectTaggingError>
+    ) => Effect.Effect<S3.GetObjectTaggingOutput, S3.GetObjectTaggingError, RuntimeContext>
   >
 > {}
 export const GetObjectTagging = Binding.Service<GetObjectTagging>("AWS.S3.GetObjectTagging");

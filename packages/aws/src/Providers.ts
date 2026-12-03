@@ -74,6 +74,7 @@ import * as CostAndUsageReport from "./CostAndUsageReport/index.ts";
 import * as CostExplorer from "./CostExplorer/index.ts";
 import * as CredentialBroker from "./CredentialBroker/index.ts";
 import * as Credentials from "./Credentials.ts";
+import * as CustomerProfiles from "./CustomerProfiles/index.ts";
 import * as DataBrew from "./DataBrew/index.ts";
 import * as DataExchange from "./DataExchange/index.ts";
 import * as DataSync from "./DataSync/index.ts";
@@ -491,6 +492,8 @@ export const providers = () =>
         DataZone.Environment,
         DataZone.EnvironmentBlueprintConfiguration,
         DataZone.Project,
+        CustomerProfiles.Domain,
+        CustomerProfiles.IntentDefinition,
         DAX.Cluster,
         DAX.ParameterGroup,
         DAX.SubnetGroup,
@@ -542,6 +545,12 @@ export const providers = () =>
         EC2.SecurityGroupRule,
         EC2.Snapshot,
         EC2.Subnet,
+        EC2.VirtualEdgeGateway,
+        EC2.VirtualEdgeAdvertisement,
+        EC2.VirtualEdgeRoute,
+        EC2.VirtualEdgeRouteTable,
+        EC2.VirtualEdgeRouteTableAssociation,
+        EC2.VirtualEdgeRouteServerPeer,
         EC2.Volume,
         EC2.VolumeAttachment,
         EC2.ClientVpnEndpoint,
@@ -1241,6 +1250,10 @@ export const providers = () =>
             DataZone.EnvironmentBlueprintConfigurationProvider(),
           ),
           flociDual(DataZone.Project, () => DataZone.ProjectProvider()),
+          flociDual(CustomerProfiles.Domain, () => CustomerProfiles.DomainProvider()),
+          flociDual(CustomerProfiles.IntentDefinition, () =>
+            CustomerProfiles.IntentDefinitionProvider(),
+          ),
           flociDual(DAX.Cluster, () => DAX.ClusterProvider()),
           flociDual(DAX.ParameterGroup, () => DAX.ParameterGroupProvider()),
           flociDual(DAX.SubnetGroup, () => DAX.SubnetGroupProvider()),
@@ -1309,6 +1322,16 @@ export const providers = () =>
             flociDual(EC2.SecurityGroupRule, () => EC2.SecurityGroupRuleProvider()),
             flociDual(EC2.Snapshot, () => EC2.SnapshotProvider()),
             flociDual(EC2.Subnet, () => EC2.SubnetProvider()),
+            flociDual(EC2.VirtualEdgeGateway, () => EC2.VirtualEdgeGatewayProvider()),
+            flociDual(EC2.VirtualEdgeAdvertisement, () => EC2.VirtualEdgeAdvertisementProvider()),
+            flociDual(EC2.VirtualEdgeRoute, () => EC2.VirtualEdgeRouteProvider()),
+            flociDual(EC2.VirtualEdgeRouteTable, () => EC2.VirtualEdgeRouteTableProvider()),
+            flociDual(EC2.VirtualEdgeRouteTableAssociation, () =>
+              EC2.VirtualEdgeRouteTableAssociationProvider(),
+            ),
+            flociDual(EC2.VirtualEdgeRouteServerPeer, () =>
+              EC2.VirtualEdgeRouteServerPeerProvider(),
+            ),
             flociDual(EC2.Volume, () => EC2.VolumeProvider()),
             flociDual(EC2.VolumeAttachment, () => EC2.VolumeAttachmentProvider()),
             flociDual(EC2.VpcEndpoint, () => EC2.VpcEndpointProvider()),
