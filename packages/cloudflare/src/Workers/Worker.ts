@@ -42,6 +42,7 @@ import type { DispatchNamespace } from "../WorkersForPlatforms/DispatchNamespace
 import type { WorkflowBinding, WorkflowLike } from "../Workflows/Workflow.ts";
 import type { Reference as ZoneReference } from "../Zone/lookup.ts";
 import { type Assets, type AssetsConfig, type AssetsProps } from "./Assets.ts";
+import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { Request } from "./Request.ts";
 import type { ModuleRule } from "./Sources/Prebuilt.ts";
 import type { WorkerBuildOptions } from "./Sources/Rolldown.ts";
@@ -829,11 +830,12 @@ export interface WorkerProps<
      *
      * Duplicate flags are removed when defaults are applied.
      *
-     * Add `enable_request_signal` to interrupt an Effect `fetch` handler when
-     * the client disconnects: the handler's finalizers run as an interruption
-     * and the Worker stays alive until they finish. Without the flag,
-     * Cloudflare cancels the request and its finalizers never run. `alchemy
-     * dev` does not report client disconnects.
+     * From compatibility date `2026-11-17`, a client disconnect interrupts an
+     * Effect `fetch` handler: its finalizers run as an interruption and the
+     * Worker stays alive until they finish. For an earlier date, add
+     * `enable_request_signal` to get this; add `disable_request_signal` to opt
+     * out, and Cloudflare cancels the request without running its
+     * finalizers. `alchemy dev` does not report client disconnects.
      */
     flags?: (
       | "nodejs_compat"
@@ -1539,6 +1541,8 @@ export type Worker<Bindings = any> = Resource<
       hash: string | undefined;
     }[];
     crons?: string[];
+    /** Durable Object classes kept only while their objects move out: see `DurableObjectRetirement`. */
+    retiringClasses?: RetiringClass[];
     hyperdrives?: Record<string, Required<DevOrigin>>;
     /**
      * Dev-only channel (like `hyperdrives`): binding name → opt-out of local
@@ -2886,6 +2890,11 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * Yield a `DurableObject` class in the Construction phase to get a
  * namespace handle. Call `getByName` or `getById` to get a typed RPC
  * stub, then call its methods from your runtime handlers.
+ *
+ * `RemovalPolicy.protect()` on the Worker also refuses deletion of inline
+ * Durable Object classes during a normal in-place update. To delete a class
+ * on purpose, drop `protect()` in the same deploy. `renamedFrom` preserves
+ * existing data when renaming a class and remains allowed while protected.
  *
  * **Example:** Using a Durable Object
  * ```typescript

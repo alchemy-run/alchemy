@@ -7,6 +7,7 @@ import type { Interpreter } from "./Interpreter.ts";
 import * as Smt from "./Smt.ts";
 import * as Source from "./Source.ts";
 import * as Symbolic from "./Symbolic.ts";
+import * as Timeline from "./Timeline.ts";
 import type { Eval, Module, Node, Site, V } from "./Value.ts";
 import * as Value from "./Value.ts";
 
@@ -35,8 +36,11 @@ export interface Inputs {
 }
 
 export type Outcome =
-  /** The command was rejected, or recorded nothing: the state is what it was. */
-  | { readonly _tag: "Unchanged"; readonly rejection?: V }
+  /**
+   * The command was rejected, or recorded nothing: the state is what it was.
+   * With `defect`, its handler died, and `rejection` is what it threw.
+   */
+  | { readonly _tag: "Unchanged"; readonly rejection?: V; readonly defect?: true }
   /** The state after the command's events, and each invariant on it as a formula. */
   | {
       readonly _tag: "Changed";
@@ -126,7 +130,8 @@ export const keyOf = (interpreter: Interpreter, definition: Definition, command:
 
 /** What one command does to a state. */
 export type Applied =
-  | { readonly _tag: "Rejected"; readonly rejection: V }
+  /** With `defect`, the handler died: what it threw, and not a rejection the command declares. */
+  | { readonly _tag: "Rejected"; readonly rejection: V; readonly defect?: true }
   /** The command recorded nothing: the state is what it was. */
   | { readonly _tag: "Unchanged" }
   | { readonly _tag: "Changed"; readonly events: ReadonlyArray<V>; readonly state: V };
@@ -189,10 +194,17 @@ export const step = (
       .pipe(
         Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
         Effect.catchTag("Rejected", (rejected) => Effect.succeed(rejected)),
-        decidedAt(interpreter, now),
+        decidedAt(interpreter, now, site),
       );
     if (decision._tag === "Rejected")
-      return { inputs, applied: { _tag: "Rejected", rejection: decision.rejection } } as const;
+      return {
+        inputs,
+        applied: {
+          _tag: "Rejected",
+          rejection: decision.rejection,
+          ...(decision.defect === true ? { defect: true } : {}),
+        },
+      } as const;
     if (decision._tag === "Obj" && decision.brand?.kind === "Rejection")
       return { inputs, applied: { _tag: "Rejected", rejection: decision } } as const;
     const events = decision._tag === "Arr" ? decision.items : [decision];
@@ -231,12 +243,13 @@ const commandOf = (command: CommandClass, label: string, run: Value.Run): V => {
  * sets the clock to the command's time the same way.
  */
 const decidedAt =
-  (interpreter: Interpreter, now: V) =>
-  <A, E>(decide: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  (interpreter: Interpreter, now: V, site: Site) =>
+  <A>(decide: Eval<A>): Eval<A> =>
     Effect.suspend(() => {
       const before = interpreter.hooks.now;
       interpreter.hooks.now = now;
-      return decide.pipe(
+      // The handler's sleeps, time limits and fibers are run on a timeline of its own.
+      return Timeline.run(() => interpreter.current.run, site, decide).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             interpreter.hooks.now = before;
@@ -332,7 +345,8 @@ export interface Part {
 }
 
 export type Decided =
-  | { readonly _tag: "Rejected"; readonly rejection: V }
+  /** With `defect`, `decide` died: what it threw, and not a rejection the command declares. */
+  | { readonly _tag: "Rejected"; readonly rejection: V; readonly defect?: true }
   /** The decision recorded nothing: every state is what it was. */
   | { readonly _tag: "Unchanged" }
   | {
@@ -468,10 +482,14 @@ export const decided = (
       .pipe(
         Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
         Effect.catchTag("Rejected", (rejected) => Effect.succeed(rejected)),
-        decidedAt(interpreter, now),
+        decidedAt(interpreter, now, site),
       );
     if (decision_._tag === "Rejected")
-      return done({ _tag: "Rejected", rejection: decision_.rejection });
+      return done({
+        _tag: "Rejected",
+        rejection: decision_.rejection,
+        ...(decision_.defect === true ? { defect: true } : {}),
+      });
     if (decision_._tag === "Obj" && decision_.brand?.kind === "Rejection")
       return done({ _tag: "Rejected", rejection: decision_ });
     const items = decision_._tag === "List" ? Symbolic.force(decision_, run) : decision_;
@@ -737,26 +755,26 @@ export const decisionIn = Effect.fn(function* (
 ) {
   for (const module of modules) {
     if (!Object.values(module.exports).includes(decision)) continue;
-    const calls: Array<Node> = [];
+    const calls: Array<{ readonly call: Node; readonly props: Node }> = [];
     const visit = (node: unknown): void => {
       if (Array.isArray(node)) return node.forEach(visit);
       if (typeof node !== "object" || node === null) return;
       const n = node as Node;
+      const props = n.type === "CallExpression" ? propsOf(n.arguments?.[1] as Node) : undefined;
       if (
-        n.type === "CallExpression" &&
-        n.arguments?.[1]?.type === "ObjectExpression" &&
+        props !== undefined &&
         ["reads", "keyOf", "decide"].every((key) =>
-          (n.arguments[1].properties as ReadonlyArray<Node>).some(
+          (props.properties as ReadonlyArray<Node>).some(
             (p) => p.type === "Property" && !p.computed && (p.key.name ?? p.key.value) === key,
           ),
         )
       )
-        calls.push(n);
+        calls.push({ call: n, props });
       for (const [key, value] of Object.entries(n))
         if (key !== "type" && typeof value === "object") visit(value);
     };
     visit(module.program);
-    for (const call of calls) {
+    for (const { call, props } of calls) {
       const command = yield* interpreter
         .evaluate(call.arguments[0] as Node, interpreter.moduleEnv(module))
         .pipe(Effect.result);
@@ -767,7 +785,7 @@ export const decisionIn = Effect.fn(function* (
       ) {
         const found: DecisionDefinition = {
           module,
-          node: call.arguments[1] as Node,
+          node: props,
           name: decision.decisionName,
         };
         return found;
@@ -889,7 +907,11 @@ export const path = (
     );
     inputs = stepped.inputs;
     if (stepped.applied._tag === "Rejected")
-      return { _tag: "Unchanged", rejection: stepped.applied.rejection } as const;
+      return {
+        _tag: "Unchanged",
+        rejection: stepped.applied.rejection,
+        ...(stepped.applied.defect ? { defect: true } : {}),
+      } as const;
     if (stepped.applied._tag !== "Changed") return { _tag: "Unchanged" } as const;
     const after = stepped.applied.state;
     return {
@@ -1045,10 +1067,22 @@ export const unread = (
 };
 
 /**
+ * The props a declaration was given: the object itself, or the one a thunk
+ * returns (`() => ({ ... })`).
+ */
+const propsOf = (node: Node | undefined): Node | undefined => {
+  if (node?.type === "ParenthesizedExpression") return propsOf(node.expression as Node);
+  if (node?.type === "ObjectExpression") return node;
+  if (node?.type === "ArrowFunctionExpression" && (node.params as ReadonlyArray<Node>).length === 0)
+    return propsOf(node.body as Node);
+  return undefined;
+};
+
+/**
  * The object passed to `Domain.Aggregate(name, { ... })`,
- * `Domain.Model(name, { ... })` or `Domain.View(name, { ... })` in a file: the
- * one with the property `key`, which an event or a command of the same name
- * does not have.
+ * `Domain.Model(name, { ... })` or `Domain.View(name, { ... })` in a file,
+ * directly or returned by a thunk: the one with the property `key`, which
+ * an event or a command of the same name does not have.
  */
 export const find = (
   program: Node,
@@ -1066,16 +1100,19 @@ export const find = (
     }
     if (typeof node !== "object" || node === null) return undefined;
     const n = node as Node;
-    if (
+    const props =
       n.type === "CallExpression" &&
       n.arguments?.[0]?.type === "Literal" &&
-      n.arguments[0].value === name &&
-      n.arguments[1]?.type === "ObjectExpression" &&
-      (n.arguments[1].properties as ReadonlyArray<Node>).some(
+      n.arguments[0].value === name
+        ? propsOf(n.arguments[1] as Node | undefined)
+        : undefined;
+    if (
+      props !== undefined &&
+      (props.properties as ReadonlyArray<Node>).some(
         (p) => p.type === "Property" && !p.computed && (p.key.name ?? p.key.value) === key,
       )
     )
-      return n.arguments[1] as Node;
+      return props;
     for (const [key, value] of Object.entries(n)) {
       if (key === "type" || typeof value !== "object") continue;
       const found = visit(value);

@@ -324,6 +324,12 @@ export interface StoredReceipt {
   readonly version: number;
   readonly count: number;
   readonly reply: Json;
+  /**
+   * The SHA-256 of the encoded command with its keys sorted, when the
+   * caller named the command id. A receipt stored without one answers every
+   * resend, as receipts stored before fingerprints do.
+   */
+  readonly fingerprint?: string;
 }
 
 /** What an instance stores under a command id: its rejection, or its receipt. */
@@ -334,10 +340,28 @@ export type StoredResult =
   | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson };
 
 /** The stored form of an accepted command's result. */
-export const storedResult = (version: number, count: number, reply: Json): StoredResult => ({
+export const storedResult = (
+  version: number,
+  count: number,
+  reply: Json,
+  fingerprint?: string,
+): StoredResult => ({
   _tag: "Accepted",
-  stored: { version, count, reply },
+  stored:
+    fingerprint === undefined ? { version, count, reply } : { version, count, reply, fingerprint },
 });
+
+/**
+ * Whether a send reuses the id of a stored result with another command:
+ * both have a fingerprint, and they differ. A rejection is decided again on
+ * a resend, so it never counts.
+ */
+export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolean =>
+  result._tag === "Accepted" &&
+  "stored" in result &&
+  result.stored.fingerprint !== undefined &&
+  meta.fingerprint !== undefined &&
+  result.stored.fingerprint !== meta.fingerprint;
 
 /**
  * A stored result as `send` answers it: its events are the rows of `events`
@@ -420,7 +444,9 @@ export type RollupResult = SeedResult | undefined;
  */
 export type SendResult =
   | { readonly _tag: "Rejected"; readonly rejection: Json }
-  | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson };
+  | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson }
+  /** The command id was sent before with another command (see {@link reusedBy}): nothing applied. */
+  | { readonly _tag: "Reused"; readonly commandId: string };
 
 /**
  * Result of {@link AggregateStore.import}: the receipt, or the version the
@@ -480,6 +506,15 @@ export interface AggregateKit {
   readonly consumerSingleSource: (target: string) => boolean;
   /** Route stored events to the consumers lagging behind them (see `CatchUp`). */
   readonly replay: (input: ReplayInput<StoredEvent>) => Effect.Effect<ReplayResult>;
+  /**
+   * What instance `id`'s stored events route to, for every subscriber, policies
+   * included: each consumer and key its history reaches. Nothing is sent. A
+   * layout change uses it to find every consumer object exactly.
+   */
+  readonly consumersOf: (
+    id: string,
+    rows: ReadonlyArray<StoredEvent>,
+  ) => Effect.Effect<ReadonlyArray<Delivery>>;
   /**
    * Rewrite a run of an instance's stored events, purely: what changed, and
    * the state folded from the run as it now stands. An instance's whole log
@@ -812,7 +847,7 @@ export interface HistoryJson {
 /**
  * The stored state of one view key.
  */
-export interface ViewSnapshot {
+export interface StoredViewSnapshot {
   /** The encoded state, or `null` when the key does not exist. */
   readonly state: Json;
   /** Number of applied deliveries. */
@@ -831,6 +866,12 @@ export interface ViewSnapshot {
   readonly seq: number;
   /** The view's generation the key was built by: an earlier one is stale and starts over. */
   readonly generation?: number;
+  /**
+   * The address of the last fact the key applied: the `stream` of the source
+   * it came from, and its `seq` there. Absent until the key applies one, and
+   * on snapshots written before it existed.
+   */
+  readonly last?: { readonly stream: string; readonly seq: number };
   /**
    * Per source, what the last command to reach the key from it became: see
    * {@link EmittedRange}. A reader finds a command's emissions with it instead
@@ -1060,7 +1101,11 @@ export const entryChanges = (
 };
 
 /** A key's snapshot after a refold: it never reports less than it did before. */
-export const refolded = (before: ViewSnapshot, after: ViewSnapshot, top: number): ViewSnapshot => {
+export const refolded = (
+  before: StoredViewSnapshot,
+  after: StoredViewSnapshot,
+  top: number,
+): StoredViewSnapshot => {
   const checkpoints: Record<string, number> = { ...after.checkpoints };
   for (const [source, seq] of Object.entries(before.checkpoints)) {
     checkpoints[source] = Math.max(checkpoints[source] ?? 0, seq);
@@ -1077,7 +1122,12 @@ export const refolded = (before: ViewSnapshot, after: ViewSnapshot, top: number)
 };
 
 /** The snapshot of a key that has never received a delivery. */
-export const emptySnapshot: ViewSnapshot = { state: null, version: 0, checkpoints: {}, seq: 0 };
+export const emptySnapshot: StoredViewSnapshot = {
+  state: null,
+  version: 0,
+  checkpoints: {},
+  seq: 0,
+};
 
 /**
  * One event a view key emitted, with the key's state after it.
@@ -1103,10 +1153,10 @@ export interface ViewKit {
    */
   readonly apply: (
     key: string,
-    snapshot: ViewSnapshot,
+    snapshot: StoredViewSnapshot,
     deliveries: ReadonlyArray<Delivery>,
   ) => Effect.Effect<{
-    readonly snapshot: ViewSnapshot;
+    readonly snapshot: StoredViewSnapshot;
     /** `false` when every delivery was a duplicate. */
     readonly changed: boolean;
     readonly entries: ReadonlyArray<ViewEntry>;
@@ -1123,10 +1173,10 @@ export interface ViewKit {
    */
   readonly refold: (
     key: string,
-    cursor: { readonly snapshot: ViewSnapshot; readonly top: number },
+    cursor: { readonly snapshot: StoredViewSnapshot; readonly top: number },
     rows: ReadonlyArray<StoredViewInput>,
   ) => Effect.Effect<{
-    readonly snapshot: ViewSnapshot;
+    readonly snapshot: StoredViewSnapshot;
     readonly top: number;
     readonly inputs: ReadonlyArray<ViewInput>;
     readonly entries: ReadonlyArray<ViewEntry>;
@@ -1192,6 +1242,11 @@ export interface ViewKit {
   >;
   /** Route emitted entries to the consumers lagging behind them (see `CatchUp`). */
   readonly replay: (input: ReplayInput<ViewEntry>) => Effect.Effect<ReplayResult>;
+  /** What key `id`'s emitted entries route to, for every subscriber: see `AggregateKit.consumersOf`. */
+  readonly consumersOf: (
+    id: string,
+    rows: ReadonlyArray<ViewEntry>,
+  ) => Effect.Effect<ReadonlyArray<Delivery>>;
   /** Trace an `apply` of these deliveries to `key` (wrap the work that applies and persists them). */
   readonly observe: (
     key: string,
@@ -1204,7 +1259,7 @@ export interface ViewKit {
   readonly push: (
     key: string,
     subscription: Subscription,
-    snapshot: ViewSnapshot,
+    snapshot: StoredViewSnapshot,
     entries: ReadonlyArray<ViewEntry>,
   ) => Effect.Effect<Push>;
 }
@@ -1264,9 +1319,9 @@ export const inRange = <A extends { readonly seq: number }>(
 export interface ViewStore {
   /** Apply deliveries to one key (single writer per key), then forward downstream deliveries. */
   readonly receive: (key: string, deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
-  readonly read: (key: string) => Effect.Effect<ViewSnapshot>;
+  readonly read: (key: string) => Effect.Effect<StoredViewSnapshot>;
   /** The current snapshot, then every new one. */
-  readonly changes: (key: string) => Stream.Stream<ViewSnapshot>;
+  readonly changes: (key: string) => Stream.Stream<StoredViewSnapshot>;
   /** A key's entries in `range`: only these are read from storage. */
   readonly list: (key: string, range?: ListRange) => Effect.Effect<ReadonlyArray<ViewEntry>>;
   /** Entries with `seq > after`, then live entries. */

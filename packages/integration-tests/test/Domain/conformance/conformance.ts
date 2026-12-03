@@ -100,12 +100,12 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
-  const eventually = <T>(path: string, until: (value: T) => boolean) =>
+  const eventually = <T>(path: string, until: (value: T) => boolean, budget = within) =>
     call<T>(path).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("500 millis"),
         until,
-        times: Math.ceil(within / 500),
+        times: Math.ceil(budget / 500),
       }),
     );
 
@@ -204,8 +204,7 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       // client gives up instead of falling back to polling.
       const api = yield* ConformanceApi.clientWebSocket(`${base}/api`);
       const watched = yield* api.CounterTotal.watch(id).pipe(
-        Stream.map((frame) => frame.state?.total ?? 0),
-        Stream.takeUntil((total) => total === 5),
+        Stream.takeUntil((frame) => frame.state?.total === 5),
         Stream.runCollect,
         Effect.timeout(within),
         Effect.forkChild,
@@ -213,9 +212,17 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       yield* Effect.sleep("1 second");
       yield* call(`/increment/${id}?by=2`);
       yield* call(`/increment/${id}?by=3`);
-      const totals = [...(yield* Fiber.join(watched))];
+      const frames = [...(yield* Fiber.join(watched))];
+      const totals = frames.map((frame) => frame.state?.total ?? 0);
       expect(totals.at(-1)).toBe(5);
       expect(totals).toEqual([...totals].sort((a, b) => a - b));
+      // Each frame says the fact it reflects: none before the first, then the last one applied.
+      const seqOf = { 0: null, 2: 1, 5: 2 } as Record<number, number | null>;
+      expect(frames.map((frame) => frame.position)).toEqual(
+        totals.map((total) =>
+          seqOf[total] === null ? null : { stream: `Counter/${id}`, seq: seqOf[total] },
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
     options,
   );
@@ -668,7 +675,12 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       // one nests deeper every hop, until the host refuses the call (#3627).
       const chain = fresh("relay");
       expect(yield* call(`/relay/${chain}?hops=20`)).toEqual({ passed: true });
-      const last = yield* eventually<{ passed: boolean }>(`/hop/${chain}-0`, (hop) => hop.passed);
+      // 20 hops in turn: about 1.5s each on a live platform.
+      const last = yield* eventually<{ passed: boolean }>(
+        `/hop/${chain}-0`,
+        (hop) => hop.passed,
+        within * 2,
+      );
       expect(last).toEqual({ passed: true });
     }),
     options,

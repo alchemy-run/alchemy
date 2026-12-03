@@ -1,4 +1,4 @@
-import { Callbacks, makeCallback } from "alchemy/Callback";
+import { makeCallback } from "alchemy/Callback";
 /**
  * A domain model on Durable Objects, for any runtime that hosts them:
  * Cloudflare, Rivet, Effect Cluster. Every aggregate instance, view key,
@@ -12,8 +12,23 @@ import { Callbacks, makeCallback } from "alchemy/Callback";
  */
 import type { HttpEffect } from "alchemy/Http";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import {
+  ATTACHMENT_HEADER,
+  bindState,
+  callOnce,
+  type ObjectImpl,
+  ObjectState,
+  type ObjectSocket,
+  type ObjectStateShape,
+  type ObjectStorage,
+  type ListOptions,
+  type Namespace,
+  parseObjectName,
+  reportDefects,
+  type Stub,
+  unwrapDefects,
+} from "alchemy/Workers/ObjectHost";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -27,7 +42,6 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as Aggregate from "./Aggregate.ts";
@@ -81,6 +95,7 @@ import {
   type RewriteStatus,
   type SeedResult,
   type SendResult,
+  reusedBy,
   sendResultOf,
   stampRevisions,
   type StoredEvent,
@@ -99,103 +114,29 @@ import {
   type ViewEntry,
   type ViewInput,
   type ViewKit,
-  type ViewSnapshot,
+  type StoredViewSnapshot,
   withoutRevision,
 } from "./Platform.ts";
 import * as TwoPhase from "./TwoPhase.ts";
 
 // ---------------------------------------------------------------- the host
 
-/** Options for {@link ObjectStorage.list}. Keys come back in order. */
-export interface ListOptions {
-  /** Only keys that start with this prefix. */
-  readonly prefix?: string;
-  /** Only keys at or after this key. */
-  readonly start?: string;
-  /** Only keys after this key. */
-  readonly startAfter?: string;
-  /** Only keys before this key. */
-  readonly end?: string;
-  /** At most this many entries. */
-  readonly limit?: number;
-  /** Keys in descending order: `limit` counts from the end. */
-  readonly reverse?: boolean;
-}
+export {
+  type InstanceServices,
+  type ListOptions,
+  type Namespace,
+  type ObjectImpl,
+  type ObjectSocket,
+  ObjectState,
+  type ObjectStateShape,
+  type ObjectStorage,
+  type Stub,
+  TRANSIT_RETRY,
+  unwrapDefects,
+} from "alchemy/Workers/ObjectHost";
 
-/**
- * An object's own key-value storage. Values are structured-cloneable (plain
- * JSON is enough for everything Domain stores). Writes inside `transaction`
- * commit together, or not at all.
- */
-export interface ObjectStorage {
-  get<T>(key: string): Effect.Effect<T | undefined>;
-  put<T>(key: string, value: T): Effect.Effect<void>;
-  put<T>(entries: Record<string, T>): Effect.Effect<void>;
-  delete(key: string): Effect.Effect<boolean>;
-  delete(keys: ReadonlyArray<string>): Effect.Effect<number>;
-  list<T>(options?: ListOptions): Effect.Effect<Map<string, T>>;
-  transaction<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
-}
-
-/** A live read's WebSocket, held by the object that owns its key. */
-export interface ObjectSocket {
-  send(message: string): Effect.Effect<void>;
-  close(code: number, reason: string): Effect.Effect<void>;
-  /** Keep a value with the socket, across hibernation where the host has it. */
-  serializeAttachment(value: unknown): void;
-  deserializeAttachment<T>(): T | null;
-}
-
-/** The instance an object's methods run against. */
-export interface ObjectStateShape {
-  readonly storage: ObjectStorage;
-  /**
-   * Run `effect` with every other event on this instance held back, as
-   * Cloudflare's `blockConcurrencyWhile` does. Objects call each other only
-   * outside it.
-   */
-  exclusive<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
-  /** Run `effect` in the background, keeping the instance alive until it ends. */
-  waitUntil(effect: Effect.Effect<void>): Effect.Effect<void>;
-  /**
-   * Live reads pushed over WebSockets the object holds. Without it, live
-   * reads are streamed responses that poll the object.
-   */
-  readonly sockets?: {
-    /** Accept the current request's upgrade. */
-    readonly accept: () => Effect.Effect<
-      readonly [HttpServerResponse.HttpServerResponse, ObjectSocket]
-    >;
-    /** Every socket the instance holds. */
-    readonly all: () => Effect.Effect<ReadonlyArray<ObjectSocket>>;
-  };
-}
-
-/** The running object's state, which a host provides to every instance. */
-export class ObjectState extends Context.Service<ObjectState, ObjectStateShape>()(
-  "alchemy/Domain/ObjectState",
-) {}
-
-/** One object: every method is a call that returns an Effect. */
-export interface Stub {
-  readonly [method: string]: (...args: ReadonlyArray<any>) => Effect.Effect<unknown, unknown>;
-}
-
-/** Every object of one class, by name. */
-export interface Namespace {
-  readonly getByName: (name: string) => Stub;
-}
-
-/** What an instance runs with. */
-export type InstanceServices = ObjectState | RuntimeContext | Callbacks | Scope.Scope;
-
-/**
- * An object's implementation: built once per instance, it returns the
- * instance's methods. The host calls them by name with JSON arguments, and
- * hands their JSON results back. A `fetch` method, when there is one, serves
- * the instance's HTTP requests (a live read's WebSocket upgrade).
- */
-export type ObjectImpl = Effect.Effect<Record<string, unknown>, never, InstanceServices>;
+/** Split a {@link multiplexedName} back into its class and key. */
+export const parseMultiplexedName = parseObjectName;
 
 /**
  * What a runtime supplies to host models on its Durable Objects. Class names
@@ -211,6 +152,8 @@ export interface Host<R = never> {
     model: HostedModel,
     name: string,
     impl: ObjectImpl,
+    /** The policy or projection the class runs, for a plan to list under it. */
+    runs?: { readonly kind: string; readonly name: string },
   ) => Effect.Effect<Namespace, never, R>;
   /**
    * A class of the model by name, which code that doesn't build the model
@@ -252,8 +195,50 @@ export interface Host<R = never> {
    * keeps it alive.
    */
   readonly background?: (effect: Effect.Effect<void>) => Effect.Effect<boolean>;
+  /**
+   * Where every object of a model lives, given once the model's objects are
+   * declared: a host that moves a model to another layout finds each object
+   * with it. Optional.
+   */
+  readonly layout?: (model: HostedModel, layout: ModelLayout) => Effect.Effect<void, never, R>;
   /** Models whose names collide on the same key fail to host: one per Worker, pool or class. */
   readonly claimKey: Effect.Effect<object, never, R>;
+}
+
+/**
+ * Where every object of a model lives, by the class names a host declares
+ * (`AccountAggregate`): the model's directory lists every aggregate and view,
+ * and every policy, projection, stream and saga run that has written, and each
+ * source's history names the consumer objects it reached.
+ */
+export interface ModelLayout {
+  /** The class of the model's directory nodes. */
+  readonly directory: string;
+  /**
+   * A directory entry's class, and whether it is a source (an aggregate or a
+   * view, whose history names consumers); `undefined` for one this code
+   * doesn't host.
+   */
+  readonly entry: (
+    ref: Backfill.SourceRef,
+  ) => { readonly name: string; readonly source: boolean } | undefined;
+  /** A consumer's classes: its keys', and its run's (root, relays and scanners). */
+  readonly consumer: (target: Delivery["target"]) => {
+    readonly keys: string;
+    readonly run: string;
+  };
+  /** The classes of the streams a projection writes, keyed like the projection. */
+  readonly streams: (projection: string) => ReadonlyArray<string>;
+  /** Every consumer run's class: its root records the run's history. */
+  readonly runs: () => ReadonlyArray<string>;
+  /** The object of a source instance's scanner, in a consumer's run class. */
+  readonly scanner: (ref: Backfill.SourceRef) => string;
+  /** List an object that isn't a source (a saga run) in the model's directory, before its first write. */
+  readonly register: (
+    source: "Workflow",
+    name: string,
+    id: string,
+  ) => Effect.Effect<void, never, ObjectState>;
 }
 
 const pad = (n: number) => n.toString().padStart(12, "0");
@@ -294,66 +279,6 @@ const entryRange = (range: ListRange | undefined): ListOptions => {
       }
     : { prefix: "entry:", start: `entry:${pad((range?.after ?? 0) + 1)}`, ...limit };
 };
-
-const DefectTag = "alchemy/Domain/Defect";
-
-/**
- * Calls between objects may lose thrown errors (Workers RPC replaces them
- * with an opaque "internal error"). Return failures as data instead, and
- * rethrow them as defects on the calling side.
- */
-const reportDefects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.catchCause((cause) =>
-      Effect.succeed({ [DefectTag]: Cause.pretty(cause) } as unknown as A),
-    ),
-  );
-
-/**
- * How long to keep retrying a call that failed in transit: an instance being
- * reset reports an opaque error, and for a while after a deploy some instances
- * still run the previous code (whose classes don't implement our methods).
- * Backs off from 100ms to 2s, about a minute in total, so a call survives a
- * deploy's rollout.
- */
-export const TRANSIT_RETRY = {
-  // Whichever delay is shorter: exponential at first, then every 2 seconds.
-  schedule: Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("2 seconds")]),
-  times: 35,
-} as const;
-
-/**
- * Call an object. A call that fails in transit is retried: every Domain
- * object method is idempotent (sends dedupe by command id, deliveries by
- * checkpoint, schedules replace, reads are reads). A defect the object
- * reported, or a call that keeps failing, is a defect for the caller.
- */
-export const unwrapDefects = <A>(call: Effect.Effect<unknown, unknown>): Effect.Effect<A> =>
-  call.pipe(
-    Effect.catchDefect((defect) => Effect.fail(defect)),
-    Effect.retry(TRANSIT_RETRY),
-    Effect.orDie,
-    Effect.flatMap((value) =>
-      value !== null && typeof value === "object" && DefectTag in value
-        ? Effect.die(new Error(String((value as Record<string, unknown>)[DefectTag])))
-        : Effect.succeed(value as A),
-    ),
-  );
-
-/**
- * Call an object once, for the backfill protocol: it retries for itself,
- * backing off when the host refuses the load. Retrying here too (as
- * `unwrapDefects` does) would hold each level of a run for a minute.
- */
-const callOnce = <A>(call: Effect.Effect<unknown, unknown>): Effect.Effect<A> =>
-  call.pipe(
-    Effect.orDie,
-    Effect.flatMap((value) =>
-      value !== null && typeof value === "object" && DefectTag in value
-        ? Effect.die(new Error(String((value as Record<string, unknown>)[DefectTag])))
-        : Effect.succeed(value as A),
-    ),
-  );
 
 /**
  * The class of a view or projection generation. A rebuilt consumer is a new
@@ -399,6 +324,8 @@ const CANCELLED = "cancelled";
 interface Armed {
   readonly commandId: string;
   readonly at: number;
+  /** Its command ran: the receipt that also says so is pruned after `retention.receipts`. */
+  readonly executed?: boolean;
 }
 
 // ---------------------------------------------------------------- retention
@@ -722,7 +649,7 @@ const decodeAttachment = Schema.decodeUnknownOption(Schema.fromJsonString(Attach
  * the {@link Attachment} as JSON. The host sets it, overwriting any a client
  * sent, so the object can trust it.
  */
-export const SUBSCRIPTION_HEADER = "x-domain-subscription";
+export const SUBSCRIPTION_HEADER = ATTACHMENT_HEADER;
 
 /** Send a push to its socket; close it when the read ended or could not be judged. */
 const deliverPush = <R>(socket: ObjectSocket, key: string, push: Effect.Effect<Push, never, R>) =>
@@ -899,7 +826,7 @@ const TICK_MILLIS = 5_000;
 
 type Random = SecureRandom.SecureRandom["Service"];
 
-const backfillRuntime = Effect.fn(function* (
+export const backfillRuntime = Effect.fn(function* (
   random: Random,
   run: (id: string) => Effect.Effect<void, never, ObjectState | RuntimeContext>,
 ) {
@@ -1172,6 +1099,37 @@ const registerJob = (
   );
 
 /**
+ * A page of the consumer objects a source's stored rows reached, once each, and
+ * where the next page starts (`null` after the last). Rows are numbered without
+ * gaps, so a full page ends at `after + count`.
+ */
+const consumersPage = (
+  deliveries: Effect.Effect<ReadonlyArray<Delivery>>,
+  after: number,
+  count: number,
+  limit: number,
+) =>
+  Effect.map(deliveries, (all) => {
+    const seen = new Map<string, { readonly target: Delivery["target"]; readonly key: string }>();
+    for (const { target, key } of all)
+      seen.set(
+        `${target.kind}:${target.name}#${target.generation ?? 0}${target.inPlace ? "@" : ""}/${key}`,
+        { target, key },
+      );
+    return { consumers: [...seen.values()], next: count < limit ? null : after + count };
+  });
+
+/**
+ * The directory subtree an object that isn't a source lists itself under:
+ * policies, streams, projections and saga runs. Named like their classes
+ * (`NotifyPolicy`), so they never share a subtree with the sources a backfill
+ * reads. With every object of a model listed, a later layout change finds each
+ * one exactly, with no wait on the platform's own listing.
+ */
+export const registryName = (kind: "Policy" | "Stream" | "Projection" | "Workflow", name: string) =>
+  `${name}${kind}`;
+
+/**
  * What an instance holds for a decision until it commits or aborts: the whole
  * plan on the primary, its own part on any other. See `TwoPhase`.
  */
@@ -1384,6 +1342,9 @@ const aggregateObject = Effect.fn(function* (
     );
   const commitOnce = Effect.fn(function* (id: string, command: Json, meta: Aggregate.SendMeta) {
     const duplicate = yield* state.storage.get<StoredResult>(`receipt:${meta.commandId}`);
+    if (duplicate && reusedBy(duplicate, meta)) {
+      return { _tag: "Reused", commandId: meta.commandId } satisfies SendResult;
+    }
     if (duplicate) return yield* resent(id, duplicate);
     const current = yield* storedMeta;
     if (current.held) return yield* new InstanceHeld();
@@ -1414,7 +1375,7 @@ const aggregateObject = Effect.fn(function* (
         if (!(yield* stillAt(current.version))) return STALE;
         yield* state.storage.put<StoredResult>(
           `receipt:${meta.commandId}`,
-          storedResult(result.version, result.events.length, result.reply),
+          storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
         );
         yield* receiptKept(`receipt:${meta.commandId}`);
         yield* persist(id, current.version, result);
@@ -2201,7 +2162,8 @@ const aggregateObject = Effect.fn(function* (
   // the alarm claimed it does nothing. It is cleared after the commit (the
   // receipt takes over), so a retried job still runs. `armed:<name>` keeps
   // the latest arming's command id and due time: the same arming again
-  // changes nothing, and its receipt tells whether the name's command ran.
+  // changes nothing. Once its command runs, the arming is marked executed,
+  // which outlives the receipt; an arming from before the mark has its receipt.
   const timers = yield* makeCallback(
     "domain:schedule",
     (job: {
@@ -2220,8 +2182,13 @@ const aggregateObject = Effect.fn(function* (
             // A job scheduled before tokens existed has none, and runs.
             if (job.token !== undefined && (yield* state.storage.get<string>(key)) !== job.token)
               return;
-            yield* commit(job.id, job.command, job.meta);
+            const sent = yield* commit(job.id, job.command, job.meta);
             yield* state.storage.delete(key);
+            const name = job.name ?? job.meta.commandId;
+            const armed = yield* state.storage.get<Armed>(`armed:${name}`);
+            if (sent._tag === "Accepted" && armed?.commandId === job.meta.commandId) {
+              yield* state.storage.put(`armed:${name}`, { ...armed, executed: true });
+            }
           }),
         );
         // A failure is a defect here: the job is redelivered.
@@ -2256,6 +2223,9 @@ const aggregateObject = Effect.fn(function* (
         const at = "at" in due ? due.at : (yield* Clock.currentTimeMillis) + due.afterMillis;
         yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
         yield* state.storage.put(`scheduled:${name}`, token);
+        // An instance that has only scheduled a command holds data too: it keeps its
+        // key and is listed in the directory, like one that has committed.
+        yield* listAfterCommit(runtime.jobs, id);
         yield* timers.schedule(name, {
           at,
           payload: { id, command, meta, token, name },
@@ -2266,7 +2236,9 @@ const aggregateObject = Effect.fn(function* (
       Effect.gen(function* () {
         // Before names, the command id was the name.
         const armed = yield* state.storage.get<Armed>(`armed:${name}`);
-        if (yield* executed(armed?.commandId ?? name)) return "AlreadyExecuted" as const;
+        if (armed?.executed === true || (yield* executed(armed?.commandId ?? name))) {
+          return "AlreadyExecuted" as const;
+        }
         const key = `scheduled:${name}`;
         const token = yield* state.storage.get<string>(key);
         if (token === CANCELLED) return "AlreadyCancelled" as const;
@@ -2358,6 +2330,18 @@ const aggregateObject = Effect.fn(function* (
     // Any code answers these: a run reads its log, and routes it with its own code.
     bfLog: (id: string, after: number, limit: number) =>
       reportDefects(sourceFor(id).log(after, limit)),
+    // A layout change: every consumer object this instance's history reached.
+    mgConsumers: (id: string, after: number, limit: number) =>
+      reportDefects(
+        Effect.flatMap(sourceFor(id).log(after, limit), (rows) =>
+          consumersPage(
+            kit.consumersOf(id, rows as ReadonlyArray<StoredEvent>),
+            after,
+            rows.length,
+            limit,
+          ),
+        ),
+      ),
     bfCursor: (id: string, target: string) => reportDefects(sourceFor(id).cursor(target)),
     bfRead: (id: string, target: string, key: string, after: number, limit: number) =>
       reportDefects(sourceFor(id).read(target, key, after, limit)),
@@ -2377,10 +2361,10 @@ const viewObject = Effect.fn(function* (
   const expiry = yield* makeExpiry;
   const outbox = yield* queue<Delivery>("outbox", kit.deliver);
   const stored = state.storage
-    .get<ViewSnapshot>("snapshot")
+    .get<StoredViewSnapshot>("snapshot")
     .pipe(Effect.map((s) => s ?? emptySnapshot));
   // Built by an earlier generation of the view: it reads as empty, and starts over on write.
-  const stale = (snapshot: ViewSnapshot) => (snapshot.generation ?? 0) < kit.generation;
+  const stale = (snapshot: StoredViewSnapshot) => (snapshot.generation ?? 0) < kit.generation;
   const read = stored.pipe(Effect.map((s) => (stale(s) ? emptySnapshot : s)));
   const reset = Effect.gen(function* () {
     if (!stale(yield* stored)) return;
@@ -2795,6 +2779,18 @@ const viewObject = Effect.fn(function* (
     // first: a view or projection catching up never sees it still filling.
     bfLog: (key: string, after: number, limit: number) =>
       reportDefects(Effect.andThen(filled(key), sourceFor(key).log(after, limit))),
+    // A layout change: every consumer object this key's entries reached.
+    mgConsumers: (key: string, after: number, limit: number) =>
+      reportDefects(
+        Effect.flatMap(sourceFor(key).log(after, limit), (rows) =>
+          consumersPage(
+            kit.consumersOf(key, rows as ReadonlyArray<ViewEntry>),
+            after,
+            rows.length,
+            limit,
+          ),
+        ),
+      ),
     bfCursor: (key: string, target: string) =>
       reportDefects(Effect.andThen(filled(key), sourceFor(key).cursor(target))),
     bfRead: (key: string, target: string, reader: string, after: number, limit: number) =>
@@ -2851,7 +2847,7 @@ interface ViewRevisions {
   readonly recalls?: ReadonlyArray<Delivery>;
 }
 
-const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging) {
+const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Backfill.Network) {
   const state = yield* ObjectState;
   const inbox = yield* queue<Delivery>("inbox", kit.run);
   return {
@@ -2860,6 +2856,11 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging) {
         Effect.gen(function* () {
           // A rewrite's revision is the past changed: what a policy did has happened.
           if (delivery.revision !== undefined) return;
+          // Listed before its first write.
+          yield* ensureRegistered(net, {
+            source: registryName("Policy", kit.name),
+            id: delivery.key,
+          });
           const id = `${delivery.source}:${delivery.seq}`;
           yield* exclusively(
             state.storage.transaction(
@@ -3288,7 +3289,9 @@ const projectionObject = Effect.fn(function* (
         ),
       after: runtime.provide(Effect.flatMap(Clock.currentTimeMillis, handOn)),
     }));
-  const keep = (key: string) => state.storage.put(ID_KEY, key);
+  // Listed before its first write.
+  const keep = (key: string) =>
+    ensureRegistered(net, { source: registryName("Projection", kit.name), id: key });
   return {
     receive: (key: string, delivery: Delivery) =>
       reportDefects(
@@ -3328,7 +3331,7 @@ const projectionObject = Effect.fn(function* (
 /** Where a stream key indexes the entries it appended for one source event. */
 const fromPrefix = (source: string, seq: number) => `from:${source}|${pad(seq)}:`;
 
-const streamObject = Effect.fn(function* (kit: StreamKit) {
+const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network) {
   const state = yield* ObjectState;
   const expiry = yield* makeExpiry;
   const readMeta = state.storage
@@ -3347,6 +3350,8 @@ const streamObject = Effect.fn(function* (kit: StreamKit) {
   return {
     append: (key: string, write: StreamWrite) =>
       Effect.gen(function* () {
+        // Listed before its first write.
+        yield* ensureRegistered(net, { source: registryName("Stream", kit.name), id: key });
         const before = yield* readMeta;
         const { meta, appends } = admitStreamWrite(before, write);
         if (!appends) {
@@ -3471,31 +3476,6 @@ const pollAfter = <A>(
     });
   });
 
-/**
- * An object's methods run later, per call, and look up the instance's state
- * then: give each one the state the instance was built with.
- */
-const bindState = (impl: ObjectImpl): ObjectImpl =>
-  Effect.gen(function* () {
-    const state = yield* ObjectState;
-    const record = yield* impl;
-    const bound: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(record)) {
-      bound[name] =
-        typeof value === "function"
-          ? (...args: ReadonlyArray<unknown>) => {
-              const result = (value as (...args: ReadonlyArray<unknown>) => unknown)(...args);
-              return Effect.isEffect(result)
-                ? Effect.provideService(result, ObjectState, state)
-                : result;
-            }
-          : Effect.isEffect(value)
-            ? Effect.provideService(value, ObjectState, state)
-            : value;
-    }
-    return bound;
-  });
-
 /** Where a host keeps a Vault's keys: the class `Domain.VaultKeys`, one object per subject. */
 const VAULT: HostedModel = { modelName: "Domain", id: {}, sagas: [], legacyData: false };
 
@@ -3599,8 +3579,20 @@ export const makePlatform = <R>(
       // Everything of a model is its own: its objects, and its backfill's
       // directory and runs. Models that share a definition never share data.
       const hostFor = Effect.fn(function* (hosted: HostedModel) {
-        const object = (name: string, impl: ObjectImpl) =>
-          host.declare(hosted, name, bindState(impl));
+        /** Every class this code declares for the model. */
+        const declared = new Set<string>();
+        const object = (
+          name: string,
+          impl: ObjectImpl,
+          runs?: { readonly kind: string; readonly name: string },
+        ) =>
+          Effect.andThen(
+            Effect.sync(() => declared.add(name)),
+            host.declare(hosted, name, bindState(impl), runs),
+          );
+        /** The stream classes each projection writes, and each projection's keys' class. */
+        const projectionStreams = new Map<string, ReadonlyArray<string>>();
+        const projectionClasses = new Map<string, string>();
         // Every consumer in the model this isolate runs, set once the model is built.
         let model: ReadonlyArray<string> = [];
         let planOf: PlanOf = () => undefined;
@@ -3766,6 +3758,45 @@ export const makePlatform = <R>(
               ),
           },
         };
+        if (host.layout !== undefined)
+          yield* inInit(
+            host.layout(hosted, {
+              directory: "DomainDirectory",
+              entry: (ref) => {
+                const aggregate = `${ref.source}Aggregate`;
+                if (declared.has(aggregate)) return { name: aggregate, source: true };
+                const view = consumerClass(
+                  "view",
+                  ref.source,
+                  ref.generation ?? viewGenerations.get(ref.source) ?? 0,
+                );
+                if (declared.has(view)) return { name: view, source: true };
+                // Listed objects that aren't sources: policies, streams, projections, saga runs.
+                const projection = /^(.*)Projection$/.exec(ref.source);
+                const other = projection ? projectionClasses.get(projection[1]!) : ref.source;
+                return other !== undefined && declared.has(other)
+                  ? { name: other, source: false }
+                  : undefined;
+              },
+              consumer: (target) => {
+                if (target.kind === "policy") {
+                  const policy = `${target.name}Policy`;
+                  return { keys: policy, run: policy };
+                }
+                const keys = consumerClass(
+                  target.kind,
+                  target.name,
+                  generationOfTarget(targetId(target)),
+                );
+                return { keys, run: runClass(keys) };
+              },
+              streams: (projection) => projectionStreams.get(projection) ?? [],
+              runs: () => [...declared].filter((name) => /(View|Projection)(V\d+)?Run$/.test(name)),
+              scanner: scannerName,
+              register: (_, name, id) =>
+                ensureRegistered(net, { source: registryName("Workflow", name), id }),
+            }),
+          );
         directory = yield* inInit(object("DomainDirectory", directoryObject(net, random)));
 
         // A deploy's backfill: the host starts each new consumer's run and waits.
@@ -4031,7 +4062,7 @@ export const makePlatform = <R>(
                   announce.pipe(
                     Effect.andThen(
                       orComputed(
-                        unwrapDefects<ViewSnapshot>(namespace.getByName(key).read()),
+                        unwrapDefects<StoredViewSnapshot>(namespace.getByName(key).read()),
                         (result) => result.snapshot,
                         key,
                       ),
@@ -4082,9 +4113,21 @@ export const makePlatform = <R>(
             inInit(
               Effect.gen(function* () {
                 const cls = consumerClass("projection", projection.projectionName, kit.generation);
+                projectionClasses.set(projection.projectionName, cls);
+                projectionStreams.set(
+                  projection.projectionName,
+                  (
+                    (
+                      projection.definition as {
+                        readonly writes?: ReadonlyArray<{ readonly streamName: string }>;
+                      }
+                    ).writes ?? []
+                  ).map((stream) => `${stream.streamName}Stream`),
+                );
                 const namespace = yield* object(
                   cls,
                   projectionObject(kit, net, consumerPlans, random),
+                  { kind: "Projection", name: projection.projectionName },
                 );
                 consumers.set(cls, namespace);
                 consumers.set(
@@ -4108,7 +4151,10 @@ export const makePlatform = <R>(
           stream: (stream, kit) =>
             inInit(
               Effect.gen(function* () {
-                const namespace = yield* object(`${stream.streamName}Stream`, streamObject(kit));
+                const namespace = yield* object(
+                  `${stream.streamName}Stream`,
+                  streamObject(kit, net),
+                );
                 const read = (key: string) =>
                   unwrapDefects<StreamMeta>(namespace.getByName(key).read());
                 const after = (key: string, cursor: number) =>
@@ -4178,7 +4224,8 @@ export const makePlatform = <R>(
               Effect.gen(function* () {
                 const namespace = yield* object(
                   `${policy.policyName}Policy`,
-                  policyObject(kit, aging),
+                  policyObject(kit, aging, net),
+                  { kind: "Policy", name: policy.policyName },
                 );
                 return {
                   receive: (delivery) =>
@@ -4229,9 +4276,3 @@ export const multiplexedName = (model: string, name: string, key: string) =>
 /** A model's class name: `Billing.AccountAggregate`. */
 export const className = (modelName: string, name: string) =>
   `${modelName}.${name}`.replace(/[^A-Za-z0-9_.]/g, "_");
-
-/** Split a {@link multiplexedName} back into its class and key. */
-export const parseMultiplexedName = (name: string) => {
-  const slash = name.indexOf("/");
-  return slash < 0 ? undefined : { className: name.slice(0, slash), key: name.slice(slash + 1) };
-};

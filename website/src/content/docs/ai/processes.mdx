@@ -123,9 +123,17 @@ Each item has a `seq`. A client that reconnects passes the last one it saw and m
 session.events({ after: lastSeq });
 ```
 
-So a client needs no other call to know where a session stands. It reads `events`, and the stream tells it.
+A [hosted session](/ai/hosting) keeps its events in its own object, where `events` is read. From outside it, ask instead: see [Read a session from outside](/ai/hosting#read-a-session-from-outside). To read it in a browser, see [Connect a front end](/ai/front-end).
 
-To read this stream in a browser, see [Connect a front end](/ai/front-end).
+## Ask where a session stands
+
+`status` answers once, without a stream: whether the session is working, and what is queued. A session nobody sent anything is idle.
+
+```typescript
+const { status, queued } = yield* session.status;
+```
+
+It works from anywhere the client does, a hosted session's included.
 
 ## Read the transcript
 
@@ -138,6 +146,24 @@ const older = yield* session.history({ take: 50, order: "desc", after: page.next
 ```
 
 `next` is absent on the last page.
+
+## Delete a session
+
+`delete` removes a session and everything stored for it. Call it on the client, with the session's key:
+
+```typescript
+yield* research.delete("parser");
+```
+
+A session that is working is stopped first. Then its transcript, what is queued for it, who it acts as and its sandbox are removed from the harness's storage, on [every host](/ai/hosting).
+
+The key is then as if it was never used:
+
+```typescript
+const page = yield* research.get("parser").history(); // { items: [] }
+```
+
+A message sent to it starts a new session. Deleting a key nobody used does nothing, so a delete can be retried.
 
 ## A process has no output
 
@@ -162,6 +188,8 @@ export const TriageLive = Triage.toLayer({
 
 Code that yields `Triage` depends on the name alone: it never sees the prose, the tools or the models. `TriageLive` requires what its own prose mentions, and a second Layer with other words and other tools can replace it without touching that code.
 
+The name is also what a [Domain model](/ai/domain)'s policies use. Prose that mentions such a model's commands and views writes each mention as a thunk, `${() => Board.LabelIssue}`, because the model's files import the name: see [Break the cycle with thunks](/ai/domain#break-the-cycle-with-thunks).
+
 ## Run it
 
-A process names no harness. Where its Layers are provided, one more Layer says which coding agent runs it. See [Choose a harness](/ai/harnesses) and [Where sessions run](/ai/hosting).
+A process names no harness and no host. One Layer says which coding agent runs its sessions, and a host gives each session an instance of its own. See [Where sessions run](/ai/hosting) and [Choose a harness](/ai/harnesses).

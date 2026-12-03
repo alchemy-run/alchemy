@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { type Disk, type Intercept, simHost, type Stats } from "./sim-host.ts";
 
@@ -143,6 +144,11 @@ class BooksBefore extends Domain.Model("Books", {
   aggregates: [Ledger],
   views: [Totals],
 }) {}
+class BooksApi extends Domain.Api("BooksApi", {
+  model: BooksBefore,
+  commands: ["BookMany"],
+  views: ["Totals"],
+}) {}
 
 const sendOne = Effect.gen(function* () {
   const ledger = Ledger.ref("main");
@@ -233,6 +239,9 @@ class Imports extends Domain.Model("Imports", {
   projections: [LinesWriter],
   streams: [Lines],
 }) {}
+
+/** The ledger's command, sent the way a front end sends it. */
+class LedgerApi extends Domain.Api("LedgerApi", { model: Imports, commands: ["BookMany"] }) {}
 
 const importsOn = (platform: Layer.Layer<Domain.Platform, never, SecureRandom.SecureRandom>) =>
   Imports.layer(Layer.mergeAll(LinesWriterLive, AuditBookingsLive)).pipe(
@@ -391,7 +400,174 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
       { timeout: 60_000 },
     );
+
+    it.live(
+      `a command id sent again with another input fails with CommandIdReused, on ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const api = yield* LedgerApi.clientInProcess;
+          const ledgers = yield* Ledger;
+          const first = yield* api.BookMany({ id: "reused", count: 1 }, { commandId: "c-1" });
+          expect(first.version).toBe(1);
+
+          // The same input under the same id answers the first receipt.
+          expect(yield* api.BookMany({ id: "reused", count: 1 }, { commandId: "c-1" })).toEqual(
+            first,
+          );
+          // Built in another order, it is still the same input.
+          expect(yield* api.BookMany({ count: 1, id: "reused" }, { commandId: "c-1" })).toEqual(
+            first,
+          );
+
+          // Another input under that id applies nothing.
+          const reused = yield* api
+            .BookMany({ id: "reused", count: 5 }, { commandId: "c-1" })
+            .pipe(Effect.flip);
+          expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "c-1" });
+          expect(yield* ledgers.get("reused")).toEqual({ count: 1 });
+
+          // A new id applies the new input.
+          const next = yield* api.BookMany({ id: "reused", count: 5 }, { commandId: "c-2" });
+          expect(next.version).toBe(6);
+          expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
+
+          // The aggregate's own client checks the same way.
+          const direct = yield* ledgers
+            .send(new BookMany({ id: "reused", count: 2 }), { commandId: "c-2" })
+            .pipe(Effect.flip);
+          expect(direct).toMatchObject({ _tag: "CommandIdReused", commandId: "c-2" });
+          expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
+        }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
+      { timeout: 60_000 },
+    );
   }
+
+  for (const [name, platform] of [
+    ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
+    ["the in-memory platform", () => InMemory],
+  ] as const) {
+    it.live(
+      `a view's snapshot says which fact it reflects, on ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const ledger = Ledger.ref("positioned");
+          const totals = yield* Totals;
+          expect((yield* totals.snapshot(ledger)).position).toBeNull();
+          yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 2 }));
+          const receipt = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 1 }));
+          const atLeast = { stream: receipt.stream, version: receipt.version };
+          expect(yield* totals.snapshot(ledger, { atLeast })).toEqual({
+            state: { count: 3 },
+            cursor: 3,
+            position: { stream: "Ledger/positioned", seq: 3 },
+          });
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            BooksBefore.layer(Layer.empty).pipe(
+              Layer.provideMerge(platform()),
+              Layer.provideMerge(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        ),
+      { timeout: 60_000 },
+    );
+  }
+
+  for (const [name, platform] of [
+    ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
+    ["the in-memory platform", () => InMemory],
+  ] as const) {
+    it.live(
+      `each view watch frame says which fact it reflects, on ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const api = yield* BooksApi.clientInProcess;
+          const [empty] = yield* api.Totals.watch("watched-none").pipe(
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          expect(empty).toEqual({ state: null, cursor: 0, position: null });
+          const booked = yield* api.BookMany({ id: "watched", count: 2 });
+          yield* api.Totals.snapshot("watched", { atLeast: booked });
+          const watched = yield* api.Totals.watch("watched").pipe(
+            Stream.takeUntil((frame) => frame.position?.seq === 3),
+            Stream.runCollect,
+            Effect.timeout("15 seconds"),
+            Effect.forkChild,
+          );
+          yield* Effect.sleep("50 millis");
+          yield* api.BookMany({ id: "watched", count: 1 });
+          const frames = [...(yield* Fiber.join(watched))];
+          expect(frames[0]).toEqual({
+            state: { count: 2 },
+            cursor: 2,
+            position: { stream: "Ledger/watched", seq: 2 },
+          });
+          expect(frames.at(-1)).toEqual({
+            state: { count: 3 },
+            cursor: 3,
+            position: { stream: "Ledger/watched", seq: 3 },
+          });
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            BooksBefore.layer(Layer.empty).pipe(
+              Layer.provideMerge(platform()),
+              Layer.provideMerge(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        ),
+      { timeout: 60_000 },
+    );
+  }
+
+  it.live(
+    "a view's snapshot of a key stored before positions says none",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        const ledger = Ledger.ref("legacy");
+        const totals = yield* Totals;
+        const receipt = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 2 }));
+        const atLeast = { stream: receipt.stream, version: receipt.version };
+        expect((yield* totals.snapshot(ledger, { atLeast })).position).toEqual({
+          stream: "Ledger/legacy",
+          seq: 2,
+        });
+        // Drop each view key's position, as snapshots stored before it had.
+        for (const { data } of disk.objects.values()) {
+          const snapshot = data.get("snapshot") as { last?: unknown } | undefined;
+          if (snapshot?.last === undefined) continue;
+          const { last: _, ...older } = snapshot;
+          data.set("snapshot", older);
+        }
+        expect(yield* totals.snapshot(ledger, { atLeast })).toEqual({
+          state: { count: 2 },
+          cursor: 2,
+          position: null,
+        });
+        // The key's next fact records its position again.
+        const next = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 1 }));
+        expect(
+          (yield* totals.snapshot(ledger, {
+            atLeast: { stream: next.stream, version: next.version },
+          })).position,
+        ).toEqual({ stream: "Ledger/legacy", seq: 3 });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          BooksBefore.layer(Layer.empty).pipe(
+            Layer.provideMerge(
+              DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host),
+            ),
+            Layer.provideMerge(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
 
   it.live(
     "a stream's list reads only the page it returns",
@@ -687,6 +863,31 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         expect((yield* bookAs("c-1")).version).toBe(5);
         // Every index row left stands for a row that is still there.
         expect(keysIn(disk, "LedgerAggregate/main", ["aged:", "aged-at:"])).toHaveLength(4);
+      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "a scheduled command that ran is still reported as executed once its receipt is pruned",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      const now = { millis: T0 };
+      return Effect.gen(function* () {
+        const ledgers = yield* Ledger;
+        yield* ledgers.schedule(new BookMany({ id: "main", count: 1 }), {
+          after: "1 second",
+          commandId: "ran",
+        });
+        now.millis = T0 + 1000;
+        yield* eventually(() => ledgerRows(disk).some((key) => key.startsWith("receipt:")));
+        expect(yield* cancelledAgain("ran")).toMatchObject({ _tag: "AlreadyExecuted" });
+
+        // Thirty days on, a commit prunes the command's receipt.
+        now.millis = T0 + 31 * DAY;
+        yield* bookAs("c-1");
+        expect(ledgerRows(disk)).toEqual(["receipt:c-1"]);
+        expect(yield* cancelledAgain("ran")).toMatchObject({ _tag: "AlreadyExecuted" });
       }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
     },
     { timeout: 60_000 },

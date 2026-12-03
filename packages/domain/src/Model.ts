@@ -1,3 +1,4 @@
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,7 +16,7 @@ import { WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import * as CatchUp from "./CatchUp.ts";
-import type * as Command from "./Command.ts";
+import * as Command from "./Command.ts";
 import * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
 import {
@@ -30,6 +31,7 @@ import {
   UnvalidatedRead,
 } from "./DefinitionError.ts";
 import { type Filter, matches } from "./Filter.ts";
+import * as Implemented from "./Implemented.ts";
 import * as Kernel from "./Kernel.ts";
 import * as Key from "./Key.ts";
 import * as Mention from "./Mention.ts";
@@ -52,7 +54,7 @@ import {
   type StreamMeta,
   type StreamStore,
   type ViewEntry,
-  type ViewSnapshot,
+  type StoredViewSnapshot,
   type ViewStore,
   runDirectly,
   RunWait,
@@ -67,6 +69,7 @@ import * as Rewrite from "./Rewrite.ts";
 import * as Saga from "./Saga.ts";
 import type * as DomainStream from "./Stream.ts";
 import * as Telemetry from "./Telemetry.ts";
+import { isThunk, memo, type Thunk, withLateMembers } from "./Thunk.ts";
 import * as Vault from "./Vault.ts";
 import * as View from "./View.ts";
 import * as Watch from "./Watch.ts";
@@ -112,14 +115,44 @@ export class Internals extends Context.Service<
      *
      * "Applied" is what the view key's stored checkpoints say, so the
      * guarantee is only as strong as the platform's: see
-     * `ViewSnapshot.checkpoints` for what a platform with read replicas owes.
+     * `StoredViewSnapshot.checkpoints` for what a platform with read replicas owes.
      */
     readonly applied: (
       receipt: Aggregate.Receipt,
       options?: { readonly timeout?: Duration.Input },
     ) => Effect.Effect<void, View.ConsistencyTimeout>;
+    /**
+     * Where each policy, projection and saga this model runs was written: the
+     * `toLayer` call of the implementation its Layer holds, by `Kind:name`.
+     * `Verify` reads the code there.
+     */
+    readonly implemented: Implemented.Sites;
   }
 >()("alchemy/Domain/ModelInternals") {}
+
+/**
+ * The key a hosted model's {@link Internals} are also held under, by the
+ * model's name. A context holds one `Internals`, the last model hosted, and
+ * one of these for every model hosted in it.
+ */
+const internalsKey = (modelName: string) =>
+  Context.Service<Internals, Internals["Service"]>(`alchemy/Domain/ModelInternals/${modelName}`);
+
+/**
+ * The {@link Internals} of one model, whichever other models are hosted in
+ * the same context: an Api reads its own model's with it. Falls back to the
+ * context's `Internals` where they were provided on their own.
+ *
+ * @internal
+ */
+export const internalsOf = (model: {
+  readonly modelName: string;
+}): Effect.Effect<Internals["Service"], never, Internals> =>
+  Effect.map(Effect.context<Internals>(), (context) =>
+    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
+      Context.get(context, Internals),
+    ),
+  );
 
 /**
  * The entities that make up a Model.
@@ -552,6 +585,21 @@ type HandledBy<
  * }) {}
  * ```
  *
+ * ### Breaking an import cycle
+ * Give the members as a thunk when a member's file imports the model: a
+ * policy that holds an AI process whose prose mentions the model's
+ * commands. The thunk is read the first time the model is used, when both
+ * files have loaded. The model's type is the same; given directly, its
+ * members are checked as the file loads, so use a thunk only for a cycle.
+ *
+ * **Example:** A model whose policy holds a process that mentions it
+ * ```typescript
+ * export class Bank extends Domain.Model("Bank", () => ({
+ *   aggregates: [Account],
+ *   policies: [Assist],
+ * })) {}
+ * ```
+ *
  * ### Annotating models
  * The last argument is its annotations: data for what is built on the
  * model, read back as `X.annotations`. Add your own keys by augmenting
@@ -586,7 +634,7 @@ export const make = <
   const C extends ReadonlyArray<Compaction.Any> = readonly [],
 >(
   name: Name,
-  members: Members<A, V, P, J, S, G, Q, D, C>,
+  members: Thunk<Members<A, V, P, J, S, G, Q, D, C>>,
   annotations: Annotations = {},
 ): ModelClass<
   Name,
@@ -595,63 +643,99 @@ export const make = <
   ServableBy<A, V, S, Q, D>
 > &
   Mentions<ProvidedBy<A, V, J, S, G, D>, A, V, D> => {
-  const decisions = (members.decisions ?? []) as ReadonlyArray<Decision.Any>;
-  const definitions: Kernel.Definitions = {
-    aggregates: members.aggregates,
-    decisions,
-    views: members.views ?? [],
-    policies: members.policies ?? [],
-    projections: members.projections ?? [],
-    streams: members.streams ?? [],
-    queries: members.queries ?? [],
-    rewrites: members.rewrites ?? [],
-    compactions: members.compactions ?? [],
-  };
-  const model = class {
-    static readonly kind = "Model" as const;
-    static readonly annotations: Annotations = annotations;
-    static readonly modelName: Name = name;
-    static readonly definitions: Kernel.Definitions = definitions;
-    static readonly sagas: ReadonlyArray<Saga.Any> = members.sagas ?? [];
-    static readonly invariants = (members.invariants ?? {}) as {
-      readonly [name: string]: (model: never) => boolean;
+  /** Everything the model is made of, read from its members once. */
+  const read = memo(() => {
+    const given = membersOf();
+    const decisions = (given.decisions ?? []) as ReadonlyArray<Decision.Any>;
+    const definitions: Kernel.Definitions = {
+      aggregates: given.aggregates,
+      decisions,
+      views: given.views ?? [],
+      policies: given.policies ?? [],
+      projections: given.projections ?? [],
+      streams: given.streams ?? [],
+      queries: given.queries ?? [],
+      rewrites: given.rewrites ?? [],
+      compactions: given.compactions ?? [],
     };
-    static readonly eventually = (members.eventually ?? {}) as {
-      readonly [name: string]: (model: never) => boolean;
-    };
-    static readonly sometimes = (members.sometimes ?? {}) as {
-      readonly [name: string]: (model: never) => boolean;
-    };
-    static readonly relations = members.relations ?? {};
-    static readonly aggregates = definitions.aggregates;
-    static readonly decisions = decisions;
-    static readonly commands = [
+    const commands = [
       ...new Set([
-        ...definitions.aggregates.flatMap((aggregate) => aggregate.definition.commands),
+        ...given.aggregates.flatMap((aggregate) => aggregate.definition.commands),
         ...decisions.map((decision) => decision.command),
       ]),
     ];
-    static readonly views = definitions.views;
-    static readonly streams = definitions.streams;
-    static readonly queries: ReadonlyArray<Query.Any> = members.queries ?? [];
+    return { given, decisions, definitions, commands };
+  });
+  const membersOf = memo(members);
+  const inner = class {
+    static readonly kind = "Model" as const;
+    static readonly annotations: Annotations = annotations;
+    static readonly modelName: Name = name;
+    static get definitions(): Kernel.Definitions {
+      return read().definitions;
+    }
+    static get sagas(): ReadonlyArray<Saga.Any> {
+      return read().given.sagas ?? [];
+    }
+    static get invariants() {
+      return (read().given.invariants ?? {}) as {
+        readonly [name: string]: (model: never) => boolean;
+      };
+    }
+    static get eventually() {
+      return (read().given.eventually ?? {}) as {
+        readonly [name: string]: (model: never) => boolean;
+      };
+    }
+    static get sometimes() {
+      return (read().given.sometimes ?? {}) as {
+        readonly [name: string]: (model: never) => boolean;
+      };
+    }
+    static get relations() {
+      return read().given.relations ?? {};
+    }
+    static get aggregates() {
+      return read().given.aggregates;
+    }
+    static get decisions() {
+      return read().decisions;
+    }
+    static get commands() {
+      return read().commands;
+    }
+    static get views() {
+      return read().definitions.views;
+    }
+    static get streams() {
+      return read().definitions.streams;
+    }
+    static get queries(): ReadonlyArray<Query.Any> {
+      return read().given.queries ?? [];
+    }
     static layer<E, R>(
       handlers: Layer.Layer<HandledBy<P, J, G, Q, V, S, C>, E, R>,
       options?: LayerOptions,
     ) {
+      const { given, definitions } = read();
       return Layer.effectContext(
         build(
           name,
           definitions,
           handlers,
-          members.sagas ?? [],
-          members.queries ?? [],
+          given.sagas ?? [],
+          given.queries ?? [],
           Telemetry.resolve(options?.telemetry),
           options?.legacyData ?? true,
           options?.lazy ?? [],
         ),
       );
     }
-  } as unknown as ModelClass<
+  };
+  // Members given as a thunk are only known once read: so are the mentions.
+  const model = (isThunk(members)
+    ? withLateMembers(inner, () => mention())
+    : inner) as unknown as ModelClass<
     Name,
     ProvidedBy<A, V, J, S, G, D>,
     HandledBy<P, J, G, Q, V, S, C>,
@@ -659,37 +743,42 @@ export const make = <
   > &
     Mentions<ProvidedBy<A, V, J, S, G, D>, A, V, D>;
   // What a process mentions: each command, each aggregate (every command it
-  // takes) and each view, by name, on the model that hosts it.
-  const mentioned: ReadonlyArray<readonly [string, Mention.Entries]> = [
-    ...model.commands.map((command) => [command.tag, { commands: [command.tag] }] as const),
-    ...definitions.aggregates.map(
-      (aggregate) =>
-        [
-          aggregate.aggregateName,
-          { commands: aggregate.definition.commands.map((command) => command.tag) },
-        ] as const,
-    ),
-    ...definitions.views.map((view) => [view.viewName, { views: [view.viewName] }] as const),
-  ];
-  // A command, an aggregate or a view may share a name: one member gives them all.
-  const merged = new Map<string, Mention.Entries>();
-  for (const [member, entries] of mentioned) {
-    const before = merged.get(member);
-    merged.set(member, {
-      commands: [...(before?.commands ?? []), ...(entries.commands ?? [])],
-      views: [...(before?.views ?? []), ...(entries.views ?? [])],
-    });
-  }
-  for (const [member, entries] of merged) {
-    if (member in model) {
-      throw new DefinitionError({ reason: new ReservedMember({ model: name, member }) });
+  // takes) and each view, by name.
+  const mention = memo(() => {
+    const { given, commands } = read();
+    const mentioned: ReadonlyArray<readonly [string, Mention.Entries]> = [
+      ...commands.map((command) => [command.tag, { commands: [command.tag] }] as const),
+      ...given.aggregates.map(
+        (aggregate) =>
+          [
+            aggregate.aggregateName,
+            { commands: aggregate.definition.commands.map((command) => command.tag) },
+          ] as const,
+      ),
+      ...(given.views ?? []).map((view) => [view.viewName, { views: [view.viewName] }] as const),
+    ];
+    // A command, an aggregate or a view may share a name: one member gives them all.
+    const merged = new Map<string, Mention.Entries>();
+    for (const [member, entries] of mentioned) {
+      const before = merged.get(member);
+      merged.set(member, {
+        commands: [...(before?.commands ?? []), ...(entries.commands ?? [])],
+        views: [...(before?.views ?? []), ...(entries.views ?? [])],
+      });
     }
-    let mention: Mention.Mention<unknown, unknown> | undefined;
-    Object.defineProperty(model, member, {
-      enumerable: true,
-      get: () => (mention ??= Mention.of(model as unknown as Any, entries)),
-    });
-  }
+    for (const [member, entries] of merged) {
+      if (Reflect.has(inner, member)) {
+        throw new DefinitionError({ reason: new ReservedMember({ model: name, member }) });
+      }
+      let made: Mention.Mention<unknown, unknown> | undefined;
+      Object.defineProperty(inner, member, {
+        enumerable: true,
+        get: () => (made ??= Mention.of(model as unknown as Any, entries)),
+      });
+    }
+  });
+  // Members given directly are read now, so a mistake is reported when the module loads.
+  if (!isThunk(members)) mention();
   return model;
 };
 
@@ -1137,7 +1226,19 @@ const build = <A, E, R>(
       caughtUp.set(stream.streamName, caughtUpOf(stream));
     }
 
-    return Context.add(hosts, Internals, {
+    const implemented = new Map<string, Implemented.Site>();
+    for (const [kind, names] of [
+      ["Policy", definitions.policies.map((policy) => policy.policyName)],
+      ["Projection", definitions.projections.map((projection) => projection.projectionName)],
+      ["Saga", sagas.map((saga) => saga.sagaName)],
+    ] as const)
+      for (const name of names) {
+        const site = Implemented.find(implementations as Context.Context<never>, kind, name);
+        if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+      }
+
+    const internals: Internals["Service"] = {
+      implemented,
       kernel,
       aggregates: aggregateStores,
       views: viewStores,
@@ -1158,7 +1259,15 @@ const build = <A, E, R>(
             : history(platform, () => viewTarget(view.viewName)),
         })),
       ),
-    });
+    };
+    // Under the model's own name too: another model hosted beside this one
+    // replaces `Internals`, and an Api must still find its own model's.
+    const hosted = Context.add(
+      Context.add(hosts, Internals, internals),
+      internalsKey(modelName),
+      internals,
+    );
+    return hosted as typeof hosts;
   });
 
 /**
@@ -1334,13 +1443,26 @@ const aggregateClient = (
         // The span records a rejection as an outcome; the caller still fails with it.
         const result = yield* Effect.gen(function* () {
           const { id, meta } = yield* metaFor(target, command, options, false);
-          const encoded = yield* settle(yield* kernel.encodeCommand(aggregate, command));
-          const result = yield* store.send(id, encoded, meta);
+          const unsealed = yield* kernel.encodeCommand(aggregate, command);
+          // A caller that names the id gets its input checked. Fingerprint
+          // before sealing (a fresh IV per send), counting sealed values by subject.
+          const fingerprint =
+            options?.commandId !== undefined
+              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
+              : undefined;
+          const encoded = yield* settle(unsealed);
+          const result = yield* store.send(
+            id,
+            encoded,
+            fingerprint === undefined ? meta : { ...meta, fingerprint },
+          );
           yield* Effect.annotateCurrentSpan(
             "domain.outcome",
             result._tag === "Accepted"
               ? "accepted"
-              : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
+              : result._tag === "Reused"
+                ? "reused"
+                : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
           );
           return result;
         }).pipe(
@@ -1349,6 +1471,9 @@ const aggregateClient = (
             spanOptions(target),
           ),
         );
+        if (result._tag === "Reused") {
+          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+        }
         return result._tag === "Rejected"
           ? yield* Effect.fail(kernel.decodeRejection(aggregate, result.rejection))
           : yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
@@ -1564,7 +1689,7 @@ const decisionClient = (
 const decodeSnapshot = (
   kernel: Kernel.Kernel,
   view: View.Any,
-  snapshot: ViewSnapshot,
+  snapshot: StoredViewSnapshot,
 ): Option.Option<unknown> =>
   snapshot.state === null
     ? Option.none()
@@ -1665,6 +1790,7 @@ const viewHost = (
         Effect.map((snapshot) => ({
           state: Option.getOrNull(decodeSnapshot(kernel, view, snapshot)),
           cursor: snapshot.seq,
+          position: snapshot.last ?? null,
         })),
       ),
     waitFor: (key, where, options) =>
@@ -1972,7 +2098,7 @@ interface AppliedKey {
   readonly key: string;
   /** The position it had to reach on each source stream. */
   readonly streams: ReadonlyMap<string, number>;
-  readonly snapshot: ViewSnapshot;
+  readonly snapshot: StoredViewSnapshot;
   /** Its cursor before it applied them; `undefined` if it had when first read. */
   readonly before: number | undefined;
 }
@@ -2067,7 +2193,7 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
           only === undefined ? waits : [...waits].filter(([key]) => key === only),
           ([key, streams]) =>
             Effect.gen(function* () {
-              const missing = (snapshot: ViewSnapshot) =>
+              const missing = (snapshot: StoredViewSnapshot) =>
                 [...streams].find(([stream, seq]) => (snapshot.checkpoints[stream] ?? 0) < seq);
               const first = yield* viewStore.read(key);
               const unapplied = missing(first);
