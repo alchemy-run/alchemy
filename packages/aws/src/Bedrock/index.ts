@@ -28,6 +28,7 @@ export * from "./InvokeModelWithResponseStreamHttp.ts";
 export * from "./KnowledgeBase.ts";
 export * from "./LanguageModel.ts";
 export * from "./LanguageModelHttp.ts";
+export * from "./ModelInvocationLogging.ts";
 export * from "./ListIngestionJobs.ts";
 export * from "./ListIngestionJobsHttp.ts";
 export * from "./ListKnowledgeBaseDocuments.ts";

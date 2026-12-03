@@ -1,6 +1,6 @@
 ---
 title: Sandboxes
-description: AI.Sandboxes maps each conversation to a sandbox on E2B, Daytona, Modal, Boat or Archil, and AI.Sandbox gives a tool that conversation's files and shell.
+description: AI.Sandboxes maps each conversation to a sandbox on Boat, E2B, Daytona, Modal or Archil, and AI.Sandbox gives a tool that conversation's files and shell.
 ---
 
 import Tree from "../../../components/diagrams/Tree.astro";
@@ -53,6 +53,18 @@ yield* sandbox.writeFile("/home/user/repo/notes.md", "checked\n");
 
 A tool that uses `AI.Sandbox` makes its Layer require `AI.Sandboxes`. See [Tools](/ai/tools#work-in-the-sandbox).
 
+## Let the sandbox use a binding
+
+A model with a shell runs `git`, not your tool. To let a session's sandbox push to a repository, mention the binding in the [process](/ai/processes#mention-a-binding):
+
+```typescript
+`
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+`
+```
+
+Every command of that process's sessions then runs with what the binding gives: for git, configuration in the command's environment that sends the repository's GitHub URL through a [gateway](/ai/sandbox-gateway#an-agents-sandbox). It is read again for each command, a tool's own `sandbox.exec` included, and nothing is written to the sandbox's disk.
+
 ## Say where sandboxes run
 
 `@alchemy.run/ai` has an `AI.Sandboxes` Layer for each platform, as its own import. Give it the image sandboxes start from:
@@ -61,26 +73,62 @@ A tool that uses `AI.Sandbox` makes its Layer require `AI.Sandboxes`. See [Tools
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
 
-export const Sandbox = AIBoat.Sandboxes(Boat.Snapshot("Base", { run: ["git --version"] }));
+const Base = Boat.Snapshot("Base", {
+  run: ["git --version"],
+});
+
+export const Sandbox = AIBoat.Sandboxes(Base);
 ```
 
 The snapshot is declared with the Layer, so the deploy builds it, and every sandbox starts from it. The platform's package is an optional peer of `@alchemy.run/ai`: install the one you use.
 
 ## Use another platform
 
-Every platform's Layer has the same shape, so changing platform changes two imports and the image:
+Every platform's Layer has the same shape, so changing platform changes the imports, the image and the Layer it goes to:
 
-```diff lang="typescript"
+```diff lang="typescript" title="src/Sandbox.ts"
 -import * as AIBoat from "@alchemy.run/ai/Boat";
 -import * as Boat from "@alchemy.run/boat";
 +import * as AIE2B from "@alchemy.run/ai/E2B";
 +import * as E2B from "@alchemy.run/e2b";
 
--export const Sandbox = AIBoat.Sandboxes(Boat.Snapshot("Base", { run: ["git --version"] }));
-+export const Sandbox = AIE2B.Sandboxes(E2B.Template("Base", { image: "node:22-bookworm" }));
+-const Base = Boat.Snapshot("Base", {
+-  run: ["git --version"],
+-});
++const Base = E2B.Template("Base", {
++  image: "node:22-bookworm",
++});
+
+-export const Sandbox = AIBoat.Sandboxes(Base);
++export const Sandbox = AIE2B.Sandboxes(Base);
 ```
 
-Nothing in the harness or its tools changes. See [Sandbox platforms](/ai/sandbox-platforms) for E2B, Daytona, Modal, Boat and Archil, and [Build your own](/ai/custom-sandboxes) for a platform that isn't there or a Layer that works differently.
+Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal) and [Archil](/ai/archil). For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
+
+## Build the image from another resource
+
+Each Layer takes the image as a declaration or as an Effect that returns one. Use an Effect when the image is built from another resource, such as a repository to clone:
+
+```typescript title="src/Sandbox.ts"
+import * as AIBoat from "@alchemy.run/ai/Boat";
+import * as Boat from "@alchemy.run/boat";
+import * as Output from "alchemy/Output";
+import * as Effect from "effect/Effect";
+import { Repo } from "./Repo.ts";
+
+const Checkout = Effect.gen(function* () {
+  const repo = yield* Repo;
+  return yield* Boat.Snapshot("Checkout", {
+    run: [Output.interpolate`git clone ${repo.cloneUrl} ~/repo`],
+  });
+});
+
+export const Sandbox = AIBoat.Sandboxes(Checkout);
+```
+
+## What the image needs
+
+Pi installs its daemon in each new sandbox. The image needs `sh`, `curl`, `tar`, `sha512sum`, `base64`, `dd` and `mkfifo`, and the sandbox needs to reach `registry.npmjs.org` for that install. OpenCode installs nothing: its coding tools run `bash`, `grep` and `base64`. `node:22-bookworm` has them all, and so does Boat's own image.
 
 ## Keys
 

@@ -14,9 +14,10 @@ import type {
   SessionEvent,
   SessionPage,
 } from "@alchemy.run/ai/Harness";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
+import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
   callTool,
   parametersJsonSchema,
@@ -89,6 +90,13 @@ export interface HarnessOptions<
   readonly cwd?: string;
   /** OpenCode's own configuration (`opencode.json`), merged under what the harness sets. */
   readonly config?: Readonly<Record<string, unknown>>;
+  /**
+   * What the sandboxes of sessions are given, by the start of the session's
+   * name. `OpenCode.HarnessLive` sets it from the bindings each process
+   * mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
 
 /** What a prompt runs with. Unset fields keep the session's, then the harness's. */
@@ -806,19 +814,23 @@ export const Harness = <
       const cwd = options.cwd;
       const at = (path: string) =>
         cwd === undefined || path.startsWith("/") ? path : `${cwd.replace(/\/+$/, "")}/${path}`;
-      return {
-        exec: (command, execOptions) =>
-          Effect.flatMap(open, (sandbox) =>
-            sandbox.exec(command, {
-              ...(cwd === undefined ? {} : { cwd }),
-              ...execOptions,
-            }),
-          ),
-        readFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readFile(at(path))),
-        readTextFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readTextFile(at(path))),
-        writeFile: (path, content) =>
-          Effect.flatMap(open, (sandbox) => sandbox.writeFile(at(path), content)),
-      };
+      // Every command runs with what the session's process was granted.
+      return granting(
+        {
+          exec: (command, execOptions) =>
+            Effect.flatMap(open, (sandbox) =>
+              sandbox.exec(command, {
+                ...(cwd === undefined ? {} : { cwd }),
+                ...execOptions,
+              }),
+            ),
+          readFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readFile(at(path))),
+          readTextFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readTextFile(at(path))),
+          writeFile: (path, content) =>
+            Effect.flatMap(open, (sandbox) => sandbox.writeFile(at(path), content)),
+        },
+        grantsOf(options.grants ?? [], session),
+      );
     };
 
     /** OpenCode's id for each session, and the session each id is. */

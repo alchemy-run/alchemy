@@ -59,6 +59,7 @@ import {
 } from "./Entity.ts";
 import {
   HasNoPool,
+  InstanceDatabase,
   InstanceSockets,
   InstanceStorage,
   makeNamespace,
@@ -603,9 +604,15 @@ export const layerObjectHost = <PoolReq>(
         // A Durable Object's storage has Cloudflare's input gate already, so it
         // doesn't go through this one: a transaction's callback runs in a
         // fiber of its own, which this gate would hold behind the transaction.
-        const storage: ObjectStorage = Option.isSome(native)
-          ? native.value
-          : objectStorage(yield* sql, `${name}/${id}`, gate);
+        const [storage, database] = Option.isSome(native)
+          ? ([native.value, undefined] as const)
+          : yield* Effect.map(sql, (client) => {
+              const object = `${name}/${id}`;
+              return [
+                objectStorage(client, object, gate),
+                { kind: "postgres", sql: client, object } as const,
+              ] as const;
+            });
         const instanceScope = yield* Scope.Scope;
         const wakes = yield* objects.client;
         const callbacks = storageCallbacks(storage, {
@@ -661,6 +668,10 @@ export const layerObjectHost = <PoolReq>(
         const record = yield* build.pipe(
           Effect.provideService(ObjectState, state),
           Effect.provide(callbacks.callbacks),
+          // The rows beside the instance's, where the pool gives it no object of its own.
+          database === undefined
+            ? (effect) => effect
+            : Effect.provideService(InstanceDatabase, database),
         );
         return objects.of({
           Call: ({ payload }) =>
