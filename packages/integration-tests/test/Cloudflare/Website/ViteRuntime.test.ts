@@ -148,6 +148,7 @@ const deploySite = (stack: Test.ScratchStack, mode: Mode, options: { domain?: st
             EXTERNAL_WORKFLOW: Cloudflare.Workflow(`ViteRuntimeExternal${mode}`, {
               className: "MyWorkflow",
               scriptName: workerB.workerName,
+              workflowName: workerB.env.MY_WORKFLOW.workflowName,
             }),
             NAMED_ENTRYPOINT: Cloudflare.WorkerEntrypoint("NamedEntrypoint"),
             LEGACY_ENTRYPOINT: Cloudflare.WorkerEntrypoint("legacy"),
