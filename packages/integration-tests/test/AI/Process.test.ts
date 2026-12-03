@@ -3,6 +3,7 @@ import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Pi from "@alchemy.run/pi";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Alchemy from "alchemy";
 import * as Binding from "alchemy/Binding";
 import {
   CapabilityGraph,
@@ -12,7 +13,6 @@ import {
   reach,
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
-import * as RequestContext from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
@@ -629,7 +629,7 @@ describe("AI.Process", { tags: ["unit"] }, () => {
 // ---------------------------------------------------------------- acting for someone
 
 /** Who a session works for: the user's own request context. */
-class Customer extends RequestContext.make<Customer>()("Test/Customer", Schema.String) {}
+class Customer extends Alchemy.RequestContext<Customer>()("Test/Customer", Schema.String) {}
 class Unauthenticated extends Schema.TaggedError<Unauthenticated>()("Unauthenticated", {}) {}
 /** Says who is calling. With no Layer where the process runs, the session's `as` answers it. */
 class Session extends RpcMiddleware.Service<Session, { provides: Customer }>()("Test/Session", {

@@ -1,7 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as RequestContext from "alchemy/RequestContext";
+import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -60,7 +60,7 @@ export const OperatorLive = Operator.toLayer({
 `;
 
 /** Who a session works for. */
-export class Customer extends RequestContext.make<Customer>()("Test/Customer", Schema.String) {}
+export class Customer extends Alchemy.RequestContext<Customer>()("Test/Customer", Schema.String) {}
 
 export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()("Unauthenticated", {}) {}
 

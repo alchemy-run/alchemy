@@ -61,11 +61,11 @@ export class RequestContextError extends Data.TaggedError("RequestContextError")
  *
  * **Example:** The current actor, and the middleware that provides it
  * ```typescript
- * import * as RequestContext from "alchemy/RequestContext";
+ * import * as Alchemy from "alchemy";
  * import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
  * import * as Schema from "effect/Schema";
  *
- * export class Customer extends RequestContext.make<Customer>()("Shop/Customer", Schema.String) {}
+ * export class Customer extends Alchemy.RequestContext<Customer>()("Shop/Customer", Schema.String) {}
  *
  * export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()(
  *   "Unauthenticated",

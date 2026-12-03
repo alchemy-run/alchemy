@@ -12,13 +12,13 @@ Take one small app: a shop's support agent that can refund a customer's orders.
 A **request context** is a Context service with a schema. The schema is what lets a session keep it between calls and across restarts.
 
 ```typescript title="src/Customer.ts"
-import * as RequestContext from "alchemy/RequestContext";
+import * as Alchemy from "alchemy";
 import * as Schema from "effect/Schema";
 
-export class Customer extends RequestContext.make<Customer>()("Shop/Customer", Schema.String) {}
+export class Customer extends Alchemy.RequestContext<Customer>()("Shop/Customer", Schema.String) {}
 ```
 
-`Domain.RequestContext` is the same thing, so a Domain model and its agents share one declaration.
+`Domain.RequestContext` is the same constructor, so a Domain model and its agents share one declaration.
 
 ## 2. Declare the middleware that says who is calling
 
