@@ -3,7 +3,7 @@
  * scripted model that needs no network: its reply lists every user message
  * of the conversation it was sent, so a reply shows what the harness kept.
  *
- * - `Recorder` keeps its conversations with `PiCluster.EntityStorage`, in the entity's rows.
+ * - `Recorder` keeps its conversations in the storage the host's suite gives it.
  * - `Forgetful` keeps them with `Pi.MemoryStorage`, in the runner's memory: the control.
  *
  * Routes:
@@ -14,7 +14,6 @@
  */
 import * as AI from "@alchemy.run/ai";
 import * as Pi from "@alchemy.run/pi";
-import * as PiCluster from "@alchemy.run/pi/EffectCluster";
 import { LanguageModel, Response } from "effect/ai";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -75,19 +74,20 @@ const ForgetfulPrompted = Forgetful.toLayer({ description: "Say what you heard."
 
 const ModelLive = AI.DefaultModel(Scripted).pipe(Layer.provideMerge(ScriptedLive));
 
-/** Each process on a harness of its own, with its own storage. */
-export const ProcessesLive = Layer.mergeAll(
-  RecorderPrompted.pipe(
-    Layer.provide(ModelLive),
-    Layer.provide(Layer.fresh(Pi.HarnessLive)),
-    Layer.provide(PiCluster.EntityStorage),
-  ),
-  ForgetfulPrompted.pipe(
-    Layer.provide(ModelLive),
-    Layer.provide(Layer.fresh(Pi.HarnessLive)),
-    Layer.provide(Pi.MemoryStorage),
-  ),
-);
+/** Each process on a harness of its own: the Recorder on `storage`, the Forgetful in memory. */
+export const processesLive = (storage: Layer.Layer<Pi.Storage>) =>
+  Layer.mergeAll(
+    RecorderPrompted.pipe(
+      Layer.provide(ModelLive),
+      Layer.provide(Layer.fresh(Pi.HarnessLive)),
+      Layer.provide(storage),
+    ),
+    ForgetfulPrompted.pipe(
+      Layer.provide(ModelLive),
+      Layer.provide(Layer.fresh(Pi.HarnessLive)),
+      Layer.provide(Pi.MemoryStorage),
+    ),
+  );
 
 /** The routes, over whichever host runs the sessions. */
 export const app = Effect.gen(function* () {

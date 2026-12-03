@@ -5,9 +5,9 @@
 import * as Docker from "@alchemy.run/docker";
 import * as Cluster from "@alchemy.run/effect-cluster";
 import * as Effect from "effect/Effect";
+import { app } from "../processes.ts";
 import { PiDatabase } from "./cluster.ts";
 import PiClusterLive from "./live.ts";
-import { app } from "./processes.ts";
 
 export default class PiClusterFront extends Docker.Service<PiClusterFront>()(
   "ClusterPiFront",

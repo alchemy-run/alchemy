@@ -6,7 +6,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { app } from "../effect-cluster/processes.ts";
+import { app } from "../processes.ts";
 import PiGeneration from "./generation.ts";
 import PiObjectSessions from "./live.ts";
 

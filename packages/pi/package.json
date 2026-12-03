@@ -31,6 +31,7 @@
     ".": "./src/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
     "./EffectCluster": "./src/EffectCluster/index.ts",
+    "./Rivet": "./src/Rivet/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -53,6 +54,12 @@
         "bun": "./src/EffectCluster/index.ts",
         "worker": "./src/EffectCluster/index.ts",
         "default": "./lib/EffectCluster/index.js"
+      },
+      "./Rivet": {
+        "types": "./lib/Rivet/index.d.ts",
+        "bun": "./src/Rivet/index.ts",
+        "worker": "./src/Rivet/index.ts",
+        "default": "./lib/Rivet/index.js"
       },
       "./internal/*": null,
       "./*": {
@@ -81,6 +88,7 @@
   "devDependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/rivet": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
@@ -89,6 +97,7 @@
   "peerDependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/rivet": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
@@ -97,6 +106,9 @@
       "optional": true
     },
     "@alchemy.run/effect-cluster": {
+      "optional": true
+    },
+    "@alchemy.run/rivet": {
       "optional": true
     }
   }

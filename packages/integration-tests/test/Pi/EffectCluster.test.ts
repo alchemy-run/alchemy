@@ -12,7 +12,7 @@ import { ChildProcess } from "effect/process";
 import * as Schedule from "effect/Schedule";
 import { ensureDockerSwarm, publishedUrl } from "../Docker/Runtime.ts";
 import PiClusterFront from "./fixtures/effect-cluster/front.ts";
-import { SLOW, SLOW_MILLIS } from "./fixtures/effect-cluster/processes.ts";
+import { SLOW, SLOW_MILLIS } from "./fixtures/processes.ts";
 
 const testOptions = { providers: Layer.mergeAll(Docker.providers(), Cluster.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
