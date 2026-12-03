@@ -223,6 +223,17 @@ export interface ProcessClient<As = never> {
   ) => Effect.Effect<void, HarnessError, RuntimeContext>;
   /** The session with this key. Nothing runs until it is used. */
   readonly get: (key: string) => Session;
+  /**
+   * Delete the session with this key: stop the turn that is running, then
+   * remove everything stored for it. Its transcript, what is queued for it,
+   * who it acts as and its sandbox are gone from the harness's storage.
+   *
+   * The key is then as if it was never used: its `history` is empty and its
+   * `status` idle, and a message sent to it starts a new session (one that
+   * acts as someone must be started again). Deleting a key nobody used does
+   * nothing, so a retried delete is harmless.
+   */
+  readonly delete: (key: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
 }
 
 /** What a process is made of. */
@@ -960,6 +971,16 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           // Stored before the session is given anything, so its first tool call finds it.
           if (as !== undefined) yield* engine.values.put(`as:${id}`, JSON.stringify(as));
         }),
+      delete: (key: string) =>
+        Effect.gen(function* () {
+          const engine = yield* harness.open;
+          const session = yield* sessionOf(key);
+          if (!(yield* session.exists)) return;
+          // Who it acts as goes first: a delete that fails halfway is run
+          // again, and finds the session to learn the id from.
+          if (needsStart()) yield* engine.values.delete(`as:${yield* session.open()}`);
+          yield* session.delete;
+        }),
       get: (key: string): Session => ({
         send: (text, options) =>
           Effect.flatMap(started(key), (session) => session.send(text, options)),
@@ -1072,6 +1093,7 @@ const hostedAs = (name: string): Hosted => {
         status: () => answer(session.status),
         history: (options?: HistoryOptions) => answer(session.history(options)),
         exists: () => answer(service["~exists"]?.(key) ?? Effect.succeed(true)),
+        delete: () => answer(service.delete(key)),
       };
     },
     client: (remote, local): ProcessService<any> => {
@@ -1115,6 +1137,7 @@ const hostedAs = (name: string): Hosted => {
               }),
             );
           }),
+        delete: (key: string) => sure(call<void>(key, "delete")),
         get: (key: string): Session => ({
           send: (text, options) => call(key, "send", text, wireOptions(options)),
           steer: (text, options) => call(key, "steer", text, wireOptions(options)),
@@ -1179,6 +1202,16 @@ const hostedAs = (name: string): Hosted => {
  *
  * yield* engineer.get("task-7").send("Rename the config flag.");
  * const reply = yield* engineer.get("task-7").prompt("Also update the docs.");
+ * ```
+ *
+ * **Example:** Deleting a session and its transcript
+ * ```typescript
+ * const engineer = yield* Engineer;
+ *
+ * // Stops the session if it is working, then removes what is stored for it.
+ * yield* engineer.delete("task-7");
+ *
+ * const page = yield* engineer.get("task-7").history(); // { items: [] }
  * ```
  *
  * Yielded like this, a session lives wherever the process's Layer was

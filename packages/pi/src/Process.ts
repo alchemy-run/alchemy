@@ -313,6 +313,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                       }),
                     { items: [] },
                   ),
+                delete: Effect.mapError(harness.deleteConversation(name), failed),
               };
             },
           }),

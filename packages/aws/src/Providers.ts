@@ -45,6 +45,7 @@ import { AwsAuth } from "./AuthProvider.ts";
 import * as AutoScaling from "./AutoScaling/index.ts";
 import * as B2BI from "./B2BI/index.ts";
 import * as Backup from "./Backup/index.ts";
+import * as BackupExternal from "./BackupExternal/index.ts";
 import * as BackupSearch from "./BackupSearch/index.ts";
 import * as Batch from "./Batch/index.ts";
 import * as BCMDataExports from "./BCMDataExports/index.ts";
@@ -371,6 +372,9 @@ export const providers = () =>
         Backup.BackupPlan,
         Backup.BackupSelection,
         Backup.BackupVault,
+        Backup.LocalBackupVault,
+        BackupExternal.Appliance,
+        BackupExternal.ResourceProvider,
         BackupSearch.ExportJob,
         BackupSearch.SearchJob,
         Batch.ComputeEnvironment,
@@ -843,6 +847,7 @@ export const providers = () =>
         QuickSight.DataSource,
         RAM.Permission,
         RAM.ResourceShare,
+        RDS.Branch,
         RDS.DBCluster,
         RDS.DBClusterEndpoint,
         RDS.DBClusterParameterGroup,
@@ -1002,6 +1007,7 @@ export const providers = () =>
         XRay.Group,
         XRay.ResourcePolicy,
         XRay.SamplingRule,
+        XRay.TransactionSearch,
       ]),
       (collection) =>
         Effect.map(captureAwsEnvironment, (environment) =>
@@ -1551,6 +1557,7 @@ export const providers = () =>
           flociDual(QuickSight.Dashboard, () => QuickSight.DashboardProvider()),
           flociDual(QuickSight.DataSet, () => QuickSight.DataSetProvider()),
           flociDual(QuickSight.DataSource, () => QuickSight.DataSourceProvider()),
+          flociDual(RDS.Branch, () => RDS.BranchProvider()),
           flociDual(RDS.DBClusterEndpoint, () => RDS.DBClusterEndpointProvider()),
           flociDual(RDS.DBClusterParameterGroup, () => RDS.DBClusterParameterGroupProvider()),
           flociDual(RDS.DBCluster, () => RDS.DBClusterProvider()),
@@ -1632,6 +1639,7 @@ export const providers = () =>
           flociDual(XRay.Group, () => XRay.GroupProvider()),
           flociDual(XRay.ResourcePolicy, () => XRay.ResourcePolicyProvider()),
           flociDual(XRay.SamplingRule, () => XRay.SamplingRuleProvider()),
+          flociDual(XRay.TransactionSearch, () => XRay.TransactionSearchProvider()),
           flociDual(Bedrock.Agent, () => Bedrock.AgentProvider()),
           flociDual(Bedrock.AgentAlias, () => Bedrock.AgentAliasProvider()),
           flociDual(Bedrock.DataSource, () => Bedrock.DataSourceProvider()),
@@ -1667,6 +1675,11 @@ export const providers = () =>
           flociDual(Backup.BackupVault, () => Backup.BackupVaultProvider()),
           flociDual(Backup.BackupPlan, () => Backup.BackupPlanProvider()),
           flociDual(Backup.BackupSelection, () => Backup.BackupSelectionProvider()),
+          flociDual(Backup.LocalBackupVault, () => Backup.LocalBackupVaultProvider()),
+          flociDual(BackupExternal.Appliance, () => BackupExternal.ApplianceProvider()),
+          flociDual(BackupExternal.ResourceProvider, () =>
+            BackupExternal.ResourceProviderProvider(),
+          ),
           flociDual(BackupSearch.SearchJob, () => BackupSearch.SearchJobProvider()),
           flociDual(BackupSearch.ExportJob, () => BackupSearch.ExportJobProvider()),
           flociDual(BCMDataExports.Export, () => BCMDataExports.ExportProvider()),
