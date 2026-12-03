@@ -140,16 +140,6 @@ const assignmentsOf = (principalId: string) =>
         subscriptionId,
         _filter: `principalId eq '${principalId}'`,
       }),
-    ).pipe(
-      // The list lags new assignments by a few seconds.
-      Effect.repeat({
-        schedule: Schedule.spaced("5 seconds"),
-        until: (all) =>
-          Array.from(all).some(
-            (a) => !/\/storageaccounts\/[^/]+$/.test(a.properties?.scope?.toLowerCase() ?? ""),
-          ),
-        times: 24,
-      }),
     );
     return Array.from(assignments).filter(
       (a) => !/\/storageaccounts\/[^/]+$/.test(a.properties?.scope?.toLowerCase() ?? ""),
@@ -430,7 +420,15 @@ describe(
         Effect.gen(function* () {
           const outputs = yield* stack;
           expect(outputs.principalId).toMatch(/^[0-9a-f-]{36}$/);
-          const grants = yield* grantsOf(outputs.principalId!).pipe(Effect.provide(azure));
+          // The list lags new assignments by a few seconds.
+          const grants = yield* grantsOf(outputs.principalId!).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (found) => found.some((grant) => grant.startsWith("backup/action")),
+              times: 24,
+            }),
+            Effect.provide(azure),
+          );
           const id = (value: string | undefined) => value!.toLowerCase();
           const read = id(outputs.readId);
           const write = id(outputs.writeId);
@@ -471,7 +469,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (assignments) => assignments.length === 0,
-        times: 12,
+        times: 24,
       }),
     );
     expect(remaining.map((a) => a.properties?.scope)).toEqual([]);

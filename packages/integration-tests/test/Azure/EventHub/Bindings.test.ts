@@ -166,18 +166,11 @@ const receivedEvent = (id: string) =>
 const assignmentsOf = (principalId: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    // Every page (a filtered list can answer an empty first page with a
-    // `nextLink`), polled: the list lags new assignments by a few seconds.
+    // Every page: a filtered list can answer an empty first page with a `nextLink`.
     const assignments = yield* Stream.runCollect(
       authorization.ListRoleAssignmentForSubscription.items({
         subscriptionId,
         _filter: `principalId eq '${principalId}'`,
-      }),
-    ).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("5 seconds"),
-        until: (all) => all.length > 0,
-        times: 24,
       }),
     );
     return Array.from(assignments).map(
@@ -330,8 +323,14 @@ describe("Event Hubs bindings on an Azure Function", { tags: ["provider:azure", 
           expect(principalId).toMatch(/^[0-9a-f-]{36}$/);
           const hub = hubId.toLowerCase();
           const basicHub = basicHubId.toLowerCase();
-          const onHubs = (yield* assignmentsOf(principalId)).filter((a) =>
-            a.includes("/eventhubs/"),
+          // The list lags new assignments by a few seconds.
+          const onHubs = yield* assignmentsOf(principalId).pipe(
+            Effect.map((all) => all.filter((a) => a.includes("/eventhubs/"))),
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (found) => found.length >= 3,
+              times: 24,
+            }),
           );
           expect(onHubs.sort()).toEqual(
             [
@@ -369,7 +368,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (assignments) => assignments.length === 0,
-        times: 12,
+        times: 24,
       }),
     );
     expect(remaining).toEqual([]);

@@ -1,5 +1,7 @@
+import { Retry as AzureRetry } from "@distilled.cloud/azure/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
+import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -349,6 +351,9 @@ const azureLive = Layer.mergeAll(
   Credentials.fromAuthProvider(),
   Credentials.graphFromAuthProvider(),
 ).pipe(
+  // Retry throttling (Storage's write limits, a busy server farm) and other
+  // transient errors with the shared deploy policy.
+  Layer.provideMerge(Layer.succeed(AzureRetry, DeployRetry.policy)),
   Layer.provideMerge(AzureAuth),
   Layer.provideMerge(ProfileStoreLive),
   Layer.provideMerge(CredentialsStoreLive),
