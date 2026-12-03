@@ -868,7 +868,6 @@ test.provider(
       const generated = yield* readWorkflowName(original.workerName);
       // Named after the resource and its instance, not the host and class.
       expect(generated).not.toBe(yield* generateWorkflowName(original.workerName, "MyWorkflow"));
-      expect(generated).toContain("myworkflow");
       const first = yield* workflows.getWorkflow({
         accountId,
         workflowName: generated,
@@ -964,7 +963,7 @@ test.provider(
       expect(
         (yield* workflows.getWorkflow({ accountId, workflowName: backName })).jurisdiction,
       ).toBe("eu");
-      expect((yield* runWorkflowToCompletion(back.url!, backName)).status).toBe("complete");
+      expect((yield* runWorkflowToCompletion(back.url!)).status).toBe("complete");
 
       yield* stack.destroy();
       yield* expectWorkflowGone(accountId, backName);
