@@ -612,7 +612,15 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
       Effect.gen(function* () {
         const outputs = yield* stack;
         expect(outputs.principalId).toMatch(/^[0-9a-f-]{36}$/);
-        const grants = yield* grantsOf(outputs.principalId!).pipe(Effect.provide(azure));
+        const grants = yield* grantsOf(outputs.principalId!).pipe(
+          // The role-assignment list trails new assignments.
+          Effect.repeat({
+            schedule: Schedule.spaced("5 seconds"),
+            until: (listed) => listed.length > 0,
+            times: 36,
+          }),
+          Effect.provide(azure),
+        );
         const account = outputs.accountId.toLowerCase();
         expect(grants).toEqual(
           [
@@ -637,7 +645,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             .sort(),
         );
       }),
-      { timeout: 120_000 },
+      { timeout: 300_000 },
     );
   });
 });

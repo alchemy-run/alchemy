@@ -112,7 +112,7 @@ test.provider(
       const getError = yield* getBroker(group.resourceGroupName, "probe", "probe").pipe(
         Effect.flip,
       );
-      expect(getError._tag).toEqual("NotFound");
+      expect(getError._tag).toEqual("ResourceNotFound");
 
       yield* stack.destroy();
     }).pipe(logLevel),

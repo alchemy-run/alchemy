@@ -212,6 +212,17 @@ export const WorkspaceRoleAssignmentProvider = () =>
           roleAssignmentId: output.roleAssignmentId,
           scope: output.scope,
         })
-        .pipe(Effect.catchTag("RoleAssignmentNotFound", () => Effect.void));
+        .pipe(
+          Effect.catchTag("RoleAssignmentNotFound", () => Effect.void),
+          // The workspace firewall no longer admits the deployer: the rule
+          // that did is typically removed in the same destroy. The assignment
+          // cannot be removed from here; it goes with its workspace, and a
+          // failure would strand the workspace and everything under it.
+          Effect.catchTag("SynapseClientIpNotAllowed", (error) =>
+            Effect.logWarning(
+              `Synapse role assignment ${output.roleAssignmentId} on ${output.workspaceName} left in place: ${error.message}`,
+            ),
+          ),
+        );
     }),
   });

@@ -480,7 +480,17 @@ describe(
           Effect.gen(function* () {
             const outputs = yield* stack;
             expect(outputs.principalId).toMatch(/^[0-9a-f-]{36}$/);
-            const { grants } = yield* grantsOf(outputs.principalId!, outputs.hostStorageAccount);
+            const { grants } = yield* grantsOf(
+              outputs.principalId!,
+              outputs.hostStorageAccount,
+            ).pipe(
+              // The role-assignment list trails new assignments.
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: ({ grants }) => grants.length > 0,
+                times: 36,
+              }),
+            );
             const id = (value: string) => value.toLowerCase();
             const ids = outputs.tableIds;
             const reader = `${TS}/entities/read,${TS}/read`;
@@ -506,7 +516,7 @@ describe(
               ].sort(),
             );
           }),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

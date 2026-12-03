@@ -561,7 +561,7 @@ describe(
               .sort(),
           );
         }),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

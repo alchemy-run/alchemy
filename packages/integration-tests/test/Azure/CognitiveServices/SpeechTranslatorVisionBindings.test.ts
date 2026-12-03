@@ -223,13 +223,22 @@ describe(
         // The first call waits out the cold start, so every role is assigned.
         expectOk(yield* call("TranslateText", { to: ["de"], body: [{ text: "Hi" }] }));
         // A filtered assignment list trails new assignments by seconds.
-        const { grants } = yield* grantsOf(principalId!).pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("5 seconds"),
-            until: ({ grants }) => grants.length >= 14,
-            times: 24,
-          }),
-        );
+        const { grants } = yield* grantsOf(principalId!)
+          .pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: ({ grants }) => grants.length >= 14,
+              times: 24,
+            }),
+          )
+          .pipe(
+            // The role-assignment list trails new assignments.
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: ({ grants }) => grants.length > 0,
+              times: 36,
+            }),
+          );
         const on = (account: keyof typeof accounts, actions: string[]) =>
           actions.map((action) => `${action} ${accounts[account].id.toLowerCase()}`);
         expect(grants).toEqual(

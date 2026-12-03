@@ -579,7 +579,14 @@ describe(
         "assigns exactly each binding's permissions on its queue or account",
         Effect.gen(function* () {
           const outputs = yield* stack;
-          const { grants } = yield* grantsOf(outputs.principalId!, outputs.hostStorageAccount);
+          const { grants } = yield* grantsOf(outputs.principalId!, outputs.hostStorageAccount).pipe(
+            // The role-assignment list trails new assignments.
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: ({ grants }) => grants.length > 0,
+              times: 36,
+            }),
+          );
           const ids = outputs.queueIds;
           const at = (scope: string, ...permissions: string[]) =>
             `${scope.toLowerCase()} ${permissions.sort().join(",")}`;
@@ -616,7 +623,7 @@ describe(
             ].sort(),
           );
         }),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

@@ -610,7 +610,14 @@ describe(
         "assigns exactly each binding's permissions on its filesystem or account",
         Effect.gen(function* () {
           const outputs = yield* stack;
-          const { grants } = yield* grantsOf(outputs.principalId!, outputs.hostStorageAccount);
+          const { grants } = yield* grantsOf(outputs.principalId!, outputs.hostStorageAccount).pipe(
+            // The role-assignment list trails new assignments.
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: ({ grants }) => grants.length > 0,
+              times: 36,
+            }),
+          );
           const at = (scope: string, ...permissions: string[]) =>
             `${scope.toLowerCase()} ${permissions.sort().join(",")}`;
           const ids = outputs.ids;
@@ -669,7 +676,7 @@ describe(
             ].sort(),
           );
         }).pipe(Effect.provide(azure)),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },

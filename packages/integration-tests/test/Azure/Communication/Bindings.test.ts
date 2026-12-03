@@ -992,13 +992,22 @@ describe(
           const out = yield* stack;
           const scope = out.communicationServiceId.toLowerCase();
           // The role-assignment list trails new assignments.
-          const { grants } = yield* grantsOf(out.principalId!).pipe(
-            Effect.repeat({
-              schedule: Schedule.spaced("5 seconds"),
-              until: ({ grants }) => grants.filter((g) => g.startsWith(`${scope} `)).length >= 2,
-              times: 36,
-            }),
-          );
+          const { grants } = yield* grantsOf(out.principalId!)
+            .pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: ({ grants }) => grants.filter((g) => g.startsWith(`${scope} `)).length >= 2,
+                times: 36,
+              }),
+            )
+            .pipe(
+              // The role-assignment list trails new assignments.
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: ({ grants }) => grants.length > 0,
+                times: 36,
+              }),
+            );
           const R = "Microsoft.Communication/CommunicationServices/Read";
           const W = "Microsoft.Communication/CommunicationServices/Write";
           // Email, SMS, and Rooms share Read+Write; Identity has Write only;
@@ -1007,7 +1016,7 @@ describe(
             [`${scope} ${R},${W}`, `${scope} ${W}`].sort(),
           );
         }),
-        { timeout: 120_000 },
+        { timeout: 300_000 },
       );
     });
   },
