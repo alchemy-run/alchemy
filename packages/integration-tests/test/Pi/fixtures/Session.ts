@@ -12,6 +12,7 @@ import { Fast } from "./models.ts";
 import {
   Add,
   AddLive,
+  codemodePrograms,
   codemodeSection,
   GlobLive,
   SaveNote,
@@ -136,6 +137,11 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         section: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);
           return codemodeSection((yield* conversation.context).messages) ?? null;
+        }),
+        /** The programs the model sent the `codemode` tool. */
+        programs: Effect.fn(function* (name: string) {
+          const conversation = yield* harness.conversationByName(name);
+          return codemodePrograms((yield* conversation.context).messages);
         }),
         toolResults: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);

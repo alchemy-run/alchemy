@@ -7,7 +7,7 @@ import * as Core from "../core/index.ts";
 import type { NodeServeHtmlHandling, NodeServeNotFoundHandling } from "../core/NodeServe.ts";
 import { make as makeVite, type ViteBuildConfig } from "../vite/Vite.ts";
 
-/** The name of the plugin `@effect/ui/html/HtmlServerVite` returns. */
+/** The name of the plugin `effect/ui/html/HtmlServerVite` returns. */
 export const HTML_SERVER_PLUGIN_NAME = "effect-ui-html-server";
 
 /** The marker `HtmlServer.document` replaces with a rendered page. */
