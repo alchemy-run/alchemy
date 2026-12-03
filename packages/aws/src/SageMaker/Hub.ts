@@ -17,7 +17,8 @@ export class HubUnexpectedResponse extends Data.TaggedError("HubUnexpectedRespon
 export interface HubProps {
   /**
    * Name of the hub, unique in the account and region. Up to 63 letters,
-   * numbers and hyphens. Changing it replaces the hub.
+   * numbers and hyphens, not starting with "SageMaker". Changing it replaces
+   * the hub.
    * @default ${app}-${stage}-${id}
    */
   name?: string;
@@ -121,8 +122,16 @@ export interface HubLookup {
  */
 export const Hub = Resource<Hub>("AWS.SageMaker.Hub");
 
+/**
+ * SageMaker reserves hub names that start with "SageMaker" (an app named
+ * `SageMakerEvals` generates one), so a generated name that would is prefixed.
+ */
 const createHubName = (id: string, props: { name?: string | undefined }) =>
-  props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 63 });
+  props.name
+    ? Effect.succeed(props.name)
+    : createPhysicalName({ id, maxLength: 59 }).pipe(
+        Effect.map((name) => (/^sagemaker/i.test(name) ? `hub-${name}` : name)),
+      );
 
 const readHub = Effect.fn(function* (name: string) {
   const described = yield* sagemaker

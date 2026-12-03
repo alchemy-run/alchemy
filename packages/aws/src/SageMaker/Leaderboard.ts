@@ -113,7 +113,9 @@ export interface LeaderboardLookup {
 /**
  * A SageMaker leaderboard, which ranks candidates (such as your models) by
  * the evaluation metrics added to them. Add candidates with
- * `AWS.SageMaker.LeaderboardCandidate`.
+ * `AWS.SageMaker.LeaderboardCandidate`, or from a runtime with
+ * `AWS.SageMaker.AddCandidate`. Destroying the leaderboard deletes every
+ * candidate on it.
  *
  * ### Creating Leaderboards
  * **Example:** Basic Leaderboard
@@ -216,8 +218,8 @@ const fetchLeaderboardTags = Effect.fn(function* (arn: string) {
 });
 
 // DeleteLeaderboard fails with ConflictException while the leaderboard still
-// has candidates. The engine deletes this stack's candidates first; the
-// bounded retry covers the moment between their delete and this one.
+// has candidates. Delete removes them first; the bounded retry covers the
+// moment before the deletes are visible.
 // Explicitly typed so Retry.Return's conditional type never reaches
 // declaration emit (it would widen AWS.providers() to unknown downstream).
 const retryWhileHasCandidates = <A, E extends { readonly _tag: string }, R>(
@@ -339,6 +341,21 @@ export const LeaderboardProvider = () =>
           return attrs;
         }),
         delete: Effect.fn(function* ({ output }) {
+          // Candidates the runtime added (AddCandidate) are the leaderboard's
+          // data, and it can't be deleted while it has any. Declared
+          // LeaderboardCandidates are already gone: the engine deletes them
+          // first.
+          yield* sagemaker.listCandidates.items({ LeaderboardArn: output.leaderboardArn }).pipe(
+            EffectStream.runForEach((candidate) =>
+              sagemaker
+                .deleteCandidate({
+                  LeaderboardArn: output.leaderboardArn,
+                  CandidateId: candidate.CandidateId,
+                })
+                .pipe(Effect.catchTag("ResourceNotFound", () => Effect.void)),
+            ),
+            Effect.catchTag("ResourceNotFound", () => Effect.void),
+          );
           yield* retryWhileHasCandidates(
             sagemaker.deleteLeaderboard({ Arn: output.leaderboardArn }),
           ).pipe(Effect.catchTag("ResourceNotFound", () => Effect.void));
