@@ -82,6 +82,7 @@
     "./CostAndUsageReport": "./src/CostAndUsageReport/index.ts",
     "./CostExplorer": "./src/CostExplorer/index.ts",
     "./CredentialBroker": "./src/CredentialBroker/index.ts",
+    "./CustomerProfiles": "./src/CustomerProfiles/index.ts",
     "./DataBrew": "./src/DataBrew/index.ts",
     "./DataExchange": "./src/DataExchange/index.ts",
     "./DataSync": "./src/DataSync/index.ts",
@@ -520,6 +521,11 @@
         "types": "./lib/CredentialBroker/index.d.ts",
         "bun": "./src/CredentialBroker/index.ts",
         "default": "./lib/CredentialBroker/index.js"
+      },
+      "./CustomerProfiles": {
+        "types": "./lib/CustomerProfiles/index.d.ts",
+        "bun": "./src/CustomerProfiles/index.ts",
+        "default": "./lib/CustomerProfiles/index.js"
       },
       "./DataBrew": {
         "types": "./lib/DataBrew/index.d.ts",
