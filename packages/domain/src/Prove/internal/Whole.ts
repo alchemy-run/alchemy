@@ -61,10 +61,29 @@ export interface Subject {
     recorded: ReadonlyArray<{
       readonly agg: string;
       readonly id: V;
+      /** The state the step left it in. */
+      readonly state: V;
       readonly events: ReadonlyArray<V>;
     }>,
     at: { readonly now: V; readonly commandId: V },
-  ) => Value.Eval<ReadonlyArray<Slot>>;
+  ) => Value.Eval<Followed>;
+  /**
+   * The commands callers can send, by tag: set where every other command is
+   * sent only by a policy reacting to an event, and `follow` runs those
+   * reactions. A step is then one of these with everything that reacts to it,
+   * and a command only a policy sends is no step by itself: it is taken where
+   * the policy sends it, and nowhere else.
+   */
+  readonly callers?: ReadonlySet<string>;
+}
+
+/** What following a step's events came to. */
+export interface Followed {
+  readonly slots: ReadonlyArray<Slot>;
+  /** Each instance the step touched, as the reactions left it: its state, and what they recorded on it. */
+  readonly instances: ReadonlyArray<{ readonly state: V; readonly events: ReadonlyArray<V> }>;
+  /** Why the reactions are not followed to their end: the step proves nothing. */
+  readonly stopped: string | undefined;
 }
 
 /** A view a proof follows. */
@@ -454,6 +473,12 @@ const across = Effect.fn(function* (
   return undefined;
 });
 
+/** What following a step came to, or the end of the proof of it where it was not followed to its end. */
+const reacted = (subject: Subject, followed: Followed): Value.Eval<Followed> =>
+  followed.stopped === undefined
+    ? Effect.succeed(followed)
+    : Effect.fail(Value.notTranslated(Paths.siteOf(subject.model), followed.stopped));
+
 /** An instance in any state its aggregate's rules allow, with any events behind it. */
 const existing = (interpreter: Interpreter, agg: Agg, label: string): Value.Eval<Inst> =>
   Effect.gen(function* () {
@@ -701,77 +726,102 @@ export const rows = Effect.fn(function* (
           }),
       })),
       ...subject.aggs.flatMap((agg) =>
-        agg.commands.map((command) => ({
-          by: `${agg.name}.${command.tag}`,
+        agg.commands
+          .filter((command) => subject.callers?.has(command.tag) ?? true)
+          .map((command) => ({
+            by: `${agg.name}.${command.tag}`,
+            step: (run: Value.Run) =>
+              Effect.gen(function* () {
+                const inst = yield* existing(interpreter, agg, "it");
+                const version = run.constant("version", "Int");
+                run.assume(`(>= ${version.text} 0)`);
+                const stepped = yield* Paths.step(
+                  interpreter,
+                  agg.definition,
+                  command,
+                  inst.state,
+                  { _tag: "Term", term: version },
+                  "",
+                  { id: inst.id },
+                );
+                if (stepped.applied._tag !== "Changed") return undefined;
+                const events = stepped.applied.events;
+                const after: Inst = { ...inst, state: stepped.applied.state, recorded: events };
+                if (!subject.follow)
+                  return { before: [inst], after: [after], others: true, slots: [] };
+                const followed = yield* reacted(
+                  subject,
+                  yield* subject.follow(
+                    [{ agg: agg.name, id: inst.id, state: after.state, events }],
+                    stepped.inputs,
+                  ),
+                );
+                return {
+                  before: [inst],
+                  after: [after].map((one, index) => ({
+                    ...one,
+                    state: followed.instances[index]!.state,
+                    recorded: [...one.recorded, ...followed.instances[index]!.events],
+                  })),
+                  others: true,
+                  slots: followed.slots,
+                };
+              }),
+          })),
+      ),
+      ...subject.decisions
+        .filter((impl) => subject.callers?.has(impl.command.tag) ?? true)
+        .map((impl) => ({
+          by: impl.command.tag,
           step: (run: Value.Run) =>
             Effect.gen(function* () {
-              const inst = yield* existing(interpreter, agg, "it");
-              const version = run.constant("version", "Int");
-              run.assume(`(>= ${version.text} 0)`);
-              const stepped = yield* Paths.step(
+              const { read, slotOf } = Induction.reader(interpreter, impl, run);
+              const stepped = yield* Paths.decided(
                 interpreter,
-                agg.definition,
-                command,
-                inst.state,
-                { _tag: "Term", term: version },
+                impl.definition,
+                impl.command,
                 "",
-                { id: inst.id },
+                slotOf,
               );
-              if (stepped.applied._tag !== "Changed") return undefined;
-              const events = stepped.applied.events;
+              const applied = stepped.applied;
+              if (applied._tag !== "Changed") return undefined;
+              const before = stepped.slots.map((slot, index): Inst => ({
+                agg: read.find((one) => one.slot === slot)!.cls.aggregateName,
+                id: slot.id,
+                state: slot.state,
+                recorded: [],
+                history: `the events of read${index + 1}`,
+                given: `what read${index + 1} gave`,
+              }));
+              const after = before.map((inst, index) => {
+                const part = applied.parts.find((part) => part.slot === index);
+                return part ? { ...inst, state: part.state, recorded: part.events } : inst;
+              });
+              if (!subject.follow) return { before, after, others: true, slots: [] };
+              const followed = yield* reacted(
+                subject,
+                yield* subject.follow(
+                  after.map((inst) => ({
+                    agg: inst.agg,
+                    id: inst.id,
+                    state: inst.state,
+                    events: inst.recorded,
+                  })),
+                  stepped.inputs,
+                ),
+              );
               return {
-                before: [inst],
-                after: [{ ...inst, state: stepped.applied.state, recorded: events }],
+                before,
+                after: after.map((one, index) => ({
+                  ...one,
+                  state: followed.instances[index]!.state,
+                  recorded: [...one.recorded, ...followed.instances[index]!.events],
+                })),
                 others: true,
-                slots: subject.follow
-                  ? yield* subject.follow([{ agg: agg.name, id: inst.id, events }], stepped.inputs)
-                  : [],
+                slots: followed.slots,
               };
             }),
         })),
-      ),
-      ...subject.decisions.map((impl) => ({
-        by: impl.command.tag,
-        step: (run: Value.Run) =>
-          Effect.gen(function* () {
-            const { read, slotOf } = Induction.reader(interpreter, impl, run);
-            const stepped = yield* Paths.decided(
-              interpreter,
-              impl.definition,
-              impl.command,
-              "",
-              slotOf,
-            );
-            const applied = stepped.applied;
-            if (applied._tag !== "Changed") return undefined;
-            const before = stepped.slots.map((slot, index): Inst => ({
-              agg: read.find((one) => one.slot === slot)!.cls.aggregateName,
-              id: slot.id,
-              state: slot.state,
-              recorded: [],
-              history: `the events of read${index + 1}`,
-              given: `what read${index + 1} gave`,
-            }));
-            return {
-              before,
-              after: before.map((inst, index) => {
-                const part = applied.parts.find((part) => part.slot === index);
-                return part ? { ...inst, state: part.state, recorded: part.events } : inst;
-              }),
-              others: true,
-              slots: subject.follow
-                ? yield* subject.follow(
-                    applied.parts.map((part) => ({
-                      agg: before[part.slot]!.agg,
-                      id: before[part.slot]!.id,
-                      events: part.events,
-                    })),
-                    stepped.inputs,
-                  )
-                : [],
-            };
-          }),
-      })),
     ];
     // The rules are proved together: each is taken to hold before a step along with the
     // others, and one that some step does not keep is taken away from what the rest

@@ -57,7 +57,8 @@ it.effect(
         failed.report.rules.map((rule) => [rule.name, rule.standing]),
       );
       expect(standing).toEqual({
-        "Shop.OnlyBigOrdersAreHeld": "checked",
+        // Only the policy holds an order, and only one the view said was big.
+        "Shop.OnlyBigOrdersAreHeld": "proved",
         // What the view holds of an order is the order's total: each command keeps the two level.
         "Shop.SpendIsTheTotal": "proved",
         "Shop.NoOrderIsBig": "broken",

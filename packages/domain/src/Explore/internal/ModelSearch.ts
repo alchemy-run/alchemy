@@ -4439,13 +4439,18 @@ const searchWith = Effect.fn(function* (
     // from any model the rules allow. It counts where every aggregate's own rules are
     // proved, since the proof starts each instance from a state they allow.
     const stateful = located.views.filter((view) => view.kind === "view" && view.stateful);
-    const wholeRows =
+    /** Whether a proof follows the policies: there are some, each one is read, and no saga waits. */
+    const canReact =
+      policies.length > 0 &&
+      located.sagas.length === 0 &&
+      skipped.size === 0 &&
+      located.skipped.length === 0;
+    let reacting_ = canReact;
+    const wholeOf = (names: ReadonlyArray<string>) =>
       located.rules.definition && aggs.every(settled)
-        ? yield* Whole.rows(solver, proving, {
+        ? Whole.rows(solver, proving, {
             model: located.rules.definition,
-            names: Paths.invariantNames(located.rules.definition).filter(
-              (name) => !provedRelations.has(name),
-            ),
+            names,
             lemmas: Paths.invariantNames(located.rules.definition).filter((name) =>
               provedRelations.has(name),
             ),
@@ -4467,6 +4472,16 @@ const searchWith = Effect.fn(function* (
                 return ast ? Symbolic.symbolic(ast, name, run) : Value.undef;
               },
             })),
+            // Every command a caller cannot send is sent by a policy, where there are no sagas
+            // and none was left out: a step is then a caller's command with what reacts to it.
+            ...(reacting_
+              ? {
+                  callers: new Set([
+                    ...externals.map(({ command }) => command.tag),
+                    ...decided.map((decision) => decision.command.tag),
+                  ]),
+                }
+              : {}),
             // The events go to the views as a sequence gives them: by the same code, in the proof's run.
             follow: (recorded, at) =>
               Effect.gen(function* () {
@@ -4476,11 +4491,12 @@ const searchWith = Effect.fn(function* (
                 anyModel = [];
                 const slots = anyModel;
                 return yield* Effect.gen(function* () {
-                  for (const one of recorded) {
+                  for (const [index, one] of recorded.entries()) {
                     const agg = aggs.find((agg) => agg.name === one.agg)!;
+                    sequence.instances.push({ agg, id: one.id, state: one.state, version: 0 });
                     sequence.trail.push({
                       agg,
-                      instance: 0,
+                      instance: index,
                       command: agg.commands[0]!,
                       label: "",
                       inputs: {
@@ -4500,7 +4516,21 @@ const searchWith = Effect.fn(function* (
                       step: undefined,
                       pending: [],
                     });
-                    for (const event of one.events)
+                    const entry = sequence.trail.length - 1;
+                    for (const [nth, event] of one.events.entries()) {
+                      // The policies that react to it, where the proof follows them.
+                      const cls = event._tag === "Obj" ? event.brand?.cls : undefined;
+                      if (reacting_)
+                        for (const policy of policies)
+                          if (policy.from === agg.cls && policy.on.includes(cls))
+                            sequence.queue.push({
+                              policy,
+                              source: Value.obj({ aggregate: Value.str(agg.name), id: one.id }),
+                              id: one.id,
+                              event,
+                              parent: entry,
+                              key: `${entry}/${nth}/${policy.name}`,
+                            });
                       for (const view of located.views)
                         if (view.sources.has(agg.cls))
                           yield* fold(
@@ -4509,17 +4539,49 @@ const searchWith = Effect.fn(function* (
                             Value.obj({ aggregate: Value.str(agg.name), id: one.id }),
                             Value.undef,
                             event,
-                            sequence.trail.length - 1,
+                            entry,
                           );
+                    }
                   }
-                  return slots.map((slot) => ({
-                    view: slot.view.name,
-                    key: slot.key,
-                    before: slot.state,
-                    after: sequence.views.find(
-                      (held) => held.view === slot.view && held.key === slot.key,
-                    )?.state,
-                  }));
+                  const first = sequence.trail.length;
+                  if (reacting_) yield* drain();
+                  else sequence.queue.length = 0;
+                  // What the proof has no model for: a reaction that reaches an instance in a
+                  // state it does not know, and one that leaves something to happen later.
+                  const stopped = !reacting_
+                    ? undefined
+                    : sequence.instances.length > recorded.length
+                      ? "a policy sends a command to an instance the step did not touch"
+                      : sequence.timers.length > 0
+                        ? "a policy schedules a command for later"
+                        : sequence.unsettled
+                          ? "the policies were still reacting after the most reactions followed"
+                          : undefined;
+                  return {
+                    slots: slots.map((slot) => ({
+                      view: slot.view.name,
+                      key: slot.key,
+                      before: slot.state,
+                      after: sequence.views.find(
+                        (held) => held.view === slot.view && held.key === slot.key,
+                      )?.state,
+                    })),
+                    instances: recorded.map((_, index) => ({
+                      state: sequence.instances[index]!.state,
+                      events: sequence.trail
+                        .slice(first)
+                        .flatMap((entry) =>
+                          entry.decided
+                            ? entry.decided.parts.flatMap((part) =>
+                                part.instance === index ? part.events : [],
+                              )
+                            : entry.instance === index && entry.applied._tag === "Changed"
+                              ? entry.applied.events
+                              : [],
+                        ),
+                    })),
+                    stopped,
+                  };
                 }).pipe(
                   Effect.ensuring(
                     Effect.sync(() => {
@@ -4531,8 +4593,26 @@ const searchWith = Effect.fn(function* (
                 );
               }),
           })
-        : [];
-    for (const row of wholeRows) if (row.proved) provedRelations.add(row.name);
+        : Effect.succeed([]);
+    // First with each caller's command and what reacts to it as one step. A rule that way
+    // leaves unproved is tried with every command a step by itself and no reaction followed:
+    // more steps than happen, so what they all keep is kept.
+    const together = yield* wholeOf(
+      located.rules.definition
+        ? Paths.invariantNames(located.rules.definition).filter(
+            (name) => !provedRelations.has(name),
+          )
+        : [],
+    );
+    for (const row of together) if (row.proved) provedRelations.add(row.name);
+    reacting_ = false;
+    const apart = canReact
+      ? yield* wholeOf(together.filter((row) => !row.proved).map((row) => row.name))
+      : [];
+    for (const row of apart) if (row.proved) provedRelations.add(row.name);
+    const wholeRows = together.map(
+      (row) => apart.find((other) => other.name === row.name && other.proved) ?? row,
+    );
 
     let open: Array<Open> = [nothing];
     let complete = 0;
@@ -4705,6 +4785,13 @@ const searchWith = Effect.fn(function* (
       )
         atStart.add(name);
 
+    // A proof says a rule holds of every sequence. A sequence that breaks one it proved
+    // means the proof is wrong, and the report says so before anything else.
+    for (const [name, story] of ruled)
+      if (story && provedRelations.has(name))
+        disagreements.add(
+          `${name} is proved for every sequence, and a sequence of ${story.length} commands breaks it: the proof is wrong`,
+        );
     const found: Found = {
       ...(shared ? { shared } : {}),
       shares: ranIn,

@@ -148,3 +148,38 @@ export class ShopApi extends Domain.Api("ShopApi", {
   streams: [],
   queries: [],
 }) {}
+
+/** Whenever an order is placed, hold it: big or not. */
+export class Grab extends Domain.Policy("Grab", { from: Order, on: [OrderPlaced] }) {}
+
+export const GrabLive = Grab.toLayer(
+  Effect.gen(function* () {
+    const orders = yield* Order;
+    return Effect.fn(function* ({ source }) {
+      yield* orders
+        .send(new Hold({ id: source.id }))
+        .pipe(Effect.catchTag("NotPlaced", () => Effect.void));
+    });
+  }),
+);
+
+/** The same shop, with a policy that holds every order: the rule that only big ones are held is false. */
+export class Hasty extends Domain.Model("Hasty", {
+  aggregates: [Order],
+  views: [Spend],
+  policies: [Grab],
+  invariants: {
+    OnlyBigOrdersAreHeld: (shop) =>
+      shop.Order.every(
+        (order) => order.state._tag !== "Placed" || !order.state.held || order.state.total >= BIG,
+      ),
+  },
+}) {}
+
+export class HastyApi extends Domain.Api("HastyApi", {
+  model: Hasty,
+  commands: ["Place"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}

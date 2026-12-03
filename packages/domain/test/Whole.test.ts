@@ -7,7 +7,7 @@ import type * as Model from "../src/Model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Post, PostApi } from "./fixtures/Parcel.model.ts";
 import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
-import { Shop, ShopApi } from "./fixtures/Shop.model.ts";
+import { Hasty, HastyApi, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Leaky, LeakyApi, Tills, TillsApi } from "./fixtures/Till.model.ts";
 import {
   Forgetting,
@@ -240,9 +240,31 @@ it.effect(
       const shop = yield* rules(Shop, ShopApi, "Shop");
       // What the view holds of an order is the order's total.
       expect(shop["Shop.SpendIsTheTotal"]).toMatchObject({ standing: "proved" });
+      // No caller holds an order: only the policy does, and only one the view said was big.
+      // A step is a caller's command with what reacts to it.
+      expect(shop["Shop.OnlyBigOrdersAreHeld"]).toMatchObject({ standing: "proved" });
       // No order is big, and none is held: a sequence places a big one, and holds it.
       expect(shop["Shop.NoOrderIsBig"]).toMatchObject({ standing: "broken" });
       expect(shop["Shop.NoOrderIsHeld"]).toMatchObject({ standing: "broken" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule a policy breaks is broken, where the same rule of a policy that keeps it is proved",
+  () =>
+    Effect.gen(function* () {
+      // This policy holds every order it sees placed, small ones too.
+      const hasty = yield* rules(Hasty, HastyApi, "Shop");
+      expect(hasty["Hasty.OnlyBigOrdersAreHeld"]).toMatchObject({ standing: "broken" });
+      // And no proof said otherwise: a rule proved and broken at once is reported as a disagreement.
+      const report = yield* Verify.report(Hasty, {
+        source: new URL("./fixtures/Shop.model.ts", import.meta.url),
+        apis: [HastyApi],
+        depth: 2,
+        walks: { count: 0 },
+      }).pipe(Effect.provide(NodeServices.layer));
+      expect(report.explored.disagreements).toEqual([]);
     }),
   120_000,
 );
