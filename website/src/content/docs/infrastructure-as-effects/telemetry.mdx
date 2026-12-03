@@ -78,6 +78,24 @@ for metrics) headers for you — see
 [Tutorial Part 6](/cloudflare/tutorial/part-6) for the end-to-end
 walkthrough.
 
+[`AWS.CloudWatch.Telemetry`](/aws/observability/opentelemetry) sends to
+CloudWatch's OTLP endpoints. It has no header to bind: CloudWatch wants
+each request signed with the runtime's AWS identity, so it passes a
+`signer` instead. Only the signer's name is bound at deploy time; the
+runtime registers the signing function when it starts, and every
+export request to that destination is signed after its url and headers
+are set:
+
+```typescript
+Alchemy.Telemetry.layerOtlp({
+  traces: { url: tracesUrl },
+  signer: { name: "aws-sigv4", sign: signRequest },
+})
+```
+
+A destination whose signer the runtime never registered is not sent at
+all, rather than sent unsigned.
+
 For a manually-configured backend — a url and an API key — resolve
 the secret with `Config` in the layer's constructor and pass it as a header.
 The `Config` read binds the value at deploy time, and because it is
@@ -220,6 +238,8 @@ settings for you.
   telemetry to Axiom end to end
 - [Observability](/testing/observability) — provision the receiving
   end (datasets, tokens, monitors, alarms) as resources
+- [OpenTelemetry on AWS](/aws/observability/opentelemetry) —
+  `AWS.CloudWatch.Telemetry`, signed export to CloudWatch
 - [Native Workers tracing](/cloudflare/observability/workers-tracing) —
   `Cloudflare.Telemetry()`, Effect spans in the Cloudflare waterfall
 - [Ship Worker telemetry to Axiom](/cloudflare/observability/axiom-observability) —
