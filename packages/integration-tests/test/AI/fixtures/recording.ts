@@ -61,6 +61,7 @@ export const recording = () => {
         values: {
           get: (key) => Effect.sync(() => values.get(key)),
           put: (key, value) => Effect.sync(() => void values.set(key, value)),
+          delete: (key) => Effect.sync(() => void values.delete(key)),
         },
         toolName: (tool) => `rec_${toolName(tool)}`,
         session: (name, options) => {
@@ -137,6 +138,7 @@ export const recording = () => {
                   ...(all.length > items.length && last !== undefined ? { next: last.seq } : {}),
                 };
               }),
+            delete: Effect.sync(() => void sessions.delete(name)),
           };
         },
       };

@@ -1,6 +1,7 @@
 export * from "./ApplyPendingMaintenanceAction.ts";
 export * from "./ApplyPendingMaintenanceActionHttp.ts";
 export * from "./Aurora.ts";
+export * from "./Branch.ts";
 export * from "./Connect.ts";
 export * from "./ConnectHttp.ts";
 export * from "./CopyDBClusterSnapshot.ts";
