@@ -35,6 +35,18 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     );
   });
 
+  it("lays a lake out for each warehouse it has a dialect for", () => {
+    for (const dialect of ["trino", "clickhouse", "bigquery", "redshift", "snowflake"] as const) {
+      const statements = Lake.ddl(Bank, dialect);
+      expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS");
+      expect(statements.some((s) => s.startsWith("CREATE OR REPLACE VIEW"))).toBe(true);
+    }
+    // BigQuery quotes a name with backticks, and names the kind of UNION.
+    const bigquery = Lake.ddl(Bank, "bigquery").join("\n");
+    expect(bigquery).toContain("CREATE OR REPLACE VIEW `overdrawn`");
+    expect(bigquery).not.toMatch(/UNION (?!DISTINCT|ALL)/);
+  });
+
   it.effect("a computed class is a view anyone can query", () =>
     Effect.gen(function* () {
       const store = yield* Bank.Store;

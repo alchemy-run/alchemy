@@ -1,6 +1,6 @@
 ---
 title: Data warehouse
-description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in BigQuery, Redshift or ClickHouse, and the same tables and class views are views the warehouse answers over it.
+description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in BigQuery, Redshift, ClickHouse or Snowflake, and the same tables and class views are views the warehouse answers over it.
 ---
 
 import Records from "../../../components/diagrams/Records.astro";
@@ -106,6 +106,30 @@ export const BankStore = Lake.EngineStore(BankOntology).pipe(
 ```
 
 It needs ClickHouse 26.11 or later: the views read their outer row from inside a subquery, which earlier versions refuse.
+
+## Snowflake
+
+`OntologySnowflake.Engine` is the engine on Snowflake, over its SQL API, signed in with a programmatic access token:
+
+```typescript title="src/BankStore.ts"
+import * as OntologySnowflake from "@alchemy.run/ontology/Snowflake";
+
+export const BankStore = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(
+    OntologySnowflake.Engine({
+      account: "acme-prod",
+      token: Config.Redacted("SNOWFLAKE_TOKEN"),
+      warehouse: "COMPUTE_WH",
+      database: "BANK",
+      schema: "PUBLIC",
+    }),
+  ),
+);
+```
+
+:::caution
+This engine has not yet been run against Snowflake. Every other warehouse needed a change that only its own server showed, so run the store cases against your account before relying on it.
+:::
 
 ## Query it with plain SQL
 

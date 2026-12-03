@@ -27,9 +27,17 @@ import type { Terms } from "./Vocabulary.ts";
  * The SQL dialects an ontology compiles to. `postgres` and `sqlite` keep
  * tables that are updated in place. The rest read a table that is only
  * appended to: `trino` is what Athena, Trino and Presto speak, and
- * `clickhouse`, `bigquery` and `redshift` are those warehouses' own.
+ * `clickhouse`, `bigquery`, `redshift` and `snowflake` are those
+ * warehouses' own.
  */
-export type Dialect = "postgres" | "sqlite" | "trino" | "clickhouse" | "bigquery" | "redshift";
+export type Dialect =
+  | "postgres"
+  | "sqlite"
+  | "trino"
+  | "clickhouse"
+  | "bigquery"
+  | "redshift"
+  | "snowflake";
 
 /** How a value is kept in a column. `json` is any other value, as JSON text. */
 export type ValueType = "integer" | "decimal" | "string" | "boolean" | "json";
@@ -148,6 +156,7 @@ const nameOf: Record<Dialect, string> = {
   clickhouse: "ClickHouse",
   bigquery: "BigQuery",
   redshift: "Redshift",
+  snowflake: "Snowflake",
 };
 
 /** The SQL type of a column, per dialect. */
@@ -191,6 +200,14 @@ export const columnType = (type: ValueType, dialect: Dialect): string => {
           : type === "boolean"
             ? "BOOL"
             : "STRING";
+    case "snowflake":
+      return type === "integer"
+        ? "BIGINT"
+        : type === "decimal"
+          ? "DOUBLE"
+          : type === "boolean"
+            ? "BOOLEAN"
+            : "VARCHAR";
     case "redshift":
       // Redshift's TEXT is 256 characters: the longest text it keeps is asked for.
       return type === "integer"

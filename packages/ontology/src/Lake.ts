@@ -321,6 +321,10 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
         return type === "json"
           ? `JSON_QUERY(${json}, '$.${key}')`
           : cast(`JSON_VALUE(${json}, '$.${key}')`);
+      case "snowflake":
+        return type === "json"
+          ? `TO_JSON(GET(PARSE_JSON(${json}), '${key}'))`
+          : `CAST(GET(PARSE_JSON(${json}), '${key}') AS ${types[type === "string" ? "text" : type]})`;
       case "redshift":
         // A field that is not there is an empty text, which is no number.
         return type === "json" || type === "string"
