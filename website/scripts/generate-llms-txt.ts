@@ -1206,6 +1206,7 @@ const SECTIONS: Section[] = [
         "ontology/in-memory",
         "ontology/relational-database",
         "ontology/data-lake",
+        "ontology/data-warehouse",
         "ontology/graph-database",
         "ontology/data-lake-aws",
         "ontology/data-lake-cloudflare",

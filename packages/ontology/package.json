@@ -60,6 +60,7 @@
     "@types/node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
+    "neo4j-driver": "^6.3.2",
     "typescript": "catalog:"
   },
   "peerDependencies": {
@@ -68,9 +69,13 @@
     "@alchemy.run/domain": "workspace:*",
     "@alchemy.run/gcp": "workspace:*",
     "alchemy": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "neo4j-driver": ">=5"
   },
   "peerDependenciesMeta": {
+    "neo4j-driver": {
+      "optional": true
+    },
     "@alchemy.run/aws": {
       "optional": true
     },

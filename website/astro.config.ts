@@ -2163,6 +2163,7 @@ export default defineConfig({
                 { label: "Data lake", link: "/ontology/data-lake" },
                 { label: "Data lake on AWS", link: "/ontology/data-lake-aws" },
                 { label: "Data lake on Cloudflare", link: "/ontology/data-lake-cloudflare" },
+                { label: "Data warehouse", link: "/ontology/data-warehouse" },
                 { label: "Graph database", link: "/ontology/graph-database" },
               ],
             },

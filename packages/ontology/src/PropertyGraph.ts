@@ -11,7 +11,10 @@
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { evaluate } from "./Evaluate.ts";
 import {
   type ClassExpression,
@@ -226,5 +229,86 @@ export const Store = <Name extends string>(
           Effect.map(facts, (evaluation) => evaluation.subjects(property, value)),
         violations: Effect.map(facts, (evaluation) => evaluation.violations()),
       } satisfies OntologyStore);
+    }),
+  );
+
+/**
+ * A `PropertyGraph.Database` on Neo4j, over its Query API: a server you run
+ * (5.19 or later), or Neo4j Aura.
+ *
+ * **Example:** Keep the bank's facts in Neo4j Aura
+ * ```typescript
+ * export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+ *   Layer.provide(
+ *     PropertyGraph.Neo4j({
+ *       url: "https://abc123.databases.neo4j.io",
+ *       user: "neo4j",
+ *       password: Config.redacted("NEO4J_PASSWORD"),
+ *     }),
+ *   ),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides PropertyGraph.Database
+ * @product Neo4j
+ */
+export const Neo4j = <E = never, R = never>(options: {
+  /** The server's HTTP endpoint, such as `https://abc123.databases.neo4j.io`. */
+  readonly url: string;
+  /**
+   * The database to keep the graph in.
+   * @default "neo4j"
+   */
+  readonly database?: string;
+  /** The user to run queries as. Leave out, with `password`, for a server with no authentication. */
+  readonly user?: string;
+  /** The user's password. */
+  readonly password?:
+    | string
+    | Redacted.Redacted<string>
+    | Effect.Effect<string | Redacted.Redacted<string>, E, R>;
+}): Layer.Layer<Database, E, HttpClient.HttpClient | R> =>
+  Layer.effect(
+    Database,
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      const given = Effect.isEffect(options.password) ? yield* options.password : options.password;
+      const password =
+        given !== undefined && Redacted.isRedacted(given) ? Redacted.value(given) : given;
+      const endpoint = `${options.url.replace(/\/+$/, "")}/db/${options.database ?? "neo4j"}/query/v2`;
+      return {
+        query: Effect.fn(function* (statement: string, parameters = {}) {
+          const refused = (cause: unknown, detail?: string) =>
+            new StoreError({
+              message: `Neo4j refused${detail ? ` (${detail})` : ""}: ${statement}`,
+              cause,
+            });
+          const request = HttpClientRequest.post(endpoint).pipe(
+            HttpClientRequest.acceptJson,
+            HttpClientRequest.bodyJsonUnsafe({ statement, parameters }),
+          );
+          const response = yield* client
+            .execute(
+              options.user === undefined
+                ? request
+                : HttpClientRequest.basicAuth(request, options.user, password ?? ""),
+            )
+            .pipe(Effect.mapError((cause) => refused(cause)));
+          const body = (yield* response.json.pipe(
+            Effect.mapError((cause) => refused(cause, `status ${response.status}`)),
+          )) as {
+            readonly data?: {
+              readonly fields: ReadonlyArray<string>;
+              readonly values: ReadonlyArray<ReadonlyArray<unknown>>;
+            };
+            readonly errors?: ReadonlyArray<{ readonly code: string; readonly message: string }>;
+          };
+          const [error] = body.errors ?? [];
+          if (error) return yield* refused(body, `${error.code}: ${error.message}`);
+          const { fields = [], values = [] } = body.data ?? {};
+          return values.map((row) => Object.fromEntries(fields.map((field, i) => [field, row[i]])));
+        }),
+      };
     }),
   );

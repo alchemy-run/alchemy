@@ -34,7 +34,7 @@ import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
 export const BankStore = PropertyGraph.Store(BankOntology);
 ```
 
-There is one for AWS Neptune, below.
+There is one for AWS Neptune, Neo4j and Memgraph, below.
 
 ## Keep the facts in AWS Neptune
 
@@ -61,12 +61,48 @@ WHERE a.Balance < 0
 RETURN a.id
 ```
 
+## Keep the facts in Neo4j
+
+`PropertyGraph.Neo4j` reaches Neo4j over its Query API: a server you run (5.19 or later), or Neo4j Aura.
+
+```typescript title="src/BankStore.ts"
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(
+    PropertyGraph.Neo4j({
+      url: "https://abc123.databases.neo4j.io",
+      user: "neo4j",
+      password: Config.redacted("NEO4J_PASSWORD"),
+    }),
+  ),
+);
+```
+
+## Keep the facts in Memgraph
+
+Memgraph speaks Bolt, a TCP protocol. `OntologyBolt.Database` reaches it, and any other Bolt server, through `neo4j-driver`:
+
+```typescript title="src/BankStore.ts"
+import * as OntologyBolt from "@alchemy.run/ontology/Bolt";
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(
+    OntologyBolt.Database({
+      url: "bolt://memgraph.internal:7687",
+      user: "memgraph",
+      password: Config.redacted("MEMGRAPH_PASSWORD"),
+    }),
+  ),
+);
+```
+
+Bolt runs from Node.js and Bun, and not in a Cloudflare Worker.
+
 ## Connect another database
 
-A `PropertyGraph.Database` is one function. Give the store any database with an openCypher endpoint:
+A `PropertyGraph.Database` is one function. Give the store any database that speaks openCypher:
 
-```typescript title="src/Neo4j.ts"
-export const Neo4j = Layer.succeed(PropertyGraph.Database, {
+```typescript title="src/MyGraph.ts"
+export const MyGraph = Layer.succeed(PropertyGraph.Database, {
   query: (query, parameters) => run(query, parameters),
 });
 ```

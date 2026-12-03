@@ -1,6 +1,7 @@
 /**
  * An ontology on Google Cloud: its lake's rows are streamed into a BigQuery
- * table, and BigQuery answers what the lake holds.
+ * table, BigQuery answers what the lake holds, and its definitions are
+ * published to Dataplex Universal Catalog's business glossary.
  *
  * ```typescript
  * import * as OntologyGCP from "@alchemy.run/ontology/GCP";
@@ -13,6 +14,8 @@ import { InsertAll } from "@alchemy.run/gcp/BigQuery/InsertAll";
 import { Query } from "@alchemy.run/gcp/BigQuery/Query";
 import { decodeRows } from "@alchemy.run/gcp/BigQuery/Rows";
 import { Table, type TableField } from "@alchemy.run/gcp/BigQuery/Table";
+import { GlossariesTerm } from "@alchemy.run/gcp/Dataplex/GlossariesTerm";
+import { Glossary as DataplexGlossary } from "@alchemy.run/gcp/Dataplex/Glossary";
 import * as GCPBindings from "@alchemy.run/gcp/GCPBindings";
 import { grantFor } from "@alchemy.run/gcp/HttpBinding";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -20,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { termOf } from "./Expression.ts";
 import * as Lake from "./Lake.ts";
+import { describe } from "./Manchester.ts";
 import { StoreError } from "./Store.ts";
 import type { Terms } from "./Vocabulary.ts";
 
@@ -207,3 +211,51 @@ export const BigQuery = (options: {
       };
     }),
   );
+
+/**
+ * An ontology as a business glossary of Dataplex Universal Catalog: one
+ * glossary named after the ontology, and a term for each of its classes and
+ * properties. A term's description is the term's own `description`,
+ * followed by the definition as `Ontology.describe` writes it, so whoever
+ * searches the catalog reads what the code means.
+ *
+ * Declare it in a stack. A term added to the ontology is a term added on
+ * the next deploy, and one taken out is deleted.
+ *
+ * **Example:** Publish the bank's definitions
+ * ```typescript
+ * const glossary = yield* OntologyGCP.Glossary(BankOntology, {
+ *   description: "What the bank's words mean.",
+ * });
+ * ```
+ */
+export const Glossary = Effect.fn(function* (
+  ontology: Terms,
+  props: {
+    /** What the glossary covers. */
+    readonly description?: string;
+    /**
+     * The region the glossary is kept in.
+     * @default the stack's GCP region
+     */
+    readonly location?: string;
+  } = {},
+) {
+  const { name, classes, properties } = termOf(ontology);
+  const glossary = yield* DataplexGlossary(`${name}Glossary`, {
+    displayName: name,
+    description: props.description,
+    location: props.location,
+  });
+  const terms: Record<string, GlossariesTerm> = {};
+  for (const term of [...classes.values(), ...properties.values()]) {
+    terms[term.name] = yield* GlossariesTerm(`${name}-${term.name}`, {
+      glossary: glossary.name,
+      displayName: term.name,
+      description: [term.annotations.description, describe(term)]
+        .filter((part) => part !== undefined)
+        .join("\n\n"),
+    });
+  }
+  return { glossary, terms };
+});

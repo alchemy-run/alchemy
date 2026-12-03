@@ -17,6 +17,8 @@ import { Glossary as GlueGlossary } from "@alchemy.run/aws/Glue/Glossary";
 import { GlossaryTerm } from "@alchemy.run/aws/Glue/GlossaryTerm";
 import { ExecuteQuery } from "@alchemy.run/aws/NeptuneGraph/ExecuteQuery";
 import type { Graph } from "@alchemy.run/aws/NeptuneGraph/Graph";
+import { Statements } from "@alchemy.run/aws/RedshiftData/Statements";
+import type { Workgroup } from "@alchemy.run/aws/RedshiftServerless/Workgroup";
 import { Bucket as S3Bucket, type Bucket } from "@alchemy.run/aws/S3/Bucket";
 import { CatalogIntegration } from "@alchemy.run/aws/S3Tables/CatalogIntegration";
 import { Namespace } from "@alchemy.run/aws/S3Tables/Namespace";
@@ -30,6 +32,7 @@ import { TableBucket } from "@alchemy.run/aws/S3Tables/TableBucket";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { termOf } from "./Expression.ts";
 import * as Lake from "./Lake.ts";
@@ -387,6 +390,104 @@ export const Athena = (options: {
           return rows.map((row) =>
             Object.fromEntries(columns.map((column, i) => [column, row[i]])),
           );
+        }),
+      };
+    }),
+  );
+
+/** What one cell of a Redshift result holds. */
+const cellOf = (field: {
+  readonly isNull?: boolean | undefined;
+  readonly booleanValue?: boolean | undefined;
+  readonly longValue?: number | undefined;
+  readonly doubleValue?: number | undefined;
+  readonly stringValue?: string | undefined;
+}): unknown =>
+  field.isNull === true
+    ? null
+    : (field.booleanValue ?? field.longValue ?? field.doubleValue ?? field.stringValue ?? null);
+
+/**
+ * A `Lake.Engine` on Redshift Serverless, over the Redshift Data API: every
+ * statement is a row of one table, and the tables and class views are views
+ * Redshift answers over it.
+ *
+ * Redshift takes a recursive query only at the top of a statement, so an
+ * ontology with a transitive property is refused when its store is built.
+ *
+ * **Example:** Keep the bank's facts in Redshift
+ * ```typescript
+ * const namespace = yield* AWS.RedshiftServerless.Namespace("BankNamespace", {
+ *   dbName: "dev",
+ *   manageAdminPassword: true,
+ * });
+ * const workgroup = yield* AWS.RedshiftServerless.Workgroup("BankWorkgroup", {
+ *   namespaceName: namespace.namespaceName,
+ *   baseCapacity: 8,
+ * });
+ *
+ * export const BankStore = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyAWS.Redshift(workgroup)),
+ *   Layer.provide(AWS.RedshiftData.StatementsHttp),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides Lake.Engine
+ * @peer @alchemy.run/aws
+ * @product Redshift
+ */
+export const Redshift = (
+  workgroup: Workgroup,
+  options: {
+    /**
+     * The database the table and views are in.
+     * @default "dev"
+     */
+    readonly database?: string;
+  } = {},
+): Layer.Layer<Lake.Engine, never, Statements> =>
+  Layer.effect(
+    Lake.Engine,
+    Effect.gen(function* () {
+      const statements = yield* Statements(workgroup, { database: options.database });
+      return {
+        dialect: "redshift" as const,
+        query: Effect.fn(function* (sql: string) {
+          const refused = (cause: unknown, detail?: string) =>
+            new StoreError({
+              message: `Redshift refused${detail ? ` (${detail})` : ""}: ${sql}`,
+              cause,
+            });
+          const { Id } = yield* statements
+            .execute({ Sql: sql })
+            .pipe(Effect.mapError((cause) => refused(cause)));
+          const done = yield* statements.describe(Id!).pipe(
+            Effect.mapError((cause) => refused(cause)),
+            Effect.repeat({
+              schedule: Schedule.spaced("300 millis"),
+              until: (described) =>
+                described.Status === "FINISHED" ||
+                described.Status === "FAILED" ||
+                described.Status === "ABORTED",
+              times: 400,
+            }),
+          );
+          if (done.Status !== "FINISHED") return yield* refused(done, done.Error ?? done.Status);
+          if (done.HasResultSet !== true) return [];
+          const rows: Array<Record<string, unknown>> = [];
+          let token: string | undefined;
+          do {
+            const page = yield* statements
+              .getResult(Id!, token)
+              .pipe(Effect.mapError((cause) => refused(cause)));
+            const names = (page.ColumnMetadata ?? []).map((column) => column.name ?? "");
+            for (const record of page.Records) {
+              rows.push(Object.fromEntries(record.map((field, i) => [names[i]!, cellOf(field)])));
+            }
+            token = page.NextToken;
+          } while (token !== undefined);
+          return rows;
         }),
       };
     }),

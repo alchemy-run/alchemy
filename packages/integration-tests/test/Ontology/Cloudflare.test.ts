@@ -16,8 +16,6 @@ const { test } = Test.make({ providers: Cloudflare.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
-const Statements = Cloudflare.Basin.Stream("Statements", { schema: Lake.Row, http: true });
-
 // The rows are the same whatever reads them: only the views are an engine's.
 const lake = Lake.layout(Bank, "postgres");
 const rows = [
@@ -44,19 +42,13 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          const bucket = yield* Cloudflare.R2.Bucket("Lake", { forceDestroy: true });
-          const catalog = yield* Cloudflare.Basin.Catalog("Catalog", { bucket });
-          const statements = yield* Statements;
-          const table = yield* Cloudflare.Basin.Sink("Facts", {
-            type: "basin_catalog",
-            catalog,
-            table: { namespace: "bank", name: "facts" },
-            rollingPolicy: { intervalSeconds: 10 },
+          const lake = yield* OntologyCloudflare.DataLake(Bank, {
             token,
+            http: true,
+            intervalSeconds: 10,
+            forceDestroy: true,
           });
-          const pipeline = yield* Cloudflare.Basin.Pipeline("FactsPipeline", {
-            sql: Output.interpolate`INSERT INTO ${table.name} SELECT * FROM ${statements.name}`,
-          });
+          const { catalog, pipeline } = lake;
 
           const State = Action(
             "State",
@@ -68,7 +60,7 @@ test.provider(
                 return { written: rows.length };
               });
             }).pipe(
-              Effect.provide(OntologyCloudflare.Writer(statements)),
+              Effect.provide(OntologyCloudflare.Writer(lake.stream)),
               Effect.provide(Cloudflare.Basin.WriteStreamLocal),
             ),
           );
