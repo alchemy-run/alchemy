@@ -71,6 +71,35 @@ For each of thirteen fixture models and the example bank:
 
 `BENCH_SECONDS` sets the limit of one search (60), and `BENCH_DEPTHS` the most commands (10). Each search runs in a process of its own. Counts are the same on any machine; times compare only on the machine that recorded the baseline. Two runs one after the other on a busy machine came within 3% of each other.
 
+## Models nobody tuned it to
+
+The fixtures above were each written beside the proof they exercise, so what they score says the prover has not gone backwards. It does not say what share of someone else's rules it proves. `pnpm bench:corpus` measures that on models written at random:
+
+```sh
+pnpm bench:corpus           # seeds 1 to 40, against bench/corpus/baseline.json
+pnpm bench:corpus 1 200     # more of them
+pnpm bench:corpus --keep    # record the result as the new baseline
+```
+
+`corpus/gen.ts` writes a model from a seed: stores that hold an amount, jobs that ask for some of it, and a policy or a saga that reacts, some of them careless on purpose. Its rules are of ten shapes, written about whatever the model has, and none is known to be true.
+
+`corpus/judge.ts` finds out, twice over, with nothing of the prover in either:
+
+- the model is run for real, in memory, on commands picked at random, and each rule is called as the JavaScript it is after every one;
+- a search looks again at every rule that was proved, with delivery going wrong as it can.
+
+A rule that was proved and that either breaks is a wrong proof, and the run fails. Coverage is the rules proved, of those neither a run nor a search broke.
+
+| | |
+| --- | --- |
+| Rules proved, of the 539 that look true in 60 models | 524 (97%) |
+| Wrong proofs | 0 |
+| Time to verify a model | median 6.8s, longest 17.4s |
+
+It began at 43%. What it found is in `test/Sums.test.ts`.
+
+It has no views, projections, decisions, schedules or external systems yet, and it sends one command at a time: nothing lands between an event and what reacts to it.
+
 ## Where it stands
 
 | | |
