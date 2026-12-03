@@ -74,8 +74,8 @@ export interface ConnectionSecrets {
   secondaryConnectionString: Redacted.Redacted<string> | undefined;
 }
 
-const redact = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+const redact = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 export const toSecrets = (keys: relay.AccessKeys): ConnectionSecrets => ({
   primaryKey: redact(keys.primaryKey),

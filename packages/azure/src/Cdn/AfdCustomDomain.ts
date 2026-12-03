@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -330,7 +331,7 @@ const toAttrs = (
   resourceGroup,
   hostName: domain.properties?.hostName ?? "",
   domainValidationState: domain.properties?.domainValidationState,
-  validationToken: domain.properties?.validationProperties?.validationToken,
+  validationToken: reveal(domain.properties?.validationProperties?.validationToken),
   validationTokenExpiration: domain.properties?.validationProperties?.expirationDate,
   deploymentStatus: domain.properties?.deploymentStatus,
 });
@@ -428,7 +429,7 @@ export const AfdCustomDomainProvider = () =>
         const lockedState =
           state !== undefined && VALIDATION_LOCKED_STATES.includes(state) ? state : undefined;
         const token =
-          observed.properties?.validationProperties?.validationToken ?? "<validationToken>";
+          reveal(observed.properties?.validationProperties?.validationToken) ?? "<validationToken>";
         yield* cdn.UpdateAFDCustomDomain({ ...where, properties: changed }).pipe(
           Effect.retry(
             lockedState !== undefined

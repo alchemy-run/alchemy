@@ -1,5 +1,5 @@
 import * as Azure from "@alchemy.run/azure";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";

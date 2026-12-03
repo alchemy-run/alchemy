@@ -1,7 +1,7 @@
 import * as Azure from "@alchemy.run/azure";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { ARM_SCOPE, Credentials, type Config } from "@distilled.cloud/azure";
+import { ARM_SCOPE, check, Credentials } from "@distilled.cloud/azure";
 import * as syms from "@distilled.cloud/azure/synapse-data";
 import * as Alchemy from "alchemy";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
@@ -52,12 +52,12 @@ describe("Synapse lake database request encoding", { tags: ["unit", "provider:az
       );
       const credentials = Layer.succeed(
         Credentials,
-        Effect.succeed<Config>({
+        check({
           subscriptionId: "00000000-0000-0000-0000-000000000001",
           apiBaseUrl: "https://management.azure.com",
           token: (scope: string) =>
             Effect.succeed(Redacted.make(scope === ARM_SCOPE ? "arm-token" : `aad:${scope}`)),
-        }),
+        }).pipe(Effect.orDie),
       );
       const result = yield* operation.pipe(
         Effect.provide(credentials),

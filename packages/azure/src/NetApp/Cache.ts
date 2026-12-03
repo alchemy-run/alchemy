@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -305,7 +306,7 @@ const toAttrs = (
     t.ipAddress ? [t.ipAddress] : [],
   ),
   clusterPeeringCommand: peering?.clusterPeeringCommand,
-  clusterPeeringPassphrase: peering ? Redacted.make(peering.clusterPeeringPassphrase) : undefined,
+  clusterPeeringPassphrase: peering ? secret(peering.clusterPeeringPassphrase) : undefined,
   vserverPeeringCommand: peering?.vserverPeeringCommand,
   tags: userTags(cache.tags),
 });

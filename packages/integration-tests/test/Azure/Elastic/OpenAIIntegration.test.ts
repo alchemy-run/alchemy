@@ -7,6 +7,7 @@ import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
+import { reveal } from "../secret.ts";
 import { location, logLevel, subscription, tags, userInfo, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -28,7 +29,7 @@ const listKeys = (resourceGroupName: string, accountName: string) =>
       resourceGroupName,
       accountName,
     });
-    return { key1: keys.key1 ?? "", key2: keys.key2 ?? "" };
+    return { key1: reveal(keys.key1) ?? "", key2: reveal(keys.key2) ?? "" };
   });
 
 const base = Effect.gen(function* () {

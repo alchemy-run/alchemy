@@ -277,8 +277,8 @@ export const ManagedRedisDatabase = GroupedResource<ManagedRedisDatabase>(
 
 type ObservedDatabase = redisenterprise.GetDatabaseResponse;
 
-const redact = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+const redact = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 const listKeys = (
   subscriptionId: string,

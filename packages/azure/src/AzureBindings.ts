@@ -1,4 +1,5 @@
 import { Credentials, fromClientSecret, fromManagedIdentity } from "@distilled.cloud/azure";
+import type { ConfigError } from "@distilled.cloud/core/errors";
 import * as Binding from "alchemy/Binding";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { Input } from "alchemy/Input";
@@ -259,10 +260,13 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
 });
 
 /** The `Credentials` service value a credentials layer holds. */
-const credentialsOf = (layer: Layer.Layer<Credentials>) =>
+// A host whose identity env can't make credentials (a tenant that isn't a
+// URL path segment) can run no binding, so its `ConfigError` is a defect.
+const credentialsOf = (layer: Layer.Layer<Credentials, ConfigError>) =>
   Layer.build(layer).pipe(
     Effect.scoped,
     Effect.map((context) => Context.get(context, Credentials)),
+    Effect.orDie,
   );
 
 /**

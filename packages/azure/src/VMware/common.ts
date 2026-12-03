@@ -96,8 +96,8 @@ export const parentChanged = (
   !sameName(news.resourceGroup, output.resourceGroup) ||
   !sameName(news.privateCloud, output.privateCloud);
 
-export const redact = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+export const redact = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 /**
  * Salted SHA-256 fingerprint of write-only secrets, so a change can be

@@ -209,8 +209,8 @@ const NO_KEYS: Keys = {
   secondaryConnectionString: undefined,
 };
 
-const redact = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+const redact = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 const getService = (
   subscriptionId: string,

@@ -13,6 +13,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import type * as Socket from "effect/socket/Socket";
@@ -1101,7 +1102,12 @@ export const sandboxHandle = (
       if (!response.url || !response.token) {
         return yield* new SandboxUnexpectedResponse({ message: "Modal returned no connect token" });
       }
-      return { url: response.url, token: response.token };
+      // distilled returns the token as Redacted once it marks it sensitive.
+      const token =
+        typeof response.token === "string"
+          ? response.token
+          : Redacted.value<string>(response.token);
+      return { url: response.url, token };
     }),
     snapshotFilesystem: (_timeout) =>
       viaRouter(routerOps.snapshotFilesystem, (op, task) =>
@@ -1332,6 +1338,7 @@ export interface PersistentSandboxHandleOf<R> {
   session(): Effect.Effect<
     SandboxHandleOf<R>,
     | SandboxOpError<"getPersistent">
+    | SandboxOpError<"wait">
     | SandboxOpError<"resumePersistent">
     | SandboxUnexpectedResponse,
     R
@@ -1355,8 +1362,13 @@ export const persistentSandboxHandle = (
 ): RawPersistentSandboxHandle => ({
   persistentSandboxId,
   session: Effect.fn(function* () {
-    const running = yield* ops.getPersistent({ persistentSandboxId });
-    if (running.sandboxId) return sandboxHandle(ops, running.sandboxId, target);
+    const { currentSandboxId } = yield* ops.getPersistent({ persistentSandboxId });
+    // `currentSandboxId` is the most recent session, running or finished. A
+    // zero-timeout wait reports a result only once that session has ended.
+    if (currentSandboxId) {
+      const { result } = yield* ops.wait({ sandboxId: currentSandboxId, timeout: 0 });
+      if (result === undefined) return sandboxHandle(ops, currentSandboxId, target);
+    }
     // A paused box resumes from its last session's filesystem. Modal answers
     // busy while the previous session is still saving it.
     const resumed = yield* ops.resumePersistent({ persistentSandboxId }).pipe(

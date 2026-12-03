@@ -16,6 +16,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createContainerAppsName, getEnvironment, lower, sameLocation } from "./common.ts";
@@ -143,7 +144,7 @@ const toAttrs = (
   resourceGroup,
   location: observed.location,
   subjectName: observed.properties?.subjectName,
-  validationToken: observed.properties?.validationToken,
+  validationToken: reveal(observed.properties?.validationToken),
   provisioningState: observed.properties?.provisioningState,
   tags: userTags(observed.tags),
 });

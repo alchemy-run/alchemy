@@ -10,11 +10,8 @@ import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue, type RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";

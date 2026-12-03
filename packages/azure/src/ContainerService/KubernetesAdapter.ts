@@ -83,6 +83,7 @@ import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { DEFAULT_BASE_IMAGE, pushProgramImage } from "../ContainerApps/internal/image.ts";
 import { createRegistryName, getRegistry } from "../ContainerRegistry/Common.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import { getCluster } from "./Common.ts";
 import "./KubernetesConnection.ts";
 
@@ -432,7 +433,10 @@ export const AksKubernetesAdapter = () =>
               ...where,
               format: "exec",
             });
-            const parsed = yield* parseKubeconfig(user.kubeconfigs?.[0]?.value, auth.clusterName);
+            const parsed = yield* parseKubeconfig(
+              reveal(user.kubeconfigs?.[0]?.value),
+              auth.clusterName,
+            );
             const credentialsContext = yield* Effect.context<Credentials>();
             return {
               endpoint: parsed.endpoint,
@@ -446,7 +450,10 @@ export const AksKubernetesAdapter = () =>
             } satisfies ClusterTransport;
           }
           const admin = yield* cs.ListManagedClusterClusterAdminCredentials(where);
-          const parsed = yield* parseKubeconfig(admin.kubeconfigs?.[0]?.value, auth.clusterName);
+          const parsed = yield* parseKubeconfig(
+            reveal(admin.kubeconfigs?.[0]?.value),
+            auth.clusterName,
+          );
           const certificate = parsed.user?.["client-certificate-data"];
           const key = parsed.user?.["client-key-data"];
           const token = parsed.user?.token;

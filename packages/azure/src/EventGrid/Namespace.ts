@@ -352,7 +352,7 @@ const toAttrs = (
   resourceGroup: string,
   name: string,
   namespace: ObservedNamespace,
-  keys: { key1?: string; key2?: string } | undefined,
+  keys: Parameters<typeof redactKeys>[0],
 ): Namespace["Attributes"] => ({
   namespaceName: name,
   namespaceId: namespace.id ?? "",

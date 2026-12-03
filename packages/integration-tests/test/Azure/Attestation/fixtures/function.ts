@@ -5,7 +5,9 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import type * as Redacted from "effect/Redacted";
 import { distilledFromSource } from "../../Functions/fixtures/distilled-source.ts";
+import { reveal } from "../../secret.ts";
 
 /** The SGX policy `/set-policy` installs. */
 export const POLICY =
@@ -21,8 +23,10 @@ export const unsignedJws = (payload: object | undefined) =>
   `${b64url(JSON.stringify({ alg: "none" }))}.${payload === undefined ? "" : b64url(JSON.stringify(payload))}.`;
 
 /** The payload claims of a JWT. */
-export const claimsOf = (token: string | undefined): Record<string, any> =>
-  JSON.parse(Buffer.from((token ?? "").split(".")[1] ?? "", "base64url").toString("utf8"));
+export const claimsOf = (
+  token: string | Redacted.Redacted<string> | undefined,
+): Record<string, any> =>
+  JSON.parse(Buffer.from((reveal(token) ?? "").split(".")[1] ?? "", "base64url").toString("utf8"));
 
 /** Answer `{ ok, result }`, or `{ ok: false, error }` with a 500 so callers retry. */
 const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>

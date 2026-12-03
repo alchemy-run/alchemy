@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { withManagedEnvironment } from "../gates.ts";
+import { reveal } from "../secret.ts";
 import {
   APP_LOCATION,
   AppAudit,
@@ -320,7 +321,7 @@ describe.sequential(
           ).toEqual([[loginServer, "alchemy-registry"]]);
           const secrets = yield* listSecrets(out.resourceGroup, out.name);
           expect(
-            JSON.parse(secrets.value.find((s) => s.name === "env-secret")?.value ?? "{}"),
+            JSON.parse(reveal(secrets.value.find((s) => s.name === "env-secret")?.value) ?? "{}"),
           ).toEqual({ _tag: "Redacted", value: "s3cret" });
 
           // The image is the base plus one program layer, tagged with the code hash.

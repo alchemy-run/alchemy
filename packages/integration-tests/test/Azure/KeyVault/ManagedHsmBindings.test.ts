@@ -1,7 +1,7 @@
 import * as Azure from "@alchemy.run/azure";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { ARM_SCOPE, Credentials } from "@distilled.cloud/azure";
+import { ARM_SCOPE, check, Credentials } from "@distilled.cloud/azure";
 import * as keyvault from "@distilled.cloud/azure/keyvault";
 import * as admin from "@distilled.cloud/azure/keyvault-administration";
 import * as securityDomain from "@distilled.cloud/azure/keyvault-security-domain";
@@ -37,7 +37,7 @@ const recordingAzure = (sent: Sent[], reply: () => Response) => {
   return Layer.mergeAll(
     Layer.succeed(
       Credentials,
-      Effect.succeed({
+      check({
         subscriptionId: "",
         apiBaseUrl: "https://management.azure.com",
         token: (scope: string) =>
@@ -47,7 +47,7 @@ const recordingAzure = (sent: Sent[], reply: () => Response) => {
                 audience = scope;
                 return Redacted.make("data-plane-token");
               }),
-      }),
+      }).pipe(Effect.orDie),
     ),
     Layer.succeed(
       HttpClient.HttpClient,

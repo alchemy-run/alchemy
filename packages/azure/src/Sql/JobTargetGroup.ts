@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -12,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createChildName, isServerOwnedByStack, lower } from "./common.ts";
@@ -48,7 +50,7 @@ const memberKey = (member: {
   databaseName?: string;
   elasticPoolName?: string;
   shardMapName?: string;
-  refreshCredential?: string;
+  refreshCredential?: string | Redacted.Redacted<string>;
 }) =>
   [
     lower(member.membershipType ?? "Include"),
@@ -57,7 +59,7 @@ const memberKey = (member: {
     lower(member.databaseName),
     lower(member.elasticPoolName),
     lower(member.shardMapName),
-    lower(member.refreshCredential),
+    lower(reveal(member.refreshCredential)),
   ].join("|");
 
 const sameMembers = (

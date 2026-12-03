@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { secret } from "../secret.ts";
 
 /** Shared scaffolding for the Azure SQL child/setting tests. */
 
@@ -138,5 +139,5 @@ export const storageKey = (resourceGroupName: string, accountName: string) =>
       resourceGroupName,
       accountName,
     });
-    return Redacted.make(keys.keys?.[0]?.value ?? "");
+    return secret(keys.keys?.[0]?.value ?? "");
   });

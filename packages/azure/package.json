@@ -162,7 +162,6 @@
     "./Resources": "./src/Resources/index.ts",
     "./ScVmm": "./src/ScVmm/index.ts",
     "./Search": "./src/Search/index.ts",
-    "./Security": "./src/Security/index.ts",
     "./SecurityInsights": "./src/SecurityInsights/index.ts",
     "./SerialConsole": "./src/SerialConsole/index.ts",
     "./ServiceBus": "./src/ServiceBus/index.ts",
@@ -871,11 +870,6 @@
         "types": "./lib/Search/index.d.ts",
         "bun": "./src/Search/index.ts",
         "default": "./lib/Search/index.js"
-      },
-      "./Security": {
-        "types": "./lib/Security/index.d.ts",
-        "bun": "./src/Security/index.ts",
-        "default": "./lib/Security/index.js"
       },
       "./SecurityInsights": {
         "types": "./lib/SecurityInsights/index.d.ts",

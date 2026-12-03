@@ -6,6 +6,7 @@ import * as storage from "@distilled.cloud/azure/storage";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { runExpensive } from "../gates.ts";
+import { reveal } from "../secret.ts";
 import {
   CONSUMPTION_PROFILES,
   logLevel,
@@ -37,7 +38,7 @@ const accountKey = (resourceGroupName: string, accountName: string, index: 0 | 1
       resourceGroupName,
       accountName,
     });
-    return result.keys?.[index]?.value ?? "";
+    return reveal(result.keys?.[index]?.value) ?? "";
   });
 
 const program = (mount?: { accountKey: string; accessMode: "ReadOnly" | "ReadWrite" }) =>

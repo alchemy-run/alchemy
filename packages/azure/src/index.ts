@@ -139,7 +139,6 @@ export * as ResourceMover from "./ResourceMover/index.ts";
 export * as Resources from "./Resources/index.ts";
 export * as ScVmm from "./ScVmm/index.ts";
 export * as Search from "./Search/index.ts";
-export * as Security from "./Security/index.ts";
 export * as SecurityInsights from "./SecurityInsights/index.ts";
 export * as SerialConsole from "./SerialConsole/index.ts";
 export * as ServiceBus from "./ServiceBus/index.ts";

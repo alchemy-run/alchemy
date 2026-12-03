@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -227,7 +228,7 @@ const toAttrs = (
   keySize: order.properties?.keySize,
   validityInYears: order.properties?.validityInYears,
   autoRenew: order.properties?.autoRenew,
-  domainVerificationToken: order.properties?.domainVerificationToken,
+  domainVerificationToken: reveal(order.properties?.domainVerificationToken),
   status: order.properties?.status,
   provisioningState: order.properties?.provisioningState,
   serialNumber: order.properties?.serialNumber,

@@ -22,6 +22,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -181,7 +182,7 @@ const rootConnectionString = (
     Effect.map((keys) =>
       keys?.primaryConnectionString === undefined
         ? undefined
-        : Redacted.make(keys.primaryConnectionString),
+        : secret(keys.primaryConnectionString),
     ),
   );
 

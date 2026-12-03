@@ -72,7 +72,7 @@ const call = (route: string) =>
 const expectOk = (body: Body) => expect({ ok: body.ok, error: body.error }).toEqual({ ok: true });
 
 /** The SGX policy text inside a GetPolicy token (`x-ms-policy` is a JWS of `AttestationPolicy`). */
-const policyText = (token: string | undefined) =>
+const policyText = (token: Parameters<typeof claimsOf>[0]) =>
   Buffer.from(claimsOf(claimsOf(token)["x-ms-policy"]).AttestationPolicy, "base64url").toString(
     "utf8",
   );

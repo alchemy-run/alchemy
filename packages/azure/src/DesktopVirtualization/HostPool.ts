@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createAvdName, deltaOf } from "./Common.ts";
@@ -284,7 +285,7 @@ const toAttrs = (
   loadBalancerType: pool.properties?.loadBalancerType ?? "",
   objectId: pool.properties?.objectId,
   applicationGroupReferences: pool.properties?.applicationGroupReferences ?? [],
-  registrationToken: token?.token ? Redacted.make(token.token) : undefined,
+  registrationToken: token?.token ? secret(token.token) : undefined,
   registrationTokenExpiration: token?.token ? (token.expirationTime ?? undefined) : undefined,
   tags: userTags(pool.tags),
 });

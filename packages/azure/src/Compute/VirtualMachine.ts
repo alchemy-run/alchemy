@@ -12,11 +12,8 @@ import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
@@ -41,6 +38,7 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import { BlobContainer } from "../Storage/BlobContainer.ts";
@@ -1144,7 +1142,8 @@ const releaseSas = Effect.fn(function* (
     signedProtocol: "https",
     signedExpiry: expiry,
   });
-  return serviceSasToken;
+  // The SAS goes into a URL the VM fetches, so it is needed as text.
+  return reveal(serviceSasToken);
 });
 
 /**

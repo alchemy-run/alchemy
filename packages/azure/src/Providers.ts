@@ -143,7 +143,6 @@ import * as ResourceMoverProviders from "./ResourceMover/Providers.ts";
 import * as ResourcesProviders from "./Resources/Providers.ts";
 import * as ScVmmProviders from "./ScVmm/Providers.ts";
 import * as SearchProviders from "./Search/Providers.ts";
-import * as SecurityProviders from "./Security/Providers.ts";
 import * as SecurityInsightsProviders from "./SecurityInsights/Providers.ts";
 import * as SerialConsoleProviders from "./SerialConsole/Providers.ts";
 import * as ServiceBusProviders from "./ServiceBus/Providers.ts";
@@ -309,7 +308,6 @@ const services: ReadonlyArray<ServiceProviders> = [
   ResourcesProviders,
   ScVmmProviders,
   SearchProviders,
-  SecurityProviders,
   SecurityInsightsProviders,
   SerialConsoleProviders,
   ServiceBusProviders,

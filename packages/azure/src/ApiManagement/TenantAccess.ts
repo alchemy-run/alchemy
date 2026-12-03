@@ -3,6 +3,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { entityLifecycle, reveal } from "./Entity.ts";
@@ -175,8 +176,8 @@ export const TenantAccessProvider = () =>
         apim.ListTenantAccessSecrets(where(subscriptionId, key)).pipe(
           Effect.map((secrets) => ({
             ...attrs,
-            primaryKey: secrets.primaryKey ? Redacted.make(secrets.primaryKey) : undefined,
-            secondaryKey: secrets.secondaryKey ? Redacted.make(secrets.secondaryKey) : undefined,
+            primaryKey: secrets.primaryKey ? secret(secrets.primaryKey) : undefined,
+            secondaryKey: secrets.secondaryKey ? secret(secrets.secondaryKey) : undefined,
           })),
         ),
     }),

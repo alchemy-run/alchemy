@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { lower } from "./common.ts";
@@ -147,7 +148,7 @@ const toAttrs = (
   customDomainId: domain.id ?? "",
   validationMethod: props.validationMethod,
   status: domain.properties?.status,
-  validationToken: domain.properties?.validationToken,
+  validationToken: reveal(domain.properties?.validationToken),
 });
 
 export const StaticSiteCustomDomainProvider = () =>

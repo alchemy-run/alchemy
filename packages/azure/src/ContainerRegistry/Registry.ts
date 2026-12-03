@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -572,7 +573,7 @@ const toAttrs = (
     sku: registry.sku?.name ?? "",
     adminUserEnabled: props?.adminUserEnabled ?? false,
     adminUsername: credentials?.username,
-    adminPassword: password === undefined ? undefined : Redacted.make(password),
+    adminPassword: secret(password),
     zoneRedundancy: props?.zoneRedundancy ?? "Disabled",
     dataEndpointHostNames: [...(props?.dataEndpointHostNames ?? [])],
     principalId: registry.identity?.principalId,

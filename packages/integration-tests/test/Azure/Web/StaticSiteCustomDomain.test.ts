@@ -5,6 +5,7 @@ import * as web from "@distilled.cloud/azure/web";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../secret.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -82,7 +83,7 @@ test.provider(
       const replaced = yield* stack.deploy(program(SECOND));
       expect(replaced.domain.domainName).toEqual(SECOND);
       const second = yield* getDomain(group.resourceGroupName, site.staticSiteName, SECOND);
-      expect(second.properties?.validationToken?.length ?? 0).toBeGreaterThan(0);
+      expect(reveal(second.properties?.validationToken)?.length ?? 0).toBeGreaterThan(0);
       expect(yield* domainGone(group.resourceGroupName, site.staticSiteName, FIRST)).toEqual(
         "gone",
       );

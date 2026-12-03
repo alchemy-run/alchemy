@@ -115,8 +115,8 @@ export interface AuthorizationRuleKeys {
   secondaryConnectionString: Redacted.Redacted<string> | undefined;
 }
 
-const redact = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+const redact = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 /** The keys and connection strings of a rule, each wrapped in `Redacted`. */
 export const toKeys = (keys: eventhub.AccessKeys): AuthorizationRuleKeys => ({

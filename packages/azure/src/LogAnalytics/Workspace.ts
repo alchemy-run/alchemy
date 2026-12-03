@@ -426,8 +426,8 @@ const getWorkspace = (subscriptionId: string, resourceGroupName: string, workspa
     }),
   );
 
-const secret = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+const secret = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 const toAttrs = (
   resourceGroup: string,

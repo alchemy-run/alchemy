@@ -1,7 +1,7 @@
 import * as Azure from "@alchemy.run/azure";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { ARM_SCOPE, Credentials, type Config } from "@distilled.cloud/azure";
+import { ARM_SCOPE, check, Credentials } from "@distilled.cloud/azure";
 import * as adu from "@distilled.cloud/azure/deviceupdate-data";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -46,12 +46,12 @@ describe("Device Update request encoding", { tags: ["unit", "provider:azure"] },
       );
       const credentials = Layer.succeed(
         Credentials,
-        Effect.succeed<Config>({
+        check({
           subscriptionId: "00000000-0000-0000-0000-000000000001",
           apiBaseUrl: "https://management.azure.com",
           token: (scope: string) =>
             Effect.succeed(Redacted.make(scope === ARM_SCOPE ? "arm-token" : `aad:${scope}`)),
-        }),
+        }).pipe(Effect.orDie),
       );
       const result = yield* operation.pipe(
         Effect.provide(credentials),

@@ -225,8 +225,8 @@ const getKeys = (subscriptionId: string, resourceGroup: string, fluidRelayServer
 const physicalName = (id: string) =>
   createPhysicalName({ id, maxLength: 50, lowercase: true, delimiter: "-" });
 
-const redact = (value: string | undefined) =>
-  value === undefined ? undefined : Redacted.make(value);
+const redact = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
 
 const toAttrs = (
   resourceGroup: string,

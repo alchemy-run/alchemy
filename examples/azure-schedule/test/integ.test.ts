@@ -13,6 +13,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 import { heartbeatKey, reportKey, type DailyReport, type Heartbeat } from "../src/resources.ts";
@@ -215,11 +216,14 @@ test(
         name: ids.functionApp,
       })
       .pipe(Effect.provide(azure));
-    expect(typeof masterKey).toBe("string");
+    expect(masterKey).toBeDefined();
     const before = Date.now();
     const res = yield* HttpClient.execute(
       HttpClientRequest.post(`https://${ids.hostName}/admin/functions/timer-DailyReport`).pipe(
-        HttpClientRequest.setHeader("x-functions-key", masterKey!),
+        HttpClientRequest.setHeader(
+          "x-functions-key",
+          Redacted.isRedacted(masterKey) ? Redacted.value(masterKey) : masterKey!,
+        ),
         HttpClientRequest.bodyJsonUnsafe({ input: "" }),
       ),
     ).pipe(

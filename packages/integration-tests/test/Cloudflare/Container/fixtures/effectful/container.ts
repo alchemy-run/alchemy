@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { ProbeEnv, ProbeEnvBinding } from "./env-binding.ts";
 import { Storage } from "./storage.ts";
 
@@ -54,6 +55,15 @@ const program = Effect.gen(function* () {
       if (url.pathname === "/health") {
         return yield* HttpServerResponse.json({ ok: true });
       }
+      // Count a streamed upload's bytes without holding them.
+      if (request.method === "POST" && url.pathname === "/count") {
+        const bytes = yield* Stream.runFold(
+          request.stream,
+          () => 0,
+          (total, chunk) => total + chunk.byteLength,
+        );
+        return yield* HttpServerResponse.json({ bytes });
+      }
       if (url.pathname === "/object") {
         const key = url.searchParams.get("key") ?? "";
         const value = yield* read(key);
@@ -65,10 +75,10 @@ const program = Effect.gen(function* () {
 }).pipe(Effect.provide(Layer.mergeAll(Cloudflare.R2.ReadWriteBucketHttp, ProbeEnvBinding)));
 
 /** The program on its default, Durable Object-managed application. */
-export default MyContainer.make({ main: import.meta.url, image: "oven/bun:latest" }, program);
+export default MyContainer.make({ main: import.meta.url }, program);
 
 /** The same program on a fleet-scheduled application. */
 export const MyFleetContainerLive = MyContainer.make(
-  { schedulingPolicy: "default", main: import.meta.url, image: "oven/bun:latest" },
+  { schedulingPolicy: "default", main: import.meta.url },
   program,
 );
