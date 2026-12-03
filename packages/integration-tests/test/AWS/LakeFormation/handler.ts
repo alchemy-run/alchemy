@@ -15,6 +15,7 @@ const main = path.resolve(import.meta.dirname, "handler.ts");
  * runtime, so it is a constant shared by deploy time and runtime.
  */
 export const FIXTURE_DATABASE = "alchemy_lf_bindings_fixture";
+export const FIXTURE_TABLE = "events";
 
 /** A tag key that never exists — drives the typed EntityNotFound paths. */
 const MISSING_TAG_KEY = "alchemy-lf-bindings-missing";
@@ -34,8 +35,14 @@ export default LakeFormationTestFunction.make(
   Effect.gen(function* () {
     // A database for GetResourceLFTags to observe (deterministic name so
     // the runtime routes can reference it).
-    yield* Glue.Database("LfBindingsDb", {
+    const database = yield* Glue.Database("LfBindingsDb", {
       databaseName: FIXTURE_DATABASE,
+    });
+    // A table for AnalyzeAccess to resolve.
+    yield* Glue.Table("LfBindingsTable", {
+      databaseName: database.databaseName,
+      tableName: FIXTURE_TABLE,
+      storageDescriptor: { columns: [{ name: "id", type: "string" }] },
     });
 
     // --- account-level bindings ---
@@ -53,6 +60,7 @@ export default LakeFormationTestFunction.make(
     const getLFTag = yield* LakeFormation.GetLFTag();
     const listLFTags = yield* LakeFormation.ListLFTags();
     const listPermissions = yield* LakeFormation.ListPermissions();
+    const analyzeAccess = yield* LakeFormation.AnalyzeAccess();
 
     const bound = {
       getDataLakePrincipal,
@@ -66,6 +74,7 @@ export default LakeFormationTestFunction.make(
       getLFTag,
       listLFTags,
       listPermissions,
+      analyzeAccess,
     };
 
     // A syntactically valid, foreign-account Glue table ARN — the credential
@@ -243,6 +252,34 @@ export default LakeFormationTestFunction.make(
           return yield* HttpServerResponse.json(result);
         }
 
+        // The effective access of `principal` on the fixture catalog,
+        // database or table. The caller must be a data lake administrator or
+        // read-only administrator, so a role that isn't one yet gets the
+        // typed AccessDeniedException.
+        if (request.method === "GET" && pathname === "/analyze-access") {
+          const on = url.searchParams.get("on");
+          const result = yield* analyzeAccess({
+            Principal: { DataLakePrincipalIdentifier: url.searchParams.get("principal") ?? "" },
+            Resource:
+              on === "catalog"
+                ? { Catalog: {} }
+                : on === "table"
+                  ? { Table: { DatabaseName: FIXTURE_DATABASE, Name: FIXTURE_TABLE } }
+                  : { Database: { Name: FIXTURE_DATABASE } },
+          }).pipe(
+            Effect.map((r) => ({
+              tag: "Ok" as const,
+              principal: r.AccessDecision?.Principal?.DataLakePrincipalIdentifier ?? null,
+              actions: r.AccessDecision?.AuthorizedActions ?? [],
+              grants: (r.AccessDecision?.ContributingGrants ?? []).length,
+            })),
+            Effect.catchTag("AccessDeniedException", (e) =>
+              Effect.succeed({ tag: e._tag, message: e.message }),
+            ),
+          );
+          return yield* HttpServerResponse.json(result);
+        }
+
         return yield* HttpServerResponse.json({ error: "not found" }, { status: 404 });
       }).pipe(Effect.orDie),
     };
@@ -260,6 +297,7 @@ export default LakeFormationTestFunction.make(
         LakeFormation.GetLFTagHttp,
         LakeFormation.ListLFTagsHttp,
         LakeFormation.ListPermissionsHttp,
+        LakeFormation.AnalyzeAccessHttp,
       ),
     ),
   ),

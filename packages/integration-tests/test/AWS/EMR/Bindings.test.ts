@@ -87,10 +87,10 @@ describe.sequential(
     afterAll(sharedStack.destroy(), { timeout: 120_000 });
 
     describe("binding registration", () => {
-      test.provider("all four capabilities initialize in the runtime", () =>
+      test.provider("all six capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(4);
+          expect(response.bound).toHaveLength(6);
         }),
       );
     });
@@ -128,6 +128,31 @@ describe.sequential(
         Effect.gen(function* () {
           const response = (yield* getJson("/instance-types")) as { types: string[] };
           expect(response.types.length).toBeGreaterThan(0);
+        }),
+      );
+    });
+
+    describe("GetSystemTablesConfiguration / PutSystemTablesConfiguration", () => {
+      test.provider("reach the API: the configuration, or the account's typed rejection", () =>
+        Effect.gen(function* () {
+          type Outcome = { tag: string; count?: number; message?: string };
+          const response = (yield* getJson("/system-tables")) as { get: Outcome; put: Outcome };
+          // System tables are not available to every account; the testing
+          // account gets the typed rejection. Either answer proves the
+          // grant: a missing permission would be AccessDenied.
+          for (const [operation, outcome] of [
+            ["GetSystemTablesConfiguration", response.get],
+            ["PutSystemTablesConfiguration", response.put],
+          ] as const) {
+            if (outcome.tag === "Ok") {
+              expect(outcome.count).toBeGreaterThanOrEqual(0);
+            } else {
+              expect(outcome).toEqual({
+                tag: "ValidationException",
+                message: `${operation} is not available for this account`,
+              });
+            }
+          }
         }),
       );
     });
