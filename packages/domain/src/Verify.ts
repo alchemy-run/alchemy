@@ -70,6 +70,8 @@ export interface Options extends Prove.Reading {
   readonly instances?: number;
   /** The ways delivery goes wrong that every sequence is run with: both, unless turned off. */
   readonly faults?: Explore.ModelOptions["faults"];
+  /** Run the longest sequences in several processes at once: see `Explore.ModelOptions.workers`. */
+  readonly workers?: Explore.ModelOptions["workers"];
   /**
    * Longer sequences to run after every short one, each a walk of commands
    * picked at random: 200 of up to 12 commands, unless said otherwise. The
@@ -704,6 +706,7 @@ export const report = (
       ...(options.budget === undefined ? {} : { budget: options.budget }),
       ...(options.instances === undefined ? {} : { instances: options.instances }),
       ...(options.faults === undefined ? {} : { faults: options.faults }),
+      ...(options.workers === undefined ? {} : { workers: options.workers }),
       walks: options.walks ?? { count: 200 },
     }).pipe(Effect.mapError((error) => new VerifyError({ message: error.message })));
     const runs: Array<Run> = [];

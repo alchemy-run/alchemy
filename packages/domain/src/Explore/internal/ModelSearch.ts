@@ -135,6 +135,16 @@ export interface Found {
    * one of as many commands did: what follows one follows the other.
    */
   readonly merged: number;
+  /** For a worker: what its share of the longest sequences came to. */
+  readonly shared?: Shared;
+  /**
+   * How many processes ran the longest sequences between them: none when the
+   * search ran them itself. Whether one of the longest can happen is asked
+   * only when a story is wanted of it, and each process wants its own, so the
+   * counts of sequences and states differ a little with how many there are.
+   * What is found does not.
+   */
+  readonly shares: number;
   /**
    * No sequence was stopped for having the most commands: each one either changed
    * nothing, or left the model as an earlier one did. What the search found then
@@ -302,7 +312,51 @@ export interface Options {
   readonly walks: { readonly count: number; readonly length: number; readonly seed: number };
   /** Run a sequence no further when an earlier one of as many commands left the same model. */
   readonly merge: boolean;
+  /**
+   * One share of the longest sequences: what a worker runs. It runs every
+   * shorter sequence as the whole search does, to know what the longest go on
+   * from, and then each of the longest that falls to it.
+   */
+  readonly share?: { readonly index: number; readonly of: number };
+  /**
+   * Has the longest sequences run in shares, by workers: `undefined` when it
+   * could not, and the search runs them itself. Asked only when there are
+   * enough of them to be worth it.
+   */
+  readonly dispatch?: () => Effect.Effect<ReadonlyArray<Shared> | undefined>;
 }
+
+/** One move from one sequence: where a share found something to keep. */
+export interface Place {
+  /** The sequence it went on from, by its place among those of as many commands. */
+  readonly from: number;
+  /** The move, by its place among the moves from there. */
+  readonly move: number;
+}
+
+/** What one share of the longest sequences came to. */
+export interface Shared {
+  readonly sequences: number;
+  readonly states: number;
+  readonly merged: number;
+  readonly unsettled: number;
+  /** How often each rule was looked at, and each reason the solver gave up. */
+  readonly looked: ReadonlyArray<readonly [string, number]>;
+  readonly undecided: ReadonlyArray<readonly [string, number]>;
+  readonly truncated: boolean;
+  /** A sequence could have gone on. */
+  readonly stoppedShort: boolean;
+  /** Where it found something the search keeps: the search runs each of these again itself. */
+  readonly found: ReadonlyArray<Place>;
+  /**
+   * It read something of the instances' past the whole search had not, or
+   * left a policy out: it ran other sequences than its share, and counts for nothing.
+   */
+  readonly diverged: boolean;
+}
+
+/** A share that ran other sequences than the whole search gave it. */
+export class Diverged extends Data.TaggedError("Diverged")<{}> {}
 
 /** A model, as far as the explorer reads it. */
 export interface ModelLike {
@@ -1277,11 +1331,14 @@ export const search = Effect.fn(function* (
 ) {
   // What the code read of an instance's past after sequences that differ only in that
   // were taken for one: every sequence is run again, told apart by it. Twice at most.
+  // A share reads the instances' past as the search that asked for it does, up to the
+  // longest sequences: both start here, and run the same sequences to there.
   const history: History = { read: false, versions: false, late: false };
   for (;;) {
     history.late = false;
     const found = yield* searchWith(solver, proving, loader, located, external, options, history);
-    if (!history.late) return found;
+    // A share that would start over in its own sequences says so, and counts for nothing.
+    if (!history.late || found.shared) return found;
   }
 });
 
@@ -3499,8 +3556,23 @@ const searchWith = Effect.fn(function* (
       return answer;
     });
 
+    /** How much the search has found to keep: a share says where this grew. */
+    let finds = 0;
+    const findings = (): number =>
+      finds +
+      followed.size +
+      started.size +
+      called.size +
+      repeated.size +
+      unread.size +
+      disagreements.size +
+      endings.size +
+      failures.size;
     const attempt = (played: Sequence, run: Value.Run, model: Solve.Model) =>
-      replay(played, run, model).pipe(
+      Effect.suspend(() => {
+        finds++;
+        return replay(played, run, model);
+      }).pipe(
         Effect.catchTag("Disagreement", (error) =>
           Effect.sync(() => {
             disagreements.add(error.reason);
@@ -4362,12 +4434,106 @@ const searchWith = Effect.fn(function* (
 
     let open: Array<Open> = [nothing];
     let complete = 0;
+    let shared: Shared | undefined;
+    let ranIn = 0;
     while (open.length > 0 && !truncated && !history.late) {
       const longer: Array<Open> = [];
-      for (const from of open) {
-        yield* extend(from, longer);
-        if (truncated) break;
+      // The longest sequences: nothing goes on from them, so each can be run by itself.
+      const last = open[0]!.length + 1 >= options.depth;
+      if (last && options.share) {
+        // What is counted from here is the share's own.
+        sequences = 0;
+        states = 0;
+        merged = 0;
+        unsettled = 0;
+        looked.clear();
+        undecided.clear();
+        stoppedShort = false;
+        const places: Array<Place> = [];
+        let unit = 0;
+        for (const [at, from] of open.entries()) {
+          for (const [nth, move] of moves(from).entries()) {
+            if (unit++ % options.share.of !== options.share.index) continue;
+            const before = findings();
+            yield* play(from, longer, move);
+            if (findings() !== before) places.push({ from: at, move: nth });
+            if (truncated || history.late) break;
+          }
+          if (truncated || history.late) break;
+        }
+        shared = {
+          sequences,
+          states,
+          merged,
+          unsettled,
+          looked: [...looked],
+          undecided: [...undecided],
+          truncated,
+          stoppedShort,
+          found: places,
+          // It read something of the past that makes the whole search start over.
+          diverged: history.late,
+        };
+        break;
       }
+      const shares: ReadonlyArray<Shared> | undefined =
+        last && options.dispatch && open.length > 1 ? yield* options.dispatch() : undefined;
+      if (shares && shares.every((share) => !share.diverged)) {
+        // What a share found to keep is run again here, where it is kept: the counts are the shares'.
+        const counted: {
+          readonly sequences: number;
+          readonly states: number;
+          readonly merged: number;
+          readonly unsettled: number;
+          readonly looked: ReadonlyArray<readonly [string, number]>;
+          readonly undecided: ReadonlyArray<readonly [string, number]>;
+          readonly stoppedShort: boolean;
+        } = {
+          sequences,
+          states,
+          merged,
+          unsettled,
+          looked: [...looked],
+          undecided: [...undecided],
+          stoppedShort,
+        };
+        ranIn = shares.length;
+        // In the order the search would have come to them: the first story found is the one kept.
+        const places = shares
+          .flatMap((share) => share.found)
+          .sort((a, b) => a.from - b.from || a.move - b.move);
+        for (const place of places) {
+          const from = open[place.from];
+          const move = from && moves(from)[place.move];
+          if (from && move) yield* play(from, longer, move);
+        }
+        sequences = counted.sequences;
+        states = counted.states;
+        merged = counted.merged;
+        unsettled = counted.unsettled;
+        stoppedShort = counted.stoppedShort;
+        looked.clear();
+        for (const [name, times] of counted.looked) looked.set(name, times);
+        undecided.clear();
+        for (const [reason, times] of counted.undecided) undecided.set(reason, times);
+        for (const share of shares) {
+          sequences += share.sequences;
+          states += share.states;
+          merged += share.merged;
+          unsettled += share.unsettled;
+          for (const [name, times] of share.looked)
+            looked.set(name, (looked.get(name) ?? 0) + times);
+          for (const [reason, times] of share.undecided)
+            undecided.set(reason, (undecided.get(reason) ?? 0) + times);
+          if (share.truncated) truncated = true;
+          if (share.stoppedShort) stoppedShort = true;
+        }
+        longer.length = 0;
+      } else
+        for (const from of open) {
+          yield* extend(from, longer);
+          if (truncated) break;
+        }
       if (!truncated) complete++;
       open = longer;
     }
@@ -4387,7 +4553,8 @@ const searchWith = Effect.fn(function* (
       stories: [] as Array<Story>,
     };
     // A search that ran every sequence there is leaves a walk nothing to find.
-    const ranAll = !truncated && !stoppedShort;
+    // A share runs its share and nothing else.
+    const ranAll = (!truncated && !stoppedShort) || shared !== undefined;
     for (
       let walk = 0;
       walk < options.walks.count && !truncated && !history.late && !ranAll;
@@ -4437,6 +4604,8 @@ const searchWith = Effect.fn(function* (
         atStart.add(name);
 
     const found: Found = {
+      ...(shared ? { shared } : {}),
+      shares: ranIn,
       sequences,
       states,
       merged,
@@ -4543,6 +4712,10 @@ const searchWith = Effect.fn(function* (
   const skipped = new Map<string, Skipped>();
   while (true) {
     const found = yield* pass(skipped).pipe(
+      // A share that leaves a policy out runs other sequences than its share.
+      Effect.catchTag("PolicyUnread", (unread) =>
+        options.share ? Effect.die(new Diverged()) : Effect.fail(unread),
+      ),
       Effect.catchTag("PolicyUnread", (unread) =>
         Effect.sync(() => {
           skipped.set(unread.policy, {

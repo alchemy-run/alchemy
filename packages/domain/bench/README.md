@@ -36,6 +36,8 @@ The count grows by about 18 times for each command on the bank:
 | 3 commands | 26,606 | 12s |
 | 4 commands | 472,498 | 4.6 min |
 
+`workers` runs the longest sequences in several processes. Eight of them ran the bank's four commands in about 1 min 40 s on a machine that was busy with other work, against 4.6 min in one. `BENCH_WORKERS=8 pnpm bench` measures with them.
+
 `depth` is the length of a sequence, not the number of commands an aggregate has. A model of one aggregate with two or three commands searches ten deep in about a second.
 
 ## A search that runs out is a proof, of a bounded model

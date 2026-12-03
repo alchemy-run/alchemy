@@ -117,6 +117,7 @@
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
@@ -139,6 +140,9 @@
       "optional": true
     },
     "@distilled.cloud/cloudflare": {
+      "optional": true
+    },
+    "@effect/platform-node": {
       "optional": true
     },
     "@effect/sql-pg": {

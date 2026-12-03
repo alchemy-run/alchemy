@@ -628,6 +628,24 @@ Checked: in every sequence of any number of commands, on up to 2 of each aggrega
 
 The rules it kept hold however many commands callers send, for as many instances as the search made. `instances` sets how many that is. A model that counts or adds never runs out: each command leaves a state no sequence left before.
 
+Nearly all of a search is its longest sequences, and nothing goes on from them. `workers` runs them in several processes at once:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  depth: 4,
+  workers: {
+    count: 8,
+    apis: [
+      new URL("../src/CustomerApi.api.ts", import.meta.url),
+      new URL("../src/SupportApi.api.ts", import.meta.url),
+    ],
+  },
+});
+```
+
+Each process loads the model and the Apis from their files, so it is given the file each Api is declared in. What the search finds is the same with any number of them. It needs Node and `@effect/platform-node`; where a process can't be started, the search runs the sequences itself.
+
 `walks` sets how many longer sequences are sampled, how long each is, and the seed. More of them cost seconds, not minutes, and a sequence a walk finds isn't the shortest one that breaks the rule.
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"

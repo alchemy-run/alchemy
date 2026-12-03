@@ -81,6 +81,15 @@ const report = await Effect.runPromise(
     depth,
     budget: 10_000_000,
     faults: { redeliver: faults, reorder: faults, rerun: faults },
+    // `BENCH_WORKERS=8` runs the longest sequences in as many processes.
+    ...(Number(process.env.BENCH_WORKERS ?? 0) > 1
+      ? {
+          workers: {
+            count: Number(process.env.BENCH_WORKERS),
+            apis: [file!, ...process.argv.slice(6)],
+          },
+        }
+      : {}),
   }).pipe(Effect.provide(layer)),
 );
 const millis = performance.now() - began;
