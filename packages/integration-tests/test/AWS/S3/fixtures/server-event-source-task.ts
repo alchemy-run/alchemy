@@ -1,5 +1,6 @@
 import * as AWS from "@alchemy.run/aws";
 import { S3BucketEventSource } from "@alchemy.run/aws/Server/S3BucketEventSource";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -29,13 +30,16 @@ const observedReceiveMessage = Layer.effect(
       const receive = yield* receiveMessage(queue);
       return Effect.fn(function* (request: AWS.SQS.ReceiveMessageRequest) {
         const result = yield* receive(request);
-        yield* Effect.forEach(result.Messages ?? [], (message) =>
-          putObject({
-            Key: `${RECEIVED_PREFIX}${message.MessageId!}.json`,
-            Body: message.Body!,
-            ContentType: "application/json",
-          }).pipe(Effect.orDie),
-        );
+        yield* Effect.forEach(
+          result.Messages ?? [],
+          (message) =>
+            putObject({
+              Key: `${RECEIVED_PREFIX}${message.MessageId!}.json`,
+              Body: message.Body!,
+              ContentType: "application/json",
+            }).pipe(Effect.orDie),
+          // The SQS contract carries no runtime marker; this runs inside the Task.
+        ).pipe(Effect.provide(RuntimeContext.phantom));
         return result;
       });
     });
@@ -53,13 +57,16 @@ const observedDeleteMessageBatch = Layer.effect(
       const remove = yield* deleteMessageBatch(queue);
       return Effect.fn(function* (request: AWS.SQS.DeleteMessageBatchRequest) {
         const result = yield* remove(request);
-        yield* Effect.forEach(result.Successful ?? [], (entry) =>
-          putObject({
-            Key: `${ACKNOWLEDGED_PREFIX}${entry.Id}.json`,
-            Body: "{}",
-            ContentType: "application/json",
-          }).pipe(Effect.orDie),
-        );
+        yield* Effect.forEach(
+          result.Successful ?? [],
+          (entry) =>
+            putObject({
+              Key: `${ACKNOWLEDGED_PREFIX}${entry.Id}.json`,
+              Body: "{}",
+              ContentType: "application/json",
+            }).pipe(Effect.orDie),
+          // The SQS contract carries no runtime marker; this runs inside the Task.
+        ).pipe(Effect.provide(RuntimeContext.phantom));
         return result;
       });
     });

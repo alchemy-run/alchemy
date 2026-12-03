@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -56,7 +57,9 @@ export interface GetPart extends Binding.Service<
   "AWS.S3.GetPart",
   (
     bucket: Bucket,
-  ) => Effect.Effect<(request: GetPartRequest) => Effect.Effect<S3.GetPartOutput, S3.GetPartError>>
+  ) => Effect.Effect<
+    (request: GetPartRequest) => Effect.Effect<S3.GetPartOutput, S3.GetPartError, RuntimeContext>
+  >
 > {}
 
 export const GetPart = Binding.Service<GetPart>("AWS.S3.GetPart");
