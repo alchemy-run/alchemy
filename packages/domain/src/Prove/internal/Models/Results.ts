@@ -67,7 +67,8 @@ export const make = (kit: Kit) => {
       const generator = { kind, stopped: undefined as V | undefined };
       generators.push(generator);
       return host.call({ ...body, effectful: true }, [], site).pipe(
-        Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
+        // The body is a function: called as an effect, it is one.
+        Effect.flatMap((made) => (made as V & { _tag: "Effect" }).run),
         Effect.map(wrap),
         Effect.catchTag("Rejected", (rejected) =>
           rejected.rejection === SHORT && generator.stopped
@@ -237,7 +238,8 @@ export const make = (kit: Kit) => {
       value && value._tag !== "Null" && value._tag !== "Undef"
         ? Effect.succeed(Brands.success(value))
         : onNullish
-          ? Effect.map(host.call(onNullish, [value ?? Value.undef], site), Brands.failure)
+          ? // `dual` gives the value first: it is there.
+            Effect.map(host.call(onNullish, [value!], site), Brands.failure)
           : wrongArguments(site, "Result.fromNullishOr"),
     ),
     "effect/Result:filterOrFail": onResult(
@@ -327,7 +329,7 @@ export const make = (kit: Kit) => {
     "effect/Option:getOrThrow": onOption("Option.getOrThrow", 1, (option) =>
       option._tag === "Some"
         ? Effect.succeed(option.value)
-        : thrown(Value.obj({ _tag: Value.str("NoSuchElementError") })),
+        : thrown(Value.libraryError("NoSuchElementError")),
     ),
     "effect/Option:getOrThrowWith": onOption("Option.getOrThrowWith", 2, (option, [f], site) =>
       option._tag === "Some"

@@ -33,6 +33,7 @@ export * from "./ListRecoveryPointsByResource.ts";
 export * from "./ListRecoveryPointsByResourceHttp.ts";
 export * from "./ListRestoreJobs.ts";
 export * from "./ListRestoreJobsHttp.ts";
+export * from "./LocalBackupVault.ts";
 export * from "./PutRestoreValidationResult.ts";
 export * from "./PutRestoreValidationResultHttp.ts";
 export * from "./StartBackupJob.ts";
