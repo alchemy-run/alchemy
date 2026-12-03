@@ -1,6 +1,7 @@
 import { Query } from "@distilled.cloud/core/query";
 import { Railway } from "@distilled.cloud/railway";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
@@ -99,12 +100,12 @@ export const syncServiceLimits = Effect.fn(function* (input: {
 }) {
   const desired = input.limits;
   if (desired === undefined) return yield* readServiceLimits(input);
-  yield* withEnvironmentConfigLock(
+  const patched = yield* withEnvironmentConfigLock(
     input.environmentId,
     Effect.gen(function* () {
       const observed = yield* readLimits(input);
       const patch = serviceLimitsPatch(desired, observed);
-      if (patch === undefined) return;
+      if (patch === undefined) return false;
       yield* environmentPatchCommit({
         environmentId: input.environmentId,
         commitMessage: "Set Railway service resource limits",
@@ -114,7 +115,16 @@ export const syncServiceLimits = Effect.fn(function* (input: {
           },
         },
       });
+      return true;
     }),
   );
-  return yield* readServiceLimits(input);
+  if (!patched) return yield* readServiceLimits(input);
+  // The environment config shows a commit a moment after it lands.
+  return yield* readServiceLimits(input).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("1 second"),
+      until: (observed) => serviceLimitsPatch(desired, observed) === undefined,
+      times: 15,
+    }),
+  );
 });
