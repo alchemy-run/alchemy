@@ -29,6 +29,16 @@ export interface DatabaseProps {
 }
 
 /**
+ * Railway's private URL asks for `sslmode=no-verify`, which only
+ * node-postgres reads. The private network needs no TLS, so connect without.
+ */
+const privateUrl = (uri: string) => {
+  const url = new URL(uri);
+  url.searchParams.set("sslmode", "disable");
+  return url.toString();
+};
+
+/**
  * The database an Effect Cluster coordinates through, on Railway, as a
  * `Cluster.Database` Layer: a `Railway.Postgres` in a Railway project, which
  * the pool's runners join. Runners connect to it directly over the
@@ -71,7 +81,7 @@ export const Database = (id: string, props: DatabaseProps = {}) =>
         public: false,
       });
       return {
-        url: postgres.connectionUri.pipe(Output.map((uri) => Redacted.make(uri))),
+        url: postgres.connectionUri.pipe(Output.map((uri) => Redacted.make(privateUrl(uri)))),
         network: { kind: "railway" as const, project, environment: props.environment },
         shardGroups: yield* clusterShardGroups(id),
       };
