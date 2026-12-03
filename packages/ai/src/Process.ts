@@ -1,4 +1,5 @@
 import { framed, refer } from "alchemy/CapabilityGraph";
+import * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -12,6 +13,7 @@ import {
   Harness,
   HarnessError,
   type Engine,
+  type EngineValues,
   type HistoryOptions,
   type Reply,
   type SendOptions,
@@ -19,13 +21,19 @@ import {
   type SessionPage,
 } from "./Harness.ts";
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
-import { isModel, type AnyModel, type ModelClass } from "./Model.ts";
+import { around, type Checks, failureWith, needsAs, type Provides } from "./Middleware.ts";
+import { isModel, type AnyModel, type ModelClass, type ModelService } from "./Model.ts";
 import type { SessionState } from "./Session.ts";
 import {
+  isTool,
   isToolGroup,
   ownTool,
   ToolCall,
+  toolKind,
   type AnyTool,
+  type AnyToolClass,
+  type ToolHandler,
+  type ToolSpec,
   type InlineTool,
   type SandboxesFor,
   type ToolClass,
@@ -83,8 +91,11 @@ export type Stored = Readonly<Record<string, unknown>>;
 
 /**
  * What the session a tool call belongs to acts as, as it was stored when
- * the session started. A term that needs it reads it here; the model
- * never sees it.
+ * the session started: how a mentioned term of another package (a Domain
+ * model's commands) reads it. Users read what their middleware provides
+ * instead (`yield* CurrentUser`).
+ *
+ * @internal
  */
 export class Acting extends Context.Service<Acting, { readonly as: Stored }>()("AI.Acting") {}
 
@@ -291,8 +302,8 @@ type ToolRequires<T> =
           ? Service
           : T extends ToolClass<any, any, any, infer Requires>
             ? Requires
-            : T extends InlineTool<any, any, infer Uses>
-              ? SandboxesFor<Uses>
+            : T extends InlineTool<any, infer Spec, infer Uses>
+              ? SandboxesFor<Uses> | Checks<Spec["middleware"]>
               : never;
 
 /** What running a process that mentions `M` requires. */
@@ -317,9 +328,15 @@ export type Acts<M> = M extends { readonly "~acts": infer As }
   ? As
   : M extends { readonly [MentionTypeId]: unknown; readonly "~as"?: infer As }
     ? Exclude<As, undefined>
-    : M extends () => infer Mentioned
-      ? Acts<Mentioned>
-      : never;
+    : M extends ModelClass<any, any, infer Ms>
+      ? Provides<Ms>
+      : M extends ToolGroup<infer Tools>
+        ? Acts<Tools[number]>
+        : M extends { readonly spec: { readonly middleware?: infer Ms } }
+          ? Provides<Ms>
+          : M extends () => infer Mentioned
+            ? Acts<Mentioned>
+            : never;
 
 /** The model sessions run on when nobody chose one. */
 export interface DefaultModel {
@@ -343,13 +360,16 @@ const DefaultModelKey = Context.Service<DefaultModel, { readonly model: AnyModel
  * ```
  */
 export const DefaultModel: Context.Service<DefaultModel, { readonly model: AnyModel }> &
-  (<Service>(model: ModelClass<Service, string>) => Layer.Layer<DefaultModel, never, Service>) =
-  Object.setPrototypeOf(function DefaultModel(model: AnyModel) {
-    return Layer.effect(
-      DefaultModelKey,
-      Effect.as(Effect.service(model as Context.Key<unknown, unknown>), { model }),
-    );
-  }, DefaultModelKey);
+  (<Service>(
+    model: ModelClass<Service, string, any>,
+  ) => Layer.Layer<DefaultModel, never, Service>) = Object.setPrototypeOf(function DefaultModel(
+  model: AnyModel,
+) {
+  return Layer.effect(
+    DefaultModelKey,
+    Effect.as(Effect.service(model as Context.Key<unknown, unknown>), { model }),
+  );
+}, DefaultModelKey);
 
 /** A process whose prose is on its class. Yielding it requires what the prose mentions. */
 export interface InlineProcess<Name extends string, R, As = never> extends Effect.Effect<
@@ -494,13 +514,27 @@ type StartWith = {
   readonly [STORED]?: Stored;
 };
 
+/**
+ * What the session with this id (`AI.ToolCall`'s `conversationId`) was
+ * started as, read from where its harness keeps it. A harness reads it to
+ * run a model round through the model's middleware.
+ *
+ * @internal
+ */
+export const storedAs = (
+  values: EngineValues,
+  conversationId: string,
+): Effect.Effect<Stored | undefined, HarnessError, RuntimeContext> =>
+  Effect.map(values.get(`as:${conversationId}`), (stored) =>
+    stored === undefined ? undefined : (JSON.parse(stored) as Stored),
+  );
+
 /** What the session of the tool call being answered acts as. */
 const actingIn = (harness: Harness["Service"]) =>
   Effect.gen(function* () {
     const call = yield* ToolCall;
     const engine = yield* harness.open;
-    const stored = yield* engine.values.get(`as:${call.conversationId}`);
-    return (stored === undefined ? {} : JSON.parse(stored)) as Stored;
+    return (yield* storedAs(engine.values, call.conversationId)) ?? {};
   }).pipe(Effect.orDie);
 
 /** Another process a session may follow or start. */
@@ -517,6 +551,8 @@ interface Known {
   readonly services: Map<Definition, ProcessService<any>>;
   readonly models: Map<string, AnyModel>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
+  /** Each tool that lists middleware, as the tool that runs it. */
+  readonly guarded: WeakMap<object, AnyTool>;
 }
 
 const knownBy = new WeakMap<object, Known>();
@@ -622,7 +658,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     const harness = yield* Harness;
     let known = knownBy.get(harness);
     if (known === undefined) {
-      known = { services: new Map(), models: new Map(), tools: new Map() };
+      known = { services: new Map(), models: new Map(), tools: new Map(), guarded: new WeakMap() };
       knownBy.set(harness, known);
     }
     const state = known;
@@ -641,6 +677,45 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     let service: ProcessService<any> | undefined;
     /** How each term that acts as someone stores who that is. */
     const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
+    /** How a session's `as` is stored for middleware of tools and models this process lists. */
+    const captureAs = (as: Context.Context<never>) =>
+      RequestContext.capture.pipe(Effect.provideContext(as));
+    /**
+     * A tool that lists middleware, as one whose every call runs through it
+     * as the call's session acts.
+     */
+    const guarded = (tool: unknown): Effect.Effect<unknown, never, any> =>
+      Effect.gen(function* () {
+        if (!isTool(tool)) return tool;
+        const spec: ToolSpec = tool.spec;
+        if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
+        if (needsAs(spec.middleware, context)) encoders.push(captureAs);
+        const cached = state.guarded.get(tool);
+        if (cached !== undefined) return cached;
+        const impl = toolKind(tool) === "class" ? (tool as AnyToolClass).impl : undefined;
+        const handler: ToolHandler<ToolSpec> =
+          toolKind(tool) === "inline"
+            ? (tool as InlineTool<string, ToolSpec>).handler
+            : impl !== undefined
+              ? ((yield* impl) as ToolHandler<ToolSpec>)
+              : (Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
+        const middleware = spec.middleware;
+        const wrapped = ownTool(
+          tool.toolName,
+          { ...spec, failure: failureWith(spec.failure, middleware) },
+          (parameters: unknown) =>
+            Effect.flatMap(
+              actingIn(harness),
+              (as) =>
+                // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a middleware's failures are part of the guarded tool's `failure` schema
+                around(middleware, context, { name: tool.toolName, payload: parameters, as })(
+                  handler(parameters),
+                ) as ReturnType<ToolHandler<ToolSpec>>,
+            ),
+        ) as AnyTool;
+        state.guarded.set(tool, wrapped);
+        return wrapped;
+      });
     /** A tool of such a term, given what its session acts as. */
     const acting = (tool: AnyTool): AnyTool => {
       const inline = tool as InlineTool<string, any, any>;
@@ -708,11 +783,21 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             // A group stands for its tools: a harness is given each one.
             const each = (tool: unknown): ReadonlyArray<unknown> =>
               isToolGroup(tool) ? (tool.tools as ReadonlyArray<unknown>).flatMap(each) : [tool];
-            tools.push(...each(ref));
+            tools.push(...(yield* Effect.forEach(each(ref), guarded)));
           }
         }
       });
     yield* gather(definition);
+    // A model whose middleware has no Layer here is answered by what the session acts as.
+    for (const model of models) {
+      const service = yield* Effect.serviceOption(
+        model as unknown as Context.Key<unknown, ModelService>,
+      );
+      if (Option.isSome(service) && service.value.needsAs) {
+        encoders.push(captureAs);
+        break;
+      }
+    }
 
     for (const model of models) state.models.set(model.modelName, model);
     const followable = [...children.values()].filter((child) => child.definition !== undefined);

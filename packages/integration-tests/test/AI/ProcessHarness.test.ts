@@ -76,6 +76,21 @@ for (const harness of ["pi", "opencode"] as const) {
       );
 
       test(
+        "every round on a model runs its middleware as the session's customer",
+        Effect.gen(function* () {
+          yield* call(`${harness}/Teller/ada/start`, { text: "ada" });
+          yield* call(`${harness}/Teller/ada/prompt`, { text: "Hello.", requestId: "first" });
+          const { messages } = yield* call(`${harness}/Teller/ada/rounds`);
+
+          // `Session` has no Layer in the host: the session's stored customer answers it.
+          const rounds = JSON.parse(messages ?? "[]") as ReadonlyArray<string>;
+          expect(rounds.length).toBeGreaterThan(0);
+          expect(new Set(rounds)).toEqual(new Set(["ada"]));
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
         "a message sent twice under one request id is run once",
         Effect.gen(function* () {
           yield* call(`${harness}/Adder/total-2/send`, {

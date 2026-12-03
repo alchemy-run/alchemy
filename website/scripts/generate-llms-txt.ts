@@ -715,6 +715,7 @@ const SECTIONS: Section[] = [
         "ai/process-graphs",
         "ai/models",
         "ai/tools",
+        "ai/acting-for-users",
         "ai/coding-tools",
         "ai/mcp-servers",
         "ai/code-mode",

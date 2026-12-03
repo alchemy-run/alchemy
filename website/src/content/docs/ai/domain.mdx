@@ -110,6 +110,26 @@ const MfaForSessions = Layer.succeed(MfaChallenge, () => Effect.fail(new MfaRequ
 
 A middleware that has a Layer where the process runs is run with it. So do not provide your HTTP `Session` Layer there: it would look for a cookie on a session's call and refuse it.
 
+A check that depends on who is calling says so with `requires`, and runs after `Session` in the command's list. It reads the actor as it does for a browser's request:
+
+```typescript
+export class MfaChallenge extends RpcMiddleware.Service<
+  MfaChallenge,
+  { requires: CurrentActor }
+>()("Bank/MfaChallenge", { error: MfaRequired }) {}
+
+/** Customers who let their agent withdraw without a second factor. */
+const agentWithdrawals = new Set(["c-ada"]);
+
+const MfaForSessions = Layer.succeed(MfaChallenge, (call) =>
+  Effect.flatMap(Effect.service(CurrentActor), (actor) =>
+    agentWithdrawals.has(actor.customerId) ? call : Effect.fail(new MfaRequired()),
+  ),
+);
+```
+
+Tools and models take middleware the same way. See [Acting for a user](/ai/acting-for-users).
+
 ## A command's id is not the model's
 
 A command sent by a session takes its id from the tool call that asked for it. A call that runs again after a crash sends its command once, and the model cannot make two commands look like one.

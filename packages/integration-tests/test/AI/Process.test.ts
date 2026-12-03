@@ -1,6 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import * as Pi from "@alchemy.run/pi";
 import { describe, expect, it } from "@alchemy.run/test";
 import {
   CapabilityGraph,
@@ -10,11 +11,13 @@ import {
   reach,
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
+import * as RequestContext from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -503,6 +506,202 @@ describe("AI.Process", { tags: ["unit"] }, () => {
           ),
         ),
       );
+    }),
+  );
+});
+
+// ---------------------------------------------------------------- acting for someone
+
+/** Who a session works for: the user's own request context. */
+class Customer extends RequestContext.make<Customer>()("Test/Customer", Schema.String) {}
+class Unauthenticated extends Schema.TaggedError<Unauthenticated>()("Unauthenticated", {}) {}
+/** Says who is calling. With no Layer where the process runs, the session's `as` answers it. */
+class Session extends RpcMiddleware.Service<Session, { provides: Customer }>()("Test/Session", {
+  error: Unauthenticated,
+}) {}
+
+class Suspended extends Schema.TaggedError<Suspended>()("Suspended", { customer: Schema.String }) {}
+/** Checks something about whoever `Session` says is calling. */
+class Standing extends RpcMiddleware.Service<Standing, { requires: Customer }>()("Test/Standing", {
+  error: Suspended,
+}) {}
+const StandingLive = Layer.succeed(Standing, (effect) =>
+  Effect.flatMap(Effect.service(Customer), (customer) =>
+    customer === "mallory" ? Effect.fail(new Suspended({ customer })) : effect,
+  ),
+);
+
+class WhoAmI extends AI.Tool<WhoAmI>()("who_am_i", {
+  description: "Say who you work for.",
+  parameters: Schema.Struct({}),
+  success: Schema.Struct({ customer: Schema.String }),
+  middleware: [Session, Standing],
+}) {}
+const WhoAmILive = WhoAmI.make(
+  Effect.fn(function* () {
+    return { customer: yield* Customer };
+  }),
+);
+
+class Concierge extends (AI.Process<Concierge>()("Concierge", {
+  description: "Help one customer.",
+})`
+  Find out who you work for with ${WhoAmI}.
+`) {}
+
+describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"] }, () => {
+  const run = <A, E>(effect: (harness: ReturnType<typeof recording>) => Effect.Effect<A, E, any>) =>
+    Effect.suspend(() => {
+      const harness = recording();
+      return effect(harness).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            WhoAmILive,
+            StandingLive,
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      ) as Effect.Effect<A, E>;
+    });
+
+  it.effect("runs a tool's middleware as whoever the session was started as", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const concierge = yield* Concierge;
+        yield* concierge.start("ada", { as: Customer.context("ada") });
+
+        const answer = yield* harness.call("who_am_i", {}, "call-1", "Concierge/ada");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+        // What the session acts as is stored beside it, never shown to the model.
+        expect(harness.values.get("as:Concierge/ada")).toBe(
+          JSON.stringify({ "Test/Customer": "ada" }),
+        );
+        expect(harness.sessions.get("Concierge/ada")?.messages ?? []).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("gives a middleware's refusal to the model as the tool's error", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const concierge = yield* Concierge;
+        yield* concierge.start("mallory", { as: Customer.context("mallory") });
+
+        const answer = yield* harness.call("who_am_i", {}, "call-1", "Concierge/mallory");
+        expect(answer).toMatchObject({
+          isError: true,
+          structured: { _tag: "Suspended", customer: "mallory" },
+        });
+      }),
+    ),
+  );
+
+  it.effect("refuses to start a session without who it acts as", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const concierge = yield* Concierge;
+        // @ts-expect-error `WhoAmI` is behind `Session`, so a session is started as a Customer
+        const error = yield* Effect.flip(concierge.start("ada"));
+        expect(error.message).toContain("acts as someone");
+      }),
+    ),
+  );
+
+  it("types what a handler may read, and what running the process requires", () => {
+    type Requires<P> = P extends Effect.Effect<any, any, infer R> ? R : never;
+    // A middleware that checks something needs a Layer; one that says who is calling does not.
+    const needsStanding: Standing extends Requires<typeof Concierge> ? true : false = true;
+    const needsSession: Session extends Requires<typeof Concierge> ? true : false = false;
+    // Only a tool that lists `Session` may read `Customer`.
+    class Plain extends AI.Tool<Plain>()("plain", {
+      description: "Nothing.",
+      parameters: Schema.Struct({}),
+      success: Schema.Struct({ customer: Schema.String }),
+    }) {}
+    Plain.make(
+      // @ts-expect-error `plain` lists no middleware that provides a Customer
+      Effect.fn(function* () {
+        return { customer: yield* Customer };
+      }),
+    );
+    expect([needsStanding, needsSession]).toEqual([true, false]);
+  });
+});
+
+/** Counts each round, per customer: a usage meter. */
+class Meter extends RpcMiddleware.Service<Meter, { requires: Customer }>()("Test/Meter") {}
+
+/** A model every round on which is counted against the customer. */
+class Metered extends AI.Model<Metered>()("metered", { middleware: [Session, Meter] }) {}
+
+class Teller extends (AI.Process<Teller>()("Teller", { description: "Talk to a customer." })`
+  Answer the customer on ${Metered}.
+`) {}
+
+/** Answers every round with "ok". */
+const Replies = Layer.effect(
+  LanguageModel.LanguageModel,
+  LanguageModel.make({
+    generateText: () => Effect.succeed([]),
+    streamText: () =>
+      Stream.make(
+        { type: "text-start", id: "t" },
+        { type: "text-delta", id: "t", delta: "ok" },
+        { type: "text-end", id: "t" },
+      ) as never,
+  }),
+);
+
+describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () => {
+  it.effect("meters each round for whoever its session acts as, after a restart too", () =>
+    Effect.gen(function* () {
+      const rounds: Array<string> = [];
+      const MeterLive = Layer.succeed(Meter, (effect) =>
+        Effect.flatMap(Effect.service(Customer), (customer) =>
+          Effect.andThen(
+            Effect.sync(() => void rounds.push(customer)),
+            effect,
+          ),
+        ),
+      );
+      // One Pi storage and one store of values, kept across two instances.
+      const memory = yield* Effect.flatMap(Effect.service(Pi.Storage), (storage) =>
+        Effect.flatMap(storage.instance, (instance) => instance.open("pi_")),
+      ).pipe(Effect.provide(Pi.MemoryStorage));
+      const values = new Map<string, string>();
+      const Kept = Layer.succeed(Pi.Storage, {
+        instance: Effect.succeed({
+          id: "kept",
+          evictable: false,
+          open: () => Effect.succeed(memory),
+          values: {
+            get: (key: string) => Effect.sync(() => values.get(key)),
+            put: (key: string, value: string) => Effect.sync(() => void values.set(key, value)),
+          },
+        }),
+      });
+      /** A fresh instance: nothing in memory but the storage. */
+      const instance = () =>
+        Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Metered), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Metered.layer(Replies).pipe(Layer.provide(MeterLive))),
+          Layer.provide(Kept),
+        );
+
+      yield* Effect.gen(function* () {
+        const teller = yield* Teller;
+        yield* teller.start("ada", { as: Customer.context("ada") });
+        expect((yield* teller.get("ada").prompt("Hello")).text).toBe("ok");
+      }).pipe(Effect.provide(instance()));
+      expect(rounds).toEqual(["ada"]);
+
+      // The instance is gone; the session resumes on a new one.
+      yield* Effect.gen(function* () {
+        const teller = yield* Teller;
+        expect((yield* teller.get("ada").prompt("Again")).text).toBe("ok");
+      }).pipe(Effect.provide(instance()));
+      expect(rounds).toEqual(["ada", "ada"]);
     }),
   );
 });

@@ -15,6 +15,7 @@ import type {
   SessionPage,
 } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
+import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
@@ -89,7 +90,17 @@ export interface HarnessOptions<
   readonly cwd?: string;
   /** OpenCode's own configuration (`opencode.json`), merged under what the harness sets. */
   readonly config?: Readonly<Record<string, unknown>>;
+  /**
+   * What each session acts as, by its name: what a model's middleware is
+   * answered with on each round.
+   *
+   * @internal
+   */
+  readonly acting?: (session: string) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
 }
+
+/** The header a model request carries its session's name under, from OpenCode to this harness. */
+const SESSION_HEADER = "x-alchemy-session";
 
 /** What a prompt runs with. Unset fields keep the session's, then the harness's. */
 export interface PromptOptions {
@@ -846,6 +857,12 @@ export const Harness = <
           namesById.set(sessionID, session);
           return session;
         };
+        // A model with middleware is told which session each request is for.
+        if (models.some(({ model }) => model.middleware.length > 0)) {
+          await ctx.session.hook("model.request", async (request) => {
+            request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
+          });
+        }
         const tools = await ctx.tool.transform((editor) => {
           for (const [server, listed] of Object.entries(state.servers)) {
             for (const tool of listed) {
@@ -907,8 +924,21 @@ export const Harness = <
             { status: 404 },
           );
         }
+        const guarded = models.find((each) => each.model.modelName === body.model);
+        const session = request.headers.get(SESSION_HEADER);
+        const acting = options.acting;
+        // A round runs through its model's middleware, as its session acts.
+        const answer =
+          guarded === undefined || guarded.model.middleware.length === 0
+            ? complete(model, body)
+            : Effect.flatMap(
+                session === null || acting === undefined
+                  ? Effect.succeed(undefined)
+                  : Effect.orDie(acting(session)),
+                (as) => guarded.service.round(as)(complete(model, body)),
+              );
         const reply = await Effect.runPromiseWith(base!)(
-          complete(model, body).pipe(
+          answer.pipe(
             Effect.map((reply) => ({ reply })),
             Effect.catchCause((cause) =>
               Effect.succeed({ error: messageOf(cause.pipe(Cause.squash)) }),
