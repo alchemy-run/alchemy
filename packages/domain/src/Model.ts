@@ -31,6 +31,7 @@ import {
   UnvalidatedRead,
 } from "./DefinitionError.ts";
 import { type Filter, matches } from "./Filter.ts";
+import * as Implemented from "./Implemented.ts";
 import * as Kernel from "./Kernel.ts";
 import * as Key from "./Key.ts";
 import * as Mention from "./Mention.ts";
@@ -120,6 +121,12 @@ export class Internals extends Context.Service<
       receipt: Aggregate.Receipt,
       options?: { readonly timeout?: Duration.Input },
     ) => Effect.Effect<void, View.ConsistencyTimeout>;
+    /**
+     * Where each policy, projection and saga this model runs was written: the
+     * `toLayer` call of the implementation its Layer holds, by `Kind:name`.
+     * `Verify` reads the code there.
+     */
+    readonly implemented: Implemented.Sites;
   }
 >()("alchemy/Domain/ModelInternals") {}
 
@@ -1195,7 +1202,19 @@ const build = <A, E, R>(
       caughtUp.set(stream.streamName, caughtUpOf(stream));
     }
 
+    const implemented = new Map<string, Implemented.Site>();
+    for (const [kind, names] of [
+      ["Policy", definitions.policies.map((policy) => policy.policyName)],
+      ["Projection", definitions.projections.map((projection) => projection.projectionName)],
+      ["Saga", sagas.map((saga) => saga.sagaName)],
+    ] as const)
+      for (const name of names) {
+        const site = Implemented.find(implementations as Context.Context<never>, kind, name);
+        if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+      }
+
     const hosted = Context.add(hosts, Internals, {
+      implemented,
       kernel,
       aggregates: aggregateStores,
       views: viewStores,
