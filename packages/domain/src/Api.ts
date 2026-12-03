@@ -689,6 +689,15 @@ const withCaughtUp = <A>(
     : rest;
 };
 
+/**
+ * Where an `events` read starts: `after`, or the key's start when it is
+ * missing, negative or not a number. Every cursor the domain hands out is a
+ * non-negative `seq`, so anything else starts from the beginning, and is
+ * judged like any other read (#4039).
+ */
+const startOf = (after: number | undefined): number =>
+  after !== undefined && after > 0 ? after : 0;
+
 /** How long a read waits for its `atLeast`, as a command's own wait does. */
 const WAIT_TIMEOUT = Duration.seconds(10);
 
@@ -917,7 +926,7 @@ const handlersOf = (
           ),
         );
         handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = after ?? 0;
+          const start = startOf(after);
           return Stream.unwrap(
             latest(id).pipe(
               Effect.map((last) =>
@@ -1010,7 +1019,7 @@ const handlersOf = (
           ),
         );
         handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = after ?? 0;
+          const start = startOf(after);
           return Stream.unwrap(
             viewStore.read(id).pipe(
               Effect.map((snapshot) =>
@@ -1163,7 +1172,7 @@ const liveReads = (
       mode: read.mode,
       where: where as Subscription["where"],
       context: {},
-      cursor: live.cursor ?? (read.mode === "watch" ? -1 : (after ?? 0)),
+      cursor: read.mode === "watch" ? (live.cursor ?? -1) : startOf(live.cursor ?? after),
     };
     // Where the middleware set its verdict's expiry (`Domain.setExpiry`), read once they all ran.
     const expiry: RequestContext.Expiry = { at: undefined };

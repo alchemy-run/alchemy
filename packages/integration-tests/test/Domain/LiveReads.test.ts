@@ -352,6 +352,24 @@ for (const [transport, layer] of [
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
+    it.live("a negative or NaN cursor is refused like any other on a key with no history", () =>
+      Effect.gen(function* () {
+        const api = yield* seed;
+        for (const key of ["c-1", "c-0"]) {
+          for (const after of [-1, Number.NaN]) {
+            const refusals = yield* Effect.all(
+              [
+                api.HiddenTotals.events(key, { after }).pipe(Stream.runHead, Effect.flip),
+                api.HiddenBumps.events(key, { after }).pipe(Stream.runHead, Effect.flip),
+              ],
+              { concurrency: "unbounded" },
+            ).pipe(Effect.timeout("3 seconds"));
+            expect(refusals.map((refusal) => refusal._tag)).toEqual(["Hidden", "Hidden"]);
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
     it.live("a command's receipt carries the Api's signature", () =>
       Effect.gen(function* () {
         const api = yield* seed;
