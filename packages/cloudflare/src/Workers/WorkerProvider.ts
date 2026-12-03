@@ -1555,17 +1555,24 @@ export const LiveWorkerProvider = () =>
             // before deleting the old one, which still holds the hostname.
             // The old one carries this resource's ownership tags: move the
             // hostname over instead of failing.
-            const isPreviousGeneration =
-              otherOwner?.service != null &&
-              (yield* getScriptSettings(accountId, otherOwner.service, undefined).pipe(
-                Effect.map((settings) => hasAlchemyWorkerTags(logicalId, settings.tags ?? [])),
-                Effect.orElseSucceed(() => false),
-              ));
-            if (otherOwner?.id && isPreviousGeneration) {
-              yield* workers
-                .deleteDomain({ accountId, domainId: otherOwner.id })
-                .pipe(Effect.catchTag("DomainNotFound", () => Effect.void));
-            } else if (otherOwner?.id) {
+            const owner =
+              otherOwner?.id && otherOwner.service
+                ? { domainId: otherOwner.id, service: otherOwner.service }
+                : undefined;
+            const previousGeneration = owner
+              ? yield* workers
+                  .getScriptScriptAndVersionSetting({ accountId, scriptName: owner.service })
+                  .pipe(
+                    Effect.map((settings) =>
+                      hasAlchemyWorkerTags(logicalId, settings.tags ?? []) ? owner : undefined,
+                    ),
+                    Effect.catchTags({
+                      WorkerNotFound: () => Effect.undefined,
+                      WorkerHasNoVersions: () => Effect.undefined,
+                    }),
+                  )
+              : undefined;
+            if (otherOwner?.id && previousGeneration === undefined) {
               return yield* Effect.die(
                 new Error(
                   `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
@@ -1576,6 +1583,14 @@ export const LiveWorkerProvider = () =>
             }
 
             const zoneId = desiredZoneId ?? (yield* inferZoneIdForHostname(hostname, zoneCache));
+            // Detach from the previous generation only once everything the
+            // attach needs is resolved, so the hostname is unattached as
+            // briefly as possible.
+            if (previousGeneration) {
+              yield* workers
+                .deleteDomain({ accountId, domainId: previousGeneration.domainId })
+                .pipe(Effect.catchTag("DomainNotFound", () => Effect.void));
+            }
             // Same eventual-consistency window as `setWorkerSubdomain`:
             // PUT /accounts/.../workers/domains right after `putScript`
             // can return `WorkerNotFound` until Cloudflare's script
@@ -1601,6 +1616,20 @@ export const LiveWorkerProvider = () =>
                   while: (error) => error._tag === "HostnameAlreadyInUse",
                   schedule: workerDomainConflictSchedule,
                 }),
+                // If the new Worker can't take the hostname, give it back to
+                // the previous generation, which still serves.
+                Effect.tapError(() =>
+                  previousGeneration
+                    ? workers
+                        .putDomain({
+                          accountId,
+                          hostname,
+                          service: previousGeneration.service,
+                          zoneId,
+                        })
+                        .pipe(Effect.ignore)
+                    : Effect.void,
+                ),
               );
             return { hostname, id: res.id ?? "", zoneId: res.zoneId ?? zoneId };
           });
