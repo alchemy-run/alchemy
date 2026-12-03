@@ -76,7 +76,7 @@ const readBlob = <T>(key: string) =>
       signedExpiry,
     });
     const downloaded = yield* blob.DownloadBlob({
-      url: `https://${ids.storageAccount}.blob.core.windows.net?${sas.serviceSasToken}`,
+      url: `https://${ids.storageAccount}.blob.core.windows.net?${Redacted.isRedacted(sas.serviceSasToken) ? Redacted.value(sas.serviceSasToken) : sas.serviceSasToken}`,
       containerName: ids.container,
       blob: key,
     });

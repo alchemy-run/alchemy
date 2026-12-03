@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { awaitGone, logLevel, newPassword, SQL_TAGS, sqlDatabase } from "./harness.ts";
+import { awaitGone, logLevel, newPassword, SQL_TAGS, sqlServer } from "./harness.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -33,24 +33,28 @@ const migrationsFixture = Effect.gen(function* () {
  */
 const program = (dir: string, password: Redacted.Redacted<string>, clientId: string) =>
   Effect.gen(function* () {
-    const { group, server, database } = yield* sqlDatabase(
-      password,
-      { migrations: dir },
-      {
-        administrators: {
-          login: "alchemy-deployer",
-          sid: clientId,
-          principalType: "Application",
-        },
+    const { group, server } = yield* sqlServer(password, {
+      administrators: {
+        login: "alchemy-deployer",
+        sid: clientId,
+        principalType: "Application",
       },
-    );
+    });
     // The deploying machine connects to the public endpoint; the server is
     // deleted at the end of the test.
-    yield* Azure.Sql.FirewallRule("Anywhere", {
+    const anywhere = yield* Azure.Sql.FirewallRule("Anywhere", {
       resourceGroup: group.resourceGroupName,
       server: server.serverName,
       startIpAddress: "0.0.0.0",
       endIpAddress: "255.255.255.255",
+    });
+    const database = yield* Azure.Sql.Database("App", {
+      resourceGroup: group.resourceGroupName,
+      // Through the rule, so migrations run once it admits this machine.
+      server: anywhere.serverName,
+      sku: { name: "Basic" },
+      requestedBackupStorageRedundancy: "Local",
+      migrations: dir,
     });
     return { group, server, database };
   });

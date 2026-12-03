@@ -869,6 +869,7 @@ export const AksKubernetesAdapter = () =>
           hash: registryHash,
           delete: registryDelete,
         },
+        runtimeBootstrap: "@alchemy.run/azure/Bootstrap/Aks",
         bootstrap: {
           server: makeAksServerBootstrap,
           job: makeAksJobBootstrap,

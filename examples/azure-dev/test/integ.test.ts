@@ -22,6 +22,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 import { jobKey } from "../src/Api.ts";
@@ -90,7 +91,7 @@ const sasUrl = (ids: Where) =>
     .pipe(
       Effect.map(
         ({ accountSasToken }) =>
-          `https://${ids.storageAccount}.blob.core.windows.net/?${accountSasToken}`,
+          `https://${ids.storageAccount}.blob.core.windows.net/?${Redacted.isRedacted(accountSasToken) ? Redacted.value(accountSasToken) : accountSasToken}`,
       ),
       Effect.provide(azure),
     );

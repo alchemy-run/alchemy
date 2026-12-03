@@ -169,13 +169,14 @@ export interface Database extends Resource<
  * const server = yield* Azure.MySQL.FlexibleServer("MySql", {
  *   administratorLogin: "app_admin",
  * });
- * yield* Azure.MySQL.FirewallRule("Deployer", {
+ * const deployer = yield* Azure.MySQL.FirewallRule("Deployer", {
  *   server: server.serverName,
  *   startIpAddress: "203.0.113.7",
  *   endIpAddress: "203.0.113.7",
  * });
  * const db = yield* Azure.MySQL.Database("App", {
- *   server: server.serverName,
+ *   // Through the rule, so migrations run once it admits the deployer.
+ *   server: deployer.server,
  *   migrations: "./migrations",
  *   migrationsUser: server.administratorLogin,
  *   migrationsPassword: server.administratorLoginPassword,

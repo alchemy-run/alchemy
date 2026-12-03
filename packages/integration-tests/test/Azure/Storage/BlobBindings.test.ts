@@ -1562,10 +1562,24 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
         Effect.gen(function* () {
           const out = yield* outputs;
           const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-          const page = yield* authorization.ListRoleAssignmentForSubscription({
-            subscriptionId,
-            _filter: `principalId eq '${out.principalId}'`,
-          });
+          // The role assignment list lags new assignments by a few seconds.
+          const page = yield* authorization
+            .ListRoleAssignmentForSubscription({
+              subscriptionId,
+              _filter: `principalId eq '${out.principalId}'`,
+            })
+            .pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (result) =>
+                  Object.values(out.ids).every((id) =>
+                    result.value.some(
+                      (a) => a.properties?.scope?.toLowerCase() === id.toLowerCase(),
+                    ),
+                  ),
+                times: 24,
+              }),
+            );
           const byScope = new Map<string, string[]>();
           for (const a of page.value) {
             const scope = a.properties?.scope?.toLowerCase() ?? "";

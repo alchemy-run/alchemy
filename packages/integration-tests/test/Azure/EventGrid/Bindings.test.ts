@@ -17,6 +17,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../secret.ts";
 import EventGridBindingsFunction, {
   CloudEventTopic,
   CustomTopic,
@@ -214,7 +215,7 @@ const sasEndpoint = Effect.gen(function* () {
     signedProtocol: "https",
     signedExpiry: new Date(Date.now() + 3_600_000).toISOString(),
   });
-  return `https://${accountName}.queue.core.windows.net/?${accountSasToken}`;
+  return `https://${accountName}.queue.core.windows.net/?${reveal(accountSasToken)}`;
 });
 
 /** Event Grid writes each event as one queue message (JSON, or base64 JSON). */

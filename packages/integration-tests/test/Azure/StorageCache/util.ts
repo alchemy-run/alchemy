@@ -9,6 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../secret.ts";
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,
@@ -163,7 +164,7 @@ export const seedBlob = (props: {
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.put(
-        `${props.endpoint}${props.container}/${props.blobName}?${accountSasToken}`,
+        `${props.endpoint}${props.container}/${props.blobName}?${reveal(accountSasToken)}`,
       ).pipe(
         HttpClientRequest.setHeader("x-ms-blob-type", "BlockBlob"),
         HttpClientRequest.bodyText("seed", "text/plain"),

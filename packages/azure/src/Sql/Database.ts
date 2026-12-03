@@ -501,13 +501,14 @@ export interface Database extends Resource<
  *     principalType: "Application",
  *   },
  * });
- * yield* Azure.Sql.FirewallRule("Deployer", {
+ * const deployer = yield* Azure.Sql.FirewallRule("Deployer", {
  *   server: server.serverName,
  *   startIpAddress: "203.0.113.7",
  *   endIpAddress: "203.0.113.7",
  * });
  * const db = yield* Azure.Sql.Database("App", {
- *   server: server.serverName,
+ *   // Through the rule, so migrations run once it admits the deployer.
+ *   server: deployer.serverName,
  *   migrations: "./migrations",
  * });
  * ```

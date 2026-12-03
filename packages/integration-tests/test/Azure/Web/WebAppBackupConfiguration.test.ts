@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../secret.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -51,7 +52,7 @@ const containerSasUrl = (resourceGroupName: string, accountName: string, contain
       signedProtocol: "https",
       signedExpiry: expiry,
     });
-    return `https://${accountName}.blob.core.windows.net/${container}?${serviceSasToken}`;
+    return `https://${accountName}.blob.core.windows.net/${container}?${reveal(serviceSasToken)}`;
   });
 
 const storageProgram = Effect.gen(function* () {

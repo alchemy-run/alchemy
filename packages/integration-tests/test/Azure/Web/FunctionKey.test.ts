@@ -11,6 +11,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { runPaidOnly } from "../gates.ts";
+import { reveal } from "../secret.ts";
 import { flexConnectionString, flexPlanRejection, flexStorage } from "./fixtures/flex-app.ts";
 import { FUNCTION_NAME, FUNCTION_ZIP_BASE64 } from "./fixtures/powershell-function.ts";
 import {
@@ -96,7 +97,7 @@ const deployPackage = (props: {
     );
     const client = yield* HttpClient.HttpClient;
     const uploaded = yield* client.execute(
-      HttpClientRequest.put(`${packageUrl}?${accountSasToken}`).pipe(
+      HttpClientRequest.put(`${packageUrl}?${reveal(accountSasToken)}`).pipe(
         HttpClientRequest.setHeader("x-ms-blob-type", "BlockBlob"),
         HttpClientRequest.bodyUint8Array(bytes, "application/zip"),
       ),
@@ -107,7 +108,7 @@ const deployPackage = (props: {
       resourceGroupName: props.resourceGroupName,
       name: props.siteName,
       properties: {
-        packageUri: `${packageUrl}?${accountSasToken}`,
+        packageUri: `${packageUrl}?${reveal(accountSasToken)}`,
         type: "zip",
         remoteBuild: false,
       },

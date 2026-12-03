@@ -88,7 +88,7 @@ const migrationsProgram = (dir: string) =>
     const { group, server } = yield* testServer();
     // The deploying machine connects to the public endpoint; the server is
     // deleted at the end of the test.
-    yield* Azure.MySQL.FirewallRule("Anywhere", {
+    const anywhere = yield* Azure.MySQL.FirewallRule("Anywhere", {
       resourceGroup: group.resourceGroupName,
       server: server.serverName,
       startIpAddress: "0.0.0.0",
@@ -96,7 +96,8 @@ const migrationsProgram = (dir: string) =>
     });
     const database = yield* Azure.MySQL.Database("App", {
       resourceGroup: group.resourceGroupName,
-      server: server.serverName,
+      // Through the rule, so migrations run once it admits this machine.
+      server: anywhere.server,
       migrations: dir,
       migrationsUser: server.administratorLogin.as<string>(),
       migrationsPassword: server.administratorLoginPassword.as<Redacted.Redacted<string>>(),

@@ -432,7 +432,17 @@ describe.sequential(
         Effect.gen(function* () {
           const out = yield* runtime;
           expect(out.effect.principalId).toMatch(/^[0-9a-f-]{36}$/);
-          const before = yield* roleAssignmentsOf(out.effect.principalId!);
+          // The role assignment list lags new assignments by a few seconds.
+          const before = yield* roleAssignmentsOf(out.effect.principalId!).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (assignments) =>
+                assignments.includes(
+                  `${out.ordersQueueId.toLowerCase()}|090c5cfd-751d-490a-894a-3ce6f1109419`,
+                ),
+              times: 24,
+            }),
+          );
           // The event sources' own grants are among them.
           expect(before).toContain(
             `${out.ordersQueueId.toLowerCase()}|090c5cfd-751d-490a-894a-3ce6f1109419`,

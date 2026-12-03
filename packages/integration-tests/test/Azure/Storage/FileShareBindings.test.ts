@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { reveal } from "../secret.ts";
 import FileShareBindingsFunction, { FileAccount, Shares } from "./fixtures/file-share-function.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -145,7 +146,7 @@ const deployerShare = (key: ShareKey) =>
       signedExpiry,
     });
     return {
-      url: `https://${account}.file.core.windows.net?${sas.serviceSasToken}`,
+      url: `https://${account}.file.core.windows.net?${reveal(sas.serviceSasToken)}`,
       shareName,
     };
   });

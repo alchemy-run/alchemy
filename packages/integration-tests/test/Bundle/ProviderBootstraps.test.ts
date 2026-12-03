@@ -18,6 +18,7 @@ const bareImports = (result: Bundle.BundleOutput) =>
 
 /** Each provider package's generated-entry bootstrap, and the package that ships it. */
 const BOOTSTRAPS = [
+  ["@alchemy.run/azure", "@alchemy.run/azure/Bootstrap/Aks"],
   ["@alchemy.run/azure", "@alchemy.run/azure/Bootstrap/ContainerApp"],
   ["@alchemy.run/azure", "@alchemy.run/azure/Bootstrap/ContainerAppAsync"],
   ["@alchemy.run/azure", "@alchemy.run/azure/Bootstrap/ContainerAppsJob"],
