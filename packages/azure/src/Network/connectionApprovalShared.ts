@@ -125,8 +125,7 @@ export const connectionApprovalProvider = <
             );
       }),
       Effect.retry({
-        while: (e: { readonly _tag?: string }) =>
-          e._tag === "Azure.PrivateEndpointConnectionNotFound",
+        while: (e) => e._tag === "Azure.PrivateEndpointConnectionNotFound",
         schedule: Schedule.spaced("5 seconds"),
         times: 24,
       }),

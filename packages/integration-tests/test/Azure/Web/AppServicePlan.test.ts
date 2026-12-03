@@ -5,7 +5,6 @@ import * as web from "@distilled.cloud/azure/web";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { runPaidOnly } from "../gates.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -99,9 +98,8 @@ test.provider(
   },
 );
 
-// Basic (B1) plans have zero VM quota on the free trial. Cost on a paid
-// subscription: ~$0.018/h, under $0.01 per run.
-test.provider.skipIf(!runPaidOnly)(
+// B1: ~$0.018/h, under $0.01 per run.
+test.provider(
   "scale an app service plan from F1 to B1 in place",
   (stack) =>
     Effect.gen(function* () {
@@ -133,41 +131,5 @@ test.provider.skipIf(!runPaidOnly)(
   {
     tags: ["provider:azure", "provider:azure:web", "live"],
     timeout: 600_000,
-  },
-);
-
-// Probe: the free trial rejects Basic plans for lack of quota, typed as
-// QuotaExceeded (Microsoft.Web reports it as `Unauthorized`).
-test.provider.skipIf(runPaidOnly)(
-  "free trial rejects a B1 plan with QuotaExceeded",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const { group } = yield* stack.deploy(
-        Effect.gen(function* () {
-          const group = yield* Azure.Resources.ResourceGroup("Group", {
-            location: "eastus",
-          });
-          return { group };
-        }),
-      );
-      const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-      const error = yield* web
-        .AppServicePlansCreateOrUpdate({
-          subscriptionId,
-          resourceGroupName: group.resourceGroupName,
-          name: "quota-probe-b1",
-          location: "eastus",
-          kind: "linux",
-          sku: { name: "B1", tier: "Basic" },
-          properties: { reserved: true },
-        })
-        .pipe(Effect.flip);
-      expect(error._tag).toEqual("QuotaExceeded");
-      yield* stack.destroy();
-    }).pipe(logLevel),
-  {
-    tags: ["provider:azure", "provider:azure:web", "live"],
-    timeout: 300_000,
   },
 );

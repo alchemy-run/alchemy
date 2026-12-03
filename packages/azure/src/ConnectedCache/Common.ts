@@ -1,7 +1,7 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { DeleteTimedOut, type WaitBudget, waitUntilGone } from "../Arm.ts";
+import { type WaitBudget, waitUntilGone } from "../Arm.ts";
 
 /**
  * Generate a Connected Cache resource name: letters, digits, and `-`,
@@ -24,7 +24,13 @@ export const MCC_BUDGET: WaitBudget = { interval: "5 seconds", times: 60 };
  * still there. The ISP resource provider accepts (HTTP 202) but drops a
  * DELETE sent while the create is still `Accepted`.
  */
-export const deleteUntilGone = <E1, R1, A, E2, R2>(
+export const deleteUntilGone = <
+  E1 extends { readonly _tag: string },
+  R1,
+  A,
+  E2 extends { readonly _tag: string },
+  R2,
+>(
   resource: string,
   remove: Effect.Effect<void, E1, R1>,
   get: Effect.Effect<A | undefined, E2, R2>,
@@ -32,7 +38,7 @@ export const deleteUntilGone = <E1, R1, A, E2, R2>(
   remove.pipe(
     Effect.andThen(waitUntilGone(resource, get, { interval: "5 seconds", times: 12 })),
     Effect.retry({
-      while: (e) => e instanceof DeleteTimedOut,
+      while: (e) => e._tag === "Azure.DeleteTimedOut",
       times: 4,
     }),
   );

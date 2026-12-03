@@ -5,7 +5,6 @@ import * as web from "@distilled.cloud/azure/web";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { runPaidOnly } from "../gates.ts";
 import { flexApp, flexConnectionString, flexStorage } from "./fixtures/flex-app.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -67,11 +66,9 @@ const program = (props: {
     return { group, app, slot };
   });
 
-// Deployment slots need a Standard (S1) or higher plan, which the testing
-// subscription may not create (ServerFarmCreateNotAllowed, see the probe
-// below). Cost on a subscription that can: ~$0.10/h for S1, about $0.02 per
-// run. Provisioning: ~3-5 minutes.
-test.provider.skipIf(!runPaidOnly)(
+// Deployment slots need a Standard (S1) or higher plan: ~$0.10/h, about
+// $0.02 per run. Provisioning: ~3-5 minutes.
+test.provider(
   "create, update, replace, and delete a deployment slot",
   (stack) =>
     Effect.gen(function* () {
@@ -131,10 +128,8 @@ test.provider.skipIf(!runPaidOnly)(
 );
 
 // Probe: plans without slots reject them, typed as WebAppSlotsNotSupported.
-// Runs on a Flex Consumption app (~$0). The testing subscription may not
-// create Flex Consumption plans either (ServerFarmCreateNotAllowed), so this
-// runs only with AZURE_TEST_PAID=1.
-test.provider.skipIf(!runPaidOnly)(
+// Runs on a Flex Consumption app (~$0).
+test.provider(
   "a plan without slots rejects a slot with WebAppSlotsNotSupported",
   (stack) =>
     Effect.gen(function* () {
@@ -160,42 +155,5 @@ test.provider.skipIf(!runPaidOnly)(
   {
     tags: ["provider:azure", "provider:azure:web", "live"],
     timeout: 600_000,
-  },
-);
-
-// Probe: the testing subscription may not create Standard (or any
-// Premium / Flex Consumption) plans in any region: HTTP 502 "The
-// subscription '<id>' is not allowed to create or update the serverfarm."
-test.provider.skipIf(runPaidOnly)(
-  "standard plan create is rejected with ServerFarmCreateNotAllowed",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const { group } = yield* stack.deploy(
-        Effect.gen(function* () {
-          const group = yield* Azure.Resources.ResourceGroup("Group", {
-            location: "eastus",
-          });
-          return { group };
-        }),
-      );
-      const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-      const error = yield* web
-        .AppServicePlansCreateOrUpdate({
-          subscriptionId,
-          resourceGroupName: group.resourceGroupName,
-          name: "alchemy-s1-probe",
-          location: "westus3",
-          kind: "linux",
-          sku: { name: "S1", tier: "Standard" },
-          properties: { reserved: true },
-        })
-        .pipe(Effect.flip);
-      expect(error._tag).toEqual("ServerFarmCreateNotAllowed");
-      yield* stack.destroy();
-    }).pipe(logLevel),
-  {
-    tags: ["provider:azure", "provider:azure:web", "live"],
-    timeout: 300_000,
   },
 );

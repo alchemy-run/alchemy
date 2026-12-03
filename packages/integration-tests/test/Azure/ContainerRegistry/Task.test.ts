@@ -3,7 +3,6 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as containerregistry from "@distilled.cloud/azure/containerregistry";
 import * as Effect from "effect/Effect";
-import { runPaidOnly } from "../gates.ts";
 import { basicRegistry, getRegistry, logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -50,9 +49,9 @@ const program = (props: {
   });
 
 // ACR Tasks are disabled on free-trial / free-credit subscriptions
-// (`TasksOperationsNotAllowed`). On a paid subscription: Basic registry
-// (~$0.17/day), no runs triggered, about two minutes.
-test.provider.skipIf(!runPaidOnly)(
+// (`TasksOperationsNotAllowed`). Basic registry (~$0.17/day), no runs
+// triggered, about two minutes.
+test.provider(
   "create, update, replace, and delete a task",
   (stack) =>
     Effect.gen(function* () {
@@ -108,45 +107,6 @@ test.provider.skipIf(!runPaidOnly)(
       expect(replaced.task.taskName).toEqual("alchemytasktest");
       yield* get("alchemytasktest");
       expect(yield* waitGone(get(task.taskName))).toEqual("gone");
-
-      yield* stack.destroy();
-      expect(yield* waitGone(getRegistry(group.resourceGroupName, registry.registryName))).toEqual(
-        "gone",
-      );
-    }).pipe(logLevel),
-  { tags, timeout: 600_000 },
-);
-
-// Probe for free-trial / free-credit subscriptions, which reject ACR Tasks
-// with a typed error. A paid subscription (AZURE_TEST_PAID) accepts the
-// create, so there the full lifecycle above runs instead.
-// Basic registry (~$0.17/day), about a minute.
-test.provider.skipIf(runPaidOnly)(
-  "the free trial rejects ACR Tasks with a typed error",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const { group, registry } = yield* stack.deploy(basicRegistry());
-      const error = yield* containerregistry
-        .CreateTask({
-          subscriptionId: yield* subscription,
-          resourceGroupName: group.resourceGroupName,
-          registryName: registry.registryName,
-          taskName: "probe",
-          location: registry.location,
-          properties: {
-            platform: { os: "Linux" },
-            step: {
-              type: "EncodedTask",
-              encodedTaskContent: encode(
-                "version: v1.1.0\nsteps:\n  - cmd: mcr.microsoft.com/hello-world\n",
-              ),
-            },
-          },
-        })
-        .pipe(Effect.flip);
-      expect(error._tag).toEqual("TasksOperationsNotAllowed");
 
       yield* stack.destroy();
       expect(yield* waitGone(getRegistry(group.resourceGroupName, registry.registryName))).toEqual(

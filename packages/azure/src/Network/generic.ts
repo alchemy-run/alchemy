@@ -403,7 +403,7 @@ export const networkProvider =
           observed = yield* put.pipe(
             Effect.andThen(waitReady(describe(path), get)),
             Effect.retry({
-              while: (e: { readonly _tag?: string }) => e._tag === "Azure.ProvisioningFailed",
+              while: (e) => e._tag === "Azure.ProvisioningFailed",
               schedule: Schedule.spaced("10 seconds"),
               times: 2,
             }),

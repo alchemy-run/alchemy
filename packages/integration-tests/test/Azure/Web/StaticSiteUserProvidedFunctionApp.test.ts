@@ -5,7 +5,6 @@ import * as web from "@distilled.cloud/azure/web";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { runPaidOnly } from "../gates.ts";
 import {
   flexApp,
   flexConnectionString,
@@ -59,13 +58,10 @@ const program = (connection: string, register: boolean) =>
     return { group, app, site, registration };
   });
 
-// The testing subscription may not create Flex Consumption plans (HTTP 502
-// "The subscription '<id>' is not allowed to create or update the
-// serverfarm.", ServerFarmCreateNotAllowed, in every region), so this runs
-// only with AZURE_TEST_PAID=1. Cost: Standard static site
+// Cost: Standard static site
 // ~$9/month prorated (~$0.0125/h, a few cents per run); Flex Consumption
 // idle $0. Provisioning: ~4-6 minutes.
-test.provider.skipIf(!runPaidOnly)(
+test.provider(
   "register and detach a user-provided function app on a static site",
   (stack) =>
     Effect.gen(function* () {
@@ -106,30 +102,5 @@ test.provider.skipIf(!runPaidOnly)(
   {
     tags: ["provider:azure", "provider:azure:web", "live"],
     timeout: 900_000,
-  },
-);
-
-// Probe: the subscription cannot create the Flex Consumption plan this
-// lifecycle needs.
-test.provider.skipIf(runPaidOnly)(
-  "flex consumption plan is rejected with ServerFarmCreateNotAllowed",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const { group } = yield* stack.deploy(
-        Effect.gen(function* () {
-          const group = yield* Azure.Resources.ResourceGroup("Group", {
-            location: "eastus",
-          });
-          return { group };
-        }),
-      );
-      const error = yield* flexPlanRejection(group.resourceGroupName);
-      expect(error._tag).toEqual("ServerFarmCreateNotAllowed");
-      yield* stack.destroy();
-    }).pipe(logLevel),
-  {
-    tags: ["provider:azure", "provider:azure:web", "live"],
-    timeout: 300_000,
   },
 );

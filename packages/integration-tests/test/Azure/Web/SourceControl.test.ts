@@ -5,7 +5,6 @@ import * as web from "@distilled.cloud/azure/web";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { runPaidOnly } from "../gates.ts";
 import { f1PlanCreateRejection } from "./fixtures/f1-plan.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -68,12 +67,10 @@ const program = (source: { repoUrl: string; branch: string } | undefined) =>
     return { group, app };
   });
 
-// Needs a fresh F1 plan, and F1 plan creates are throttled for the
-// subscription (HTTP 429 AppServicePlanCreateThrottled, see
-// fixtures/f1-plan.ts), so this runs only with AZURE_TEST_PAID=1.
+// Needs a fresh F1 plan (see fixtures/f1-plan.ts).
 // Cost: $0 (F1 Free plan). Provisioning: ~2-4 minutes (Kudu clones the
 // repository on each change).
-test.provider.skipIf(!runPaidOnly)(
+test.provider(
   "connect, update, and disconnect source control",
   (stack) =>
     Effect.gen(function* () {
@@ -109,31 +106,6 @@ test.provider.skipIf(!runPaidOnly)(
       yield* stack.deploy(program(undefined));
       expect(yield* sourceControlGone(group.resourceGroupName, app.siteName)).toEqual("gone");
 
-      yield* stack.destroy();
-    }).pipe(logLevel),
-  {
-    tags: ["provider:azure", "provider:azure:web", "live"],
-    timeout: 600_000,
-  },
-);
-
-// Probe: F1 plan creates are throttled for the subscription (see
-// fixtures/f1-plan.ts).
-test.provider.skipIf(runPaidOnly)(
-  "F1 plan create is rejected with AppServicePlanCreateThrottled",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const { group } = yield* stack.deploy(
-        Effect.gen(function* () {
-          const group = yield* Azure.Resources.ResourceGroup("Group", {
-            location: "eastus",
-          });
-          return { group };
-        }),
-      );
-      const error = yield* f1PlanCreateRejection(group.resourceGroupName);
-      expect(error._tag).toEqual("AppServicePlanCreateThrottled");
       yield* stack.destroy();
     }).pipe(logLevel),
   {

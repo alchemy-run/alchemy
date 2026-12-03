@@ -3,7 +3,6 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as netapp from "@distilled.cloud/azure/netapp";
 import * as Effect from "effect/Effect";
-import { runPaidOnly } from "../gates.ts";
 import { LOCATION, logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -30,10 +29,8 @@ const program = (props: { location: string; tags: Record<string, string> }) =>
     return { group, account };
   });
 
-// The account is free and provisions in under a minute, but free-trial
-// subscriptions cannot create NetApp accounts in any region
-// (`ResourceRestriction`, see the probe below).
-test.provider.skipIf(!runPaidOnly)(
+// Free: the account bills nothing; under a minute.
+test.provider(
   "create, update, replace, and delete a netapp account",
   (stack) =>
     Effect.gen(function* () {
@@ -70,36 +67,4 @@ test.provider.skipIf(!runPaidOnly)(
       ).toEqual("gone");
     }).pipe(logLevel),
   { tags, timeout: 900_000 },
-);
-
-// Ungated probe: the free-trial subscription is refused NetApp accounts with
-// the typed `ResourceRestriction` error, which blocks every NetApp resource.
-test.provider.skipIf(runPaidOnly)(
-  "a free-trial subscription is refused netapp accounts with a typed error",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const { group } = yield* stack.deploy(
-        Effect.gen(function* () {
-          const group = yield* Azure.Resources.ResourceGroup("Group", {
-            location: LOCATION,
-          });
-          return { group };
-        }),
-      );
-      const error = yield* netapp
-        .AccountsCreateOrUpdate({
-          subscriptionId: yield* subscription,
-          resourceGroupName: group.resourceGroupName,
-          accountName: "probe",
-          location: LOCATION,
-        })
-        .pipe(Effect.flip);
-      expect(error._tag).toEqual("NetAppCreationRestricted");
-      expect(yield* waitGone(getAccount(group.resourceGroupName, "probe"))).toEqual("gone");
-
-      yield* stack.destroy();
-    }).pipe(logLevel),
-  { tags, timeout: 300_000 },
 );

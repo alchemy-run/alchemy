@@ -2,12 +2,7 @@ import * as servicenetworking from "@distilled.cloud/azure/servicenetworking";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import {
-  orUndefinedIfNotFound,
-  ProvisioningFailed,
-  waitForProvisioned,
-  type WaitBudget,
-} from "../Arm.ts";
+import { orUndefinedIfNotFound, waitForProvisioned, type WaitBudget } from "../Arm.ts";
 
 /**
  * Generate an Application Gateway for Containers resource name: up to 64
@@ -32,7 +27,13 @@ export const AGC_BUDGET: WaitBudget = { interval: "5 seconds", times: 120 };
  * Containers occasionally fails a fresh child (e.g. a security policy that
  * references a just-created WAF policy); re-sending the PUT converges it.
  */
-export const ensureProvisioned = <A, E, R, E2, R2>(
+export const ensureProvisioned = <
+  A,
+  E extends { readonly _tag: string },
+  R,
+  E2 extends { readonly _tag: string },
+  R2,
+>(
   label: string,
   get: Effect.Effect<A | undefined, E, R>,
   stateOf: (value: A) => string | undefined,
@@ -47,7 +48,7 @@ export const ensureProvisioned = <A, E, R, E2, R2>(
     return yield* waitForProvisioned(label, get, stateOf, budget);
   }).pipe(
     Effect.retry({
-      while: (e) => e instanceof ProvisioningFailed,
+      while: (e) => e._tag === "Azure.ProvisioningFailed",
       schedule: Schedule.spaced("15 seconds"),
       times: 3,
     }),
