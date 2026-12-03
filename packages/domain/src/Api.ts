@@ -824,7 +824,7 @@ const handlersOf = (
   Effect.gen(function* () {
     const problem = notInModel(apiModel, unresolved);
     if (problem) return yield* Effect.die(problem);
-    const internals = yield* Model.Internals;
+    const internals = yield* Model.internalsOf(apiModel);
     const receiptKey = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptKey));
     const handlers: Record<string, Handler> = {};
     for (const entry of entries) {
@@ -1399,7 +1399,7 @@ const build = (
     );
     // One server per request: Workers forbid sharing I/O objects across requests.
     const rpc = RpcServer.toHttpEffect(group).pipe(Effect.flatten, Effect.provide(layer));
-    const live = liveReads(entries, yield* Model.Internals, middleware);
+    const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
       return request.headers.upgrade?.toLowerCase() === "websocket" ? yield* live : yield* rpc;

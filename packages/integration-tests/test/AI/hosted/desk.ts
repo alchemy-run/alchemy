@@ -109,6 +109,9 @@ export const app = Effect.gen(function* () {
         const page = yield* session.history({ take: 100 });
         return yield* HttpServerResponse.json({ status, queued, items: page.items });
       }
+      case "delete":
+        yield* helper.delete(id);
+        return yield* HttpServerResponse.json({ deleted: id });
       default:
         return HttpServerResponse.text("not found", { status: 404 });
     }

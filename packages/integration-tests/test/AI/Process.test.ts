@@ -1,7 +1,9 @@
 import * as AI from "@alchemy.run/ai";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import * as Pi from "@alchemy.run/pi";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Binding from "alchemy/Binding";
 import {
   CapabilityGraph,
   makeCapabilityGraph,
@@ -11,10 +13,15 @@ import {
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
+import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { LanguageModel } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -22,6 +29,7 @@ import * as App from "./fixtures/chat/App.ts";
 import { Chat, follow } from "./fixtures/chat/Client.ts";
 import { ChatHandlers } from "./fixtures/chat/Handlers.ts";
 import { ChatRpcs } from "./fixtures/chat/Rpcs.ts";
+import { deleting } from "./fixtures/PiNotes.ts";
 import { recording } from "./fixtures/recording.ts";
 
 class Fast extends AI.Model<Fast>()("fast") {}
@@ -207,6 +215,34 @@ describe("AI.Process", { tags: ["unit"] }, () => {
         const events = yield* Stream.runCollect(session.events());
         expect(Array.from(events)).toEqual([{ type: "status", status: "idle", queued: [] }]);
         expect(yield* session.history()).toEqual({ items: [] });
+      }),
+    ),
+  );
+
+  it.effect("deletes a session: its harness no longer has it, and its key is empty again", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const research = yield* Research;
+        yield* research.get("q1").send("Where is the parser?");
+        yield* research.get("q2").send("Where is the lexer?");
+
+        yield* research.delete("q1");
+        // Only that session went, and the harness was asked to forget it.
+        expect([...harness.sessions.keys()]).toEqual(["Research/q2"]);
+        const session = research.get("q1");
+        expect(yield* session.history()).toEqual({ items: [] });
+        expect(yield* session.status).toEqual({ status: "idle", queued: [] });
+
+        // A key nobody used, and one already deleted: nothing to do.
+        yield* research.delete("nobody");
+        yield* research.delete("q1");
+        expect([...harness.sessions.keys()]).toEqual(["Research/q2"]);
+
+        // The key starts over: none of what the deleted session held comes back.
+        yield* session.send("Where is the printer?");
+        expect(harness.sessions.get("Research/q1")!.messages).toEqual([
+          { text: "Where is the printer?", model: "smart" },
+        ]);
       }),
     ),
   );
@@ -484,6 +520,87 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     }),
   );
 
+  it.effect("a mentioned binding is given to the sandbox of the process's sessions", () =>
+    Effect.suspend(() => {
+      /** A binding a sandbox's own programs use: it gives them an environment. */
+      interface Reach extends Binding.Service<
+        Reach,
+        "Test.Reach",
+        (name: string) => Effect.Effect<SandboxGrantable>
+      > {}
+      const Reach = Binding.Service<Reach>("Test.Reach");
+      let read = 0;
+      const ReachLive = Layer.succeed(Reach, (name: string) =>
+        Effect.succeed({
+          [SandboxGrantTypeId]: {
+            mention: Effect.succeed(`\`reach ${name}\``),
+            // A credential that is new each time it is read. A variable the
+            // bindings share is the binding's to combine: each adds to `REACHES`.
+            sandbox: (env: Readonly<Record<string, string>>) =>
+              Effect.sync(() => ({
+                env: {
+                  ...env,
+                  [`REACH_${name.toUpperCase()}`]:
+                    env[`REACH_${name.toUpperCase()}`] ?? `token-${++read}`,
+                  REACHES: [env.REACHES, name].filter(Boolean).join(","),
+                },
+              })),
+          },
+        }),
+      );
+
+      class Shipping extends (AI.Process<Shipping>()("Shipping", { description: "Ship it." })`
+        Ship with ${Reach("api")} and ${Reach("web")}.
+      `) {}
+      class Talking extends (AI.Process<Talking>()("Talking", { description: "Talk." })`
+        Answer in one sentence.
+      `) {}
+
+      const harness = recording();
+      /** A sandbox that reports the environment each command ran with. */
+      const ran: Array<Record<string, string> | undefined> = [];
+      const sandbox = {
+        exec: (_command: string | ReadonlyArray<string>, options?: AI.ExecOptions) =>
+          Effect.sync(() => {
+            ran.push(options?.env);
+            return { exitCode: 0, stdout: "", stderr: "" };
+          }),
+      } as unknown as AI.Sandbox["Service"];
+
+      return Effect.gen(function* () {
+        const shipping = yield* Shipping;
+        yield* Talking;
+        yield* shipping.get("a").prompt("Go");
+
+        // The model reads what each binding lets the sandbox do.
+        expect(harness.sessions.get("Shipping/a")!.instructions).toBe(
+          "Ship with `reach api` and `reach web`.",
+        );
+
+        // Every command of the session's sandbox runs with what both gave, in the order they are mentioned.
+        const granted = harness.sandboxOf("Shipping/a", sandbox);
+        yield* granted.exec("git push");
+        expect(ran[0]).toEqual({ REACH_API: "token-1", REACH_WEB: "token-2", REACHES: "api,web" });
+        // Each is read again for the next command, on top of what the command sets.
+        yield* granted.exec("git push", { env: { REACH_API: "mine", REACHES: "cli" } });
+        expect(ran[1]).toEqual({ REACH_API: "mine", REACH_WEB: "token-3", REACHES: "cli,api,web" });
+
+        // A process that mentions no binding gives its sandbox nothing.
+        expect(harness.sandboxOf("Talking/a", sandbox)).toBe(sandbox);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            RuntimeContext.phantom,
+            ReachLive,
+            Layer.succeed(AI.Sandboxes, undefined as never),
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
   it.effect("a session that acts as nobody needs no start", () =>
     Effect.suspend(() => {
       class Chat extends (AI.Process<Chat>()("Chat", { description: "Talk." })`
@@ -504,5 +621,119 @@ describe("AI.Process", { tags: ["unit"] }, () => {
         ),
       );
     }),
+  );
+});
+
+/** What `deleting` must leave, on any storage. */
+const expectDeleted = (report: Effect.Success<ReturnType<typeof deleting>>) => {
+  /** Only the session nobody deleted is stored. */
+  const only = { KEPT: true, GONE: false, BUSY: false, AGAIN: false, LATE: false };
+  expect(report.before).toEqual({ KEPT: true, GONE: true, BUSY: false, AGAIN: false, LATE: false });
+  // The deleted session's messages are nowhere in the storage; the other's still are.
+  expect(report.after).toEqual(only);
+  expect(report.history).toBe(0);
+  expect(report.status).toBe("idle");
+  // Deleted while its model was a minute from answering: stopped, not waited for.
+  expect(report.busy.was).toBe("working");
+  expect(report.busy.millis).toBeLessThan(30_000);
+  expect(report.busy.held).toEqual(only);
+  // A message that arrived while a delete ran left nothing a delete does not reach.
+  expect(report.raced).toEqual(only);
+  // The key starts over, with only what it was sent since.
+  expect(report.again.held).toEqual({ ...only, AGAIN: true });
+  expect(report.again.texts).toHaveLength(2);
+  expect(report.again.texts[0]).toContain("MARKER-AGAIN");
+};
+
+describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"] }, () => {
+  it.live(
+    "removes its transcript from memory storage",
+    () =>
+      Effect.suspend(() => {
+        // Pi's storage as the harness opened it, so the case reads what it holds.
+        const opened: Array<{ readonly state: unknown }> = [];
+        const Watched = Layer.effect(
+          Pi.Storage,
+          Effect.map(Effect.service(Pi.Storage), (real) => ({
+            instance: Effect.map(real.instance, (instance) => ({
+              ...instance,
+              open: (prefix: string) =>
+                Effect.tap(instance.open(prefix), (storage) =>
+                  Effect.sync(() => void opened.push(storage as never)),
+                ),
+            })),
+          })),
+        ).pipe(Layer.provide(Pi.MemoryStorage));
+        const read = Effect.sync(() =>
+          JSON.stringify(opened[0]!.state, (_, value) =>
+            value instanceof Map ? [...value] : value,
+          ),
+        );
+        return Effect.map(deleting(Watched, read), expectDeleted);
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "removes its transcript from a SQLite file, opened with bun:sqlite on Bun",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-sqlite-file-bun-" });
+        const file = path.join(dir, "notes.sqlite");
+        // Every row of every table in the file, read on a connection of its own.
+        const read = Effect.promise(async () => {
+          const { Database } = await import("bun:sqlite");
+          const database = new Database(file, { readonly: true });
+          const tables = database
+            .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .all();
+          const rows = tables.map(({ name }) => [
+            name,
+            database.query(`SELECT * FROM "${name}"`).all(),
+          ]);
+          database.close();
+          return JSON.stringify(rows);
+        });
+        expectDeleted(yield* deleting(Pi.SqliteFileStorage(file), read));
+        // Pi's own tables, which the harness made and read back through the same connection.
+        expect(yield* read).toContain("pi_conversations");
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "removes its transcript from a SQLite file, opened with node:sqlite on Node.js",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-sqlite-file-" });
+        // The same case in a Node.js process, which prints what it left.
+        const handle = yield* ChildProcess.make(
+          "node",
+          [
+            "--experimental-transform-types",
+            "--no-warnings",
+            path.join(import.meta.dirname, "fixtures", "PiSqliteFile.ts"),
+            path.join(dir, "notes.sqlite"),
+          ],
+          { extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+        );
+        const text = (stream: typeof handle.stdout) =>
+          stream.pipe(
+            Stream.decodeText,
+            Stream.runCollect,
+            Effect.map((chunks) => Array.from(chunks).join("")),
+          );
+        const [printed, errors, code] = yield* Effect.all(
+          [text(handle.stdout), text(handle.stderr), handle.exitCode],
+          { concurrency: 3 },
+        );
+        expect({ code: Number(code), errors }).toEqual({ code: 0, errors: "" });
+        expectDeleted(JSON.parse(printed.trim().split("\n").at(-1)!));
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+    { timeout: 120_000 },
   );
 });

@@ -131,6 +131,30 @@ export class Internals extends Context.Service<
 >()("alchemy/Domain/ModelInternals") {}
 
 /**
+ * The key a hosted model's {@link Internals} are also held under, by the
+ * model's name. A context holds one `Internals`, the last model hosted, and
+ * one of these for every model hosted in it.
+ */
+const internalsKey = (modelName: string) =>
+  Context.Service<Internals, Internals["Service"]>(`alchemy/Domain/ModelInternals/${modelName}`);
+
+/**
+ * The {@link Internals} of one model, whichever other models are hosted in
+ * the same context: an Api reads its own model's with it. Falls back to the
+ * context's `Internals` where they were provided on their own.
+ *
+ * @internal
+ */
+export const internalsOf = (model: {
+  readonly modelName: string;
+}): Effect.Effect<Internals["Service"], never, Internals> =>
+  Effect.map(Effect.context<Internals>(), (context) =>
+    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
+      Context.get(context, Internals),
+    ),
+  );
+
+/**
  * The entities that make up a Model.
  */
 export interface Members<
@@ -1213,7 +1237,7 @@ const build = <A, E, R>(
         if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
       }
 
-    const hosted = Context.add(hosts, Internals, {
+    const internals: Internals["Service"] = {
       implemented,
       kernel,
       aggregates: aggregateStores,
@@ -1235,7 +1259,14 @@ const build = <A, E, R>(
             : history(platform, () => viewTarget(view.viewName)),
         })),
       ),
-    });
+    };
+    // Under the model's own name too: another model hosted beside this one
+    // replaces `Internals`, and an Api must still find its own model's.
+    const hosted = Context.add(
+      Context.add(hosts, Internals, internals),
+      internalsKey(modelName),
+      internals,
+    );
     return hosted as typeof hosts;
   });
 

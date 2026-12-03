@@ -20,7 +20,7 @@ export interface Turn {
  * message a session is sent is stored as a `user` item, answered by
  * `answer`, and the answer stored as an `assistant` item, with the status
  * going from `working` to `idle` around it. Nothing else is stored, and no
- * harness, model or sandbox is needed.
+ * harness, model or sandbox is needed. Deleting a session forgets its items.
  *
  * `answer` is where the test does what a session would have done with its
  * tools: send the commands the prose mentions.
@@ -41,7 +41,7 @@ export interface Turn {
  * const BoardInMemory = Board.layer(IssueWorkLive).pipe(Layer.provide(Domain.InMemory));
  *
  * // The board's policy holds Triage, and Triage sends the board's commands.
- * const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+ * const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
  *
  * const Live = BoardInMemory.pipe(Layer.provideMerge(TriageInMemory));
  * ```
@@ -133,13 +133,29 @@ export const scripted = <Service, R = never>(
             }),
         };
       };
+      /** The session as it is stored now: made on its first use, and again after a delete. */
+      const stored = (key: string): Session => {
+        let session = sessions.get(key);
+        if (session === undefined) sessions.set(key, (session = make(key)));
+        return session;
+      };
       return {
         start: () => Effect.void,
-        get: (key: string) => {
-          let session = sessions.get(key);
-          if (session === undefined) sessions.set(key, (session = make(key)));
-          return session;
+        get: (key: string): Session => {
+          stored(key);
+          // A handle outlives a delete, so each call finds the session by its key.
+          return {
+            send: (text, options) => Effect.suspend(() => stored(key).send(text, options)),
+            steer: (text, options) => Effect.suspend(() => stored(key).steer(text, options)),
+            prompt: (text, options) => Effect.suspend(() => stored(key).prompt(text, options)),
+            withdraw: (id) => Effect.suspend(() => stored(key).withdraw(id)),
+            interrupt: Effect.suspend(() => stored(key).interrupt),
+            events: (options) => Stream.suspend(() => stored(key).events(options)),
+            status: Effect.suspend(() => stored(key).status),
+            history: (options) => Effect.suspend(() => stored(key).history(options)),
+          };
         },
+        delete: (key: string) => Effect.sync(() => void sessions.delete(key)),
         "~exists": (key: string) => Effect.sync(() => sessions.has(key)),
       } satisfies ProcessService<any>;
     }),

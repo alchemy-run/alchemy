@@ -81,6 +81,8 @@
     "@distilled.cloud/stripe": "workspace:*",
     "@distilled.cloud/turso": "workspace:*",
     "@distilled.cloud/zerossl": "workspace:*",
+    "@earendil-works/chord": "1.5.0",
+    "@earendil-works/pi-durable": "1.5.0",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/sql-libsql": "catalog:",
