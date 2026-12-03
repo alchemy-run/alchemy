@@ -797,7 +797,7 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
       const front = recording();
       const back = recording();
       // The Clerk's prose lives with its own harness, in an instance of its own.
-      const ClerkHosted = AI.layerInMemory(
+      const ClerkHosted = AI.MemorySessions(
         Clerk.toLayer({ description: "Help one customer." })`
           Find out who you work for with ${WhoAmI}.
         `.pipe(
