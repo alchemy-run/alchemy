@@ -24,6 +24,37 @@ const json = <A>(url: string, path: string) =>
   call(url, "GET", path).pipe(Effect.map((body) => JSON.parse(body) as A));
 
 /**
+ * A fresh `alchemy dev` at version 1 never hosted the version 0 classes, so it
+ * leaves them out, as a deploy does: nothing moves out of an empty old object.
+ */
+test.provider(
+  "dev: a fresh version 1 Worker binds no retiring version 0 class",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { worker } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return { worker: yield* MoveV1 };
+        }),
+      );
+      const url = worker.url!.replace(/\/+$/, "");
+      yield* serving(url, "v1");
+      yield* seedOne(url, "fresh", SMALL);
+      const view = yield* depositsOf(url, "fresh").pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("1 second"),
+          until: (view) => view?.count === SMALL,
+          times: 60,
+        }),
+      );
+      expect(view).toMatchObject({ count: SMALL, total: sum(1, SMALL) });
+      expect(Object.keys(worker.durableObjectNamespaces)).toEqual(["Ledger.Domain"]);
+      yield* stack.destroy();
+    }),
+  { timeout: 300_000, tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"] },
+);
+
+/**
  * The move under `alchemy dev`: every key moves on its first call (no deploy
  * runs the migration locally). A deep account written and read throughout
  * its move loses and repeats nothing, and its view receives every deposit.
