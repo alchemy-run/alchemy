@@ -4079,7 +4079,14 @@ const searchWith = Effect.fn(function* (
           changed && !played.unsettled && located.rules.definition
             ? yield* Effect.gen(function* () {
                 const made = [
-                  ...(yield* Paths.checks(interpreter, located.rules.definition!, world(played))),
+                  // A proof holds of every sequence: a rule that has one is not looked at again.
+                  ...(yield* Paths.checks(
+                    interpreter,
+                    located.rules.definition!,
+                    world(played),
+                    undefined,
+                    provedRelations,
+                  )),
                 ];
                 // A relation that is not proved, on every choice of the instances there are.
                 for (const relation of located.rules.relations) {
