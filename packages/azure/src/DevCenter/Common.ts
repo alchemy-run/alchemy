@@ -2,6 +2,7 @@ import * as devcenter from "@distilled.cloud/azure/devcenter";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson, canonical } from "../internal/Json.ts";
 
 /**
  * Generate a Dev Center resource name: letters, digits, and hyphens,
@@ -22,25 +23,12 @@ export const createDevCenterName = Effect.fn(function* (id: string, maxLength = 
 export const sameArm = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
 
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined && v !== null)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, canonical(v)]),
-    );
-  }
-  return value;
-};
-
 /**
  * Structural equality ignoring key order and `undefined`/`null` members,
  * for comparing desired nested settings against what ARM returns.
  */
 export const sameValue = (a: unknown, b: unknown) =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  canonicalJson(canonical(a)) === canonicalJson(canonical(b));
 
 /** Whether every defined key of `desired` matches `observed`. */
 export const containsValue = (observed: object | undefined | null, desired: object) =>

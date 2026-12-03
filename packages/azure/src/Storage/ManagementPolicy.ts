@@ -12,6 +12,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { isAccountOwnedByStack } from "./StorageOwnership.ts";
@@ -143,18 +144,6 @@ const toRules = (rules: ReadonlyArray<LifecycleRule>): storage.ManagementPolicyR
       filters: rule.filters ?? { blobTypes: ["blockBlob"] },
     },
   }));
-
-/** Sorted-key JSON with `undefined` members dropped, for comparison. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, inner) =>
-    inner !== null && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>)
-            .filter(([, v]) => v !== undefined)
-            .sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : inner,
-  );
 
 const toAttrs = (
   resourceGroup: string,

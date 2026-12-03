@@ -1,5 +1,7 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
+import { canonicalJson } from "../internal/Json.ts";
+export { canonicalJson };
 
 export { lower, sameLocation } from "../ContainerApps/common.ts";
 
@@ -28,16 +30,6 @@ export const idSetKey = (ids: ReadonlyArray<string> | undefined) =>
     .map((id) => id.toLowerCase())
     .sort()
     .join("|");
-
-/** Key-sorted JSON, so equal JSON values compare equal. */
-export const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
 
 /** A list of user-assigned identity IDs as ARM's `{ [id]: {} }` map. */
 export const toIdentityMap = (ids: ReadonlyArray<string> | undefined) =>

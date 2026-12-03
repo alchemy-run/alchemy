@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { isVaultOwnedByStack, RECOVERY_SERVICES_NAMESPACE } from "./BackupShared.ts";
@@ -153,9 +154,6 @@ const toAttrs = (
   };
 };
 
-const reveal = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
 const generateKey = Effect.sync(() => crypto.randomBytes(16).toString("base64"));
 
 export const VaultExtendedInfoProvider = () =>
@@ -217,7 +215,7 @@ export const VaultExtendedInfoProvider = () =>
       if (
         observed !== undefined &&
         current?.integrityKey === desired.integrityKey &&
-        current?.encryptionKey === desired.encryptionKey &&
+        reveal(current?.encryptionKey) === reveal(desired.encryptionKey) &&
         current?.encryptionKeyThumbprint === desired.encryptionKeyThumbprint &&
         current?.algorithm === desired.algorithm
       ) {

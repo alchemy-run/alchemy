@@ -14,6 +14,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { sameJson } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { hasAnyProfileMarker, ownedByStack } from "./Ownership.ts";
@@ -285,8 +286,6 @@ const endpointTypeOf = (type: string | undefined): TrafficManagerEndpointType | 
         ? "NestedEndpoints"
         : undefined;
 };
-
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Fields the user set that differ from the observed endpoint. */
 const drifts = (

@@ -3,6 +3,8 @@ import type { AzureOpError } from "@distilled.cloud/azure";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { ignoreNotFound, stackAndStage, waitForProvisioned, waitUntilGone } from "../Arm.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
+export { canonical };
 
 /**
  * Cosmos DB serializes control-plane operations per account: a child PUT or
@@ -106,18 +108,6 @@ export const deterministicGuid = Effect.fn(function* (id: string, instanceId: st
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 });
-
-/** Canonical JSON (sorted keys, `undefined` dropped) for structural comparison. */
-export const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>)
-            .filter(([, x]) => x !== undefined)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : v,
-  ) ?? "undefined";
 
 /** Desired throughput of a database, container, collection, or table. */
 export interface ThroughputProps {

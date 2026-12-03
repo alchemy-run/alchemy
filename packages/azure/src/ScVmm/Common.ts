@@ -3,6 +3,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson, canonical } from "../internal/Json.ts";
 
 /** Resource provider namespace of Azure Arc-enabled SCVMM. */
 export const SCVMM_NAMESPACE = "Microsoft.ScVmm";
@@ -27,26 +28,12 @@ export const toExtendedLocation = (location: ScVmmExtendedLocation) => ({
   type: location.type ?? "CustomLocation",
 });
 
-const canonical = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return value.pipe(Redacted.value, canonical);
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value as Record<string, unknown>)
-        .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-        .sort()
-        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
-    );
-  }
-  return value;
-};
-
 /**
  * Structural equality of plain prop values (key order and `undefined`
  * ignored; redacted secrets compared by value).
  */
 export const sameValue = (a: unknown, b: unknown) =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  canonicalJson(canonical(a)) === canonicalJson(canonical(b));
 
 /** Case-insensitive equality of ARM names and IDs. */
 export const sameId = (a: string | undefined, b: string | undefined) =>

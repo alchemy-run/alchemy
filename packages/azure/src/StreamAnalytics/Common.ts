@@ -3,6 +3,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
+export { canonical };
 
 /**
  * Name for a streaming job, cluster, or job child (input, output, function):
@@ -111,18 +113,6 @@ export const matchesObserved = (desired: unknown, observed: unknown): boolean =>
   }
   return desired === observed;
 };
-
-/** Stable JSON (sorted keys) for comparing previous and desired props. */
-export const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : v,
-  );
 
 /** Strip write-only secrets from an observed/desired document. */
 export const withoutSecrets = (value: unknown): unknown => {

@@ -1,7 +1,8 @@
-/**
+import * as Redacted from "effect/Redacted"; /**
  * Shared helpers for `Microsoft.HybridContainerService` (AKS Arc) resources.
  * Not exported from the namespace barrel.
  */
+import { canonicalJson, canonical } from "../internal/Json.ts";
 
 /** Resource provider namespace of AKS enabled by Azure Arc. */
 export const HYBRID_AKS_NAMESPACE = "Microsoft.HybridContainerService";
@@ -30,22 +31,9 @@ export const toExtendedLocation = (location: HybridAksExtendedLocation) => ({
 export const sameId = (a: string | undefined, b: string | undefined) =>
   (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
 
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value as Record<string, unknown>)
-        .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-        .sort()
-        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
-    );
-  }
-  return value;
-};
-
 /** Structural equality of plain prop values (key order and `undefined` ignored). */
 export const sameValue = (a: unknown, b: unknown) =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  canonicalJson(canonical(a)) === canonicalJson(canonical(b));
 
 /**
  * Whether every value the user specified in `desired` is reflected in
@@ -53,6 +41,9 @@ export const sameValue = (a: unknown, b: unknown) =>
  * never count as drift. Arrays and scalars must match exactly.
  */
 export const matchesDesired = (desired: unknown, observed: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
   if (desired === undefined) return true;
   if (desired !== null && typeof desired === "object" && !Array.isArray(desired)) {
     if (observed === null || typeof observed !== "object") return false;

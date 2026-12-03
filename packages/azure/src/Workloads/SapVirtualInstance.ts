@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { identityBlock, identityIds, lower, withRecordedError } from "./Common.ts";
@@ -263,16 +264,6 @@ const describeErrors = (observed: Observed | undefined) => {
   const detail = error ? [error.code, error.message?.trim()].filter(Boolean).join(": ") : undefined;
   return [props?.state, detail].filter(Boolean).join(" — ") || undefined;
 };
-
-/** Canonical JSON with sorted keys, for comparing configurations. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
 
 export const SapVirtualInstanceProvider = () =>
   Provider.succeed(SapVirtualInstance, {

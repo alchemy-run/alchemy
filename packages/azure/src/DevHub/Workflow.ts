@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -294,8 +295,7 @@ const toAttrs = (
 
 const physicalName = (id: string) => createPhysicalName({ id, maxLength: 63 });
 
-const sameJson = (a: unknown, b: unknown) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const sameJson = (a: unknown, b: unknown) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 
 export const WorkflowProvider = () =>
   Provider.succeed(Workflow, {

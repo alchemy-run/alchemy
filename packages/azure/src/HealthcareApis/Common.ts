@@ -1,6 +1,7 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { stackAndStage, type WaitBudget } from "../Arm.ts";
 
@@ -106,6 +107,9 @@ export const whileChildrenExist = {
  * observed one.
  */
 export const sameValue = (a: unknown, b: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(a)) a = Redacted.value(a);
+  if (Redacted.isRedacted(b)) b = Redacted.value(b);
   if (a === b) return true;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {

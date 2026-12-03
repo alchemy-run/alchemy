@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 
 export type BudgetTimeGrain = consumption.TimeGrainType;
@@ -254,19 +255,6 @@ const toAttrs = (scope: string, name: string, budget: ObservedBudget): Budget["A
   startDate: budget.properties?.timePeriod.startDate ?? "",
   endDate: budget.properties?.timePeriod.endDate,
 });
-
-/** Canonical JSON (sorted keys, empty values dropped) for comparisons. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) => {
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      return Object.fromEntries(
-        Object.entries(v)
-          .filter(([, x]) => x !== undefined && x !== null)
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return v;
-  });
 
 const isEmptyFilter = (filter: BudgetFilter | undefined) =>
   filter === undefined ||

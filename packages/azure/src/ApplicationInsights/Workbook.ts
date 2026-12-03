@@ -19,6 +19,7 @@ import {
 } from "../Arm.ts";
 import { deterministicGuid } from "../Authorization/Ownership.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonical as sortKeys } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -274,17 +275,6 @@ const canonicalJson = (value: string | null | undefined): string => {
     return value;
   }
 };
-
-const sortKeys = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(sortKeys)
-    : value !== null && typeof value === "object"
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((k) => [k, sortKeys((value as Record<string, unknown>)[k])]),
-        )
-      : value;
 
 const serialize = (data: WorkbookProps["serializedData"]) =>
   data === undefined ? DEFAULT_DATA : typeof data === "string" ? data : JSON.stringify(data);

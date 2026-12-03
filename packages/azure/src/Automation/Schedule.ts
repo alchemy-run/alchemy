@@ -12,6 +12,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { accountOwnedByStage, childNuke, createChildName, sameName, sameText } from "./Common.ts";
@@ -209,8 +210,7 @@ const toAttrs = (
   };
 };
 
-const sameJson = (a: unknown, b: unknown) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const sameJson = (a: unknown, b: unknown) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 
 export const ScheduleProvider = () =>
   Provider.succeed(Schedule, {

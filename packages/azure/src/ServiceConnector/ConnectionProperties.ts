@@ -1,5 +1,6 @@
 import type * as servicelinker from "@distilled.cloud/azure/servicelinker";
 import * as Redacted from "effect/Redacted";
+import { canonical } from "../internal/Json.ts";
 
 /** The target of a Service Connector connection. */
 export type ConnectionTargetService =
@@ -286,20 +287,6 @@ export const toLinkerInput = (props: ConnectionProps): servicelinker.LinkerPrope
   publicNetworkSolution: props.publicNetworkSolution,
   configurationInfo: props.configurationInfo,
 });
-
-const canonical = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, v]) => v !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, canonical(v)]),
-    );
-  }
-  return value;
-};
 
 /**
  * Whether two prop sets would send different request bodies. Secrets and

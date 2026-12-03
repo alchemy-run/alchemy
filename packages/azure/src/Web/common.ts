@@ -56,6 +56,9 @@ export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
  * element-wise, strings case-insensitively (ARM normalizes casing).
  */
 export const matchesDesired = (desired: unknown, observed: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
   if (desired === undefined) return true;
   if (Array.isArray(desired)) {
     return (

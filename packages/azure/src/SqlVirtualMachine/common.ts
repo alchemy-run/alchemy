@@ -3,6 +3,8 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson } from "../internal/Json.ts";
+export { canonicalJson };
 
 export const lower = (value: string | undefined) => value?.toLowerCase();
 
@@ -20,21 +22,6 @@ export const unredact = (value: unknown): unknown => {
   }
   return value;
 };
-
-/**
- * Canonical JSON (sorted keys, secrets unwrapped) for comparing write-only
- * settings Azure never returns against the previous props.
- */
-export const canonicalJson = (value: unknown): string =>
-  JSON.stringify(unredact(value), (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>)
-            .filter(([, x]) => x !== undefined)
-            .sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  ) ?? "undefined";
 
 /**
  * Whether every field set in `desired` matches `observed`. Keys in `skip`

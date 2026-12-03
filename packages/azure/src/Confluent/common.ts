@@ -2,6 +2,8 @@ import * as confluent from "@distilled.cloud/azure/confluent";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson } from "../internal/Json.ts";
+export { canonicalJson };
 
 /** Case-insensitive comparison for ARM names, groups, and IDs. */
 export const sameName = (a: string | undefined, b: string | undefined) =>
@@ -47,15 +49,3 @@ export interface OrganizationChildProps {
   /** Name of the Confluent organization. Changing it replaces the resource. */
   organization: string;
 }
-
-/** Stable JSON for order-insensitive comparison of plain objects. */
-export const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : v,
-  );

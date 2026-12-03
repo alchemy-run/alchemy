@@ -111,7 +111,10 @@ export const fieldsMatch = (
 ): boolean =>
   Object.entries(written).every(([key, value]) => {
     if (value === undefined || skip.includes(key)) return true;
-    const actual = (observed as Record<string, unknown> | undefined)?.[key];
+    // Secrets compare by value (a bare Redacted has no fields).
+    const raw = (observed as Record<string, unknown> | undefined)?.[key];
+    const actual = Redacted.isRedacted(raw) ? Redacted.value(raw) : raw;
+    if (Redacted.isRedacted(value)) return actual === Redacted.value(value);
     if (typeof value === "string") {
       return typeof actual === "string" && lower(actual) === lower(value);
     }

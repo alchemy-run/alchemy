@@ -9,6 +9,8 @@ import {
   waitUntilGone,
   type WaitBudget,
 } from "../Arm.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
+export { canonical };
 
 // Shared Microsoft.Compute helpers. Internal: not exported from index.ts.
 
@@ -29,18 +31,6 @@ export const sameSet = (
   const right = (b ?? []).map((v) => v.toLowerCase()).sort();
   return left.length === right.length && left.every((v, i) => v === right[i]);
 };
-
-/** Canonical JSON (sorted keys, `undefined` dropped) for structural diffs. */
-export const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, (v as Record<string, unknown>)[k]]),
-        )
-      : v,
-  );
 
 /** IDs of `{ id }` sub-resource references. */
 export const idsOf = (refs: ReadonlyArray<{ readonly id?: string }> | undefined): string[] =>

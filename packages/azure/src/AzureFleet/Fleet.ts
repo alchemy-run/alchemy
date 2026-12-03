@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -296,18 +297,6 @@ export const Fleet = GroupedResource<Fleet>("Azure.AzureFleet.Fleet");
 type Observed = azurefleet.GetFleetResponse;
 
 const lower = (value: string | undefined) => value?.toLowerCase();
-
-/** Canonical JSON (sorted keys, `undefined` dropped) for structural diffs. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value ?? null, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, (v as Record<string, unknown>)[k]]),
-        )
-      : v,
-  );
 
 const sameSet = (a: string[] | undefined, b: string[] | undefined) =>
   canonical([...(a ?? [])].sort()) === canonical([...(b ?? [])].sort());

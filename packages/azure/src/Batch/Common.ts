@@ -1,6 +1,7 @@
 import * as batch from "@distilled.cloud/azure/batch";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
 /** Observe a Batch account; `undefined` when it does not exist. */
@@ -47,6 +48,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * compare case-insensitively (ARM echoes enums and IDs in other casings).
  */
 export const matches = (desired: unknown, observed: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
   if (desired === undefined) return true;
   if (typeof desired === "string" && typeof observed === "string") {
     return desired.toLowerCase() === observed.toLowerCase();

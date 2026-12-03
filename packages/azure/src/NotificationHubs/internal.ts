@@ -3,6 +3,7 @@ import type * as notificationhubs from "@distilled.cloud/azure/notificationhubs"
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { canonical } from "../internal/Json.ts";
 
 /*
  * Shared, un-exported helpers for the Notification Hubs resources. Not
@@ -80,22 +81,6 @@ const CREDENTIAL_KINDS = [
   "wnsCredential",
   "xiaomiCredential",
 ] as const satisfies ReadonlyArray<keyof PnsCredentials>;
-
-const canonical = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .flatMap((key) => {
-          const field = (value as Record<string, unknown>)[key];
-          return field === undefined ? [] : [[key, canonical(field)]];
-        }),
-    );
-  }
-  return value;
-};
 
 /**
  * sha256 of the desired credentials (secrets unwrapped). ARM masks secrets

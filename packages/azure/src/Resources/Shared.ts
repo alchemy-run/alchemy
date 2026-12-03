@@ -5,23 +5,8 @@ import { createInternalTags } from "alchemy/Tags";
  * from any namespace barrel.
  */
 import * as Effect from "effect/Effect";
-
-/**
- * Structural equality for plain JSON values with object keys compared in
- * sorted order and `undefined` members dropped.
- */
-export const sameJson = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
-
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>)
-            .filter(([, x]) => x !== undefined)
-            .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)),
-        )
-      : v,
-  ) ?? "undefined";
+import { sameJson } from "../internal/Json.ts";
+export { sameJson };
 
 /** Case-insensitive ARM id / name comparison. */
 export const sameId = (a: string | undefined, b: string | undefined) =>

@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -517,7 +518,7 @@ export const FlowProvider = () =>
           ports: news.destinationEndpointPorts,
         });
       }
-      if (news.passphrase !== undefined && news.passphrase !== props?.passphrase) {
+      if (news.passphrase !== undefined && reveal(news.passphrase) !== reveal(props?.passphrase)) {
         yield* adt.SetFlowPassphrase({ ...where, value: news.passphrase });
       }
 

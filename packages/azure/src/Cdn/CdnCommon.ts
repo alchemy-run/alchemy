@@ -1,6 +1,7 @@
 import * as cdn from "@distilled.cloud/azure/cdn";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage, waitForProvisioned } from "../Arm.ts";
 
@@ -96,6 +97,9 @@ export const createAlphanumericName = Effect.fn(function* (id: string) {
  * desired list matches an omitted one.
  */
 export const matchesDesired = (desired: unknown, observed: unknown, key?: string): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
   if (desired === undefined) return true;
   if (Array.isArray(desired)) {
     if (desired.length === 0 && (observed === undefined || observed === null)) {

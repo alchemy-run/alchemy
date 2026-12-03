@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -380,15 +381,6 @@ const desiredParameters = (news: WorkspaceProps): databricks.WorkspaceCustomPara
   requireInfrastructureEncryption: bool(news.requireInfrastructureEncryption),
   prepareEncryption: bool(news.prepareEncryption),
 });
-
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  ) ?? "undefined";
 
 /** Whether `desired` (when specified) differs from `observed`. */
 const differs = (desired: unknown, observed: unknown) =>

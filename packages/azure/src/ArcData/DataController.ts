@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -290,18 +291,6 @@ const workspace = (value: DataControllerLogAnalyticsWorkspace | undefined) =>
         workspaceId: value.workspaceId,
         primaryKey: Redacted.value(value.primaryKey),
       };
-
-/** Order-insensitive JSON for comparing raw Kubernetes specs. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : v,
-  );
 
 const physicalName = (id: string) =>
   createPhysicalName({ id, maxLength: 63, lowercase: true, delimiter: "-" });

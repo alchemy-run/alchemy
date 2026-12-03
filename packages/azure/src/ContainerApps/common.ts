@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson as fingerprint } from "../internal/Json.ts";
+export { fingerprint };
 
 /** Lowercase an optional string, for case-insensitive ARM comparisons. */
 export const lower = (value: string | undefined) => value?.toLowerCase();
@@ -23,6 +25,9 @@ export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
  * element-wise, strings case-insensitively (ARM normalizes casing).
  */
 export const matchesDesired = (desired: unknown, observed: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
   if (desired === undefined) return true;
   if (Array.isArray(desired)) {
     return (
@@ -43,24 +48,6 @@ export const matchesDesired = (desired: unknown, observed: unknown): boolean => 
   }
   return desired === observed;
 };
-
-/**
- * Canonical JSON of a request body, used to compare the previous and the
- * desired body. ARM never echoes secrets back, so a changed secret (or a
- * removed property, which `matchesDesired` cannot see) is only visible here.
- */
-export const fingerprint = (value: unknown) =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    // A Redacted value serializes as `{}`, which would hide a changed
-    // secret; the fingerprint is only compared, never stored or logged.
-    Redacted.isRedacted(v)
-      ? `redacted:${String(Redacted.value(v))}`
-      : v !== null && typeof v === "object" && !Array.isArray(v)
-        ? Object.fromEntries(
-            Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-          )
-        : v,
-  );
 
 /**
  * Deterministic Container Apps name: lowercase letters, digits, and single

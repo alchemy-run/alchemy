@@ -15,6 +15,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson, canonical } from "../internal/Json.ts";
 
 /** Resource provider namespace of Azure IoT Operations. */
 export const IOT_OPERATIONS_NAMESPACE = "Microsoft.IoTOperations";
@@ -31,23 +32,9 @@ export const createIotName = (id: string) =>
 export const sameId = (a: string | undefined, b: string | undefined) =>
   (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
 
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.keys(record)
-        .filter((key) => record[key] !== undefined)
-        .sort()
-        .map((key) => [key, canonical(record[key])]),
-    );
-  }
-  return value;
-};
-
 /** Structural equality of plain prop values (key order and `undefined` ignored). */
 export const sameValue = (a: unknown, b: unknown) =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  canonicalJson(canonical(a)) === canonicalJson(canonical(b));
 
 /**
  * Whether every value set in `desired` is present in `observed`. The

@@ -1,5 +1,6 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { stackAndStage } from "../Arm.ts";
 
 /** Default physical name for Azure Migrate resources (letters, digits, `-`). */
@@ -18,6 +19,9 @@ export const ownedByStage = Effect.fn(function* (
 });
 
 const deepEqual = (a: unknown, b: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(a)) a = Redacted.value(a);
+  if (Redacted.isRedacted(b)) b = Redacted.value(b);
   if (a === b) return true;
   if (typeof a === "string" && typeof b === "string") {
     return a.toLowerCase() === b.toLowerCase();

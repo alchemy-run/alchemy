@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { canonicalJson } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -279,18 +280,6 @@ const createInstanceName = (id: string) => createPhysicalName({ id, maxLength: 5
 
 const sameName = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
-
-/** Stable JSON for order-insensitive comparison of plain objects. */
-const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : v,
-  );
 
 const getInstance = (subscriptionId: string, resourceGroupName: string, instancename: string) =>
   orUndefinedIfNotFound(wandb.GetInstance({ subscriptionId, resourceGroupName, instancename }));

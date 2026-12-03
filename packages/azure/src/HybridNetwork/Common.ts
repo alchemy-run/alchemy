@@ -2,6 +2,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { WaitBudget } from "../Arm.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
+export { canonical };
 
 /** Resource provider namespace of Azure Operator Service Manager. */
 export const NAMESPACE = "Microsoft.HybridNetwork";
@@ -18,21 +20,6 @@ export const createHybridNetworkName = Effect.fn(function* (id: string, maxLengt
 /** ARM names, IDs, and locations compare case-insensitively. */
 export const sameArm = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
-
-/** Canonical JSON (sorted keys) for comparing documents and JSON strings. */
-export const canonical = (value: unknown): string => {
-  const sort = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(sort)
-      : v !== null && typeof v === "object"
-        ? Object.fromEntries(
-            Object.keys(v as object)
-              .sort()
-              .map((k) => [k, sort((v as Record<string, unknown>)[k])]),
-          )
-        : v;
-  return JSON.stringify(sort(value)) ?? "undefined";
-};
 
 /** Compare two JSON strings semantically (whitespace and key order ignored). */
 export const sameJson = (a: string | undefined, b: string | undefined) => {

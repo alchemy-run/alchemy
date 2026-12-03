@@ -3,6 +3,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { createInternalTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { isOwned } from "../Arm.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
 
 /**
  * Shared scaffolding for Logic Apps resources. Not exported from the
@@ -57,18 +58,6 @@ export const isOwnedByMetadata = (id: string, metadata: unknown) =>
         typeof value === "string" ? [[key, value]] : [],
       ),
     ),
-  );
-
-/** Sorted-key JSON with `undefined` members dropped. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value ?? null, (_key, inner) =>
-    inner !== null && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>)
-            .filter(([, v]) => v !== undefined)
-            .sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : inner,
   );
 
 /**

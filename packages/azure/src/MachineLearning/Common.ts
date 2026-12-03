@@ -4,6 +4,7 @@ import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import { canonicalJson, canonical } from "../internal/Json.ts";
 
 /**
  * The field-wise view of a plan-time `news` input, or `undefined` when the
@@ -65,25 +66,12 @@ export const createChildName = Effect.fn(function* (
 export const sameArm = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
 
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined && v !== null)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, canonical(v)]),
-    );
-  }
-  return value;
-};
-
 /**
  * Structural equality ignoring key order and `undefined`/`null` members,
  * for comparing desired nested settings against what ARM returns.
  */
 export const sameValue = (a: unknown, b: unknown) =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  canonicalJson(canonical(a)) === canonicalJson(canonical(b));
 
 /**
  * Whether every key of `desired` matches `observed` (extra observed keys

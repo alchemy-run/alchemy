@@ -15,6 +15,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { sameJson } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -272,8 +273,6 @@ const MONITOR_DEFAULTS = {
   timeoutInSeconds: 10,
   toleratedNumberOfFailures: 3,
 } as const;
-
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Monitor fields the user set that differ from the observed config. */
 const monitorDrifts = (

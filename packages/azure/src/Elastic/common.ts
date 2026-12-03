@@ -2,22 +2,12 @@ import * as elastic from "@distilled.cloud/azure/elastic";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson } from "../internal/Json.ts";
+export { canonicalJson };
 
 /** Case-insensitive comparison for ARM names, groups, and locations. */
 export const sameName = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
-
-/** Stable JSON for order-insensitive comparison of plain objects. */
-export const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : v,
-  );
 
 /** The only configuration name the monitor singletons accept. */
 export const DEFAULT_CONFIGURATION = "default";

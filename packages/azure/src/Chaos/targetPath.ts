@@ -1,5 +1,7 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { canonicalJson as canonical } from "../internal/Json.ts";
+export { canonical };
 
 export class InvalidChaosResourceId extends Data.TaggedError("Azure.Chaos.InvalidResourceId")<{
   readonly resourceId: string;
@@ -67,15 +69,3 @@ export const parseTargetId = (
     })),
   );
 };
-
-/** Canonical JSON (sorted keys, `undefined` dropped) for structural compares. */
-export const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>)
-            .filter(([, inner]) => inner !== undefined)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : v,
-  );

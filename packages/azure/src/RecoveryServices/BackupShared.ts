@@ -2,6 +2,7 @@ import * as recoveryservices from "@distilled.cloud/azure/recoveryservices";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
@@ -93,6 +94,9 @@ const normalize = (value: unknown): unknown =>
  * match element-wise.
  */
 export const matchesDesired = (observed: unknown, desired: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
   if (desired === undefined) return true;
   if (Array.isArray(desired)) {
     return (

@@ -2,6 +2,8 @@ import * as hdinsight from "@distilled.cloud/azure/hdinsight";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
+import { canonicalJson as canonical } from "../internal/Json.ts";
+export { canonical };
 
 /** Observe an HDInsight cluster; `undefined` when it does not exist. */
 export const getCluster = (
@@ -36,18 +38,3 @@ export const lower = (value: string | undefined) => value?.toLowerCase();
 /** ARM may report locations by display name (`East US`). */
 export const normalizeLocation = (value: string | undefined) =>
   value?.replace(/\s+/g, "").toLowerCase();
-
-/**
- * Canonical JSON (sorted keys, `null` fields dropped) for comparing nested
- * structures whose key order Azure does not preserve.
- */
-export const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>)
-            .filter(([, entry]) => entry !== undefined && entry !== null)
-            .sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  ) ?? "undefined";

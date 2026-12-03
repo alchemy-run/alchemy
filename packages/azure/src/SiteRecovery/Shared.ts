@@ -1,5 +1,6 @@
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { createBackupName, isVaultOwnedByStack } from "../RecoveryServices/BackupShared.ts";
 
@@ -41,6 +42,9 @@ export const ownedOrUnowned = <A extends object>(
  * case-insensitively; arrays element-wise.
  */
 export const matchesDesired = (observed: unknown, desired: unknown): boolean => {
+  // Secrets compare by value (a bare Redacted has no fields).
+  if (Redacted.isRedacted(observed)) observed = Redacted.value(observed);
+  if (Redacted.isRedacted(desired)) desired = Redacted.value(desired);
   if (desired === undefined) return true;
   if (Array.isArray(desired)) {
     return (

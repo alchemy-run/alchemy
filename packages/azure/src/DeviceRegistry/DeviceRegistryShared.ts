@@ -5,7 +5,6 @@
 import * as deviceregistry from "@distilled.cloud/azure/deviceregistry";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import {
   collectAll,
   hasAnyAlchemyTag,
@@ -13,6 +12,8 @@ import {
   resourceGroupOf,
   type WaitBudget,
 } from "../Arm.ts";
+import { sameJson } from "../internal/Json.ts";
+export { sameJson };
 
 /** Resource provider namespace registered at the top of every reconcile. */
 export const DEVICE_REGISTRY_RP = "Microsoft.DeviceRegistry";
@@ -39,29 +40,6 @@ export const createDeviceRegistryName = Effect.fn(function* (id: string, maxLeng
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
 });
-
-/**
- * Structural equality for plain JSON values with object keys compared in
- * sorted order and `undefined` members dropped.
- */
-export const sameJson = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
-
-const canonical = (value: unknown): string => JSON.stringify(normalize(value)) ?? "undefined";
-
-/** Unwrap redacted values and sort object keys, dropping `undefined` members. */
-const normalize = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, x]) => x !== undefined)
-        .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
-        .map(([k, x]) => [k, normalize(x)]),
-    );
-  }
-  return value;
-};
 
 /**
  * The keys of `desired` (defined values only) whose observed value differs.
