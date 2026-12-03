@@ -51,7 +51,7 @@ const output = {
   dbClusterIdentifier: "app-prod",
 } as Branch["Attributes"];
 
-const callDiff = (olds: BranchProps, news: BranchProps, expiresAt?: string) =>
+const callDiff = (olds: BranchProps, news: BranchProps, expiresAt?: string, status?: string) =>
   Effect.gen(function* () {
     const provider = yield* Provider.findProvider(Branch);
     return yield* provider.diff!({
@@ -62,7 +62,22 @@ const callDiff = (olds: BranchProps, news: BranchProps, expiresAt?: string) =>
       news,
       oldBindings: undefined as never,
       newBindings: undefined as never,
-      output: { ...output, expiresAt, migrationsTable: undefined, migrationsHashes: {} },
+      output: { ...output, expiresAt, status, migrationsTable: undefined, migrationsHashes: {} },
+    });
+  });
+
+const callReconcile = (news: BranchProps) =>
+  Effect.gen(function* () {
+    const provider = yield* Provider.findProvider(Branch);
+    return yield* provider.reconcile({
+      id: "Preview",
+      fqn: "Preview",
+      instanceId: "preview",
+      olds: undefined,
+      news,
+      output: undefined,
+      session: undefined as never,
+      bindings: undefined as never,
     });
   });
 
@@ -116,6 +131,41 @@ test.provider(
         yield* callDiff({ ...base, parentBranch: "staging" }, { ...base, parentBranch: "staging" }),
       ).toBeUndefined();
       expect(yield* callDiff(base, { ...base, tags: { team: "data" } })).toBeUndefined();
+      // Terminal failed branch states must trigger replacement instead of remaining wedged.
+      for (const failedStatus of ["failed", "insufficient-capacity", "incompatible-network"]) {
+        expect(yield* callDiff(base, base, undefined, failedStatus)).toEqual({
+          action: "replace",
+          deleteFirst: false,
+        });
+        expect(yield* callDiff(named, named, undefined, failedStatus)).toEqual({
+          action: "replace",
+          deleteFirst: true,
+        });
+      }
+    }),
+  { tags },
+);
+
+test.provider(
+  "reconcile: rejects invalid branch props before calling AWS",
+  () =>
+    Effect.gen(function* () {
+      const invalidCases: BranchProps[] = [
+        { ...base, name: "123-bad" },
+        { ...base, name: "a".repeat(64) },
+        { ...base, parentBranch: "staging", ttl: "24 hours" },
+        { ...base, ttl: "30 minutes" },
+        { ...base, ttl: "91 days" },
+        { ...base, maxCapacity: 0.5 },
+        { ...base, maxCapacity: 2.3 },
+        { ...base, maxCapacity: 64.5 },
+        { ...base, autoPause: "1 minute" },
+        { ...base, autoPause: "25 hours" },
+      ];
+      for (const props of invalidCases) {
+        const error = yield* Effect.flip(callReconcile(props));
+        expect(error._tag).toBe("RDSBranchInvalidProps");
+      }
     }),
   { tags },
 );

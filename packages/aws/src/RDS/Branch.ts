@@ -325,6 +325,79 @@ export interface BranchLookup {
 export const Branch = Resource<Branch>("AWS.RDS.Branch");
 
 const DEFAULT_TTL: Duration.Input = "90 days";
+const BRANCH_NAME_REGEX = /^[A-Za-z][A-Za-z0-9-]{0,62}$/;
+const MIN_TTL_SECONDS = 3_600;
+const MAX_TTL_SECONDS = 7_776_000;
+const MIN_MAX_CAPACITY = 1;
+const MAX_MAX_CAPACITY = 64;
+const MIN_AUTO_PAUSE_SECONDS = 300;
+const MAX_AUTO_PAUSE_SECONDS = 86_400;
+const TERMINAL_FAILED_STATUSES = new Set([
+  "failed",
+  "insufficient-capacity",
+  "incompatible-network",
+]);
+
+/**
+ * Validate `BranchProps` against Aurora PostgreSQL branching limits before
+ * making any AWS API calls.
+ */
+const validateBranchProps = (
+  news: Pick<BranchProps, "name" | "parentBranch" | "ttl" | "maxCapacity" | "autoPause">,
+): RDSBranchInvalidProps | undefined => {
+  if (news.name !== undefined && !BRANCH_NAME_REGEX.test(news.name)) {
+    return new RDSBranchInvalidProps({
+      message: `\`name\` must be 1–63 letters, digits, or hyphens starting with a letter (got ${JSON.stringify(news.name)})`,
+    });
+  }
+  const parentBranch = branchNameOf(news.parentBranch);
+  if (parentBranch !== undefined && news.ttl !== undefined) {
+    return new RDSBranchInvalidProps({
+      message:
+        "`ttl` can't be set with `parentBranch`: a branch of a branch expires with its parent",
+    });
+  }
+  if (parentBranch === undefined && news.ttl !== undefined) {
+    const ttlSeconds = toWireSeconds(news.ttl);
+    if (
+      ttlSeconds === undefined ||
+      !Number.isInteger(ttlSeconds) ||
+      ttlSeconds < MIN_TTL_SECONDS ||
+      ttlSeconds > MAX_TTL_SECONDS
+    ) {
+      return new RDSBranchInvalidProps({
+        message: `\`ttl\` must be between 1 hour (${MIN_TTL_SECONDS}s) and 90 days (${MAX_TTL_SECONDS}s), got ${ttlSeconds}s`,
+      });
+    }
+  }
+  if (news.maxCapacity !== undefined) {
+    const isHalfStep = Math.round(news.maxCapacity * 2) === news.maxCapacity * 2;
+    if (
+      !Number.isFinite(news.maxCapacity) ||
+      news.maxCapacity < MIN_MAX_CAPACITY ||
+      news.maxCapacity > MAX_MAX_CAPACITY ||
+      !isHalfStep
+    ) {
+      return new RDSBranchInvalidProps({
+        message: `\`maxCapacity\` must be between ${MIN_MAX_CAPACITY} and ${MAX_MAX_CAPACITY} ACUs in 0.5 increments, got ${news.maxCapacity}`,
+      });
+    }
+  }
+  if (news.autoPause !== undefined) {
+    const autoPauseSeconds = toWireSeconds(news.autoPause);
+    if (
+      autoPauseSeconds === undefined ||
+      !Number.isInteger(autoPauseSeconds) ||
+      autoPauseSeconds < MIN_AUTO_PAUSE_SECONDS ||
+      autoPauseSeconds > MAX_AUTO_PAUSE_SECONDS
+    ) {
+      return new RDSBranchInvalidProps({
+        message: `\`autoPause\` must be between 5 minutes (${MIN_AUTO_PAUSE_SECONDS}s) and 24 hours (${MAX_AUTO_PAUSE_SECONDS}s), got ${autoPauseSeconds}s`,
+      });
+    }
+  }
+  return undefined;
+};
 
 const toTagRecord = (
   tags: Array<{ Key?: string; Value?: string }> | undefined,
@@ -484,6 +557,15 @@ export const BranchProvider = () =>
             // authoritative. Only an explicit name can rename (replace).
             const newName = news.name ?? output.branchName;
             const newCluster = normalizeClusterIdentifier(clusterIdentifierOf(news.cluster));
+            const deleteFirst =
+              news.name !== undefined &&
+              newName === output.branchName &&
+              newCluster === output.dbClusterIdentifier;
+
+            if (output.status !== undefined && TERMINAL_FAILED_STATUSES.has(output.status)) {
+              return { action: "replace", deleteFirst } as const;
+            }
+
             const oldParent = branchNameOf(olds?.parentBranch);
             const newParent = branchNameOf(news.parentBranch);
             const oldScaling = scalingOf(olds ?? {});
@@ -507,10 +589,7 @@ export const BranchProvider = () =>
               // which Aurora refuses while the branch has children.
               return {
                 action: "replace",
-                deleteFirst:
-                  news.name !== undefined &&
-                  newName === output.branchName &&
-                  newCluster === output.dbClusterIdentifier,
+                deleteFirst,
               } as const;
             }
           }
@@ -560,13 +639,11 @@ export const BranchProvider = () =>
               message: "`cluster` must be a DBCluster, or a DB cluster identifier or ARN",
             });
           }
-          const parentBranch = branchNameOf(news.parentBranch);
-          if (parentBranch !== undefined && news.ttl !== undefined) {
-            return yield* new RDSBranchInvalidProps({
-              message:
-                "`ttl` can't be set with `parentBranch`: a branch of a branch expires with its parent",
-            });
+          const invalid = validateBranchProps(news);
+          if (invalid) {
+            return yield* invalid;
           }
+          const parentBranch = branchNameOf(news.parentBranch);
           const branchName = output?.branchName ?? (yield* toName(id, news.name));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
