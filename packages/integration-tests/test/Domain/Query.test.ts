@@ -360,6 +360,19 @@ describe("Domain Query", { tags: ["unit", "local"] }, () => {
         (page) => expect(page.entries.map((row) => row.amount)).toEqual([1, 2]),
         { take: Number.NaN },
       ),
+      // An infinite take is clamped like any other.
+      Story.query(
+        WalletMovements,
+        { wallet: "sam-1" },
+        (page) => expect(page.entries).toHaveLength(3),
+        { take: Number.POSITIVE_INFINITY },
+      ),
+      Story.query(
+        WalletMovements,
+        { wallet: "sam-1" },
+        (page) => expect(page.entries.map((row) => row.amount)).toEqual([1]),
+        { take: Number.NEGATIVE_INFINITY },
+      ),
     ).pipe(Effect.provide(Movements.memory)),
   );
 
