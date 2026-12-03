@@ -137,7 +137,10 @@ const nameOf = (node: Node | undefined): string | undefined =>
       ? (node.name as string)
       : node.type === "Literal" && typeof node.value === "string"
         ? node.value
-        : undefined;
+        : // `namespace Outer.Inner { ... }` declares `Outer`.
+          node.type === "TSQualifiedName"
+          ? nameOf(node.left)
+          : undefined;
 
 /** The names a pattern binds, wherever in it they are. */
 const boundBy = (pattern: Node | null | undefined): ReadonlyArray<string> => {
@@ -180,6 +183,12 @@ const declare = (declarations: Map<string, Declaration>, node: Node): void => {
   } else if (node.type === "ClassDeclaration") {
     const name = nameOf(node.id);
     if (name !== undefined) declarations.set(name, { _tag: "Class", node });
+  } else if (node.type === "TSEnumDeclaration") {
+    const name = nameOf(node.id);
+    if (name !== undefined) declarations.set(name, { _tag: "Enum", node });
+  } else if (node.type === "TSModuleDeclaration" && !node.declare) {
+    const name = nameOf(node.id);
+    if (name !== undefined) declarations.set(name, { _tag: "Space", node });
   }
 };
 

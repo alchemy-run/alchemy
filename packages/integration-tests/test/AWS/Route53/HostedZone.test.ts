@@ -7,6 +7,7 @@ import * as route53 from "@distilled.cloud/aws/route-53";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { stageHash } from "../../stageHash.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -233,8 +234,7 @@ test.provider(
 // the same name is the normal pattern), so name-only lookups must never adopt
 // another resource's zone. Names derive from the stage so concurrent users and
 // worktrees never see each other's zones.
-const stageZoneName = (stage: string, label: string) =>
-  `${label}-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.alchemy.`;
+const stageZoneName = (stage: string, label: string) => `${label}-${stageHash(stage)}.alchemy.`;
 const VPC_REGION = "us-west-2";
 
 test.provider(
