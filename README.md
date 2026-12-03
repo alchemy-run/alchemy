@@ -18,7 +18,7 @@ Model your business as a verifiable domain model, the work as AI processes, and 
 
 </div>
 
-The model, an AI process that works on it, and the infrastructure that serves it, in one file:
+The model, a story that specifies it, an AI process that works on it, and the infrastructure that serves it, in one typed program:
 
 ```typescript
 // the model: what the business is, and the rules it keeps
@@ -26,6 +26,19 @@ export class Bank extends Domain.Model("Bank", {
   aggregates: [Account, Customer],
   views: [AccountSummary],
 }) {}
+
+// a story: a rule in the business's words, run in memory in milliseconds
+it.effect("an overdraft is rejected with the evidence", () =>
+  story(
+    Story.given(
+      account,
+      new AccountOpened({ owner: "sam" }),
+      new MoneyDeposited({ amount: 50, balanceAfter: 50 }),
+    ),
+    Story.when(account, new WithdrawMoney({ amount: 80 })),
+    Story.rejected(new InsufficientFunds({ balance: 50, requested: 80 })),
+  ),
+);
 
 // an AI process: it can read and send only what its prose mentions
 export class FraudReview extends AI.Process("FraudReview")`
@@ -58,21 +71,7 @@ export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
 
 ## Specify it as stories, then prove it
 
-A [story](https://alchemy.run/domain/story) is a test in the model's own terms: given this history, when this command, then these events. It runs the real model in memory in milliseconds.
-
-```typescript
-it.effect("an overdraft is rejected with the evidence", () =>
-  story(
-    Story.given(
-      account,
-      new AccountOpened({ owner: "sam" }),
-      new MoneyDeposited({ amount: 50, balanceAfter: 50 }),
-    ),
-    Story.when(account, new WithdrawMoney({ amount: 80 })),
-    Story.rejected(new InsufficientFunds({ balance: 50, requested: 80 })),
-  ),
-);
-```
+A [story](https://alchemy.run/domain/story) like the one above is a test in the model's own terms: given this history, when this command, then these events. It reads like the requirement it came from, and fails if anything happens that it doesn't account for.
 
 A story tests the cases you thought of. An [invariant](https://alchemy.run/domain/verifying-models) is a predicate that must hold in every case. One test proves each aggregate's invariants for every state and every input, then explores every short sequence of commands for one that breaks a rule.
 
