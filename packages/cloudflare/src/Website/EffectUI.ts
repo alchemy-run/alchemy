@@ -76,7 +76,7 @@ export interface EffectUIProps<
  *
  * **Example:** vite.config.ts for a server-rendered app
  * ```typescript
- * import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+ * import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
  * import { defineConfig } from "vite";
  *
  * export default defineConfig({
@@ -92,9 +92,9 @@ export interface EffectUIProps<
  *
  * **Example:** src/entry.server.ts
  * ```typescript
- * /// <reference types="@effect/ui/html/HtmlServerViteDocument" />
- * import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
- * import { document } from "virtual:@effect/ui/document";
+ * /// <reference types="effect/ui/html/HtmlServerViteDocument" />
+ * import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+ * import { document } from "virtual:effect/ui/document";
  * import { App } from "./App.ts";
  * import { AppRoute } from "./routes.ts";
  *
@@ -109,7 +109,7 @@ export interface EffectUIProps<
  *
  * **Example:** Prerendered pages without a server
  * ```typescript
- * import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+ * import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
  * import { defineConfig } from "vite";
  *
  * export default defineConfig({

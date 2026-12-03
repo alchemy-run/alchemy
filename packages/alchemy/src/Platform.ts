@@ -44,7 +44,7 @@ import {
   type BaseRuntimeContext,
 } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
-import { Stack, type StackServices } from "./Stack.ts";
+import type { Stack, StackServices } from "./Stack.ts";
 import { StackContext } from "./StackContext.ts";
 import type { Stage } from "./Stage.ts";
 import { effectClass } from "./Util/effect.ts";
@@ -713,10 +713,8 @@ export const Platform = <
               if (recording !== undefined) {
                 const reached = recording.graph.describe();
                 if (reached.length > 0) {
-                  const stack = yield* Stack;
-                  (stack.capabilities ??= {})[instance.FQN] = reached;
-                  // The same list is the limit at runtime: a tool that uses
-                  // a binding not listed under it dies (CapabilityGraph.ts).
+                  // The limit at runtime: a tool that uses a binding not
+                  // listed under it dies (CapabilityGraph.ts).
                   yield* runtimeContext.set(
                     POLICY_KEY,
                     Output.literal(JSON.stringify(policyOf(reached))),
