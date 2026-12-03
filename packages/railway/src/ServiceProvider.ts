@@ -550,10 +550,12 @@ const fetchDeployLogs = (deploymentId: string | undefined) =>
         Effect.orElseSucceed(() => ""),
       );
 
-// Railway builds routinely take 60–90s and exceed 90s when its build queue is
-// busy (observed 2026-10: a small bundled service stuck BUILDING past 90s), so
-// a 90s cap failed healthy deploys. Allow up to 150 seconds while bounding
-// both the retry count and time spent in API requests.
+// Railway builds routinely take 60–90s, exceed 90s when its build queue is
+// busy, and a compiled image (a Rust crate) or a slow health check takes
+// minutes. Giving up early fails a deploy Railway then finishes, and the next
+// run redeploys it. Allow up to 10 minutes, bounding both the retry count and
+// time spent in API requests.
+const DEPLOY_WAIT = { times: 60, spaced: "10 seconds", budget: "10 minutes" } as const;
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   Effect.gen(function* () {
     const instance = yield* getInstance(environmentId, serviceId);
@@ -570,11 +572,11 @@ const waitForDeployment = (environmentId: string, serviceId: string) =>
   }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Railway.ServiceDeployPending",
-      times: 15,
-      schedule: Schedule.spaced("10 seconds"),
+      times: DEPLOY_WAIT.times,
+      schedule: Schedule.spaced(DEPLOY_WAIT.spaced),
     }),
     Effect.timeoutOrElse({
-      duration: "150 seconds",
+      duration: DEPLOY_WAIT.budget,
       orElse: () => Effect.fail(new ServiceDeployPending({ serviceId, status: "pending" })),
     }),
   );
@@ -655,13 +657,13 @@ const waitForDeploymentById = (input: {
   }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Railway.ServiceDeployPending",
-      times: 15,
-      schedule: Schedule.spaced("10 seconds"),
+      times: DEPLOY_WAIT.times,
+      schedule: Schedule.spaced(DEPLOY_WAIT.spaced),
     }),
     // Surface the budget as a pending deploy so the final check below still
     // reports a ready instance, or a failed deploy with its logs.
     Effect.timeoutOrElse({
-      duration: "150 seconds",
+      duration: DEPLOY_WAIT.budget,
       orElse: () =>
         Effect.fail(new ServiceDeployPending({ serviceId: input.serviceId, status: "pending" })),
     }),
