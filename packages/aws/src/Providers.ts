@@ -72,6 +72,7 @@ import * as Config from "./Config/index.ts";
 import * as ControlTower from "./ControlTower/index.ts";
 import * as CostAndUsageReport from "./CostAndUsageReport/index.ts";
 import * as CostExplorer from "./CostExplorer/index.ts";
+import * as CredentialBroker from "./CredentialBroker/index.ts";
 import * as Credentials from "./Credentials.ts";
 import * as DataBrew from "./DataBrew/index.ts";
 import * as DataExchange from "./DataExchange/index.ts";
@@ -472,6 +473,8 @@ export const providers = () =>
         CostExplorer.AnomalyMonitor,
         CostExplorer.AnomalySubscription,
         CostExplorer.CostCategory,
+        CredentialBroker.CredentialProvider,
+        CredentialBroker.CredentialProviderPool,
         DataBrew.Dataset,
         DataBrew.Job,
         DataBrew.Project,
@@ -2040,6 +2043,12 @@ export const providers = () =>
           flociDual(IVSChat.LoggingConfiguration, () => IVSChat.LoggingConfigurationProvider()),
           flociDual(IVSChat.Room, () => IVSChat.RoomProvider()),
           flociDual(IVSRealtime.Stage, () => IVSRealtime.StageProvider()),
+          flociDual(CredentialBroker.CredentialProvider, () =>
+            CredentialBroker.CredentialProviderProvider(),
+          ),
+          flociDual(CredentialBroker.CredentialProviderPool, () =>
+            CredentialBroker.CredentialProviderPoolProvider(),
+          ),
         ),
       ),
     ),
