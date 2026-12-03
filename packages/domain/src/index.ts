@@ -35,6 +35,7 @@ import { NoKeyWrap as NoKeyWrapLayer } from "./NoKeyWrap.ts";
 import * as PolicyModule from "./Policy.ts";
 import * as ProjectionModule from "./Projection.ts";
 import * as QueryModule from "./Query.ts";
+import * as ReceiptKeyModule from "./ReceiptKey.ts";
 import * as RejectionModule from "./Rejection.ts";
 import * as RelationModule from "./Relation.ts";
 import * as RequestContextModule from "./RequestContext.ts";
@@ -70,6 +71,9 @@ export declare namespace Command {
 }
 /** A request to change one aggregate. See {@link CommandModule.make}. */
 export const Command = CommandModule.make;
+/** A command id was sent again with another input. See {@link CommandModule.CommandIdReused}. */
+export const CommandIdReused = CommandModule.CommandIdReused;
+export type CommandIdReused = CommandModule.CommandIdReused;
 /** When the commands of a client answer, unless a call says otherwise. See {@link CommandModule.DefaultConsistency}. */
 export const DefaultConsistency = CommandModule.DefaultConsistency;
 
@@ -394,6 +398,14 @@ export const HostKeyStore = HostKeyStoreLayer;
 export const NoKeyWrap = NoKeyWrapLayer;
 /** Keys wrapped under a root key you supply. See {@link RootKeyWrapLayer}. */
 export const RootKeyWrap = RootKeyWrapLayer;
+/** Signs the receipts an Api answers with. See {@link ReceiptKeyModule.ReceiptKey}. */
+export const ReceiptKey = ReceiptKeyModule.ReceiptKey;
+export type ReceiptKey = ReceiptKeyModule.ReceiptKey;
+/** Receipts signed with a secret you supply. See {@link ReceiptKeyModule.SecretReceiptKey}. */
+export const SecretReceiptKey = ReceiptKeyModule.SecretReceiptKey;
+/** A receipt key could not sign or check a receipt. See {@link ReceiptKeyModule.ReceiptKeyError}. */
+export const ReceiptKeyError = ReceiptKeyModule.ReceiptKeyError;
+export type ReceiptKeyError = ReceiptKeyModule.ReceiptKeyError;
 /** A Vault for stories. See {@link VaultModule.VaultTest}. */
 export const VaultTest = VaultModule.VaultTest;
 /** A sealed value as the test Vault seals it. See {@link VaultModule.sealedInTest}. */

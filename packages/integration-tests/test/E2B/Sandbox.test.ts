@@ -1,6 +1,7 @@
 import * as E2B from "@alchemy.run/e2b";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { Credentials } from "@distilled.cloud/e2b/Credentials";
 import * as sandboxes from "@distilled.cloud/e2b/sandboxes";
 import * as Alchemy from "alchemy";
 import { localState } from "alchemy/State";
@@ -55,7 +56,9 @@ test.provider(
       expect(created?.lifecycle?.onTimeout).toBe("pause");
       expect(created?.lifecycle?.autoResume).toBe(true);
       expect(box.metadata).toEqual({ purpose: "lifecycle" });
-      expect(box.domain).toBe(created?.domain ?? "e2b.app");
+      // A sandbox reports no domain of its own when it lives on its project's.
+      const { domain } = yield* yield* Credentials;
+      expect(box.domain).toBe(created?.domain ?? domain);
 
       // Egress and timeout change in place: same sandbox.
       const restricted = yield* stack.deploy(

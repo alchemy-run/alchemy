@@ -29,6 +29,7 @@ import type * as Api from "./Api.ts";
 import * as Explore from "./Explore.ts";
 import type * as ModelSearch from "./Explore/internal/ModelSearch.ts";
 import * as Script from "./Explore/internal/Script.ts";
+import * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
@@ -432,6 +433,32 @@ const locate = Effect.fn(function* (
   });
 });
 
+/**
+ * Where the implementations the story's Layer holds were written. A story
+ * builds the model with the Layer it was made with, so one run of it, with no
+ * steps, says which `toLayer` call provides each policy and saga: the code
+ * the sequences are then read from is the code the story runs.
+ */
+const implementedBy = Effect.fn(function* (story: Options["story"]) {
+  const made = story as
+    | (((...steps: ReadonlyArray<unknown>) => Effect.Effect<void, unknown>) & {
+        readonly [Implemented.OfStory]?: () => Implemented.Sites | undefined;
+      })
+    | undefined;
+  const read = made?.[Implemented.OfStory];
+  // A story runner of the caller's own making says nothing of its Layer.
+  if (made === undefined || read === undefined) return undefined;
+  yield* made().pipe(
+    Effect.mapError(
+      (error) =>
+        new VerifyError({
+          message: `the story's model did not build: ${error instanceof Error ? error.message : String(error)}`,
+        }),
+    ),
+  );
+  return read();
+});
+
 const OWN = (() => {
   const url = import.meta.url;
   const file = url.startsWith("file://") ? decodeURI(url.slice(7)) : url;
@@ -667,10 +694,12 @@ export const report = (
   return Effect.gen(function* () {
     const source = options.source ?? (yield* locate(model.modelName, "Model", from));
     const reading: Prove.Reading = { opaque: options.opaque };
+    const implemented = yield* implementedBy(options.story);
     const explored = yield* Explore.report(model, {
       source,
       ...reading,
       apis: options.apis,
+      ...(implemented === undefined ? {} : { implemented }),
       ...(options.depth === undefined ? {} : { depth: options.depth }),
       ...(options.budget === undefined ? {} : { budget: options.budget }),
       ...(options.instances === undefined ? {} : { instances: options.instances }),

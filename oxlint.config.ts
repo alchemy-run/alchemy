@@ -11,6 +11,7 @@ export default defineConfig({
     "submodules/**",
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
+    "packages/domain/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",

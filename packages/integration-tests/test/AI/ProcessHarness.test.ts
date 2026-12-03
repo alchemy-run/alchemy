@@ -335,6 +335,84 @@ for (const harness of ["pi", "opencode"] as const) {
         }),
         { timeout: 180_000 },
       );
+
+      test(
+        "a deleted session is gone from its object's storage, and its key starts over",
+        Effect.gen(function* () {
+          /** Where `text` is stored in the object that holds the sessions. */
+          const stored = (text: string) =>
+            Effect.map(
+              call(`${harness}/Adder/any/stored`, { text }),
+              ({ messages }) =>
+                JSON.parse(messages!) as { tables: number; found: ReadonlyArray<string> },
+            );
+          // A reference no other session's text holds, so finding it says whose transcript is stored.
+          const gone = `QX-GONE-${harness}-4471`;
+          const kept = `QX-KEPT-${harness}-9025`;
+          yield* call(`${harness}/Adder/total-8/send`, {
+            text: `Add 20 and 22. Ticket reference ${gone}.`,
+            requestId: "a",
+          });
+          yield* call(`${harness}/Adder/total-9/send`, {
+            text: `Add 30 and 33. Ticket reference ${kept}.`,
+            requestId: "a",
+          });
+          yield* call(`${harness}/Adder/total-8/wait`);
+          yield* call(`${harness}/Adder/total-9/wait`);
+          // Both transcripts are in the object's tables, read with SQL.
+          const before = yield* stored(gone);
+          expect(before.tables).toBeGreaterThan(0);
+          expect(before.found.length).toBeGreaterThan(0);
+          expect((yield* stored(kept)).found.length).toBeGreaterThan(0);
+
+          yield* call(`${harness}/Adder/total-8/delete`);
+          // No table and no key of the object holds the deleted session's text.
+          expect((yield* stored(gone)).found).toEqual([]);
+          expect((yield* stored(kept)).found.length).toBeGreaterThan(0);
+          expect(JSON.parse((yield* call(`${harness}/Adder/total-8/messages`)).messages!)).toEqual(
+            [],
+          );
+          const status = yield* call(`${harness}/Adder/total-8/status`);
+          expect(JSON.parse(status.messages!)).toEqual({
+            type: "status",
+            status: "idle",
+            queued: [],
+          });
+          // Deleting it again does nothing.
+          yield* call(`${harness}/Adder/total-8/delete`);
+
+          // The key starts over: it answers with only what it is sent now.
+          yield* call(`${harness}/Adder/total-8/send`, { text: "Add 1 and 3.", requestId: "a" });
+          yield* call(`${harness}/Adder/total-8/wait`);
+          const { messages } = yield* call(`${harness}/Adder/total-8/messages`);
+          expect(messages).toContain("1004");
+          expect(messages).not.toContain(gone);
+          expect((yield* stored(gone)).found).toEqual([]);
+        }),
+        { timeout: 240_000 },
+      );
+
+      test(
+        "a session deleted while it works is stopped, and leaves nothing stored",
+        Effect.gen(function* () {
+          const working = `QX-WORKING-${harness}-3318`;
+          yield* call(`${harness}/Adder/total-10/send`, {
+            text: `Add 40 and 44. Ticket reference ${working}.`,
+            requestId: "a",
+          });
+          // Not waited for: the turn is running, or about to, when the delete arrives.
+          yield* call(`${harness}/Adder/total-10/delete`);
+
+          const { messages } = yield* call(`${harness}/Adder/any/stored`, { text: working });
+          expect(JSON.parse(messages!).found).toEqual([]);
+          const status = yield* call(`${harness}/Adder/total-10/status`);
+          expect(JSON.parse(status.messages!).status).toBe("idle");
+          expect(JSON.parse((yield* call(`${harness}/Adder/total-10/messages`)).messages!)).toEqual(
+            [],
+          );
+        }),
+        { timeout: 180_000 },
+      );
     },
   );
 }
