@@ -94,16 +94,17 @@ There the Layer deploys the entity and reaches it through the pool's gateway. Se
 
 ## Bring a harness
 
-A session needs a harness that keeps its conversation where the session runs. `Pi.ObjectStorage` keeps a Pi harness's conversations in the entity's own storage, rows of the cluster's Postgres, so they follow the session to whichever runner holds its shard:
+A session needs a harness that keeps its conversation where the session runs. `PiCluster.EntityStorage` keeps a Pi harness's conversations in the entity's own storage, rows of the cluster's Postgres, so they follow the session to whichever runner holds its shard:
 
 ```typescript title="src/Harness.ts"
 import * as AI from "@alchemy.run/ai";
 import * as Pi from "@alchemy.run/pi";
+import * as PiCluster from "@alchemy.run/pi/EffectCluster";
 import * as Layer from "effect/Layer";
 import { Smart, SmartLive } from "./Models.ts";
 
 export const Harness = Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart)).pipe(
-  Layer.provide(Layer.mergeAll(Pi.ObjectStorage, SmartLive)),
+  Layer.provide(Layer.mergeAll(PiCluster.EntityStorage, SmartLive)),
 );
 ```
 

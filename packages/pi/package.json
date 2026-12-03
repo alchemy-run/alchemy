@@ -30,6 +30,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
+    "./EffectCluster": "./src/EffectCluster/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -46,6 +47,12 @@
         "bun": "./src/Cloudflare/index.ts",
         "worker": "./src/Cloudflare/index.ts",
         "default": "./lib/Cloudflare/index.js"
+      },
+      "./EffectCluster": {
+        "types": "./lib/EffectCluster/index.d.ts",
+        "bun": "./src/EffectCluster/index.ts",
+        "worker": "./src/EffectCluster/index.ts",
+        "default": "./lib/EffectCluster/index.js"
       },
       "./internal/*": null,
       "./*": {

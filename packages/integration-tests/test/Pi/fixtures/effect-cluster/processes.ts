@@ -3,7 +3,7 @@
  * scripted model that needs no network: its reply lists every user message
  * of the conversation it was sent, so a reply shows what the harness kept.
  *
- * - `Recorder` keeps its conversations with `Pi.ObjectStorage`, in the entity's rows.
+ * - `Recorder` keeps its conversations with `PiCluster.EntityStorage`, in the entity's rows.
  * - `Forgetful` keeps them with `Pi.MemoryStorage`, in the runner's memory: the control.
  *
  * Routes:
@@ -14,6 +14,7 @@
  */
 import * as AI from "@alchemy.run/ai";
 import * as Pi from "@alchemy.run/pi";
+import * as PiCluster from "@alchemy.run/pi/EffectCluster";
 import { LanguageModel, Response } from "effect/ai";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -79,7 +80,7 @@ export const ProcessesLive = Layer.mergeAll(
   RecorderPrompted.pipe(
     Layer.provide(ModelLive),
     Layer.provide(Layer.fresh(Pi.HarnessLive)),
-    Layer.provide(Pi.ObjectStorage),
+    Layer.provide(PiCluster.EntityStorage),
   ),
   ForgetfulPrompted.pipe(
     Layer.provide(ModelLive),

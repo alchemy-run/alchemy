@@ -308,6 +308,6 @@ export const HarnessLive = Layer.mergeAll(
 
 Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. These need Node.js or Bun.
 
-On an [Effect Cluster](/ai/effect-cluster) entity, `Pi.ObjectStorage` keeps conversations in the entity's own storage, so they follow it to whichever runner holds its shard. It keeps every commit and replays them into memory when the entity starts. On a Durable Object, `PiCloudflare.DurableObjectStorage` is the one to use.
+On an [Effect Cluster](/ai/effect-cluster) entity, `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) keeps conversations in the entity's own storage, so they follow it to whichever runner holds its shard. It keeps every commit and replays them into memory when the entity starts. On a Durable Object, `PiCloudflare.DurableObjectStorage` is the one to use.
 
 In tests, `Pi.MemoryStorage` keeps conversations in memory and loses them when the process ends.
