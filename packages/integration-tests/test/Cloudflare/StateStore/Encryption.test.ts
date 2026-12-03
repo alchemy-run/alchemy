@@ -17,6 +17,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -43,7 +44,7 @@ test.provider(
   () =>
     Effect.gen(function* () {
       // Its own Worker, so the account's default store keeps its version.
-      const workerName = `alchemy-state-store-kms-${Test.defaultStage().replaceAll("_", "-")}`;
+      const workerName = testName("alchemy-state-store-kms");
       const stack = "encrypted";
       const stage = "test";
       const secret = "cloudflare-kms-sealed-secret-0123456789";

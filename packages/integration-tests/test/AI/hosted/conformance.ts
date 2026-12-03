@@ -113,4 +113,35 @@ export const hosted = ({ test, url, timeout = 120_000 }: HostedOptions) => {
     }),
     { timeout, tags: ["local"] },
   );
+
+  test(
+    "a caller deletes a session: its object forgets it, and the key starts over",
+    Effect.gen(function* () {
+      const base = yield* url;
+      const key = fresh("delete");
+      const other = fresh("keep");
+      yield* get(base, `/ask/${key}?text=one`);
+      yield* get(base, `/ask/${other}?text=one`);
+      expect((yield* get<Session>(base, `/session/${key}`)).items).toHaveLength(2);
+
+      yield* get(base, `/delete/${key}`);
+      // Read back from the object that held it: nothing is stored for the key.
+      expect(yield* get<Session>(base, `/session/${key}`)).toEqual({
+        status: "idle",
+        queued: [],
+        items: [],
+      });
+      // Another key's object keeps its own.
+      expect((yield* get<Session>(base, `/session/${other}`)).items).toHaveLength(2);
+
+      // Deleting it again, or a key nobody used, does nothing.
+      yield* get(base, `/delete/${key}`);
+      yield* get(base, `/delete/${fresh("nobody")}`);
+
+      yield* get(base, `/ask/${key}?text=two`);
+      const again = yield* get<Session>(base, `/session/${key}`);
+      expect(again.items.map(({ item }) => item.text)).toEqual(["two", `Closed ${key}.`]);
+    }),
+    { timeout, tags: ["local"] },
+  );
 };

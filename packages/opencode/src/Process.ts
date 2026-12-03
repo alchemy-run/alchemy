@@ -115,6 +115,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                 ),
               ),
             history: (options) => whenStarted(opencode.history(options), { items: [] }),
+            delete: Effect.mapError(opencode.delete, failed),
           };
         },
       }),
