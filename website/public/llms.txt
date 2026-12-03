@@ -908,6 +908,7 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [Part 3: Events start the work](https://alchemy.run/ai/tutorial/part-3) — Let the board decide when a session starts. A Domain policy hands each reported issue to its Triage session and passes replies on, and GitHub's events become commands.
 - [Part 4: The repository, and another harness](https://alchemy.run/ai/tutorial/part-4) — Give each session a sandbox with the repository, coding tools to read it, tools of your own to search and answer, and a process to follow. Then run the same sessions on OpenCode.
 - [Part 5: Prove what a session can't break](https://alchemy.run/ai/tutorial/part-5) — State the board's rules on its aggregate and verify them with Domain's prover, so no command a session sends can break them, whatever the model decides to do.
+- [Part 6: Act for a maintainer](https://alchemy.run/ai/tutorial/part-6) — Delegate to sessions. Guard labeling with Effect RPC middleware, run the triage sessions as the board's bot, let a signed-in maintainer ask a session that acts as them, and refuse anyone who is no longer a maintainer, on every call.
 - [Processes](https://alchemy.run/ai/processes) — Declare a process with AI.Process: prose that says how to do a piece of work with the tools, models and other processes it mentions. Reach sessions of it by key and talk to them.
 - [Processes that use processes](https://alchemy.run/ai/process-graphs) — A process that mentions another may follow it, reading its prose into its own conversation, or start it as a session of its own. Models are mentioned the same way.
 - [Models](https://alchemy.run/ai/models) — Name a model once with AI.Model and back it with any Effect AI LanguageModel Layer, so a harness changes LLM by changing one Layer.
@@ -924,7 +925,7 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [Cloudflare](https://alchemy.run/ai/cloudflare) — Host a process on Cloudflare Durable Objects. Each session is one Durable Object of the Worker that provides the Layer, with its own storage and alarm.
 - [Rivet](https://alchemy.run/ai/rivet) — Host a process on Rivet Durable Objects. Each session is an actor with its own SQLite, on nodes in the pool you give it.
 - [Effect Cluster](https://alchemy.run/ai/effect-cluster) — Host a process on Effect Cluster entities. Each session is an entity id, with its state in the cluster's Postgres, on runners in the pool you give it.
-- [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.layerInMemory, and play it with AI.scripted in place of a model, for tests and single-process apps.
+- [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.
 - [Boat](https://alchemy.run/ai/boat) — Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
 - [E2B](https://alchemy.run/ai/e2b) — Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
 - [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
@@ -1388,4 +1389,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~294 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~295 KB) — only fetch it when you need to locate a specific resource's reference page.

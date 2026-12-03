@@ -53,6 +53,23 @@ const connection = (app: string) =>
   );
 
 test(
+  "asking about an issue takes a signed-in maintainer",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const client = yield* HttpClient.HttpClient;
+    // Only the triage bot is a maintainer until MAINTAINERS is set, and it can't sign in.
+    const status = yield* client
+      .post(`${url}/ask/1`, { headers: { authorization: "Bearer nobody" } })
+      .pipe(
+        Effect.map((response) => response.status),
+        Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 8 }),
+      );
+    expect(status).toBe(401);
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+  { timeout: 120_000 },
+);
+
+test(
   "the app's Worker serves the page and its script",
   Effect.gen(function* () {
     const { app } = yield* stack;

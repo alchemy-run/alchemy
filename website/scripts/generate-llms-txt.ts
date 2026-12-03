@@ -711,6 +711,7 @@ const SECTIONS: Section[] = [
         "ai/tutorial/part-3",
         "ai/tutorial/part-4",
         "ai/tutorial/part-5",
+        "ai/tutorial/part-6",
         "ai/processes",
         "ai/process-graphs",
         "ai/models",

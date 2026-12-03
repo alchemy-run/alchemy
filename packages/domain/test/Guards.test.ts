@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Aside } from "./fixtures/Aside.aggregate.ts";
+import { Concierge, ConciergeApi } from "./fixtures/Concierge.model.ts";
 import { Deny } from "./fixtures/Deny.aggregate.ts";
 import { Drift } from "./fixtures/Drift.aggregate.ts";
 import { Gap } from "./fixtures/Gap.aggregate.ts";
@@ -102,6 +103,22 @@ it.effect(
       const exploring = yield* Explore.check(Aside, source("Aside")).pipe(Effect.flip);
       expect(exploring._tag).toBe("ExploreError");
       expect(exploring.message).toContain("NotNegative");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a policy that starts a session as someone is followed",
+  () =>
+    Effect.gen(function* () {
+      // Welcome builds the session's request context, and tells the session something.
+      const report = yield* Explore.check(Concierge, {
+        source: new URL("./fixtures/Concierge.model.ts", import.meta.url),
+        apis: [ConciergeApi],
+        depth: 1,
+      });
+      expect(report.skipped).toEqual([]);
+      expect(report.followed).toEqual(["Welcome"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

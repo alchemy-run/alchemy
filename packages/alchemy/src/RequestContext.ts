@@ -23,6 +23,18 @@ interface Registered {
 
 const registry = new Map<string, Registered>();
 
+/** Each request context's `context` function: building a context from a value, and nothing else. */
+const contexts = new WeakSet<object>();
+
+/**
+ * Whether `fn` is a request context's `context` function, which only builds
+ * a `Context` from a value. A tool that reads code without running it (a
+ * prover) may take it to be pure.
+ *
+ * @internal
+ */
+export const isContextOf = (fn: unknown): boolean => typeof fn === "function" && contexts.has(fn);
+
 /**
  * The class type returned by {@link make}.
  */
@@ -95,9 +107,13 @@ export const make =
       // oxlint-disable-next-line effecttsgo/schema-sync -- context codecs are sync by contract
       decode: Schema.decodeUnknownSync(codec),
     });
-    return class extends Tag {
+    const cls = class extends Tag {
       static readonly schema: S = schema;
-    } as unknown as RequestContextClass<Self, Key, S>;
+      // Its own function, so a prover can tell it from any other.
+      static override readonly context = (value: S["Type"]) => Context.make(Tag, value);
+    };
+    contexts.add(cls.context);
+    return cls as unknown as RequestContextClass<Self, Key, S>;
   };
 
 /**

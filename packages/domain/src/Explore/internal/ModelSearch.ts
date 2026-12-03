@@ -1,3 +1,4 @@
+import { isContextOf } from "alchemy/RequestContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -2636,6 +2637,9 @@ export const search = Effect.fn(function* (
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
     interpreter.hooks.host = (value, [compensate], site) => {
+      // `Maintainer.context(name)`: what a policy starts a session as. A session
+      // told something changes nothing by itself, so the context is not followed.
+      if (isContextOf(value)) return Effect.succeed(Value.undef);
       // `Account.ref(id)`: the address of an instance, as a view's `keyOf` gives it.
       const addressed = aggs.find(
         (agg) => (agg.cls as unknown as { readonly ref?: unknown }).ref === value,
