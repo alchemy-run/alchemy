@@ -95,3 +95,15 @@ it.effect(
     }),
   120_000,
 );
+
+it.effect(
+  "a rule that is not proved says what the proof could not follow",
+  () =>
+    Effect.gen(function* () {
+      const election = yield* rules(Election, ElectionApi, "Vote");
+      expect(election["Election.TheFirstBallotIsLight"]?.unproved).toMatchObject({
+        verdict: { _tag: "Unknown", reason: "the rule reads 0 of a list of the model" },
+      });
+    }),
+  120_000,
+);

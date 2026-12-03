@@ -38,6 +38,8 @@ export interface Subject {
    * rule that reads them is not proved by what each command records.
    */
   readonly rewritten: boolean;
+  /** The views and projections a rule can read, by name: a proof does not follow them. */
+  readonly views: ReadonlyArray<string>;
 }
 
 /** How far one invariant is proved: the step the proof fails on or could not read, and why. */
@@ -66,35 +68,38 @@ const world = (
   known: ReadonlyArray<Inst>,
   /** Whether the model holds instances the proof does not look into. */
   others: boolean,
-): V =>
-  Value.obj(
-    Object.fromEntries(
-      subject.aggs.map((agg) => [
-        agg.name,
-        Rest.make(
-          interpreter,
-          known
-            .filter((inst) => inst.agg === agg.name)
-            .map((inst) =>
-              Value.obj({
-                id: inst.id,
-                state: inst.state,
-                ...(subject.rewritten
-                  ? {}
-                  : {
-                      events: Rest.make(
-                        interpreter,
-                        inst.recorded,
-                        inst.history === undefined ? [] : [{ key: inst.history }],
-                      ),
-                    }),
-              }),
-            ),
-          others ? [{ key: `the other ${agg.name}` }] : [],
-        ),
-      ]),
-    ),
+): V => {
+  const instance = (inst: Inst): V => {
+    const fields: Record<string, V> = { id: inst.id, state: inst.state };
+    if (subject.rewritten)
+      Rest.unknown(
+        interpreter,
+        fields,
+        "events",
+        "the events an instance recorded, which a rewrite or a compaction of the model changes",
+      );
+    else
+      fields.events = Rest.make(
+        interpreter,
+        inst.recorded,
+        inst.history === undefined ? [] : [{ key: inst.history }],
+      );
+    return Value.obj(fields);
+  };
+  const lists: Record<string, V> = Object.fromEntries(
+    subject.aggs.map((agg) => [
+      agg.name,
+      Rest.make(
+        interpreter,
+        known.filter((inst) => inst.agg === agg.name).map(instance),
+        others ? [{ key: `the other ${agg.name}` }] : [],
+      ),
+    ]),
   );
+  for (const view of subject.views)
+    Rest.unknown(interpreter, lists, view, `${view}, which a proof does not follow`);
+  return Value.obj(lists);
+};
 
 /** The rule on a model, as a formula. It may split the path. */
 const holds = (
@@ -164,11 +169,11 @@ const across = Effect.fn(function* (
       }),
     );
     prefix = Value.nextPrefix(run.taken);
+    // What the rule read that a proof has no answer for says more than where reading it stopped.
+    const misread = Rest.misread(run);
+    if (misread !== undefined) return `the rule reads ${misread}`;
     if (taken._tag === "Stopped")
       return `the prover does not read ${taken.error.file}:${taken.error.line}: ${taken.error.reason}`;
-    const misread = Rest.misread(run);
-    if (misread !== undefined)
-      return `the rule reads ${misread} of a list of the model, which a proof has no answer for`;
     // A list an input holds was tried only up to a length: the proof is of those.
     if (run.bounds.size > 0) return "it reads a list the prover tries only up to a length";
     if (taken._tag !== "Ran" || taken.condition === undefined) continue;

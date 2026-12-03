@@ -1134,6 +1134,8 @@ export const locate = Effect.fn(function* (
     relations,
     /** The relations that are invariants about each instance of one aggregate. */
     each,
+    /** The views and projections a rule is given a list of, by name. */
+    lists: views.map((view) => view.name),
     /** A rewrite or a compaction changes the events an instance holds: a proof takes them as recorded. */
     rewritten:
       declared !== undefined &&
@@ -1408,6 +1410,7 @@ const searchWith = Effect.fn(function* (
           aggs,
           decisions,
           rewritten: located.rules.rewritten,
+          views: located.rules.lists,
         })
       : [];
   for (const row of wholeRows) if (row.proved) provedRelations.add(row.name);

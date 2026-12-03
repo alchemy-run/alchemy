@@ -275,17 +275,17 @@ export const make = (
       if (typeof key === "string" && Object.hasOwn(target, key))
         return Reflect.get(target, key, receiver) as V;
       if (typeof key === "symbol" || key in Array.prototype || /^-?\d+$/.test(key))
-        misreads.set(interpreter.current.run, String(key));
+        misreads.set(interpreter.current.run, `${String(key)} of a list of the model`);
       return undefined;
     },
     has: (target, key) => {
       if (typeof key === "string" && Object.hasOwn(target, key)) return true;
       if (typeof key === "symbol" || key in Array.prototype || /^-?\d+$/.test(key))
-        misreads.set(interpreter.current.run, String(key));
+        misreads.set(interpreter.current.run, `${String(key)} of a list of the model`);
       return false;
     },
     ownKeys: () => {
-      misreads.set(interpreter.current.run, "its items, one by one");
+      misreads.set(interpreter.current.run, "the items of a list of the model, one by one");
       return [];
     },
   });
@@ -301,3 +301,22 @@ const misreads = new WeakMap<Value.Run, string>();
  * gives. `undefined` when it read nothing of the kind.
  */
 export const misread = (run: Value.Run): string | undefined => misreads.get(run);
+
+/**
+ * Something of the model a proof has no answer for, under `key` of `fields`:
+ * reading it stops the proof, and `what` says what was read.
+ */
+export const unknown = (
+  interpreter: Interpreter,
+  fields: Record<string, V>,
+  key: string,
+  what: string,
+): void => {
+  Object.defineProperty(fields, key, {
+    enumerable: true,
+    get: (): V => {
+      misreads.set(interpreter.current.run, what);
+      return Value.undef;
+    },
+  });
+};
