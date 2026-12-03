@@ -1122,6 +1122,37 @@ export const search = Effect.fn(function* (
   external: ReadonlyArray<unknown>,
   options: Options,
 ) {
+  const history: History = { read: false, late: false };
+  const found = yield* searchWith(solver, proving, loader, located, external, options, history);
+  if (!history.late) return found;
+  // A rule read what an instance recorded after sequences that differ only in that
+  // were taken for one: every sequence is run again, told apart by what it recorded.
+  return yield* searchWith(solver, proving, loader, located, external, options, {
+    read: true,
+    late: false,
+  });
+});
+
+/**
+ * Whether a rule of the model has read the events an instance recorded. Until
+ * one does, two sequences that left the same states are one, whatever events
+ * led there: a rule that never reads them cannot tell.
+ */
+interface History {
+  read: boolean;
+  /** One did only after sequences were merged without them: the search starts over. */
+  late: boolean;
+}
+
+const searchWith = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+  history: History,
+) {
   const aggs = located.aggregates;
   const byClass = new Map<unknown, Agg>(aggs.map((agg) => [agg.cls, agg]));
   const externals = aggs.flatMap((agg) =>
@@ -3498,6 +3529,16 @@ export const search = Effect.fn(function* (
     });
 
     /** Every instance in a sequence, by aggregate, with its state and the events it recorded. */
+    /** The events one instance recorded, first to last. */
+    const recorded = (trail: ReadonlyArray<Entry>, index: number): ReadonlyArray<V> =>
+      trail.flatMap((entry) =>
+        entry.decided
+          ? entry.decided.parts.flatMap((part) => (part.instance === index ? part.events : []))
+          : entry.instance === index && entry.applied._tag === "Changed"
+            ? entry.applied.events
+            : [],
+      );
+
     const world = (played: Sequence): V =>
       Value.obj({
         ...Object.fromEntries(
@@ -3528,22 +3569,23 @@ export const search = Effect.fn(function* (
               items: played.instances.flatMap((instance, index) =>
                 instance.agg === agg
                   ? [
-                      Value.obj({
-                        id: instance.id,
-                        state: instance.state,
-                        events: {
-                          _tag: "Arr",
-                          items: played.trail.flatMap((entry) =>
-                            entry.decided
-                              ? entry.decided.parts.flatMap((part) =>
-                                  part.instance === index ? part.events : [],
-                                )
-                              : entry.instance === index && entry.applied._tag === "Changed"
-                                ? entry.applied.events
-                                : [],
-                          ),
-                        },
-                      }),
+                      Value.obj(
+                        Object.defineProperty(
+                          { id: instance.id, state: instance.state } as Record<string, V>,
+                          "events",
+                          {
+                            enumerable: true,
+                            // Reading it is what makes the events part of what a sequence left.
+                            get: (): V => {
+                              if (!history.read) {
+                                history.read = true;
+                                if (merged > 0) history.late = true;
+                              }
+                              return { _tag: "Arr", items: recorded(played.trail, index) };
+                            },
+                          },
+                        ),
+                      ),
                     ]
                   : [],
               ),
@@ -3615,7 +3657,8 @@ export const search = Effect.fn(function* (
       const within = new Set<object>();
       const write = (held: unknown): string => {
         if (held === null) return "null";
-        if (typeof held === "string") return JSON.stringify(held);
+        // Quoted as the solver quotes: text between quotes is never taken for an input.
+        if (typeof held === "string") return `"${held.replaceAll('"', '""')}"`;
         if (typeof held === "bigint") return `${held}n`;
         if (typeof held === "function") return identity(held);
         if (typeof held === "symbol") return held.description ?? "";
@@ -3647,7 +3690,12 @@ export const search = Effect.fn(function* (
               typeof fields[key] === "object" &&
               fields[key] !== null
                 ? `${key}:${identity(fields[key])}`
-                : `${key}:${write(fields[key])}`,
+                : // A time is held as the input it is.
+                  (key === "since" || key === "now") &&
+                    typeof fields[key] === "string" &&
+                    run.declarations.has(fields[key])
+                  ? `${key}:${find(fields[key])}`
+                  : `${key}:${write(fields[key])}`,
             )
             .join(",")}}`;
         } finally {
@@ -3665,16 +3713,8 @@ export const search = Effect.fn(function* (
             id: instance.id,
             state: instance.state,
             version: instance.version,
-            // A rule of the model can read what each instance recorded.
-            events: next.trail.flatMap((entry) =>
-              entry.decided
-                ? entry.decided.parts.flatMap((part) =>
-                    part.instance === index ? part.events : [],
-                  )
-                : entry.instance === index && entry.applied._tag === "Changed"
-                  ? entry.applied.events
-                  : [],
-            ),
+            // What each instance recorded, once a rule of the model has read it of any.
+            events: history.read ? recorded(next.trail, index) : undefined,
           })),
           views: next.views.map((slot) => ({ view: slot.view, key: slot.key, state: slot.state })),
           fed: next.fed,
@@ -3716,9 +3756,41 @@ export const search = Effect.fn(function* (
           grew = true;
         }
       }
-      // Which of those inputs is a bigint: such a one has no largest value.
-      const bigs = [...held].filter((name) => run.bigs.has(name)).sort();
-      return `${state}\n${[...bearing].sort().join("\n")}\n${bigs.join(" ")}`;
+      // An input is named by where the state first holds it, not by the command that
+      // brought it: two commands sent in either order to instances that have nothing
+      // to do with each other leave the same model. Each input gets a name of its own,
+      // so the same text is still the same model with its inputs renamed.
+      const names = new Map<string, string>();
+      const TOKEN = /"(?:[^"]|"")*"|\|[^|]+\|/g;
+      const rename = (text: string): string =>
+        text.replace(TOKEN, (token) => {
+          if (token.startsWith('"')) return token;
+          let name = names.get(token);
+          if (name === undefined) {
+            name = `|$${names.size}|`;
+            names.set(token, name);
+          }
+          return name;
+        });
+      const body = rename(state);
+      // Then by the conditions, in the order of their text with the inputs not yet named left out.
+      const masked = [...bearing].map(
+        (condition) =>
+          [
+            condition.replace(TOKEN, (token) =>
+              token.startsWith('"') ? token : (names.get(token) ?? "|?|"),
+            ),
+            condition,
+          ] as const,
+      );
+      masked.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      const required = masked.map(([, condition]) => rename(condition)).sort();
+      // What each input is: a text, a number, a bigint, which has no largest value.
+      const sorts = [...names].map(
+        ([name, renamed]) =>
+          `${renamed}:${run.declarations.get(name)?.slice(name.length + 16, -1) ?? "?"}${run.bigs.has(name) ? " big" : ""}`,
+      );
+      return `${body}\n${required.join("\n")}\n${sorts.join(" ")}`;
     };
     const lefts = new Set<string>();
     /** Whether an earlier sequence left what this one did. */
@@ -3754,6 +3826,7 @@ export const search = Effect.fn(function* (
     ) {
       let prefix: ReadonlyArray<number> | undefined = [];
       while (prefix) {
+        if (history.late) return;
         if (!pick && sequences >= options.budget) {
           truncated = true;
           return;
@@ -4002,7 +4075,7 @@ export const search = Effect.fn(function* (
 
     let open: Array<Open> = [nothing];
     let complete = 0;
-    while (open.length > 0 && !truncated) {
+    while (open.length > 0 && !truncated && !history.late) {
       const longer: Array<Open> = [];
       for (const from of open) {
         yield* extend(from, longer);
@@ -4024,7 +4097,7 @@ export const search = Effect.fn(function* (
       longest: 0,
       stories: [] as Array<Story>,
     };
-    for (let walk = 0; walk < options.walks.count && !truncated; walk++) {
+    for (let walk = 0; walk < options.walks.count && !truncated && !history.late; walk++) {
       let at = nothing;
       let sent = 0;
       // A move that cannot happen, or that changes nothing, is not a step: another is tried.
