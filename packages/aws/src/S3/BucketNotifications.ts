@@ -1,3 +1,4 @@
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Bucket } from "./Bucket.ts";
@@ -82,7 +83,7 @@ export function consumeBucketEvents<B extends Bucket, Req = never, StreamReq = n
   handler: (
     stream: Stream.Stream<BucketNotification, never, StreamReq>,
   ) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, Req>;
+): Effect.Effect<void, never, Exclude<Req, RuntimeContext>>;
 export function consumeBucketEvents<
   B extends Bucket,
   Req = never,
@@ -94,7 +95,7 @@ export function consumeBucketEvents<
   handler: (
     stream: Stream.Stream<BucketNotification, never, StreamReq>,
   ) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, Req>;
+): Effect.Effect<void, never, Exclude<Req, RuntimeContext>>;
 export function consumeBucketEvents<
   B extends Bucket,
   Req = never,

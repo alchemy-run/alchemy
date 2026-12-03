@@ -35,21 +35,31 @@ const isUndefinedArg = (value: unknown): boolean =>
  * by a defined argument goes as a marker that {@link decodeRpcArgs} restores.
  * Properties set to `undefined` inside an argument are dropped by JSON, which
  * the callee reads as `undefined` too.
+ *
+ * `stringify` is the JSON encoder: a transport that carries more than JSON
+ * does (bytes, see `encodeRpcJson`) passes its own.
  */
-export const encodeRpcArgs = (args: ReadonlyArray<unknown>): string => {
+export const encodeRpcArgs = (
+  args: ReadonlyArray<unknown>,
+  stringify: (value: unknown) => string = JSON.stringify,
+): string => {
   let end = args.length;
   while (end > 0 && args[end - 1] === undefined) end--;
-  return JSON.stringify(args.slice(0, end).map((arg) => (arg === undefined ? UNDEFINED_ARG : arg)));
+  return stringify(args.slice(0, end).map((arg) => (arg === undefined ? UNDEFINED_ARG : arg)));
 };
 
 /**
  * Decode arguments encoded by {@link encodeRpcArgs} (or by a plain
  * `JSON.stringify(args)`). An empty body is no arguments; anything other than
- * a JSON array fails with {@link RpcDecodeError}.
+ * a JSON array fails with {@link RpcDecodeError}. `parse` is the decoder that
+ * matches the caller's `stringify`.
  */
-export const decodeRpcArgs = (text: string): Effect.Effect<Array<unknown>, RpcDecodeError> =>
+export const decodeRpcArgs = (
+  text: string,
+  parse: (text: string) => unknown = JSON.parse,
+): Effect.Effect<Array<unknown>, RpcDecodeError> =>
   Effect.try({
-    try: (): unknown => (text.length > 0 ? JSON.parse(text) : []),
+    try: (): unknown => (text.length > 0 ? parse(text) : []),
     catch: (cause) => new RpcDecodeError({ cause }),
   }).pipe(
     Effect.flatMap((args) =>

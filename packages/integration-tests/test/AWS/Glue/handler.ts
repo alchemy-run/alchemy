@@ -77,6 +77,18 @@ export default GlueTestFunction.make(
       },
     });
 
+    // A catalog asset for SearchAssets to find.
+    yield* Glue.Asset("BindingsGuide", {
+      type: "amazon::ReferenceLink",
+      name: "Alchemy bindings guide",
+      description: "How the Glue bindings fixture reads its events table.",
+      forms: {
+        "amazon::ReferenceLink": {
+          uri: Output.interpolate`s3://${bucket.bucketName}/guides/bindings.md`,
+        },
+      },
+    });
+
     // Event sources: the deploys prove the EventBridge rule + invoke
     // permission wiring for both Glue detail types.
     yield* Glue.consumeJobEvents({ states: ["FAILED", "TIMEOUT"] }, (events) =>
@@ -128,6 +140,9 @@ export default GlueTestFunction.make(
     const updateGlossaryTerm = yield* Glue.UpdateGlossaryTerm(glossary);
     const deleteGlossaryTerm = yield* Glue.DeleteGlossaryTerm(glossary);
 
+    // Catalog-wide bindings.
+    const searchAssets = yield* Glue.SearchAssets();
+
     const bound = {
       getGlossary,
       updateGlossary,
@@ -156,6 +171,7 @@ export default GlueTestFunction.make(
       batchUpdatePartition,
       deletePartition,
       batchDeletePartition,
+      searchAssets,
     };
 
     return {
@@ -206,6 +222,17 @@ export default GlueTestFunction.make(
             state: JobRun?.JobRunState,
             stopSubmitted: (stopped.SuccessfulSubmissions ?? []).length,
             stopErrors: (stopped.Errors ?? []).length,
+          });
+        }
+
+        // SearchAssets finds the fixture's own asset by its name.
+        if (request.method === "GET" && pathname === "/search-assets") {
+          const { Items } = yield* searchAssets({ SearchText: "Alchemy bindings guide" });
+          const found = (Items ?? []).find((item) => item.Name === "Alchemy bindings guide");
+          return yield* HttpServerResponse.json({
+            found: found !== undefined,
+            name: found?.Name,
+            type: found?.AssetTypeId,
           });
         }
 
@@ -414,6 +441,7 @@ export default GlueTestFunction.make(
         Glue.BatchUpdatePartitionHttp,
         Glue.DeletePartitionHttp,
         Glue.BatchDeletePartitionHttp,
+        Glue.SearchAssetsHttp,
       ),
     ),
   ),

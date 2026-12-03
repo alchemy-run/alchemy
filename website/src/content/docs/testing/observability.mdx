@@ -207,6 +207,10 @@ higher-level alert (`AlarmRule: 'ALARM("HighErrors") OR
 ALARM("HighLatency")'`), and because stacks are per-stage, `prod`,
 `staging`, and `pr-42` each get their own dashboards and alarms.
 
+On AWS, your code's own spans, metrics and logs can go to CloudWatch
+too, with `AWS.CloudWatch.Telemetry`. See
+[Observability on AWS](/aws/observability/overview).
+
 ## Where next
 
 - [Telemetry](/infrastructure-as-effects/telemetry) — how the built-in exporters work across every runtime, and the override API

@@ -159,7 +159,7 @@ export interface ObjectHostOptions<PoolReq> {
  *
  * It is the entrypoint of everything built on objects: provide it once, to
  * the Layer the module exports as its default. `DomainRivet.layerDurableObjects()`
- * puts a Domain model on it, and `AI.layerObjects` a process's sessions.
+ * puts a Domain model on it, and `AI.ObjectSessions` a process's sessions.
  *
  * **Example:** A model and a process's sessions on one class
  * ```typescript
@@ -177,7 +177,7 @@ export interface ObjectHostOptions<PoolReq> {
  *
  * const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainRivet.layerDurableObjects()));
  *
- * const TriageSessions = AI.layerObjects(
+ * const TriageSessions = AI.ObjectSessions(
  *   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
  * );
  *

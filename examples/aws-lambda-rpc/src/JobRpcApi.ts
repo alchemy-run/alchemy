@@ -1,3 +1,4 @@
+import { RuntimeContext } from "alchemy";
 import { Effect, Layer, Schema } from "effect";
 import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import { Job, JobId } from "./Job.ts";
@@ -42,6 +43,8 @@ export const JobRpcsLive = JobRpcs.toLayer(
           Effect.flatMap((job) =>
             job ? Effect.succeed(job) : Effect.fail(new JobNotFound({ jobId })),
           ),
+          // RPC handlers do not carry Alchemy's runtime marker; they run inside the Function.
+          Effect.provide(RuntimeContext.phantom),
         ),
       createJob: ({ content }) =>
         Effect.gen(function* () {
@@ -49,7 +52,10 @@ export const JobRpcsLive = JobRpcs.toLayer(
           const job = yield* jobService.putJob({ id: jobId, content });
           yield* notifications.notifyJobCreated(job);
           return job.id;
-        }).pipe(Effect.mapError((error) => new PutJobFailed({ message: error.message }))),
+        }).pipe(
+          Effect.mapError((error) => new PutJobFailed({ message: error.message })),
+          Effect.provide(RuntimeContext.phantom),
+        ),
     };
   }),
 );

@@ -95,7 +95,7 @@ const HelperPlayed = AI.scripted(
  */
 const deskWith = <E, R>(helper: Layer.Layer<Helper, E, R>) => {
   const DeskLive = Desk.layer(HandoverLive).pipe(Layer.provide(InMemory));
-  const HelperHosted = AI.layerInMemory(helper.pipe(Layer.provide(DeskLive)));
+  const HelperHosted = AI.MemorySessions(helper.pipe(Layer.provide(DeskLive)));
   return DeskLive.pipe(Layer.provideMerge(HelperHosted));
 };
 
@@ -137,6 +137,30 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
       // Where each stands is read from outside it too.
       expect(yield* helper.get("t-2").status).toEqual({ status: "idle", queued: [] });
       expect(yield* helper.get("t-3").status).toEqual({ status: "idle", queued: [] });
+    }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.effect("a client deletes a session in its instance, and the key is empty again", () =>
+    Effect.gen(function* () {
+      const helper = yield* Helper;
+      yield* helper.get("t-6").prompt("Hello?");
+      yield* helper.get("t-7").prompt("Hello?");
+      expect((yield* helper.get("t-6").history()).items).toHaveLength(2);
+
+      yield* helper.delete("t-6");
+      // What the instance stored for the key is gone; another key keeps its own.
+      expect(yield* helper.get("t-6").history()).toEqual({ items: [] });
+      expect(yield* helper.get("t-6").status).toEqual({ status: "idle", queued: [] });
+      expect((yield* helper.get("t-7").history()).items).toHaveLength(2);
+
+      // Deleting it again does nothing, and the key starts over.
+      yield* helper.delete("t-6");
+      yield* helper.get("t-6").prompt("Again?");
+      expect(
+        (yield* helper.get("t-6").history()).items.map(({ item }) =>
+          item.type === "tool" ? "" : item.text,
+        ),
+      ).toEqual(["Again?", "Closed."]);
     }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
   );
 
