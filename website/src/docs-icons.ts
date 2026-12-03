@@ -154,7 +154,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Patterns: l("puzzle"),
   Operations: l("gauge"),
   Platforms: l("cloud"),
-  Stores: l("database"),
+  "Data stores": l("database"),
   Harnesses: l("bot"),
   "Building Actors": l("boxes"),
   "Running Rivet": l("server-cog"),

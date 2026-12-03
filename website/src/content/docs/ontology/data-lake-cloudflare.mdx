@@ -1,11 +1,11 @@
 ---
-title: Cloudflare
-description: Write an ontology's lake to Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
+title: Data lake on Cloudflare
+description: Keep an ontology's data lake on Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
 ---
 
 import DAG from "../../../components/DAG.astro";
 
-On Cloudflare, an ontology's [lake](/ontology/lake) is an Iceberg table of an R2 Data Catalog. A Worker writes rows to a Pipelines stream, and a pipeline delivers them to the table.
+On Cloudflare, an ontology's [data lake](/ontology/data-lake) is an Iceberg table of an R2 Data Catalog. A Worker writes rows to a Pipelines stream, and a pipeline delivers them to the table.
 
 <DAG
   nodes={[
@@ -69,6 +69,6 @@ The sink makes the table on its first commit, with a column per field of `Lake.R
 
 ## Read it
 
-The table is Iceberg, so any engine that reads an R2 Data Catalog reads it. Make the lake's views in that engine from [`Lake.ddl`](/ontology/lake#make-the-views).
+The table is Iceberg, so any engine that reads an R2 Data Catalog reads it. Make the lake's views in that engine from [`Lake.ddl`](/ontology/data-lake#make-the-views).
 
 See [Pipelines](/cloudflare/data/pipelines) for streams, sinks and catalogs.

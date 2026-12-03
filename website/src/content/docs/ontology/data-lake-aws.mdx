@@ -1,11 +1,11 @@
 ---
-title: AWS
-description: Run an ontology on AWS. Write its lake to an S3 table, ask Athena what it holds, keep its facts as a graph in Neptune, and publish its definitions to the Glue Data Catalog's business glossary.
+title: Data lake on AWS
+description: Keep an ontology's data lake on AWS. Write its rows to an Iceberg table of an S3 table bucket, ask Athena what it holds, and describe it in the Glue Data Catalog's business glossary.
 ---
 
 import DAG from "../../../components/DAG.astro";
 
-On AWS, an ontology's [lake](/ontology/lake) is an Iceberg table of an S3 table bucket, read by Athena. Its facts can also be a graph in Neptune, and its definitions a business glossary in the Glue Data Catalog.
+On AWS, an ontology's [data lake](/ontology/data-lake) is an Iceberg table of an S3 table bucket. Athena reads it through the Glue Data Catalog, and the catalog's business glossary says what its words mean.
 
 ```typescript
 import * as OntologyAWS from "@alchemy.run/ontology/AWS";
@@ -92,24 +92,11 @@ The store makes the lake's views on first use, so a dashboard asks the same lake
 SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
 ```
 
-Table, namespace and column names must be lowercase to be seen through the catalog. Athena has no recursion, so an ontology with a transitive property is refused when the store is built. See [Lake](/ontology/lake#what-a-lakes-engine-cannot-answer).
+Table, namespace and column names must be lowercase to be seen through the catalog. Athena has no recursion, so an ontology with a transitive property is refused when the store is built. See [Data lake](/ontology/data-lake#what-a-lakes-engine-cannot-answer).
 
-## Keep the facts in Neptune
+## Describe it in the catalog
 
-`OntologyAWS.Neptune` is the [`PropertyGraph.Database`](/ontology/property-graph) on a Neptune Analytics graph:
-
-```typescript title="src/BankStore.ts"
-const graph = yield* AWS.NeptuneGraph.Graph("Bank", { provisionedMemory: 16 });
-
-export const BankStore = PropertyGraph.Store(BankOntology).pipe(
-  Layer.provide(OntologyAWS.Neptune(graph)),
-  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
-);
-```
-
-## Publish the definitions to a glossary
-
-`OntologyAWS.Glossary` declares a business glossary in the Glue Data Catalog: one glossary named after the ontology, and a term for each class and property.
+The Glue Data Catalog that lists the lake's tables also keeps a business glossary. `OntologyAWS.Glossary` declares one: one glossary named after the ontology, and a term for each class and property.
 
 ```typescript title="alchemy.run.ts"
 yield* OntologyAWS.Glossary(BankOntology, {

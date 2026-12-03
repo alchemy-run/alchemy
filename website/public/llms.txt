@@ -1397,11 +1397,11 @@ Say what the words of a business mean: classes and properties defined over a Dom
 - [Store](https://alchemy.run/ontology/store) — A store keeps an ontology's facts and answers its expressions. State and take back facts, list a class's members, follow a property, and find what breaks the ontology's rules.
 - [Reading and access rules](https://alchemy.run/ontology/reading) — Read an ontology on behalf of whoever is calling. A rule per kind of thing says which individuals a caller may read, and it is applied inside the query.
 - [In memory](https://alchemy.run/ontology/in-memory) — Keep an ontology's facts in memory. Ontology.MemoryStore evaluates every expression, needs no database, and is what tests run on.
-- [SQL](https://alchemy.run/ontology/sql) — Keep an ontology's facts in Postgres or SQLite. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
-- [Lake](https://alchemy.run/ontology/lake) — Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
-- [Property graph](https://alchemy.run/ontology/property-graph) — Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
-- [AWS](https://alchemy.run/ontology/aws) — Run an ontology on AWS. Write its lake to an S3 table, ask Athena what it holds, keep its facts as a graph in Neptune, and publish its definitions to the Glue Data Catalog's business glossary.
-- [Cloudflare](https://alchemy.run/ontology/cloudflare) — Write an ontology's lake to Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
+- [Relational database](https://alchemy.run/ontology/relational-database) — Keep an ontology's facts in Postgres or SQLite. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
+- [Data lake](https://alchemy.run/ontology/data-lake) — Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
+- [Graph database](https://alchemy.run/ontology/graph-database) — Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
+- [Data lake on AWS](https://alchemy.run/ontology/data-lake-aws) — Keep an ontology's data lake on AWS. Write its rows to an Iceberg table of an S3 table bucket, ask Athena what it holds, and describe it in the Glue Data Catalog's business glossary.
+- [Data lake on Cloudflare](https://alchemy.run/ontology/data-lake-cloudflare) — Keep an ontology's data lake on Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
 - [Agents](https://alchemy.run/ontology/agents) — Give an AI.Process an ontology's classes and properties to read. Each term becomes tools whose descriptions carry its definition, and every call reads as whoever the session acts for.
 - [Exporting OWL](https://alchemy.run/ontology/owl) — An ontology's expressions are OWL 2's. Print a term as the sentence it is, and export the whole ontology as functional syntax or Turtle for the tools that read OWL.
 
@@ -1409,4 +1409,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~298 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~299 KB) — only fetch it when you need to locate a specific resource's reference page.

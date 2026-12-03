@@ -1,11 +1,11 @@
 ---
-title: Property graph
+title: Graph database
 description: Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
 ---
 
 import DAG from "../../../components/DAG.astro";
 
-`PropertyGraph.Store` keeps an ontology's facts as a property graph, in any database that speaks openCypher.
+A graph database keeps things as nodes and what relates them as edges, and answers questions by following edges. `PropertyGraph.Store` keeps an ontology's facts as a property graph, in any database that speaks openCypher.
 
 ## Know how the ontology is laid out
 
@@ -34,7 +34,22 @@ import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
 export const BankStore = PropertyGraph.Store(BankOntology);
 ```
 
-See [AWS](/ontology/aws#keep-the-facts-in-neptune) for the one on Neptune.
+There is one for AWS Neptune, below.
+
+## Keep the facts in AWS Neptune
+
+`OntologyAWS.Neptune` is the `PropertyGraph.Database` on a Neptune Analytics graph:
+
+```typescript title="src/BankStore.ts"
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+
+const graph = yield* AWS.NeptuneGraph.Graph("Bank", { provisionedMemory: 16 });
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Neptune(graph)),
+  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
+);
+```
 
 ## Traverse it without the ontology
 

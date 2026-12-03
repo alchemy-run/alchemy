@@ -186,7 +186,7 @@ A **store** keeps its facts and answers its expressions. Which store is a Layer 
 const BankStore = Ontology.MemoryStore(BankOntology);
 ```
 
-### In a SQL database
+### In a relational database
 
 Provide `OntologySql.Store` over a database connection. Each kind of thing is a table, each single-valued property a column, and each defined class a view.
 
@@ -203,7 +203,7 @@ export const BankStore = OntologySql.Store(BankOntology).pipe(
 SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
 ```
 
-See [SQL](/ontology/sql).
+See [Relational database](/ontology/relational-database).
 
 ### In a graph database
 
@@ -223,11 +223,11 @@ export const BankStore = PropertyGraph.Store(BankOntology).pipe(
 MATCH (a:Account)-[:HeldBy]->(c:Customer {id: 'sam'}) WHERE a.Balance < 0 RETURN a.id
 ```
 
-See [Property graph](/ontology/property-graph).
+See [Graph database](/ontology/graph-database).
 
-### In a lake
+### In a data lake
 
-A lake is appended to, never updated, so it is filled by its own projection: every fact is a row of one table, and the same tables and class views are views over it. Provide the writer for where the table lives.
+A data lake is appended to, never updated, so it is filled by its own projection: every fact is a row of one table, and the same tables and class views are views over it. Provide the writer for where the table lives.
 
 ```typescript title="src/AccountHistory.live.ts"
 import * as Lake from "@alchemy.run/ontology/Lake";
@@ -242,7 +242,7 @@ export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pip
 SELECT id FROM overdrawn; -- the same view, in Athena
 ```
 
-See [Lake](/ontology/lake).
+See [Data lake](/ontology/data-lake).
 
 ### In several at once
 

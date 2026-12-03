@@ -2156,19 +2156,14 @@ export default defineConfig({
               ],
             },
             {
-              label: "Stores",
+              label: "Data stores",
               items: [
                 { label: "In memory", link: "/ontology/in-memory" },
-                { label: "SQL", link: "/ontology/sql" },
-                { label: "Lake", link: "/ontology/lake" },
-                { label: "Property graph", link: "/ontology/property-graph" },
-              ],
-            },
-            {
-              label: "Platforms",
-              items: [
-                { label: "AWS", link: "/ontology/aws" },
-                { label: "Cloudflare", link: "/ontology/cloudflare" },
+                { label: "Relational database", link: "/ontology/relational-database" },
+                { label: "Data lake", link: "/ontology/data-lake" },
+                { label: "Data lake on AWS", link: "/ontology/data-lake-aws" },
+                { label: "Data lake on Cloudflare", link: "/ontology/data-lake-cloudflare" },
+                { label: "Graph database", link: "/ontology/graph-database" },
               ],
             },
             {

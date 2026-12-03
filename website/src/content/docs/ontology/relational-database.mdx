@@ -1,11 +1,13 @@
 ---
-title: SQL
+title: Relational database
 description: Keep an ontology's facts in Postgres or SQLite. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
 ---
 
 import Records from "../../../components/diagrams/Records.astro";
 
-`OntologySql.Store` keeps an ontology's facts in a SQL database and answers every expression with a query. It speaks Postgres and SQLite, on any `SqlClient`: Neon, PlanetScale Postgres, RDS, Cloud SQL, D1, Turso, a Durable Object.
+A relational database keeps an ontology's facts as they stand now: a row per individual, updated in place. `OntologySql.Store` keeps them there and answers every expression with a query.
+
+It speaks Postgres and SQLite, so it runs on whatever serves either: Neon, PlanetScale Postgres, RDS, Cloud SQL, D1, Turso, a Durable Object.
 
 ## Provide the store
 
