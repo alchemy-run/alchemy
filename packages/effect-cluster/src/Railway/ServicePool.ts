@@ -87,6 +87,8 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) => {
     id,
     settings: options,
     expected: "a Railway project (ClusterRailway.Database)",
+    // Railway service names are at most 32 characters.
+    nameLength: 32,
     network: (database) => (database.network?.kind === "railway" ? database.network : undefined),
     ownNetwork: Effect.map(
       options.project === undefined
