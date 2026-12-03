@@ -725,6 +725,111 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
     ),
   );
 
+  it.effect("runs the middleware of a tool a program calls, in code mode", () =>
+    Effect.suspend(() => {
+      class Scripter extends (AI.Process<Scripter>()("Scripter", { description: "Script." })`
+        Find out who you work for from a program, with ${AI.CodeMode(WhoAmI)}.
+      `) {}
+      const harness = recording();
+      return Effect.gen(function* () {
+        const scripter = yield* Scripter;
+        // @ts-expect-error `WhoAmI` is behind `Session` in code mode too
+        expect((yield* Effect.flip(scripter.start("bob"))).message).toContain("acts as someone");
+        yield* scripter.start("ada", { as: Customer.context("ada") });
+
+        const answer = yield* harness.call("who_am_i", {}, "call-1", "Scripter/ada");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            WhoAmILive,
+            StandingLive,
+            Layer.succeed(AI.CodeModeConvention, undefined as never),
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
+  it.effect("starts a process it mentions as whoever it acts as", () =>
+    Effect.suspend(() => {
+      class Front extends (AI.Process<Front>()("Front", { description: "Greet." })`
+        Hand every customer to a ${Concierge}.
+      `) {}
+      const harness = recording();
+      return Effect.gen(function* () {
+        const front = yield* Front;
+        // @ts-expect-error a Concierge acts as a Customer, so a Front must be started as one
+        expect((yield* Effect.flip(front.start("bob"))).message).toContain("acts as someone");
+        yield* front.start("ada", { as: Customer.context("ada") });
+
+        yield* harness.call(
+          "start_concierge",
+          { text: "Help.", session: "c1" },
+          "call-1",
+          "Front/ada",
+        );
+        const answer = yield* harness.call("who_am_i", {}, "call-2", "Concierge/c1");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            WhoAmILive,
+            StandingLive,
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
+  it.effect("starts a process hosted in an instance of its own as whoever it acts as", () =>
+    Effect.suspend(() => {
+      class Clerk extends AI.Process<Clerk>()("Clerk", { as: [Customer] }) {}
+      class Lobby extends (AI.Process<Lobby>()("Lobby", { description: "Greet." })`
+        Hand every customer to a ${Clerk}.
+      `) {}
+      const front = recording();
+      const back = recording();
+      // The Clerk's prose lives with its own harness, in an instance of its own.
+      const ClerkHosted = AI.layerInMemory(
+        Clerk.toLayer({ description: "Help one customer." })`
+          Find out who you work for with ${WhoAmI}.
+        `.pipe(
+          Layer.provide(
+            Layer.mergeAll(back.layer, AI.DefaultModel(Smart), WhoAmILive, StandingLive).pipe(
+              Layer.provideMerge(ModelsLive),
+            ),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const lobby = yield* Lobby;
+        // @ts-expect-error a Clerk acts as a Customer, so a Lobby must be started as one
+        expect((yield* Effect.flip(lobby.start("bob"))).message).toContain("acts as someone");
+        yield* lobby.start("ada", { as: Customer.context("ada") });
+
+        yield* front.call("start_clerk", { text: "Help.", session: "k1" }, "call-1", "Lobby/ada");
+        const answer = yield* back.call("who_am_i", {}, "call-2", "Clerk/k1");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            front.layer,
+            AI.DefaultModel(Smart),
+            ClerkHosted,
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
   it("types what a handler may read, and what running the process requires", () => {
     type Requires<P> = P extends Effect.Effect<any, any, infer R> ? R : never;
     // A middleware that checks something needs a Layer; one that says who is calling does not.

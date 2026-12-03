@@ -84,7 +84,7 @@ export class Support extends (AI.Process<Support>()("Support", {
 `) {}
 ```
 
-Because `Refund` sits behind `Session`, a session of `Support` must be started as a `Customer`.
+Because `Refund` sits behind `Session`, a session of `Support` must be started as a `Customer`. The same holds for a tool inside `AI.CodeMode(...)`, and for every process `Support` mentions: a process is started as everything the processes it mentions need, and a session it starts acts as whoever it does.
 
 ## 5. Start a session as the user
 

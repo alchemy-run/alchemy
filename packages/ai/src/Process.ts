@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { isCodeMode, type CodeModeConvention, type CodeModeGroup } from "./CodeMode.ts";
+import { CodeMode, isCodeMode, type CodeModeConvention, type CodeModeGroup } from "./CodeMode.ts";
 import {
   Harness,
   HarnessError,
@@ -40,7 +40,7 @@ import {
   type InlineTool,
   type SandboxesFor,
   type ToolClass,
-  type ToolGroup,
+  ToolGroup,
   type ToolTagClass,
 } from "./Tool.ts";
 
@@ -348,11 +348,13 @@ export type Acts<M> = M extends { readonly "~acts": infer As }
       ? Provides<Ms>
       : M extends ToolGroup<infer Tools>
         ? Acts<Tools[number]>
-        : M extends { readonly spec: { readonly middleware?: infer Ms } }
-          ? Provides<Ms>
-          : M extends () => infer Mentioned
-            ? Acts<Mentioned>
-            : never;
+        : M extends CodeModeGroup<infer Inner>
+          ? Acts<Inner[number]>
+          : M extends { readonly spec: { readonly middleware?: infer Ms } }
+            ? Provides<Ms>
+            : M extends () => infer Mentioned
+              ? Acts<Mentioned>
+              : never;
 
 /** The model sessions run on when nobody chose one. */
 export interface DefaultModel {
@@ -568,7 +570,7 @@ interface Known {
   readonly models: Map<string, AnyModel>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
   /** Each tool that lists middleware, as the tool that runs it. */
-  readonly guarded: WeakMap<object, AnyTool>;
+  readonly guarded: WeakMap<object, unknown>;
 }
 
 const knownBy = new WeakMap<object, Known>();
@@ -702,6 +704,17 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
      */
     const guarded = (tool: unknown): Effect.Effect<unknown, never, any> =>
       Effect.gen(function* () {
+        // A group's tools are guarded where they are listed: a program calls them too.
+        if (isCodeMode(tool) || isToolGroup(tool)) {
+          const listed = tool.tools as ReadonlyArray<unknown>;
+          const inner = yield* Effect.forEach(listed, guarded);
+          if (inner.every((each, index) => each === listed[index])) return tool;
+          const cached = state.guarded.get(tool);
+          if (cached !== undefined) return cached;
+          const group = isCodeMode(tool) ? CodeMode(...inner) : ToolGroup(...inner);
+          state.guarded.set(tool, group);
+          return group;
+        }
         if (!isTool(tool)) return tool;
         const spec: ToolSpec = tool.spec;
         if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
@@ -780,6 +793,10 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
                 ref as unknown as Context.Key<unknown, ProcessService<any>>,
               );
               const local = client["~definition"];
+              // Its sessions act as someone: one this process starts acts as whoever it does.
+              if ((ref as { readonly "~actsAs"?: boolean })["~actsAs"] === true) {
+                encoders.push(captureAs);
+              }
               children.set(ref.processName, {
                 name: ref.processName,
                 description: local?.description ?? ref.description ?? ref.processName,
@@ -1283,6 +1300,7 @@ export const Process = (() =>
     name: string,
     options: {
       readonly description?: string;
+      readonly as?: ReadonlyArray<unknown>;
     },
   ) => {
     // oxlint-disable-next-line effecttsgo/service-not-as-class -- one tag per declared process, extended by the user's class
@@ -1303,6 +1321,7 @@ export const Process = (() =>
       [HostedTypeId]: hostedAs(name),
       processName: name,
       description: options.description,
+      "~actsAs": (options.as ?? []).length > 0,
       toLayer:
         (layer: { readonly description: string }) =>
         (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {
