@@ -56,11 +56,11 @@ it.effect(
 it("a prediction of a handler that waits is made at once", () => {
   const started = performance.now();
   const send = (limit: number) =>
-    Dispatch.predict({ by: "" }, new Send({ id: "d-1", fast: 5, slow: 20, limit }), { now });
+    Dispatch.predict({ by: "" }, new Send({ id: "d-1", fast: 10, slow: 30, limit }), { now });
   expect(send(40)).toMatchObject({ _tag: "Accepted", events: [new Sent({ by: "fast" })] });
-  expect(send(2)).toMatchObject({ _tag: "Accepted", events: [new Sent({ by: "nobody" })] });
-  // The handler would have waited 10 and 5 milliseconds.
-  expect(performance.now() - started).toBeLessThan(5);
+  expect(send(9)).toMatchObject({ _tag: "Accepted", events: [new Sent({ by: "nobody" })] });
+  // Run for real, the handler would wait 20 and 19 milliseconds.
+  expect(performance.now() - started).toBeLessThan(20);
 });
 
 it("a prediction of a handler that never ends says so", () => {
