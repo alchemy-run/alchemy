@@ -51,6 +51,7 @@ export * from "./StartInstanceHttp.ts";
 export * from "./StopInstance.ts";
 export * from "./StopInstanceHttp.ts";
 export * from "./Subnet.ts";
+export * from "./TransitGatewaySseConnectAttachmentAccepter.ts";
 export * from "./Volume.ts";
 export * from "./VolumeAttachment.ts";
 export * from "./Vpc.ts";

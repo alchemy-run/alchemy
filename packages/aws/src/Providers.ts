@@ -158,6 +158,7 @@ import * as MWAAServerless from "./MWAAServerless/index.ts";
 import * as Neptune from "./Neptune/index.ts";
 import * as NeptuneGraph from "./NeptuneGraph/index.ts";
 import * as NetworkFirewall from "./NetworkFirewall/index.ts";
+import * as NetworkManager from "./NetworkManager/index.ts";
 import * as Notifications from "./Notifications/index.ts";
 import * as NotificationsContacts from "./NotificationsContacts/index.ts";
 import * as OAM from "./OAM/index.ts";
@@ -532,6 +533,7 @@ export const providers = () =>
         EC2.SecurityGroupRule,
         EC2.Snapshot,
         EC2.Subnet,
+        EC2.TransitGatewaySseConnectAttachmentAccepter,
         EC2.Volume,
         EC2.VolumeAttachment,
         EC2.ClientVpnEndpoint,
@@ -787,6 +789,9 @@ export const providers = () =>
         NetworkFirewall.FirewallPolicy,
         NetworkFirewall.LoggingConfiguration,
         NetworkFirewall.RuleGroup,
+        NetworkManager.SseConnect,
+        NetworkManager.SseConnectAttachment,
+        NetworkManager.SseConnectTransitGatewayAttachment,
         Notifications.ChannelAssociation,
         Notifications.EventRule,
         Notifications.NotificationConfiguration,
@@ -1280,6 +1285,9 @@ export const providers = () =>
             flociDual(EC2.SecurityGroupRule, () => EC2.SecurityGroupRuleProvider()),
             flociDual(EC2.Snapshot, () => EC2.SnapshotProvider()),
             flociDual(EC2.Subnet, () => EC2.SubnetProvider()),
+            flociDual(EC2.TransitGatewaySseConnectAttachmentAccepter, () =>
+              EC2.TransitGatewaySseConnectAttachmentAccepterProvider(),
+            ),
             flociDual(EC2.Volume, () => EC2.VolumeProvider()),
             flociDual(EC2.VolumeAttachment, () => EC2.VolumeAttachmentProvider()),
             flociDual(EC2.VpcEndpoint, () => EC2.VpcEndpointProvider()),
@@ -1998,6 +2006,13 @@ export const providers = () =>
           flociDual(NetworkFirewall.Firewall, () => NetworkFirewall.FirewallProvider()),
           flociDual(NetworkFirewall.LoggingConfiguration, () =>
             NetworkFirewall.LoggingConfigurationProvider(),
+          ),
+          flociDual(NetworkManager.SseConnect, () => NetworkManager.SseConnectProvider()),
+          flociDual(NetworkManager.SseConnectAttachment, () =>
+            NetworkManager.SseConnectAttachmentProvider(),
+          ),
+          flociDual(NetworkManager.SseConnectTransitGatewayAttachment, () =>
+            NetworkManager.SseConnectTransitGatewayAttachmentProvider(),
           ),
           flociDual(CloudTrail.EventDataStore, () => CloudTrail.EventDataStoreProvider()),
           flociDual(CloudTrail.Trail, () => CloudTrail.TrailProvider()),
