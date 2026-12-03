@@ -82,8 +82,10 @@ test.provider(
         }),
       );
       expect(slot.slotName).toEqual("staging");
-      expect(slot.defaultHostName).toEqual(`${app.siteName}-staging.azurewebsites.net`);
       const observed = yield* getSlot(group.resourceGroupName, app.siteName, "staging");
+      // Azure shortens the app part of a slot's host name (to 40 characters).
+      expect(slot.defaultHostName).toEqual(observed.properties?.defaultHostName);
+      expect(slot.defaultHostName).toMatch(/-staging\.azurewebsites\.net$/);
       expect(observed.tags?.env).toEqual("test");
       expect(observed.tags?.["alchemy::id"]).toEqual("Slot");
       const settings = yield* where(group.resourceGroupName, app.siteName, "staging").pipe(

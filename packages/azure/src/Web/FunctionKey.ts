@@ -207,12 +207,14 @@ export const FunctionKeyProvider = () =>
           : web.WebAppsCreateOrUpdateFunctionSecretSlot({ ...request, slot });
       }
 
-      // The runtime persists keys asynchronously; wait until it serves it.
+      // The runtime persists keys asynchronously, and a cold host (Flex
+      // Consumption) serves them only once it has started; wait until it
+      // serves this one.
       const value = yield* waitForProvisioned(
         `function key ${keyName}`,
         read,
         (current) => (desired === undefined || current === desired ? undefined : "InProgress"),
-        { interval: "3 seconds", times: 20 },
+        { interval: "3 seconds", times: 60 },
       );
       return {
         keyName,

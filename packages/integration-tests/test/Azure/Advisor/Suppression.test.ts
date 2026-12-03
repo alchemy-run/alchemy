@@ -2,9 +2,11 @@ import * as Azure from "@alchemy.run/azure";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as advisor from "@distilled.cloud/azure/advisor";
+import * as resources from "@distilled.cloud/azure/resources";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -23,12 +25,23 @@ const candidateRecommendations = Effect.gen(function* () {
   const { subscriptionId } = yield* Azure.AzureEnvironment.current;
   const subscription = `/subscriptions/${subscriptionId}`;
   const page = yield* advisor.ListRecommendations({ subscriptionId });
+  // Advisor keeps listing recommendations on resource groups deleted since.
+  const groups = new Set(
+    Array.from(
+      yield* Stream.runCollect(resources.ListResourceGroups.items({ subscriptionId })),
+    ).map((group) => group.name?.toLowerCase()),
+  );
+  const standing = (resourceUri: string) => {
+    const group = /^\/subscriptions\/[^/]+\/resourcegroups\/([^/]+)/i.exec(resourceUri)?.[1];
+    return group === undefined || groups.has(group.toLowerCase());
+  };
   return (page.value ?? [])
     .flatMap((rec) => {
       const resourceUri = rec.properties?.resourceMetadata?.resourceId;
       return rec.name === undefined ||
         resourceUri === undefined ||
-        rec.properties?.category === "Security"
+        rec.properties?.category === "Security" ||
+        !standing(resourceUri)
         ? []
         : [{ resourceUri, recommendationId: rec.name }];
     })

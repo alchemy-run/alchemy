@@ -388,11 +388,11 @@ export const RoleDefinitionProvider = () =>
         }),
       ).pipe(
         Effect.catchTag("RoleDefinitionNotFound", () => Effect.void),
-        // Deleted role assignments take a moment to stop counting.
+        // Deleted role assignments can take minutes to stop counting.
         Effect.retry({
           while: (e) => e._tag === "RoleDefinitionHasAssignments",
           schedule: Schedule.spaced("5 seconds"),
-          times: 12,
+          times: 36,
         }),
       );
       yield* waitUntilGone(

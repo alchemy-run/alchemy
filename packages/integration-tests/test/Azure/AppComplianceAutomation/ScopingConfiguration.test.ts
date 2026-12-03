@@ -25,7 +25,7 @@ const getConfiguration = (reportName: string) =>
     }),
   );
 
-const program = (props: { secondReport: boolean; answer: string }) =>
+const program = (props: { secondReport: boolean; onSecond?: boolean; answer: string }) =>
   Effect.gen(function* () {
     const { account, report } = yield* reportProgram;
     const other = props.secondReport
@@ -34,7 +34,7 @@ const program = (props: { secondReport: boolean; answer: string }) =>
         })
       : undefined;
     const scoping = yield* Azure.AppComplianceAutomation.ScopingConfiguration("Scoping", {
-      reportName: (other ?? report).reportName,
+      reportName: (props.onSecond && other !== undefined ? other : report).reportName,
       answers: [{ questionId: "GDPR_global", answers: [props.answer] }],
     });
     return { report, other, scoping };
@@ -80,7 +80,12 @@ test.provider.skipIf(!runAppCompliance)(
       ]);
 
       // Replacement: moving to another report deletes the old configuration.
-      const moved = yield* stack.deploy(program({ secondReport: true, answer: "No" }));
+      // The second report is deployed first: a reportName that is still an
+      // unresolved Output at plan time diffs as an update, not a replacement.
+      yield* stack.deploy(program({ secondReport: true, answer: "No" }));
+      const moved = yield* stack.deploy(
+        program({ secondReport: true, onSecond: true, answer: "No" }),
+      );
       expect(moved.scoping.reportName).toEqual(moved.other?.reportName);
       const original = yield* getConfiguration(report.reportName).pipe(
         Effect.map((c) => c.properties.answers ?? []),

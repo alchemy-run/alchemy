@@ -48,7 +48,7 @@ const program = (connection: string, register: boolean) =>
       sku: "Standard",
     });
     const registration = register
-      ? yield* Azure.Web.StaticSiteUserProvidedFunctionApp("Api", {
+      ? yield* Azure.Web.StaticSiteUserProvidedFunctionApp("Link", {
           resourceGroup: group.resourceGroupName,
           staticSiteName: site.staticSiteName,
           functionAppResourceId: app.siteId,
