@@ -31,6 +31,7 @@ export * as AuditManager from "./AuditManager/index.ts";
 export * as AutoScaling from "./AutoScaling/index.ts";
 export * as B2BI from "./B2BI/index.ts";
 export * as Backup from "./Backup/index.ts";
+export * as BackupExternal from "./BackupExternal/index.ts";
 export * as BackupSearch from "./BackupSearch/index.ts";
 export * as Batch from "./Batch/index.ts";
 export * as BCMDataExports from "./BCMDataExports/index.ts";

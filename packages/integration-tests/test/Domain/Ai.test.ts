@@ -854,6 +854,28 @@ describe("Domain: a model a process mentions", { tags: ["unit", "local"] }, () =
     ),
   );
 
+  it.effect("deleting a session removes who it acted as, so it must be started again", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const keeper = yield* Keeper;
+        yield* keeper.start("ada", { as: Owner.context("ada") });
+        yield* keeper.start("bob", { as: Owner.context("bob") });
+        yield* keeper.get("ada").send("Here is 30.");
+
+        yield* keeper.delete("ada");
+        // Neither the session nor who it acted as is kept; Bob's are.
+        expect([...harness.sessions.keys()]).toEqual(["Keeper/bob"]);
+        expect([...harness.values.keys()]).toEqual(["as:Keeper/bob"]);
+
+        // The key acts as nobody again: it takes no message until it is started.
+        const error = yield* Effect.flip(keeper.get("ada").send("Here is 5."));
+        expect(error._tag).toBe("NotStarted");
+        yield* keeper.start("ada", { as: Owner.context("grace") });
+        expect(harness.values.get("as:Keeper/ada")).toBe(JSON.stringify({ "Test/Owner": "grace" }));
+      }),
+    ),
+  );
+
   it.effect("refuses to start a session that acts as nobody", () =>
     run(() =>
       Effect.gen(function* () {

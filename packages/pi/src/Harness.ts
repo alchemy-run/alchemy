@@ -299,6 +299,17 @@ export interface Harness {
   readonly removeSandbox: (
     name: string,
   ) => Effect.Effect<void, PiError | ConversationNotFound, RuntimeContext>;
+  /**
+   * Delete the named conversation and everything stored for it. It is
+   * stopped first, as `abort` does, background work included; its sandbox is
+   * removed; then its entries, tasks, submissions and documents are removed
+   * from the harness's storage (`InstanceStorage`'s `remove`), and its name
+   * is free again. Does nothing when no conversation has the name.
+   *
+   * Fails for a conversation another was forked from, which reads its
+   * entries: delete the fork first.
+   */
+  readonly deleteConversation: (name: string) => Effect.Effect<void, PiError, RuntimeContext>;
   /** Pi's reserved root conversation, created on first use. */
   readonly root: (
     options?: AgentOptions,
@@ -1160,6 +1171,41 @@ export const Harness = <
         Effect.flatMap(conversationByName(name), (conversation) => conversation.suspendSandbox),
       removeSandbox: (name) =>
         Effect.flatMap(conversationByName(name), (conversation) => conversation.removeSandbox),
+      deleteConversation: (name) =>
+        Effect.flatMap(open, (harness) =>
+          Effect.gen(function* () {
+            const id = yield* namedId(harness, name);
+            if (id === undefined) return;
+            const conversation = conversationOf(id);
+            // A delete that stopped after the storage's part is run again: there is nothing left to stop.
+            if ((yield* fromPi((context) => harness.conversation(id, context))) !== undefined) {
+              yield* conversation.abort({ background: true });
+              yield* conversation.removeSandbox;
+            }
+            // Pi holds a document's newest changes in memory for a moment
+            // before storing them. They are stored now, and every document
+            // leaves memory, so nothing of the conversation is written later.
+            const unload = (harness as { unloadDocuments?: () => Promise<void> }).unloadDocuments;
+            if (unload === undefined) {
+              return yield* new PiError({
+                message:
+                  "This version of Pi Durable cannot unload its documents, so a conversation cannot be removed from under it.",
+              });
+            }
+            yield* fromPi(() => unload.call(harness));
+            yield* storage.remove(id);
+            // The name goes last: until the records are gone, the name still finds them.
+            yield* fromPi((context) =>
+              harness.commit(async (tx) => {
+                const names = (await tx.doc(ConversationNames)) as {
+                  names: Record<string, number>;
+                };
+                delete names.names[name];
+              }, context),
+            );
+            yield* arm(harness);
+          }),
+        ),
       createConversation: (createOptions = {}) =>
         withHarness((harness) =>
           Effect.gen(function* () {
