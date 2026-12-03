@@ -10706,6 +10706,9 @@ importers:
       '@alchemy.run/kubernetes':
         specifier: workspace:*
         version: link:../kubernetes
+      '@alchemy.run/sql':
+        specifier: workspace:*
+        version: link:../sql
       '@distilled.cloud/azure':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/azure

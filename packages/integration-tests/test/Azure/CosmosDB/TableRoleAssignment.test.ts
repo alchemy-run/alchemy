@@ -28,7 +28,8 @@ const program = (role: "Reader" | "Writer") =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless", "EnableTable"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableTable"],
     });
     const scoped = yield* Azure.CosmosDB.Table("Sessions", {
       resourceGroup: group.resourceGroupName,

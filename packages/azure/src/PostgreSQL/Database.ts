@@ -1,3 +1,14 @@
+import {
+  diffMigrations,
+  MigrationError,
+  migrationsAttrs,
+  migrationsInputOf,
+  runMigrations,
+  stampedOf,
+  withPgExecutor,
+  type MigrationAttributes,
+  type MigrationsInput,
+} from "@alchemy.run/sql/Migrations";
 import * as postgresql from "@distilled.cloud/azure/postgresql";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -6,6 +17,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -17,6 +29,7 @@ import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
+  getServer,
   POSTGRES_NAMESPACE,
   serverOwnedByStack,
   type ServerRef,
@@ -70,6 +83,28 @@ export interface DatabaseProps {
    * @default "en_US.utf8"
    */
   collation?: string;
+  /**
+   * SQL migrations to apply on deploy, once the database exists. Accepts a
+   * directory, `{ dir, table }`, or a `Drizzle.Schema`'s output. Only
+   * pending migrations run; editing or removing an applied file fails the
+   * deploy with `RewrittenMigrationHistoryError`. Bookkeeping lives in
+   * Alchemy's `__alchemy_migrations` table.
+   *
+   * Migrations connect from the deploying machine to the server's public
+   * endpoint over TLS, so the server must allow public access and a
+   * firewall rule must admit the deploying machine's address.
+   */
+  migrations?: MigrationsInput;
+  /**
+   * PostgreSQL login that `migrations` run as. It owns the tables the
+   * migrations create. Usually the server's `administratorLogin`.
+   */
+  migrationsUser?: string;
+  /**
+   * Password of `migrationsUser`. Usually the server's
+   * `administratorLoginPassword`.
+   */
+  migrationsPassword?: string | Redacted.Redacted<string>;
 }
 
 export interface Database extends Resource<
@@ -88,7 +123,7 @@ export interface Database extends Resource<
     charset: string;
     /** Collation. */
     collation: string;
-  },
+  } & MigrationAttributes,
   never,
   Providers
 > {}
@@ -127,6 +162,30 @@ export interface Database extends Resource<
  *   collation: "C",
  * });
  * ```
+ *
+ * ### Migrations
+ * **Example:** Apply a directory of migrations as the server admin
+ * ```typescript
+ * const server = yield* Azure.PostgreSQL.FlexibleServer("Postgres", {
+ *   administratorLogin: "app_admin",
+ * });
+ * yield* Azure.PostgreSQL.FirewallRule("Deployer", {
+ *   server: server.serverName,
+ *   startIpAddress: "203.0.113.7",
+ *   endIpAddress: "203.0.113.7",
+ * });
+ * const db = yield* Azure.PostgreSQL.Database("App", {
+ *   server: server.serverName,
+ *   migrations: "./migrations",
+ *   migrationsUser: server.administratorLogin,
+ *   migrationsPassword: server.administratorLoginPassword,
+ * });
+ * ```
+ *
+ * Each deploy runs only the files that haven't run yet, inside a
+ * transaction per file, and records them in `__alchemy_migrations`.
+ * Migrations connect from the deploying machine, so a firewall rule must
+ * admit its address.
  *
  * ### Binding to a runtime
  * The runtime connects with a PostgreSQL driver. Yield the host name and
@@ -177,7 +236,11 @@ const getDatabase = (ref: DatabaseRef) => orUndefinedIfNotFound(postgresql.GetDa
 const toAttrs = (
   ref: DatabaseRef,
   database: postgresql.GetDatabaseResponse,
+  migrations?: Partial<MigrationAttributes>,
 ): Database["Attributes"] => ({
+  migrationsDir: migrations?.migrationsDir,
+  migrationsTable: migrations?.migrationsTable,
+  migrationsHashes: migrations?.migrationsHashes ?? {},
   databaseName: ref.databaseName,
   databaseId: database.id ?? "",
   server: ref.serverName,
@@ -188,6 +251,47 @@ const toAttrs = (
 
 const sameText = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase() === b?.toLowerCase();
+
+/**
+ * A `pg` connection to the database through the server's public endpoint,
+ * as `user`, for the scope of `use`.
+ */
+const withDatabaseExecutor = Effect.fn(function* <A, E, R>(
+  ref: DatabaseRef,
+  user: string | undefined,
+  password: string | Redacted.Redacted<string> | undefined,
+  use: Parameters<typeof withPgExecutor<A, E, R>>[1],
+) {
+  if (user === undefined || password === undefined) {
+    return yield* new MigrationError({
+      message: `Migrations on PostgreSQL database '${ref.databaseName}' need migrationsUser and migrationsPassword`,
+    });
+  }
+  const server = yield* getServer(ref).pipe(
+    Effect.mapError(
+      (cause) =>
+        new MigrationError({ message: `Reading PostgreSQL server '${ref.serverName}'`, cause }),
+    ),
+  );
+  const host = server?.properties?.fullyQualifiedDomainName;
+  if (host === undefined) {
+    return yield* new MigrationError({
+      message: `PostgreSQL server '${ref.serverName}' has no public host name to connect to`,
+    });
+  }
+  return yield* withPgExecutor(
+    {
+      host,
+      port: 5432,
+      database: ref.databaseName,
+      user,
+      password: Redacted.isRedacted(password) ? Redacted.value(password) : password,
+      // Azure requires TLS and presents a publicly trusted certificate.
+      ssl: { rejectUnauthorized: true, servername: host },
+    },
+    use,
+  );
+});
 
 export const DatabaseProvider = () =>
   Provider.succeed(Database, {
@@ -209,6 +313,9 @@ export const DatabaseProvider = () =>
       ) {
         return { action: "replace" } as const;
       }
+      if (yield* diffMigrations({ news, output })) {
+        return { action: "update" } as const;
+      }
       return undefined;
     }),
 
@@ -227,7 +334,7 @@ export const DatabaseProvider = () =>
       };
       const observed = yield* getDatabase(ref);
       if (observed === undefined) return undefined;
-      const attrs = toAttrs(ref, observed);
+      const attrs = toAttrs(ref, observed, output);
       return (yield* serverOwnedByStack(ref)) ? attrs : Unowned(attrs);
     }),
 
@@ -269,7 +376,22 @@ export const DatabaseProvider = () =>
         () => undefined,
         { interval: "5 seconds", times: 60 },
       );
-      return toAttrs(ref, fresh);
+
+      // Sync migrations last, once the database is ready; the shared
+      // pipeline skips the ones that already ran.
+      const migrationsInput = migrationsInputOf(news);
+      const run = migrationsInput
+        ? yield* runMigrations({
+            input: migrationsInput,
+            stamped: stampedOf(output),
+            withExecutor: (apply) =>
+              withDatabaseExecutor(ref, news.migrationsUser, news.migrationsPassword, apply),
+          })
+        : undefined;
+      return {
+        ...toAttrs(ref, fresh),
+        ...migrationsAttrs({ input: migrationsInput, run, output }),
+      };
     }),
 
     delete: Effect.fn(function* ({ output }) {

@@ -72,7 +72,8 @@ export interface CassandraKeyspace extends Resource<
  * **Example:** Keyspace on a serverless Cassandra account
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("cassandra", {
- *   capabilities: ["EnableServerless", "EnableCassandra"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableCassandra"],
  * });
  * const keyspace = yield* Azure.CosmosDB.CassandraKeyspace("app", {
  *   account: account.accountName,

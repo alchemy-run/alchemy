@@ -16,7 +16,7 @@ const COSMOS_LOCATION = "centralus";
 
 export const CosmosAccount = Azure.CosmosDB.DatabaseAccount("FnCosmosAccount", {
   location: COSMOS_LOCATION,
-  capabilities: ["EnableServerless"],
+  capacityMode: "Serverless",
 });
 export const CosmosDatabase = Effect.gen(function* () {
   const account = yield* CosmosAccount;

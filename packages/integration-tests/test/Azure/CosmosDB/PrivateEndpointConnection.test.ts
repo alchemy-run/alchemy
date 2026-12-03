@@ -29,7 +29,7 @@ const program = (approval?: { status: "Approved" | "Rejected"; description: stri
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless"],
+      capacityMode: "Serverless",
     });
     const vnet = yield* Azure.Network.VirtualNetwork("Vnet", {
       resourceGroup: group.resourceGroupName,

@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 
 export const Account = Azure.CosmosDB.DatabaseAccount("Account", {
   location: "centralus",
-  capabilities: ["EnableServerless"],
+  capacityMode: "Serverless",
 });
 
 export const Database = Effect.gen(function* () {
@@ -259,7 +259,7 @@ replaces the container.
 
 ```typescript
 const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
-  capabilities: ["EnableServerless"],
+  capacityMode: "Serverless",
   disableLocalAuth: true,
   disableKeyBasedMetadataWriteAccess: true,
 });

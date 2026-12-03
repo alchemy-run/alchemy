@@ -37,7 +37,8 @@ const program = (props: { shardKey: string; indexes: Azure.CosmosDB.MongoCollect
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
       kind: "MongoDB",
-      capabilities: ["EnableServerless", "EnableMongo"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableMongo"],
       serverVersion: "4.2",
     });
     const database = yield* Azure.CosmosDB.MongoDatabase("Database", {

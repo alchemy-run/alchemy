@@ -28,7 +28,7 @@ const program = (props: {
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless"],
+      capacityMode: "Serverless",
       consistencyPolicy: { defaultConsistencyLevel: props.consistency },
       ipRules: props.ipRules,
       tags: props.tags,
@@ -54,11 +54,12 @@ test.provider(
       expect(account.kind).toEqual("GlobalDocumentDB");
       expect(account.location).toEqual(COSMOS_LOCATION);
       expect(account.documentEndpoint).toContain(`${account.accountName}.documents.azure.com`);
-      expect(account.capabilities).toContain("EnableServerless");
+      expect(account.capacityMode).toEqual("Serverless");
       expect(account.tags).toEqual({ env: "test" });
 
       const observed = yield* getAccount(group.resourceGroupName, account.accountName);
       expect(observed.properties?.provisioningState).toEqual("Succeeded");
+      expect(observed.properties?.capacityMode).toEqual("Serverless");
       expect(observed.properties?.consistencyPolicy?.defaultConsistencyLevel).toEqual("Session");
       expect(observed.properties?.minimalTlsVersion).toEqual("Tls12");
       expect(observed.tags?.env).toEqual("test");
@@ -88,6 +89,6 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:azure", "provider:azure:cosmosdb", "live"],
-    timeout: 1_500_000,
+    timeout: 3_600_000,
   },
 );

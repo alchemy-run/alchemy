@@ -29,7 +29,8 @@ const program = (props: { roleName?: string; dataActions: string[] }) =>
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
       kind: "MongoDB",
-      capabilities: ["EnableServerless", "EnableMongo"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableMongo"],
       serverVersion: "4.2",
     });
     const role = yield* Azure.CosmosDB.MongoMIRoleDefinition("Reader", {

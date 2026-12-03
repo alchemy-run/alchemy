@@ -29,7 +29,8 @@ const program = (role: "Reader" | "Writer") =>
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
       kind: "MongoDB",
-      capabilities: ["EnableServerless", "EnableMongo"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableMongo"],
       serverVersion: "4.2",
     });
     const scoped = yield* Azure.CosmosDB.MongoDatabase("App", {

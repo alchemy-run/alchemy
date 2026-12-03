@@ -28,12 +28,18 @@ import { canonical, whileAccountBusy } from "./Shared.ts";
 export type DatabaseAccountKind = "GlobalDocumentDB" | "MongoDB";
 
 /**
- * Account capabilities. `EnableServerless` and the API capabilities
- * (`EnableTable`, `EnableCassandra`, `EnableGremlin`, `EnableMongo`) can
- * only be set when the account is created.
+ * How the account bills for throughput: `Provisioned` (request units per
+ * second you reserve on databases or containers) or `Serverless` (billed per
+ * request unit consumed, nothing while idle).
+ */
+export type DatabaseAccountCapacityMode = "Provisioned" | "Serverless";
+
+/**
+ * Account capabilities. The API capabilities (`EnableTable`,
+ * `EnableCassandra`, `EnableGremlin`, `EnableMongo`) can only be set when
+ * the account is created.
  */
 export type DatabaseAccountCapability =
-  | "EnableServerless"
   | "EnableTable"
   | "EnableCassandra"
   | "EnableGremlin"
@@ -124,12 +130,22 @@ export interface DatabaseAccountProps {
    */
   kind?: DatabaseAccountKind;
   /**
-   * Account capabilities, e.g. `["EnableServerless"]` for a serverless
-   * account or `["EnableTable"]` for the Table API. Adding or removing a
-   * create-only capability (`EnableServerless`, `EnableTable`,
-   * `EnableCassandra`, `EnableGremlin`, `EnableMongo`) replaces the account;
-   * other capabilities are added in place.
-   * @default [] (a provisioned-throughput NoSQL account)
+   * How the account bills for throughput. `Serverless` bills per request
+   * unit and costs nothing while idle; `Provisioned` bills for the
+   * throughput you reserve.
+   *
+   * :::caution
+   * Changing it replaces the account and deletes its data.
+   * :::
+   * @default "Provisioned"
+   */
+  capacityMode?: DatabaseAccountCapacityMode;
+  /**
+   * Account capabilities, e.g. `["EnableTable"]` for the Table API. Adding
+   * or removing a create-only capability (`EnableTable`, `EnableCassandra`,
+   * `EnableGremlin`, `EnableMongo`) replaces the account; other
+   * capabilities are added in place.
+   * @default [] (a NoSQL account)
    */
   capabilities?: DatabaseAccountCapability[];
   /**
@@ -245,6 +261,8 @@ export interface DatabaseAccount extends Resource<
     kind: string;
     /** Data-plane endpoint, e.g. `https://{name}.documents.azure.com:443/`. */
     documentEndpoint: string;
+    /** How the account bills for throughput. */
+    capacityMode: DatabaseAccountCapacityMode;
     /** Enabled capabilities. */
     capabilities: string[];
     /** Write regions. */
@@ -267,15 +285,15 @@ export interface DatabaseAccount extends Resource<
  *
  * Alchemy creates a single-region account with `Session` consistency and
  * TLS 1.2 in the stack's resource group. Serverless accounts
- * (`capabilities: ["EnableServerless"]`) bill per request unit and cost
+ * (`capacityMode: "Serverless"`) bill per request unit and cost
  * nothing while idle. Runtimes reach the data through bindings on its
  * containers, which assign a Cosmos DB data-plane role to the host's Entra
  * identity, so you never handle account keys.
  *
- * :::caution[Changing `name`, `resourceGroup`, `location`, `kind`, `enableFreeTier`, or a create-only capability replaces the account]
+ * :::caution[Changing `name`, `resourceGroup`, `location`, `kind`, `capacityMode`, `enableFreeTier`, or a create-only capability replaces the account]
  * Alchemy creates a new, empty account and deletes the old one with every
- * database in it. The create-only capabilities are `EnableServerless`,
- * `EnableTable`, `EnableCassandra`, `EnableGremlin`, and `EnableMongo`.
+ * database in it. The create-only capabilities are `EnableTable`,
+ * `EnableCassandra`, `EnableGremlin`, and `EnableMongo`.
  * :::
  *
  * :::caution[Creating or deleting an account takes minutes]
@@ -290,7 +308,7 @@ export interface DatabaseAccount extends Resource<
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
  *   location: "centralus",
- *   capabilities: ["EnableServerless"],
+ *   capacityMode: "Serverless",
  * });
  * // account.documentEndpoint → "https://{name}.documents.azure.com:443/"
  * ```
@@ -317,7 +335,7 @@ export interface DatabaseAccount extends Resource<
  * **Example:** Keyless account (Entra ID only)
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
- *   capabilities: ["EnableServerless"],
+ *   capacityMode: "Serverless",
  *   disableLocalAuth: true,
  *   disableKeyBasedMetadataWriteAccess: true,
  * });
@@ -328,7 +346,8 @@ export interface DatabaseAccount extends Resource<
  * ```typescript
  * const mongo = yield* Azure.CosmosDB.DatabaseAccount("mongo", {
  *   kind: "MongoDB",
- *   capabilities: ["EnableServerless", "EnableMongo"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableMongo"],
  *   serverVersion: "4.2",
  * });
  * ```
@@ -336,7 +355,8 @@ export interface DatabaseAccount extends Resource<
  * **Example:** Table API account
  * ```typescript
  * const tables = yield* Azure.CosmosDB.DatabaseAccount("tables", {
- *   capabilities: ["EnableServerless", "EnableTable"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableTable"],
  * });
  * ```
  *
@@ -465,7 +485,7 @@ export interface DatabaseAccount extends Resource<
  * import * as RemovalPolicy from "alchemy/RemovalPolicy";
  *
  * const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
- *   capabilities: ["EnableServerless"],
+ *   capacityMode: "Serverless",
  * }).pipe(RemovalPolicy.retain());
  * ```
  *
@@ -475,12 +495,29 @@ export const DatabaseAccount = GroupedResource<DatabaseAccount>("Azure.CosmosDB.
 
 type ObservedAccount = cosmos.GetDatabaseAccountResponse;
 
+/**
+ * Wait budget for account operations: 30 minutes. An in-place update of
+ * consistency and firewall rules took 18 minutes in centralus, and creates
+ * in busy regions take 25 minutes or more.
+ */
+const ACCOUNT_WAIT = { interval: "10 seconds", times: 180 } as const;
+
 /** Capabilities that can only be set when the account is created. */
 const CREATE_ONLY_CAPABILITIES = new Set(
-  ["EnableServerless", "EnableTable", "EnableCassandra", "EnableGremlin", "EnableMongo"].map((c) =>
-    c.toLowerCase(),
-  ),
+  ["EnableTable", "EnableCassandra", "EnableGremlin", "EnableMongo"].map((c) => c.toLowerCase()),
 );
+
+/**
+ * The account's capacity mode. Accounts created before `capacityMode`
+ * existed report serverless as the `EnableServerless` capability instead.
+ */
+const capacityModeOf = (
+  capacityMode: string | undefined,
+  capabilities: readonly string[],
+): DatabaseAccountCapacityMode =>
+  capacityMode === "Serverless" || capabilities.some((c) => c.toLowerCase() === "enableserverless")
+    ? "Serverless"
+    : "Provisioned";
 
 const createOnly = (capabilities: readonly string[] | undefined) =>
   [...new Set((capabilities ?? []).map((c) => c.toLowerCase()))]
@@ -526,6 +563,10 @@ const toAttrs = (
     location: normalizeLocation(account.location),
     kind: account.kind ?? "GlobalDocumentDB",
     documentEndpoint: props?.documentEndpoint ?? "",
+    capacityMode: capacityModeOf(
+      props?.capacityMode,
+      (props?.capabilities ?? []).flatMap((c) => (c.name ? [c.name] : [])),
+    ),
     capabilities: (props?.capabilities ?? []).flatMap((c) => (c.name ? [c.name] : [])),
     writeLocations: (props?.writeLocations ?? []).map((l) => normalizeLocation(l.locationName)),
     readLocations: (props?.readLocations ?? []).map((l) => normalizeLocation(l.locationName)),
@@ -689,6 +730,8 @@ export const DatabaseAccountProvider = () =>
         (news.location !== undefined && normalizeLocation(news.location) !== output.location) ||
         (news.kind ?? "GlobalDocumentDB") !== output.kind ||
         (news.enableFreeTier ?? false) !== output.enableFreeTier ||
+        (news.capacityMode ?? "Provisioned") !==
+          capacityModeOf(output.capacityMode, output.capabilities) ||
         createOnly(news.capabilities) !== createOnly(output.capabilities)
       ) {
         return { action: "replace" } as const;
@@ -735,7 +778,7 @@ export const DatabaseAccountProvider = () =>
             ? "Succeeded"
             : "Updating";
         },
-        { interval: "10 seconds", times: 90 },
+        ACCOUNT_WAIT,
       );
 
       // Observe.
@@ -755,6 +798,7 @@ export const DatabaseAccountProvider = () =>
               databaseAccountOfferType: "Standard",
               locations: desiredLocations(news, location),
               capabilities: (news.capabilities ?? []).map((name) => ({ name })),
+              capacityMode: news.capacityMode,
               enableFreeTier: news.enableFreeTier,
             },
           })
@@ -767,14 +811,14 @@ export const DatabaseAccountProvider = () =>
           label,
           get,
           (account) => account.properties?.provisioningState,
-          { interval: "10 seconds", times: 90 },
+          ACCOUNT_WAIT,
         );
       } else if (observed.properties?.provisioningState !== "Succeeded") {
         observed = yield* waitForProvisioned(
           label,
           get,
           (account) => account.properties?.provisioningState,
-          { interval: "10 seconds", times: 90 },
+          ACCOUNT_WAIT,
         );
       }
 
@@ -799,7 +843,7 @@ export const DatabaseAccountProvider = () =>
             label,
             get,
             (account) => account.properties?.provisioningState,
-            { interval: "10 seconds", times: 90 },
+            ACCOUNT_WAIT,
           );
           yield* cosmos
             .UpdateDatabaseAccount({ ...where, properties: { locations } })
@@ -825,8 +869,8 @@ export const DatabaseAccountProvider = () =>
               const s = account?.properties?.provisioningState;
               return s !== "Creating" && s !== "Updating";
             },
-            schedule: Schedule.spaced("10 seconds"),
-            times: 90,
+            schedule: Schedule.spaced(ACCOUNT_WAIT.interval),
+            times: ACCOUNT_WAIT.times,
           }),
         );
       }
@@ -842,7 +886,7 @@ export const DatabaseAccountProvider = () =>
       yield* waitUntilGone(
         `Cosmos DB account ${output.accountName}`,
         getAccount(subscriptionId, output.resourceGroup, output.accountName),
-        { interval: "10 seconds", times: 90 },
+        ACCOUNT_WAIT,
       );
     }),
 

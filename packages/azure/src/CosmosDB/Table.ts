@@ -72,7 +72,8 @@ export interface Table extends Resource<
  * **Example:** Table on a serverless Table API account
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("tables", {
- *   capabilities: ["EnableServerless", "EnableTable"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableTable"],
  * });
  * const sessions = yield* Azure.CosmosDB.Table("sessions", {
  *   account: account.accountName,

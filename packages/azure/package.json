@@ -1034,6 +1034,7 @@
   },
   "dependencies": {
     "@alchemy.run/kubernetes": "workspace:*",
+    "@alchemy.run/sql": "workspace:*",
     "@distilled.cloud/azure": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/microsoft-graph": "workspace:*",

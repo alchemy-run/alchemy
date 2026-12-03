@@ -88,7 +88,8 @@ export interface MongoRoleDefinition extends Resource<
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("mongo", {
  *   kind: "MongoDB",
- *   capabilities: ["EnableServerless", "EnableMongo", "EnableMongoRoleBasedAccessControl"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableMongo", "EnableMongoRoleBasedAccessControl"],
  *   serverVersion: "4.2",
  * });
  * const reader = yield* Azure.CosmosDB.MongoRoleDefinition("orders-reader", {

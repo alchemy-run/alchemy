@@ -36,7 +36,8 @@ const program = (props: { partitionKey: string; extraColumn?: boolean; defaultTt
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless", "EnableCassandra"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableCassandra"],
     });
     const keyspace = yield* Azure.CosmosDB.CassandraKeyspace("App", {
       resourceGroup: group.resourceGroupName,

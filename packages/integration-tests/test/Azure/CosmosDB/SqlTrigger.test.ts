@@ -36,7 +36,7 @@ const program = (props: { name?: string; body: string; triggerOperation: "Create
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless"],
+      capacityMode: "Serverless",
     });
     const database = yield* Azure.CosmosDB.SqlDatabase("Database", {
       resourceGroup: group.resourceGroupName,

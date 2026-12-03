@@ -72,7 +72,8 @@ export interface GremlinDatabase extends Resource<
  * **Example:** Database on a serverless Gremlin account
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("graph", {
- *   capabilities: ["EnableServerless", "EnableGremlin"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableGremlin"],
  * });
  * const database = yield* Azure.CosmosDB.GremlinDatabase("app", {
  *   account: account.accountName,

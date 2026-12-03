@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
  */
 export const Account = Azure.CosmosDB.DatabaseAccount("Account", {
   location: "centralus",
-  capabilities: ["EnableServerless"],
+  capacityMode: "Serverless",
 });
 
 /** The SQL database that holds every container. */

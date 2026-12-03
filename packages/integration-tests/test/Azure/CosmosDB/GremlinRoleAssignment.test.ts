@@ -28,7 +28,8 @@ const program = (role: "Reader" | "Writer") =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless", "EnableGremlin"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableGremlin"],
     });
     const scoped = yield* Azure.CosmosDB.GremlinDatabase("App", {
       resourceGroup: group.resourceGroupName,

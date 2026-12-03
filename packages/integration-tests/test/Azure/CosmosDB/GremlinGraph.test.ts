@@ -31,7 +31,8 @@ const program = (props: { partitionKeyPath: string; defaultTtl?: number }) =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless", "EnableGremlin"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableGremlin"],
     });
     const database = yield* Azure.CosmosDB.GremlinDatabase("Database", {
       resourceGroup: group.resourceGroupName,

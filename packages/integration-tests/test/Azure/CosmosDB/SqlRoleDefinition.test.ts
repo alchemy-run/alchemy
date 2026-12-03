@@ -29,7 +29,7 @@ const program = (props: { dataActions: string[]; roleName?: string }) =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless"],
+      capacityMode: "Serverless",
     });
     const role = yield* Azure.CosmosDB.SqlRoleDefinition("ItemReader", {
       resourceGroup: group.resourceGroupName,

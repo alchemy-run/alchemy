@@ -20,6 +20,9 @@
       "path": "../kubernetes/tsconfig.json"
     },
     {
+      "path": "../sql/tsconfig.json"
+    },
+    {
       "path": "../../submodules/distilled/packages/core/tsconfig.json"
     },
     {

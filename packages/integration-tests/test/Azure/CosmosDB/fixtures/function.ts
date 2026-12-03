@@ -13,7 +13,7 @@ import { distilledFromSource } from "./distilled-source.ts";
 export const Account = Azure.CosmosDB.DatabaseAccount("CosmosBindingsAccount", {
   // Serverless accounts provision in about a minute in centralus (25+ in eastus).
   location: "centralus",
-  capabilities: ["EnableServerless"],
+  capacityMode: "Serverless",
 });
 export const Database = Effect.gen(function* () {
   const account = yield* Account;

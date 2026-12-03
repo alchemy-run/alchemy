@@ -26,7 +26,7 @@ const program = (role: string) =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless"],
+      capacityMode: "Serverless",
       disableLocalAuth: true,
     });
     const database = yield* Azure.CosmosDB.SqlDatabase("App", {

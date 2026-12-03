@@ -13,7 +13,8 @@ import { distilledFromSource } from "./distilled-source.ts";
 export const TableAccount = Azure.CosmosDB.DatabaseAccount("CosmosTableBindingsAccount", {
   // Serverless accounts provision in about a minute in centralus (25+ in eastus).
   location: "centralus",
-  capabilities: ["EnableTable", "EnableServerless"],
+  capacityMode: "Serverless",
+  capabilities: ["EnableTable"],
 });
 
 const table = (id: string) =>

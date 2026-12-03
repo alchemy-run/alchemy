@@ -84,7 +84,7 @@ export interface SqlDatabase extends Resource<
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
  *   location: "centralus",
- *   capabilities: ["EnableServerless"],
+ *   capacityMode: "Serverless",
  * });
  * const database = yield* Azure.CosmosDB.SqlDatabase("app", {
  *   account: account.accountName,

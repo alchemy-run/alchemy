@@ -28,7 +28,8 @@ const program = (props: { roleName?: string; dataActions: string[] }) =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless", "EnableGremlin"],
+      capacityMode: "Serverless",
+      capabilities: ["EnableGremlin"],
     });
     const role = yield* Azure.CosmosDB.GremlinRoleDefinition("Reader", {
       resourceGroup: group.resourceGroupName,

@@ -178,7 +178,7 @@ export interface SqlContainer extends Resource<
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
  *   location: "centralus",
- *   capabilities: ["EnableServerless"],
+ *   capacityMode: "Serverless",
  * });
  * const database = yield* Azure.CosmosDB.SqlDatabase("app", {
  *   account: account.accountName,
@@ -260,7 +260,8 @@ export interface SqlContainer extends Resource<
  * **Example:** Container with a vector index
  * ```typescript
  * const account = yield* Azure.CosmosDB.DatabaseAccount("db", {
- *   capabilities: ["EnableServerless", "EnableNoSQLVectorSearch"],
+ *   capacityMode: "Serverless",
+ *   capabilities: ["EnableNoSQLVectorSearch"],
  * });
  * const chunks = yield* Azure.CosmosDB.SqlContainer("chunks", {
  *   account: account.accountName,

@@ -38,7 +38,7 @@ const program = (props: { wrapped: string; kek: string }) =>
     const account = yield* Azure.CosmosDB.DatabaseAccount("Account", {
       resourceGroup: group.resourceGroupName,
       location: COSMOS_LOCATION,
-      capabilities: ["EnableServerless"],
+      capacityMode: "Serverless",
     });
     const database = yield* Azure.CosmosDB.SqlDatabase("Database", {
       resourceGroup: group.resourceGroupName,
