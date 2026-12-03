@@ -276,7 +276,7 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
     try: () => import("z3-solver"),
     catch: failed("z3-solver, a dependency of @alchemy.run/formal-effect, did not load"),
   });
-  const { Z3, context } = yield* Effect.acquireRelease(
+  const { Z3, em, context } = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => z3.init(),
       catch: failed("z3-solver did not start (it runs under Node, not Bun)"),
@@ -295,7 +295,10 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
         started.Z3.set_ast_print_mode(context, z3.Z3_ast_print_mode.Z3_PRINT_SMTLIB2_COMPLIANT);
         return {
           Z3: started.Z3,
-          em: started.em as { readonly PThread?: { readonly terminateAllThreads?: () => void } },
+          em: started.em as {
+            readonly PThread?: { readonly terminateAllThreads?: () => void };
+            readonly _Z3_solver_check?: (context: unknown, solver: unknown) => number;
+          },
           context,
         };
       }),
@@ -347,10 +350,15 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
 
     const ask = Effect.fn(function* (handle: ReturnType<typeof Z3.mk_solver>) {
       yield* call("z3 rejected a query", text, () => Z3.solver_from_string(context, handle, text));
-      const verdict = yield* Effect.tryPromise({
-        try: () => Z3.solver_check(context, handle),
-        catch: failed("z3 failed"),
-      });
+      // Z3's own check, on this thread. The package's `solver_check` hands each question to
+      // another thread and waits for it, which takes longer than most questions do to answer.
+      const direct = em._Z3_solver_check;
+      const verdict = direct
+        ? yield* call("z3 failed", text, () => direct(context, handle))
+        : yield* Effect.tryPromise({
+            try: () => Z3.solver_check(context, handle),
+            catch: failed("z3 failed"),
+          });
       if (Number(verdict) < 0) return { _tag: "Unsat" } as const;
       if (Number(verdict) === 0)
         return {
