@@ -389,7 +389,15 @@ A linear five-part walkthrough from zero to a tested, CI-deployed AWS project. E
 
 ## AWS — Observability
 
-- [CloudWatch](https://alchemy.run/aws/observability/cloudwatch) — How CloudWatch collects logs and metrics from every AWS service, and how alarms and dashboards declared next to your resources watch them.
+- [Canaries & real-user monitoring](https://alchemy.run/aws/observability/canaries-and-rum) — Check that your site works with a scheduled Synthetics canary, and see how it performs for real visitors with a CloudWatch RUM app monitor.
+- [CloudWatch](https://alchemy.run/aws/observability/cloudwatch) — How CloudWatch collects metrics from every AWS service, how alarms and dashboards declared next to your resources watch them, and how one account sees every other account's telemetry.
+- [CloudWatch Omni](https://alchemy.run/aws/observability/omni) — CloudWatch Omni's domains and spaces, where people sign in and own SLOs over your telemetry, plus lookup tables for queries and experiments that score AI agents.
+- [Logs](https://alchemy.run/aws/observability/logs) — How CloudWatch Logs keeps what your Functions and Tasks write, how long it keeps it, and how to count, alert on and act on log lines.
+- [Observability on AWS](https://alchemy.run/aws/observability/overview) — Where logs, metrics and traces go on AWS, what watches them, and which page covers each.
+- [OpenTelemetry](https://alchemy.run/aws/observability/opentelemetry) — Send a runtime's own spans, metrics and logs to CloudWatch over OpenTelemetry, signed by the runtime's AWS identity, with no ingest token.
+- [Prometheus & Grafana](https://alchemy.run/aws/observability/prometheus-grafana) — Store Prometheus metrics in an Amazon Managed Service for Prometheus workspace, fill it from a scraper or your own code, and graph it in Amazon Managed Grafana.
+- [SLOs](https://alchemy.run/aws/observability/slos) — Set a reliability target for a service and track its error budget, with Application Signals over CloudWatch metrics or CloudWatch Omni over OpenTelemetry metrics.
+- [Traces](https://alchemy.run/aws/observability/traces) — Where AWS keeps the spans of a request's path through your services, how Transaction Search moves them into CloudWatch Logs, and how to turn it on from a Stack.
 
 ## AWS — Networking
 
@@ -1379,4 +1387,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~293 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~294 KB) — only fetch it when you need to locate a specific resource's reference page.

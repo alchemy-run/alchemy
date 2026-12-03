@@ -93,6 +93,9 @@ export interface ExperimentLookup {
  *   logGroupName: "/aws/cloudwatch/experiments/support-agent",
  * });
  *
+ * const { accountId, region } = yield* AWS.AWSEnvironment.current;
+ *
+ * // only CloudWatch, acting for this account's experiments, may assume it
  * const role = yield* AWS.IAM.Role("ExperimentRole", {
  *   assumeRolePolicyDocument: {
  *     Version: "2012-10-17",
@@ -101,8 +104,26 @@ export interface ExperimentLookup {
  *         Effect: "Allow",
  *         Principal: { Service: "cloudwatch.amazonaws.com" },
  *         Action: ["sts:AssumeRole"],
+ *         Condition: {
+ *           StringEquals: { "aws:SourceAccount": accountId },
+ *           ArnLike: { "aws:SourceArn": `arn:aws:cloudwatch:${region}:${accountId}:experiment/*` },
+ *         },
  *       },
  *     ],
+ *   },
+ *   // CloudWatch checks, creates and writes the results log group as this role
+ *   inlinePolicies: {
+ *     results: {
+ *       Version: "2012-10-17",
+ *       Statement: [
+ *         { Effect: "Allow", Action: ["logs:DescribeLogGroups"], Resource: ["*"] },
+ *         {
+ *           Effect: "Allow",
+ *           Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+ *           Resource: [`arn:aws:logs:${region}:${accountId}:log-group:/aws/cloudwatch/experiments/*`],
+ *         },
+ *       ],
+ *     },
  *   },
  * });
  *
