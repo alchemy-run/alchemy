@@ -65,8 +65,8 @@ export type ModelMonitoringSource =
       SageMakerEndpoint?: undefined;
       /**
        * An Amazon Bedrock model to monitor. Bedrock model invocation
-       * logging to CloudWatch Logs must be enabled in the account and
-       * region.
+       * logging to CloudWatch Logs must be on in the account and region
+       * (`AWS.Bedrock.ModelInvocationLogging`).
        */
       BedrockModel: {
         /** ID of the Bedrock model. */
@@ -84,8 +84,9 @@ export type ModelMonitoringSource =
  */
 export interface ModelMonitorEvalCriteria {
   /**
-   * ARN of the evaluation criteria, a SageMaker hub content resource. It can
-   * end with a `major.minor.patch` version.
+   * ARN of the evaluation criteria, such as an
+   * `AWS.SageMaker.EvaluationCriteria`'s `evaluationCriteriaArn`. It can end
+   * with a `major.minor.patch` version.
    */
   EvalCriteriaArn: string;
   /**
@@ -204,8 +205,28 @@ export interface ModelMonitorConfigLookup {
  * ```
  *
  * ### Monitoring a Bedrock Model
- * Bedrock model invocation logging to CloudWatch Logs must be enabled in the
- * account and region first.
+ * The monitor reads Bedrock's invocation logs, so turn on
+ * `AWS.Bedrock.ModelInvocationLogging` to CloudWatch Logs first, and store the
+ * criteria it scores with as `AWS.SageMaker.EvaluationCriteria`.
+ *
+ * **Example:** Logging and Criteria for a Monitor
+ * ```typescript
+ * yield* AWS.Bedrock.ModelInvocationLogging("Logging", {
+ *   cloudWatchConfig: {
+ *     logGroupName: logGroup.logGroupName,
+ *     roleArn: loggingRole.roleArn,
+ *   },
+ * });
+ *
+ * const hub = yield* AWS.SageMaker.Hub("Evals", {});
+ * const criteria = yield* AWS.SageMaker.EvaluationCriteria("Correctness", {
+ *   hubName: hub.hubName,
+ *   document: {
+ *     CustomBenchmark: { Scorers: [{ BuiltInEvaluator: "Builtin.Correctness" }] },
+ *   },
+ * });
+ * const criteriaArn = criteria.evaluationCriteriaArn;
+ * ```
  *
  * **Example:** Monitor Tagged Invocations of a Bedrock Model
  * ```typescript

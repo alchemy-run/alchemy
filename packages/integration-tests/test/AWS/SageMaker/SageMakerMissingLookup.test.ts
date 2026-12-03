@@ -27,6 +27,7 @@ test.provider(
           .endpointConfigName,
         "missing-feature-group": AWS.SageMaker.FeatureGroup.lookup({ featureGroupName: name })
           .featureGroupName,
+        "missing-hub": AWS.SageMaker.Hub.lookup({ name }).hubArn,
         "missing-leaderboard": AWS.SageMaker.Leaderboard.lookup({ name }).leaderboardArn,
         "missing-model": AWS.SageMaker.Model.lookup({ modelName: name }).modelName,
         "missing-model-monitor-config": AWS.SageMaker.ModelMonitorConfig.lookup({ name })
