@@ -39,7 +39,7 @@ const BoardInMemory = Board.layer(IssueWorkLive).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
 
-const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
 
 const Hosted = Layer.mergeAll(BoardInMemory, TriageInMemory).pipe(Layer.provide(TriageInMemory));
 

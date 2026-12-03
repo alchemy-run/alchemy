@@ -5,6 +5,7 @@ import type { Crawler } from "./Crawler.ts";
 import type { Database } from "./Database.ts";
 import type { Glossary } from "./Glossary.ts";
 import type { Job } from "./Job.ts";
+import type { SystemTable } from "./SystemTable.ts";
 import type { Table } from "./Table.ts";
 
 /**
@@ -229,6 +230,87 @@ export const makeGlueTableHttpBinding = <
           [options.tableNameKey]: yield* TableName,
           CatalogId: yield* CatalogId,
         } as I);
+      });
+    });
+  });
+
+/**
+ * Build the impl Effect for an account-level Glue operation (the lineage
+ * graph, the catalog discovery mode). The deploy-time half grants `actions`
+ * on `*`: these act on account settings, or on lineage nodes addressed by
+ * identifiers that are runtime data, never on an ARN the stack knows at
+ * deploy time.
+ */
+export const makeGlueAccountHttpBinding = <I, A, E, R>(options: {
+  /** Fully-qualified binding tag, e.g. `AWS.Glue.PostLineageEvent`. */
+  tag: string;
+  /** The distilled operation, invoked with the caller's request as-is. */
+  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+  /** IAM actions granted on `*`. */
+  actions: readonly string[];
+}) =>
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const op = yield* AWSBindings.withCredentials(options.operation);
+
+    return Effect.fn(function* () {
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`${options.tag}()`({
+          policyStatements: [
+            {
+              Effect: "Allow",
+              Action: [...options.actions],
+              Resource: ["*"],
+            },
+          ],
+        });
+      }
+      return Effect.fn(options.tag)(function* (request?: I) {
+        return yield* op((request ?? {}) as I);
+      });
+    });
+  });
+
+/**
+ * Build the impl Effect for a Glue operation addressed to a
+ * {@link SystemTable} by `SystemTableType`: the runtime callable injects the
+ * bound table's type. System tables are account settings with no ARN of
+ * their own, so the deploy-time half grants `actions` on `*`.
+ */
+export const makeGlueSystemTableHttpBinding = <
+  I extends { SystemTableType: string },
+  A,
+  E,
+  R,
+>(options: {
+  /** Fully-qualified binding tag, e.g. `AWS.Glue.GetSystemTable`. */
+  tag: string;
+  /** The distilled operation; `SystemTableType` is injected. */
+  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+  /** IAM actions granted on `*`. */
+  actions: readonly string[];
+}) =>
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const op = yield* AWSBindings.withCredentials(options.operation);
+
+    return Effect.fn(function* (table: SystemTable) {
+      const SystemTableType = yield* table.type;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`${options.tag}(${table})`({
+          policyStatements: [
+            {
+              Effect: "Allow",
+              Action: [...options.actions],
+              Resource: ["*"],
+            },
+          ],
+        });
+      }
+      return Effect.fn(`${options.tag}(${table.LogicalId})`)(function* (
+        request?: Omit<I, "SystemTableType">,
+      ) {
+        return yield* op({ ...request, SystemTableType: yield* SystemTableType } as I);
       });
     });
   });

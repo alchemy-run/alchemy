@@ -18,7 +18,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const request = yield* HttpServerRequest;
 
         if (request.url === "/secret") {
-          const value = Redacted.value(yield* apiKey);
+          const value = Redacted.value(yield* apiKey.get());
           const masked = value.slice(0, 4) + "****";
           return HttpServerResponse.text(`Secret (masked): ${masked}`);
         }

@@ -95,7 +95,7 @@ const HelperPlayed = AI.scripted(
  */
 const deskWith = <E, R>(helper: Layer.Layer<Helper, E, R>) => {
   const DeskLive = Desk.layer(HandoverLive).pipe(Layer.provide(InMemory));
-  const HelperHosted = AI.layerInMemory(helper.pipe(Layer.provide(DeskLive)));
+  const HelperHosted = AI.MemorySessions(helper.pipe(Layer.provide(DeskLive)));
   return DeskLive.pipe(Layer.provideMerge(HelperHosted));
 };
 

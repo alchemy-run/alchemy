@@ -56,6 +56,9 @@ const trustPolicy: AWS.IAM.PolicyDocument = {
 // All three tests mutate the account-level DataLakeSettings singleton
 // (adding the caller / a scratch role as admin) — run them sequentially so
 // concurrent read-modify-write cycles cannot clobber each other.
+// The Bindings suite adds its function's role to the same settings, so every
+// case also holds the label that suite's deploy and destroy take.
+const SETTINGS_LOCK = "aws:lakeformation-data-lake-settings";
 describe.sequential(
   "LakeFormation",
   { tags: ["provider:aws", "provider:aws:iam", "provider:aws:lakeformation", "live"] },
@@ -98,7 +101,7 @@ describe.sequential(
             expect(afterAdmins).toContain(admin);
           }
         }),
-      { timeout: 180_000 },
+      { timeout: 180_000, exclusive: SETTINGS_LOCK },
     );
 
     // #2688: `read` must observe the live value of each managed setting,
@@ -134,7 +137,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { timeout: 180_000 },
+      { timeout: 180_000, exclusive: SETTINGS_LOCK },
     );
 
     test.provider(
@@ -225,7 +228,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { tags: ["provider:aws:glue"], timeout: 240_000 },
+      { tags: ["provider:aws:glue"], timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
 
     test.provider(
@@ -318,7 +321,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { tags: ["provider:aws:glue"], timeout: 240_000 },
+      { tags: ["provider:aws:glue"], timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
 
     test.provider(
@@ -449,7 +452,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { tags: ["provider:aws:glue"], timeout: 240_000 },
+      { tags: ["provider:aws:glue"], timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
   },
 );
