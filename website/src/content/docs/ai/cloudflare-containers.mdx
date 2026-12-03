@@ -99,6 +99,8 @@ export class Base extends Cloudflare.Container<Base>()("Base", {
 +});
 ```
 
+A deploy that changes these options leaves a sandbox whose container is running as it was started. The new options apply to a container that starts once Cloudflare has moved the sandbox's Durable Object to the new code, which can take minutes for a sandbox in use. Its files are kept.
+
 A sandbox with `enableInternet: false` reaches nothing: a request it makes hangs. Pi downloads its daemon into a sandbox on first use, so Pi's coding tools need the internet on.
 
 ## Keep files in a snapshot

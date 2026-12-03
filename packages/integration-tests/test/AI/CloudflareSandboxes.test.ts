@@ -182,7 +182,8 @@ test(
               HttpClientRequest.bodyJsonUnsafe({ command: "echo o >/proc/sysrq-trigger" }),
             ),
           );
-        }),
+          // The command dies with its machine, and its request may never be answered.
+        }).pipe(Effect.timeout("15 seconds")),
       );
       // Nothing suspended it: the next command starts a new container from the snapshot.
       const restored = yield* exec(
@@ -279,7 +280,8 @@ test(
               HttpClientRequest.bodyJsonUnsafe({ command: "echo o >/proc/sysrq-trigger" }),
             ),
           );
-        }),
+          // The command dies with its machine, and its request may never be answered.
+        }).pipe(Effect.timeout("15 seconds")),
       );
       const restored = yield* exec(
         "workspace",
