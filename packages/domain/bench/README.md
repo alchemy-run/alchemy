@@ -17,7 +17,8 @@ It proves:
 - an aggregate's invariants and transitions;
 - a decision's transitions, across the instances it reads;
 - a relation between a few named instances;
-- a model invariant that says one thing of each instance of one aggregate, from its id and state alone.
+- a model invariant that says one thing of each instance of one aggregate, from its id and state alone;
+- a model invariant that counts or adds up over every instance and the events they recorded, where each step keeps it by itself.
 
 On the example bank that is 11 of 16 rules, in under two seconds.
 
@@ -65,14 +66,14 @@ For each of thirteen fixture models and the example bank:
 
 | | |
 | --- | --- |
-| Rules proved | 19 of 41 |
-| Rules settled | 25 of 41 |
+| Rules proved | 20 of 41 |
+| Rules settled | 26 of 41 |
 | Rules a search broke, as written to | 8 |
-| Rules true, and checked only to a depth | 5 |
+| Rules true, and checked only to a depth | 4 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
 | Reach | 129 of 140 |
 
-The five rules that are true and checked only to a depth are the gap. Four are the bank's: no transfer loses money, none is left pending, the ledger is given every deposit, and every transfer ends. The fifth is that the tills hold what was stocked. They are about many instances at once, and a deeper search will not close them: each needs a proof that assumes the rule on any model, applies one command with everything that reacts to it, and shows the rule still holds.
+The four rules that are true and checked only to a depth are the gap, and all are the bank's: no transfer loses money, none is left pending, the ledger is given every deposit, and every transfer ends. A deeper search will not close them. Two hold only once a saga has finished, so no single command keeps them. One reads a projection, and one reads events in a model whose rewrites change them.
 
 ## What keeps a merge honest
 

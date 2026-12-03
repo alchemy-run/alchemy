@@ -318,7 +318,32 @@ invariants: {
 },
 ```
 
-It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command. One that reads the events, another instance or a view is searched.
+It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command.
+
+So is one that counts or adds up over every instance, and over the events they recorded:
+
+```typescript title="packages/domain/src/Tills.model.ts"
+invariants: {
+  HoldsWhatWasStocked: (tills) =>
+    total(tills.Till.map((till) => till.state.balance)) ===
+    total(
+      tills.Till.flatMap((till) =>
+        till.events.flatMap((event) => (event._tag === "Stocked" ? [event.amount] : [])),
+      ),
+    ),
+},
+```
+
+The proof takes one step from any model the rules allow: a new instance, one command, or one decision. It looks at the instances the step touches. What all the others add up to is the same before the step and after it, so it cancels. A rule every step keeps holds after any number of them, on any number of instances.
+
+It reads `map`, `filter`, `flatMap`, `every`, `some`, `length` and a `reduce` that adds. A rule is searched instead when it reads an item by its place, a view or a projection, or the events of a model that has a rewrite or a compaction. It is also searched when some step does not keep it by itself, such as a rule that holds only once a saga has finished. The report says which step, and what the proof could not follow:
+
+```text
+  ✓ Bank.NoTransferLeftPending
+      not proved for Transfer.RequestTransfer: it can break the rule from a model the rules allow
+  ✓ Bank.LedgerIsGivenEveryDeposit
+      not proved for a model with nothing in it: the rule reads Ledger, which a proof does not follow
+```
 
 **Reached** is the answer to a `sometimes` rule: the sequence that gets there, run on the real code.
 
