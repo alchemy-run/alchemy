@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/pi",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Pi Durable agent harnesses for Alchemy: durable conversations, typed tools and models as Effect Layers.",
   "keywords": [
     "agents",
@@ -30,6 +30,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
+    "./EffectCluster": "./src/EffectCluster/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -46,6 +47,12 @@
         "bun": "./src/Cloudflare/index.ts",
         "worker": "./src/Cloudflare/index.ts",
         "default": "./lib/Cloudflare/index.js"
+      },
+      "./EffectCluster": {
+        "types": "./lib/EffectCluster/index.d.ts",
+        "bun": "./src/EffectCluster/index.ts",
+        "worker": "./src/EffectCluster/index.ts",
+        "default": "./lib/EffectCluster/index.js"
       },
       "./internal/*": null,
       "./*": {
@@ -73,6 +80,7 @@
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
@@ -80,11 +88,15 @@
   },
   "peerDependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {
     "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@alchemy.run/effect-cluster": {
       "optional": true
     }
   }

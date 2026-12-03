@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import { withGlobalRegion } from "../Region.ts";
+import type { PremiumRepository } from "./PremiumRepository.ts";
 import type { PublicRepository } from "./Repository.ts";
 
 /**
@@ -26,60 +27,68 @@ import type { PublicRepository } from "./Repository.ts";
 /** Pin a distilled `ecr-public` effect to the service's home region. */
 export const pinEcrPublic = withGlobalRegion;
 
+const makeRepositoryHttpBinding =
+  <Repository extends PublicRepository | PremiumRepository>() =>
+  <I extends { repositoryName: string }, A, E, R, Injected extends Partial<I> = {}>(options: {
+    capability: string;
+    iamActions: readonly string[];
+    operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+    inject?: Injected;
+  }) =>
+    Effect.gen(function* () {
+      const bind = yield* AWSBindings.Bind;
+      const op = yield* options.operation.pipe(pinEcrPublic, AWSBindings.withCredentials);
+
+      return Effect.fn(function* (repository: Repository) {
+        const RepositoryName = yield* repository.repositoryName;
+        if (!globalThis.__ALCHEMY_RUNTIME__) {
+          yield* bind`AWS.ECRPublic.${options.capability}(${repository})`({
+            policyStatements: [
+              {
+                Effect: "Allow",
+                Action: [...options.iamActions],
+                Resource: [repository.repositoryArn],
+              },
+            ],
+          });
+        }
+        return Effect.fn(`AWS.ECRPublic.${options.capability}(${repository.LogicalId})`)(function* (
+          request?: Omit<I, "repositoryName" | keyof Injected>,
+        ) {
+          // The region must also be pinned at the call site: the yield-time
+          // snapshot is only a fallback — the calling fiber's ambient Region
+          // (the host Function's own region) wins over it.
+          return yield* pinEcrPublic(
+            op({
+              ...request,
+              ...options.inject,
+              repositoryName: yield* RepositoryName,
+            } as unknown as I),
+          );
+        });
+      });
+    });
+
 /**
  * Build the impl Effect for an operation scoped to one
  * {@link PublicRepository}. The runtime callable injects the bound
  * repository's name as the request's `repositoryName`; the deploy-time half
  * grants `iamActions` on the repository's ARN.
+ *
+ * `capability` is the short name used in the binding sid and runtime span
+ * (e.g. `"DescribeImages"`), `iamActions` are granted on the repository ARN,
+ * and `operation` is the distilled operation.
  */
-export const makePublicRepositoryHttpBinding = <
-  I extends { repositoryName: string },
-  A,
-  E,
-  R,
->(options: {
-  /**
-   * Short capability name used in the binding sid and runtime span, e.g.
-   * `"DescribeImages"`.
-   */
-  capability: string;
-  /** IAM actions granted on the repository ARN. */
-  iamActions: readonly string[];
-  /** The distilled operation; `repositoryName` is injected. */
-  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
-}) =>
-  Effect.gen(function* () {
-    const bind = yield* AWSBindings.Bind;
-    const op = yield* options.operation.pipe(pinEcrPublic, AWSBindings.withCredentials);
+export const makePublicRepositoryHttpBinding = makeRepositoryHttpBinding<PublicRepository>();
 
-    return Effect.fn(function* (repository: PublicRepository) {
-      const RepositoryName = yield* repository.repositoryName;
-      if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* bind`AWS.ECRPublic.${options.capability}(${repository})`({
-          policyStatements: [
-            {
-              Effect: "Allow",
-              Action: [...options.iamActions],
-              Resource: [repository.repositoryArn],
-            },
-          ],
-        });
-      }
-      return Effect.fn(`AWS.ECRPublic.${options.capability}(${repository.LogicalId})`)(function* (
-        request?: Omit<I, "repositoryName">,
-      ) {
-        // The region must also be pinned at the call site: the yield-time
-        // snapshot is only a fallback — the calling fiber's ambient Region
-        // (the host Function's own region) wins over it.
-        return yield* pinEcrPublic(
-          op({
-            ...request,
-            repositoryName: yield* RepositoryName,
-          } as unknown as I),
-        );
-      });
-    });
-  });
+/**
+ * Build the impl Effect for an operation scoped to one
+ * {@link PremiumRepository}. Same contract as
+ * {@link makePublicRepositoryHttpBinding}; `inject` carries request fields the
+ * binding fixes for the caller (`repositoryType: "PREMIUM"` on the operations
+ * shared with free repositories).
+ */
+export const makePremiumRepositoryHttpBinding = makeRepositoryHttpBinding<PremiumRepository>();
 
 /**
  * Build the impl Effect for a registry-level ECR Public operation

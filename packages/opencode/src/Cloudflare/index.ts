@@ -60,6 +60,14 @@ export const DurableObjectStorage: Layer.Layer<Storage> = Layer.succeed(Storage,
                   }
                 ).storage.put(`alchemy:${key}`, value),
               ),
+            delete: (key: string) =>
+              Effect.promise(() =>
+                (
+                  state.value.raw as unknown as {
+                    storage: { delete(key: string): Promise<boolean> };
+                  }
+                ).storage.delete(`alchemy:${key}`),
+              ).pipe(Effect.asVoid),
           },
         }
       : {}),
