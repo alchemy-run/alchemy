@@ -104,34 +104,35 @@ A broken invariant fails with the shortest sequence that breaks it, written as a
 
 A proved model still knows nothing about the cloud. A Layer answers each of its contracts with a real platform: Durable Objects for the aggregates, a database for the ledger, a vendor for payments. Swap a Layer and the same program runs in memory, on your machine, or on another platform.
 
-Infrastructure is declared in that same program. An R2 Bucket, and a Worker that serves files from it:
+The Worker that serves the model is declared in the same program, so deploying it deploys the model:
 
 ```typescript
-import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Effect from "effect/Effect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
+const BankLive = Bank.layer(BankHandlers).pipe(
+  // the ledger projection writes to a D1 database
+  Layer.provideMerge(D1LedgerStore),
+  Layer.provide(
+    Layer.mergeAll(
+      // one Durable Object per aggregate
+      DomainCloudflare.layerDurableObjects(),
+      // Payments and FraudCheck, answered by vendors
+      StripePayments,
+      SiftFraudCheck,
+      Cloudflare.D1.QueryDatabaseBinding,
+    ),
+  ),
+);
 
-export const Uploads = Cloudflare.R2.Bucket("Uploads");
-
-export default Cloudflare.Worker(
-  "Api",
+export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
+  "BankWorker",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const bucket = yield* Cloudflare.R2.ReadWriteBucket(Uploads);
-
-    return {
-      fetch: Effect.gen(function* () {
-        const obj = yield* bucket.get("hello.txt");
-        return obj
-          ? HttpServerResponse.text(yield* obj.text())
-          : HttpServerResponse.text("Not found", { status: 404 });
-      }),
-    };
-  }).pipe(Effect.provide(Cloudflare.R2.ReadWriteBucketBinding)),
-);
+    const customerApi = yield* CustomerApi;
+    return { fetch: customerApi.fetch };
+  }).pipe(Effect.provide(BankLive)),
+) {}
 ```
 
-One `ReadWriteBucket(Uploads)` call adds the Worker binding at deploy time and hands back a typed client at runtime. Reach for an operation you didn't bind and the code doesn't compile, so a missing permission shows up in your editor, not as an `AccessDenied` in production.
+There are no Durable Object classes, bindings or IAM policies to write. Each Layer owns the resources and the access it needs, and the type checker rejects a Worker that leaves one of the model's contracts unanswered.
 
 ## Every step proves it works
 
