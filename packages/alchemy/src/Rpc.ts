@@ -761,14 +761,14 @@ const encodeFrames = ({
   head,
   bytes,
   member,
-}: ReturnType<typeof splitValue>): Stream.Stream<Uint8Array, never, any> => {
+}: ReturnType<typeof splitValue>): Stream.Stream<Uint8Array> => {
   const value = Stream.fromIterable([...jsonFrame(head), ...bytes.flatMap(bytesFrame)]);
   if (member === undefined) return value;
-  const elements = (member as Stream.Stream<unknown, unknown, unknown>).pipe(
+  const elements = (member as Stream.Stream<unknown, unknown>).pipe(
     Stream.map((element) =>
       element instanceof Uint8Array ? bytesFrame(element) : jsonFrame(encodeRpcJson(element)),
     ),
-    Stream.catchCause((cause) => Stream.succeed(jsonFrame(encodeStreamErrorMarker(cause)))),
+    Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, jsonFrame, Stream.succeed)),
     Stream.flattenIterable,
   );
   return Stream.concat(value, elements);
@@ -924,11 +924,7 @@ export const framedRequestBody =
     let split: ReturnType<typeof splitValue> | undefined;
     encodeRpcArgs(args, (value) => (split = splitValue(value)).head);
     // The stream's own services were provided where the call was made.
-    return HttpClientRequest.bodyStream(
-      request,
-      encodeFrames(split!) as Stream.Stream<Uint8Array>,
-      FRAMES,
-    );
+    return HttpClientRequest.bodyStream(request, encodeFrames(split!), FRAMES);
   };
 
 /** The arguments a {@link framedRequestBody} carries. */
@@ -1000,11 +996,12 @@ export const answerFramed = (
       ),
     ),
   );
-  const respond = (body: Stream.Stream<Uint8Array, never, unknown>) =>
-    HttpServerResponse.stream(body as Stream.Stream<Uint8Array>, FRAMES);
+  const respond = (body: Stream.Stream<Uint8Array>) => HttpServerResponse.stream(body, FRAMES);
   return options?.early
-    ? Effect.succeed(
-        respond(Stream.concat(Stream.succeed(frameHeader(OPEN_FRAME, 0)), Stream.unwrap(frames))),
+    ? Stream.succeed(frameHeader(OPEN_FRAME, 0)).pipe(
+        Stream.concat(Stream.unwrap(frames)),
+        respond,
+        Effect.succeed,
       )
     : Effect.map(frames, respond);
 };

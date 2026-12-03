@@ -169,12 +169,15 @@ const forward = Effect.fnUntraced(function* (
       (effect) =>
         length === undefined
           ? effect
-          : Effect.provideService(effect, FetchHttpClient.Fetch, ((input, init) =>
-              (provided ?? globalThis.fetch)(input, {
+          : Effect.provideService(effect, FetchHttpClient.Fetch, ((input, init) => {
+              const headers = new Headers(init?.headers);
+              headers.set("content-length", length);
+              return (provided ?? globalThis.fetch)(input, {
                 ...init,
-                headers: { ...init?.headers, "content-length": length },
+                headers,
                 body: withLength(init?.body, Number(length)),
-              })) as typeof globalThis.fetch),
+              });
+            }) as typeof globalThis.fetch),
       Effect.exit,
     );
   if (!Exit.isSuccess(answered)) return text(String(Cause.squash(answered.cause)), 502);
