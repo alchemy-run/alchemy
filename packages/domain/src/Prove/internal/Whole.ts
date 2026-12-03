@@ -826,9 +826,31 @@ export const rows = Effect.fn(function* (
     // The rules are proved together: each is taken to hold before a step along with the
     // others, and one that some step does not keep is taken away from what the rest
     // may assume. What is left when none falls is kept by every step, all at once.
-    const standing = new Set(subject.names);
     const failed = new Map<string, { readonly by: string; readonly why: string }>();
-    for (let fell = true; fell;) {
+    // First each by itself, with what is proved already: most rules need no other, and
+    // one that is kept alone is something the rest may then start from.
+    const alone: Array<string> = [];
+    for (const name of subject.names) {
+      let kept = true;
+      for (const { by, step } of steps) {
+        const why = yield* across(
+          solver,
+          interpreter,
+          subject,
+          name,
+          [name, ...subject.lemmas, ...alone],
+          step,
+        );
+        if (why === undefined) continue;
+        failed.set(name, { by, why });
+        kept = false;
+        break;
+      }
+      if (kept) alone.push(name);
+    }
+    const standing = new Set(subject.names.filter((name) => !alone.includes(name)));
+    // The rest together: each with the others still standing, and with what was kept alone.
+    for (let fell = standing.size > 0; fell;) {
       fell = false;
       // Over the names, not the set: a rule that falls is taken out of it on the way.
       for (const name of subject.names) {
@@ -837,6 +859,7 @@ export const rows = Effect.fn(function* (
           name,
           ...[...standing].filter((other) => other !== name),
           ...subject.lemmas,
+          ...alone,
         ];
         for (const { by, step } of steps) {
           const why = yield* across(solver, interpreter, subject, name, assumed, step);
@@ -851,7 +874,7 @@ export const rows = Effect.fn(function* (
     for (const name of subject.names)
       made.push({
         name,
-        proved: standing.has(name),
+        proved: alone.includes(name) || standing.has(name),
         by: failed.get(name)?.by,
         why: failed.get(name)?.why,
       });
