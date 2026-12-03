@@ -61,6 +61,7 @@ export * from "./StartMetricStreams.ts";
 export * from "./StartMetricStreamsHttp.ts";
 export * from "./StopMetricStreams.ts";
 export * from "./StopMetricStreamsHttp.ts";
+export * from "./Telemetry.ts";
 export * from "./alarmStateChanges.ts";
 export * from "./binding-common.ts";
 export * from "./common.ts";

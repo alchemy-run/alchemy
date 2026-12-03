@@ -45,6 +45,7 @@ import { AwsAuth } from "./AuthProvider.ts";
 import * as AutoScaling from "./AutoScaling/index.ts";
 import * as B2BI from "./B2BI/index.ts";
 import * as Backup from "./Backup/index.ts";
+import * as BackupExternal from "./BackupExternal/index.ts";
 import * as BackupSearch from "./BackupSearch/index.ts";
 import * as Batch from "./Batch/index.ts";
 import * as BCMDataExports from "./BCMDataExports/index.ts";
@@ -60,6 +61,7 @@ import * as CloudHSMV2 from "./CloudHSMV2/index.ts";
 import * as CloudMap from "./CloudMap/index.ts";
 import * as CloudTrail from "./CloudTrail/index.ts";
 import * as CloudWatch from "./CloudWatch/index.ts";
+import * as CloudWatchOmni from "./CloudWatchOmni/index.ts";
 import * as CodeArtifact from "./CodeArtifact/index.ts";
 import * as CodeBuild from "./CodeBuild/index.ts";
 import * as CodeConnections from "./CodeConnections/index.ts";
@@ -372,6 +374,9 @@ export const providers = () =>
         Backup.BackupPlan,
         Backup.BackupSelection,
         Backup.BackupVault,
+        Backup.LocalBackupVault,
+        BackupExternal.Appliance,
+        BackupExternal.ResourceProvider,
         BackupSearch.ExportJob,
         BackupSearch.SearchJob,
         Batch.ComputeEnvironment,
@@ -382,6 +387,7 @@ export const providers = () =>
         Bedrock.AgentAlias,
         Bedrock.DataSource,
         Bedrock.KnowledgeBase,
+        Bedrock.ModelInvocationLogging,
         BedrockAgentCore.BrowserCustom,
         BedrockAgentCore.CodeInterpreter,
         BedrockAgentCore.Gateway,
@@ -428,6 +434,11 @@ export const providers = () =>
         CloudWatch.Dashboard,
         CloudWatch.InsightRule,
         CloudWatch.MetricStream,
+        CloudWatchOmni.Domain,
+        CloudWatchOmni.Experiment,
+        CloudWatchOmni.Lookup,
+        CloudWatchOmni.Slo,
+        CloudWatchOmni.Space,
         CodeArtifact.Domain,
         CodeArtifact.Repository,
         CodeBuild.Project,
@@ -608,6 +619,8 @@ export const providers = () =>
         Glue.Connection,
         Glue.Crawler,
         Glue.Database,
+        Glue.Glossary,
+        Glue.GlossaryTerm,
         Glue.Job,
         Glue.Table,
         Grafana.Workspace,
@@ -844,6 +857,7 @@ export const providers = () =>
         QuickSight.DataSource,
         RAM.Permission,
         RAM.ResourceShare,
+        RDS.Branch,
         RDS.DBCluster,
         RDS.DBClusterEndpoint,
         RDS.DBClusterParameterGroup,
@@ -892,9 +906,11 @@ export const providers = () =>
         S3Control.StorageLensConfiguration,
         S3Files.AccessPoint,
         S3Files.FileSystem,
+        S3Tables.CatalogIntegration,
         S3Tables.TableBucket,
         S3Tables.Namespace,
         S3Tables.Table,
+        S3Tables.StorageLensConfiguration,
         S3Vectors.VectorBucket,
         S3Vectors.Index,
         SageMaker.Model,
@@ -904,6 +920,11 @@ export const providers = () =>
         SageMaker.Cluster,
         SageMaker.ClusterSchedulerConfig,
         SageMaker.ComputeQuota,
+        SageMaker.Leaderboard,
+        SageMaker.LeaderboardCandidate,
+        SageMaker.ModelMonitorConfig,
+        SageMaker.Hub,
+        SageMaker.EvaluationCriteria,
         Scheduler.Schedule,
         Scheduler.ScheduleGroup,
         Schemas.Discoverer,
@@ -1002,6 +1023,7 @@ export const providers = () =>
         XRay.Group,
         XRay.ResourcePolicy,
         XRay.SamplingRule,
+        XRay.TransactionSearch,
       ]),
       (collection) =>
         Effect.map(captureAwsEnvironment, (environment) =>
@@ -1162,6 +1184,11 @@ export const providers = () =>
           flociDual(CloudWatch.Dashboard, () => CloudWatch.DashboardProvider()),
           flociDual(CloudWatch.InsightRule, () => CloudWatch.InsightRuleProvider()),
           flociDual(CloudWatch.MetricStream, () => CloudWatch.MetricStreamProvider()),
+          flociDual(CloudWatchOmni.Domain, () => CloudWatchOmni.DomainProvider()),
+          flociDual(CloudWatchOmni.Experiment, () => CloudWatchOmni.ExperimentProvider()),
+          flociDual(CloudWatchOmni.Lookup, () => CloudWatchOmni.LookupProvider()),
+          flociDual(CloudWatchOmni.Slo, () => CloudWatchOmni.SloProvider()),
+          flociDual(CloudWatchOmni.Space, () => CloudWatchOmni.SpaceProvider()),
           flociDual(CodeArtifact.Domain, () => CodeArtifact.DomainProvider()),
           flociDual(CodeArtifact.Repository, () => CodeArtifact.RepositoryProvider()),
           flociDual(CodeBuild.Project, () => CodeBuild.ProjectProvider()),
@@ -1347,6 +1374,8 @@ export const providers = () =>
           flociDual(Glue.Connection, () => Glue.ConnectionProvider()),
           flociDual(Glue.Crawler, () => Glue.CrawlerProvider()),
           flociDual(Glue.Database, () => Glue.DatabaseProvider()),
+          Glue.GlossaryProvider(),
+          Glue.GlossaryTermProvider(),
           flociDual(Glue.Job, () => Glue.JobProvider()),
           flociDual(Glue.Table, () => Glue.TableProvider()),
           flociDual(Grafana.Workspace, () => Grafana.WorkspaceProvider()),
@@ -1549,6 +1578,7 @@ export const providers = () =>
           flociDual(QuickSight.Dashboard, () => QuickSight.DashboardProvider()),
           flociDual(QuickSight.DataSet, () => QuickSight.DataSetProvider()),
           flociDual(QuickSight.DataSource, () => QuickSight.DataSourceProvider()),
+          flociDual(RDS.Branch, () => RDS.BranchProvider()),
           flociDual(RDS.DBClusterEndpoint, () => RDS.DBClusterEndpointProvider()),
           flociDual(RDS.DBClusterParameterGroup, () => RDS.DBClusterParameterGroupProvider()),
           flociDual(RDS.DBCluster, () => RDS.DBClusterProvider()),
@@ -1630,10 +1660,12 @@ export const providers = () =>
           flociDual(XRay.Group, () => XRay.GroupProvider()),
           flociDual(XRay.ResourcePolicy, () => XRay.ResourcePolicyProvider()),
           flociDual(XRay.SamplingRule, () => XRay.SamplingRuleProvider()),
+          flociDual(XRay.TransactionSearch, () => XRay.TransactionSearchProvider()),
           flociDual(Bedrock.Agent, () => Bedrock.AgentProvider()),
           flociDual(Bedrock.AgentAlias, () => Bedrock.AgentAliasProvider()),
           flociDual(Bedrock.DataSource, () => Bedrock.DataSourceProvider()),
           flociDual(Bedrock.KnowledgeBase, () => Bedrock.KnowledgeBaseProvider()),
+          flociDual(Bedrock.ModelInvocationLogging, () => Bedrock.ModelInvocationLoggingProvider()),
           flociDual(BedrockAgentCore.BrowserCustom, () => BedrockAgentCore.BrowserCustomProvider()),
           flociDual(BedrockAgentCore.CodeInterpreter, () =>
             BedrockAgentCore.CodeInterpreterProvider(),
@@ -1665,6 +1697,11 @@ export const providers = () =>
           flociDual(Backup.BackupVault, () => Backup.BackupVaultProvider()),
           flociDual(Backup.BackupPlan, () => Backup.BackupPlanProvider()),
           flociDual(Backup.BackupSelection, () => Backup.BackupSelectionProvider()),
+          flociDual(Backup.LocalBackupVault, () => Backup.LocalBackupVaultProvider()),
+          flociDual(BackupExternal.Appliance, () => BackupExternal.ApplianceProvider()),
+          flociDual(BackupExternal.ResourceProvider, () =>
+            BackupExternal.ResourceProviderProvider(),
+          ),
           flociDual(BackupSearch.SearchJob, () => BackupSearch.SearchJobProvider()),
           flociDual(BackupSearch.ExportJob, () => BackupSearch.ExportJobProvider()),
           flociDual(BCMDataExports.Export, () => BCMDataExports.ExportProvider()),
@@ -1748,9 +1785,13 @@ export const providers = () =>
           flociDual(LexV2.SlotType, () => LexV2.SlotTypeProvider()),
           flociDual(S3Files.FileSystem, () => S3Files.FileSystemProvider()),
           flociDual(S3Files.AccessPoint, () => S3Files.AccessPointProvider()),
+          S3Tables.CatalogIntegrationProvider(),
           flociDual(S3Tables.TableBucket, () => S3Tables.TableBucketProvider()),
           flociDual(S3Tables.Namespace, () => S3Tables.NamespaceProvider()),
           flociDual(S3Tables.Table, () => S3Tables.TableProvider()),
+          flociDual(S3Tables.StorageLensConfiguration, () =>
+            S3Tables.StorageLensConfigurationProvider(),
+          ),
           flociDual(S3Vectors.VectorBucket, () => S3Vectors.VectorBucketProvider()),
           flociDual(S3Vectors.Index, () => S3Vectors.IndexProvider()),
           flociDual(SageMaker.Model, () => SageMaker.ModelProvider()),
@@ -1762,6 +1803,11 @@ export const providers = () =>
             SageMaker.ClusterSchedulerConfigProvider(),
           ),
           flociDual(SageMaker.ComputeQuota, () => SageMaker.ComputeQuotaProvider()),
+          flociDual(SageMaker.Leaderboard, () => SageMaker.LeaderboardProvider()),
+          flociDual(SageMaker.LeaderboardCandidate, () => SageMaker.LeaderboardCandidateProvider()),
+          flociDual(SageMaker.ModelMonitorConfig, () => SageMaker.ModelMonitorConfigProvider()),
+          flociDual(SageMaker.Hub, () => SageMaker.HubProvider()),
+          flociDual(SageMaker.EvaluationCriteria, () => SageMaker.EvaluationCriteriaProvider()),
           flociDual(Account.AccountName, () => Account.AccountNameProvider()),
           flociDual(Account.AlternateContact, () => Account.AlternateContactProvider()),
           flociDual(Account.ContactInformation, () => Account.ContactInformationProvider()),
