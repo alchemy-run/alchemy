@@ -161,9 +161,9 @@ Every `Domain.decide` span records how its command ended in `domain.outcome`. Yo
 
 ## Follow a flow across traces
 
-Registering a customer opens their account through the `MainAccountProvisioning` policy. The policy runs after the registration commits, so it starts its own trace, linked to the one that caused it.
+Registering a customer opens their account through the `MainAccountProvisioning` policy. The policy runs after the registration commits, and its `Domain.policy MainAccountProvisioning` span continues the registration's trace, under the `Domain.decide Customer.RegisterCustomer` span that recorded `CustomerRegistered`. The account opening and its summary follow below it.
 
-Every span carries `domain.correlation_id`, the id of the first command in the flow. Filter on it to see the registration, the policy and the account opening together.
+Work that runs later or has many causes, like a projection batch or a saga, starts a trace of its own instead, linked to its cause. Every span carries `domain.correlation_id`, the id of the first command in the flow, so filtering on it finds the whole flow across those traces too.
 
 ## Record the amount on every withdrawal
 
@@ -316,7 +316,7 @@ const Main = BrowserHost.mount(Bank, { customerId }, document.getElementById("ro
 Deposit again. The trace now starts in the browser:
 
 ```text
-Deposit                                                  the app ran its Deposit command
+BankApi/DepositMoney                                     the app ran the DepositMoney Command
 └─ DepositMoney                                          the app's bank client made the call
    └─ POST                                               the browser sent the request
       └─ POST                                            the bank's Worker received it

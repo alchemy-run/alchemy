@@ -555,16 +555,20 @@ it.effect("the account keeps its rules", () =>
   Verify.aggregate(Account).pipe(Effect.provide(NodeServices.layer)),
 );
 +
-+it.effect("the bank keeps its rules", () =>
-+  Verify.model(Bank, { apis: [BankApi], story }).pipe(Effect.provide(NodeServices.layer)),
++it.effect(
++  "the bank keeps its rules",
++  () => Verify.model(Bank, { apis: [BankApi], story }).pipe(Effect.provide(NodeServices.layer)),
++  60_000,
 +);
 ```
 
-`Verify.model` proves what it can, then runs every sequence of two commands a client can send through the Api, with the policy reacting, and 200 longer ones picked at random. Given the story runner, it also runs each sequence it finds on the real model.
+`Verify.model` proves what it can, then runs every sequence of two commands a client can send through the Api, with the policy reacting, and 200 longer ones picked at random. Given the story runner, it also runs each sequence it finds on the real model. That takes several seconds, longer than Vitest's default of five, so the test allows a minute.
 
 ```sh
 bun vitest run
 ```
+
+The test passes, and prints nothing. `Verify.render` turns the report `Verify.model` returns into this:
 
 ```text
 Bank: 12 outcomes, 1 policy
