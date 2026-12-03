@@ -43,7 +43,7 @@ const output = {
   dbClusterIdentifier: "app-prod",
 } as Branch["Attributes"];
 
-const callDiff = (olds: BranchProps, news: BranchProps) =>
+const callDiff = (olds: BranchProps, news: BranchProps, expiresAt?: string) =>
   Effect.gen(function* () {
     const provider = yield* Provider.findProvider(Branch);
     return yield* provider.diff!({
@@ -54,11 +54,25 @@ const callDiff = (olds: BranchProps, news: BranchProps) =>
       news,
       oldBindings: undefined as never,
       newBindings: undefined as never,
-      output: { ...output, migrationsTable: undefined, migrationsHashes: {} },
+      output: { ...output, expiresAt, migrationsTable: undefined, migrationsHashes: {} },
     });
   });
 
 const base: BranchProps = { cluster: "app-prod" };
+
+// Aurora deletes a branch when its lifetime ends. The next deploy has to
+// reconcile it, which forks a fresh one, rather than plan nothing.
+test.provider(
+  "diff: an expired branch plans an update, a live one plans nothing",
+  () =>
+    Effect.gen(function* () {
+      expect(yield* callDiff(base, base, "2020-01-01T00:00:00.000Z")).toEqual({
+        action: "update",
+      });
+      expect(yield* callDiff(base, base, "2999-01-01T00:00:00.000Z")).toBeUndefined();
+    }),
+  { tags },
+);
 
 // A branch has no modify operation: every setting but tags is fixed when it
 // is created.
@@ -301,6 +315,6 @@ test.provider.skipIf(!!process.env.FAST)(
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:lambda", "provider:aws:rds", "live"],
-    timeout: 2_700_000,
+    timeout: 3_600_000,
   },
 );

@@ -212,7 +212,7 @@ export interface AuroraProps {
    * Lambda inside the VPC.
    * @default "data-api" when `dataApi` is enabled, otherwise "direct"
    */
-  migrationsTransport?: MigrationsTransport;
+  migrationsTransport?: Input<MigrationsTransport>;
   /**
    * Backup retention period (e.g. `"7 days"`), forwarded to the cluster.
    */

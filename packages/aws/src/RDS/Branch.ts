@@ -15,6 +15,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import { toWireSeconds } from "alchemy/Util/Duration";
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -512,6 +513,14 @@ export const BranchProvider = () =>
                   newCluster === output.dbClusterIdentifier,
               } as const;
             }
+          }
+          // Aurora deleted the branch when its lifetime ended: reconcile
+          // forks a fresh one under the same name.
+          if (
+            output?.expiresAt !== undefined &&
+            Date.parse(output.expiresAt) <= (yield* Clock.currentTimeMillis)
+          ) {
+            return { action: "update" } as const;
           }
           if (yield* diffMigrations({ news, output })) {
             return { action: "update" } as const;
