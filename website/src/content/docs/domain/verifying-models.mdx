@@ -268,15 +268,15 @@ Proved: for every state and every input, after any number of commands
   ✓ Account.OnlyAnAgentChangesTheOwner
   ✓ RegisterCustomer.TheNameGoesToWhoRegistered
   ✓ RegisterCustomer.OnlyAFreeNameIsClaimed
+  ✓ Bank.NoTransferLeftPending
   ✓ Bank.LedgerIsGivenEveryDeposit
   ✓ Bank.AClaimedNameBelongsToItsCustomer
   ✓ Bank.ARegisteredCustomerHoldsTheirName
+  ✓ Bank.EveryTransferEnds  in the end, once nothing is left to come due
 
 Checked: in every sequence of up to 2 commands through CustomerApi, SupportApi, with each event delivered twice, each reaction also run behind the others that wait, each step of a saga run twice, every answer FraudCheck can give
 10,876 sequences, 3,673 states, 25 not run further: each left the model as an earlier one did
   ✓ Bank.TransfersLoseNoMoney
-  ✓ Bank.NoTransferLeftPending
-  ✓ Bank.EveryTransferEnds  holds at the end of the 2,334 sequences that ran their course
 
 Reached: a sequence of commands gets there
   ✓ Bank.AnAccountHoldsMoney
@@ -362,9 +362,13 @@ A rule is also searched when it reads an item by its place, and when some step d
 ```text
   ✓ Bank.TransfersLoseNoMoney
       not proved for Account.DebitTransfer: it can break the rule from a model the rules allow
-  ✓ Bank.NoTransferLeftPending
-      not proved for Transfer.RequestTransfer: it can break the rule from a model the rules allow
 ```
+
+A rule about each instance of one aggregate has another way to be proved, where a saga or a policy is what keeps it. The bank's `NoTransferLeftPending` is one: requesting a transfer leaves it `Pending`, and it is the saga that completes or fails it.
+
+One transfer is then searched among any others. Callers send commands to it alone. Every account its saga reaches is in any state the account's rules allow, and is any state again at the next command, so whatever the rest of the bank does to an account is covered. A model with few states stops leaving new ones, and what was seen of the one transfer is all any transfer does.
+
+That stands for every transfer only where nothing but a transfer's own reactions writes to it. A policy that sends to the aggregate has to react to it, no decision may read it, and a reaction has to keep to the instance whose event started it. Where one does not, the rule is searched as before.
 
 To have such a rule proved, say where the money is between the steps. Each step is then a decision that moves it and records that it moved, together:
 
@@ -962,7 +966,7 @@ Relations are proved together: each proof takes every relation to hold before th
 
 Arithmetic on numbers that may not be whole isn't proved. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. Code that adds, subtracts or multiplies such numbers is reported as not supported. Keep money in whole cents, which is exact.
 
-`eventually` is checked on the sequences that run their course. It is proved for all of them in one case: the rule says one thing of each instance, the model has no saga, decision or view, and no policy sends or schedules a command for another instance than the one whose event it reacted to. One instance by itself is then run until it has nothing new to do, and what it does is all any of them does.
+`eventually` is checked on the sequences that run their course. It is proved for all of them where the rule says one thing of each instance and one instance stands for every one. That is so where the model has no saga, decision or view and no policy sends or schedules a command for another instance than the one whose event it reacted to: one instance by itself is run until it has nothing new to do. It is also so where only an instance's own reactions write to it: one instance is run among any others, as an invariant is.
 
 What a projection writes isn't checked, nor what a stream or a query gives. A rule can say what a projection is given, and a story runs its handler, but nothing compares the table it writes with the model. Test that with [stories](/domain/testing-models).
 

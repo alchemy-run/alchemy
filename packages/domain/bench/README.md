@@ -20,11 +20,14 @@ It proves:
 - a model invariant that says one thing of each instance of one aggregate, from its id and state alone;
 - a model invariant that counts or adds up over every instance and the events they recorded;
 - a model invariant about a view's keys or a projection's rows, and one that finds an instance among all the others;
-- a model invariant only a policy's reaction keeps, where the model has no saga.
+- a model invariant only a policy's reaction keeps, where the model has no saga;
+- a rule about each instance of one aggregate that a saga or a policy keeps, and what holds of each in the end.
 
 A model's invariants are proved together, each with the others, and each step has to keep them.
 
-On the example bank that is 11 of 16 rules, in under two seconds.
+The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. On the bank it runs 15,741 sequences in about twenty seconds.
+
+On the example bank 14 of 16 rules are proved.
 
 ## A search holds up to a number of commands
 
@@ -72,14 +75,14 @@ For each of thirteen fixture models and the example bank:
 
 | | |
 | --- | --- |
-| Rules proved, of the 31 a proof could be had of | 27 |
-| Rules settled, of 42 | 29 |
+| Rules proved, of the 31 a proof could be had of | 30 |
+| Rules settled, of 42 | 30 |
 | Rules a search broke, as written to | 8 |
-| Rules true, and checked only to a depth | 3 |
+| Rules true, and checked only to a depth | 1 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
 | Reach | 129 of 140 |
 
-The three rules that are true and checked only to a depth are the gap, and all are the bank's: no transfer loses money, none is left pending, and every transfer ends. A deeper search will not close them. Each holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in.
+The one rule that is true and checked only to a depth is the bank's: no transfer loses money. A deeper search will not close it. It holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in. And it is a sum over every account, so one instance does not stand for all.
 
 ## What keeps a merge honest
 
