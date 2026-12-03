@@ -36,7 +36,7 @@ const outside: InstanceStorage = {
 
 /**
  * Keep a harness's conversations in the database behind the Effect Cluster
- * entity that yields it (`AICluster.ProcessSessions`): Pi's tables in the
+ * entity that yields it (`AICluster.EntitySessions`): Pi's tables in the
  * Durable Object's SQLite on `ClusterCloudflare.DurableObjectPool`, and in
  * the cluster's Postgres on every other pool, beside the entity's rows. The
  * conversations follow the entity to whichever runner holds its shard, and
@@ -49,7 +49,7 @@ const outside: InstanceStorage = {
  *   Layer.provide(Layer.mergeAll(PiCluster.EntityStorage, SmartLive)),
  * );
  *
- * export default AICluster.ProcessSessions(
+ * export default AICluster.EntitySessions(
  *   "Sessions",
  *   { main: import.meta.url, pool: Default },
  *   EngineerLive.pipe(Layer.provide(Harness)),

@@ -20,7 +20,7 @@ export {
   type ExtensionImpl,
   type ExtensionSpec,
 } from "./Extension.ts";
-export { MemoryStorage, SqliteFile, Storage, type InstanceStorage } from "./Storage.ts";
+export { MemoryStorage, SqliteFileStorage, Storage, type InstanceStorage } from "./Storage.ts";
 export type { AnyTool, ToolRef } from "./Tool.ts";
 export type {
   Agent,

@@ -27,6 +27,11 @@ export class VpcEndpointUnexpectedResponse extends Data.TaggedError(
   readonly cause?: unknown;
 }> {}
 
+export class AdoptedVpcEndpointNotFound extends Data.TaggedError("AdoptedVpcEndpointNotFound")<{
+  readonly message: string;
+  readonly vpcEndpointId: string;
+}> {}
+
 export type VpcEndpointId<ID extends string = string> = `vpce-${ID}`;
 export const VpcEndpointId = <ID extends string>(id: ID): ID & VpcEndpointId<ID> =>
   `vpce-${id}` as ID & VpcEndpointId<ID>;
@@ -35,6 +40,17 @@ export type VpcEndpointArn =
   `arn:${Partition}:ec2:${RegionID}:${AccountID}:vpc-endpoint/${VpcEndpointId}`;
 
 export interface VpcEndpointProps {
+  /**
+   * ID of an existing VPC endpoint to adopt, e.g. one created by another
+   * tool or in the console. The first deploy takes over this endpoint instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedVpcEndpointNotFound` rather than creating a new
+   * endpoint. Pointing at a different endpoint later replaces with that one.
+   * A change that replaces the endpoint (such as `serviceName`) creates a
+   * new endpoint as usual.
+   */
+  vpcEndpointId?: string;
+
   /**
    * The VPC to create the endpoint in.
    */
@@ -461,12 +477,20 @@ export const VpcEndpointProvider = () =>
           return yield* toAttrs(match);
         }),
 
-        read: Effect.fn(function* ({ output }) {
-          if (!output) return undefined;
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          // An endpoint named by `vpcEndpointId` is adopted on purpose. A
+          // replacement whose pin is the generation being replaced creates a
+          // new endpoint.
+          const adopting =
+            output === undefined &&
+            olds?.vpcEndpointId !== undefined &&
+            olds.vpcEndpointId !== previous?.vpcEndpointId;
+          const trackedId = output?.vpcEndpointId ?? (adopting ? olds?.vpcEndpointId : undefined);
+          if (!trackedId) return undefined;
           // No consistency retry here: an endpoint deleted out-of-band should
           // read as missing immediately, not after a retry window.
           const lookup = yield* ec2
-            .describeVpcEndpoints({ VpcEndpointIds: [output.vpcEndpointId] })
+            .describeVpcEndpoints({ VpcEndpointIds: [trackedId] })
             .pipe(
               Effect.catchTag("InvalidVpcEndpointId.NotFound", () =>
                 Effect.succeed({ VpcEndpoints: [] }),
@@ -474,6 +498,12 @@ export const VpcEndpointProvider = () =>
             );
           const ep = lookup.VpcEndpoints?.[0];
           if (!ep || ep.State === "deleted" || ep.State === "deleting") {
+            if (adopting) {
+              return yield* new AdoptedVpcEndpointNotFound({
+                message: `VPC endpoint '${trackedId}' does not exist.`,
+                vpcEndpointId: trackedId,
+              });
+            }
             return undefined;
           }
           return yield* toAttrs(ep);
@@ -495,8 +525,17 @@ export const VpcEndpointProvider = () =>
             return yield* Effect.forEach(endpoints, (ep) => toAttrs(ep));
           }),
 
-        diff: Effect.fn(function* ({ news, olds }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
+          // Pointing `vpcEndpointId` at an endpoint this resource doesn't
+          // track adopts it as a replacement.
+          if (
+            news.vpcEndpointId !== undefined &&
+            news.vpcEndpointId !== olds.vpcEndpointId &&
+            news.vpcEndpointId !== output?.vpcEndpointId
+          ) {
+            return { action: "replace" };
+          }
           // Core properties require replacement
           if (
             news.vpcId !== olds.vpcId ||

@@ -29,12 +29,27 @@ export class VpcUnexpectedResponse extends Data.TaggedError("VpcUnexpectedRespon
   readonly cause?: unknown;
 }> {}
 
+export class AdoptedVpcNotFound extends Data.TaggedError("AdoptedVpcNotFound")<{
+  readonly message: string;
+  readonly vpcId: string;
+}> {}
+
 export type VpcId = `vpc-${string}`;
 export const VpcId = <const S extends string>(value: S): S & VpcId => value as S & VpcId;
 
 export type VpcArn = `arn:${Partition}:ec2:${RegionID}:${AccountID}:vpc/${VpcId}`;
 
 export interface VpcProps {
+  /**
+   * ID of an existing VPC to adopt, e.g. one created by another tool or in
+   * the console. The first deploy takes over this VPC instead of creating
+   * one, and destroying the stack deletes it. A VPC id that does not exist
+   * fails with `AdoptedVpcNotFound` rather than creating a new VPC.
+   * Pointing at a different VPC later replaces with that one. A change that
+   * replaces the VPC (such as `cidrBlock`) creates a new VPC as usual.
+   */
+  vpcId?: string;
+
   /**
    * The IPv4 network range for the VPC, in CIDR notation.
    * Required unless using IPAM.
@@ -345,6 +360,35 @@ export type VpcLookup =
  * `alchemy::stage`, `alchemy::id`), which brand the VPC as managed by your
  * stack. The `Name` tag is what surfaces in the EC2 console.
  *
+ * ### Adopting an existing network
+ * To manage a network another tool created, pass its ids. The first deploy
+ * takes the resources over instead of creating new ones, and from then on
+ * they're managed (and deleted on destroy) like any other. `Subnet`,
+ * `RouteTable`, `InternetGateway`, `SecurityGroup` and `VpcEndpoint` take
+ * `subnetId`, `routeTableId`, `internetGatewayId`, `groupId` and
+ * `vpcEndpointId` the same way.
+ *
+ * **Example:** Adopt a VPC and its subnet
+ * ```typescript
+ * const vpc = yield* AWS.EC2.Vpc("Network", {
+ *   vpcId: "vpc-0abc1234def567890",
+ *   cidrBlock: "10.0.0.0/16",
+ *   enableDnsHostnames: true,
+ *   tags: { "kubernetes.io/cluster/prod": "shared" },
+ * });
+ *
+ * const subnet = yield* AWS.EC2.Subnet("Private", {
+ *   subnetId: "subnet-0abc1234def567890",
+ *   vpcId: vpc.vpcId,
+ *   cidrBlock: "10.0.1.0/24",
+ * });
+ * ```
+ *
+ * Declare the settings the network already has: props you leave out
+ * converge to their defaults, and tags not listed in `tags` are removed.
+ * A change that can't be made in place (such as `cidrBlock`) replaces the
+ * adopted VPC with a new one, like any other VPC.
+ *
  * ### Looking up an existing VPC
  * `Vpc.lookup` references a VPC Alchemy doesn't manage (created in the
  * console or by another stack), found by `vpcId`, its `Name` tag, or `isDefault: true` for the
@@ -486,24 +530,47 @@ export const VpcProvider = () =>
             ...(yield* readDnsAttributes(match.VpcId)),
           };
         }),
-        read: Effect.fn(function* ({ id, instanceId, output }) {
+        read: Effect.fn(function* ({ id, instanceId, olds, output, previous }) {
           const { accountId, region } = yield* AWSEnvironment.current;
-          const vpc = output?.vpcId
+          // A VPC named by `vpcId` is adopted on purpose: the id is the
+          // consent, so it reads as ours whatever its tags say. A replacement
+          // whose pin is the generation being replaced creates a new VPC.
+          const adopting =
+            output === undefined && olds?.vpcId !== undefined && olds.vpcId !== previous?.vpcId;
+          const trackedId = output?.vpcId ?? (adopting ? olds?.vpcId : undefined);
+          const vpc = trackedId
             ? (yield* ec2
-                .describeVpcs({ VpcIds: [output.vpcId] })
+                .describeVpcs({ VpcIds: [trackedId] })
                 .pipe(Effect.catchTag("InvalidVpcID.NotFound", () => Effect.succeed({ Vpcs: [] }))))
                 .Vpcs?.[0]
             : yield* findVpcByInstanceTags(id, instanceId);
-          if (!vpc?.VpcId) return undefined;
+          if (!vpc?.VpcId) {
+            if (adopting) {
+              return yield* new AdoptedVpcNotFound({
+                message: `VPC '${trackedId}' does not exist.`,
+                vpcId: trackedId!,
+              });
+            }
+            return undefined;
+          }
           const tags = tagsFromVpc(vpc);
           const attrs = {
             ...vpcToAttributes(vpc, region, accountId, tags),
             ...(yield* readDnsAttributes(vpc.VpcId)),
           };
-          return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
+          return adopting || (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
-        diff: Effect.fn(function* ({ news, olds }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
+          // Pointing `vpcId` at a VPC this resource doesn't track adopts it
+          // as a replacement.
+          if (
+            news.vpcId !== undefined &&
+            news.vpcId !== olds.vpcId &&
+            news.vpcId !== output?.vpcId
+          ) {
+            return { action: "replace" };
+          }
           if (
             somePropsAreDifferent(olds, news, [
               "cidrBlock",

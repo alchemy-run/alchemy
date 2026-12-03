@@ -6,7 +6,7 @@
 import { layerObjectHost, type ObjectHostOptions } from "@alchemy.run/effect-cluster/ObjectHost";
 import type { Providers } from "@alchemy.run/effect-cluster/Providers";
 import * as Layer from "effect/Layer";
-import { layerObjects } from "../Host.ts";
+import { ObjectSessions } from "../Host.ts";
 
 /**
  * Host a process on Effect Cluster: each session an entity id of one
@@ -21,7 +21,7 @@ import { layerObjects } from "../Host.ts";
  * Export it as the file's default: the pool's runners load that to run the
  * sessions, and whatever serves the app imports it and provides it.
  *
- * It is `AI.layerObjects` on `Cluster.layerObjectHost`. Write those two out
+ * It is `AI.ObjectSessions` on `Cluster.layerObjectHost`. Write those two out
  * to put a Domain model on the same host.
  *
  * ### Hosting a process on Effect Cluster
@@ -37,7 +37,7 @@ import { layerObjects } from "../Host.ts";
  * export const Database = ClusterDocker.Database("Cluster");
  * const Default = ClusterDocker.SwarmPool("Default").pipe(Layer.provide(Database));
  *
- * export default AICluster.ProcessSessions(
+ * export default AICluster.EntitySessions(
  *   "Sessions",
  *   { main: import.meta.url, pool: Default },
  *   EngineerLive.pipe(Layer.provide(Harness)),
@@ -46,10 +46,10 @@ import { layerObjects } from "../Host.ts";
  *
  * @layer
  */
-export const ProcessSessions = <A, E, R, PoolReq>(
+export const EntitySessions = <A, E, R, PoolReq>(
   /** The entity that holds the sessions: its type in the cluster. */
   name: string,
   props: ObjectHostOptions<PoolReq>,
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, Exclude<R, A> | PoolReq | Providers> =>
-  layerObjects(layer).pipe(Layer.provide(layerObjectHost(name, props)));
+  ObjectSessions(layer).pipe(Layer.provide(layerObjectHost(name, props)));
