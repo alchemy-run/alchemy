@@ -57,7 +57,7 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 ` {}
 ```
 
-The model reads the mention as `git push https://github.com/acme/app`, and runs `git clone` and `git push` on that URL with its shell. The GitHub token is never in the sandbox: git's requests go through a [gateway](/infrastructure-as-effects/sandbox-gateway#an-agents-sandbox) that adds it.
+The model reads the mention as `git push https://github.com/acme/app`, and runs `git clone` and `git push` on that URL with its shell. The GitHub token is never in the sandbox: git's requests go through a [gateway](/ai/sandbox-gateway#an-agents-sandbox) that adds it.
 
 `Engineer` now requires `GitHub.PushRepository`'s Layer and `AI.Sandboxes`. A process that doesn't mention the binding gets nothing: its sessions' sandboxes can't reach the repository.
 

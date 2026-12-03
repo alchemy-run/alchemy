@@ -63,7 +63,7 @@ A model with a shell runs `git`, not your tool. To let a session's sandbox push 
 `
 ```
 
-Every command of that process's sessions then runs with what the binding gives: for git, configuration in the command's environment that sends the repository's GitHub URL through a [gateway](/infrastructure-as-effects/sandbox-gateway#an-agents-sandbox). It is read again for each command, a tool's own `sandbox.exec` included, and nothing is written to the sandbox's disk.
+Every command of that process's sessions then runs with what the binding gives: for git, configuration in the command's environment that sends the repository's GitHub URL through a [gateway](/ai/sandbox-gateway#an-agents-sandbox). It is read again for each command, a tool's own `sandbox.exec` included, and nothing is written to the sandbox's disk.
 
 ## Say where sandboxes run
 

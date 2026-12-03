@@ -28,7 +28,7 @@ export default class Api extends Archil.Sandbox<Api>()(
 
 `Api` is a program Alchemy runs in an Archil sandbox of its own, at a public URL. Bound to `Golden`, every sandbox this client creates is a fork of it: its memory and disk, with the repository already cloned.
 
-`Gateway.Unprotected` (from `alchemy/Gateway`) lets the binding's API key live in the sandbox, which is fine while the sandbox runs only this program. For a sandbox that runs code you don't trust, give it a [gateway](/infrastructure-as-effects/sandbox-gateway) instead, and the deploy fails if you provide neither.
+`Gateway.Unprotected` (from `alchemy/Gateway`) lets the binding's API key live in the sandbox, which is fine while the sandbox runs only this program. For a sandbox that runs code you don't trust, give it a [gateway](/ai/sandbox-gateway) instead, and the deploy fails if you provide neither.
 
 ## Run a command in a fresh fork
 

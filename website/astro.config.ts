@@ -257,6 +257,7 @@ function markdownContentOverride(): StarlightPlugin {
 export default defineConfig({
   site: "https://alchemy.run",
   redirects: {
+    "/infrastructure-as-effects/sandbox-gateway": "/ai/sandbox-gateway",
     "/infrastructure-as-effects": "/what-is-alchemy",
     "/cli/login": "/cli/profile",
     "/drizzle": "/sql",
@@ -391,10 +392,6 @@ export default defineConfig({
                   link: "/infrastructure-as-effects/identity-federation",
                 },
                 { label: "Layers", link: "/infrastructure-as-effects/layers" },
-                {
-                  label: "Sandbox gateways",
-                  link: "/infrastructure-as-effects/sandbox-gateway",
-                },
                 {
                   label: "Event Sources",
                   link: "/infrastructure-as-effects/event-sources",
@@ -2562,6 +2559,7 @@ export default defineConfig({
               label: "Sandboxes",
               items: [
                 { label: "Sandbox platforms", link: "/ai/sandbox-platforms" },
+                { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
             },

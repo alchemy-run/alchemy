@@ -36,7 +36,7 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 
 Provide `GitHub.PushRepositoryHttp` over a `SandboxGateway` Layer, and an `AI.Sandboxes` Layer.
 
-More: [Mention a binding](https://alchemy.run/ai/processes#mention-a-binding), [An agent's sandbox](https://alchemy.run/infrastructure-as-effects/sandbox-gateway#an-agents-sandbox).
+More: [Mention a binding](https://alchemy.run/ai/processes#mention-a-binding), [An agent's sandbox](https://alchemy.run/ai/sandbox-gateway#an-agents-sandbox).
 
 ## Sessions
 
