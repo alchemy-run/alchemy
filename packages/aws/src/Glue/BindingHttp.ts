@@ -236,9 +236,10 @@ export const makeGlueTableHttpBinding = <
 
 /**
  * Build the impl Effect for an account-level Glue operation (the lineage
- * graph). The deploy-time half grants `actions` on `*`: lineage nodes are
- * addressed by identifiers that are runtime data, not by an ARN the stack
- * knows at deploy time.
+ * graph, the catalog discovery mode). The deploy-time half grants `actions`
+ * on `*`: these act on account settings, or on lineage nodes addressed by
+ * identifiers that are runtime data, never on an ARN the stack knows at
+ * deploy time.
  */
 export const makeGlueAccountHttpBinding = <I, A, E, R>(options: {
   /** Fully-qualified binding tag, e.g. `AWS.Glue.PostLineageEvent`. */
@@ -264,8 +265,8 @@ export const makeGlueAccountHttpBinding = <I, A, E, R>(options: {
           ],
         });
       }
-      return Effect.fn(options.tag)(function* (request: I) {
-        return yield* op(request);
+      return Effect.fn(options.tag)(function* (request?: I) {
+        return yield* op((request ?? {}) as I);
       });
     });
   });
@@ -306,8 +307,10 @@ export const makeGlueSystemTableHttpBinding = <
           ],
         });
       }
-      return Effect.fn(`${options.tag}(${table.LogicalId})`)(function* () {
-        return yield* op({ SystemTableType: yield* SystemTableType } as I);
+      return Effect.fn(`${options.tag}(${table.LogicalId})`)(function* (
+        request?: Omit<I, "SystemTableType">,
+      ) {
+        return yield* op({ ...request, SystemTableType: yield* SystemTableType } as I);
       });
     });
   });

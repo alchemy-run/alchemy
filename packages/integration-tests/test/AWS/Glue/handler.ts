@@ -144,6 +144,9 @@ export default GlueTestFunction.make(
     const postLineageEvent = yield* Glue.PostLineageEvent();
     const getLineageNode = yield* Glue.GetLineageNode();
     const getSystemTable = yield* Glue.GetSystemTable(sessions);
+    const updateSystemTable = yield* Glue.UpdateSystemTable(sessions);
+    const getCatalogDiscovery = yield* Glue.GetCatalogDiscovery();
+    const putCatalogDiscovery = yield* Glue.PutCatalogDiscovery();
     // Glossary bindings. One term is declared; the others are made at runtime.
     const glossary = yield* Glue.Glossary("BindingsGlossary", {
       description: "What the bindings fixture's words mean.",
@@ -192,6 +195,9 @@ export default GlueTestFunction.make(
       postLineageEvent,
       getLineageNode,
       getSystemTable,
+      updateSystemTable,
+      getCatalogDiscovery,
+      putCatalogDiscovery,
       searchAssets,
     };
 
@@ -431,6 +437,33 @@ export default GlueTestFunction.make(
           });
         }
 
+        // UpdateSystemTable turns the bound table on again (it already is,
+        // so nothing changes) and sends an unknown action for the typed
+        // InvalidInputException: proves the op, its grant and the injected
+        // type.
+        if (request.method === "POST" && pathname === "/system-table") {
+          yield* updateSystemTable({ Action: "ENABLE" });
+          const unknown = yield* updateSystemTable({ Action: "PAUSE" }).pipe(
+            Effect.map(() => "accepted" as const),
+            Effect.catchTag("InvalidInputException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ unknown });
+        }
+
+        // GetCatalogDiscovery reads the account's mode, and
+        // PutCatalogDiscovery puts the same mode back, which Glue treats as
+        // no change: proves both ops and their grants without flipping the
+        // account setting.
+        if (request.method === "POST" && pathname === "/catalog-discovery") {
+          const before = yield* getCatalogDiscovery();
+          const put = yield* putCatalogDiscovery({ Mode: before.Mode ?? "OPTED_OUT" });
+          return yield* HttpServerResponse.json({
+            before: before.Mode ?? "OPTED_OUT",
+            after: put.Mode,
+            errors: (put.Errors ?? []).length,
+          });
+        }
+
         if (request.method === "GET" && pathname === "/glossary") {
           const glossary = yield* getGlossary();
           const declared = yield* getGlossaryTerm({ Identifier: yield* declaredTermId });
@@ -521,6 +554,9 @@ export default GlueTestFunction.make(
         Glue.PostLineageEventHttp,
         Glue.GetLineageNodeHttp,
         Glue.GetSystemTableHttp,
+        Glue.UpdateSystemTableHttp,
+        Glue.GetCatalogDiscoveryHttp,
+        Glue.PutCatalogDiscoveryHttp,
         Glue.SearchAssetsHttp,
       ),
     ),

@@ -128,10 +128,10 @@ describe.sequential(
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
     describe("binding registration", () => {
-      test.provider("all thirty-one capabilities initialize in the runtime", () =>
+      test.provider("all thirty-four capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(31);
+          expect(response.bound).toHaveLength(34);
         }),
       );
     });
@@ -347,6 +347,44 @@ describe.sequential(
           expect(response.status).toBe("ACTIVE");
           expect(response.tableArn).toContain(":bucket/aws-glue/table/");
         }),
+      );
+    });
+
+    describe("UpdateSystemTable", () => {
+      test.provider("turns the bound system table on again and types an unknown action", () =>
+        Effect.gen(function* () {
+          const response = (yield* postJson("/system-table")) as { unknown: string };
+          expect(response.unknown).toBe("InvalidInputException");
+          // Turning on a table that is already on leaves it publishing.
+          const settled = (yield* getJson("/system-table").pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("3 seconds"),
+              until: (r) => (r as { status?: string }).status === "ACTIVE",
+              times: 15,
+            }),
+          )) as { status: string };
+          expect(settled.status).toBe("ACTIVE");
+        }),
+      );
+    });
+
+    describe("GetCatalogDiscovery / PutCatalogDiscovery", () => {
+      test.provider(
+        "reads the account's mode and puts it back unchanged",
+        () =>
+          Effect.gen(function* () {
+            const response = (yield* postJson("/catalog-discovery")) as {
+              before: string;
+              after: string;
+              errors: number;
+            };
+            expect(["OPTED_IN", "OPTED_OUT"]).toContain(response.before);
+            expect(response.after).toBe(response.before);
+            expect(response.errors).toBe(0);
+          }),
+        // The mode is one setting per account, shared with
+        // CatalogDiscovery.test.ts.
+        { exclusive: "aws:glue-catalog-discovery" },
       );
     });
 
