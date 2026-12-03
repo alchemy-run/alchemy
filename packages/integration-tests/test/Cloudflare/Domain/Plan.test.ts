@@ -141,10 +141,10 @@ describe(
                 ),
             );
           expect(yield* backfills(Worker)).toEqual({ "Counters.DomainBackfill": "none" });
-          expect(yield* backfills(EuWorker)).toEqual({ "Counters.DomainBackfillEu": "eu" });
+          expect(yield* backfills(EuWorker)).toEqual({ "Counters.DomainBackfill": "eu" });
           // Each model's backfill follows its own platform's jurisdiction.
           expect(yield* backfills(MixedWorker)).toEqual({
-            "Billing.DomainBackfillEu": "eu",
+            "Billing.DomainBackfill": "eu",
             "Audit.DomainBackfill": "none",
           });
           yield* stack.destroy();

@@ -328,12 +328,7 @@ const BackfillLive = () =>
 
       for (let poll = 0; ; poll++) {
         const elapsed = (yield* Clock.currentTimeMillis) - started;
-        const status =
-          poll % PROGRESS_EVERY === 0
-            ? yield* instance(id).pipe(
-                Effect.catchTag("InstanceNotFound", () => Effect.succeed(undefined)),
-              )
-            : undefined;
+        const status = poll % PROGRESS_EVERY === 0 ? yield* instance(id) : undefined;
         const current =
           status ??
           (yield* workflows
@@ -343,28 +338,7 @@ const BackfillLive = () =>
               instanceId: id,
               simple: true,
             })
-            .pipe(
-              Effect.retry(retryInternal),
-              Effect.catchTag("InstanceNotFound", () => Effect.succeed(undefined)),
-            ));
-        // Lost: a Workflow deleted and created again under the same name moments before
-        // (a model that switched jurisdiction and back) drops instances started on it.
-        // The runs are unaffected: a new instance waits on them, from where they are.
-        if (current === undefined) {
-          if (attempt >= MAX_RESTARTS)
-            return yield* new BackfillFailed({
-              message: `The backfill of ${label} lost its Workflow instance ${MAX_RESTARTS + 1} times. Deploy again to wait on it.`,
-              instanceId: id,
-              status: "unknown",
-            });
-          yield* Effect.logWarning(
-            `Backfill of ${label}: Workflow instance ${id} was lost; starting another`,
-          );
-          attempt += 1;
-          yield* Effect.sleep(RESTART_DELAY);
-          id = yield* start(attempt);
-          continue;
-        }
+            .pipe(Effect.retry(retryInternal)));
         if (status !== undefined) progress = progressOf(status.steps ?? []) ?? progress;
 
         if (current.status === "complete") {

@@ -79,16 +79,17 @@ test.provider(
       yield* waitForPlatform(url, "eu");
       yield* roundTrip(url);
       // Its backfill Workflow is in the jurisdiction too (#3321).
-      expect(
-        yield* workflowJurisdictions(scriptName, { "Counters.DomainBackfillEu": "eu" }),
-      ).toEqual({ "Counters.DomainBackfillEu": "eu" });
+      expect(yield* workflowJurisdictions(scriptName, { "Counters.DomainBackfill": "eu" })).toEqual(
+        { "Counters.DomainBackfill": "eu" },
+      );
 
       yield* deploy(UnrestrictedWorker);
       yield* waitForPlatform(url, "unrestricted");
       // Until every isolate runs the new code, a read can still reach the other jurisdiction.
       expect(yield* stateOf(url, 0)).toEqual({ total: 0 });
-      // Cloudflare fixes a Workflow's jurisdiction: the platform has a backfill Workflow
-      // of its own, and the deploy deleted the EU one.
+      // Cloudflare fixes a Workflow's jurisdiction: the deploy replaced the backfill
+      // Workflow under a new name. Switching back replaces it again, and its run
+      // completes on a Workflow no deploy deleted moments before.
       expect(
         yield* workflowJurisdictions(scriptName, { "Counters.DomainBackfill": "none" }),
       ).toEqual({ "Counters.DomainBackfill": "none" });

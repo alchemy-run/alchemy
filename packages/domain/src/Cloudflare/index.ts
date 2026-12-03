@@ -76,12 +76,7 @@ import {
 } from "./DomainClass.ts";
 import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
-import {
-  DeployVersion,
-  jurisdictionSuffix,
-  migrationWorkflowClass,
-  workflowJurisdictionOf,
-} from "./Version.ts";
+import { DeployVersion, migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 
 export type { Retention } from "../DurableObjects.ts";
 
@@ -473,13 +468,8 @@ const cloudflareHost = (
         // waits until every one is complete. Reconciliation starts it and waits.
         backfill: ({ modelName }, plansOf) =>
           Effect.gen(function* () {
-            // One per jurisdiction, `Billing.DomainBackfillEu`: see `jurisdictionSuffix`.
-            const backfillName = named(
-              modelName,
-              `DomainBackfill${jurisdictionSuffix(placement.jurisdiction)}`,
-            );
             const backfill = yield* Workflow(
-              backfillName,
+              named(modelName, "DomainBackfill"),
               // Its steps' outputs name keys, in the errors a run reports.
               { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
               Effect.succeed(
@@ -847,7 +837,7 @@ export interface DurableObjectsOptions {
    * jurisdiction too (`"fedramp"` for `"fedramp-high"`, which Cloudflare
    * Workflows don't have). A Worker has one per jurisdiction its models are
    * in. The model's backfill Workflow, whose progress can name keys in the
-   * errors it reports, is the jurisdiction's too (`Billing.DomainBackfillEu`).
+   * errors it reports, is in the jurisdiction too.
    *
    * Like a D1 database, R2 bucket or Queue declared with a jurisdiction, it is
    * enforced when deployed and not emulated in `alchemy dev`: local workerd
