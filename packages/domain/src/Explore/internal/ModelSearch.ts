@@ -135,6 +135,8 @@ export interface Found {
    * one of as many commands did: what follows one follows the other.
    */
   readonly merged: number;
+  /** A policy sent or scheduled a command for another instance than the one whose event it reacted to. */
+  readonly crossed: boolean;
   /** For a worker: what its share of the longest sequences came to. */
   readonly shared?: Shared;
   /**
@@ -196,6 +198,14 @@ export interface Found {
   readonly eventually: ReadonlyArray<{
     readonly name: string;
     readonly broken: Story | undefined;
+    /**
+     * It holds in the end of every sequence, on any number of instances: the
+     * search ran every sequence of any length, the rule says one thing of
+     * each instance, and no instance has anything to do with another.
+     */
+    readonly proved: boolean;
+    /** For one that says one thing of each instance and is not proved: why one instance does not stand for all. */
+    readonly unproved?: string;
     readonly states: number;
   }>;
   /**
@@ -314,6 +324,8 @@ export interface Options {
   readonly merge: boolean;
   /** Look at a rule in every sequence though it is proved: a sequence that breaks one says the proof is wrong. */
   readonly recheck?: boolean;
+  /** The search of one instance by itself, which starts no other. */
+  readonly alone?: boolean;
   /**
    * One share of the longest sequences: what a worker runs. It runs every
    * shorter sequence as the whole search does, to know what the longest go on
@@ -1323,7 +1335,7 @@ export type Located = Effect.Success<ReturnType<typeof locate>>;
  * a model with nothing in it. After each command the policies react, and their
  * commands run before the next one a caller sends.
  */
-export const search = Effect.fn(function* (
+const searchAll = Effect.fn(function* (
   solver: Smt.Solver,
   proving: Interpreter,
   loader: Source.Loader,
@@ -1343,6 +1355,77 @@ export const search = Effect.fn(function* (
     if (!history.late || found.shared) return found;
   }
 });
+
+/**
+ * Run every sequence of commands callers can send, up to `depth` of them, on
+ * a model with nothing in it. After each command the policies react, and their
+ * commands run before the next one a caller sends.
+ */
+export const search = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+) {
+  {
+    const found = yield* searchAll(solver, proving, loader, located, external, options);
+    // What holds in the end, where the search did not run every sequence: one instance of
+    // each aggregate is searched by itself, as far as it goes. Where that runs out, and no
+    // instance has anything to do with another, what it saw of one is all any of them does.
+    const open = found.eventually.filter((rule) => !rule.broken && !rule.proved);
+    if (
+      open.length === 0 ||
+      found.shared ||
+      options.share ||
+      options.alone ||
+      located.views.length > 0 ||
+      located.sagas.length > 0 ||
+      located.decisions.length > 0 ||
+      !located.rules.definition ||
+      !open.some(
+        (rule) => Paths.eachOf(located.rules.definition!, rule.name, "eventually") !== undefined,
+      )
+    )
+      return found;
+    const { dispatch: _, ...rest } = options;
+    const one = yield* searchAll(solver, proving, loader, located, external, {
+      ...rest,
+      alone: true,
+      depth: ALONE_DEPTH,
+      instances: 1,
+      budget: Math.min(options.budget, ALONE_BUDGET),
+      walks: { ...options.walks, count: 0 },
+    });
+    return {
+      ...found,
+      eventually: found.eventually.map((rule) => ({
+        ...rule,
+        proved:
+          rule.proved ||
+          (!rule.broken &&
+            one.eventually.some((other) => other.name === rule.name && other.proved)),
+        ...(rule.broken ||
+        rule.proved ||
+        one.eventually.some((other) => other.name === rule.name && other.proved) ||
+        Paths.eachOf(located.rules.definition!, rule.name, "eventually") === undefined
+          ? {}
+          : {
+              unproved: one.crossed
+                ? "a policy sends or schedules a command for another instance than the one whose event it reacted to, so one instance by itself does not stand for all of them"
+                : "one instance by itself was not run to the end of what it does",
+            }),
+      })),
+    };
+  }
+});
+
+/** How many commands one instance by itself is searched for: far more than any that runs out takes. */
+const ALONE_DEPTH = 64;
+
+/** The most sequences that search runs before it is given up. */
+const ALONE_BUDGET = 20_000;
 
 /**
  * Whether a rule of the model has read the events an instance recorded. Until
@@ -1703,6 +1786,10 @@ const searchWith = Effect.fn(function* (
         }
       | undefined;
     let stopped: Value.Stop | undefined;
+    /** The instance whose event a policy is reacting to: its aggregate, and its id as text. */
+    let origin: { readonly agg: unknown; readonly id: string | undefined } | undefined;
+    /** A policy sent or scheduled a command for another instance than the one it reacted to. */
+    let crossed = false;
     /**
      * Set while a proof folds a step's events into the views: the keys it
      * folded into, each with what the view held under it before.
@@ -2446,6 +2533,7 @@ const searchWith = Effect.fn(function* (
     const send: (agg: Agg, command: V | undefined, site: Site) => Eval<V> = Effect.fnUntraced(
       function* (agg: Agg, command: V | undefined, site: Site) {
         const to = yield* addressed(agg, command, site, "sends");
+        if (origin?.agg !== agg.cls || origin.id !== to.text) crossed = true;
         const index = resolve(agg, to.address, to.text);
         // A command's id comes from the delivery and its place in it: the instance that
         // took it once gives the same answer again, and does nothing more.
@@ -2489,6 +2577,7 @@ const searchWith = Effect.fn(function* (
       site: Site,
     ) {
       const to = yield* addressed(agg, command, site, "schedules");
+      if (origin?.agg !== agg.cls || origin.id !== to.text) crossed = true;
       // The same arming again, by a policy handling its event again: it stays as it is.
       const scope = scopeOf();
       const slot = scope ? `${scope.key}#${scope.ordinal++}` : undefined;
@@ -3028,6 +3117,7 @@ const searchWith = Effect.fn(function* (
         const parent = sequence.trail[trigger.parent]!;
         const source = trigger.source;
         reacting = policy.name;
+        origin = { agg: policy.from, id: textOf(trigger.id) };
         const delivery = {
           key: trigger.key,
           again: trigger.again === true,
@@ -4171,7 +4261,8 @@ const searchWith = Effect.fn(function* (
       let prefix: ReadonlyArray<number> | undefined = [];
       while (prefix) {
         if (history.late) return;
-        if (!pick && sequences >= options.budget) {
+        // One instance by itself has reached another: it stands for nothing more, and stops.
+        if ((!pick && sequences >= options.budget) || (options.alone && crossed)) {
           truncated = true;
           return;
         }
@@ -4794,8 +4885,31 @@ const searchWith = Effect.fn(function* (
         disagreements.add(
           `${name} is proved for every sequence, and a sequence of ${story.length} commands breaks it: the proof is wrong`,
         );
+    // Each instance by itself: nothing the model does reaches from one instance to another,
+    // and the search ran every sequence there is of the instances it made. What it saw of
+    // one instance is then all any instance does, however many there are, and a rule that
+    // says one thing of each instance holds of them all.
+    const apartFromEachOther =
+      !truncated &&
+      !stoppedShort &&
+      !history.late &&
+      !crossed &&
+      shared === undefined &&
+      located.views.length === 0 &&
+      located.sagas.length === 0 &&
+      decisions.length === 0 &&
+      skipped.size === 0 &&
+      located.skipped.length === 0;
+    const eachEventually = new Set(
+      located.rules.definition
+        ? located.rules.later.filter(
+            (name) => Paths.eachOf(located.rules.definition!, name, "eventually") !== undefined,
+          )
+        : [],
+    );
     const found: Found = {
       ...(shared ? { shared } : {}),
+      crossed,
       shares: ranIn,
       sequences,
       states,
@@ -4856,6 +4970,7 @@ const searchWith = Effect.fn(function* (
       eventually: [...ended].map(([name, story]) => ({
         name,
         broken: story,
+        proved: !story && apartFromEachOther && eachEventually.has(name),
         states: looked.get(`~${name}`) ?? 0,
       })),
       sometimes: [...got].map(([name, story]) => ({

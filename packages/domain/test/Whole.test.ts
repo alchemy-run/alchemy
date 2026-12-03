@@ -5,8 +5,11 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Api from "../src/Api.ts";
 import type * as Model from "../src/Model.ts";
+import { Chores, ChoresApi, Lingering, LingeringApi } from "./fixtures/Chore.model.ts";
+import { Race, RaceApi } from "./fixtures/Judge.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Post, PostApi } from "./fixtures/Parcel.model.ts";
+import { Relay, RelayApi, Solo, SoloApi, Spiteful, SpitefulApi } from "./fixtures/Relay.model.ts";
 import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
 import { Hasty, HastyApi, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Leaky, LeakyApi, Tills, TillsApi } from "./fixtures/Till.model.ts";
@@ -304,4 +307,84 @@ it.effect(
       }
     }),
   300_000,
+);
+
+it.effect(
+  "what holds in the end of one instance by itself holds of any number, where none reaches another",
+  () =>
+    Effect.gen(function* () {
+      // A chore is nudged an hour after it starts and dropped a day after that: one chore by
+      // itself runs out of things to do, and no chore has anything to do with another.
+      const chores = yield* rules(Chores, ChoresApi, "Chore");
+      expect(chores["Chores.EveryChoreIsDropped"]).toMatchObject({
+        standing: "proved",
+        kind: "eventually",
+      });
+      const solo = yield* rules(Solo, SoloApi, "Relay");
+      expect(solo["Solo.NobodyIsLeftRunning"]).toMatchObject({ standing: "proved" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a chore nobody gives up is never dropped: the rule is broken, not proved",
+  () =>
+    Effect.gen(function* () {
+      const lingering = yield* rules(Lingering, LingeringApi, "Chore");
+      expect(lingering["Lingering.EveryChoreIsDropped"]).toMatchObject({ standing: "broken" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "where one instance's event sends another a command, one instance does not stand for all",
+  () =>
+    Effect.gen(function* () {
+      // The rule is still true: it is checked as far as the search goes, and no further.
+      const relay = yield* rules(Relay, RelayApi, "Relay");
+      expect(relay["Relay.NobodyIsLeftRunning"]).toMatchObject({ standing: "checked" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule only two instances break is not proved by one, and two break it",
+  () =>
+    Effect.gen(function* () {
+      const source = new URL("./fixtures/Relay.model.ts", import.meta.url);
+      const report = (depth: number) =>
+        Verify.report(Spiteful, { source, apis: [SpitefulApi], depth, walks: { count: 0 } }).pipe(
+          Effect.map((report) => report.rules[0]),
+          Effect.provide(NodeServices.layer),
+        );
+      // One command reaches no sequence that breaks it, and one runner alone never would.
+      expect(yield* report(1)).toMatchObject({ standing: "checked" });
+      // Two runners: one finishes, and trips the rival that was done.
+      expect(yield* report(3)).toMatchObject({ standing: "broken" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule two instances break through a third they both reach is not proved by one",
+  () =>
+    Effect.gen(function* () {
+      const source = new URL("./fixtures/Judge.model.ts", import.meta.url);
+      const rule = (depth: number) =>
+        Verify.report(Race, { source, apis: [RaceApi], depth, walks: { count: 0 } }).pipe(
+          Effect.map((report) => report.rules[0]),
+          Effect.provide(NodeServices.layer),
+        );
+      // One entrant gives the judge one finisher, however long it is run for.
+      expect(yield* rule(1)).toMatchObject({ standing: "checked" });
+      // And the search of one says why it stands for no more: it stopped where one reached another.
+      const explored = yield* Explore.report(Race, { source, apis: [RaceApi], depth: 1 }).pipe(
+        Effect.provide(NodeServices.layer),
+      );
+      expect(explored.eventually[0]?.unproved).toContain("another instance");
+      // Two give it a second.
+      expect(yield* rule(2)).toMatchObject({ standing: "broken" });
+    }),
+  // The search of one instance stops as soon as it reaches another: run on, it takes minutes.
+  30_000,
 );

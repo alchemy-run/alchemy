@@ -685,8 +685,10 @@ const anyNode = (node: unknown, is: (node: Node) => boolean): boolean => {
 export const eachOf = (
   model: Definition,
   name: string,
+  /** The property the rule is under: a model also has `eventually`. */
+  key = "invariants",
 ): { readonly aggregate: string; readonly holds: Node } | undefined => {
-  const written = property(model, "invariants");
+  const written = property(model, key);
   const rule: Node | undefined =
     written?.type === "ObjectExpression"
       ? (written.properties as ReadonlyArray<Node>).find(

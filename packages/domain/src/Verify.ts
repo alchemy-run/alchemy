@@ -511,7 +511,13 @@ const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<Rule> => [
   ...explored.eventually.map((rule): Rule => ({
     name: `${explored.model}.${rule.name}`,
     kind: "eventually",
-    standing: rule.broken ? "broken" : rule.states > 0 ? "checked" : "unseen",
+    standing: rule.broken
+      ? "broken"
+      : rule.proved
+        ? "proved"
+        : rule.states > 0
+          ? "checked"
+          : "unseen",
     seen: rule.states,
     story: rule.broken,
   })),
