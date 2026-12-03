@@ -227,13 +227,15 @@ See [Graph database](/ontology/graph-database).
 
 ### In a data lake
 
-A data lake is appended to, never updated, so it is filled by its own projection: every fact is a row of one table, and the same tables and class views are views over it. Provide the writer for where the table lives.
+A data lake is appended to, never updated, so it is filled by its own projection: every fact is a row of one table, and the same tables and class views are views over it. Declare the lake, and provide the writer for its table.
 
 ```typescript title="src/AccountHistory.live.ts"
 import * as Lake from "@alchemy.run/ontology/Lake";
 
+const lake = yield* OntologyAWS.DataLake(BankOntology);
+
 export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
-  Layer.provide(OntologyAWS.Writer(facts)),
+  Layer.provide(OntologyAWS.Writer(lake.table)),
   Layer.provide(AWS.S3Tables.PutRowsHttp),
 );
 ```

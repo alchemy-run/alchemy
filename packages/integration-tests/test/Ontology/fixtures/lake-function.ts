@@ -25,17 +25,7 @@ export class LakeFunction extends Lambda.Function<Lambda.Function>()("LakeFuncti
 export default LakeFunction.make(
   { main: path.resolve(import.meta.dirname, "lake-function.ts"), functionUrl: true },
   Effect.gen(function* () {
-    const bucket = yield* S3Tables.TableBucket("Lake", {});
-    const namespace = yield* S3Tables.Namespace("Bank", {
-      tableBucket: bucket.tableBucketArn,
-      namespace: "bank",
-    });
-    const facts = yield* S3Tables.Table("Facts", {
-      tableBucket: bucket.tableBucketArn,
-      namespace: namespace.namespace,
-      name: "facts",
-      schema: { fields: OntologyAWS.columns },
-    });
+    const { table: facts } = yield* OntologyAWS.DataLake(Bank);
     const writer = yield* Lake.Writer.pipe(Effect.provide(OntologyAWS.Writer(facts)));
     const getChannel = yield* S3Tables.GetChannel(facts);
 

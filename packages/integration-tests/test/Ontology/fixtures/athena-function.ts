@@ -1,11 +1,7 @@
 import * as Athena from "@alchemy.run/aws/Athena";
-import * as Glue from "@alchemy.run/aws/Glue";
 import * as Lambda from "@alchemy.run/aws/Lambda";
-import * as S3 from "@alchemy.run/aws/S3";
-import * as S3Tables from "@alchemy.run/aws/S3Tables";
 import * as OntologyAWS from "@alchemy.run/ontology/AWS";
 import * as Lake from "@alchemy.run/ontology/Lake";
-import * as Output from "alchemy/Output";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -24,40 +20,10 @@ export default AthenaFunction.make(
     timeout: Duration.seconds(300),
   },
   Effect.gen(function* () {
-    yield* S3Tables.CatalogIntegration("Catalog");
-    const results = yield* S3.Bucket("Results", { forceDestroy: true });
-    const workGroup = yield* Athena.WorkGroup("Queries", {
-      outputLocation: Output.interpolate`s3://${results.bucketName}/`,
-      enforceWorkGroupConfiguration: true,
-    });
-    const bucket = yield* S3Tables.TableBucket("Lake", {});
-    const namespace = yield* S3Tables.Namespace("Bank", {
-      tableBucket: bucket.tableBucketArn,
-      namespace: "bank",
-    });
-    const facts = yield* S3Tables.Table("Facts", {
-      tableBucket: bucket.tableBucketArn,
-      namespace: namespace.namespace,
-      name: "facts",
-      schema: { fields: OntologyAWS.columns },
-    });
-    // Athena makes no view over another catalog: the link names the namespace in this one.
-    const link = yield* Glue.Database("Link", {
-      targetDatabase: {
-        // arn:aws:s3tables:<region>:<account>:bucket/<name>
-        catalogId: bucket.tableBucketArn.pipe(
-          Output.map((arn) => `${arn.split(":")[4]}:s3tablescatalog/${arn.split("/")[1]}`),
-        ),
-        databaseName: namespace.namespace,
-      },
-    });
-    const views = yield* Glue.Database("Views", {});
+    const lake = yield* OntologyAWS.DataLake(Bank);
+
     const store = yield* Bank.Store.pipe(
-      Effect.provide(
-        Lake.EngineStore(Bank).pipe(
-          Layer.provide(OntologyAWS.Athena(workGroup, results, { table: facts, link, views })),
-        ),
-      ),
+      Effect.provide(Lake.EngineStore(Bank).pipe(Layer.provide(OntologyAWS.Athena(lake)))),
       // The bank's ontology has nothing a lake cannot hold.
       Effect.orDie,
     );

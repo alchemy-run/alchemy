@@ -1,5 +1,5 @@
 import { Query } from "@alchemy.run/aws/Athena/Query";
-import type { WorkGroup } from "@alchemy.run/aws/Athena/WorkGroup";
+import { WorkGroup as AthenaWorkGroup, type WorkGroup } from "@alchemy.run/aws/Athena/WorkGroup";
 /**
  * An ontology on AWS: its lake's rows are written straight into an Iceberg
  * table of an S3 table bucket, and its definitions are published to the
@@ -12,14 +12,21 @@ import type { WorkGroup } from "@alchemy.run/aws/Athena/WorkGroup";
  * @module
  */
 import * as AWSBindings from "@alchemy.run/aws/AWSBindings";
-import type { Database } from "@alchemy.run/aws/Glue/Database";
+import { Database as GlueDatabase, type Database } from "@alchemy.run/aws/Glue/Database";
 import { Glossary as GlueGlossary } from "@alchemy.run/aws/Glue/Glossary";
 import { GlossaryTerm } from "@alchemy.run/aws/Glue/GlossaryTerm";
 import { ExecuteQuery } from "@alchemy.run/aws/NeptuneGraph/ExecuteQuery";
 import type { Graph } from "@alchemy.run/aws/NeptuneGraph/Graph";
-import type { Bucket } from "@alchemy.run/aws/S3/Bucket";
+import { Bucket as S3Bucket, type Bucket } from "@alchemy.run/aws/S3/Bucket";
+import { CatalogIntegration } from "@alchemy.run/aws/S3Tables/CatalogIntegration";
+import { Namespace } from "@alchemy.run/aws/S3Tables/Namespace";
 import { PutRows } from "@alchemy.run/aws/S3Tables/PutRows";
-import type { IcebergSchemaField, Table } from "@alchemy.run/aws/S3Tables/Table";
+import {
+  type IcebergSchemaField,
+  Table as S3Table,
+  type Table,
+} from "@alchemy.run/aws/S3Tables/Table";
+import { TableBucket } from "@alchemy.run/aws/S3Tables/TableBucket";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -196,31 +203,84 @@ export const Glossary = Effect.fn(function* (
 });
 
 /**
- * A `Lake.Engine` on Athena: the lake's views are views of a Glue
- * database, and each read of the store is a query Athena runs in a
- * workgroup.
+ * An ontology's data lake on AWS, declared whole: an S3 table bucket with
+ * the table the lake's rows are written to, the account's catalog
+ * integration and the Glue databases Athena reads it through, and an Athena
+ * workgroup with the Bucket its results go to.
  *
- * Athena reads an S3 table through the catalog `AWS.S3Tables.CatalogIntegration`
- * turns on, and makes no view that names that catalog. Give the lake a
- * resource link to the table's namespace, and name the table through it.
+ * The table's columns are the lake's own, so there is nothing to choose:
+ * the namespace is named after the ontology and the table is `facts`.
+ *
+ * Declare it in a stack, or in the Function that writes or reads the lake.
+ *
+ * **Example:** The bank's lake
+ * ```typescript
+ * const lake = yield* OntologyAWS.DataLake(BankOntology);
+ *
+ * // rows in
+ * export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+ *   Layer.provide(OntologyAWS.Writer(lake.table)),
+ *   Layer.provide(AWS.S3Tables.PutRowsHttp),
+ * );
+ *
+ * // answers out
+ * export const BankLake = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyAWS.Athena(lake)),
+ *   Layer.provide(AWS.Athena.QueryHttp),
+ * );
+ * ```
+ */
+export const DataLake = Effect.fn(function* (ontology: Terms) {
+  const { name } = termOf(ontology);
+  // Athena sees only lowercase names through the catalog.
+  const namespaceName = name.toLowerCase().replaceAll(/[^a-z0-9_]/g, "_");
+
+  yield* CatalogIntegration(`${name}Catalog`);
+  const bucket = yield* TableBucket(`${name}Lake`, {});
+  const namespace = yield* Namespace(`${name}Namespace`, {
+    tableBucket: bucket.tableBucketArn,
+    namespace: namespaceName,
+  });
+  const table = yield* S3Table(`${name}Facts`, {
+    tableBucket: bucket.tableBucketArn,
+    namespace: namespace.namespace,
+    name: "facts",
+    schema: { fields: columns },
+  });
+  // Athena makes no view over the table buckets' catalog: a link names the
+  // namespace in the default one.
+  const link = yield* GlueDatabase(`${name}Link`, {
+    targetDatabase: {
+      // arn:aws:s3tables:<region>:<account>:bucket/<name>
+      catalogId: bucket.tableBucketArn.pipe(
+        Output.map((arn) => `${arn.split(":")[4]}:s3tablescatalog/${arn.split("/")[1]}`),
+      ),
+      databaseName: namespace.namespace,
+    },
+  });
+  const views = yield* GlueDatabase(`${name}Views`, {});
+  const results = yield* S3Bucket(`${name}Results`, { forceDestroy: true });
+  const workGroup = yield* AthenaWorkGroup(`${name}Queries`, {
+    outputLocation: Output.interpolate`s3://${results.bucketName}/`,
+    enforceWorkGroupConfiguration: true,
+  });
+  return { bucket, namespace, table, link, views, results, workGroup };
+});
+
+/**
+ * A `Lake.Engine` on Athena: the lake's views are views of a Glue
+ * database, and each read of the store is a query Athena runs in the
+ * lake's workgroup.
  *
  * Athena has no recursion, so an ontology with a transitive property is
  * refused when its store is built.
  *
  * **Example:** Ask Athena what the lake holds
  * ```typescript
- * yield* AWS.S3Tables.CatalogIntegration("Catalog");
- * // A name in the default catalog for the namespace the table is in.
- * const bank = yield* AWS.Glue.Database("Bank", {
- *   targetDatabase: {
- *     catalogId: Output.interpolate`${accountId}:s3tablescatalog/${bucket.name}`,
- *     databaseName: namespace.namespace,
- *   },
- * });
- * const views = yield* AWS.Glue.Database("BankViews", {});
+ * const lake = yield* OntologyAWS.DataLake(BankOntology);
  *
  * export const BankLake = Lake.EngineStore(BankOntology).pipe(
- *   Layer.provide(OntologyAWS.Athena(workGroup, results, { table: facts, link: bank, views })),
+ *   Layer.provide(OntologyAWS.Athena(lake)),
  *   Layer.provide(AWS.Athena.QueryHttp),
  * );
  * ```
@@ -230,25 +290,25 @@ export const Glossary = Effect.fn(function* (
  * @peer @alchemy.run/aws
  * @product Athena
  */
-export const Athena = (
-  workGroup: WorkGroup,
-  results: Bucket,
-  options: {
-    /** The S3 table the lake's rows are in. */
-    readonly table: Table;
-    /**
-     * A resource link to the table's namespace: the name Athena reads and
-     * writes the table by.
-     */
-    readonly link: Database;
-    /** The Glue database the lake's views are made in. */
-    readonly views: Database;
-  },
-): Layer.Layer<Lake.Engine, never, Query> =>
+export const Athena = (options: {
+  /** The workgroup the queries run in. */
+  readonly workGroup: WorkGroup;
+  /** The Bucket the workgroup writes results to. */
+  readonly results: Bucket;
+  /** The S3 table the lake's rows are in. */
+  readonly table: Table;
+  /**
+   * A resource link to the table's namespace: the name Athena reads and
+   * writes the table by.
+   */
+  readonly link: Database;
+  /** The Glue database the lake's views are made in. */
+  readonly views: Database;
+}): Layer.Layer<Lake.Engine, never, Query> =>
   Layer.effect(
     Lake.Engine,
     Effect.gen(function* () {
-      const runQuery = yield* Query(workGroup, results);
+      const runQuery = yield* Query(options.workGroup, options.results);
       const database = yield* options.views.databaseName;
       const { table, link } = options;
       const linkName = yield* link.databaseName;
