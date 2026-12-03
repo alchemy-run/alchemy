@@ -51,7 +51,9 @@ yield* triage.get(issue).send(`The issue is ${issue}.`, { requestId: "start" });
 
 `start(key, { model })` makes a session on a model before its first message. A process that acts as someone must be started (`start(key, { as })`): until then `send` and `prompt` fail with `NotStarted`.
 
-More: [Talk to a session](https://alchemy.run/ai/processes#talk-to-a-session), [A process has no inputs](https://alchemy.run/ai/processes#a-process-has-no-inputs), [Start a session on a model](https://alchemy.run/ai/processes#start-a-session-on-a-model), [Steer, withdraw and interrupt](https://alchemy.run/ai/processes#steer-withdraw-and-interrupt), [Watch a session](https://alchemy.run/ai/processes#watch-a-session), [Ask where a session stands](https://alchemy.run/ai/processes#ask-where-a-session-stands).
+`yield* engineer.delete("task-7")` stops the session and removes what is stored for it (transcript, queue, who it acts as, sandbox); the key is then unused again.
+
+More: [Delete a session](https://alchemy.run/ai/processes#delete-a-session), [Talk to a session](https://alchemy.run/ai/processes#talk-to-a-session), [A process has no inputs](https://alchemy.run/ai/processes#a-process-has-no-inputs), [Start a session on a model](https://alchemy.run/ai/processes#start-a-session-on-a-model), [Steer, withdraw and interrupt](https://alchemy.run/ai/processes#steer-withdraw-and-interrupt), [Watch a session](https://alchemy.run/ai/processes#watch-a-session), [Ask where a session stands](https://alchemy.run/ai/processes#ask-where-a-session-stands).
 
 ## Follow a process (a skill)
 

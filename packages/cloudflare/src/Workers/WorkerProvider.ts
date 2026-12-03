@@ -48,6 +48,7 @@ import { isDurableObjectExport } from "./DurableObject.ts";
 import {
   DurableObjectRetirement,
   MissingDurableObjectRetirement,
+  retiringBindings,
   type RetiringClass,
 } from "./DurableObjectRetirement.ts";
 import { LocalWorkerProvider } from "./LocalWorkerProvider.ts";
@@ -3408,6 +3409,13 @@ export const LiveWorkerProvider = () =>
          * classes a retirement emptied first, so deleting them loses nothing.
          */
         protection?: { readonly except: ReadonlySet<string> },
+        /**
+         * The bindings as declared, when `bindings` is a version of them this
+         * upload changed (retiring classes left out or bound). The stored
+         * metadata hash covers these, as `diff` hashes what is declared: an
+         * unchanged Worker then plans no update.
+         */
+        declared: ResourceBinding<Worker["Binding"]>[] = bindings,
       ) {
         news = newsWithBoundEnv(news, bindings).news;
         const { accountId } = yield* yield* CloudflareEnvironment;
@@ -3462,7 +3470,7 @@ export const LiveWorkerProvider = () =>
         // build-input hash and will never match it on the next pass.
         const metadataHash = yield* resolveWorkerMetadataHash({
           props: news,
-          bindings,
+          bindings: declared,
           accountId,
           stack: { name: stack.name, stage: stack.stage },
           selfUrl,
@@ -4988,9 +4996,17 @@ export const LiveWorkerProvider = () =>
           // their classes' container applications never attached. Plan one
           // update so reconcile records them.
           const previewNamespacesMissing = newIsPreview && !doNamespacesStable;
+          // A retiring class the Worker still has: its objects haven't all
+          // moved out yet, and the next deploy carries the move on.
+          const retirementPending =
+            Array.isArray(newBindings) &&
+            (newBindings as ResourceBinding<Worker["Binding"]>[])
+              .flatMap((binding) => binding.data.retiringClasses ?? [])
+              .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
             previewNamespacesMissing ||
+            retirementPending ||
             domainsChanged ||
             routesChanged ||
             cronsChanged ||
@@ -5783,21 +5799,27 @@ export const LiveWorkerProvider = () =>
           /** The classes the script has, as its settings read before any upload. */
           const had = hostedClasses(existingSettings?.bindings, [], name);
           /** Upload the Worker without the Durable Object classes in `dropped`. */
+          // The retiring classes this deploy keeps, bound so the uploaded code reaches them.
+          let withRetiring: ResourceBinding<Worker["Binding"]>[] = bindings;
           const upload = (dropped: ReadonlySet<string>, settings: typeof existingSettings) =>
             Effect.gen(function* () {
               // The build planned with every class: build again without the ones this upload
               // deletes, which Cloudflare refuses while the code still exports them. A class
               // the Worker never had stays in the build as an export nothing binds, so a
-              // Worker with nothing left to retire builds once.
-              if ([...dropped].some((className) => had.has(className))) {
+              // Worker with nothing left to retire builds once, and builds what the plan
+              // hashes: leaving those exports out too would store another bundle hash
+              // on a first deploy (which plans no build to reuse), and the next deploy
+              // would update a Worker nothing changed.
+              const deleted = new Set([...dropped].filter((className) => had.has(className)));
+              if (deleted.size > 0) {
                 const artifacts = yield* Effect.serviceOption(Artifacts);
                 if (Option.isSome(artifacts)) yield* artifacts.value.delete("build");
               }
               return yield* putWorker(
                 id,
                 fqn,
-                withoutExports(news, dropped),
-                withoutClasses(bindings, name, dropped),
+                withoutExports(news, deleted),
+                withoutClasses(withRetiring, name, dropped),
                 olds,
                 output,
                 session,
@@ -5812,6 +5834,7 @@ export const LiveWorkerProvider = () =>
                 // delete. An "unknown" class is one the settings don't show, which
                 // doesn't prove its namespace is gone.
                 protection(new Set([...dropped].filter((className) => !unknown.has(className)))),
+                bindings,
               );
             });
           // Retiring classes: their objects move out between two uploads (see `DurableObjectRetirement`).
@@ -5843,12 +5866,22 @@ export const LiveWorkerProvider = () =>
           );
           const live = retiring.filter(({ className }) => deployedClasses.has(className));
           if (live.length === 0) return yield* upload(unknown, observed);
+          const declaredBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          // One row per class, under the binding's name: the Worker's classes
+          // are tracked by row, as they were when each was a binding of its own.
+          withRetiring = [
+            ...bindings,
+            ...retiringBindings(live, declaredBindings).map((binding) => ({
+              sid: binding.name,
+              data: { bindings: [binding] },
+            })),
+          ];
           const retirement = yield* Effect.serviceOption(DurableObjectRetirement);
           if (Option.isNone(retirement))
             return yield* new MissingDurableObjectRetirement({
               message: `Worker '${name}' retires the Durable Object classes ${live.map(({ className }) => `'${className}'`).join(", ")}, and nothing in the Stack's providers moves their objects. Register the providers of the package that hosts them.`,
             });
-          const workerBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          const workerBindings = withRetiring.flatMap((binding) => binding.data.bindings ?? []);
           const groups = groupRetiring(live);
           const request = (
             group: string,

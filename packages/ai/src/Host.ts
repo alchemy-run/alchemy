@@ -52,7 +52,7 @@ export interface Instances {
     method: string,
     args: ReadonlyArray<Wire>,
   ) => Effect.Effect<Wire, never, RuntimeContext>;
-  /** The runtime's binding that holds the instances, when they run apart: a plan lists the process under it. */
+  /** The runtime's binding that holds the instances, when they run apart: it hosts the process. */
   readonly binding?: string;
 }
 

@@ -105,7 +105,9 @@ export const app = Effect.gen(function* () {
     const increment = (commandId?: string) =>
       counters.send(new Increment({ id, by }), commandId === undefined ? {} : { commandId }).pipe(
         Effect.map((receipt) => ({ accepted: receipt.reply.total, version: receipt.version })),
-        Effect.catchTag("TooBig", (rejection) => Effect.succeed({ rejected: rejection._tag })),
+        Effect.catchTag(["TooBig", "CommandIdReused"], (rejection) =>
+          Effect.succeed({ rejected: rejection._tag }),
+        ),
       );
     switch (action) {
       case "api":

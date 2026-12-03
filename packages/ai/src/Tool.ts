@@ -297,9 +297,8 @@ export interface ToolConstructor {
  *
  * **Example:** A class with its implementation, and no Layer to provide
  * ```typescript
- * // The Effect binds what the tool uses and returns its handler. A plan
- * // lists the namespace under `save_note`, and at runtime the tool can use
- * // no binding the plan does not list under it.
+ * // The Effect binds what the tool uses and returns its handler. At runtime
+ * // the tool can use only the bindings it binds here.
  * export class SaveNote extends AI.Tool<SaveNote>()(
  *   "save_note",
  *   {
@@ -344,7 +343,7 @@ const lift =
 
 /**
  * A handler that runs as the tool `name`: a binding it uses must be one the
- * plan lists under that tool (alchemy's CapabilityGraph).
+ * tool binds while it is built (alchemy's CapabilityGraph).
  */
 const called =
   (name: string, handler: ToolHandler<ToolSpec>): ToolHandler<ToolSpec> =>

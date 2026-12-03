@@ -96,12 +96,21 @@ export interface EngineSession {
   readonly history: (
     options?: HistoryOptions,
   ) => Effect.Effect<SessionPage, HarnessError, RuntimeContext>;
+  /**
+   * Stop the session, then remove everything the harness stored for it: its
+   * transcript, what is queued, and its sandbox. The harness no longer has
+   * the session afterwards, so its name can be opened again, empty. Does
+   * nothing when the harness does not have it.
+   */
+  readonly delete: Effect.Effect<void, HarnessError, RuntimeContext>;
 }
 
 /** Small values kept beside the sessions, in the same storage. */
 export interface EngineValues {
   readonly get: (key: string) => Effect.Effect<string | undefined, HarnessError, RuntimeContext>;
   readonly put: (key: string, value: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
+  /** Remove a value. Does nothing when there is none. */
+  readonly delete: (key: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
 }
 
 /** A harness that is open: the sessions it runs. */
@@ -249,5 +258,6 @@ export const memoryValues = (): EngineValues => {
   return {
     get: (key) => Effect.sync(() => values.get(key)),
     put: (key, value) => Effect.sync(() => void values.set(key, value)),
+    delete: (key) => Effect.sync(() => void values.delete(key)),
   };
 };

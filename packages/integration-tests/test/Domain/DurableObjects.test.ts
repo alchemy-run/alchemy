@@ -240,6 +240,9 @@ class Imports extends Domain.Model("Imports", {
   streams: [Lines],
 }) {}
 
+/** The ledger's command, sent the way a front end sends it. */
+class LedgerApi extends Domain.Api("LedgerApi", { model: Imports, commands: ["BookMany"] }) {}
+
 const importsOn = (platform: Layer.Layer<Domain.Platform, never, SecureRandom.SecureRandom>) =>
   Imports.layer(Layer.mergeAll(LinesWriterLive, AuditBookingsLive)).pipe(
     Layer.provideMerge(platform),
@@ -394,6 +397,46 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
               yield* Effect.sleep("20 millis");
           }).pipe(Effect.timeout("15 seconds"));
           expect(yield* audits.get("imported")).toEqual({ seen: [204] });
+        }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
+      { timeout: 60_000 },
+    );
+
+    it.live(
+      `a command id sent again with another input fails with CommandIdReused, on ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const api = yield* LedgerApi.clientInProcess;
+          const ledgers = yield* Ledger;
+          const first = yield* api.BookMany({ id: "reused", count: 1 }, { commandId: "c-1" });
+          expect(first.version).toBe(1);
+
+          // The same input under the same id answers the first receipt.
+          expect(yield* api.BookMany({ id: "reused", count: 1 }, { commandId: "c-1" })).toEqual(
+            first,
+          );
+          // Built in another order, it is still the same input.
+          expect(yield* api.BookMany({ count: 1, id: "reused" }, { commandId: "c-1" })).toEqual(
+            first,
+          );
+
+          // Another input under that id applies nothing.
+          const reused = yield* api
+            .BookMany({ id: "reused", count: 5 }, { commandId: "c-1" })
+            .pipe(Effect.flip);
+          expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "c-1" });
+          expect(yield* ledgers.get("reused")).toEqual({ count: 1 });
+
+          // A new id applies the new input.
+          const next = yield* api.BookMany({ id: "reused", count: 5 }, { commandId: "c-2" });
+          expect(next.version).toBe(6);
+          expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
+
+          // The aggregate's own client checks the same way.
+          const direct = yield* ledgers
+            .send(new BookMany({ id: "reused", count: 2 }), { commandId: "c-2" })
+            .pipe(Effect.flip);
+          expect(direct).toMatchObject({ _tag: "CommandIdReused", commandId: "c-2" });
+          expect(yield* ledgers.get("reused")).toEqual({ count: 6 });
         }).pipe(Effect.scoped, Effect.provide(importsOn(platform()))),
       { timeout: 60_000 },
     );
