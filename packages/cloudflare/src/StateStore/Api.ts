@@ -19,6 +19,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import { ReadSecret } from "../SecretsStore/ReadSecret.ts";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
@@ -137,6 +138,14 @@ const refuseLegacyBootstrap = <E, R>(
 /** This module, the state-store Worker's bundling entry (see `Deploy.ts`). */
 export const API_MAIN = import.meta.url;
 
+/** `value[key]` when it is a string. */
+const stringField = (value: unknown, key: string): string | undefined =>
+  Predicate.hasProperty(value, key) && Predicate.isString(value[key]) ? value[key] : undefined;
+
+/** Cloudflare's `retryable`/`overloaded` flags on a Durable Object error. */
+const isFlagged = (value: unknown, flag: "retryable" | "overloaded"): boolean =>
+  Predicate.hasProperty(value, flag) && value[flag] === true;
+
 /**
  * An error and its `cause` chain as one line. Workers Logs keeps only the
  * stack of a logged error object, which loses the message that says why.
@@ -144,24 +153,21 @@ export const API_MAIN = import.meta.url;
  * values, and the logs stay in the store owner's account.
  */
 const describeFailure = (error: unknown): string => {
-  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const parts: string[] = [];
-  for (let e = error, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
-    if (typeof e !== "object") {
-      parts.push(text(e) ?? typeof e);
+  for (let e = error, depth = 0; Predicate.isNotNullish(e) && depth < 5; depth++) {
+    if (!Predicate.isObject(e)) {
+      parts.push(Predicate.isString(e) ? e : typeof e);
       break;
     }
     // A typed error from the Durable Object arrives as a plain object.
-    const { _tag, name, message, retryable, overloaded } = e as Record<string, unknown>;
-    const label = text(_tag) ?? text(name) ?? "Error";
-    const flags = [retryable === true && "retryable", overloaded === true && "overloaded"].filter(
-      (flag) => flag !== false,
-    );
+    const label = stringField(e, "_tag") ?? stringField(e, "name") ?? "Error";
+    const message = stringField(e, "message");
+    const flags = (["retryable", "overloaded"] as const).filter((flag) => isFlagged(e, flag));
     parts.push(
-      (text(message) === undefined ? label : `${label}: ${text(message)}`) +
+      (message === undefined ? label : `${label}: ${message}`) +
         (flags.length > 0 ? ` (${flags.join(", ")})` : ""),
     );
-    e = "cause" in e ? e.cause : undefined;
+    e = Predicate.hasProperty(e, "cause") ? e.cause : undefined;
   }
   return parts.join(" <- ");
 };
@@ -173,17 +179,11 @@ const describeFailure = (error: unknown): string => {
  * flag Cloudflare sets on other transient failures. An overloaded object is
  * left alone rather than sent more calls.
  */
-const isRetryable = (error: unknown): boolean => {
-  if (!(error instanceof RpcCallError)) return false;
-  const cause = error.cause as
-    | { message?: unknown; retryable?: unknown; overloaded?: unknown }
-    | undefined;
-  if (cause?.overloaded === true) return false;
-  return (
-    cause?.retryable === true ||
-    (typeof cause?.message === "string" && cause.message.startsWith("internal error"))
-  );
-};
+const isRetryable = (error: unknown): boolean =>
+  error instanceof RpcCallError &&
+  !isFlagged(error.cause, "overloaded") &&
+  (isFlagged(error.cause, "retryable") ||
+    stringField(error.cause, "message")?.startsWith("internal error") === true);
 
 /**
  * A failed Durable Object call, as the API's declared error: the operation and
@@ -208,10 +208,7 @@ const failed =
       Effect.mapError((error) =>
         StateStoreFailure.make({
           operation,
-          reason:
-            typeof error === "object" && error !== null && "_tag" in error
-              ? String(error._tag)
-              : "UnknownError",
+          reason: stringField(error, "_tag") ?? "UnknownError",
         }),
       ),
     );
