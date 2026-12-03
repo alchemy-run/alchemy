@@ -3,6 +3,8 @@ title: Azure Managed Redis
 description: Create an Azure Managed Redis cluster, grant an Azure Function access with an access policy, and run Redis commands with a Microsoft Entra token.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 import PackageManagers from "../../../../components/PackageManagers.astro";
 
 export const pkgs = "@alchemy.run/redis";
@@ -10,6 +12,19 @@ export const pkgs = "@alchemy.run/redis";
 Azure Managed Redis is the successor of Azure Cache for Redis. A cluster
 holds one database. Your Function signs in with a Microsoft Entra token
 for its managed identity, so no access key reaches it.
+
+<Tree
+  areas={["api cluster"]}
+  phoneAreas={["api", "cluster"]}
+  colGap={6}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "cluster", label: "Cache", type: "Azure Managed Redis cluster", icon: "brand:redis", areas: ["db"] },
+    { id: "db", label: "default", type: "database · Entra auth", parent: "cluster", icon: "database" },
+  ]}
+  links={[{ from: "api", to: "db", label: "Entra token" }]}
+  caption="A cluster holds one database. The Function signs in with a Microsoft Entra token for its managed identity, which an access policy assignment on the database admits."
+/>
 
 <PackageManagers add={pkgs} />
 

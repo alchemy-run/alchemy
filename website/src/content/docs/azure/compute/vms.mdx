@@ -3,6 +3,8 @@ title: Virtual machines
 description: Run an Effect program on an Azure Linux virtual machine as a systemd service, with its network, SSH key, background loops, and bindings that grant roles to the VM's managed identity.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 `Azure.Compute.VirtualMachine` gives you a Linux VM. Give it `main` and it
 runs your Effect program too. Alchemy bundles the program for Node.js 22,
 stages it in a storage account it creates, and installs it as a systemd
@@ -11,6 +13,32 @@ program runs under the VM's system-assigned managed identity.
 
 Reach for a VM when you need the machine itself: an OS you control,
 custom daemons, or GPUs. You own the network, the image, and patching.
+
+<Tree
+  areas={["vnet staging"]}
+  phoneAreas={["vnet", "staging"]}
+  colGap={5}
+  nodes={[
+    { id: "vnet", label: "Vnet", type: "virtual network", icon: "globe", areas: ["subnet"] },
+    { id: "subnet", label: "Subnet", type: "NSG allows :3000 in", parent: "vnet", dashed: true, areas: ["vm"] },
+    {
+      id: "vm",
+      label: "Server",
+      type: "virtual machine",
+      parent: "subnet",
+      tone: "accent",
+      icon: "server",
+      specs: [
+        ["size", "Standard_D2s_v5"],
+        ["runs", "your program as a systemd unit"],
+        ["address", "a Standard public IP"],
+      ],
+    },
+    { id: "staging", label: "staging", type: "storage account", icon: "database" },
+  ]}
+  links={[{ from: "vm", to: "staging", label: "downloads" }]}
+  caption="The VM sits in a subnet whose security group allows your port in. A run command downloads your bundled program from a staging storage account and installs it as a systemd unit."
+/>
 
 :::caution[The program needs outbound internet and a systemd image]
 The install command downloads Node.js 22 from `nodejs.org` and the release

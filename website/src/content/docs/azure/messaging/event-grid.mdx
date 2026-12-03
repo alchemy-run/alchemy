@@ -3,9 +3,30 @@ title: Event Grid
 description: Publish events to an Event Grid topic from an Azure Function, handle events from topics and Azure resources in a Function, route them to queues, and pull them from namespace topics.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 Event Grid routes events from a source to every subscriber whose filter
 matches. The source is a custom topic you publish to, or an Azure
 resource, such as a storage account, that publishes its own events.
+
+<Tree
+  areas={["account api", "account audit"]}
+  phoneAreas={["account account", "api audit"]}
+  colGap={6}
+  nodes={[
+    { id: "account", label: "Data", type: "storage account", icon: "database", areas: ["topic"] },
+    { id: "topic", label: "Data events", type: "system topic", parent: "account", icon: "radio-tower", areas: ["s1", "s2"] },
+    { id: "s1", label: "uploads", type: "BlobCreated · /uploads/", parent: "topic", icon: "inbox" },
+    { id: "s2", label: "everything", type: "all event types", parent: "topic", icon: "inbox" },
+    { id: "api", label: "Thumbnails", type: "Azure Function", icon: "square-function" },
+    { id: "audit", label: "Audit", type: "Storage queue", icon: "inbox" },
+  ]}
+  links={[
+    { from: "s1", to: "api", label: "delivers", dashed: true },
+    { from: "s2", to: "audit", label: "delivers", dashed: true },
+  ]}
+  caption="A storage account publishes its events to a system topic. Each subscription filters them, here by event type and subject prefix, and delivers matches to its own handler."
+/>
 
 ## Create a topic
 

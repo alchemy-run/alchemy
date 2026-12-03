@@ -3,12 +3,31 @@ title: Networking
 description: Create a virtual network and subnets, filter traffic, put VMs and Container Apps in it, reach Storage and Key Vault over private endpoints, and give outbound traffic a fixed IP.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 Most Azure services your app uses, like Storage, Key Vault, Service Bus,
 and Cosmos DB, have public endpoints that check Microsoft Entra tokens.
 A Function needs no network setup to reach them. Create a virtual network
 when you need private IPs: a VM, a Container Apps environment in your own
 address space, or a service you close to the internet and reach over a
 private endpoint.
+
+<Tree
+  areas={["vnet vnet", ". vault"]}
+  phoneAreas={["vnet", "vault"]}
+  colGap={4}
+  nodes={[
+    { id: "vnet", label: "Vnet", type: "10.0.0.0/16", icon: "globe", areas: ["vm ep"], phoneAreas: ["vm", "ep"], colGap: 5.5 },
+    { id: "vm", label: "Server", type: "VM · apps subnet", parent: "vnet", tone: "accent", icon: "server" },
+    { id: "ep", label: "VaultEndpoint", type: "private endpoint · 10.0.2.4", parent: "vnet", icon: "link" },
+    { id: "vault", label: "Vault", type: "Key Vault · public access off", icon: "lock" },
+  ]}
+  links={[
+    { from: "vm", to: "ep", label: "10.0.2.4" },
+    { from: "ep", to: "vault", label: "private link" },
+  ]}
+  caption="A private endpoint gives the vault an address in your network. The VM reaches it at 10.0.2.4, and the vault refuses everything from the internet."
+/>
 
 ## Create a virtual network
 

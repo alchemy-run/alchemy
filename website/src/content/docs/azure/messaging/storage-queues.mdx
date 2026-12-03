@@ -3,9 +3,28 @@ title: Storage queues
 description: Create an Azure Storage queue, send messages from one Azure Function, and consume them in another with a queue trigger or your own receive loop.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 A Storage queue is a simple, durable queue inside a Storage account.
 Messages are text up to 64 KiB and live for 7 days by default. One
 Function sends jobs; another runs a handler for each one.
+
+<Tree
+  areas={["api account worker"]}
+  phoneAreas={["account account", "api worker"]}
+  colGap={4}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "account", label: "Data", type: "storage account", icon: "database", areas: ["jobs"] },
+    { id: "jobs", label: "Jobs", type: "queue · 7-day TTL", parent: "account", icon: "inbox" },
+    { id: "worker", label: "Worker", type: "Azure Function", icon: "square-function" },
+  ]}
+  links={[
+    { from: "api", to: "jobs", label: "sends" },
+    { from: "jobs", to: "worker", label: "triggers", dashed: true },
+  ]}
+  caption="Api sends a message per job. The Functions host watches the queue and runs Worker's handler for each message, retrying it on failure."
+/>
 
 ## Create a queue
 
