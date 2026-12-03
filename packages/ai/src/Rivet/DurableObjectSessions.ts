@@ -6,7 +6,7 @@
 import { layerObjectHost, type ObjectHostOptions } from "@alchemy.run/rivet/ObjectHost";
 import type { Providers } from "@alchemy.run/rivet/Providers";
 import * as Layer from "effect/Layer";
-import { layerObjects } from "../Host.ts";
+import { ObjectSessions } from "../Host.ts";
 
 /**
  * Host a process on Rivet: each session in an actor of its own, named after
@@ -19,7 +19,7 @@ import { layerObjects } from "../Host.ts";
  * Export it as the file's default: the pool's nodes load that to run the
  * sessions, and whatever serves the app imports it and provides it.
  *
- * It is `AI.layerObjects` on `Rivet.layerObjectHost`. Write those two out
+ * It is `AI.ObjectSessions` on `Rivet.layerObjectHost`. Write those two out
  * to put a Domain model on the same host.
  *
  * ### Hosting a process on Rivet
@@ -35,7 +35,7 @@ import { layerObjects } from "../Host.ts";
  * const ControlPlane = RivetDocker.SwarmControlPlane("Rivet");
  * const Default = RivetDocker.SwarmPool("Default").pipe(Layer.provide(ControlPlane));
  *
- * export default AIRivet.ProcessSessions(
+ * export default AIRivet.DurableObjectSessions(
  *   "Sessions",
  *   { main: import.meta.url, pool: Default },
  *   EngineerLive.pipe(Layer.provide(Harness)),
@@ -55,7 +55,7 @@ import { layerObjects } from "../Host.ts";
  *
  * const WorkshopLive = Workshop.layer(TaskWorkLive).pipe(Layer.provide(DomainRivet.layerDurableObjects()));
  *
- * const EngineerSessions = AI.layerObjects(
+ * const EngineerSessions = AI.ObjectSessions(
  *   EngineerLive.pipe(Layer.provide(Layer.mergeAll(Harness, WorkshopLive))),
  * );
  *
@@ -67,10 +67,10 @@ import { layerObjects } from "../Host.ts";
  *
  * @layer
  */
-export const ProcessSessions = <A, E, R, PoolReq>(
+export const DurableObjectSessions = <A, E, R, PoolReq>(
   /** The Rivet Durable Object class that holds the sessions. */
   name: string,
   props: ObjectHostOptions<PoolReq>,
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, Exclude<R, A> | PoolReq | Providers> =>
-  layerObjects(layer).pipe(Layer.provide(layerObjectHost(name, props)));
+  ObjectSessions(layer).pipe(Layer.provide(layerObjectHost(name, props)));

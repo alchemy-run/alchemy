@@ -10,7 +10,7 @@ import { HostedPool } from "./cluster.ts";
 const DeskLive = Desk.layer(HandoverLive).pipe(Layer.provide(DomainCluster.layerEntities()));
 
 /** Each Helper session an entity id of its own, with the desk it closes tickets on. */
-const HelperSessions = AI.layerObjects(HelperPlayed.pipe(Layer.provide(DeskLive)));
+const HelperSessions = AI.ObjectSessions(HelperPlayed.pipe(Layer.provide(DeskLive)));
 
 export default DeskLive.pipe(
   Layer.provideMerge(HelperSessions),

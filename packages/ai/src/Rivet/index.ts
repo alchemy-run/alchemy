@@ -3,4 +3,4 @@
  *
  * @module
  */
-export * from "./ProcessSessions.ts";
+export * from "./DurableObjectSessions.ts";
