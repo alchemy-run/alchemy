@@ -188,7 +188,9 @@ export interface AuroraProps {
     tags?: Record<string, Input<string>>;
   };
   /**
-   * Whether to enable the Aurora Data API.
+   * Whether to enable the Aurora Data API. Turn it off to fork the cluster
+   * with `AWS.RDS.Branch`: a cluster with the Data API enabled can't be
+   * branched.
    * @default true
    */
   dataApi?: boolean;
@@ -210,7 +212,7 @@ export interface AuroraProps {
    * Lambda inside the VPC.
    * @default "data-api" when `dataApi` is enabled, otherwise "direct"
    */
-  migrationsTransport?: MigrationsTransport;
+  migrationsTransport?: Input<MigrationsTransport>;
   /**
    * Backup retention period (e.g. `"7 days"`), forwarded to the cluster.
    */

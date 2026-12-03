@@ -19,6 +19,7 @@ import {
   WebFunctionPermission,
   type WebFunctionEndpointRef,
 } from "../Lambda/WebFunctionPermission.ts";
+import { cloudFrontHostedZoneId, partitionOfArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   MANAGED_ALL_VIEWER_EXCEPT_HOST_HEADER_POLICY_ID,
@@ -37,8 +38,6 @@ export class DistributionUnexpectedResponse extends Data.TaggedError(
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-const CLOUDFRONT_HOSTED_ZONE_ID = "Z2FDTNDATAQYW2" as const;
 
 class DistributionFunctionAssociationPending extends Data.TaggedError(
   "DistributionFunctionAssociationPending",
@@ -528,7 +527,14 @@ export interface Distribution extends Resource<
      */
     url: string;
     /**
-     * Route 53 hosted zone ID for CloudFront aliases.
+     * Route 53 hosted zone ID for alias records that target this
+     * distribution. It depends on the partition:
+     * [`Z2FDTNDATAQYW2`](https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html)
+     * in `aws`,
+     * [`Z3RFFRIM2A3IF5`](https://docs.amazonaws.cn/en_us/aws/latest/userguide/route53.html)
+     * in `aws-cn` and
+     * [`Z02010231DDS20FNRTLEC`](https://docs.aws.eu/esc/latest/userguide/route53.html)
+     * in `aws-eusc`.
      */
     hostedZoneId: string;
     /**
@@ -1936,7 +1942,7 @@ const toAttrs = (
   distributionArn: distribution.ARN,
   domainName: distribution.DomainName,
   url,
-  hostedZoneId: CLOUDFRONT_HOSTED_ZONE_ID,
+  hostedZoneId: cloudFrontHostedZoneId(partitionOfArn(distribution.ARN)),
   status: distribution.Status,
   aliases: distribution.DistributionConfig.Aliases?.Items ?? [],
   comment:

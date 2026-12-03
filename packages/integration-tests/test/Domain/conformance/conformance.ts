@@ -100,12 +100,12 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
-  const eventually = <T>(path: string, until: (value: T) => boolean) =>
+  const eventually = <T>(path: string, until: (value: T) => boolean, budget = within) =>
     call<T>(path).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("500 millis"),
         until,
-        times: Math.ceil(within / 500),
+        times: Math.ceil(budget / 500),
       }),
     );
 
@@ -675,7 +675,12 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       // one nests deeper every hop, until the host refuses the call (#3627).
       const chain = fresh("relay");
       expect(yield* call(`/relay/${chain}?hops=20`)).toEqual({ passed: true });
-      const last = yield* eventually<{ passed: boolean }>(`/hop/${chain}-0`, (hop) => hop.passed);
+      // 20 hops in turn: about 1.5s each on a live platform.
+      const last = yield* eventually<{ passed: boolean }>(
+        `/hop/${chain}-0`,
+        (hop) => hop.passed,
+        within * 2,
+      );
       expect(last).toEqual({ passed: true });
     }),
     options,

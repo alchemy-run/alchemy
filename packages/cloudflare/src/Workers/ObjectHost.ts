@@ -24,6 +24,7 @@ import { DurableObjectCallbacks, outsideAlarmPass } from "./AlarmCallback.ts";
 import {
   DurableObject,
   type DurableObjectGetDurableObjectOptions,
+  type DurableObjectHosting,
   type DurableObjectJurisdiction,
   type DurableObjectLocationHint,
   type InlineDurableObjectProps,
@@ -63,6 +64,8 @@ export const declareHostClass = DurableObject as unknown as (
   name: string,
   props: InlineDurableObjectProps,
   impl: DurableObjectHostImpl,
+  /** Whether the class binds a row of its own, and what its export says it retires. */
+  hosting?: DurableObjectHosting,
 ) => Effect.Effect<DurableObjectHostNamespace, never, Worker>;
 
 /** An object's state over a Cloudflare Durable Object's. */
@@ -157,7 +160,10 @@ export const namespaceFromBinding = (
   placement: ObjectPlacement,
 ): DurableObjectHostNamespace => {
   const wrap = (namespace: any): DurableObjectHostNamespace => ({
-    getByName: (name, options) => makeRpcStub(namespace.getByName(name, options)) as never,
+    getByName: (name, options) =>
+      makeRpcStub(namespace.getByName(name, options), {
+        renew: () => namespace.getByName(name, options),
+      }) as never,
     jurisdiction: (inside) => wrap(namespace.jurisdiction(inside)),
   });
   return placeObjects(wrap(native), placement);

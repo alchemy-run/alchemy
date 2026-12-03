@@ -1,5 +1,5 @@
-import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
+import { Route } from "effect/ui";
 
 // `?count=` gives a render something request-shaped: a prerendered page
 // shows the count it was built with, a server render shows the query's.
