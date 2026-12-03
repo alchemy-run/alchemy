@@ -125,10 +125,10 @@ export interface AgenticPersonaConfiguration extends Resource<
  *   body: "Run the tests before you commit.",
  * });
  * const agentPolicy = yield* WorkSpaces.AgentEnforcedPolicy("AgentGuardrails", {
- *   policyBody: JSON.stringify({ Version: "2012-10-17", Statement: [] }),
+ *   policy: { permissionMode: "acceptEdits", disallowedTools: ["PowerShell(git push *)"] },
  * });
  * const workspacePolicy = yield* WorkSpaces.WorkspaceEnforcedPolicy("WorkspaceGuardrails", {
- *   policyBody: JSON.stringify({ Version: "2012-10-17", Statement: [] }),
+ *   policy: { disableInternetAccess: true, deniedPaths: ["~\\.aws", "~\\.ssh"] },
  * });
  *
  * const persona = yield* WorkSpaces.AgenticPersonaConfiguration("Engineer", {

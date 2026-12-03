@@ -42,8 +42,6 @@ const assertPersonaGone = (id: string) =>
     }),
   );
 
-const document = JSON.stringify({ Version: "2012-10-17", Statement: [] });
-
 describe(
   "AWS.WorkSpaces.AgenticPersonaConfiguration",
   { tags: ["provider:aws", "provider:aws:workspaces", "live"] },
@@ -72,11 +70,14 @@ describe(
               });
               const agentPolicy = yield* AgentEnforcedPolicy("AgentPolicy", {
                 region,
-                policyBody: document,
+                policy: {
+                  permissionMode: "acceptEdits",
+                  disallowedTools: ["PowerShell(git push *)"],
+                },
               });
               const workspacePolicy = yield* WorkspaceEnforcedPolicy("WorkspacePolicy", {
                 region,
-                policyBody: document,
+                policy: { disableInternetAccess: true, deniedPaths: ["~\\.aws", "~\\.ssh"] },
               });
               const persona = yield* AgenticPersonaConfiguration("Persona", {
                 region,

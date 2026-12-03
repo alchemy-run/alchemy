@@ -6,20 +6,64 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createTagsList } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  bodyText,
   desiredTagsOf,
   inRegion,
   isOwned,
+  policyText,
   regionOf,
   resolveNameConflict,
   retryWhileInUse,
-  sameBody,
+  samePolicy,
   syncTags,
 } from "./internal.ts";
+
+/**
+ * The settings of an agent-enforced policy (an "Agent Harness policy" in the
+ * console). A setting the WorkSpace doesn't know makes it reject the whole
+ * policy.
+ */
+export interface AgentEnforcedPolicyDocument {
+  /**
+   * What the agent does without asking. `default` asks before changing files
+   * or running commands. `acceptEdits` also edits files in its folders
+   * without asking. `plan` changes nothing until the user approves a plan.
+   * `auto` runs without routine prompts while a classifier blocks actions
+   * that don't match the user's request.
+   * @default "default"
+   */
+  permissionMode?: "default" | "acceptEdits" | "plan" | "auto";
+
+  /**
+   * Actions that run without asking, such as `PowerShell(npm test)`. Other
+   * actions still run once the user approves them.
+   */
+  allowedTools?: string[];
+
+  /**
+   * Actions that are always refused. A tool name on its own, such as
+   * `WebFetch`, removes the tool; a pattern, such as
+   * `PowerShell(git push *)`, blocks matching actions. Tool names are `Read`,
+   * `Edit`, `Write`, `PowerShell`, `WebFetch` and `Skill`. Wins over
+   * `allowedTools`.
+   */
+  disallowedTools?: string[];
+
+  /**
+   * Extra folders, as full paths, where the agent's file tools can work. The
+   * user's workspace folder (`%USERPROFILE%\workspace`) is always included.
+   */
+  workingDirectories?: string[];
+
+  /**
+   * Whether only the connectors in the persona load. When `false`, users can
+   * add MCP servers of their own.
+   * @default false
+   */
+  allowManagedMcpServersOnly?: boolean;
+}
 
 export interface AgentEnforcedPolicyProps {
   /**
@@ -30,10 +74,11 @@ export interface AgentEnforcedPolicyProps {
   name?: string;
 
   /**
-   * The policy document the agent applies, as a JSON string. Changing it
-   * replaces the policy.
+   * The policy the agent applies: its settings, or the JSON text of a policy
+   * document for settings these types don't cover yet. Changing it replaces
+   * the policy.
    */
-  policyBody: string | Redacted.Redacted<string>;
+  policy: AgentEnforcedPolicyDocument | string;
 
   /**
    * AWS region to create the policy in. Defaults to the stack's region. Agentic
@@ -75,12 +120,28 @@ export interface AgentEnforcedPolicy extends Resource<
  * `WorkspaceEnforcedPolicy`.
  *
  * ### Creating a Policy
- * **Example:** A policy from a JSON document
+ * **Example:** Edit freely, never push
  * ```typescript
  * import * as WorkSpaces from "@alchemy.run/aws/WorkSpaces";
  *
- * const policy = yield* WorkSpaces.AgentEnforcedPolicy("AgentGuardrails", {
- *   policyBody: JSON.stringify({ Version: "2012-10-17", Statement: [] }),
+ * const policy = yield* WorkSpaces.AgentEnforcedPolicy("OpenDev", {
+ *   policy: {
+ *     permissionMode: "acceptEdits",
+ *     allowedTools: ["PowerShell(git status)", "PowerShell(npm test)"],
+ *     disallowedTools: ["PowerShell(git push *)"],
+ *     workingDirectories: ["D:\\Projects"],
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** No commands, no web, managed connectors only
+ * ```typescript
+ * const policy = yield* WorkSpaces.AgentEnforcedPolicy("LockedDown", {
+ *   policy: {
+ *     permissionMode: "default",
+ *     disallowedTools: ["PowerShell", "WebFetch"],
+ *     allowManagedMcpServersOnly: true,
+ *   },
  * });
  * ```
  *
@@ -166,7 +227,7 @@ export const AgentEnforcedPolicyProvider = () =>
           if ((yield* regionOf(news.region)) !== (yield* regionOf(olds.region))) {
             return { action: "replace" } as const;
           }
-          if (news.name !== olds.name || !sameBody(news.policyBody, olds.policyBody)) {
+          if (news.name !== olds.name || !samePolicy(news.policy, olds.policy)) {
             return news.name !== undefined && news.name === olds.name
               ? ({ action: "replace", deleteFirst: true } as const)
               : ({ action: "replace" } as const);
@@ -191,7 +252,7 @@ export const AgentEnforcedPolicyProvider = () =>
                   : yield* workspaces
                       .createAgentEnforcedPolicy({
                         Name: name,
-                        PolicyBody: bodyText(news.policyBody),
+                        PolicyBody: policyText(news.policy),
                         Tags: createTagsList(desiredTags),
                       })
                       .pipe(

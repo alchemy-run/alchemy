@@ -1,5 +1,5 @@
 import * as AWS from "@alchemy.run/aws";
-import { AgentEnforcedPolicy } from "@alchemy.run/aws/WorkSpaces";
+import { AgentEnforcedPolicy, type AgentEnforcedPolicyDocument } from "@alchemy.run/aws/WorkSpaces";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
@@ -43,30 +43,49 @@ const assertPolicyGone = (policyId: string) =>
     }),
   );
 
-const document = (statement: unknown[]) =>
-  JSON.stringify({ Version: "2012-10-17", Statement: statement });
+const firstPolicy: AgentEnforcedPolicyDocument = {
+  permissionMode: "acceptEdits",
+  allowedTools: ["PowerShell(git status)", "PowerShell(npm test)"],
+  disallowedTools: ["PowerShell(git push *)"],
+  workingDirectories: ["D:\\Projects"],
+};
+// The same settings in another key order: the same document.
+const reorderedPolicy: AgentEnforcedPolicyDocument = {
+  workingDirectories: ["D:\\Projects"],
+  disallowedTools: ["PowerShell(git push *)"],
+  allowedTools: ["PowerShell(git status)", "PowerShell(npm test)"],
+  permissionMode: "acceptEdits",
+};
+const secondPolicy: AgentEnforcedPolicyDocument = {
+  permissionMode: "default",
+  disallowedTools: ["PowerShell", "WebFetch"],
+  allowManagedMcpServersOnly: true,
+};
 
 describe(
   "AWS.WorkSpaces.AgentEnforcedPolicy",
   { tags: ["provider:aws", "provider:aws:workspaces", "live"] },
   () => {
     test.provider(
-      "lifecycle: create, retag in place, replace on body, destroy",
+      "lifecycle: create, retag in place, replace on policy, destroy",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          const program = (props: { policyBody: string; tags: Record<string, string> }) =>
+          const program = (props: {
+            policy: AgentEnforcedPolicyDocument | string;
+            tags: Record<string, string>;
+          }) =>
             Effect.gen(function* () {
               const policy = yield* AgentEnforcedPolicy("Guardrails", {
                 region,
-                policyBody: props.policyBody,
+                policy: props.policy,
                 tags: props.tags,
               });
               return { policyId: policy.policyId, name: policy.name, owner: policy.owner };
             });
 
-          const first = program({ policyBody: document([]), tags: { purpose: "alchemy-test" } });
+          const first = program({ policy: firstPolicy, tags: { purpose: "alchemy-test" } });
           const created = yield* stack.deploy(first);
           expect(created.policyId).toMatch(/^wsae-/);
           expect(created.owner).toEqual("SELF");
@@ -76,35 +95,50 @@ describe(
           expect(observed.Errors).toEqual([]);
           expect(observed.Policies[0]?.Name).toEqual(created.name);
           expect(observed.Policies[0]?.Owner).toEqual("SELF");
-          expect(JSON.parse(bodyOf(observed.Policies[0]!))).toEqual(JSON.parse(document([])));
+          expect(JSON.parse(bodyOf(observed.Policies[0]!))).toEqual(firstPolicy);
           expect(yield* tagsOf(created.policyId)).toMatchObject({
             purpose: "alchemy-test",
             "alchemy::id": "Guardrails",
           });
 
-          // An unchanged program plans nothing.
+          // An unchanged program plans nothing, and neither does the same
+          // document in another key order.
           expect((yield* stack.plan(first)).resources.Guardrails).toMatchObject({
             action: "noop",
           });
+          expect(
+            (yield* stack.plan(
+              program({ policy: reorderedPolicy, tags: { purpose: "alchemy-test" } }),
+            )).resources.Guardrails,
+          ).toMatchObject({ action: "noop" });
+          // The same document as JSON text is not a new policy either.
+          expect(
+            (yield* stack.plan(
+              program({
+                policy: JSON.stringify(reorderedPolicy, null, 2),
+                tags: { purpose: "alchemy-test" },
+              }),
+            )).resources.Guardrails,
+          ).not.toMatchObject({ action: "replace" });
 
           // Tags are the one mutable aspect: they update in place.
           const retagged = yield* stack.deploy(
-            program({ policyBody: document([]), tags: { owner: "alchemy" } }),
+            program({ policy: firstPolicy, tags: { owner: "alchemy" } }),
           );
           expect(retagged.policyId).toEqual(created.policyId);
           const retaggedTags = yield* tagsOf(created.policyId);
           expect(retaggedTags).toMatchObject({ owner: "alchemy", "alchemy::id": "Guardrails" });
           expect(retaggedTags).not.toHaveProperty("purpose");
 
-          // The API has no update operation, so a new body replaces.
-          const second = program({ policyBody: "{}", tags: { owner: "alchemy" } });
+          // The API has no update operation, so a new policy replaces.
+          const second = program({ policy: secondPolicy, tags: { owner: "alchemy" } });
           expect((yield* stack.plan(second)).resources.Guardrails).toMatchObject({
             action: "replace",
           });
           const replaced = yield* stack.deploy(second);
           expect(replaced.policyId).not.toEqual(created.policyId);
           const observedReplaced = yield* getPolicy(replaced.policyId);
-          expect(JSON.parse(bodyOf(observedReplaced.Policies[0]!))).toEqual({});
+          expect(JSON.parse(bodyOf(observedReplaced.Policies[0]!))).toEqual(secondPolicy);
           yield* assertPolicyGone(created.policyId);
 
           yield* stack.destroy();

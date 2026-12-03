@@ -30,12 +30,14 @@ export interface AgenticContextProps {
   name?: string;
 
   /**
-   * A description of the context. Changing it replaces the context.
+   * A description of the context, up to 255 characters. Changing it
+   * replaces the context.
    */
   description?: string;
 
   /**
-   * How the agent uses the context: `STEERING` for standing instructions,
+   * How the agent uses the context: `STEERING` for instructions it follows in
+   * every session (an "Agent.md" in the console),
    * `SKILL` for a skill the agent can load, or `WORKFLOW` for a workflow it
    * can run. Changing it replaces the context.
    */
@@ -43,13 +45,16 @@ export interface AgenticContextProps {
 
   /**
    * Name of the file the service writes the context to on the WorkSpace,
-   * such as `conventions.md`. Letters, digits, `.`, `_` and `-` only: it is
-   * a file name, not a path. Changing it replaces the context.
+   * such as `conventions.md`. It ends in `.md` and holds letters, digits,
+   * `.`, `_` and `-` only: it is a file name, not a path. Changing it
+   * replaces the context.
    */
   targetFilePath: string;
 
   /**
-   * The Markdown content of the context. Changing it replaces the context.
+   * The Markdown content of the context, up to 1 MiB. A skill starts with
+   * `name` and `description` front matter, which the agent reads to decide
+   * when the skill applies. Changing it replaces the context.
    */
   body?: string | Redacted.Redacted<string>;
 
@@ -112,7 +117,15 @@ export interface AgenticContext extends Resource<
  *   contextType: "SKILL",
  *   description: "How to cut a release",
  *   targetFilePath: "release-skill.md",
- *   body: "# Release\n\n1. Bump the version.\n2. Tag the commit.",
+ *   body: [
+ *     "---",
+ *     "name: release",
+ *     "description: Cut a release. Use when the user asks to ship a version.",
+ *     "---",
+ *     "# Release",
+ *     "1. Bump the version.",
+ *     "2. Tag the commit.",
+ *   ].join("\n"),
  * });
  * ```
  *

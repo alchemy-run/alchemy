@@ -6,20 +6,53 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createTagsList } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  bodyText,
   desiredTagsOf,
   inRegion,
   isOwned,
+  policyText,
   regionOf,
   resolveNameConflict,
   retryWhileInUse,
-  sameBody,
+  samePolicy,
   syncTags,
 } from "./internal.ts";
+
+/**
+ * The settings of a WorkSpace-enforced policy (an "OS policy" in the
+ * console). Paths are full (`D:\repos`) or start with `~` or
+ * `%USERPROFILE%` to apply in every user profile. A setting or path the
+ * WorkSpace doesn't accept makes it reject the whole policy.
+ */
+export interface WorkspaceEnforcedPolicyDocument {
+  /**
+   * Whether the agent, and programs it starts, are kept off the internet.
+   * Model requests and connectors keep working either way. The agent reaches
+   * the internet only when this is `false`.
+   * @default true
+   */
+  disableInternetAccess?: boolean;
+
+  /**
+   * Folders the agent can read and change, including the user's existing
+   * files. The agent's working folder is always writable.
+   */
+  writablePaths?: string[];
+
+  /**
+   * Folders the agent can read but not change, on top of the built-in set
+   * (Documents, Desktop, Downloads and common code folders).
+   */
+  readablePaths?: string[];
+
+  /**
+   * Folders the agent, and programs it starts, can neither read nor write.
+   * Wins over `writablePaths` and `readablePaths`.
+   */
+  deniedPaths?: string[];
+}
 
 export interface WorkspaceEnforcedPolicyProps {
   /**
@@ -30,10 +63,11 @@ export interface WorkspaceEnforcedPolicyProps {
   name?: string;
 
   /**
-   * The policy document the WorkSpace applies, as a JSON string. Changing it
-   * replaces the policy.
+   * The policy Windows applies on the WorkSpace: its settings, or the JSON
+   * text of a policy document for settings these types don't cover yet.
+   * Changing it replaces the policy.
    */
-  policyBody: string | Redacted.Redacted<string>;
+  policy: WorkspaceEnforcedPolicyDocument | string;
 
   /**
    * AWS region to create the policy in. Defaults to the stack's region. Agentic
@@ -75,12 +109,23 @@ export interface WorkspaceEnforcedPolicy extends Resource<
  * `AgentEnforcedPolicy`.
  *
  * ### Creating a Policy
- * **Example:** A policy from a JSON document
+ * **Example:** Let the agent reach the internet
  * ```typescript
  * import * as WorkSpaces from "@alchemy.run/aws/WorkSpaces";
  *
- * const policy = yield* WorkSpaces.WorkspaceEnforcedPolicy("WorkspaceGuardrails", {
- *   policyBody: JSON.stringify({ Version: "2012-10-17", Statement: [] }),
+ * const policy = yield* WorkSpaces.WorkspaceEnforcedPolicy("OpenDev", {
+ *   policy: { disableInternetAccess: false },
+ * });
+ * ```
+ *
+ * **Example:** No internet, credentials and browser profiles out of reach
+ * ```typescript
+ * const policy = yield* WorkSpaces.WorkspaceEnforcedPolicy("LockedDown", {
+ *   policy: {
+ *     disableInternetAccess: true,
+ *     writablePaths: ["D:\\Projects\\Billing"],
+ *     deniedPaths: ["~\\.aws", "~\\.ssh", "~\\AppData\\Local\\Google\\Chrome\\User Data"],
+ *   },
  * });
  * ```
  *
@@ -166,7 +211,7 @@ export const WorkspaceEnforcedPolicyProvider = () =>
           if ((yield* regionOf(news.region)) !== (yield* regionOf(olds.region))) {
             return { action: "replace" } as const;
           }
-          if (news.name !== olds.name || !sameBody(news.policyBody, olds.policyBody)) {
+          if (news.name !== olds.name || !samePolicy(news.policy, olds.policy)) {
             return news.name !== undefined && news.name === olds.name
               ? ({ action: "replace", deleteFirst: true } as const)
               : ({ action: "replace" } as const);
@@ -191,7 +236,7 @@ export const WorkspaceEnforcedPolicyProvider = () =>
                   : yield* workspaces
                       .createWorkspaceEnforcedPolicy({
                         Name: name,
-                        PolicyBody: bodyText(news.policyBody),
+                        PolicyBody: policyText(news.policy),
                         Tags: createTagsList(desiredTags),
                       })
                       .pipe(

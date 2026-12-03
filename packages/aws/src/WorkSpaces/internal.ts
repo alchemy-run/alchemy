@@ -43,6 +43,35 @@ export const sameBody = (
 ): boolean =>
   (a === undefined ? undefined : bodyText(a)) === (b === undefined ? undefined : bodyText(b));
 
+/** The JSON text of a policy given as a document or as a JSON string. */
+export const policyText = (policy: object | string): string =>
+  typeof policy === "string" ? policy : JSON.stringify(policy);
+
+/** A policy's JSON with object keys sorted, so key order and spacing don't count. */
+const canonicalPolicy = (policy: object | string): string => {
+  const sortKeys = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(sortKeys)
+      : typeof value === "object" && value !== null
+        ? Object.fromEntries(
+            Object.entries(value)
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([key, inner]) => [key, sortKeys(inner)]),
+          )
+        : value;
+  if (typeof policy !== "string") return JSON.stringify(sortKeys(policy));
+  try {
+    return JSON.stringify(sortKeys(JSON.parse(policy)));
+  } catch {
+    // Not JSON: the service rejects it on create. Compare it as written.
+    return policy;
+  }
+};
+
+/** Whether two policies are the same JSON document. */
+export const samePolicy = (a: object | string, b: object | string): boolean =>
+  canonicalPolicy(a) === canonicalPolicy(b);
+
 /** Whether two optional ID lists hold the same IDs, in any order. */
 export const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
   JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...(b ?? [])].sort());
