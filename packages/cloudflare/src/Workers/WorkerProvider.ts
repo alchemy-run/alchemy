@@ -4844,10 +4844,20 @@ export const LiveWorkerProvider = () =>
           // form against the stripped stored props and re-plans an update
           // forever (#874).
           const news = stripEffects(desired);
-          if (!isResolved(news)) return undefined;
           if ((output?.accountId ?? accountId) !== accountId) {
             return { action: "replace" };
           }
+          // Each replace-forcing field is checked on its own: an unresolved
+          // binding (e.g. a resource created in the same deploy) must not
+          // hide an explicit rename (#4040).
+          const newName = "name" in news ? news.name : undefined;
+          if (newName !== undefined && isResolved(newName)) {
+            const oldWorkerName = output?.workerName ?? (yield* createWorkerName(id, olds?.name));
+            if (newName !== oldWorkerName) {
+              return { action: "replace" };
+            }
+          }
+          if (!isResolved(news)) return undefined;
           // An account-level script and a dispatch-namespace ("user worker")
           // script are distinct cloud resources; moving a Worker into, out of,
           // or between namespaces requires a replacement.
