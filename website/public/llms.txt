@@ -1375,8 +1375,30 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 - [History at scale](https://alchemy.run/domain/backfill) — How a deploy backfills new views and projections on Cloudflare, how long it takes, and how to run a large Domain within Cloudflare's limits.
 - [Observability](https://alchemy.run/domain/observability) — Trace how commands, events and reactions flow through an @alchemy.run/domain model, across Durable Objects and over hours. Automatic spans, correlation ids and metrics, plus the attributes your handlers record.
 
+## Ontology
+
+Say what the words of a business mean: classes and properties defined over a Domain model, from which SQL tables and views, a lake, a property graph, a catalog's glossary and an agent's tools are derived.
+
+- [Ontology](https://alchemy.run/ontology) — Say what the words of your business mean, once. Define classes and properties over your Domain model, and derive SQL tables and views, a lake, a property graph, a catalog's glossary and an agent's tools from the definitions.
+- [What is an ontology?](https://alchemy.run/ontology/what-is-an-ontology) — The concepts of an ontology: individuals, classes, properties, defined classes, facts and rules, and how one definition of a business's words lays out every store that holds its data.
+- [Class](https://alchemy.run/ontology/class) — A class is a kind of thing. Name one, say what it is a kind of, define it with an expression over properties, or state rules every member must keep.
+- [Property](https://alchemy.run/ontology/property) — A property is what can be said of a thing. Declare its domain and range, say how many values it has, derive it from other properties, and name the events that state it.
+- [Datatype](https://alchemy.run/ontology/datatype) — A property's values are described by an Effect Schema. Which schemas a range can be, how checks become conditions in a query, and what happens to a check a store has no words for.
+- [Ontology](https://alchemy.run/ontology/graph) — Gather classes and properties into one ontology. It names the store that keeps its facts, carries the rules for who may read, and gives every term an address.
+- [Facts](https://alchemy.run/ontology/facts) — State an ontology's properties from a Domain model's events. A Facts.Projection writes each property as its events arrive, reads what only a view can add up, and backfills from history.
+- [Store](https://alchemy.run/ontology/store) — A store keeps an ontology's facts and answers its expressions. State and take back facts, list a class's members, follow a property, and find what breaks the ontology's rules.
+- [Reading and access rules](https://alchemy.run/ontology/reading) — Read an ontology on behalf of whoever is calling. A rule per kind of thing says which individuals a caller may read, and it is applied inside the query.
+- [In memory](https://alchemy.run/ontology/in-memory) — Keep an ontology's facts in memory. Ontology.MemoryStore evaluates every expression, needs no database, and is what tests run on.
+- [SQL](https://alchemy.run/ontology/sql) — Keep an ontology's facts in Postgres or SQLite. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
+- [Lake](https://alchemy.run/ontology/lake) — Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
+- [Property graph](https://alchemy.run/ontology/property-graph) — Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
+- [AWS](https://alchemy.run/ontology/aws) — Run an ontology on AWS. Write its lake to an S3 table, ask Athena what it holds, keep its facts as a graph in Neptune, and publish its definitions to the Glue Data Catalog's business glossary.
+- [Cloudflare](https://alchemy.run/ontology/cloudflare) — Write an ontology's lake to Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
+- [Agents](https://alchemy.run/ontology/agents) — Give an AI.Process an ontology's classes and properties to read. Each term becomes tools whose descriptions carry its definition, and every call reads as whoever the session acts for.
+- [Exporting OWL](https://alchemy.run/ontology/owl) — An ontology's expressions are OWL 2's. Print a term as the sentence it is, and export the whole ontology as functional syntax or Turtle for the tools that read OWL.
+
 ## API reference
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~293 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~297 KB) — only fetch it when you need to locate a specific resource's reference page.

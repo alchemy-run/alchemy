@@ -1,0 +1,74 @@
+---
+title: Cloudflare
+description: Write an ontology's lake to Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+On Cloudflare, an ontology's [lake](/ontology/lake) is an Iceberg table of an R2 Data Catalog. A Worker writes rows to a Pipelines stream, and a pipeline delivers them to the table.
+
+<DAG
+  nodes={[
+    { id: "worker", label: "Worker", type: "AccountHistory", layer: 0 },
+    { id: "stream", label: "Statements", type: "Basin.Stream", layer: 1 },
+    { id: "table", label: "bank.facts", type: "Iceberg table in R2", layer: 2 },
+  ]}
+  edges={[
+    { from: "worker", to: "stream", label: "rows" },
+    { from: "stream", to: "table", label: "pipeline" },
+  ]}
+  caption="The projection writes a row per statement. The pipeline commits them to the table."
+/>
+
+## Declare the stream
+
+The stream's schema is the lake's row:
+
+```typescript title="src/Statements.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Lake from "@alchemy.run/ontology/Lake";
+
+export const Statements = Cloudflare.Basin.Stream("Statements", { schema: Lake.Row });
+```
+
+## Write the lake to it
+
+`OntologyCloudflare.Writer` is the `Lake.Writer` that sends rows to the stream:
+
+```typescript title="src/AccountHistory.live.ts"
+import * as OntologyCloudflare from "@alchemy.run/ontology/Cloudflare";
+
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyCloudflare.Writer(Statements)),
+  Layer.provide(Cloudflare.Basin.WriteStreamBinding),
+);
+```
+
+A stream delivers a row at least once, and the lake's views read a row written twice as one.
+
+## Declare the table the stream fills
+
+In the Stack, a catalog over an R2 Bucket, a sink on one of its tables, and the pipeline between the stream and the sink:
+
+```typescript title="alchemy.run.ts"
+const bucket = yield* Cloudflare.R2.Bucket("Lake");
+const catalog = yield* Cloudflare.Basin.Catalog("Catalog", { bucket });
+const statements = yield* Statements;
+const table = yield* Cloudflare.Basin.Sink("Facts", {
+  type: "basin_catalog",
+  catalog,
+  table: { namespace: "bank", name: "facts" },
+  token,
+});
+yield* Cloudflare.Basin.Pipeline("FactsPipeline", {
+  sql: Output.interpolate`INSERT INTO ${table.name} SELECT * FROM ${statements.name}`,
+});
+```
+
+The sink makes the table on its first commit, with a column per field of `Lake.Row`.
+
+## Read it
+
+The table is Iceberg, so any engine that reads an R2 Data Catalog reads it. Make the lake's views in that engine from [`Lake.ddl`](/ontology/lake#make-the-views).
+
+See [Pipelines](/cloudflare/data/pipelines) for streams, sinks and catalogs.

@@ -1,0 +1,57 @@
+---
+title: In memory
+description: Keep an ontology's facts in memory. Ontology.MemoryStore evaluates every expression, needs no database, and is what tests run on.
+---
+
+`Ontology.MemoryStore` keeps an ontology's facts in memory and evaluates every expression over them. It needs nothing else, so it is what tests run on, and it is the reference every other store agrees with.
+
+## Provide the store
+
+```typescript title="test/Overdrawn.test.ts"
+import * as Ontology from "@alchemy.run/ontology";
+
+const BankStore = Ontology.MemoryStore(BankOntology);
+```
+
+Its facts are gone when its Layer is.
+
+## Test a definition
+
+State facts, then ask what the class holds:
+
+```typescript title="test/Overdrawn.test.ts"
+it.effect("an account with a negative balance is overdrawn", () =>
+  Effect.gen(function* () {
+    const store = yield* BankOntology.Store;
+    yield* store.assert(Balance, account("a-1"), -20);
+    yield* store.assert(Balance, account("a-2"), 75);
+
+    expect(yield* store.members(Overdrawn)).toEqual([account("a-1")]);
+  }).pipe(Effect.provide(Ontology.MemoryStore(BankOntology))),
+);
+```
+
+## Test it with the model
+
+Provide it beside the Domain model's in-memory Layer, and the model's events state the facts:
+
+```typescript title="test/Bank.test.ts"
+import { InMemory } from "@alchemy.run/domain/InMemory";
+
+const BankLive = Bank.layer(Facts.toLayer(AccountFacts, BankOntology)).pipe(
+  Layer.provideMerge(Layer.mergeAll(InMemory, Ontology.MemoryStore(BankOntology))),
+);
+```
+
+```typescript title="test/Bank.test.ts"
+const receipt = yield* accounts.send(new MoveMoney({ accountId, amount: -20 }));
+yield* AccountFacts.caughtUp(receipt);
+
+expect(yield* store.members(Overdrawn)).toEqual([accountId]);
+```
+
+See [Facts](/ontology/facts).
+
+## Know what it answers that others don't
+
+It evaluates Effect Schemas directly, so a check written as a function has an answer here and fails in a store that compiles to queries. See [Datatype](/ontology/datatype#know-what-a-store-cannot-state).

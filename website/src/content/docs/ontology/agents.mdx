@@ -1,0 +1,81 @@
+---
+title: Agents
+description: Give an AI.Process an ontology's classes and properties to read. Each term becomes tools whose descriptions carry its definition, and every call reads as whoever the session acts for.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+A model asked about overdrawn accounts needs two things: to know what "overdrawn" means here, and a way to look. `mention` gives an [`AI.Process`](/ai) both, from the ontology.
+
+## Mention terms in a process
+
+Put the mention in the process's instructions, with the terms it may read:
+
+```typescript title="src/Assistant.process.ts"
+import { mention } from "@alchemy.run/ontology/Mention";
+
+export class Assistant extends (AI.Process<Assistant>()("Assistant", {
+  description: "Help one customer with their accounts.",
+})`
+  Find the customer's overdrawn accounts with ${mention(BankOntology, Overdrawn, HeldBy)}.
+`) {}
+```
+
+The model reads the tools' names in place of the mention:
+
+```text
+Find the customer's overdrawn accounts with `Bank_Overdrawn_members`, `Bank_Overdrawn_has`,
+`Bank_HeldBy_values`, `Bank_HeldBy_subjects`.
+```
+
+## Know the tools a term gives
+
+A class gives `members` and `has`. A property gives `values` and `subjects`. Each is named `<ontology>_<term>_<read>`.
+
+<DAG
+  nodes={[
+    { id: "overdrawn", label: "Overdrawn", type: "class", layer: 0 },
+    { id: "heldby", label: "HeldBy", type: "property", layer: 0 },
+    { id: "members", label: "Bank_Overdrawn_members", type: "list its individuals", layer: 1 },
+    { id: "has", label: "Bank_Overdrawn_has", type: "is this one of them?", layer: 1 },
+    { id: "values", label: "Bank_HeldBy_values", type: "a subject's values", layer: 1 },
+    { id: "subjects", label: "Bank_HeldBy_subjects", type: "who has this value?", layer: 1 },
+  ]}
+  edges={[
+    { from: "overdrawn", to: "members" },
+    { from: "overdrawn", to: "has" },
+    { from: "heldby", to: "values" },
+    { from: "heldby", to: "subjects" },
+  ]}
+  caption="Two reads per term."
+/>
+
+Each tool's description says what the term means, as `Ontology.describe` writes it, so the definition the model reads is the one the store evaluates:
+
+```text
+List the individuals of Overdrawn you may read.
+Class: Overdrawn
+    EquivalentTo: Account and (Balance some integer[< 0])
+```
+
+A `description` on the term is part of it. See [Class](/ontology/class#describe-it).
+
+## Read as whoever the session acts for
+
+Every tool reads through the ontology's [`readable` rules](/ontology/reading), as whoever the session was started as. Start a session for a customer, and its tools return that customer's accounts:
+
+```typescript title="src/api.ts"
+const assistant = yield* Assistant;
+yield* assistant.start("sam", { as: Caller.context(customerId) });
+yield* assistant.get("sam").send("What is overdrawn?");
+```
+
+What the caller may not read comes back as the tool's `NotReadable` failure, never as "no".
+
+## Provide the store
+
+Running the process requires the ontology's store. Provide the same Layer the rest of the program uses:
+
+```typescript title="src/main.ts"
+program.pipe(Effect.provide(BankStore));
+```

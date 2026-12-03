@@ -1188,6 +1188,32 @@ const SECTIONS: Section[] = [
       ],
     },
   },
+  {
+    heading: "Ontology",
+    intro:
+      "Say what the words of a business mean: classes and properties defined over a Domain model, from which SQL tables and views, a lake, a property graph, a catalog's glossary and an agent's tools are derived.",
+    pages: {
+      slugs: [
+        "ontology/index",
+        "ontology/what-is-an-ontology",
+        "ontology/class",
+        "ontology/property",
+        "ontology/datatype",
+        "ontology/graph",
+        "ontology/facts",
+        "ontology/store",
+        "ontology/reading",
+        "ontology/in-memory",
+        "ontology/sql",
+        "ontology/lake",
+        "ontology/property-graph",
+        "ontology/aws",
+        "ontology/cloudflare",
+        "ontology/agents",
+        "ontology/owl",
+      ],
+    },
+  },
 ];
 
 const PROVIDERS_INTRO_BASE = `Service-level API reference, generated from JSDoc on the source \`.ts\` files via \`bun scripts/generate-api-reference.ts\`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.`;

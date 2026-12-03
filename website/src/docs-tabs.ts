@@ -73,6 +73,7 @@ export const DOCS_TABS: DocsTab[] = [
     prefixes: ["/domain", "/providers/domain"],
     slot: "start",
   },
+  { label: "Ontology", href: "/ontology", prefixes: ["/ontology"], slot: "start" },
   { label: "AI", href: "/ai", prefixes: ["/ai"], slot: "start" },
 
   hub("Cloudflare", "cloudflare", "Clouds", "workers · durable objects · R2 · D1", [

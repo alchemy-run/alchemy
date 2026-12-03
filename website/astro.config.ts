@@ -63,6 +63,7 @@ function providersSidebarEntry() {
       { label: "Command", link: "/command" },
       { label: "ACME", link: "/acme" },
       { label: "Domain", link: "/domain" },
+      { label: "Ontology", link: "/ontology" },
     ],
   };
 }
@@ -2122,6 +2123,48 @@ export default defineConfig({
               ],
             },
             { ...providerResourcesEntry("Domain"), label: "Reference" },
+          ],
+        },
+        {
+          label: "Ontology",
+          items: [
+            { label: "Overview", link: "/ontology" },
+            { label: "What is an ontology?", link: "/ontology/what-is-an-ontology" },
+            {
+              label: "Concepts",
+              items: [
+                { label: "Class", link: "/ontology/class" },
+                { label: "Property", link: "/ontology/property" },
+                { label: "Datatype", link: "/ontology/datatype" },
+                { label: "Ontology", link: "/ontology/graph" },
+                { label: "Facts", link: "/ontology/facts" },
+                { label: "Store", link: "/ontology/store" },
+                { label: "Reading and access rules", link: "/ontology/reading" },
+              ],
+            },
+            {
+              label: "Stores",
+              items: [
+                { label: "In memory", link: "/ontology/in-memory" },
+                { label: "SQL", link: "/ontology/sql" },
+                { label: "Lake", link: "/ontology/lake" },
+                { label: "Property graph", link: "/ontology/property-graph" },
+              ],
+            },
+            {
+              label: "Platforms",
+              items: [
+                { label: "AWS", link: "/ontology/aws" },
+                { label: "Cloudflare", link: "/ontology/cloudflare" },
+              ],
+            },
+            {
+              label: "Clients",
+              items: [
+                { label: "Agents", link: "/ontology/agents" },
+                { label: "Exporting OWL", link: "/ontology/owl" },
+              ],
+            },
           ],
         },
         {

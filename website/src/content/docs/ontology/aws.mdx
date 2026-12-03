@@ -1,0 +1,127 @@
+---
+title: AWS
+description: Run an ontology on AWS. Write its lake to an S3 table, ask Athena what it holds, keep its facts as a graph in Neptune, and publish its definitions to the Glue Data Catalog's business glossary.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+On AWS, an ontology's [lake](/ontology/lake) is an Iceberg table of an S3 table bucket, read by Athena. Its facts can also be a graph in Neptune, and its definitions a business glossary in the Glue Data Catalog.
+
+```typescript
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+```
+
+<DAG
+  nodes={[
+    { id: "writer", label: "Lambda", type: "AccountHistory", col: 0, row: 0 },
+    { id: "table", label: "bank.facts", type: "S3 table", col: 1, row: 0 },
+    { id: "athena", label: "Athena", type: "account, overdrawn", col: 2, row: 0 },
+    { id: "reader", label: "Lambda", type: "members(Overdrawn)", col: 2, row: 1 },
+  ]}
+  edges={[
+    { from: "writer", to: "table", label: "PutRows" },
+    { from: "table", to: "athena" },
+    { from: "reader", to: "athena", label: "queries" },
+  ]}
+  caption="One function writes a row per statement. Athena reads the table through the lake's views, for your program and for anything else that speaks SQL."
+/>
+
+## Write the lake to an S3 table
+
+Declare the table with the lake's columns:
+
+```typescript title="alchemy.run.ts"
+const bucket = yield* AWS.S3Tables.TableBucket("Lake");
+const namespace = yield* AWS.S3Tables.Namespace("Bank", {
+  tableBucket: bucket.tableBucketArn,
+  namespace: "bank",
+});
+const facts = yield* AWS.S3Tables.Table("Facts", {
+  tableBucket: bucket.tableBucketArn,
+  namespace: namespace.namespace,
+  name: "facts",
+  schema: { fields: OntologyAWS.columns },
+});
+```
+
+`OntologyAWS.Writer` is the `Lake.Writer` that puts rows into it. S3 Tables checks each row against the table's columns and commits them as Iceberg data, usually within a minute.
+
+```typescript title="src/AccountHistory.live.ts"
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyAWS.Writer(facts)),
+  Layer.provide(AWS.S3Tables.PutRowsHttp),
+);
+```
+
+The function is given `PutRows` on that table only.
+
+## Ask Athena what the lake holds
+
+Athena reads S3 tables through the Glue Data Catalog, which needs the account's integration turned on, once per account and region:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.S3Tables.CatalogIntegration("Catalog");
+```
+
+Athena makes no view that names that catalog directly. A resource link names the table's namespace in the default catalog, and a second database holds the views:
+
+```typescript title="alchemy.run.ts"
+const bank = yield* AWS.Glue.Database("Bank", {
+  targetDatabase: {
+    catalogId: Output.interpolate`${accountId}:s3tablescatalog/${bucket.name}`,
+    databaseName: namespace.namespace,
+  },
+});
+const views = yield* AWS.Glue.Database("BankViews", {});
+```
+
+`OntologyAWS.Athena` is the `Lake.Engine` on Athena. With it, `Lake.EngineStore` answers the ontology's reads with queries Athena runs in a workgroup:
+
+```typescript title="src/BankLake.ts"
+export const BankLake = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Athena(workGroup, results, { table: facts, link: bank, views })),
+  Layer.provide(AWS.Athena.QueryHttp),
+);
+```
+
+`results` is the S3 Bucket the workgroup writes query results to. The function is given the workgroup and its results Bucket, read and write on the one table, and create and update of views in the views database.
+
+The store makes the lake's views on first use, so a dashboard asks the same lake in SQL:
+
+```sql
+SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
+```
+
+Table, namespace and column names must be lowercase to be seen through the catalog. Athena has no recursion, so an ontology with a transitive property is refused when the store is built. See [Lake](/ontology/lake#what-a-lakes-engine-cannot-answer).
+
+## Keep the facts in Neptune
+
+`OntologyAWS.Neptune` is the [`PropertyGraph.Database`](/ontology/property-graph) on a Neptune Analytics graph:
+
+```typescript title="src/BankStore.ts"
+const graph = yield* AWS.NeptuneGraph.Graph("Bank", { provisionedMemory: 16 });
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Neptune(graph)),
+  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
+);
+```
+
+## Publish the definitions to a glossary
+
+`OntologyAWS.Glossary` declares a business glossary in the Glue Data Catalog: one glossary named after the ontology, and a term for each class and property.
+
+```typescript title="alchemy.run.ts"
+yield* OntologyAWS.Glossary(BankOntology, {
+  description: "What the bank's words mean.",
+});
+```
+
+A term's short description is the term's own `description`, and its long description is the definition:
+
+```text
+Class: Overdrawn
+    EquivalentTo: Account and (Balance some integer[< 0])
+```
+
+So whoever searches the catalog reads what the code means. A term added to the ontology is a term added on the next deploy, and one taken out is deleted.
