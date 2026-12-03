@@ -13,15 +13,31 @@ Docs: https://alchemy.run/domain, with every page listed in https://alchemy.run/
 
 Work in this order. Each step has a reference file with templates.
 
-1. **Break the requirements down** into building blocks. See [references/modeling.md](references/modeling.md).
-2. **Lay out the monorepo**: a domain package, a server package, a web package, with one kind-suffixed file per block. See [references/layout.md](references/layout.md).
-3. **Write each block** from its template. See [references/building-blocks.md](references/building-blocks.md).
-4. **Specify behavior with stories** before and while you implement it, and **state each rule that must always hold** as an invariant that `Verify` checks. See [references/testing.md](references/testing.md).
-5. **Host the model** on Cloudflare from the server package, export its traces, and deploy with one alchemy stack. See [references/hosting.md](references/hosting.md).
-6. **Drive it from foldkit** in the web package. See [references/frontend.md](references/frontend.md).
-7. **Add agents**, if a language model does part of the work: follow the `alchemy-ai` skill, which builds on this model and returns here for the front end.
+1. **Decide what belongs in the model.** Transactional data and its derived views, business rules, coordination that waits, and live shared state do. Search, reports, plain records, files and public API shapes sit beside it. See [references/fit.md](references/fit.md).
+2. **Break the requirements down** into building blocks. See [references/modeling.md](references/modeling.md).
+3. **Lay out the monorepo**: a domain package, a server package, a web package, with one kind-suffixed file per block. See [references/layout.md](references/layout.md).
+4. **Write each block** from its template. See [references/building-blocks.md](references/building-blocks.md).
+5. **Specify behavior with stories** before and while you implement it, and **state each rule that must always hold** as an invariant that `Verify` checks. See [references/testing.md](references/testing.md).
+6. **Host the model** on Cloudflare from the server package, export its traces, and deploy with one alchemy stack. See [references/hosting.md](references/hosting.md).
+7. **Drive it from foldkit** in the web package. See [references/frontend.md](references/frontend.md).
+8. **Add agents**, if a language model does part of the work: follow the `alchemy-ai` skill, which builds on this model and returns here for the front end.
 
 More: [Tutorial, part 1](https://alchemy.run/domain/tutorial/part-1).
+
+## What goes beside the model
+
+A model costs a command, its events and its rejections for every change, and its views answer about one key. Use it where a write can be wrong. For the rest, reach for the piece beside it:
+
+- Search, filters, sorting or totals across keys: a **Projection** into a database or a search index, served by a **Query**. Never a view per row, and never a loop over views.
+- Reports in a warehouse: a **Projection**.
+- Records with no rules (a display name, opening hours): a table and your own Effect `HttpApi` in the server package. No aggregate.
+- One API for both: add `DomainHttp.toHttpApi(Api, { expose }).group` to your own `HttpApi`, and route the Worker's other paths to it.
+- A route of your own that needs a rule: `Api.clientInProcess`. It never writes the model's data itself.
+- Files: a Bucket, with the object's key in the event. Clicks, metrics and logs: a Queue or an analytics store.
+
+Tell the user which requirements you kept out of the model, and why.
+
+More: [When to use Domain](https://alchemy.run/domain/when-to-use), [references/fit.md](references/fit.md).
 
 ## From requirements to building blocks
 

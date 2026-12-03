@@ -1127,6 +1127,7 @@ const SECTIONS: Section[] = [
       slugs: [
         "domain/index",
         "domain/what-is-ddd",
+        "domain/when-to-use",
         "domain/project-layout",
         "domain/tutorial/part-1",
         "domain/tutorial/part-2",

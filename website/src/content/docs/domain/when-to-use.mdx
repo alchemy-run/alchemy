@@ -1,0 +1,273 @@
+---
+title: When to use Domain
+description: What a domain model costs, where it fits, and what to use beside it for search, reports, plain records and public APIs.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Domain keeps every rule of your business in one place, and a record of every fact it decided. In return, every change is a command, every read comes from a model built for one question, and what you record stays recorded.
+
+Use it for the transactional part of your app: the rules, the record of what happened, and the processes built on it. Keep a database for search and reports, and an ordinary Effect `HttpApi` for plain routes. All of it runs in one Worker.
+
+<Tree
+  areas={["worker bank", "worker d1"]}
+  phoneAreas={["worker bank", "d1 d1"]}
+  colGap={5}
+  nodes={[
+    { id: "worker", label: "BankWorker", type: "Worker", icon: "square-function", areas: ["customer", "public"] },
+    { id: "customer", label: "CustomerApi", type: "Domain.Api", parent: "worker", tone: "accent" },
+    { id: "public", label: "PublicApi", type: "your HttpApi", parent: "worker" },
+    { id: "bank", label: "Bank", type: "Domain.Model", areas: ["account ledger"], phoneAreas: ["account", "ledger"], colGap: 4.5 },
+    { id: "account", label: "Account", type: "aggregate", parent: "bank" },
+    { id: "ledger", label: "Ledger", type: "projection", parent: "bank" },
+    { id: "d1", label: "D1", type: "your database", icon: "database", areas: ["branches rows"], phoneAreas: ["branches rows"], colGap: 4.5 },
+    { id: "branches", label: "branches", type: "plain table", parent: "d1" },
+    { id: "rows", label: "ledger", type: "a row per event", parent: "d1" },
+  ]}
+  links={[
+    { from: "customer", to: "bank", label: "sends" },
+    { from: "account", to: "ledger", label: "events", dashed: true },
+    { from: "ledger", to: "rows", label: "writes" },
+    { from: "public", to: "branches", label: "reads" },
+  ]}
+  caption="The model decides what happens to money. A projection copies its events into a table you can search, and your own routes read a plain table the model never sees."
+/>
+
+## Where it fits
+
+Domain is for transactional business software: systems where people and programs ask for things, rules decide whether they happen, and everyone then reads the result. Banking, orders and payments, bookings, inventory, subscriptions and billing, approvals, marketplaces, multiplayer and collaborative apps are all this shape.
+
+Four things mark a good fit. An app needs only one of them.
+
+### Transactional data, and views derived from it
+
+The data is a record of things that happened: money moved, an order shipped, a seat was booked. Screens show summaries of that record, like a balance, a statement or a dashboard.
+
+Here the events are the data, and every screen is a [view](/domain/view) over them. A new screen is a new view over history you already have, with nothing to migrate.
+
+### Business rules
+
+A write can be wrong, and a wrong one costs something: a balance below zero, a seat sold twice, a refund larger than the payment. An [aggregate](/domain/aggregate) decides each command against its own state, one at a time, so two requests can never both win.
+
+The rules are also the part of your app worth testing hardest. A [story](/domain/story) tests each one in memory, in the business's words.
+
+### Coordination between people and systems
+
+Work passes through steps, and some of them wait: a transfer waits a day for approval, an order waits for a payment provider, a sign-up expires if nobody confirms it. A [saga](/domain/saga) carries the steps and undoes them when a later one fails, a [policy](/domain/policy) starts the next thing when a fact is recorded, and a [deadline](/domain/deadlines) ends a wait.
+
+This is orchestration of a business process, where each step is itself a decision someone can refuse. To run a pipeline of steps with no state of its own to protect, an [Effect workflow](/cloudflare/compute/effect-workflows) is enough.
+
+### State that many clients follow live
+
+Several people or agents look at the same thing and act on it: a shared board, a game room, an order a customer and a courier both track. Each view pushes its changes to whoever watches it, and an [Api](/domain/api) limits what each kind of client may send and see.
+
+### What it isn't for
+
+Control software, where a loop reads sensors and drives a machine many times a second, needs writes faster and cheaper than a durable commit. Domain can hold what the operators decide, like a setpoint change and who made it, while the loop itself runs elsewhere.
+
+Content and settings, like pages, profiles and preferences, are records anyone with access may overwrite. A table serves them with less code.
+
+Analytics, search and reporting read across everything at once. They are stores a model feeds, not a model.
+
+## What it costs
+
+### Every change is a command
+
+A change is a command, the events it records and the rejections it can return. That's more to write than an `UPDATE`, and it pays for itself only where there's a rule to protect.
+
+A record with no rules gains nothing from it. A display name, a draft's text or a list of branch opening hours belongs in a table. See [Keep plain records in a table](#keep-plain-records-in-a-table).
+
+### A view answers about one key
+
+A [view](/domain/view) holds the answer to one question about one key: this account's balance, this customer's dashboard. You read it by that key.
+
+There is no `WHERE` across keys, no join, no `ORDER BY` and no full-text search. Those need a store built for them, which a projection fills. See [Search, filter and report from a database](#search-filter-and-report-from-a-database).
+
+### Reads are a moment behind writes
+
+A command answers when its events are committed. Views apply them just after, so a read sent straight away can miss the write. Pass the command's receipt to the read, and it waits:
+
+```typescript
+const receipt = yield* bank.DepositMoney({ accountId, amount: 500 });
+const summary = yield* bank.AccountSummary.get(accountId, { atLeast: receipt });
+```
+
+Or send the command with `consistency: "strong"`, and it answers once every view has it. On Cloudflare that takes 100 to 400 milliseconds, against 30 to 100 for the default. See [Command: Choose when it answers](/domain/command#choose-when-it-answers).
+
+### One instance, one writer
+
+Commands to one instance run one at a time. That is what keeps its rules true, and it's also a ceiling: on Cloudflare one instance handles about 1,000 requests a second.
+
+Keep instances small, like one account or one order. A single instance everything writes to, such as a global counter, needs a key per day or per region. See [History at scale: Run a large Domain](/domain/backfill#run-a-large-domain).
+
+A rule over several instances is a [decision](/domain/decision). It makes a few calls per instance where a command makes one, so use it for the rules that need it.
+
+### Events stay
+
+An event you record is read again every time a view is built from history, so its shape is a promise. Add fields as optional, and add a new event when a meaning changes. See [Event: Keep old events readable](/domain/event#keep-old-events-readable).
+
+A mistake is corrected by recording the fact that reverses it, not by editing a row. Personal data needs a plan before you record it. See [Correcting mistakes](/domain/correcting-mistakes) and [Erasing personal data](/domain/erasing-personal-data).
+
+An instance's history grows until you say otherwise, with a [compaction](/domain/compaction) or an instance per period.
+
+### It runs on Durable Objects
+
+Every instance, view key and policy is a Durable Object on [Cloudflare](/domain/cloudflare) or [Rivet](/domain/rivet), or an entity on [Effect Cluster](/domain/effect-cluster) with its state in Postgres. You don't choose its storage.
+
+The first command to a new instance creates its object and one for each view, which takes about half a second on Cloudflare. Adding a view to a model with history reads that history once, billed like any other work. See [History at scale: What it costs](/domain/backfill#what-it-costs).
+
+## Search, filter and report from a database
+
+A [projection](/domain/projection) receives the model's events and writes them into a store you own: a SQL table, a search index, a warehouse. It can be replayed, so adding one to a model with history fills its store from the start.
+
+```typescript title="packages/domain/src/Ledger/Ledger.projection.ts"
+export const LedgerLive = Ledger.toLayer(
+  Effect.gen(function* () {
+    const store = yield* LedgerStore;
+    return Effect.fn(function* (batch) {
+      yield* store.record(
+        batch.map(({ key, event, envelope }) => ({
+          id: `${envelope.stream}:${envelope.seq}`,
+          accountId: key.id,
+          kind: event._tag,
+          amount: event.amount,
+          balanceAfter: event.balanceAfter,
+          at: DateTime.toEpochMillis(envelope.at),
+        })),
+      );
+    });
+  }),
+  { batch: { size: 100, wait: "1 second" } },
+);
+```
+
+Now the question is plain SQL, with the indexes it needs. A [query](/domain/query) serves it to clients, typed, with the caller checked and the rows limited to what they may see:
+
+```typescript title="packages/domain/src/Ledger/LargeWithdrawals.query.ts"
+return Effect.fn(function* ({ min }, page) {
+  const actor = yield* CurrentActor;
+  return yield* store.largeWithdrawals({ min, branchId: actor.branchId }, page);
+});
+```
+
+The store is behind the model by a moment, like a view. A query that takes the command's receipt as `atLeast` waits for it. See [Query: Read your own write](/domain/query#read-your-own-write).
+
+A data team's warehouse is one more projection. Something that must happen once for each new event, like an email or a call to a partner, is a [policy](/domain/policy): it never replays.
+
+## Keep plain records in a table
+
+Data with no rules needs no model. Declare the table and an Effect `HttpApi` over it, and add the model's own endpoints to the same `HttpApi` with [`toHttpApi`](/domain/http-api):
+
+```typescript title="packages/server/src/PublicApi.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as DomainHttp from "@alchemy.run/domain/Http";
+import { CustomerApi } from "@bank/domain/CustomerApi.api";
+import * as Effect from "effect/Effect";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+export const BranchDatabase = Cloudflare.D1.Database("BranchDatabase");
+
+export const Branch = Schema.Struct({ id: Schema.String, city: Schema.String });
+
+export const ListBranches = HttpApiEndpoint.get("ListBranches", "/branches", {
+  success: Schema.Array(Branch),
+});
+
+export class Branches extends HttpApiGroup.make("Branches").add(ListBranches) {}
+
+// The model's commands and reads, as a group of plain HTTP endpoints.
+export const BankHttp = DomainHttp.toHttpApi(CustomerApi, {
+  expose: ["DepositMoney", "AccountSummary.get"],
+});
+
+export class PublicApi extends HttpApi.make("PublicApi")
+  .add(BankHttp.group.prefix("/bank"))
+  .add(Branches) {}
+
+export const BranchesLive = HttpApiBuilder.group(
+  PublicApi,
+  "Branches",
+  Effect.fn(function* (handlers) {
+    const db = yield* Cloudflare.D1.QueryDatabase(yield* BranchDatabase);
+    return handlers.handle("ListBranches", () =>
+      db
+        .prepare("SELECT id, city FROM branches ORDER BY city")
+        .all<typeof Branch.Type>()
+        .pipe(
+          Effect.map(({ results }) => results),
+          Effect.orDie,
+        ),
+    );
+  }),
+).pipe(Layer.provide(Cloudflare.D1.QueryDatabaseBinding));
+
+export const PublicApiLive = HttpApiBuilder.layer(PublicApi, { openapiPath: "/openapi.json" }).pipe(
+  Layer.provide([BankHttp.layerFor(PublicApi), BranchesLive]),
+);
+```
+
+`GET /branches` reads a table. `POST /bank/DepositMoney` goes to the account that decides it, through the same middleware and rejections as the typed client. One OpenAPI document describes both.
+
+## Serve both from one Worker
+
+The Worker serves the model's Api on one path and your `HttpApi` on the rest:
+
+```diff lang="typescript" title="packages/server/src/BankWorker.ts"
+export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
+  "BankWorker",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const customerApi = yield* CustomerApi;
++    const publicApi = yield* HttpRouter.toHttpEffect(
++      PublicApiLive.pipe(Layer.provide(Http.Platform)),
++    );
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const path = new URL(request.url, "http://localhost").pathname;
+        if (path.startsWith("/api")) return yield* customerApi.fetch;
++        return yield* publicApi;
+      }),
+    };
+  }).pipe(Effect.provide(BankLive)),
+) {}
+```
+
+`/api` keeps the typed client and its live reads over WebSockets. An Effect RPC server of your own mounts the same way, on a path of its own.
+
+## Call the model from your own routes
+
+A route that needs a rule enforced doesn't write the model's data. It sends a command with `clientInProcess`, the same typed client with nothing on the network:
+
+```typescript
+const bank = yield* CustomerApi.clientInProcess;
+const summary = yield* bank.AccountSummary.get(params.id, { headers: request.headers });
+```
+
+A public or partner API is written this way, each endpoint with a response schema of its own. See [Plain HTTP and OpenAPI: Shape a public API](/domain/http-api#shape-a-public-api).
+
+## What to keep outside the model
+
+Files and other large values go in a Bucket. Record the object's key in the event.
+
+Clicks, metrics and logs go to a Queue or an analytics store. Nothing decides on them, and each event in a model is a durable write to one instance.
+
+Data another system owns stays there. The model reaches it through an [External System](/domain/external-system), and its webhooks arrive as commands.
+
+## Choose by what you need
+
+| You need | Use |
+| --- | --- |
+| A rule that must hold on every write | An [aggregate](/domain/aggregate), or a [decision](/domain/decision) across several |
+| One thing's current state, live | A [view](/domain/view) |
+| Search, filters, sorting or totals across keys | A [projection](/domain/projection) into a database, served by a [query](/domain/query) |
+| Reports in a warehouse | A [projection](/domain/projection) |
+| An email, a webhook, a call to a partner | A [policy](/domain/policy) and an [External System](/domain/external-system) |
+| Records with no rules | A table and your own `HttpApi` |
+| A public API with its own shapes | Your own `HttpApi`, calling [`clientInProcess`](/domain/http-api#shape-a-public-api) |
+| Files, clicks, metrics | A Bucket, a Queue or an analytics store |

@@ -2030,6 +2030,7 @@ export default defineConfig({
           items: [
             { label: "Overview", link: "/domain" },
             { label: "What is Domain-Driven Design?", link: "/domain/what-is-ddd" },
+            { label: "When to use it", link: "/domain/when-to-use" },
             { label: "Project layout", link: "/domain/project-layout" },
             {
               label: "Tutorial",
