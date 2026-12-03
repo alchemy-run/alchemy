@@ -60,41 +60,64 @@ $ env | grep -i token
 
 ## The fix everyone writes
 
-Move the token out. Put a small service next to the sandbox, give it the
-GitHub token, and let the sandbox call it instead:
+Move the token out. Put a Worker next to the sandbox, give it the binding,
+and let the sandbox call the Worker instead:
 
 ```typescript
-// proxy.ts: a second service, deployed on its own
-export default {
-  async fetch(request: Request, env: Env) {
-    const auth = request.headers.get("authorization");
-    if (auth !== `Bearer ${env.PROXY_TOKEN}`) {
-      return new Response("forbidden", { status: 403 });
-    }
-    const { title } = await request.json();
-    return fetch("https://api.github.com/repos/acme/app/issues", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GITHUB_TOKEN}` },
-      body: JSON.stringify({ title }),
-    });
-  },
-};
+// proxy.ts: a second Worker, written and deployed by hand
+export default class IssueProxy extends Cloudflare.Worker<IssueProxy>()(
+  "IssueProxy",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const createIssue = yield* GitHub.CreateIssue(MyRepo);
+    const token = yield* Config.Redacted("PROXY_TOKEN");
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const sent = request.headers.authorization;
+        if (sent !== `Bearer ${Redacted.value(token)}`) {
+          return HttpServerResponse.text("forbidden", { status: 403 });
+        }
+        const { title } = (yield* request.json) as { title: string };
+        const issue = yield* createIssue({ title });
+        return yield* HttpServerResponse.json(issue);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(GitHub.CreateIssueHttp)),
+) {}
 ```
 
+The sandbox loses its binding and gets a URL and a token for the proxy:
+
 ```typescript
-// in the sandbox
-const response = await fetch(`${process.env.PROXY_URL}/issues`, {
-  method: "POST",
-  headers: { authorization: `Bearer ${process.env.PROXY_TOKEN}` },
-  body: JSON.stringify({ title: "Found a bug" }),
-});
-const issue = (await response.json()) as { number: number };
+// sandbox.ts
+export default class MySandbox extends E2B.Template<MySandbox>()(
+  "MySandbox",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const url = yield* Config.String("PROXY_URL");
+    const token = yield* Config.Redacted("PROXY_TOKEN");
+    return {
+      fetch: Effect.gen(function* () {
+        const response = yield* HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.bodyJsonUnsafe({ title: "Found a bug" }),
+          client.execute,
+        );
+        const issue = (yield* response.json) as { number: number };
+        return yield* HttpServerResponse.json(issue);
+      }).pipe(Effect.orDie),
+    };
+  }),
+) {}
 ```
 
 This is secure, and it is a second program. It has its own routes, its
 own deploy and its own copy of what the sandbox may do. The sandbox lost
-its types and its typed errors. And every new binding means a new route
-in one file and a new `fetch` in the other, kept in step by hand.
+`createIssue`, its types and its typed errors. And every new binding
+means a new route in one file and a new request in the other, kept in
+step by hand.
 
 We already had a program that says exactly what the sandbox needs. We
 wanted the proxy to come from it.
