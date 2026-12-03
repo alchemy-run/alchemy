@@ -70,7 +70,7 @@ export interface TransactionSearch extends Resource<
  * ### Enabling Transaction Search
  * **Example:** Send spans to CloudWatch Logs
  * ```typescript
- * yield* AWS.XRay.TransactionSearch("TransactionSearch", {});
+ * yield* AWS.XRay.TransactionSearch("TransactionSearch");
  * ```
  *
  * **Example:** Index 5% of spans as trace summaries
@@ -83,7 +83,7 @@ export interface TransactionSearch extends Resource<
  * ### Exporting OTLP traces
  * **Example:** A Lambda sends its spans to CloudWatch
  * ```typescript
- * yield* AWS.XRay.TransactionSearch("TransactionSearch", {});
+ * yield* AWS.XRay.TransactionSearch("TransactionSearch");
  *
  * // in the Function's init
  * Effect.provide(AWS.CloudWatch.Telemetry({ traces: true }))
@@ -219,8 +219,10 @@ export const TransactionSearchProvider = () =>
           // 3. SYNC — the indexing percentage, then the destination last:
           //    once spans go to CloudWatch Logs, nothing else can fail before
           //    the captured settings are recorded for destroy to restore.
-          if (news.indexingPercentage !== undefined && news.indexingPercentage !== percentage) {
-            yield* setIndexingPercentage(news.indexingPercentage);
+          // Props are optional, so `news` is undefined when none are given.
+          const indexingPercentage = news?.indexingPercentage;
+          if (indexingPercentage !== undefined && indexingPercentage !== percentage) {
+            yield* setIndexingPercentage(indexingPercentage);
           }
           // The switch is PENDING for several minutes before it is ACTIVE;
           // spans already flow to CloudWatch Logs meanwhile, so it isn't
@@ -237,7 +239,7 @@ export const TransactionSearchProvider = () =>
             destination: destination.Destination ?? "CloudWatchLogs",
             status: destination.Status ?? "PENDING",
             policyName,
-            indexingPercentage: news.indexingPercentage,
+            indexingPercentage,
             captured,
           };
         }),

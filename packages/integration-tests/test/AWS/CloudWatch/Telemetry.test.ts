@@ -154,7 +154,7 @@ describe(
 
           const { fn, search } = yield* stack.deploy(
             Effect.gen(function* () {
-              const search = yield* AWS.XRay.TransactionSearch("TransactionSearch", {});
+              const search = yield* AWS.XRay.TransactionSearch("TransactionSearch");
               const fn = yield* TracesFunction.pipe(Effect.provide(TracesFunctionLive));
               return { fn, search };
             }),

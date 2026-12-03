@@ -110,7 +110,7 @@ const endpoint = (service: string, signal: string) =>
  *
  * **Example:** Traces too, with Transaction Search on
  * ```typescript
- * yield* AWS.XRay.TransactionSearch("TransactionSearch", {});
+ * yield* AWS.XRay.TransactionSearch("TransactionSearch");
  *
  * // in the Function's init
  * Effect.provide(
