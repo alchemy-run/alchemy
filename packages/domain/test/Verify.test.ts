@@ -58,7 +58,8 @@ it.effect(
       );
       expect(standing).toEqual({
         "Shop.OnlyBigOrdersAreHeld": "checked",
-        "Shop.SpendIsTheTotal": "checked",
+        // What the view holds of an order is the order's total: each command keeps the two level.
+        "Shop.SpendIsTheTotal": "proved",
         "Shop.NoOrderIsBig": "broken",
         "Shop.NoOrderIsHeld": "broken",
       });

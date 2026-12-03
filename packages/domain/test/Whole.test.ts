@@ -4,8 +4,10 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Api from "../src/Api.ts";
 import type * as Model from "../src/Model.ts";
+import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Post, PostApi } from "./fixtures/Parcel.model.ts";
 import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
+import { Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Leaky, LeakyApi, Tills, TillsApi } from "./fixtures/Till.model.ts";
 import {
   Forgetting,
@@ -216,6 +218,27 @@ it.effect(
         standing: "checked",
         unproved: { by: "a new Parcel" },
       });
+    }),
+  120_000,
+);
+
+it.effect(
+  "a rule about a view is proved: each key is folded from the events a step records",
+  () =>
+    Effect.gen(function* () {
+      const mall = yield* rules(Mall, MallApi, "Mall");
+      // A view of a view: the best a shop has done is at least what it has now.
+      expect(mall["Mall.BestIsAtLeastNow"]).toMatchObject({ standing: "proved" });
+      // A projection's rows, found by the sale they are of.
+      expect(mall["Mall.EverySaleHasAReceipt"]).toMatchObject({ standing: "proved" });
+      // Takings go down on a refund: the rule that says they never do is broken.
+      expect(mall["Mall.TakingsNeverFall"]).toMatchObject({ standing: "broken" });
+      const shop = yield* rules(Shop, ShopApi, "Shop");
+      // What the view holds of an order is the order's total.
+      expect(shop["Shop.SpendIsTheTotal"]).toMatchObject({ standing: "proved" });
+      // No order is big, and none is held: a sequence places a big one, and holds it.
+      expect(shop["Shop.NoOrderIsBig"]).toMatchObject({ standing: "broken" });
+      expect(shop["Shop.NoOrderIsHeld"]).toMatchObject({ standing: "broken" });
     }),
   120_000,
 );

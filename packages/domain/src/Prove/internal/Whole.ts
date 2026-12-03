@@ -48,6 +48,38 @@ export interface Subject {
   readonly projections: ReadonlyArray<Projection>;
   /** The views, and the projections keyed some other way, by name: a proof does not follow them. */
   readonly views: ReadonlyArray<string>;
+  /** The views a proof follows: each key's state, folded from the events a step records. */
+  readonly folded: ReadonlyArray<View>;
+  /**
+   * Give the events a step recorded to every view that reads them, as the
+   * kernel does. A key a view already held starts in any state the view's
+   * schema allows; one it did not, as a new one. Without it, no view is followed.
+   */
+  readonly follow?: (
+    recorded: ReadonlyArray<{
+      readonly agg: string;
+      readonly id: V;
+      readonly events: ReadonlyArray<V>;
+    }>,
+    at: { readonly now: V; readonly commandId: V },
+  ) => Value.Eval<ReadonlyArray<Slot>>;
+}
+
+/** A view a proof follows. */
+export interface View {
+  readonly name: string;
+  /** Any state its schema allows, under a name: what a key the step did not touch holds. */
+  readonly any: (name: string, run: Value.Run) => V;
+}
+
+/** One key of a view a step folded an event into: what it held, and what it holds. */
+export interface Slot {
+  readonly view: string;
+  readonly key: V;
+  /** `undefined` where the view did not hold the key. */
+  readonly before: V | undefined;
+  /** `undefined` where the view deleted the key. */
+  readonly after: V | undefined;
 }
 
 /** An event class: its tag, and the schema of each field. */
@@ -103,6 +135,33 @@ interface Inst {
   readonly gone?: true;
 }
 
+/**
+ * Any event of one of these classes, under a name. What kind it is is an
+ * input: one of theirs. What else it holds a proof does not know, and a rule
+ * that reads it is not proved.
+ */
+const anyEvent = (
+  interpreter: Interpreter,
+  classes: ReadonlyArray<unknown>,
+  name: string,
+  run: Value.Run,
+): V => {
+  const all = classes as ReadonlyArray<EventClass>;
+  const tag = run.constant(`${name}.event._tag`, "String");
+  const one = all.map((cls) => `(= ${tag.text} ${JSON.stringify(cls.tag)})`);
+  if (one.length > 0) run.assume(one.length === 1 ? one[0]! : `(or ${one.join(" ")})`);
+  const fields: Record<string, V> = { _tag: { _tag: "Term", term: tag } };
+  for (const key of new Set(all.flatMap((cls) => Object.keys(cls.fields))))
+    if (key !== "_tag")
+      Rest.unknown(
+        interpreter,
+        fields,
+        key,
+        `${key} of an event a projection was given before, of which a proof knows only the kind`,
+      );
+  return Value.obj(fields);
+};
+
 /** The model a rule is given: each aggregate's known instances, and the rest of them. */
 const world = (
   interpreter: Interpreter,
@@ -112,6 +171,9 @@ const world = (
   others: boolean,
   /** Every instance the step touched, before it or after: none of the others is one of them. */
   apart: ReadonlyArray<Inst>,
+  /** The keys of the views the step folded into, and which side of the step this is. */
+  slots: ReadonlyArray<Slot> | undefined,
+  side: "before" | "after",
 ): V => {
   const instance = (inst: Inst): V => {
     const fields: Record<string, V> = { id: inst.id };
@@ -201,11 +263,88 @@ const world = (
                   key: `${inst.given} to ${projection.name}`,
                   // A row holds the event as a rewrite left it.
                   ...(inst.rewrite?.rows ? { rewrite: inst.rewrite.rows } : {}),
+                  // Any row it gave: under its own id, of an event the projection is given.
+                  sample: (name: string) =>
+                    Effect.sync(() => ({
+                      value: Value.obj({
+                        id: inst.id,
+                        event: anyEvent(interpreter, projection.on, name, interpreter.current.run),
+                        state: Value.undef,
+                      }),
+                      facts: [],
+                    })),
                 },
               ],
         ),
-        ...(others ? [{ key: `the other rows of ${projection.name}` }] : []),
+        ...(others
+          ? [
+              {
+                key: `the other rows of ${projection.name}`,
+                // Any row of an instance the step did not touch.
+                sample: (name: string) =>
+                  Effect.sync(() => {
+                    const run = interpreter.current.run;
+                    const id: V = { _tag: "Term", term: run.constant(`${name}.id`, "String") };
+                    for (const other of apart)
+                      if (projection.sources.includes(other.agg))
+                        run.assume(
+                          `(not (= ${Paths.addressOf(id)!} ${Paths.addressOf(other.id)!}))`,
+                        );
+                    return {
+                      value: Value.obj({
+                        id,
+                        event: anyEvent(interpreter, projection.on, name, run),
+                        state: Value.undef,
+                      }),
+                      facts: [],
+                    };
+                  }),
+              },
+            ]
+          : []),
       ],
+    );
+  }
+  for (const view of subject.folded) {
+    // A step that rewrites or rolls up events gives the views nothing a proof follows.
+    if (!slots) {
+      Rest.unknown(
+        interpreter,
+        lists,
+        view.name,
+        `${view.name}, which a proof does not follow across a rewrite or a compaction`,
+      );
+      continue;
+    }
+    const own = slots.filter((slot) => slot.view === view.name);
+    lists[view.name] = Rest.make(
+      interpreter,
+      own.flatMap((slot) => {
+        const state = slot[side];
+        return state === undefined ? [] : [Value.obj({ id: slot.key, state })];
+      }),
+      others
+        ? [
+            {
+              key: `the other ${view.name}`,
+              // Any other key: none the step folded into, in any state the view's schema allows.
+              sample: (name: string) =>
+                Effect.sync(() => {
+                  const run = interpreter.current.run;
+                  const id: V = { _tag: "Term", term: run.constant(`${name}.id`, "String") };
+                  for (const slot of own) {
+                    const other = Paths.addressOf(slot.key);
+                    if (other !== undefined)
+                      run.assume(`(not (= ${Paths.addressOf(id)!} ${other}))`);
+                  }
+                  return {
+                    value: Value.obj({ id, state: view.any(`${name}.state`, run) }),
+                    facts: [],
+                  };
+                }),
+            },
+          ]
+        : [],
     );
   }
   for (const view of subject.views)
@@ -236,6 +375,8 @@ interface Moved {
   readonly after: ReadonlyArray<Inst>;
   /** Whether there are instances besides these: a model with nothing in it has none. */
   readonly others: boolean;
+  /** The keys of the views the step folded into: `undefined` where a proof does not follow them. */
+  readonly slots?: ReadonlyArray<Slot> | undefined;
 }
 
 /**
@@ -264,13 +405,13 @@ const across = Effect.fn(function* (
         interpreter,
         subject,
         name,
-        world(interpreter, subject, moved.before, moved.others, apart),
+        world(interpreter, subject, moved.before, moved.others, apart, moved.slots, "before"),
       );
       const after = yield* holds(
         interpreter,
         subject,
         name,
-        world(interpreter, subject, moved.after, moved.others, apart),
+        world(interpreter, subject, moved.after, moved.others, apart, moved.slots, "after"),
       );
       // What the rule asked of the instances the step did not touch, tied to one of them.
       yield* Rest.close(interpreter);
@@ -519,7 +660,7 @@ export const rows = Effect.fn(function* (
       // A model with nothing in it: there is nothing to assume, and the rule has to hold.
       {
         by: "a model with nothing in it",
-        step: () => Effect.succeed({ before: [], after: [], others: false }),
+        step: () => Effect.succeed({ before: [], after: [], others: false, slots: [] }),
       },
       // An instance nobody addressed yet is addressed: it is there, as a new one is.
       ...subject.aggs.map((agg) => ({
@@ -538,6 +679,7 @@ export const rows = Effect.fn(function* (
               },
             ],
             others: true,
+            slots: [],
           }),
       })),
       ...subject.aggs.flatMap((agg) =>
@@ -558,12 +700,14 @@ export const rows = Effect.fn(function* (
                 { id: inst.id },
               );
               if (stepped.applied._tag !== "Changed") return undefined;
+              const events = stepped.applied.events;
               return {
                 before: [inst],
-                after: [
-                  { ...inst, state: stepped.applied.state, recorded: stepped.applied.events },
-                ],
+                after: [{ ...inst, state: stepped.applied.state, recorded: events }],
                 others: true,
+                slots: subject.follow
+                  ? yield* subject.follow([{ agg: agg.name, id: inst.id, events }], stepped.inputs)
+                  : [],
               };
             }),
         })),
@@ -597,6 +741,16 @@ export const rows = Effect.fn(function* (
                 return part ? { ...inst, state: part.state, recorded: part.events } : inst;
               }),
               others: true,
+              slots: subject.follow
+                ? yield* subject.follow(
+                    applied.parts.map((part) => ({
+                      agg: before[part.slot]!.agg,
+                      id: before[part.slot]!.id,
+                      events: part.events,
+                    })),
+                    stepped.inputs,
+                  )
+                : [],
             };
           }),
       })),

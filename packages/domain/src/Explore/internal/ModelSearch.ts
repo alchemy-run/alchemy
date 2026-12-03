@@ -1506,29 +1506,6 @@ const searchWith = Effect.fn(function* (
     }),
   );
 
-  // An invariant about many instances at once, across each command and each decision
-  // from any model the rules allow. It counts where every aggregate's own rules are
-  // proved, since the proof starts each instance from a state they allow.
-  const wholeRows =
-    located.rules.definition && aggs.every(settled)
-      ? yield* Whole.rows(solver, proving, {
-          model: located.rules.definition,
-          names: Paths.invariantNames(located.rules.definition).filter(
-            (name) => !provedRelations.has(name),
-          ),
-          aggs,
-          decisions,
-          rewrites: located.rules.rewrites,
-          compactions: located.rules.compactions,
-          unread: located.rules.unread,
-          projections: located.rules.given,
-          views: located.rules.lists.filter(
-            (name) => !located.rules.given.some((projection) => projection.name === name),
-          ),
-        })
-      : [];
-  for (const row of wholeRows) if (row.proved) provedRelations.add(row.name);
-
   const pass = Effect.fn(function* (skipped: ReadonlyMap<string, Skipped>) {
     const policies = located.policies.filter((policy) => !skipped.has(policy.name));
     const sagas = located.sagas.filter((saga) => !skipped.has(saga.name));
@@ -1724,6 +1701,13 @@ const searchWith = Effect.fn(function* (
         }
       | undefined;
     let stopped: Value.Stop | undefined;
+    /**
+     * Set while a proof folds a step's events into the views: the keys it
+     * folded into, each with what the view held under it before.
+     */
+    let anyModel:
+      | Array<{ readonly view: ViewImpl; readonly key: V; readonly state: V | undefined }>
+      | undefined;
 
     /**
      * A value built from other inputs, as an input of its own that equals it:
@@ -1904,7 +1888,26 @@ const searchWith = Effect.fn(function* (
           continue;
         }
         const context = { key: ref, source, state, envelope, at: entry.inputs.now };
-        const where = sequence.views.findIndex((slot) => slot.view === view && same(slot.key, key));
+        let where = sequence.views.findIndex((slot) => slot.view === view && same(slot.key, key));
+        // A proof starts from any model: a key no step has folded into yet is one the view
+        // held already, in any state its schema allows, or one it did not hold.
+        if (where < 0 && anyModel && view.stateful) {
+          const held = interpreter.current.run.choose(2) === 0;
+          const ast = Symbolic.typeOf(view.definition.state);
+          const state =
+            held && ast
+              ? Symbolic.symbolic(
+                  ast,
+                  `${view.name}#${anyModel.length + 1}.state`,
+                  interpreter.current.run,
+                )
+              : undefined;
+          anyModel.push({ view, key, state });
+          if (state !== undefined) {
+            sequence.views.push({ view, key, state });
+            where = sequence.views.length - 1;
+          }
+        }
         const current = where < 0 ? undefined : sequence.views[where]!.state;
         const before = view.stateful ? (current ?? view.initial) : Value.nil;
         const evolve = view.stateful
@@ -4431,6 +4434,102 @@ const searchWith = Effect.fn(function* (
         if (truncated) return;
       }
     });
+
+    // An invariant about many instances at once, across each command and each decision
+    // from any model the rules allow. It counts where every aggregate's own rules are
+    // proved, since the proof starts each instance from a state they allow.
+    const stateful = located.views.filter((view) => view.kind === "view" && view.stateful);
+    const wholeRows =
+      located.rules.definition && aggs.every(settled)
+        ? yield* Whole.rows(solver, proving, {
+            model: located.rules.definition,
+            names: Paths.invariantNames(located.rules.definition).filter(
+              (name) => !provedRelations.has(name),
+            ),
+            aggs,
+            decisions,
+            rewrites: located.rules.rewrites,
+            compactions: located.rules.compactions,
+            unread: located.rules.unread,
+            projections: located.rules.given,
+            views: located.rules.lists.filter(
+              (name) =>
+                !located.rules.given.some((projection) => projection.name === name) &&
+                !stateful.some((view) => view.name === name),
+            ),
+            folded: stateful.map((view) => ({
+              name: view.name,
+              any: (name, run) => {
+                const ast = Symbolic.typeOf(view.definition.state);
+                return ast ? Symbolic.symbolic(ast, name, run) : Value.undef;
+              },
+            })),
+            // The events go to the views as a sequence gives them: by the same code, in the proof's run.
+            follow: (recorded, at) =>
+              Effect.gen(function* () {
+                const before = interpreter.current.run;
+                interpreter.current.run = proving.current.run;
+                sequence = begin({ ...nothing, run: proving.current.run });
+                anyModel = [];
+                const slots = anyModel;
+                return yield* Effect.gen(function* () {
+                  for (const one of recorded) {
+                    const agg = aggs.find((agg) => agg.name === one.agg)!;
+                    sequence.trail.push({
+                      agg,
+                      instance: 0,
+                      command: agg.commands[0]!,
+                      label: "",
+                      inputs: {
+                        state: Value.undef,
+                        command: Value.undef,
+                        id: one.id,
+                        commandId: at.commandId,
+                        version: Value.undef,
+                        now: at.now,
+                      },
+                      applied: { _tag: "Unchanged" },
+                      checks: [],
+                      by: undefined,
+                      after: undefined,
+                      emitted: [],
+                      again: false,
+                      step: undefined,
+                      pending: [],
+                    });
+                    for (const event of one.events)
+                      for (const view of located.views)
+                        if (view.sources.has(agg.cls))
+                          yield* fold(
+                            view,
+                            agg.cls,
+                            Value.obj({ aggregate: Value.str(agg.name), id: one.id }),
+                            Value.undef,
+                            event,
+                            sequence.trail.length - 1,
+                          );
+                  }
+                  return slots.map((slot) => ({
+                    view: slot.view.name,
+                    key: slot.key,
+                    before: slot.state,
+                    after: sequence.views.find(
+                      (held) => held.view === slot.view && held.key === slot.key,
+                    )?.state,
+                  }));
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      anyModel = undefined;
+                      interpreter.current.run = before;
+                      sequence = begin(nothing);
+                    }),
+                  ),
+                );
+              }),
+          })
+        : [];
+    for (const row of wholeRows) if (row.proved) provedRelations.add(row.name);
 
     let open: Array<Open> = [nothing];
     let complete = 0;
