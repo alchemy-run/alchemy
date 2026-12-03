@@ -89,9 +89,17 @@ export const Engine = <E = never, R = never>(options: {
             });
           const page = (request: HttpClientRequest.HttpClientRequest) =>
             client.execute(signed(request)).pipe(
-              Effect.flatMap((response) => response.json),
-              Effect.map((body) => body as unknown as Page),
               Effect.mapError((cause) => refused(cause)),
+              // A coordinator that is starting, or overloaded, answers with no statement at all.
+              Effect.flatMap((response) =>
+                response.status === 200
+                  ? response.json.pipe(Effect.mapError((cause) => refused(cause)))
+                  : Effect.flatMap(
+                      response.text.pipe(Effect.mapError((cause) => refused(cause))),
+                      (body) => Effect.fail(refused(body, `status ${response.status}`)),
+                    ),
+              ),
+              Effect.map((body) => body as unknown as Page),
             );
           let current = yield* page(
             HttpClientRequest.post(`${options.url.replace(/\/+$/, "")}/v1/statement`).pipe(

@@ -172,9 +172,11 @@ test.provider(
         catalog: "memory",
         schema: "default",
       }).pipe(Layer.provide(FetchHttpClient.layer));
-      yield* Effect.flatMap(Lake.Engine, (lake) => lake.query("SELECT 1 AS ok")).pipe(
+      yield* Effect.flatMap(Lake.Engine, (lake) =>
+        lake.query(`SELECT COUNT(*) AS n FROM "r2"."bank"."facts"`),
+      ).pipe(
         Effect.provide(engine),
-        // The server answers before it has finished starting.
+        // The server answers before a node is there to scan a table.
         Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 90 }),
       );
       yield* Effect.gen(function* () {

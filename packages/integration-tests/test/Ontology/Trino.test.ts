@@ -36,10 +36,13 @@ describe("Ontology in a lake read by Trino", { tags: ["provider:docker", "local"
           query: (sql: string) =>
             Effect.flatMap(Lake.Engine, (lake) => lake.query(sql)).pipe(Effect.provide(engine)),
         };
-        // The server answers before it has finished starting.
+        // The server answers before a node is there to scan and write a table.
         yield* trino
-          .query("SELECT 1 AS ok")
-          .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 90 }));
+          .query(`CREATE TABLE IF NOT EXISTS "ready" ("ok" BIGINT)`)
+          .pipe(
+            Effect.andThen(trino.query(`INSERT INTO "ready" SELECT COUNT(*) FROM "ready"`)),
+            Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 90 }),
+          );
 
         const failed: Array<string> = [];
         for (const [name, run] of Object.entries(storeCases)) {
