@@ -97,6 +97,11 @@ export interface Key extends Resource<
     keyRotationEnabled: boolean | undefined;
     rotationPeriodInDays: number | undefined;
     multiRegion: boolean;
+    /**
+     * The key policy as compact JSON in a canonical form: keys sorted and
+     * one-element lists collapsed to their value, so it stays the same
+     * however KMS orders the document.
+     */
     policy: string | undefined;
     deletionWindowInDays: number;
     tags: Record<string, string>;
@@ -609,7 +614,11 @@ const readKeyRotation = Effect.fn(function* (keyId: string) {
 
 const readKeyPolicy = Effect.fn(function* (keyId: string) {
   return yield* kms.getKeyPolicy({ KeyId: keyId, PolicyName: "default" }).pipe(
-    Effect.map((response) => response.Policy),
+    // KMS returns the same document with its keys in varying order from one
+    // read to the next; store the canonical form so drift compares documents.
+    Effect.map((response) =>
+      response.Policy === undefined ? undefined : normalizePolicyDocument(response.Policy),
+    ),
     Effect.catchTags({
       KMSInvalidStateException: () => Effect.undefined,
       NotFoundException: () => Effect.undefined,

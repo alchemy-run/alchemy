@@ -394,6 +394,7 @@ A linear five-part walkthrough from zero to a tested, CI-deployed AWS project. E
 ## AWS — Networking
 
 - [Custom domains](https://alchemy.run/aws/networking/custom-domains) — How a domain reaches a site or API on AWS through a hosted zone, a TLS certificate and DNS records, and how the domain prop sets them up on Websites, Lambda Functions and load balancers.
+- [EC2 at the edge](https://alchemy.run/aws/networking/edge) — How EC2 at the edge runs instances at AWS edge locations on Dedicated Hosts, with a virtual edge network of your own beside your VPC, and how to route, announce and peer its traffic.
 - [VPC & networking](https://alchemy.run/aws/networking) — How a VPC, its subnets, route tables, gateways and security groups decide what can reach what on AWS, which runtimes need one, and how to build one with the Network helper or by hand.
 
 ## GCP
@@ -992,8 +993,13 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [Cloudflare](https://alchemy.run/ai/cloudflare) — Host a process on Cloudflare Durable Objects. Each session is one Durable Object of the Worker that provides the Layer, with its own storage and alarm.
 - [Rivet](https://alchemy.run/ai/rivet) — Host a process on Rivet Durable Objects. Each session is an actor with its own SQLite, on nodes in the pool you give it.
 - [Effect Cluster](https://alchemy.run/ai/effect-cluster) — Host a process on Effect Cluster entities. Each session is an entity id, with its state in the cluster's Postgres, on runners in the pool you give it.
-- [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.layerInMemory, and play it with AI.scripted in place of a model, for tests and single-process apps.
-- [Sandbox platforms](https://alchemy.run/ai/sandbox-platforms) — The AI.Sandboxes Layer for Boat, E2B, Daytona, Modal and Archil — one import each, and what finding and suspending a sandbox means on each platform.
+- [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.
+- [Boat](https://alchemy.run/ai/boat) — Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
+- [E2B](https://alchemy.run/ai/e2b) — Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
+- [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
+- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends.
+- [Archil](https://alchemy.run/ai/archil) — Run a harness's sandboxes on Archil with AIArchil.Sandboxes, each started from an Archil image, named by its key and paused with its memory and files kept.
+- [Sandbox gateways](https://alchemy.run/ai/sandbox-gateway) — A sandbox runs code you don't trust. A gateway runs the sandbox's bindings outside it, so the program calls GitHub, S3 or any other binding without holding a credential.
 - [Build your own](https://alchemy.run/ai/custom-sandboxes) — Write an AI.Sandboxes Layer for a sandbox platform of your own, or one that finds, creates and suspends sandboxes differently from the Layers @alchemy.run/ai ships.
 - [Processes and Domain models](https://alchemy.run/ai/domain) — Mention a Domain model's commands and views in a process's prose, say who each session acts as, and let a policy hand it work. A process belongs to no model, can work with several, and reports by sending their commands.
 - [Connect a front end](https://alchemy.run/ai/front-end) — A front end sends commands and reads the board through your Domain model's Api, and reads an agent's status and transcript from its session. Or serve a session over an RPC interface of your own.
