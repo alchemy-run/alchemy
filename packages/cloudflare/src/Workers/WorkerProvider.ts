@@ -1608,7 +1608,15 @@ export const LiveWorkerProvider = () =>
                     zoneId: previousGeneration.zoneId ?? zoneId,
                     ...(previousGeneration.previewsEnabled ? { previewsEnabled: true } : {}),
                   })
-                  .pipe(Effect.ignore)
+                  .pipe(
+                    // Cloudflare can still report the just-detached hostname
+                    // as in use for a few seconds.
+                    Effect.retry({
+                      while: (error) => error._tag === "HostnameAlreadyInUse",
+                      schedule: workerDomainConflictSchedule,
+                    }),
+                    Effect.ignore,
+                  )
               : Effect.void;
             // Same eventual-consistency window as `setWorkerSubdomain`:
             // PUT /accounts/.../workers/domains right after `putScript`
