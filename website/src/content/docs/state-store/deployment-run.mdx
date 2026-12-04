@@ -1,0 +1,170 @@
+---
+title: Deployment Run
+description: The record a stage's state keeps of the deploy that last wrote it in full. Repository, commit, ref, pull request and CI run, where each store keeps the record, and what it cannot tell you.
+---
+
+After each full successful deploy, Alchemy writes a small record of the
+run into the stage's state: which repository and commit were deployed,
+from which ref and pull request, and by which CI run. A dashboard or a
+script reads it to answer "which deploy last wrote this stage in full?"
+without asking the CI system. It does not say what is running in `prod`
+now: see [Limits](#limits).
+
+```json
+{
+  "version": 1,
+  "recordedAt": "2030-01-02T03:04:05.000Z",
+  "stackFile": "apps/web/alchemy.run.ts",
+  "repository": {
+    "provider": "github",
+    "serverUrl": "https://github.com",
+    "id": "1001",
+    "ownerId": "2002",
+    "name": "acme/web"
+  },
+  "commit": "8c1f4be0a6d1f0c3b7e2a95d4f6b1c2d3e4f5a6b",
+  "ref": "refs/pull/42/merge",
+  "change": {
+    "id": "42",
+    "url": "https://github.com/acme/web/pull/42",
+    "headRef": "refs/heads/feature",
+    "headCommit": "5d2e9a7c4b1f8e6d3c0a9b8f7e6d5c4b3a2f1e0d"
+  },
+  "ci": {
+    "system": "github-actions",
+    "url": "https://github.com/acme/web/actions/runs/7001/attempts/2"
+  }
+}
+```
+
+A deploy from a laptop writes less:
+
+```json
+{
+  "version": 1,
+  "recordedAt": "2030-01-02T03:04:05.000Z",
+  "stackFile": "apps/web/alchemy.run.ts",
+  "repository": { "provider": "github", "serverUrl": "https://github.com", "name": "acme/web" },
+  "commit": "8c1f4be0a6d1f0c3b7e2a95d4f6b1c2d3e4f5a6b",
+  "ref": "refs/heads/main",
+  "ci": null
+}
+```
+
+The record is on by default and needs no setup. It is not a key of the
+[stack output](/infrastructure-as-code/references), and a stack that
+returns no output has one too.
+
+## When it is written
+
+- `alchemy deploy` writes it once the whole plan has applied, also when
+  the plan had no changes. `recordedAt` is the time of that write.
+- A failed deploy, a deploy of selected resources (`--include`,
+  `--exclude`) and `alchemy dev` do not write it. A deploy that leaves no
+  resource, no action and no output in the stage does not either.
+- A record that cannot be written is a warning, and never fails the deploy.
+- `alchemy destroy` removes it with the rest of the stage.
+
+## Where the values come from
+
+The commit is `HEAD` of the working directory, read with git. No request
+leaves the machine. A value the run cannot find is left out, and the
+debug log names it; `ci` alone is always written.
+
+On GitHub Actions (`GITHUB_ACTIONS=true`) the repository, the ref, the
+pull request and the run come from the runner's `GITHUB_*` variables and
+the event payload. They are read from the process environment itself, so
+a `.env` file or a secrets provider cannot change them. When the working
+directory is a checkout of another github.com repository than the
+workflow's, the record names that checkout and has no `change`.
+
+Anywhere else the ref is the branch that `HEAD` points to, and the
+repository is the `origin` remote when it is on github.com, without ids.
+Credentials in the remote URL are not recorded, and a URL with a query or
+a fragment is not used at all.
+
+## Fields
+
+| Field                  | Meaning                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `version`              | `1`. Readers ignore fields they do not know, so only a breaking change raises it.                    |
+| `recordedAt`           | When the record was written, ISO 8601 in UTC.                                                        |
+| `stackFile`            | Path of the stack file from the repository root, with `/` separators.                                |
+| `repository.provider`  | The software that hosts the repository, such as `github`. An open string.                            |
+| `repository.serverUrl` | The base URL of the instance, such as `https://github.com`.                                          |
+| `repository.id`        | The id the host gives the repository, an opaque string. A rename or a transfer keeps it.             |
+| `repository.ownerId`   | The id of the owner at deploy time, an opaque string. A transfer to another owner changes it.        |
+| `repository.name`      | The full path at deploy time, such as `acme/web`. It can hold more than one `/`.                     |
+| `commit`               | The full hash that was checked out and deployed.                                                     |
+| `ref`                  | The full git ref: `refs/heads/main`, `refs/tags/v1.2.0`, or `refs/pull/42/merge` for a pull request. |
+| `change.id`            | The id of the pull request or merge request that was deployed, such as `"42"`.                       |
+| `change.url`           | The page of the change.                                                                              |
+| `change.headRef`       | The full ref of its head branch, such as `refs/heads/feature`. For a fork, a branch of the fork.     |
+| `change.headCommit`    | Its head commit, which differs from `commit` when a merge commit was deployed.                       |
+| `ci`                   | The CI run that deployed, or `null` when no CI system was detected, such as for a deploy by hand.    |
+| `ci.system`            | `github-actions`, or `unknown` when `CI` is set and the system is not recognised. An open string.    |
+| `ci.url`               | The page of the run and its attempt.                                                                 |
+
+## Read it
+
+```typescript
+import { State } from "alchemy/State";
+import * as Effect from "effect/Effect";
+
+const lastRun = Effect.gen(function* () {
+  const state = yield* yield* State;
+  // A store that does not hold the record has no such method.
+  if (state.getDeploymentRun === undefined) return undefined;
+  return yield* state.getDeploymentRun({ stack: "MyApp", stage: "prod" });
+});
+```
+
+For JSON you fetched yourself, `decodeDeploymentRunJson(text)` from
+`alchemy/State/DeploymentRun` checks the shape and drops the fields this
+version does not know. It runs in a Worker or a browser.
+
+## Where each store keeps it
+
+| Store                               | Where                                                               |
+| ----------------------------------- | ------------------------------------------------------------------- |
+| Local (`localState()`)              | `.alchemy/state/{stack}/{stage}/__deployment_run__`, a JSON file    |
+| S3 (`AWS.state({ backend: "s3" })`) | `{prefix}{stack}/{stage}/__deployment_run__`, a JSON object         |
+| Cloud Storage (`GCP.state()`)       | `{prefix}{stack}/{stage}/__deployment_run__`, a JSON object         |
+| Cloudflare (`Cloudflare.state()`)   | In the stack's Durable Object, encrypted like the rest of the state |
+| HTTP (`makeHttpStateStore`)         | `GET` and `PUT /state/stacks/{stack}/stages/{stage}/run`            |
+| In-memory (`inMemoryState()`)       | In the process                                                      |
+
+The file and bucket stores keep the record as plain JSON, also when
+[secret encryption](/state-store#encrypting-secrets) is on. It holds what
+the writer reads (the stack file's path, the owner and name in the
+`origin` URL, `HEAD` and its branch, and on GitHub Actions the values
+above), so repository, branch and file names are readable there.
+
+A Cloudflare store Worker that was deployed before the record has no
+route for it, and holds no record until the store's next upgrade. An HTTP
+state server that answers 404, 405 or 501 on the route reads the same
+way. Deploys on both work as before.
+
+## Limits
+
+- **Self-reported and unsigned.** Anyone who can write the state can
+  write the record. Use it to show and to link, not to decide who may do
+  what.
+- **It is not what runs now.** After a failed deploy, a deploy of
+  selected resources or `alchemy dev`, the stage can hold resources newer
+  than the record.
+- **One record per stage.** Each deploy overwrites it, and a destroy
+  removes it.
+- **Only GitHub Actions is read in full.** Another CI system gives
+  `ci: { "system": "unknown" }` and the values git has, and a remote on
+  another host than github.com gives no repository.
+- **Not every store holds it.** The DynamoDB store (`AWS.state()`), the
+  Postgres store and a custom store without the two methods keep no
+  record. `alchemy state migrate` from S3 to DynamoDB and `syncState`
+  (`State/Sync.ts`) do not copy it, and the `alchemy state` commands do
+  not show it.
+- **It does not list a stage.** On Cloudflare and the in-memory store a
+  stage is listed by its resources.
+
+To hold the record in your own store, see
+[Custom State Store](/state-store/custom-state-store#hold-the-deployment-run).

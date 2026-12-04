@@ -7,6 +7,7 @@ import { makeLocalState } from "@/State/LocalState.ts";
 import type { ResourceState } from "@/State/ResourceState.ts";
 import { initialCwd } from "@/Util/Node.ts";
 import { PlatformServices } from "@/Util/PlatformServices";
+import { pullRequestRun, runMethods } from "./DeploymentRun.fixture.ts";
 
 const resource = (
   fqn: string,
@@ -126,6 +127,35 @@ describe("makeLocalState", { tags: ["unit", "local"] }, () => {
 
       yield* state.deleteStack({ stack });
     }).pipe(Effect.provide(PlatformServices)),
+  );
+
+  it.effect(
+    "holds the deployment run beside the stage's resources until the stage is deleted",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const state = yield* makeLocalState();
+        const { getDeploymentRun, setDeploymentRun } = runMethods(state);
+        const request = { stack: "local-state-test-run", stage: "test" };
+        const a = resource("resource-a", { value: "a" });
+        yield* state.set({ ...request, fqn: a.fqn, value: a });
+        expect(yield* getDeploymentRun(request)).toBeUndefined();
+
+        yield* setDeploymentRun({ ...request, value: pullRequestRun });
+        expect(yield* getDeploymentRun(request)).toEqual(pullRequestRun);
+        // The record is no resource and no part of the output.
+        expect(yield* state.list(request)).toEqual(["resource-a"]);
+        expect(yield* state.getOutput(request)).toBeUndefined();
+
+        // A field a later version adds is not handed to this one's readers.
+        const file = yield* statePath(request.stack, request.stage, "__deployment_run__");
+        yield* fs.writeFileString(file, JSON.stringify({ ...pullRequestRun, later: true }));
+        expect(yield* getDeploymentRun(request)).toEqual(pullRequestRun);
+
+        yield* state.deleteStack(request);
+        expect(yield* getDeploymentRun(request)).toBeUndefined();
+        expect(yield* fs.exists(file)).toBe(false);
+      }).pipe(Effect.provide(PlatformServices)),
   );
 
   it.effect("get treats a zero-length state file as absent", () =>

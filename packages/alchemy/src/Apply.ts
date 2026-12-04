@@ -31,6 +31,7 @@ import {
   failCredentialsRequired,
   demandPlanCredentials,
 } from "./Auth/Demand.ts";
+import { currentRunEnvironment, deriveDeploymentRun } from "./DeploymentRunWriter.ts";
 import { havePropsChanged, isResolved, stripEffects, stripUnresolved } from "./Diff.ts";
 import { captureEmit, failureMessage, type ApplyEvent, type ApplyStatus } from "./Events.ts";
 import type { Input } from "./Input.ts";
@@ -416,16 +417,40 @@ export const apply = <P extends Plan>(
       return undefined;
     }
 
-    if (plan.selectedFqns !== undefined || !plan.output) {
+    if (plan.selectedFqns !== undefined) {
       return undefined;
     }
 
-    const resolved = yield* Output.evaluate(plan.output, outputs);
+    const resolved = plan.output ? yield* Output.evaluate(plan.output, outputs) : undefined;
 
-    // Persist the stack's evaluated outputs so cross-stack references
-    // (`yield* OtherStack` / `OtherStack.stage.<name>` / `Output.stackRef`)
-    // can read them back out of the state store.
-    yield* state.setOutput({ stack: stackName, stage, value: resolved });
+    if (plan.output) {
+      // Persist the stack's evaluated outputs so cross-stack references
+      // (`yield* OtherStack` / `OtherStack.stage.<name>` / `Output.stackRef`)
+      // can read them back out of the state store.
+      yield* state.setOutput({ stack: stackName, stage, value: resolved });
+    }
+
+    // The record of this deploy is kept apart from the output, so a stack
+    // that returns no output has one too. `alchemy dev` writes none, and
+    // neither does a deploy that leaves nothing in the stage.
+    const context = Option.getOrUndefined(alchemy);
+    const leavesNothing =
+      !plan.output &&
+      Object.keys(plan.resources).length === 0 &&
+      Object.keys(plan.actions).length === 0;
+    if (state.setDeploymentRun && !context?.dev && !leavesNothing) {
+      const value = yield* deriveDeploymentRun(yield* currentRunEnvironment(context?.entrypoint));
+      // The resources have converged, so a record that cannot be written fails no deploy.
+      yield* state
+        .setDeploymentRun({ stack: stackName, stage, value })
+        .pipe(
+          Effect.catchTag("StateStoreError", (error) =>
+            Effect.logWarning(
+              `The deployment run of ${stackName}/${stage} was not recorded: ${error.message}`,
+            ),
+          ),
+        );
+    }
 
     return resolved;
   }).pipe(

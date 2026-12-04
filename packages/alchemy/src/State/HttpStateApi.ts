@@ -186,6 +186,29 @@ export const SetStackOutput = HttpApiEndpoint.put(
   },
 );
 
+// The record crosses the wire as any JSON, like the output, so a server
+// keeps the fields a newer client adds; the reader decodes it.
+export const GetDeploymentRun = HttpApiEndpoint.get(
+  "getDeploymentRun",
+  "/state/stacks/:stack/stages/:stage/run",
+  {
+    params: StackStage,
+    success: Schema.UndefinedOr(ResourceStateSchema),
+    error: StateStoreFailure,
+  },
+);
+
+export const SetDeploymentRun = HttpApiEndpoint.put(
+  "setDeploymentRun",
+  "/state/stacks/:stack/stages/:stage/run",
+  {
+    params: StackStage,
+    payload: ResourceStateSchema,
+    success: HttpApiSchema.NoContent,
+    error: StateStoreFailure,
+  },
+);
+
 /**
  * Version of the State Store wire / behavioural contract.
  *
@@ -228,3 +251,17 @@ export class StateGroup extends HttpApiGroup.make("state")
 export class VersionGroup extends HttpApiGroup.make("version").add(GetVersion) {}
 
 export class StateApi extends HttpApi.make("alchemy-state").add(StateGroup).add(VersionGroup) {}
+
+export class DeploymentRunGroup extends HttpApiGroup.make("deploymentRun")
+  .add(GetDeploymentRun)
+  .add(SetDeploymentRun)
+  .middleware(StateAuth) {}
+
+/**
+ * The deployment run routes, apart from {@link StateApi} so that a server
+ * built on `StateApi` need not handle them. A server may serve this API next
+ * to it; the client reads one that does not as a store without a record.
+ */
+export class DeploymentRunApi extends HttpApi.make("alchemy-deployment-run").add(
+  DeploymentRunGroup,
+) {}

@@ -2,6 +2,7 @@
 // into worker bundles via the core engine, and PostgresState loads
 // "@effect/sql-pg", which opens sockets through Node's `net`/`tls`.
 // Deep-import it instead: `@alchemy.run/sql/PostgresState`.
+export * from "./DeploymentRun.ts";
 export * from "./Export.ts";
 export * from "./HttpStateApi.ts";
 export * from "./HttpStateStore.ts";

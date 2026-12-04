@@ -24,6 +24,7 @@ import * as Stack from "../Stack.ts";
 import { Stage } from "../Stage.ts";
 import type { State } from "../State/State.ts";
 import { loadConfigProvider, StackConfigOverrides } from "../Util/ConfigProvider.ts";
+import { entrypointOf } from "./Entrypoint.ts";
 
 /** Which credentials and config a stack build sees. */
 export interface ConfigOptions {
@@ -64,7 +65,10 @@ export const configServices = Effect.fn("Alchemist.configServices")(function* (
 // the TODO in `EvalStack.ts` for the other paths still to migrate here.
 
 /** The per-build services a stack's providers and program run under. */
-const buildServices = Effect.fn("Alchemist.buildServices")(function* (options: BuildOptions) {
+const buildServices = Effect.fn("Alchemist.buildServices")(function* (
+  options: BuildOptions,
+  stack: object,
+) {
   yield* emit({ type: "plan.phase", phase: "resolving-services" });
   return yield* Layer.build(
     Layer.mergeAll(
@@ -75,6 +79,7 @@ const buildServices = Effect.fn("Alchemist.buildServices")(function* (options: B
           dev: options.dev ?? context.dev,
           adopt: options.adopt ?? false,
           updateStateStore: options.updateStateStore ?? false,
+          entrypoint: entrypointOf(stack),
         })),
       ),
       Layer.succeedContext(
@@ -111,7 +116,7 @@ export const buildStack = Effect.fn("Alchemist.build")(function* <Output, Req>(
   stack: Stack.ConfiguredStack<Output, Req>,
   options: BuildOptions,
 ) {
-  const baseContext = yield* buildServices(options);
+  const baseContext = yield* buildServices(options, stack);
   const compiled = yield* Effect.provide(stack, baseContext);
   return {
     stack: compiled,
@@ -131,7 +136,7 @@ export const buildWithoutProgram = Effect.fn("Alchemist.buildWithoutProgram")(fu
   stack: Stack.ConfiguredStack<unknown, Req>,
   options: BuildOptions,
 ) {
-  const baseContext = yield* buildServices(options);
+  const baseContext = yield* buildServices(options, stack);
   const stackServices = yield* Effect.provide(
     Stack.build({
       name: stack.stackName,

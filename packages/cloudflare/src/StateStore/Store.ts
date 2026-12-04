@@ -198,7 +198,7 @@ export default class Store extends DurableObject<Store>()(
             ? storage.deleteAll()
             : storage.list<string>({ prefix: stagePrefix(stage) }).pipe(
                 Effect.flatMap((entries) => {
-                  const keys = [...entries.keys(), stackOutputKey(stage)];
+                  const keys = [...entries.keys(), stackOutputKey(stage), deploymentRunKey(stage)];
                   return storage.delete(keys).pipe(Effect.asVoid);
                 }),
               ),
@@ -224,6 +224,26 @@ export default class Store extends DurableObject<Store>()(
               storage.put<string>(stackOutputKey(stage), encrypted).pipe(Effect.asVoid),
             ),
             Effect.map(() => value),
+          ),
+
+        /**
+         * (Stack DO only) Read the deployment run record of `stage`,
+         * as the client wrote it. Returns `undefined` when the stage
+         * holds none.
+         */
+        getDeploymentRun: ({ stage }: { stage: string }) =>
+          storage
+            .get<string>(deploymentRunKey(stage))
+            .pipe(
+              Effect.flatMap((entry) => (entry == null ? Effect.undefined : decryptEntry(entry))),
+            ),
+
+        /** (Stack DO only) Persist the deployment run record of `stage`. */
+        setDeploymentRun: ({ stage, value }: { stage: string; value: unknown }) =>
+          encryptValue(value).pipe(
+            Effect.flatMap((encrypted) =>
+              storage.put<string>(deploymentRunKey(stage), encrypted).pipe(Effect.asVoid),
+            ),
           ),
 
         /**
@@ -261,6 +281,9 @@ const RESOURCE_PREFIX = `r${SEP}`;
 /** Key prefix for stack-output entries in a stack DO. */
 const STACK_OUTPUT_PREFIX = `o${SEP}`;
 
+/** Key prefix for deployment-run entries in a stack DO. */
+const DEPLOYMENT_RUN_PREFIX = `d${SEP}`;
+
 /** Key prefix for stack-index entries in the root DO. */
 const STACK_INDEX_PREFIX = "s:";
 
@@ -275,6 +298,9 @@ const stagePrefix = (stage: string) => `${RESOURCE_PREFIX}${stage}${SEP}`;
 
 /** Build the stack-output key inside a *stack DO*. */
 const stackOutputKey = (stage: string) => `${STACK_OUTPUT_PREFIX}${stage}`;
+
+/** Build the deployment-run key inside a *stack DO*. */
+const deploymentRunKey = (stage: string) => `${DEPLOYMENT_RUN_PREFIX}${stage}`;
 
 /**
  * Parse a resource key back into its (stage, fqn) tuple. Returns

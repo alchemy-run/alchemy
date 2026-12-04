@@ -3,6 +3,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { UserFacingError } from "../UserFacingError.ts";
 import type { ActionState } from "./ActionState.ts";
+import type { DeploymentRun } from "./DeploymentRun.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
 
 /**
@@ -149,6 +150,26 @@ export interface StateService {
     stage: string;
     value: unknown;
   }): Effect.Effect<unknown, StateStoreError, never>;
+  /**
+   * Read the record of the last full deploy of `(stack, stage)`. Returns
+   * `undefined` when the stage holds none. A store without this method
+   * holds no record.
+   */
+  getDeploymentRun?(request: {
+    stack: string;
+    stage: string;
+  }): Effect.Effect<DeploymentRun | undefined, StateStoreError, never>;
+  /**
+   * Persist the record of a deploy of `(stack, stage)`, apart from the stack
+   * output. `apply` calls it after each full successful deploy outside
+   * `alchemy dev`, and logs a failure as a warning instead of failing the
+   * deploy. `deleteStack` removes the record with the rest of the stage.
+   */
+  setDeploymentRun?(request: {
+    stack: string;
+    stage: string;
+    value: DeploymentRun;
+  }): Effect.Effect<void, StateStoreError, never>;
   /**
    * Move stages into this store from the one it replaces, or back with
    * `rollback`, for stores that replace another. Idempotent: run it again

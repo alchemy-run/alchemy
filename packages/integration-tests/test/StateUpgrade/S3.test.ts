@@ -7,6 +7,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as kms from "@distilled.cloud/aws/kms";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Alchemist from "alchemy/Alchemist";
+import { DEPLOYMENT_RUN_FILE } from "alchemy/State/DeploymentRun";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -57,7 +58,9 @@ const stageObjects = Effect.fn(function* (bucket: string, stage: string) {
   const listed = yield* s3.listObjectsV2({ Bucket: bucket, Prefix: `${STACK}/${stage}/` });
   const objects = new Map<string, StoredObject>();
   for (const { Key } of listed.Contents ?? []) {
-    if (Key === undefined || Key.endsWith("__lease__.json")) continue;
+    // The deployment run is no state object: every deploy writes it again, unsealed.
+    if (Key === undefined || Key.endsWith("__lease__.json") || Key.endsWith(DEPLOYMENT_RUN_FILE))
+      continue;
     const object = yield* s3.getObject({ Bucket: bucket, Key });
     objects.set(Key, {
       text: yield* object.Body!.pipe(Stream.decodeText, Stream.mkString),

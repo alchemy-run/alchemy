@@ -10,9 +10,10 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import { CredentialsStore } from "alchemy/Auth/Credentials";
 import { currentProfileName } from "alchemy/Auth/Profile";
+import type { DeploymentRun } from "alchemy/State/DeploymentRun";
 import { StateApi } from "alchemy/State/HttpStateApi";
 import { makeHttpStateStore } from "alchemy/State/HttpStateStore";
-import { State } from "alchemy/State/State";
+import { State, type StateService } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -37,6 +38,24 @@ const { test } = Test.make({
   providers: Cloudflare.providers(),
   state: Cloudflare.state(),
 });
+
+const sampleRun: DeploymentRun = {
+  version: 1,
+  recordedAt: "2030-01-02T03:04:05.000Z",
+  repository: { provider: "github", serverUrl: "https://github.com", name: "acme/web" },
+  commit: "1111111111111111111111111111111111111111",
+  ref: "refs/heads/main",
+  ci: null,
+};
+
+/** The record methods of a store that must hold the record. */
+const runMethods = (store: StateService) => {
+  const { getDeploymentRun, setDeploymentRun } = store;
+  if (getDeploymentRun === undefined || setDeploymentRun === undefined) {
+    throw new Error(`the ${store.id} store holds no deployment run`);
+  }
+  return { getDeploymentRun, setDeploymentRun };
+};
 
 const sampleState = (fqn: string, instanceId: string) => ({
   kind: "resource" as const,
@@ -297,6 +316,20 @@ describe.sequential(
     );
 
     test(
+      "PUT /run (setDeploymentRun) persists a record that GET /run reads back",
+      Effect.gen(function* () {
+        const { getDeploymentRun, setDeploymentRun } = runMethods(yield* yield* State);
+        yield* setDeploymentRun({ stack: STACK, stage: STAGE, value: sampleRun });
+        expect(yield* getDeploymentRun({ stack: STACK, stage: STAGE })).toEqual(sampleRun);
+        expect(yield* getDeploymentRun({ stack: STACK, stage: "never-deployed" })).toBeUndefined();
+        // The record is no part of the output.
+        const out = yield* (yield* yield* State).getOutput({ stack: STACK, stage: STAGE });
+        expect(out).toEqual({ url: "https://example.com", count: 42 });
+      }),
+      { timeout: 60_000 },
+    );
+
+    test(
       "GET /replaced-resources (getReplacedResources) returns status===replaced rows",
       Effect.gen(function* () {
         const store = yield* yield* State;
@@ -332,6 +365,8 @@ describe.sequential(
         expect(fqns).toEqual([]);
         const out = yield* store.getOutput({ stack: STACK, stage: STAGE });
         expect(out).toBeUndefined();
+        const run = yield* runMethods(store).getDeploymentRun({ stack: STACK, stage: STAGE });
+        expect(run).toBeUndefined();
         // Per Api.ts: stage-scoped deletes do NOT unregister the stack.
         const stacks = yield* store.listStacks();
         expect(stacks).toContain(STACK);

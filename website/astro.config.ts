@@ -470,6 +470,10 @@ export default defineConfig({
               items: [
                 { label: "State Store", link: "/state-store" },
                 {
+                  label: "Deployment Run",
+                  link: "/state-store/deployment-run",
+                },
+                {
                   label: "Custom State Store",
                   link: "/state-store/custom-state-store",
                 },

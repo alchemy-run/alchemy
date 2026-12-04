@@ -4,6 +4,7 @@ import { RpcCallError } from "alchemy/Rpc";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import {
   BearerTokenValidator,
+  DeploymentRunApi,
   StateApi,
   StateAuthLive,
   StateStoreFailure,
@@ -410,10 +411,50 @@ export default Worker(
         ),
     );
 
+    const deploymentRunApi = HttpApiBuilder.group(DeploymentRunApi, "deploymentRun", (handlers) =>
+      handlers
+        .handle("getDeploymentRun", ({ params }) =>
+          Effect.suspend(() =>
+            store.getByName(params.stack).getDeploymentRun({ stage: params.stage }),
+          ).pipe(
+            failed("getDeploymentRun"),
+            Effect.withSpan("state_store.getDeploymentRun", {
+              attributes: {
+                "alchemy.state_store.op": "getDeploymentRun",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
+        )
+        .handle("setDeploymentRun", ({ params, payload }) =>
+          Effect.suspend(() =>
+            store.getByName(params.stack).setDeploymentRun({ stage: params.stage, value: payload }),
+          ).pipe(
+            Effect.tap(() =>
+              store.getByName(Store.ROOT_DO_NAME).registerStack({ stack: params.stack }),
+            ),
+            failed("setDeploymentRun"),
+            Effect.withSpan("state_store.setDeploymentRun", {
+              attributes: {
+                "alchemy.state_store.op": "setDeploymentRun",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
+        ),
+    );
+
     return {
-      fetch: HttpApiBuilder.layer(StateApi).pipe(
+      // Both APIs register their routes on the one router of this handler.
+      fetch: Layer.mergeAll(
+        HttpApiBuilder.layer(StateApi),
+        HttpApiBuilder.layer(DeploymentRunApi),
+      ).pipe(
         Layer.provide(stateApi),
         Layer.provide(versionApi),
+        Layer.provide(deploymentRunApi),
         Layer.provide(StateAuthLive),
         Layer.provide(bearerTokenValidator),
         // The state-store worker never serves files, so HttpPlatform's

@@ -17,6 +17,7 @@ import {
 } from "@/State/HttpStateStore.ts";
 import { passphraseEncryption } from "@/State/PassphraseEncryption.ts";
 import { stateCodec } from "@/State/StateEncryption.ts";
+import { pullRequestRun, runMethods } from "./DeploymentRun.fixture.ts";
 
 /**
  * Hermetic tests driven by the production failure modes observed in
@@ -290,6 +291,46 @@ const memoryStateApi = () => {
   };
   return { records, between, stub };
 };
+
+describe("makeHttpStateStore deployment run", { tags: ["unit", "local"] }, () => {
+  const request = { stack: "app", stage: "prod" };
+
+  it.effect("writes the record to its own route and reads it back", () => {
+    const records = new Map<string, unknown>();
+    const stub: FetchStub = async (input, init) => {
+      const sent = new Request(input, init);
+      const path = new URL(sent.url).pathname;
+      if (sent.method !== "PUT") return json(records.get(path) ?? null);
+      records.set(path, await sent.json());
+      return new Response(null, { status: 204 });
+    };
+    return Effect.gen(function* () {
+      const { getDeploymentRun, setDeploymentRun } = runMethods(yield* makeStore);
+      expect(yield* getDeploymentRun(request)).toBeUndefined();
+
+      yield* setDeploymentRun({ ...request, value: pullRequestRun });
+      expect(records.get("/state/stacks/app/stages/prod/run")).toEqual(pullRequestRun);
+      expect(yield* getDeploymentRun(request)).toEqual(pullRequestRun);
+    }).pipe(Effect.provide(stubHttpClient(stub)));
+  });
+
+  for (const status of [404, 405, 501]) {
+    it.effect(`a server that answers ${status} on the route holds no record`, () => {
+      let calls = 0;
+      const stub: FetchStub = async () => {
+        calls++;
+        return new Response(null, { status });
+      };
+      return Effect.gen(function* () {
+        const { getDeploymentRun, setDeploymentRun } = runMethods(yield* makeStore);
+        yield* setDeploymentRun({ ...request, value: pullRequestRun });
+        expect(yield* getDeploymentRun(request)).toBeUndefined();
+        // No retry: a missing route does not appear by waiting.
+        expect(calls).toBe(2);
+      }).pipe(Effect.provide(stubHttpClient(stub)));
+    });
+  }
+});
 
 describe("makeHttpStateStore with StateEncryption", { tags: ["unit", "local"] }, () => {
   const scope = { stack: "app", stage: "prod" };

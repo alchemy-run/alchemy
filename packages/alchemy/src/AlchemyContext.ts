@@ -29,6 +29,11 @@ export class AlchemyContext extends EffectContext.Service<
      * @default false
      */
     updateStateStore?: boolean;
+    /**
+     * Absolute path of the stack file this run imported, which the deployment
+     * run record names. Unset for a stack that was built in code.
+     */
+    entrypoint?: string;
   }
 >()("alchemy/Context") {}
 

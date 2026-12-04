@@ -43,6 +43,11 @@ export const StackModuleLoader = Context.Reference<StackModuleLoader>(
   { defaultValue: () => ({ import: (url) => import(url) }) },
 );
 
+const entrypoints = new WeakMap<object, string>();
+
+/** The absolute path {@link importStack} imported `stack` from, or undefined for a stack built in code. */
+export const entrypointOf = (stack: object): string | undefined => entrypoints.get(stack);
+
 /**
  * Import a stack entrypoint and return its default export, the stack value
  * every stack operation takes.
@@ -61,6 +66,7 @@ export const importStack = Effect.fn("Alchemist.importStack")(function* (main: s
       message: `Stack entrypoint '${main}' must export a default stack definition (export default Alchemy.Stack({...})).`,
     });
   }
+  entrypoints.set(module.default, absolutePath);
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- default export shape validated at runtime above
   return module.default as ConfiguredStack<unknown, unknown>;
 });
