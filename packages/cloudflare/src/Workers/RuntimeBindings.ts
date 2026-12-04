@@ -39,7 +39,7 @@ import * as Schema from "effect/Schema";
 import { isInstantNamespaceLocalId } from "../KV/InstantNamespaceLocal.ts";
 import { isLocalId } from "../LocalRuntime.ts";
 import { LOCAL_R2_S3_CREDENTIALS, LOCAL_R2_S3_PATH } from "../R2/LocalS3.ts";
-import type { WorkerBinding } from "./WorkerBinding.ts";
+import { revealSecretKey, type WorkerBinding } from "./WorkerBinding.ts";
 
 export class WorkerValidationError extends Schema.TaggedError<WorkerValidationError>()(
   "WorkerValidationError",
@@ -203,12 +203,8 @@ export const toRuntimeBinding = Effect.fn(function* (
       // base64, pkcs8/spki base64 DER is PEM-wrapped, and JWK objects are
       // serialized — all handled by the hook.
       return SecretKey.local({
+        ...revealSecretKey(b),
         binding: b.name,
-        format: b.format,
-        algorithm: b.algorithm,
-        usages: b.usages,
-        keyBase64: b.keyBase64,
-        keyJwk: b.keyJwk,
       });
     case "secret_text":
       return Text.local(b.name, b.text);
