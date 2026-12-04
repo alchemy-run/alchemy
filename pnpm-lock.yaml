@@ -9240,6 +9240,9 @@ importers:
       '@alchemy.run/archil':
         specifier: workspace:*
         version: link:../archil
+      '@alchemy.run/aws':
+        specifier: workspace:*
+        version: link:../aws
       '@alchemy.run/boat':
         specifier: workspace:*
         version: link:../boat

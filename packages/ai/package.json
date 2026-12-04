@@ -31,6 +31,7 @@
     ".": "./src/index.ts",
     "./Anthropic": "./src/Anthropic/index.ts",
     "./Archil": "./src/Archil/index.ts",
+    "./AWS": "./src/AWS/index.ts",
     "./Boat": "./src/Boat/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
     "./Daytona": "./src/Daytona/index.ts",
@@ -61,6 +62,12 @@
         "bun": "./src/Archil/index.ts",
         "worker": "./src/Archil/index.ts",
         "default": "./lib/Archil/index.js"
+      },
+      "./AWS": {
+        "types": "./lib/AWS/index.d.ts",
+        "bun": "./src/AWS/index.ts",
+        "worker": "./src/AWS/index.ts",
+        "default": "./lib/AWS/index.js"
       },
       "./Boat": {
         "types": "./lib/Boat/index.d.ts",
@@ -111,6 +118,7 @@
         "default": "./lib/Rivet/index.js"
       },
       "./internal/*": null,
+      "./*/internal": null,
       "./*": {
         "types": "./lib/*.d.ts",
         "bun": "./src/*.ts",
@@ -131,6 +139,7 @@
   },
   "devDependencies": {
     "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
@@ -147,6 +156,7 @@
   },
   "peerDependencies": {
     "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
@@ -161,6 +171,9 @@
   },
   "peerDependenciesMeta": {
     "@alchemy.run/archil": {
+      "optional": true
+    },
+    "@alchemy.run/aws": {
       "optional": true
     },
     "@alchemy.run/boat": {

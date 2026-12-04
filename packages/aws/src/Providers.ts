@@ -666,6 +666,8 @@ export const providers = () =>
         IAM.SSHPublicKey,
         IAM.User,
         IAM.VirtualMFADevice,
+        IAM.WorkloadIdentityProvider,
+        IAM.WorkloadIdentityTemplate,
         IdentityCenter.AccountAssignment,
         IdentityCenter.Group,
         IdentityCenter.Instance,
@@ -1439,6 +1441,8 @@ export const providers = () =>
           flociDual(IAM.SSHPublicKey, () => IAM.SSHPublicKeyProvider()),
           flociDual(IAM.User, () => IAM.UserProvider()),
           flociDual(IAM.VirtualMFADevice, () => IAM.VirtualMFADeviceProvider()),
+          IAM.WorkloadIdentityProviderProvider(),
+          IAM.WorkloadIdentityTemplateProvider(),
         ),
         Layer.mergeAll(
           flociDual(IdentityCenter.AccountAssignment, () =>

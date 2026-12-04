@@ -60,6 +60,15 @@ export interface GatewayProps {
    */
   kmsKeyArn?: string;
   /**
+   * The ARN of an `AWS.IAM.WorkloadIdentityTemplate` that names this gateway.
+   * With one, every AWS call it makes with its role carries its own
+   * identity, which a policy can match (`aws:OriginIdentity/Subject`) and
+   * CloudTrail records. Deploying it needs
+   * `iam:PassWorkloadIdentityTemplate` on the template. Once set it can be
+   * changed, and is left as it is when the prop is removed. In preview.
+   */
+  workloadIdentityTemplateArn?: string;
+  /**
    * Set to `DEBUG` to surface detailed exception traces to callers.
    */
   exceptionLevel?: control.ExceptionLevel;
@@ -94,6 +103,11 @@ export interface Gateway extends Resource<
      * Current status of the gateway (e.g. `READY`).
      */
     status: string;
+    /**
+     * The ARN of the workload identity template that names this gateway,
+     * when it has one.
+     */
+    workloadIdentityTemplateArn: string | undefined;
   },
   never,
   undefined,
@@ -211,6 +225,7 @@ export const GatewayProvider = () =>
         gatewayUrl: gateway.gatewayUrl,
         name: gateway.name,
         status: gateway.status,
+        workloadIdentityTemplateArn: gateway.workloadIdentityTemplateArn,
       });
 
       return Gateway.Provider.of({
@@ -294,6 +309,7 @@ export const GatewayProvider = () =>
                 authorizerConfiguration: props.authorizerConfiguration,
                 kmsKeyArn: props.kmsKeyArn,
                 exceptionLevel: props.exceptionLevel,
+                workloadIdentityTemplateArn: props.workloadIdentityTemplateArn,
                 tags: desiredTags,
               })
               .pipe(
@@ -332,7 +348,9 @@ export const GatewayProvider = () =>
               ) ||
             (props.protocolConfiguration !== undefined &&
               JSON.stringify(gateway.protocolConfiguration ?? null) !==
-                JSON.stringify(props.protocolConfiguration));
+                JSON.stringify(props.protocolConfiguration)) ||
+            (props.workloadIdentityTemplateArn !== undefined &&
+              gateway.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn);
           if (drifted) {
             yield* control
               .updateGateway({
@@ -346,6 +364,8 @@ export const GatewayProvider = () =>
                 authorizerConfiguration: props.authorizerConfiguration,
                 kmsKeyArn: props.kmsKeyArn,
                 exceptionLevel: props.exceptionLevel,
+                workloadIdentityTemplateArn:
+                  props.workloadIdentityTemplateArn ?? gateway.workloadIdentityTemplateArn,
               })
               .pipe(retryWhileConflict);
             gateway = (yield* waitForSettled(gateway.gatewayId)) ?? gateway;

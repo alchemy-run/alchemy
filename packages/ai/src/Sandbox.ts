@@ -274,8 +274,15 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
           ),
     );
   const readFile = (operation: string, path: string) =>
-    Effect.map(file(operation, path, `base64 <"$0" | tr -d '\\n'`), (text) =>
-      Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
+    // A pipeline ends with its last command's status: a file that cannot be
+    // read is refused first, not read as empty.
+    Effect.map(
+      file(
+        operation,
+        path,
+        `[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; base64 <"$0" | tr -d '\\n'`,
+      ),
+      (text) => Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
     );
   return {
     exec: (command, options) =>

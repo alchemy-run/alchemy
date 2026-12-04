@@ -80,6 +80,15 @@ export interface RuntimeProps {
    */
   platformVersion?: string;
   /**
+   * The ARN of an `AWS.IAM.WorkloadIdentityTemplate` that names this runtime.
+   * With one, every AWS call it makes with its role carries its own
+   * identity, which a policy can match (`aws:OriginIdentity/Subject`) and
+   * CloudTrail records. Deploying it needs
+   * `iam:PassWorkloadIdentityTemplate` on the template. Once set it can be
+   * changed, and is left as it is when the prop is removed. In preview.
+   */
+  workloadIdentityTemplateArn?: string;
+  /**
    * Tags to apply to the runtime. Merged with internal Alchemy tags.
    */
   tags?: Record<string, string>;
@@ -109,6 +118,11 @@ export interface Runtime extends Resource<
      * Current status of the agent runtime (e.g. `READY`).
      */
     status: string;
+    /**
+     * The ARN of the workload identity template that names this runtime, when
+     * it has one.
+     */
+    workloadIdentityTemplateArn: string | undefined;
   },
   never,
   undefined,
@@ -226,6 +240,7 @@ export const RuntimeProvider = () =>
         agentRuntimeVersion: runtime.agentRuntimeVersion,
         agentRuntimeName: runtime.agentRuntimeName,
         status: runtime.status,
+        workloadIdentityTemplateArn: runtime.workloadIdentityTemplateArn,
       });
 
       return Runtime.Provider.of({
@@ -309,6 +324,7 @@ export const RuntimeProvider = () =>
                 lifecycleConfiguration: props.lifecycleConfiguration,
                 environmentVariables: props.environmentVariables,
                 platformVersion: props.platformVersion,
+                workloadIdentityTemplateArn: props.workloadIdentityTemplateArn,
                 tags: desiredTags,
               })
               .pipe(
@@ -351,7 +367,9 @@ export const RuntimeProvider = () =>
               JSON.stringify(runtime.lifecycleConfiguration ?? null) !==
                 JSON.stringify(props.lifecycleConfiguration)) ||
             (props.platformVersion !== undefined &&
-              runtime.platformVersion !== props.platformVersion);
+              runtime.platformVersion !== props.platformVersion) ||
+            (props.workloadIdentityTemplateArn !== undefined &&
+              runtime.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn);
           if (drifted) {
             yield* control
               .updateAgentRuntime({
@@ -367,6 +385,8 @@ export const RuntimeProvider = () =>
                 environmentVariables: props.environmentVariables,
                 // Unset keeps the observed version, so unrelated updates never move the platform.
                 platformVersion: props.platformVersion ?? runtime.platformVersion,
+                workloadIdentityTemplateArn:
+                  props.workloadIdentityTemplateArn ?? runtime.workloadIdentityTemplateArn,
               })
               .pipe(retryWhileConflict);
             runtime = (yield* waitForSettled(runtime.agentRuntimeId)) ?? runtime;

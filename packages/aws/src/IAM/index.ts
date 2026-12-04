@@ -61,3 +61,20 @@ export { SigningCertificate, SigningCertificateProvider } from "./SigningCertifi
 export { SSHPublicKey, SSHPublicKeyProvider } from "./SSHPublicKey.ts";
 export { User, UserProvider } from "./User.ts";
 export { VirtualMFADevice, VirtualMFADeviceProvider } from "./VirtualMFADevice.ts";
+export {
+  WorkloadIdentityProvider,
+  WorkloadIdentityProviderProvider,
+} from "./WorkloadIdentityProvider.ts";
+export type {
+  WorkloadIdentityProviderLookup,
+  WorkloadIdentityProviderProps,
+} from "./WorkloadIdentityProvider.ts";
+export {
+  WorkloadIdentityTemplate,
+  WorkloadIdentityTemplateProvider,
+} from "./WorkloadIdentityTemplate.ts";
+export type {
+  WorkloadIdentityTemplateDefinition,
+  WorkloadIdentityTemplateLookup,
+  WorkloadIdentityTemplateProps,
+} from "./WorkloadIdentityTemplate.ts";
