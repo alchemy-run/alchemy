@@ -2104,8 +2104,9 @@ export default defineConfig({
             {
               label: "Frontends",
               items: [
-                { label: "Integrate with foldkit", link: "/domain/foldkit" },
-                { label: "Integrate with Effect UI", link: "/domain/effect-ui" },
+                { label: "Frontends", link: "/domain/frontends" },
+                { label: "Effect UI", link: "/domain/effect-ui" },
+                { label: "Foldkit", link: "/domain/foldkit" },
                 { label: "Optimistic updates", link: "/domain/optimistic-updates" },
                 { label: "Offline and local first", link: "/domain/local-first" },
               ],
@@ -2665,6 +2666,7 @@ export default defineConfig({
                 { label: "Daytona", link: "/ai/daytona" },
                 { label: "Modal", link: "/ai/modal" },
                 { label: "Archil", link: "/ai/archil" },
+                { label: "Cloudflare Containers", link: "/ai/cloudflare-containers" },
                 { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
