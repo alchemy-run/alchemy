@@ -2180,6 +2180,13 @@ const composeManagedIngress = (
             ],
           };
 
+    // ECS registers a service only with a target group a load balancer
+    // already forwards to, so record every listener and rule that forwards
+    // to each group; the service receives the group's ARN once they exist.
+    const attachments = new Map<string, Output.Output<string>[]>();
+    const attach = (tgKey: string, arn: Output.Output<string>) =>
+      attachments.set(tgKey, [...(attachments.get(tgKey) ?? []), arn]);
+
     // ── owned ALB + listeners ───────────────────────────────────────────
     let alb: LoadBalancer | undefined;
     const ownedListeners = new Map<number, Listener>();
@@ -2227,23 +2234,31 @@ const composeManagedIngress = (
                   messageBody: "Not Found",
                 },
               ];
-        ownedListeners.set(
-          spec.port,
-          yield* Listener(`Listener-${spec.port}`, {
-            loadBalancerArn: alb.loadBalancerArn as any,
-            port: spec.port,
-            protocol: spec.protocol.toUpperCase() as
-              | "HTTP"
-              | "HTTPS"
-              | "TCP"
-              | "UDP"
-              | "TCP_UDP"
-              | "TLS",
-            certificateArn:
-              spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
-            defaultActions,
-          }),
-        );
+        const listener = yield* Listener(`Listener-${spec.port}`, {
+          loadBalancerArn: alb.loadBalancerArn as any,
+          port: spec.port,
+          protocol: spec.protocol.toUpperCase() as
+            | "HTTP"
+            | "HTTPS"
+            | "TCP"
+            | "UDP"
+            | "TCP_UDP"
+            | "TLS",
+          certificateArn:
+            spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
+          defaultActions,
+        });
+        ownedListeners.set(spec.port, listener);
+        const defaultTgKey = conditionless
+          ? conditionless.action.type === "forward"
+            ? conditionless.action.tgKey
+            : undefined
+          : trueLike
+            ? "default|"
+            : undefined;
+        if (defaultTgKey !== undefined) {
+          attach(defaultTgKey, listener.listenerArn);
+        }
       }
     }
 
@@ -2289,13 +2304,16 @@ const composeManagedIngress = (
           ? r.listen
           : config.listener!;
       const priority = r.rule.priority ?? deriveRulePriority(`${namespacePrefix}/${ruleId}`);
-      yield* ListenerRule(ruleId, {
+      const listenerRule = yield* ListenerRule(ruleId, {
         listenerArn: ruleListener.listenerArn as any,
         priority,
         conditions,
         actions: [actionToListenerAction(r.action)],
         tags: props.tags,
       });
+      if (r.action.type === "forward") {
+        attach(r.action.tgKey, listenerRule.ruleArn);
+      }
     }
 
     // ── primary listener (attrs + URL derivation) ───────────────────────
@@ -2331,7 +2349,10 @@ const composeManagedIngress = (
       securityGroupId: managedSg?.groupId as unknown as string | undefined,
       domain: domain?.name,
       targets: [...tgSpecs.values()].map((spec) => ({
-        targetGroupArn: targetGroups.get(spec.key)!.targetGroupArn as unknown as string,
+        targetGroupArn: Output.all(
+          targetGroups.get(spec.key)!.targetGroupArn,
+          ...(attachments.get(spec.key) ?? []),
+        ).pipe(Output.map(([arn]) => arn)) as unknown as string,
         containerPort: spec.forwardPort,
         container: spec.container,
       })),

@@ -9,7 +9,7 @@ import { ApiKey } from "./secret.ts";
  * Effect-native invocation style: the Secret is bound inside the Worker init
  * via `Cloudflare.SecretsStore.ReadSecret(ApiKey)` and the binding layer is
  * provided with `Effect.provide(ReadSecretBinding)`. The `/secret` route drives
- * the resulting {@link ReadSecretClient} (direct Effect, `.get()`, `.raw`).
+ * the resulting {@link ReadSecretClient} (`.get()`, `.raw`).
  */
 export default class EffectSecretWorker extends Cloudflare.Worker<EffectSecretWorker>()(
   "EffectSecretBindingWorker",

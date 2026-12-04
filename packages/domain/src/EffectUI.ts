@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import { Command, Query, Subscription } from "effect/ui";
 import type * as Aggregate from "./Aggregate.ts";
 import type * as Api from "./Api.ts";
-import type * as DomainCommand from "./Command.ts";
+import * as DomainCommand from "./Command.ts";
 import { sendPayload } from "./internal.ts";
 import type * as Middleware from "./Middleware.ts";
 import type * as Projection from "./Projection.ts";
@@ -64,13 +64,16 @@ export type Success<C extends DomainCommand.Any> = Readonly<{
 }>;
 
 /**
- * A refusal is final. `Unknown` can be sent again with its `commandId`. `TimedOut`, only for a
+ * A refusal is final. `Reused` is final too: the `commandId` was sent before with another input,
+ * and nothing was applied, so send the command again under a new id. `Unknown` can be sent again
+ * with its `commandId`. `TimedOut`, only for a
  * command made with `consistency: "strong"`, means the command committed at `receipt` and a view
  * did not apply it in time.
  */
 export type Failure<C extends DomainCommand.Any, Strong extends boolean = false> =
   | Readonly<{ _tag: "Rejected"; commandId: string; rejection: Rejection<C> }>
   | Readonly<{ _tag: "Denied"; commandId: string; error: Denial<C> }>
+  | Readonly<{ _tag: "Reused"; commandId: string }>
   | Readonly<{ _tag: "Unknown"; commandId: string }>
   | (Strong extends true
       ? Readonly<{ _tag: "TimedOut"; commandId: string; receipt: Receipt }>
@@ -514,6 +517,7 @@ const commandService = (
     error: Schema.Union([
       Schema.TaggedStruct("Rejected", { commandId: Schema.String, rejection }),
       Schema.TaggedStruct("Denied", { commandId: Schema.String, error: denial }),
+      Schema.TaggedStruct("Reused", { commandId: Schema.String }),
       Schema.TaggedStruct("Unknown", { commandId: Schema.String }),
       ...(strong
         ? [Schema.TaggedStruct("TimedOut", { commandId: Schema.String, receipt: Receipt })]
@@ -723,6 +727,7 @@ const classifyFailure = (command: DomainCommand.Any, commandId: string, error: u
   if (command.middleware.some((middleware) => Schema.is(middleware.error)(error))) {
     return { _tag: "Denied", commandId, error };
   }
+  if (Schema.is(DomainCommand.CommandIdReused)(error)) return { _tag: "Reused", commandId };
   return { _tag: "Unknown", commandId };
 };
 

@@ -68,6 +68,7 @@
     "./CloudMap": "./src/CloudMap/index.ts",
     "./CloudTrail": "./src/CloudTrail/index.ts",
     "./CloudWatch": "./src/CloudWatch/index.ts",
+    "./CloudWatchOmni": "./src/CloudWatchOmni/index.ts",
     "./CodeArtifact": "./src/CodeArtifact/index.ts",
     "./CodeBuild": "./src/CodeBuild/index.ts",
     "./CodeConnections": "./src/CodeConnections/index.ts",
@@ -80,6 +81,8 @@
     "./ControlTower": "./src/ControlTower/index.ts",
     "./CostAndUsageReport": "./src/CostAndUsageReport/index.ts",
     "./CostExplorer": "./src/CostExplorer/index.ts",
+    "./CredentialBroker": "./src/CredentialBroker/index.ts",
+    "./CustomerProfiles": "./src/CustomerProfiles/index.ts",
     "./DataBrew": "./src/DataBrew/index.ts",
     "./DataExchange": "./src/DataExchange/index.ts",
     "./DataSync": "./src/DataSync/index.ts",
@@ -449,6 +452,11 @@
         "bun": "./src/CloudWatch/index.ts",
         "default": "./lib/CloudWatch/index.js"
       },
+      "./CloudWatchOmni": {
+        "types": "./lib/CloudWatchOmni/index.d.ts",
+        "bun": "./src/CloudWatchOmni/index.ts",
+        "default": "./lib/CloudWatchOmni/index.js"
+      },
       "./CodeArtifact": {
         "types": "./lib/CodeArtifact/index.d.ts",
         "bun": "./src/CodeArtifact/index.ts",
@@ -508,6 +516,16 @@
         "types": "./lib/CostExplorer/index.d.ts",
         "bun": "./src/CostExplorer/index.ts",
         "default": "./lib/CostExplorer/index.js"
+      },
+      "./CredentialBroker": {
+        "types": "./lib/CredentialBroker/index.d.ts",
+        "bun": "./src/CredentialBroker/index.ts",
+        "default": "./lib/CredentialBroker/index.js"
+      },
+      "./CustomerProfiles": {
+        "types": "./lib/CustomerProfiles/index.d.ts",
+        "bun": "./src/CustomerProfiles/index.ts",
+        "default": "./lib/CustomerProfiles/index.js"
       },
       "./DataBrew": {
         "types": "./lib/DataBrew/index.d.ts",
