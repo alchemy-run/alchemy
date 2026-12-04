@@ -51,7 +51,48 @@ import { effectClass } from "./Util/effect.ts";
 
 export interface PlatformProps {
   /**
-   * @internal type used to signal when this is an effect-native implementation
+   * Use `main` as the program's entry, instead of generating one around the
+   * Effect implementation.
+   *
+   * When the resource also has an implementation, it still declares the
+   * bindings and hosted classes, but `main` must export the entrypoint and
+   * every hosted class itself, through the platform's runtime bridge or
+   * bootstrap. Use that when the entry must export something a generated
+   * entry can't, such as a third-party class.
+   *
+   * On a Cloudflare Worker, the bridges come from
+   * `@alchemy.run/cloudflare/Bridge`: `makeWorkerBridge`,
+   * `makeDurableObjectBridge` and `makeWorkflowBridge`. Read the stack name and
+   * stage from the `ALCHEMY_STACK_NAME` and `ALCHEMY_STAGE` bindings rather
+   * than hardcoding them. A Durable Object's SQL migrations don't run from a
+   * hand-written entry: the generated entry wraps them with a snapshot it
+   * computes at bundle time.
+   *
+   * Set automatically on a resource declared without an implementation.
+   *
+   * @example
+   * ```ts
+   * // main.ts
+   * import { makeDurableObjectBridge, makeWorkerBridge } from "@alchemy.run/cloudflare/Bridge";
+   * import { env, DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+   * import App from "./worker.ts";
+   *
+   * const meta = {
+   *   entrypoint: App,
+   *   stack: { name: env.ALCHEMY_STACK_NAME, stage: env.ALCHEMY_STAGE },
+   * };
+   * export default makeWorkerBridge(WorkerEntrypoint, meta);
+   * export class Room extends makeDurableObjectBridge(DurableObject, meta)("Room") {}
+   * export { SdkObject } from "some-sdk";
+   *
+   * // worker.ts
+   * export default class App extends Cloudflare.Worker<App>()(
+   *   "App",
+   *   { main: "./src/main.ts", isExternal: true },
+   *   impl,
+   * ) {}
+   * ```
+   *
    * @default false
    */
   isExternal?: boolean;
