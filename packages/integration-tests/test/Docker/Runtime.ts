@@ -263,7 +263,7 @@ export const scopedBuildx = Effect.fn(function* (version: string | undefined) {
       ),
     );
   }
-  return { config };
+  return { config, endpoint };
 });
 
 /**
@@ -275,3 +275,21 @@ export const publishedUrl = (
   ports: ReadonlyArray<{ readonly external?: number; readonly internal: number }>,
   internal = 3000,
 ) => `http://localhost:${ports.find((port) => port.internal === internal)?.external}`;
+
+/**
+ * Push `mendhak/http-https-echo` (an echo server on port 8080) for
+ * `linux/amd64` to an {@link authenticatedRegistry} for the current scope,
+ * then untag the pushed copy locally, so a deploy or `alchemy dev` that runs
+ * it has to pull it with the registry's credentials.
+ */
+export const privateEchoImage = Effect.fn(function* () {
+  const docker = yield* Docker;
+  const registry = yield* authenticatedRegistry();
+  const image = `${registry.host}/echo:1`;
+  yield* Effect.addFinalizer(() => docker.image.remove(image, true).pipe(Effect.ignore));
+  yield* docker.image.pull("mendhak/http-https-echo:latest", "linux/amd64");
+  yield* docker.image.tag("mendhak/http-https-echo:latest", image);
+  yield* docker.image.push(image, registry.credentials, "linux/amd64");
+  yield* docker.image.remove(image, true);
+  return { image, credentials: registry.credentials };
+});

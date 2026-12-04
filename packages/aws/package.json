@@ -241,6 +241,7 @@
     "./VpcLattice": "./src/VpcLattice/index.ts",
     "./WAFv2": "./src/WAFv2/index.ts",
     "./Website": "./src/Website/index.ts",
+    "./WorkSpaces": "./src/WorkSpaces/index.ts",
     "./XRay": "./src/XRay/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
@@ -1316,6 +1317,11 @@
         "types": "./lib/Website/index.d.ts",
         "bun": "./src/Website/index.ts",
         "default": "./lib/Website/index.js"
+      },
+      "./WorkSpaces": {
+        "types": "./lib/WorkSpaces/index.d.ts",
+        "bun": "./src/WorkSpaces/index.ts",
+        "default": "./lib/WorkSpaces/index.js"
       },
       "./XRay": {
         "types": "./lib/XRay/index.d.ts",
