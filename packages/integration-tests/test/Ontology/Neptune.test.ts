@@ -7,6 +7,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import GraphFunctionLive, { GraphFunction } from "./fixtures/graph-function.ts";
+import NeptuneClusterFunctionLive, {
+  NeptuneClusterFunction,
+} from "./fixtures/neptune-cluster-function.ts";
+import { failuresOf } from "./relational.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -66,5 +70,26 @@ test.provider.skipIf(!!process.env.FAST)(
   {
     tags: ["provider:aws", "provider:aws:lambda", "provider:aws:neptunegraph", "live"],
     timeout: 1_500_000,
+  },
+);
+
+// A cluster and its instance take up to half an hour to make, and bill by
+// the hour while they stand.
+test.provider.skipIf(!!process.env.FAST)(
+  "a Neptune cluster answers every store case as the in-memory store does",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { functionUrl } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* NeptuneClusterFunction;
+        }).pipe(Effect.provide(NeptuneClusterFunctionLive)),
+      );
+      expect(yield* failuresOf(functionUrl!.replace(/\/+$/, ""), "/case")).toEqual([]);
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:lambda", "provider:aws:neptune", "live"],
+    timeout: 3_600_000,
   },
 );

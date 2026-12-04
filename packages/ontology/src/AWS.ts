@@ -12,11 +12,19 @@ import { WorkGroup as AthenaWorkGroup, type WorkGroup } from "@alchemy.run/aws/A
  * @module
  */
 import * as AWSBindings from "@alchemy.run/aws/AWSBindings";
+import { Glossary as ZoneGlossary } from "@alchemy.run/aws/DataZone/Glossary";
+import { GlossaryTerm as ZoneGlossaryTerm } from "@alchemy.run/aws/DataZone/GlossaryTerm";
 import { Database as GlueDatabase, type Database } from "@alchemy.run/aws/Glue/Database";
 import { Glossary as GlueGlossary } from "@alchemy.run/aws/Glue/Glossary";
 import { GlossaryTerm } from "@alchemy.run/aws/Glue/GlossaryTerm";
+import type { DBCluster } from "@alchemy.run/aws/Neptune/DBCluster";
+import {
+  ExecuteOpenCypherQuery,
+  type ExecuteOpenCypherQueryOptions,
+} from "@alchemy.run/aws/Neptune/ExecuteOpenCypherQuery";
 import { ExecuteQuery } from "@alchemy.run/aws/NeptuneGraph/ExecuteQuery";
 import type { Graph } from "@alchemy.run/aws/NeptuneGraph/Graph";
+import type { Cluster } from "@alchemy.run/aws/Redshift/Cluster";
 import { Statements } from "@alchemy.run/aws/RedshiftData/Statements";
 import type { Workgroup } from "@alchemy.run/aws/RedshiftServerless/Workgroup";
 import { Bucket as S3Bucket, type Bucket } from "@alchemy.run/aws/S3/Bucket";
@@ -29,6 +37,7 @@ import {
   type Table,
 } from "@alchemy.run/aws/S3Tables/Table";
 import { TableBucket } from "@alchemy.run/aws/S3Tables/TableBucket";
+import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,6 +97,62 @@ export const Neptune = <E = never, R = never>(
       };
     }),
   );
+
+/**
+ * A `PropertyGraph.Database` on a Neptune database cluster: the store's
+ * openCypher runs over the cluster's HTTPS endpoint, which is reached only
+ * from inside the cluster's VPC.
+ *
+ * **Example:** Keep the bank's facts in a Neptune cluster
+ * ```typescript
+ * const cluster = yield* AWS.Neptune.DBCluster("Bank", {
+ *   dbSubnetGroupName: subnets.dbSubnetGroupName,
+ *   vpcSecurityGroupIds,
+ *   enableIAMDatabaseAuthentication: true,
+ *   serverlessV2ScalingConfiguration: { minCapacity: 1, maxCapacity: 2.5 },
+ * });
+ * yield* AWS.Neptune.DBInstance("BankWriter", {
+ *   dbClusterIdentifier: cluster.dbClusterIdentifier,
+ *   dbInstanceClass: "db.serverless",
+ * });
+ *
+ * export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+ *   Layer.provide(
+ *     // The Function joins the cluster's VPC, which is the only way in.
+ *     OntologyAWS.NeptuneCluster(cluster, { subnetIds, securityGroupIds }),
+ *   ),
+ *   Layer.provide(AWS.Neptune.ExecuteOpenCypherQueryHttp),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides PropertyGraph.Database
+ * @peer @alchemy.run/aws
+ * @product Neptune
+ */
+export const NeptuneCluster = <E = never, R = never>(
+  cluster: DBCluster | Effect.Effect<DBCluster, E, R>,
+  options: ExecuteOpenCypherQueryOptions = {},
+): Layer.Layer<PropertyGraph.Database, E, ExecuteOpenCypherQuery | R> =>
+  Layer.effect(
+    PropertyGraph.Database,
+    Effect.gen(function* () {
+      const execute = yield* ExecuteOpenCypherQuery(
+        Effect.isEffect(cluster) ? yield* cluster : cluster,
+        options,
+      );
+      return {
+        query: (query, parameters) =>
+          execute({ openCypherQuery: query, parameters }).pipe(
+            Effect.mapError(
+              (cause) => new StoreError({ message: `Neptune refused: ${query}`, cause }),
+            ),
+            Effect.map((response) => (response.results ?? []) as ReadonlyArray<PropertyGraph.Row>),
+          ),
+      };
+    }),
+  );
+
 /**
  * The columns of a lake's table, as an S3 table's schema: one per field of
  * `Lake.Row`.
@@ -199,6 +264,64 @@ export const Glossary = Effect.fn(function* (
       name: term.name,
       shortDescription: term.annotations.description?.slice(0, 1024),
       // Glue keeps 4096 characters of a definition.
+      longDescription: describe(term).slice(0, 4096),
+    });
+  }
+  return glossary;
+});
+
+/**
+ * Publish an ontology to an Amazon DataZone business glossary, where a
+ * domain's people search for data: a glossary named after the ontology in a
+ * project of the domain, and in it a term for each class and property. A
+ * term's short description is the term's own `description`, and its long
+ * description the definition as `Ontology.describe` writes it.
+ *
+ * Declare it in a stack. A term added to the ontology is added to the
+ * glossary on the next deploy, and one taken out is deleted.
+ *
+ * **Example:** Publish the bank's definitions to a domain
+ * ```typescript
+ * const domain = yield* AWS.DataZone.Domain("Governance", {});
+ * const project = yield* AWS.DataZone.Project("Bank", { domainId: domain.domainId });
+ *
+ * const glossary = yield* OntologyAWS.DataZoneGlossary(BankOntology, {
+ *   domainId: domain.domainId,
+ *   projectId: project.projectId,
+ *   description: "What the bank's words mean.",
+ * });
+ * ```
+ */
+export const DataZoneGlossary = Effect.fn(function* (
+  ontology: Terms,
+  props: {
+    /** The domain the glossary is in. */
+    readonly domainId: Input<string>;
+    /** The project of the domain that owns the glossary. */
+    readonly projectId: Input<string>;
+    /**
+     * The glossary's name.
+     * @default the ontology's name
+     */
+    readonly name?: string;
+    /** What the glossary covers. */
+    readonly description?: string;
+  },
+) {
+  const { name, classes, properties } = termOf(ontology);
+  const glossary = yield* ZoneGlossary(`${name}DataZoneGlossary`, {
+    domainId: props.domainId,
+    projectId: props.projectId,
+    name: props.name ?? name,
+    description: props.description,
+  });
+  for (const term of [...classes.values(), ...properties.values()]) {
+    yield* ZoneGlossaryTerm(`${name}-DataZone-${term.name}`, {
+      domainId: props.domainId,
+      glossaryId: glossary.glossaryId,
+      name: term.name,
+      shortDescription: term.annotations.description?.slice(0, 1024),
+      // DataZone keeps 4096 characters of a definition.
       longDescription: describe(term).slice(0, 4096),
     });
   }
@@ -408,8 +531,8 @@ const cellOf = (field: {
     : (field.booleanValue ?? field.longValue ?? field.doubleValue ?? field.stringValue ?? null);
 
 /**
- * A `Lake.Engine` on Redshift Serverless, over the Redshift Data API: every
- * statement is a row of one table, and the tables and class views are views
+ * A `Lake.Engine` on Redshift, over the Redshift Data API, for a Serverless
+ * workgroup or a provisioned cluster: every statement is a row of one table, and the tables and class views are views
  * Redshift answers over it.
  *
  * Redshift takes a recursive query only at the top of a statement, so an
@@ -435,17 +558,27 @@ const cellOf = (field: {
  * );
  * ```
  *
+ * **Example:** Keep them in a provisioned cluster
+ * ```typescript
+ * const cluster = yield* AWS.Redshift.Cluster("BankCluster", { manageMasterPassword: true });
+ *
+ * export const BankStore = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyAWS.Redshift(cluster)),
+ *   Layer.provide(AWS.RedshiftData.StatementsHttp),
+ * );
+ * ```
+ *
  * @layer
  * @provides Lake.Engine
  * @peer @alchemy.run/aws
  * @product Redshift
  */
 export const Redshift = (
-  workgroup: Workgroup,
+  workgroup: Workgroup | Cluster,
   options: {
     /**
      * The database the table and views are in.
-     * @default "dev"
+     * @default "dev", or the cluster's own database
      */
     readonly database?: string;
   } = {},
