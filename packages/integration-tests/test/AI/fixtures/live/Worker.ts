@@ -14,6 +14,7 @@
  * - `GET /watch/:key` serves it over a WebSocket that may only read
  * - `GET /tail/:key` serves only its last two items first
  * - `GET /guarded/:key` serves it to pages of one origin
+ * - `GET /pack/:key` serves a session of a model whose context is nearly full
  */
 import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
@@ -132,6 +133,61 @@ const SlowLive = Slow.layer(
   ),
 );
 
+/**
+ * A model that says every request nearly filled its context, and takes a
+ * while to answer. A session on it has to summarize what it holds before it
+ * can answer a long message.
+ */
+class Full extends AI.Model<Full>()("full") {}
+
+const nearlyFull = Response.Usage.make({
+  inputTokens: { total: 120_000, uncached: 120_000, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+});
+
+const FullLive = Full.layer(
+  Layer.effect(
+    LanguageModel.LanguageModel,
+    LanguageModel.make({
+      generateText: () =>
+        Effect.succeed([
+          { type: "text", text: "Noted." },
+          { type: "finish", reason: "stop", usage: nearlyFull },
+        ]),
+      // The same for an answer and for a summary: text, after a pause.
+      streamText: () =>
+        pause.pipe(
+          Stream.concat(
+            parts(
+              { type: "text-start", id: "noted" },
+              { type: "text-delta", id: "noted", delta: "Noted." },
+              { type: "text-end", id: "noted" },
+              { type: "finish", reason: "stop", usage: nearlyFull },
+            ),
+          ),
+        ),
+    }),
+  ),
+);
+
+/** A session whose context fills up. */
+export class Packer extends AI.Process<Packer>()("Packer", {}) {}
+
+const PackerLive = Packer.toLayer({ description: "Take notes." })`
+  Reply with only the word noted.
+`;
+
+const PackerSessions = AICloudflare.DurableObjectSessions(
+  PackerLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Pi.HarnessLive.pipe(Layer.provide(PiCloudflare.DurableObjectStorage)),
+        AI.DefaultModel(Full).pipe(Layer.provideMerge(FullLive)),
+      ),
+    ),
+  ),
+);
+
 export class Looker extends AI.Process<Looker>()("Looker", {}) {}
 
 const LookerLive = Looker.toLayer({ description: "Look something up, slowly." })`
@@ -155,10 +211,13 @@ export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
   { main: import.meta.url },
   Effect.gen(function* () {
     const looker = yield* Looker;
+    const packer = yield* Packer;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const [, action, key = ""] = new URL(request.url, "http://live").pathname.split("/");
+        // `/pack/:key` serves a session whose context fills up.
+        if (action === "pack") return yield* packer.get(key).serve(request, { allow: ["send"] });
         const session = looker.get(key);
         switch (action) {
           case "ready":
@@ -208,5 +267,5 @@ export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
         ),
       ),
     };
-  }).pipe(Effect.provide(Sessions)),
+  }).pipe(Effect.provide(Layer.mergeAll(Sessions, PackerSessions))),
 ) {}

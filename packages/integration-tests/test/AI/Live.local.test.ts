@@ -615,3 +615,29 @@ test(
   }),
   { tags, timeout: 60_000 },
 );
+
+test(
+  "a session that has to summarize its context first says so while it does",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const events = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const chat = yield* SessionClient.connect(`${url}/pack/full`);
+        const first = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Note that the build is green.", { requestId: "first" });
+        yield* Fiber.join(first);
+        // Its model says the context is nearly full, and this does not fit beside it.
+        const second = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send(`Note this log. ${"line ".repeat(20_000)}`, { requestId: "second" });
+        return yield* Fiber.join(second);
+      }),
+    );
+    const live = events.flatMap((event) => (event.type === "live" ? [event] : []));
+    expect(live.some((event) => event.compaction?.status === "in_progress")).toBe(true);
+    // Once the summary is stored nothing is in flight, and the turn answers.
+    expect(live.at(-1)).toEqual({ type: "live", text: "", tools: [] });
+    expect(events.at(-1)).toEqual(ANSWERED);
+  }),
+  { tags, timeout: 120_000 },
+);
