@@ -27,6 +27,15 @@ pub struct Request {
     /// The request contexts a caller's command is sent with, by class: each value to try.
     #[serde(default)]
     pub contexts: BTreeMap<String, Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub decisions: Vec<DecisionRequest>,
+    #[serde(default)]
+    pub views: Vec<ViewRequest>,
+    #[serde(default)]
+    pub projections: Vec<ProjectionRequest>,
+    /// What each operation of each external system can answer, by system and operation.
+    #[serde(default)]
+    pub externals: BTreeMap<String, BTreeMap<String, AnswersRequest>>,
     /// The rules to check: every invariant of the model, left out.
     pub rules: Option<Vec<String>>,
     /// The most commands callers send in a sequence.
@@ -45,6 +54,43 @@ fn two() -> u32 {
 
 fn many() -> usize {
     20_000_000
+}
+
+#[derive(Deserialize)]
+pub struct DecisionRequest {
+    /// The decision's class, by name.
+    pub name: String,
+    pub command: CommandRequest,
+    /// The aggregate behind each name `decide` reads an instance by.
+    pub reads: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct ViewRequest {
+    pub name: String,
+    /// The aggregates whose events it folds.
+    pub from: Vec<String>,
+    /// The aggregate its keys are instances of: none where it is keyed some other way.
+    pub key: Option<String>,
+    /// It routes events to keys with a `keyOf` of its own.
+    #[serde(default)]
+    pub routed: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ProjectionRequest {
+    pub name: String,
+    pub from: Vec<String>,
+    /// The events it is given, each by its class's name.
+    pub on: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct AnswersRequest {
+    #[serde(default)]
+    pub success: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub errors: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -102,7 +148,38 @@ pub struct Saga {
     pub handler: Value,
 }
 
+pub struct Decision {
+    pub name: Sym,
+    pub command: Command,
+    /// Each instance it reads: the name `decide` knows it by, and its aggregate.
+    pub reads: Vec<(Sym, Sym)>,
+    pub key_of: Value,
+    pub decide: Value,
+}
+
+pub struct View {
+    pub name: Sym,
+    /// The aggregate whose instances are its keys.
+    pub of: Sym,
+    pub initial: Value,
+    pub evolve: Arc<Obj>,
+    pub emit: Arc<Obj>,
+}
+
+pub struct Projection {
+    pub name: Sym,
+    pub from: Vec<Sym>,
+    pub on: Vec<Sym>,
+}
+
 pub struct Model {
+    pub decisions: Vec<Decision>,
+    pub views: Vec<View>,
+    pub projections: Vec<Projection>,
+    /// What each operation of each external system can answer: its successes, then its errors.
+    pub externals: Vec<(Sym, Sym, Vec<Value>, Vec<Value>)>,
+    /// The rules that hold once nothing is left to react and nothing is scheduled.
+    pub eventually: Vec<(String, Value)>,
     /// The request contexts a caller's command is sent with: each class, and the values to try.
     pub contexts: Vec<(Sym, Vec<Value>)>,
     /// What was left out of the model, and why: the report carries it.
@@ -120,6 +197,9 @@ pub struct Model {
 #[derive(Serialize)]
 pub struct RuleReport {
     pub name: String,
+    /// `invariant`, which holds wherever nothing is left to react, or `eventually`, which
+    /// holds once nothing is scheduled either.
+    pub kind: &'static str,
     /// `broken`, with the shortest sequence that breaks it, or `checked`.
     pub standing: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -150,6 +230,39 @@ fn field(program: &Program, obj: &Obj, name: &str) -> Value {
         .find(name)
         .and_then(|key| obj.get(key).cloned())
         .unwrap_or(Value::Undef)
+}
+
+/// A command as a request describes it: its class, and the values to try for each field.
+fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Result<Command, String> {
+    let Some(class) = program.names.find(&command.name) else {
+        return Err(format!("{source} declares no command {}", command.name));
+    };
+    let Some(declared) = program
+        .module
+        .classes
+        .get(&class)
+        .filter(|one| one.kind == Kind::Command)
+    else {
+        return Err(format!("{} is no command in {source}", command.name));
+    };
+    Ok(Command {
+        class,
+        tag: declared.tag,
+        caller: command.caller,
+        fields: command
+            .fields
+            .iter()
+            .map(|(name, values)| {
+                (
+                    program.names.find(name).unwrap(),
+                    values
+                        .iter()
+                        .map(|value| value_of(value, &program.names))
+                        .collect(),
+                )
+            })
+            .collect(),
+    })
 }
 
 fn value_of(json: &serde_json::Value, names: &Names) -> Value {
@@ -237,6 +350,28 @@ impl Model {
         for values in request.contexts.values() {
             values.iter().for_each(|value| intern(value, &mut names));
         }
+        for decision in &request.decisions {
+            for (name, values) in &decision.command.fields {
+                names.of(name);
+                values.iter().for_each(|value| intern(value, &mut names));
+            }
+            decision.reads.keys().for_each(|name| {
+                names.of(name);
+            });
+        }
+        for operations in request.externals.values() {
+            for (operation, answers) in operations {
+                names.of(operation);
+                answers
+                    .success
+                    .iter()
+                    .chain(&answers.errors)
+                    .for_each(|value| intern(value, &mut names));
+            }
+        }
+        for name in ["before", "after", "cause", "reasons", "error", "value", "record"] {
+            names.of(name);
+        }
         names.of("now");
         names.of("at");
         names.of("source");
@@ -267,7 +402,7 @@ impl Model {
                 let Field::One(key, expr) = field else { continue };
                 if !matches!(
                     program.names.text(*key),
-                    "decide" | "evolve" | "keyOf" | "initial" | "invariants"
+                    "decide" | "evolve" | "keyOf" | "initial" | "invariants" | "emit" | "eventually"
                 ) {
                     continue;
                 }
@@ -301,35 +436,7 @@ impl Model {
             };
             let mut commands = Vec::new();
             for command in &requested.commands {
-                let Some(class) = program.names.find(&command.name) else {
-                    return Err(format!("{} declares no command {}", request.source, command.name));
-                };
-                let Some(declared) = program
-                    .module
-                    .classes
-                    .get(&class)
-                    .filter(|one| one.kind == Kind::Command)
-                else {
-                    return Err(format!("{} is no command in {}", command.name, request.source));
-                };
-                commands.push(Command {
-                    class,
-                    tag: declared.tag,
-                    caller: command.caller,
-                    fields: command
-                        .fields
-                        .iter()
-                        .map(|(name, values)| {
-                            (
-                                program.names.find(name).unwrap(),
-                                values
-                                    .iter()
-                                    .map(|value| value_of(value, &program.names))
-                                    .collect(),
-                            )
-                        })
-                        .collect(),
-                });
+                commands.push(command_of(&program, command, &request.source)?);
             }
             aggregates.push(Aggregate {
                 name: program.names.find(&requested.name).unwrap(),
@@ -397,7 +504,96 @@ impl Model {
             });
         }
 
+        let sym = |name: &str| {
+            program
+                .names
+                .find(name)
+                .ok_or_else(|| format!("{} declares no {name}", request.source))
+        };
+        let mut decisions = Vec::new();
+        for requested in &request.decisions {
+            let defined = definition(&requested.name)?;
+            decisions.push(Decision {
+                name: sym(&requested.name)?,
+                command: command_of(&program, &requested.command, &request.source)?,
+                reads: requested
+                    .reads
+                    .iter()
+                    .map(|(name, aggregate)| Ok((sym(name)?, sym(aggregate)?)))
+                    .collect::<Result<_, String>>()?,
+                key_of: field(&program, &defined, "keyOf"),
+                decide: field(&program, &defined, "decide"),
+            });
+        }
+        // A view the engine folds: its keys are the instances of the one aggregate it reads.
+        // Any other is left out, and a rule or a policy that reads it is not run.
+        let mut views = Vec::new();
+        for requested in &request.views {
+            let own = requested
+                .key
+                .as_ref()
+                .filter(|key| requested.from == [key.to_string()] && !requested.routed);
+            let (Some(key), Ok(defined)) = (own, definition(&requested.name)) else {
+                unbuilt.push(format!(
+                    "{} is left out: a view the engine folds reads one aggregate, and is keyed by its instances",
+                    requested.name
+                ));
+                continue;
+            };
+            let part = |name: &str| match field(&program, &defined, name) {
+                Value::Obj(obj) => obj,
+                _ => Arc::new(Obj {
+                    class: None,
+                    fields: Vec::new(),
+                }),
+            };
+            views.push(View {
+                name: sym(&requested.name)?,
+                of: sym(key)?,
+                initial: field(&program, &defined, "initial"),
+                evolve: part("evolve"),
+                emit: part("emit"),
+            });
+        }
+        let mut projections = Vec::new();
+        for requested in &request.projections {
+            let from: Result<Vec<Sym>, String> = requested.from.iter().map(|name| sym(name)).collect();
+            let on: Result<Vec<Sym>, String> = requested.on.iter().map(|name| sym(name)).collect();
+            match (from, on, program.names.find(&requested.name)) {
+                (Ok(from), Ok(on), Some(name)) => projections.push(Projection { name, from, on }),
+                _ => unbuilt.push(format!(
+                    "{} is left out: it reads something the engine did not find",
+                    requested.name
+                )),
+            }
+        }
+        let mut externals = Vec::new();
+        for (system, operations) in &request.externals {
+            for (operation, answers) in operations {
+                let read = |values: &[serde_json::Value]| -> Vec<Value> {
+                    values
+                        .iter()
+                        .map(|value| value_of(value, &program.names))
+                        .collect()
+                };
+                externals.push((
+                    sym(system)?,
+                    program.names.find(operation).unwrap(),
+                    read(&answers.success),
+                    read(&answers.errors),
+                ));
+            }
+        }
         let model = definition(&request.model)?;
+        let eventually = match field(&program, &model, "eventually") {
+            Value::Obj(obj) => obj
+                .fields
+                .iter()
+                .map(|(name, rule)| (program.names.text(*name).to_string(), rule.clone()))
+                .filter(|(name, _)| request.rules.as_ref().is_none_or(|wanted| wanted.contains(name)))
+                .collect(),
+            _ => Vec::new(),
+        };
         let invariants = match field(&program, &model, "invariants") {
             Value::Obj(obj) => obj,
             _ => Arc::new(Obj {
@@ -427,6 +623,11 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            decisions,
+            views,
+            projections,
+            externals,
+            eventually,
             contexts,
             unbuilt,
             program,

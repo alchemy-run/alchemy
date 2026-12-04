@@ -30,6 +30,12 @@ export interface Scope {
    * @default [0, 1, 2]
    */
   readonly numbers?: ReadonlyArray<number>;
+  /**
+   * The values tried for a field of this name, on any command, in place of
+   * the ones above. Every field multiplies the commands a caller can send, so
+   * a field that names a transfer needs one id where an account needs two.
+   */
+  readonly fields?: Readonly<Record<string, ReadonlyArray<unknown>>>;
 }
 
 export interface Options {
@@ -48,6 +54,16 @@ export interface Options {
    * its class: every value of every one is tried with every command.
    */
   readonly contexts?: Readonly<Record<string, ReadonlyArray<unknown>>>;
+  /**
+   * The external systems the model calls, each as its class. Every answer an
+   * operation's schemas allow, made of the scope's values, is tried.
+   */
+  readonly externals?: ReadonlyArray<{
+    readonly name: string;
+    readonly ops: Readonly<
+      Record<string, { readonly success?: unknown; readonly error?: unknown }>
+    >;
+  }>;
   /** The engine to run, by name: the fastest that can run the model, left out. */
   readonly engine?: string;
   /** The most models to reach before giving up. */
@@ -58,6 +74,11 @@ export interface Options {
 
 export interface Rule {
   readonly name: string;
+  /**
+   * `invariant` holds wherever nothing is left to react. `eventually` holds
+   * once nothing is scheduled either.
+   */
+  readonly kind: "invariant" | "eventually";
   /** `broken`, with the shortest sequence that breaks it, or `checked`. */
   readonly standing: "broken" | "checked";
   readonly trace?: ReadonlyArray<string>;
@@ -144,6 +165,20 @@ const valuesOf = (schema: unknown, scope: Required<Scope>): ReadonlyArray<Sample
   );
 };
 
+/** What an operation can answer: a schema, or a record of one for each field. */
+const answersOf = (shape: unknown, scope: Required<Scope>): ReadonlyArray<Sample> => {
+  if (shape === undefined) return [];
+  if ((shape as { readonly ast?: unknown }).ast !== undefined) return valuesOf(shape, scope);
+  let made: ReadonlyArray<{ readonly [key: string]: Sample }> = [{}];
+  for (const [key, schema] of Object.entries(shape as Readonly<Record<string, unknown>>)) {
+    const values = valuesOf(schema, scope);
+    made = made
+      .flatMap((record) => values.map((value) => ({ ...record, [key]: value })))
+      .slice(0, MOST);
+  }
+  return made;
+};
+
 const built = (): string =>
   fileURLToPath(new URL("../../../crates/target/release/formal-effect", import.meta.url));
 
@@ -152,6 +187,7 @@ export const request = (model: Model.Any, options: Options) => {
   const scope: Required<Scope> = {
     ids: options.scope?.ids ?? ["a", "b"],
     numbers: options.scope?.numbers ?? [0, 1, 2],
+    fields: options.scope?.fields ?? {},
   };
   const callers = new Set(
     options.apis.flatMap((api) =>
@@ -165,7 +201,29 @@ export const request = (model: Model.Any, options: Options) => {
       readonly policies: ReadonlyArray<{
         readonly policyName: string;
         readonly definition: {
-          readonly from: { readonly aggregateName?: string };
+          readonly from: { readonly aggregateName?: string; readonly viewName?: string };
+          readonly on: ReadonlyArray<{ readonly name: string }>;
+        };
+      }>;
+      readonly decisions: ReadonlyArray<{
+        readonly name: string;
+        readonly command: Named;
+        readonly definition: {
+          readonly reads: Readonly<Record<string, { readonly aggregateName: string }>>;
+        };
+      }>;
+      readonly views: ReadonlyArray<{
+        readonly viewName: string;
+        readonly definition: {
+          readonly from: ReadonlyArray<{ readonly aggregateName?: string }>;
+          readonly key?: { readonly aggregateName?: string };
+          readonly keyOf?: unknown;
+        };
+      }>;
+      readonly projections: ReadonlyArray<{
+        readonly projectionName: string;
+        readonly definition: {
+          readonly from: ReadonlyArray<{ readonly aggregateName?: string }>;
           readonly on: ReadonlyArray<{ readonly name: string }>;
         };
       }>;
@@ -177,6 +235,15 @@ export const request = (model: Model.Any, options: Options) => {
     readonly sagas?: ReadonlyArray<{ readonly sagaName: string }>;
     readonly modelName: string;
   };
+  const commandOf = (command: Named) => ({
+    name: command.name,
+    caller: callers.has(command.tag),
+    fields: Object.fromEntries(
+      Object.entries(command.fields)
+        .filter(([key]) => key !== "_tag")
+        .map(([key, schema]) => [key, scope.fields[key] ?? valuesOf(schema, scope)]),
+    ),
+  });
   return {
     source: typeof options.source === "string" ? options.source : fileURLToPath(options.source),
     model: definitions.modelName,
@@ -186,27 +253,56 @@ export const request = (model: Model.Any, options: Options) => {
     ...(options.contexts === undefined ? {} : { contexts: options.contexts }),
     aggregates: definitions.aggregates.map((aggregate) => ({
       name: aggregate.aggregateName,
-      commands: aggregate.definition.commands.map((command) => ({
-        name: command.name,
-        caller: callers.has(command.tag),
-        fields: Object.fromEntries(
-          Object.entries(command.fields)
-            .filter(([key]) => key !== "_tag")
-            .map(([key, schema]) => [key, valuesOf(schema, scope)]),
-        ),
-      })),
+      commands: aggregate.definition.commands.map(commandOf),
     })),
-    policies: definitions.definitions.policies.flatMap((policy) =>
-      policy.definition.from.aggregateName === undefined
+    decisions: definitions.definitions.decisions.map((decision) => ({
+      name: decision.name,
+      command: commandOf(decision.command),
+      reads: Object.fromEntries(
+        Object.entries(decision.definition.reads).map(([name, aggregate]) => [
+          name,
+          aggregate.aggregateName,
+        ]),
+      ),
+    })),
+    // What a view or a projection reads that is no aggregate has no name here: the engine
+    // leaves out one that names something it does not know.
+    views: definitions.definitions.views.map((view) => ({
+      name: view.viewName,
+      from: view.definition.from.map((source) => source.aggregateName ?? "?"),
+      ...(view.definition.key?.aggregateName === undefined
+        ? {}
+        : { key: view.definition.key.aggregateName }),
+      routed: view.definition.keyOf !== undefined,
+    })),
+    projections: definitions.definitions.projections.map((projection) => ({
+      name: projection.projectionName,
+      from: projection.definition.from.map((source) => source.aggregateName ?? "?"),
+      on: projection.definition.on.map((event) => event.name),
+    })),
+    externals: Object.fromEntries(
+      (options.externals ?? []).map((system) => [
+        system.name,
+        Object.fromEntries(
+          Object.entries(system.ops).map(([operation, shape]) => [
+            operation,
+            { success: answersOf(shape.success, scope), errors: answersOf(shape.error, scope) },
+          ]),
+        ),
+      ]),
+    ),
+    policies: definitions.definitions.policies.flatMap((policy) => {
+      const from = policy.definition.from.aggregateName ?? policy.definition.from.viewName;
+      return from === undefined
         ? []
         : [
             {
               name: policy.policyName,
-              from: policy.definition.from.aggregateName,
+              from,
               on: policy.definition.on.map((event) => event.name),
             },
-          ],
-    ),
+          ];
+    }),
     sagas: (definitions.sagas ?? []).map((saga) => saga.sagaName),
   };
 };

@@ -7,12 +7,31 @@ const B = new URL("../../../examples/cloudflare-domain/packages/domain/src/", im
 const m: any = await import(`${B}Bank.model.ts`);
 const a: any = await import(`${B}CustomerApi.api.ts`);
 const b: any = await import(`${B}SupportApi.api.ts`);
+const fraud: any = await import(`${B}Fraud/FraudCheck.external.ts`);
+const payments: any = await import(`${B}Settlement/Payments.external.ts`);
 const report = await Effect.runPromise(
   Native.check(m.Bank, {
     source: `${B}Bank.model.ts`,
     apis: [a.CustomerApi, b.SupportApi],
     depth: Number(process.argv[2] ?? 1),
-    scope: { ids: ["a", "b"], numbers: [1, 100] },
+    scope: {
+      ids: ["a", "b"],
+      numbers: [1, 2000],
+      // One transfer, between the main accounts the bank opens for two customers.
+      fields: {
+        transferId: ["t"],
+        accountId: ["a-main", "b-main"],
+        from: ["a-main", "b-main"],
+        to: ["a-main", "b-main"],
+        customerId: ["a", "b"],
+        username: ["u"],
+        name: ["n"],
+        owner: ["n"],
+        reason: ["r"],
+        settlementId: ["s"],
+      },
+    },
+    externals: [fraud.FraudCheck, payments.Payments],
     contexts: {
       CurrentActor: [
         { _tag: "Customer", customerId: "a" },

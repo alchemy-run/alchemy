@@ -129,6 +129,14 @@ pub enum Lib {
     Optic(Vec<Focus>),
     /// `optic.modify(change)`: called with a value, it changes the part.
     Modify(Vec<Focus>, Value),
+    /// What `yield* System` gives: each of its operations is called on it.
+    System(Sym),
+    /// `runs.get(target)`: one run of a saga, which can be signalled.
+    Handle(Sym, Value),
+    /// `slot.record` in a decision: which of the instances it reads.
+    Slot(u32),
+    /// What `DurableDeferred.make(name)` gives: something a saga waits for, by name.
+    Deferred(Arc<str>),
 }
 
 pub enum Effect {
@@ -145,6 +153,27 @@ pub enum Effect {
         key: Value,
         input: Value,
     },
+    /// A command sent to an aggregate some time from now.
+    Schedule {
+        aggregate: Sym,
+        command: Value,
+    },
+    /// An operation of an external system, called.
+    Call {
+        system: Sym,
+        operation: Sym,
+    },
+    /// A saga's run given what it waits for.
+    Signal {
+        saga: Sym,
+        key: Value,
+        name: Arc<str>,
+        value: Value,
+    },
+    /// A saga waiting for something to be given it.
+    Await(Arc<str>),
+    /// Something to run when the saga ends, given how it ended.
+    Finalizer(Value),
     /// A generator function, with its arguments: its body is run when the effect is.
     Gen {
         closure: Arc<Closure>,
@@ -169,6 +198,10 @@ pub enum Op {
     Map(Value),
     FlatMap(Value),
     AsVoid,
+    /// `Saga.withCompensation(undo)`: what undoes the step if the saga fails after it.
+    Compensate(Value),
+    /// A step that changes nothing here: `Effect.orDie`.
+    Same,
     As(Value),
     Ignore,
     CatchTag(Vec<Sym>, Value),
@@ -197,6 +230,9 @@ pub enum Stmt {
     Expr(Expr),
     Return(Option<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
+    /// `switch`: what it turns on, and each case with what it is compared to (`None` for `default`).
+    Switch(Expr, Vec<(Option<Expr>, Vec<Stmt>)>),
+    Break,
 }
 
 pub enum Expr {
@@ -218,6 +254,8 @@ pub enum Expr {
     Neg(Box<Expr>),
     /// `yield* effect`: run it, and go on with what it gives.
     Yield(Box<Expr>),
+    /// A template: its texts, with a value written between each two.
+    Template(Vec<Arc<str>>, Vec<Expr>),
     /// Code the engine does not run. It stops a run that gets to it, and only that:
     /// a file may hold much that no handler the model runs ever reaches.
     Unread(u32, Arc<str>),

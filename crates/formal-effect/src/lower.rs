@@ -24,6 +24,11 @@ pub enum Kind {
     Model,
     /// A request context: who is calling, and the like.
     Context,
+    /// A system outside the model, which answers what its schema allows.
+    External,
+    Decision,
+    View,
+    Projection,
     Other,
 }
 
@@ -89,6 +94,10 @@ fn kind_of(name: &str) -> Kind {
         "Saga" => Kind::Saga,
         "Model" => Kind::Model,
         "RequestContext" => Kind::Context,
+        "ExternalSystem" => Kind::External,
+        "Decision" => Kind::Decision,
+        "View" => Kind::View,
+        "Projection" => Kind::Projection,
         _ => Kind::Other,
     }
 }
@@ -158,7 +167,7 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     .and_then(|first| first["value"].as_str())
                     .unwrap_or(name);
                 let definition = match kind {
-                    Kind::Aggregate | Kind::Model => arguments
+                    Kind::Aggregate | Kind::Model | Kind::Decision | Kind::View => arguments
                         .and_then(|list| list.get(1))
                         .map(|node| lowering.expr(node)),
                     _ => None,
@@ -318,6 +327,30 @@ impl Lowering<'_> {
             }
             Some("BlockStatement") => self.block(node),
             Some("EmptyStatement") => Vec::new(),
+            Some("BreakStatement") if node["label"].is_null() => vec![Stmt::Break],
+            Some("SwitchStatement") => {
+                let on = self.expr(&node["discriminant"]);
+                let cases = node["cases"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|case| {
+                        let test = if case["test"].is_null() {
+                            None
+                        } else {
+                            Some(self.expr(&case["test"]))
+                        };
+                        let body = case["consequent"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|statement| self.stmt(statement))
+                            .collect();
+                        (test, body)
+                    })
+                    .collect();
+                vec![Stmt::Switch(on, cases)]
+            }
             other => {
                 let what = format!("a statement the engine does not run: {}", other.unwrap_or("?"));
                 vec![Stmt::Expr(self.no(node, &what))]
@@ -355,6 +388,15 @@ impl Lowering<'_> {
                 Expr::Lit(Value::str(
                     node["quasis"][0]["value"]["cooked"].as_str().unwrap_or(""),
                 ))
+            }
+            Some("TemplateLiteral") => {
+                let texts = node["quasis"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|quasi| Arc::from(quasi["value"]["cooked"].as_str().unwrap_or("")))
+                    .collect();
+                Expr::Template(texts, self.list(&node["expressions"]))
             }
             Some("Identifier") => {
                 let name = node["name"].as_str().unwrap_or("");

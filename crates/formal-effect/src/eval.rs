@@ -18,11 +18,22 @@ pub enum Stop {
     Reject(Value),
     /// The host stopped it before a command, to go on later.
     Suspend,
+    /// A saga waits for something to be given it under this name.
+    Wait(Arc<str>),
+    /// An external system is called for the first time: the host picks among this many answers.
+    Choose(usize),
     /// Code the engine does not run.
     Unread(Unread),
 }
 
 pub type Res<T> = Result<T, Stop>;
+
+/// How a run of statements ended.
+enum Flow {
+    Next,
+    Break,
+    Return(Value),
+}
 
 /// What running an effect asks of an engine.
 pub trait Host {
@@ -30,6 +41,24 @@ pub trait Host {
     fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value>;
     /// Start a saga under a key, if none has started under it.
     fn start(&mut self, saga: Sym, key: &Value, input: &Value) -> Res<Value>;
+    /// Send a command to an aggregate some time from now.
+    fn schedule(&mut self, _aggregate: Sym, _command: &Value) -> Res<Value> {
+        unread(0, "a command scheduled where nothing can be")
+    }
+    /// Call an operation of an external system: one of the answers its schema allows.
+    fn answer(&mut self, _system: Sym, _operation: Sym) -> Res<Value> {
+        unread(0, "an external system called where nothing can be")
+    }
+    /// Give a saga's run what it waits for under a name.
+    fn signal(&mut self, _saga: Sym, _key: &Value, _name: &Arc<str>, _value: &Value) -> Res<Value> {
+        unread(0, "a saga signalled where nothing can be")
+    }
+    /// What the run was given under a name: it waits where nothing was.
+    fn awaited(&mut self, _name: &Arc<str>) -> Res<Value> {
+        unread(0, "a wait outside a saga")
+    }
+    /// Run something when the saga ends, given how it ended.
+    fn finalizer(&mut self, _run: Value) {}
     /// A request context the code reads: who is calling. `None` where nothing gave one.
     fn context(&mut self, _context: Sym) -> Option<Value> {
         None
@@ -66,7 +95,19 @@ impl Program {
     pub fn new(mut names: Names, module: Module) -> Program {
         let mut globals = FxHashMap::default();
         for name in [
-            "Effect", "Schema", "Domain", "Activity", "Layer", "Option", "Duration", "Optic", "DateTime",
+            "Effect",
+            "Schema",
+            "Domain",
+            "Activity",
+            "Layer",
+            "Option",
+            "Duration",
+            "Optic",
+            "DateTime",
+            "DurableDeferred",
+            "Workflow",
+            "Exit",
+            "Cause",
         ] {
             let sym = names.of(name);
             globals.insert(sym, lib(Lib::Module(sym)));
@@ -211,6 +252,13 @@ impl Program {
         env: &mut Env,
         host: &mut Option<&mut dyn Host>,
     ) -> Res<Option<Value>> {
+        match self.flow(statements, env, host)? {
+            Flow::Return(value) => Ok(Some(value)),
+            Flow::Next | Flow::Break => Ok(None),
+        }
+    }
+
+    fn flow(&self, statements: &[Stmt], env: &mut Env, host: &mut Option<&mut dyn Host>) -> Res<Flow> {
         for statement in statements {
             match statement {
                 Stmt::Let(pattern, expr) => {
@@ -221,11 +269,12 @@ impl Program {
                     self.eval(expr, env, host)?;
                 }
                 Stmt::Return(expr) => {
-                    return Ok(Some(match expr {
+                    return Ok(Flow::Return(match expr {
                         Some(expr) => self.eval(expr, env, host)?,
                         None => Value::Undef,
                     }));
                 }
+                Stmt::Break => return Ok(Flow::Break),
                 Stmt::If(test, then, otherwise) => {
                     let branch = if self.eval(test, env, host)?.truthy() {
                         then
@@ -233,13 +282,39 @@ impl Program {
                         otherwise
                     };
                     let mut inner = env.clone();
-                    if let Some(value) = self.exec(branch, &mut inner, host)? {
-                        return Ok(Some(value));
+                    match self.flow(branch, &mut inner, host)? {
+                        Flow::Next => {}
+                        other => return Ok(other),
+                    }
+                }
+                Stmt::Switch(on, cases) => {
+                    let on = self.eval(on, env, host)?;
+                    // The first case that matches, or `default`: it runs on through the ones
+                    // after it until a `break` or a `return`.
+                    let mut from = None;
+                    for (at, (test, _)) in cases.iter().enumerate() {
+                        if let Some(test) = test {
+                            if self.eval(test, env, host)? == on {
+                                from = Some(at);
+                                break;
+                            }
+                        }
+                    }
+                    let from = from.or_else(|| cases.iter().position(|(test, _)| test.is_none()));
+                    if let Some(from) = from {
+                        let mut inner = env.clone();
+                        for (_, body) in &cases[from..] {
+                            match self.flow(body, &mut inner, host)? {
+                                Flow::Next => {}
+                                Flow::Break => break,
+                                returned => return Ok(returned),
+                            }
+                        }
                     }
                 }
             }
         }
-        Ok(None)
+        Ok(Flow::Next)
     }
 
     fn op_of(&self, value: &Value, line: u32) -> Res<Arc<Lib>> {
@@ -248,6 +323,7 @@ impl Program {
                 Lib::Op(_) => return Ok(inner.clone()),
                 Lib::Member(_, member) => match self.names.text(*member) {
                     "asVoid" => return Ok(Arc::new(Lib::Op(Op::AsVoid))),
+                    "orDie" => return Ok(Arc::new(Lib::Op(Op::Same))),
                     "ignore" => return Ok(Arc::new(Lib::Op(Op::Ignore))),
                     _ => {}
                 },
@@ -280,6 +356,26 @@ impl Program {
                     ("Effect", "gen") => self.call(&first(&mut args), Vec::new(), line, host),
                     ("Effect", "fn" | "fnUntraced") => Ok(first(&mut args)),
                     ("Effect", "succeed") => Ok(lib(Lib::Effect(Effect::Succeed(first(&mut args))))),
+                    ("DurableDeferred", "make") => match first(&mut args) {
+                        Value::Str(name) => Ok(lib(Lib::Deferred(name))),
+                        _ => unread(line, "a deferred made with no name"),
+                    },
+                    ("DurableDeferred", "await") => match first(&mut args) {
+                        Value::Lib(inner) => match &*inner {
+                            Lib::Deferred(name) => Ok(lib(Lib::Effect(Effect::Await(name.clone())))),
+                            _ => unread(line, "a wait for something that is no deferred"),
+                        },
+                        _ => unread(line, "a wait for something that is no deferred"),
+                    },
+                    ("Workflow", "addFinalizer") => Ok(lib(Lib::Effect(Effect::Finalizer(first(&mut args))))),
+                    ("Exit", "isSuccess") => Ok(Value::Bool(
+                        self.tag_of(&first(&mut args))
+                            .is_some_and(|tag| &*tag == "Success"),
+                    )),
+                    ("Exit", "isFailure") => Ok(Value::Bool(
+                        self.tag_of(&first(&mut args))
+                            .is_some_and(|tag| &*tag == "Failure"),
+                    )),
                     // What only a trace or a log sees changes nothing a rule reads.
                     (
                         "Effect",
@@ -306,7 +402,7 @@ impl Program {
                         self.focus(&path, &whole, &mut |_| Ok(with.clone()))
                     }
                     // A time is the milliseconds it is at: a day is the day those fall on.
-                    ("DateTime", "formatIsoDate") => match first(&mut args) {
+                    ("DateTime", "formatIsoDate" | "formatIsoDateUtc") => match first(&mut args) {
                         Value::Num(millis) => Ok(Value::Str(Arc::from(day_of(millis)))),
                         _ => unread(line, "the day of something that is no time"),
                     },
@@ -346,8 +442,10 @@ impl Program {
                         },
                         _ => unread(line, "an activity made of something that is no object"),
                     },
-                    // What a schema or a declaration is made of is never run by a handler.
-                    ("Schema" | "Domain" | "Layer", _) => Ok(Value::Undef),
+                    // What a schema is made of is never run by a handler: it stays a schema,
+                    // whatever is called on it.
+                    ("Schema", _) => Ok(Value::Lib(callee.clone())),
+                    ("Domain" | "Layer", _) => Ok(Value::Undef),
                     _ => unread(
                         line,
                         format!("{module}.{member}, which the engine has no model for"),
@@ -372,6 +470,11 @@ impl Program {
                 })))
             }
             Lib::Method(receiver, name) => self.method(receiver, *name, args, line, host),
+            // `slot.record(event)` in a decision: the event, with the instance it is recorded on.
+            Lib::Slot(slot) => Ok(Value::Arr(Arc::new(vec![
+                Value::Num(*slot as f64),
+                first(&mut args),
+            ]))),
             Lib::Modify(path, change) => {
                 let whole = first(&mut args);
                 self.focus(path, &whole, &mut |part| {
@@ -396,6 +499,66 @@ impl Program {
         let name = self.names.text(name);
         if let Value::Lib(inner) = receiver {
             match &**inner {
+                // A schema made into another is a schema: `make` gives the value it was given,
+                // which a brand or a check leaves as it is.
+                Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
+                    return Ok(match name {
+                        "make" | "makeUnsafe" => args.first().cloned().unwrap_or(Value::Undef),
+                        _ => receiver.clone(),
+                    });
+                }
+                // `slot.record(event)` in a decision: the event, with the instance it is recorded on.
+                Lib::Slot(slot) if name == "record" => {
+                    let event = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(Value::Arr(Arc::new(vec![Value::Num(*slot as f64), event])));
+                }
+                // An operation of an external system: what it answers is not the model's to say.
+                Lib::System(system) => {
+                    let operation = self.names.find(name).unwrap_or(*system);
+                    return Ok(lib(Lib::Effect(Effect::Call {
+                        system: *system,
+                        operation,
+                    })));
+                }
+                Lib::Client(aggregate) if name == "schedule" => {
+                    let command = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(lib(Lib::Effect(Effect::Schedule {
+                        aggregate: *aggregate,
+                        command,
+                    })));
+                }
+                Lib::Runs(saga) if name == "get" => {
+                    let key = match args.first() {
+                        Some(Value::Obj(obj)) => obj.get(self.id).cloned().unwrap_or(Value::Undef),
+                        Some(other) => other.clone(),
+                        None => Value::Undef,
+                    };
+                    return Ok(lib(Lib::Handle(*saga, key)));
+                }
+                Lib::Handle(saga, key) if name == "signal" => {
+                    let deferred = match args.first() {
+                        Some(Value::Lib(inner)) => match &**inner {
+                            Lib::Deferred(deferred) => Some(deferred.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let Some(deferred) = deferred else {
+                        return unread(line, "a signal of something that is no deferred");
+                    };
+                    return Ok(lib(Lib::Effect(Effect::Signal {
+                        saga: *saga,
+                        key: key.clone(),
+                        name: deferred,
+                        value: args.get(1).cloned().unwrap_or(Value::Undef),
+                    })));
+                }
+                Lib::Class(class) if name == "withCompensation" => {
+                    let _ = class;
+                    return Ok(lib(Lib::Op(Op::Compensate(
+                        args.first().cloned().unwrap_or(Value::Undef),
+                    ))));
+                }
                 // `Event.make(fields)` is `new Event(fields)`.
                 Lib::Class(class) if name == "make" => {
                     return Ok(self.make(*class, args.first()));
@@ -607,6 +770,7 @@ impl Program {
             Lib::Class(class) => match self.kind(*class) {
                 Kind::Aggregate => Ok(lib(Lib::Client(*class))),
                 Kind::Saga => Ok(lib(Lib::Runs(*class))),
+                Kind::External => Ok(lib(Lib::System(*class))),
                 Kind::Context => match host.as_mut().and_then(|host| host.context(*class)) {
                     Some(value) => Ok(value),
                     None => unread(
@@ -638,6 +802,33 @@ impl Program {
                     Some(host) => host.start(*saga, key, input),
                     None => unread(line, "a saga started where nothing can be"),
                 },
+                Effect::Schedule { aggregate, command } => match host {
+                    Some(host) => host.schedule(*aggregate, command),
+                    None => unread(line, "a command scheduled where nothing can be"),
+                },
+                Effect::Call { system, operation } => match host {
+                    Some(host) => host.answer(*system, *operation),
+                    None => unread(line, "an external system called where nothing can be"),
+                },
+                Effect::Signal {
+                    saga,
+                    key,
+                    name,
+                    value,
+                } => match host {
+                    Some(host) => host.signal(*saga, key, name, value),
+                    None => unread(line, "a saga signalled where nothing can be"),
+                },
+                Effect::Await(name) => match host {
+                    Some(host) => host.awaited(name),
+                    None => unread(line, "a wait outside a saga"),
+                },
+                Effect::Finalizer(run) => {
+                    if let Some(host) = host {
+                        host.finalizer(run.clone());
+                    }
+                    Ok(Value::Undef)
+                }
                 Effect::Gen { closure, args } => self.run(closure, args.clone(), host),
                 Effect::Piped { base, ops } => {
                     // What the steps give the effect is given before it runs, and taken back after.
@@ -657,7 +848,13 @@ impl Program {
                         let Lib::Op(op) = &**op else { continue };
                         result = match (op, result) {
                             // Being stopped, or code not run, is no outcome a step can handle.
-                            (_, Err(stop @ (Stop::Suspend | Stop::Unread(_)))) => return Err(stop),
+                            (
+                                _,
+                                Err(
+                                    stop
+                                    @ (Stop::Suspend | Stop::Wait(_) | Stop::Choose(_) | Stop::Unread(_)),
+                                ),
+                            ) => return Err(stop),
                             (Op::Provide(..), result) => result,
                             (Op::Map(function), Ok(value)) => self.call(function, vec![value], line, host),
                             (Op::FlatMap(function), Ok(value)) => match function {
@@ -668,6 +865,17 @@ impl Program {
                                 effect => self.perform(effect, line, host),
                             },
                             (Op::AsVoid, Ok(_)) => Ok(Value::Undef),
+                            (Op::Same, result) => result,
+                            // The step succeeded: if the saga fails later, this undoes it.
+                            (Op::Compensate(undo), Ok(value)) => {
+                                if let Some(host) = host.as_mut() {
+                                    host.finalizer(lib(Lib::Op(Op::Compensate(Value::Arr(Arc::new(vec![
+                                        undo.clone(),
+                                        value.clone(),
+                                    ]))))));
+                                }
+                                Ok(value)
+                            }
                             (Op::As(value), Ok(_)) => Ok(value.clone()),
                             (Op::Ignore, _) => Ok(Value::Undef),
                             (Op::CatchTag(tags, handler), Err(Stop::Reject(rejection))) => {
@@ -767,7 +975,13 @@ impl Program {
                         Lib::Effect(_) | Lib::Member(..) if *key == self.pipe => {
                             lib(Lib::Method(object.clone(), *key))
                         }
-                        Lib::Class(_) | Lib::Optic(_) => lib(Lib::Method(object.clone(), *key)),
+                        Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        Lib::Class(_) | Lib::Optic(_) | Lib::System(_) | Lib::Handle(..) => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        Lib::Client(_) | Lib::Runs(_) => lib(Lib::Method(object.clone(), *key)),
                         _ => Value::Undef,
                     },
                     _ => Value::Undef,
@@ -849,6 +1063,28 @@ impl Program {
                 self.perform(&effect, 0, host)
             }
             Expr::Unread(line, what) => unread(*line, what.to_string()),
+            Expr::Template(texts, values) => {
+                let mut out = String::new();
+                for (at, text) in texts.iter().enumerate() {
+                    out.push_str(text);
+                    if let Some(value) = values.get(at) {
+                        match self.eval(value, env, host)? {
+                            Value::Str(text) => out.push_str(&text),
+                            Value::Num(number) => out.push_str(&number.to_string()),
+                            Value::Bool(value) => out.push_str(if value { "true" } else { "false" }),
+                            Value::Null => out.push_str("null"),
+                            Value::Undef => out.push_str("undefined"),
+                            _ => {
+                                return unread(
+                                    0,
+                                    "a template that writes out something that is no text or number",
+                                )
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Str(Arc::from(out)))
+            }
         }
     }
 }

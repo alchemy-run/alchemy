@@ -31,8 +31,17 @@ An engine is given a model already read and lowered. `engine::all()` lists the o
 
 An engine that hands the model to another checker is one more of these: it writes the lowered code out in that checker's language, runs it, and reads back what it found.
 
+## What it runs
+
+Aggregates, with `decide` written plainly or as an effect that yields its rejections, the caller's request context, the clock and optics. Decisions across several instances. Policies and sagas, with activities, compensation, finalizers, signals a saga waits for, and commands scheduled for later. Views keyed by the instances of the one aggregate they read, with what they emit, and projections. External systems, with every answer the request gave for each operation tried.
+
+A policy or a saga is stopped before each command it sends. A scheduled command lands at any time from when it was scheduled. A rule under `invariants` is looked at wherever nothing is left to react, and one under `eventually` once nothing is scheduled either.
+
 ## What it does not do yet
 
-- It runs the TypeScript and the parts of Effect the generated models in `packages/domain/bench/corpus` use. Code outside that stops the run that reaches it and is reported as unread, never guessed at. The example bank is not run yet: its `decide` is written with `Effect.fn`, optics, the caller's identity and the clock.
-- No views, projections, decisions, schedules or external systems, and no event delivered twice.
-- A state holds every event each instance recorded, so states multiply quickly past three or four commands.
+- A view keyed some other way than by one aggregate's instances, a projection of one, and a saga or policy that reads one are left out, and the report says so.
+- Time does not pass: every command is handled at one moment, so a daily limit never rolls over.
+- No event delivered twice, and no step of a saga run twice.
+- Relations, and an aggregate's own invariants and transitions, are not looked at: only the model's rules.
+- A state holds every event each instance recorded, so states multiply with the values a scope gives each field.
+- Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.
