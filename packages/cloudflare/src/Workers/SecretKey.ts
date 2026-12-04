@@ -116,9 +116,13 @@ export type SecretKeyAccessor = Effect.Effect<
 
 /** The protected, possibly resource-derived payload carried on a {@link SecretKeyBinding}. */
 export interface SecretKeyPayload {
+  /** Import format for the protected key material. */
   format: SecretKeyFormat;
+  /** Algorithm and parameters passed to WebCrypto when importing the key. */
   algorithm: SecretKeyAlgorithm;
+  /** Operations granted on the native CryptoKey. */
   usages: SecretKeyUsage[];
+  /** Protected base64 material for raw and DER formats, possibly deferred. */
   keyBase64?: ProtectedKey<string>;
   /** A complete protected JWK, or its independently protected Input members. */
   keyJwk?: ProtectedJwk;
@@ -186,13 +190,28 @@ function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknow
  * );
  * ```
  *
- * **Example:** JSON Web Key with a resource-derived member
+ * ### Deriving key material from resources
+ *
+ * Pass an Output to either key field. The engine resolves it before import,
+ * and the binding's key material stays redacted in the plan and state.
+ * A value that an older deployment already persisted without a redaction
+ * marker remains unchanged until that Worker is reconciled.
+ *
+ * **Example:** Raw and JWK bindings derived from the same Random
  * ```typescript
  * const random = yield* Alchemy.Random("KeyMaterial");
+ * const rawKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_RAW", {
+ *   format: "raw",
+ *   algorithm: { name: "HMAC", hash: "SHA-256" },
+ *   usages: ["sign"],
+ *   keyBase64: random.text.pipe(
+ *     Output.map((text) => Redacted.make(Base64.encode(Redacted.value(text)))),
+ *   ),
+ * });
  * const jwkKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_JWK", {
  *   format: "jwk",
  *   algorithm: { name: "HMAC", hash: "SHA-256" },
- *   usages: ["sign", "verify"],
+ *   usages: ["verify"],
  *   keyJwk: {
  *     kty: "oct",
  *     k: random.text.pipe(Output.map((text) => Base64Url.encode(Redacted.value(text)))),

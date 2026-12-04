@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { formatPlanLines } from "alchemy/Cli/LoggingCli";
 import * as State from "alchemy/State";
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -19,7 +20,13 @@ const { test } = Test.make({
   dev: true,
 });
 
-const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
+const logLevel = Effect.provideServiceEffect(
+  MinimumLogLevel,
+  Config.String("DEBUG").pipe(
+    Config.withDefault(""),
+    Effect.map((debug) => (debug ? "Debug" : "Info")),
+  ),
+);
 
 class WorkerNotReady extends Data.TaggedError("WorkerNotReady")<{
   status: number;
@@ -83,9 +90,10 @@ test.provider(
       // The Cloudflare API never marks bound keys extractable; the local
       // lowering matches.
       expect(body.extractable).toBe(false);
-
-      yield* stack.destroy();
-    }).pipe(logLevel),
+    }).pipe(
+      Effect.onExit(() => stack.destroy()),
+      logLevel,
+    ),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
     timeout: 120_000,
@@ -122,8 +130,10 @@ test.provider(
           const state = yield* yield* State.State;
           return yield* state.get({ stack: stack.name, stage: stack.stage, fqn: "EnvWorker" });
         }).pipe(Effect.provide(stack.state));
-        if (!State.isResourceState(row)) throw new Error("Missing EnvWorker state");
-        const bindings = row.bindings.flatMap((b) => b.data.bindings ?? []);
+        expect(State.isResourceState(row)).toBe(true);
+        const bindings = State.isResourceState(row)
+          ? row.bindings.flatMap((b) => b.data.bindings ?? [])
+          : [];
         expect(Redacted.isRedacted(bindings.find((b) => b.name === "SIGN")?.keyBase64)).toBe(true);
         const jwk = bindings.find((b) => b.name === "VERIFY")?.keyJwk;
         if (source === "member") {
@@ -136,7 +146,9 @@ test.provider(
       expect(signatures[1]).not.toBe(signatures[0]);
       expect(signatures[2]).toBe(signatures[1]);
       expect(signatures[3]).toBe(signatures[2]);
-      yield* stack.destroy();
-    }).pipe(logLevel),
+    }).pipe(
+      Effect.onExit(() => stack.destroy()),
+      logLevel,
+    ),
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"], timeout: 180_000 },
 );
