@@ -1,0 +1,146 @@
+{
+  "name": "@alchemy.run/workerd",
+  "version": "2.0.0-beta.88",
+  "description": "Workers and Durable Objects on self-hosted workerd clusters, on any cloud, for Alchemy.",
+  "keywords": [
+    "alchemy",
+    "durable-objects",
+    "effect",
+    "infrastructure-as-code",
+    "workerd",
+    "workers"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/workerd"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./AWS": "./src/AWS/index.ts",
+    "./D1": "./src/D1/index.ts",
+    "./Docker": "./src/Docker/index.ts",
+    "./Kubernetes": "./src/Kubernetes/index.ts",
+    "./KV": "./src/KV/index.ts",
+    "./Queues": "./src/Queues/index.ts",
+    "./R2": "./src/R2/index.ts",
+    "./Workflows": "./src/Workflows/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "worker": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./AWS": {
+        "types": "./lib/AWS/index.d.ts",
+        "bun": "./src/AWS/index.ts",
+        "worker": "./src/AWS/index.ts",
+        "default": "./lib/AWS/index.js"
+      },
+      "./D1": {
+        "types": "./lib/D1/index.d.ts",
+        "bun": "./src/D1/index.ts",
+        "worker": "./src/D1/index.ts",
+        "default": "./lib/D1/index.js"
+      },
+      "./Docker": {
+        "types": "./lib/Docker/index.d.ts",
+        "bun": "./src/Docker/index.ts",
+        "worker": "./src/Docker/index.ts",
+        "default": "./lib/Docker/index.js"
+      },
+      "./Kubernetes": {
+        "types": "./lib/Kubernetes/index.d.ts",
+        "bun": "./src/Kubernetes/index.ts",
+        "worker": "./src/Kubernetes/index.ts",
+        "default": "./lib/Kubernetes/index.js"
+      },
+      "./KV": {
+        "types": "./lib/KV/index.d.ts",
+        "bun": "./src/KV/index.ts",
+        "worker": "./src/KV/index.ts",
+        "default": "./lib/KV/index.js"
+      },
+      "./Queues": {
+        "types": "./lib/Queues/index.d.ts",
+        "bun": "./src/Queues/index.ts",
+        "worker": "./src/Queues/index.ts",
+        "default": "./lib/Queues/index.js"
+      },
+      "./R2": {
+        "types": "./lib/R2/index.d.ts",
+        "bun": "./src/R2/index.ts",
+        "worker": "./src/R2/index.ts",
+        "default": "./lib/R2/index.js"
+      },
+      "./Workflows": {
+        "types": "./lib/Workflows/index.d.ts",
+        "bun": "./src/Workflows/index.ts",
+        "worker": "./src/Workflows/index.ts",
+        "default": "./lib/Workflows/index.js"
+      },
+      "./internal/*": null,
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "worker": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare-runtime": "workspace:*",
+    "@alchemy.run/sql": "workspace:*",
+    "@cloudflare/workers-types": "catalog:",
+    "@effect/platform-node": "catalog:"
+  },
+  "devDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/kubernetes": "workspace:*",
+    "@types/bun": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/kubernetes": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/aws": {
+      "optional": true
+    },
+    "@alchemy.run/docker": {
+      "optional": true
+    },
+    "@alchemy.run/kubernetes": {
+      "optional": true
+    }
+  }
+}

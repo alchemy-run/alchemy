@@ -1,0 +1,75 @@
+---
+title: R2
+description: An R2 bucket on a workerd pool stores each object in the pool's own bucket — declare it, bind it for reading or writing, and what the binding does and doesn't cover.
+---
+
+R2 is object storage a Worker reaches through a binding. On workerd each R2 object is one object of the pool's own bucket, with the same key and content headers, so every instance sees the same objects.
+
+## Declare a bucket
+
+```typescript title="src/resources.ts"
+import * as Workerd from "@alchemy.run/workerd";
+
+export const Uploads = Workerd.R2.Bucket("Uploads");
+```
+
+A bucket is a name. It exists once a Worker that binds it is deployed.
+
+## Read and write objects
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Uploads } from "./resources.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const uploads = yield* Workerd.R2.ReadWriteBucket(Uploads);
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* uploads.put("hello.txt", "Hello, world!");
+        const object = yield* uploads.get("hello.txt");
+        return HttpServerResponse.text(object === null ? "missing" : yield* object.text());
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Workerd.R2.ReadWriteBucketBinding)),
+) {}
+```
+
+## Ask for less
+
+`ReadBucket` gives `head`, `get` and `list`. `WriteBucket` gives `put`, `delete` and multipart uploads:
+
+```typescript title="src/reader.ts"
+const uploads = yield* Workerd.R2.ReadBucket(Uploads);
+```
+
+```typescript title="src/reader.ts"
+Effect.provide(Workerd.R2.ReadBucketBinding)
+```
+
+## List objects
+
+```typescript title="src/api.ts"
+const page = yield* uploads.list({ prefix: "avatars/", limit: 100 });
+```
+
+## Upload a stream
+
+A Stream needs its length, because the store does:
+
+```typescript title="src/api.ts"
+yield* uploads.put("video.mp4", stream, { contentLength: size });
+```
+
+## Limits
+
+A `put()` over 8 MiB is a multipart upload to the store, and a multipart part may be at most 64 MiB. A key with a `.` or `..` segment is refused.
+
+Give the pool's bucket a lifecycle rule that aborts incomplete multipart uploads, or an upload that is cut off keeps its parts.
+
+There is no S3-compatible endpoint, no presigned URL and no event notification: a Worker's binding is the only way in.

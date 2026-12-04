@@ -1,0 +1,111 @@
+---
+title: Queues
+description: A queue on a workerd pool delivers messages from Workers that send them to the one Worker that consumes them — declare it, send to it, consume it, and retry what fails.
+---
+
+import StateMachine from "../../../components/diagrams/StateMachine.astro";
+
+A queue takes messages from Workers and delivers them, in batches, to one Worker that handles them. The sender doesn't wait for the work. workerd keeps a queue's messages in Durable Objects of its own, for up to four days, and delivers each at least once.
+
+## Declare a queue
+
+```typescript title="src/resources.ts"
+import * as Workerd from "@alchemy.run/workerd";
+
+export const Jobs = Workerd.Queues.Queue("Jobs");
+```
+
+## Send messages
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Jobs } from "./resources.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const jobs = yield* Workerd.Queues.WriteQueue(Jobs);
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* jobs.send({ key: "photo.png" });
+        return HttpServerResponse.text("queued");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Workerd.Queues.WriteQueueBinding)),
+) {}
+```
+
+`sendBatch` sends several messages in one call.
+
+## Consume messages
+
+`consumeQueueMessages` makes the Worker the queue's consumer. Its handler gets each batch as a Stream:
+
+```typescript title="src/consumer.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { Jobs } from "./resources.ts";
+
+export default class Consumer extends Workerd.Worker<Consumer>()(
+  "Consumer",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    yield* Workerd.Queues.consumeQueueMessages<{ key: string }>(yield* Jobs, (messages) =>
+      Stream.runForEach(messages, (message) => Effect.log(message.body.key)),
+    );
+  }).pipe(Effect.provide(Workerd.Queues.EventSourceLive)),
+) {}
+```
+
+A batch the handler succeeds on is acknowledged. One it fails on is retried.
+
+<StateMachine
+  states={[
+    { id: "queued", label: "queued", col: 0, row: 0, start: true },
+    { id: "delivered", label: "delivered", col: 1, row: 0 },
+    { id: "done", label: "acknowledged", col: 2, row: 0, end: true, tone: "accent" },
+    { id: "dead", label: "dead letter", col: 2, row: 1, end: true },
+  ]}
+  transitions={[
+    { from: "queued", to: "delivered", label: "batch" },
+    { from: "delivered", to: "queued", label: "failed", bend: 0.4 },
+    { from: "delivered", to: "done", label: "succeeded" },
+    { from: "delivered", to: "dead", label: "out of retries" },
+  ]}
+  caption="A message waits until its batch fills or the wait runs out. A failed batch goes back to the queue, until a message is out of retries."
+/>
+
+## Tune delivery
+
+Pass settings before the handler:
+
+```typescript title="src/consumer.ts"
+yield* Workerd.Queues.consumeQueueMessages<{ key: string }>(
+  yield* Jobs,
+  { batchSize: 25, maxWaitTime: "5 seconds", maxRetries: 3, retryDelay: "30 seconds" },
+  handle,
+);
+```
+
+## Keep what keeps failing
+
+A message that is out of retries goes to the `deadLetterQueue`, which is a queue like any other:
+
+```typescript title="src/consumer.ts"
+yield* Workerd.Queues.consumeQueueMessages<{ key: string }>(
+  yield* Jobs,
+  { maxRetries: 3, deadLetterQueue: yield* Failed },
+  handle,
+);
+```
+
+## Limits
+
+A queue has one consumer, and it is a Worker of the pool its producers are on. There are no pull consumers and no HTTP API.
+
+workerd's own tooling does not yet serve Queues in a cluster. Alchemy configures the same Queues service with its cluster mode on, and tests it on a pool of two instances. Treat it as less settled than Durable Objects.

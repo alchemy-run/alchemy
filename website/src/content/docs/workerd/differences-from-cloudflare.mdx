@@ -1,0 +1,63 @@
+---
+title: Differences from Cloudflare
+description: What a Worker written for Cloudflare finds different on a workerd pool — the services that aren't there, the ones that behave differently, and the props that have no meaning off Cloudflare's network.
+---
+
+workerd is the runtime Cloudflare runs, so a Worker's code behaves as it does there. The differences come from what Cloudflare's network adds around the runtime, and from the cluster.
+
+## The same declarations
+
+`Workerd.Worker`, `Workerd.DurableObject`, the KV, R2, D1 and Queues bindings, `Workerd.cron`, `Workerd.bindWorker` and the workflow engine have the shape of their `Cloudflare.*` counterparts. Moving a file is a change of import:
+
+```diff lang="typescript"
+-import * as Cloudflare from "@alchemy.run/cloudflare";
++import * as Workerd from "@alchemy.run/workerd";
+
+-export default class Counter extends Cloudflare.DurableObject<Counter>()(
++export default class Counter extends Workerd.DurableObject<Counter>()(
+  "Counter",
+  Effect.gen(function* () {
+-    const state = yield* Cloudflare.DurableObjectState;
++    const state = yield* Workerd.DurableObjectState;
+    return Effect.gen(function* () {
+      return {};
+    });
+  }),
+) {}
+```
+
+## A Worker needs a pool
+
+Cloudflare decides where a Worker runs. On workerd you do: a Stack, or a Worker, is given a [pool](/workerd/pools).
+
+## Services that aren't part of workerd
+
+Workers AI, AI Search, Vectorize, Hyperdrive, Browser Rendering, Images, Stream, Email Workers, Containers, Pipelines, Workers for Platforms and mTLS certificates are Cloudflare services. There is no binding for them.
+
+## Bindings are native only
+
+workerd's services have no HTTP API, so there are no `*Http` Layers, and nothing outside a pool's Workers reads its KV, R2 or D1.
+
+## What a request doesn't carry
+
+A request has no `cf` fields: workerd doesn't know a caller's country, city or TLS details. There is no edge cache in front of a Worker, and responses aren't compressed. Put a proxy in front for either.
+
+## Durable Objects
+
+Jurisdictions and location hints have no effect: an object runs on whichever instance first got a call for it. A WebSocket closes when its object moves to another instance.
+
+## KV, D1, R2 and Queues
+
+KV reads return the latest write, with no propagation delay. D1 applies no migrations, has no read replicas and no Time Travel. R2 has no S3 endpoint and no event notifications. A queue's consumer is a Worker of the same pool.
+
+## Rate limits
+
+A limit is counted on each instance, not across the pool.
+
+## Domains and TLS
+
+A Worker listens on a port, in plain HTTP. `routes`, `domain`, `placement` and `observability` aren't props of a `Workerd.Worker`: the load balancer in front of your pool terminates TLS and routes by hostname.
+
+## Outbound connections
+
+`fetch()` and `connect()` reach public addresses only.

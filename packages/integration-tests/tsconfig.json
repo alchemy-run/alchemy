@@ -112,6 +112,7 @@
     { "path": "../axiom/tsconfig.json" },
     { "path": "../convex/tsconfig.json" },
     { "path": "../rivet/tsconfig.json" },
+    { "path": "../workerd/tsconfig.json" },
     {
       "path": "../effect-cluster/tsconfig.json"
     },

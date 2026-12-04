@@ -58,6 +58,7 @@ function providersSidebarEntry() {
       { label: "Docker", link: "/docker" },
       { label: "Kubernetes", link: "/kubernetes" },
       { label: "Rivet", link: "/rivet" },
+      { label: "workerd", link: "/workerd" },
       { label: "Effect Cluster", link: "/cluster" },
       { label: "SQL", link: "/sql" },
       { label: "Command", link: "/command" },
@@ -2078,6 +2079,7 @@ export default defineConfig({
               items: [
                 { label: "Cloudflare", link: "/domain/cloudflare" },
                 { label: "Rivet", link: "/domain/rivet" },
+                { label: "workerd", link: "/domain/workerd" },
                 { label: "Effect Cluster", link: "/domain/effect-cluster" },
                 { label: "In memory", link: "/domain/in-memory" },
               ],
@@ -2441,6 +2443,69 @@ export default defineConfig({
               ],
             },
             providerApiReferenceEntry("Rivet"),
+          ],
+        },
+        {
+          label: "workerd",
+          items: [
+            { label: "Overview", link: "/workerd" },
+            { label: "What is workerd?", link: "/workerd/what-is-workerd" },
+            { label: "Setup", link: "/workerd/setup" },
+            {
+              label: "Clusters & access",
+              items: [
+                { label: "Buckets and keys", link: "/workerd/buckets-and-keys" },
+                { label: "Networks", link: "/workerd/networks" },
+                { label: "Secrets", link: "/workerd/secrets" },
+              ],
+            },
+            {
+              label: "Compute",
+              items: [
+                { label: "Workers", link: "/workerd/workers" },
+                { label: "Durable Objects", link: "/workerd/durable-objects" },
+                { label: "Calling a Worker", link: "/workerd/calling" },
+                { label: "Effect Workflows", link: "/workerd/workflows" },
+                { label: "Dynamic Workers", link: "/workerd/dynamic-workers" },
+                { label: "Rate limiting", link: "/workerd/rate-limiting" },
+              ],
+            },
+            {
+              label: "Storage & databases",
+              items: [
+                { label: "D1", link: "/workerd/d1" },
+                { label: "R2", link: "/workerd/r2" },
+                { label: "KV", link: "/workerd/kv" },
+              ],
+            },
+            {
+              label: "Messaging & events",
+              items: [
+                { label: "Queues", link: "/workerd/queues" },
+                { label: "Cron", link: "/workerd/cron" },
+              ],
+            },
+            {
+              label: "Running a cluster",
+              items: [
+                { label: "Pools", link: "/workerd/pools" },
+                { label: "Leaders and durability", link: "/workerd/leaders-and-durability" },
+                { label: "Rollouts", link: "/workerd/rollouts" },
+                {
+                  label: "Differences from Cloudflare",
+                  link: "/workerd/differences-from-cloudflare",
+                },
+              ],
+            },
+            {
+              label: "Platforms",
+              items: [
+                { label: "Docker", link: "/workerd/docker" },
+                { label: "Kubernetes", link: "/workerd/kubernetes" },
+                { label: "AWS", link: "/workerd/aws" },
+              ],
+            },
+            providerApiReferenceEntry("Workerd"),
           ],
         },
         {

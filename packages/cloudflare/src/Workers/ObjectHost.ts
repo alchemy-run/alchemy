@@ -4,23 +4,23 @@
  *
  * @module
  */
-import { RuntimeContext } from "alchemy/RuntimeContext";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import {
   type DeclareOptions,
   type Namespace,
   type ObjectImpl,
   ObjectHost,
-  ObjectState,
   type ObjectStateShape,
   type Stub,
 } from "alchemy/Workers/ObjectHost";
+import { makeWorkerdObjectHost } from "alchemy/Workers/Workerd/ObjectHost";
 import * as Effect from "effect/Effect";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
-import { DurableObjectCallbacks, outsideAlarmPass } from "./AlarmCallback.ts";
+import { DurableObjectCallbacks } from "./AlarmCallback.ts";
 import {
   DurableObject,
   type DurableObjectGetDurableObjectOptions,
@@ -31,7 +31,6 @@ import {
 } from "./DurableObject.ts";
 import { DurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub } from "./Rpc.ts";
-import { upgrade } from "./WebSocket.ts";
 import type { Worker } from "./Worker.ts";
 import { WorkerEnvironment } from "./WorkerRuntime.ts";
 
@@ -68,46 +67,19 @@ export const declareHostClass = DurableObject as unknown as (
   hosting?: DurableObjectHosting,
 ) => Effect.Effect<DurableObjectHostNamespace, never, Worker>;
 
-/** An object's state over a Cloudflare Durable Object's. */
-export const hostObjectState = (
-  state: DurableObjectState["Service"],
-  runtime: RuntimeContext["Service"],
-): ObjectStateShape => ({
-  storage: state.storage as unknown as ObjectStateShape["storage"],
-  // Durable Objects run each event in its own I/O context, so in-memory
-  // coordination across events is unsafe; the platform's gate is not.
-  exclusive: (effect) =>
-    Effect.flatMap(
-      state.blockConcurrencyWhile(() => Effect.exit(effect)),
-      (exit) => exit,
-    ).pipe(Effect.provideService(RuntimeContext, runtime)),
-  // Background work outside the alarm pass, so a callback's alarm isn't held open by it.
-  waitUntil: (effect) =>
-    state.waitUntil(outsideAlarmPass(effect)).pipe(Effect.provideService(RuntimeContext, runtime)),
-  sockets: {
-    accept: () =>
-      Effect.provideService(upgrade(), DurableObjectState, state) as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["accept"]
-      >,
-    all: () =>
-      state.getWebSockets() as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["all"]
-      >,
-  },
+const host = makeWorkerdObjectHost({
+  state: DurableObjectState,
+  callbacks: DurableObjectCallbacks,
 });
 
-/** Run an object on a Cloudflare Durable Object class. */
-export const onDurableObject = (impl: ObjectImpl): DurableObjectHostImpl =>
-  Effect.succeed(
-    Effect.gen(function* () {
-      const state = yield* DurableObjectState;
-      const runtime = yield* RuntimeContext;
-      return yield* impl.pipe(
-        Effect.provideService(ObjectState, hostObjectState(state, runtime)),
-        Effect.provide(DurableObjectCallbacks),
-      );
-    }),
-  );
+/** The object state a host hands an instance, over its Durable Object state. */
+export const hostObjectState: (
+  state: DurableObjectState["Service"],
+  runtime: RuntimeContext["Service"],
+) => ObjectStateShape = host.hostObjectState;
+
+/** Run a host object's implementation on one Durable Object instance. */
+export const onDurableObject: (impl: ObjectImpl) => DurableObjectHostImpl = host.onDurableObject;
 
 /** Where Cloudflare keeps a host's Durable Objects. */
 export interface ObjectPlacement {

@@ -54,7 +54,12 @@ const get = <T>(base: string, path: string) =>
 
 /** Wait for the front to serve. */
 export const waitForReady = (url: string) =>
-  get<unknown>(url, "/ready").pipe(
+  // `/ready` answers plain text: only its status says the front serves.
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(`${url}/ready`);
+    if (response.status !== 200) return yield* Effect.fail("not ready");
+  }).pipe(
     Effect.catch(() => Effect.fail("not ready")),
     Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 60 }),
     Effect.ignore,

@@ -1,0 +1,45 @@
+---
+title: Rate limiting
+description: Limit how often a key may call a Worker on a workerd pool, and what counting on each instance means for the limit you set.
+---
+
+A rate limiter counts requests against a key, such as an API key or an address, and says whether the key is within its limit.
+
+## Limit requests
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const throttle = yield* Workerd.RateLimit("THROTTLE", {
+      simple: { limit: 100, period: 60 },
+    });
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { success } = yield* throttle.limit({
+          key: request.headers["x-api-key"] ?? "anonymous",
+        });
+        return success
+          ? HttpServerResponse.text("ok")
+          : HttpServerResponse.text("slow down", { status: 429 });
+      }).pipe(Effect.orDie),
+    };
+  }),
+) {}
+```
+
+`period` is 10 or 60 seconds.
+
+## Each instance counts for itself
+
+workerd counts in each instance's memory. A limit of 100 on a pool of three instances admits up to 300 requests, and an instance that restarts starts from zero.
+
+Use it to shed load. Where a count must be exact, keep it in a [Durable Object](/workerd/durable-objects), which has one copy.

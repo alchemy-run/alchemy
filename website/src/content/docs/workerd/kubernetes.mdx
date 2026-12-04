@@ -1,0 +1,77 @@
+---
+title: Kubernetes
+description: Run a workerd pool on Kubernetes — a Deployment of workerd pods and a Service with a port for each Worker, with the cluster's state in a bucket the pods' identity can write.
+---
+
+`WorkerdKubernetes.DeploymentPool` runs a pool as a Deployment. Each pod is one workerd instance, and a Service has one port for each Worker.
+
+```typescript title="src/cluster.ts"
+import * as Kubernetes from "@alchemy.run/kubernetes";
+import * as WorkerdKubernetes from "@alchemy.run/workerd/Kubernetes";
+
+export const Cluster = Kubernetes.LocalCluster("Local");
+
+export const Default = WorkerdKubernetes.DeploymentPool("Default", {
+  cluster: Cluster,
+  replicas: 3,
+});
+```
+
+Install `@alchemy.run/kubernetes` and add its providers next to workerd's. See [Connecting to clusters](/kubernetes/clusters/connecting) for clusters other than a local one.
+
+## Where callers reach a Worker
+
+The pool's Service is named after the pool, with `-workers` added. Inside the cluster a Worker's `url` is `http://<service>.<namespace>.svc.cluster.local:<port>`.
+
+`serviceType` exposes it further, and `hostname` is the name the Workers' URLs are built from:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdKubernetes.DeploymentPool("Default", {
+  cluster: Cluster,
+  serviceType: "LoadBalancer",
+  hostname: "api.example.com",
+});
+```
+
+With `serviceType: "NodePort"`, a Worker whose `port` is between 30000 and 32767 is published on that port of every node.
+
+A Worker serves plain HTTP. Terminate TLS in a Gateway or an ingress in front of the Service.
+
+## The bucket
+
+Given no bucket, the pool runs a RustFS store in the cluster: one pod with one volume claim. That suits a local cluster. It has no redundancy, and losing its volume loses every Durable Object.
+
+On a real cluster, give the pool a bucket its pods can write through their workload identity, so no key is stored:
+
+```typescript title="src/cluster.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdKubernetes from "@alchemy.run/workerd/Kubernetes";
+import * as Layer from "effect/Layer";
+
+const State = Workerd.ExternalBucket({ url: "gs://my-cluster" });
+
+export const Default = WorkerdKubernetes.DeploymentPool("Default", {
+  cluster: Cluster,
+  replicas: 3,
+}).pipe(Layer.provide(State));
+```
+
+workerd reads Google Cloud credentials from the GKE metadata server, and AWS credentials from EKS Pod Identity. It does not use IAM roles for service accounts (IRSA).
+
+## Pod addresses must be private
+
+The pods reach each other on port 7000 of their pod addresses, and workerd refuses a public address there. A pod range outside the private ranges, or IPv6 pods on EKS, won't work.
+
+Traffic on that port is not encrypted, and it gives whoever holds the cluster's key every Worker. Run the pool on a cluster that enforces NetworkPolicy, and allow port 7000 only between the pool's pods.
+
+## Resources and architecture
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdKubernetes.DeploymentPool("Default", {
+  cluster: Cluster,
+  resources: { requests: { cpu: "500m", memory: "256Mi" } },
+  architecture: "arm64",
+});
+```
+
+An instance runs JavaScript on one thread, so a pod uses about one core. Add pods, not cores.

@@ -1,0 +1,215 @@
+---
+title: Workers
+description: A Worker on a workerd pool is the same two-phase program it is on Cloudflare — declare it with its handler in one file, bind resources with full type safety, and give it a pool to run on.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A Worker is a program a workerd instance runs in an **isolate**: a sandbox inside the instance's one process, which starts in milliseconds. Every instance of a pool runs every Worker the pool was given, so a request for a Worker can go to any of them.
+
+<Tree
+  nodes={[
+    { id: "pool", label: "Default", type: "pool", dashed: true, areas: ["one two"], phoneAreas: ["one", "two"] },
+    { id: "one", label: "instance 1", type: "one process", parent: "pool", icon: "server" },
+    { id: "api1", label: "Api", type: "isolate · :8080", parent: "one", icon: "square-function", tone: "accent" },
+    { id: "jobs1", label: "Jobs", type: "isolate · :8081", parent: "one", icon: "square-function" },
+    { id: "two", label: "instance 2", type: "one process", parent: "pool", icon: "server" },
+    { id: "api2", label: "Api", type: "isolate · :8080", parent: "two", icon: "square-function", tone: "accent" },
+    { id: "jobs2", label: "Jobs", type: "isolate · :8081", parent: "two", icon: "square-function" },
+  ]}
+  caption="Each instance runs every Worker of its pool, each in an isolate with a port of its own. A request for Api reaches whichever instance the load balancer picks."
+/>
+
+An isolate keeps nothing between requests that you can count on. What must be remembered lives in a resource the Worker reaches through a binding.
+
+## Declare a Worker
+
+A Worker is a [Runtime](/infrastructure-as-effects/runtime): a Resource that carries the code it runs. The outer Effect runs when the Stack deploys and when an isolate starts. It returns the handlers, which run for each request.
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("Hello, world!");
+      }),
+    };
+  }),
+) {}
+```
+
+`main: import.meta.url` says this file's default export is the Worker.
+
+## Give it a pool
+
+A Worker runs on the pool it is given. Provide a pool to the Stack, and every Worker in it runs there:
+
+```typescript title="alchemy.run.ts"
+import * as Docker from "@alchemy.run/docker";
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+const Default = WorkerdDocker.SwarmPool("Default", { replicas: 2 });
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }).pipe(Effect.provide(Default)),
+);
+```
+
+`api.url` is where the pool's platform publishes the Worker. See [Pools](/workerd/pools).
+
+## Bind a resource
+
+Declare a Bucket and bind it. The binding hands back a typed client, and the Layer you provide is its implementation:
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Uploads = Workerd.R2.Bucket("Uploads");
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const uploads = yield* Workerd.R2.ReadWriteBucket(Uploads);
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* uploads.put("hello.txt", "Hello, world!");
+        const object = yield* uploads.get("hello.txt");
+        return HttpServerResponse.text(object === null ? "missing" : yield* object.text());
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Workerd.R2.ReadWriteBucketBinding)),
+) {}
+```
+
+Every binding on workerd is a native one: workerd has no HTTP API for its services, so nothing outside a pool's Workers reaches them.
+
+## Name it and choose its port
+
+A Worker's name is how other Workers of its pool bind it, and what its Durable Objects are stored under. Its port is the one it listens on, on every instance:
+
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, name: "api", port: 8080 },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }),
+) {}
+```
+
+A Worker given another name starts with empty Durable Objects.
+
+## Set its compatibility date
+
+workerd applies compatibility dates and flags as Cloudflare does. A date later than the pool's workerd release stops its instances from starting:
+
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  {
+    main: import.meta.url,
+    compatibility: { date: "2026-11-17", flags: ["nodejs_compat"] },
+  },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }),
+) {}
+```
+
+## Run a Worker on a pool of its own
+
+A Worker with different needs takes its own pool, provided to its own Effect:
+
+```typescript title="src/transcoder.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+const Media = WorkerdDocker.SwarmPool("Media", { replicas: 4 });
+
+export default class Transcoder extends Workerd.Worker<Transcoder>()(
+  "Transcoder",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Media)),
+) {}
+```
+
+A Worker that is given no pool fails its deploy with `WorkerHasNoPool`.
+
+## Deploy a Worker written without Effect
+
+A Worker doesn't have to be an Effect program. Point `main` at a module that exports its own handlers, and name what it reads in `env`:
+
+```typescript title="src/legacy.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import { Sessions } from "./resources.ts";
+import type { Tally } from "./worker.ts";
+
+export const Legacy = Workerd.Worker("Legacy", {
+  main: "./src/worker.ts",
+  env: {
+    SESSIONS: Sessions,
+    TALLY: Workerd.DurableObject<Tally>("Tally"),
+    GREETING: "hello",
+  },
+});
+
+export type LegacyEnv = Workerd.InferEnv<typeof Legacy>;
+```
+
+`InferEnv` gives each entry the type workerd hands the module: a KV Namespace is a `KVNamespace`, a Durable Object class a `DurableObjectNamespace`, and a value a `string`. A Durable Object class in `env` is one the module exports.
+
+The module is bundled as it is written:
+
+```typescript title="src/worker.ts"
+import { DurableObject } from "cloudflare:workers";
+import type { LegacyEnv } from "./legacy.ts";
+
+export class Tally extends DurableObject {
+  async add(): Promise<number> {
+    const n = ((await this.ctx.storage.get<number>("n")) ?? 0) + 1;
+    await this.ctx.storage.put("n", n);
+    return n;
+  }
+}
+
+export default {
+  async fetch(_request: Request, env: LegacyEnv): Promise<Response> {
+    await env.SESSIONS.put("greeting", env.GREETING);
+    const tally = await env.TALLY.get(env.TALLY.idFromName("all")).add();
+    return Response.json({ tally });
+  },
+};
+```
+
+## Where next
+
+- [Durable Objects](/workerd/durable-objects) for state.
+- [Calling a Worker](/workerd/calling) from another Worker.
+- [Cron](/workerd/cron) and [Queues](/workerd/queues) for work that isn't a request.

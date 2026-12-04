@@ -1,0 +1,69 @@
+---
+title: Setup
+description: Install the workerd provider and the provider for the platform you run it on, and get Docker ready to run a workerd cluster on your machine.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+export const pkgs = `alchemy@latest @alchemy.run/workerd@latest @alchemy.run/docker@latest effect`;
+
+workerd has no account and no API. You run its nodes on a platform you already use, so setting up means installing the provider and getting that platform ready.
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- [Docker](https://docs.docker.com/get-docker/), which runs a cluster on your machine and builds node images for the other platforms
+
+## Install
+
+<PackageManagers add={pkgs} />
+
+Then add `Workerd.providers()` next to your platform's providers:
+
+```typescript title="alchemy.run.ts"
+import * as Docker from "@alchemy.run/docker";
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+const Default = WorkerdDocker.SwarmPool("Default");
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }).pipe(Effect.provide(Default)),
+);
+```
+
+## Add the package for your platform
+
+Each platform has its own entry point, and needs that platform's provider package:
+
+| Import | Install |
+|---|---|
+| `@alchemy.run/workerd/Docker` | `@alchemy.run/docker` |
+| `@alchemy.run/workerd/Kubernetes` | `@alchemy.run/kubernetes` |
+| `@alchemy.run/workerd/AWS` | `@alchemy.run/aws` |
+
+Then follow that platform's setup to sign in, for example [AWS setup](/aws/setup). The nodes deploy to the account that profile signs in to.
+
+## Run a cluster on your machine
+
+The Docker pool runs on a Docker swarm. Turn swarm mode on once:
+
+```sh
+docker swarm init
+```
+
+`docker info --format '{{.Swarm.LocalNodeState}}'` prints `active` when it's on.
+
+Next, see [Docker](/workerd/docker).

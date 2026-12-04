@@ -1,0 +1,113 @@
+---
+title: What is workerd?
+description: The concepts behind workerd — instances, clusters, the bucket, leaders, Workers, Durable Objects and the services built on them — and how @alchemy.run/workerd models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+[workerd](https://workerd.dev) is the JavaScript runtime that runs Cloudflare Workers, published as open source. One workerd process is an **instance**: it runs Workers in isolates and keeps their Durable Objects on its own disk. Instances that share an object store **bucket** and a key form a **cluster**, which runs each Durable Object on one instance at a time and keeps every acknowledged write in the bucket.
+
+Take one small app: an Api Worker that counts visits in a Durable Object. Three instances serve it behind a load balancer. A request can reach any of them. The instance that first gets a request for the `visits` object becomes its **leader**, and the other two forward its calls there. Each write the object makes is uploaded to the bucket before the caller hears it succeeded.
+
+<Tree
+  nodes={[
+    { id: "caller", label: "Callers", type: "any instance", icon: "circle-user-round" },
+    { id: "pool", label: "Default", type: "pool · three instances", dashed: true, areas: ["n1 n2 n3"], phoneAreas: ["n1", "n2", "n3"] },
+    { id: "n1", label: "instance 1", type: "workerd", parent: "pool", icon: "server" },
+    { id: "api1", label: "Api", type: "Worker", parent: "n1", icon: "square-function" },
+    { id: "visits", label: "visits", type: "Counter · leader", parent: "n1", tone: "accent", icon: "box" },
+    { id: "n2", label: "instance 2", type: "workerd", parent: "pool", icon: "server" },
+    { id: "api2", label: "Api", type: "Worker", parent: "n2", icon: "square-function" },
+    { id: "signups", label: "signups", type: "Counter · leader", parent: "n2", icon: "box" },
+    { id: "n3", label: "instance 3", type: "workerd", parent: "pool", icon: "server" },
+    { id: "api3", label: "Api", type: "Worker", parent: "n3", icon: "square-function" },
+    { id: "orders", label: "orders", type: "Counter · leader", parent: "n3", icon: "box" },
+    { id: "bucket", label: "Bucket", type: "S3 · R2 · GCS", icon: "database" },
+  ]}
+  areas={["caller", "pool", "bucket"]}
+  phoneAreas={["caller", "pool", "bucket"]}
+  links={[
+    { from: "caller", to: "pool", label: "requests" },
+    { from: "pool", to: "bucket", label: "leases · writes" },
+  ]}
+  caption="Every instance runs the Api Worker, so a request can go to any of them. Each object has one leader: visits runs on instance 1, and the other two forward its calls there. The instances find each other, and keep every write, through the bucket."
+/>
+
+## Instances and pools
+
+An instance runs JavaScript on one thread, so it uses one CPU core. More instances use more cores and run more objects at once.
+
+In Alchemy, the instances that serve your Workers are a **pool**: a Layer that names the platform they run on.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
+```
+
+Every instance of a pool runs the same configuration, with every Worker the pool was given. See [Pools](/workerd/pools).
+
+## The bucket and the key
+
+A cluster has no control plane. Each instance writes a **lease** to the bucket, with its address, and renews it every few seconds. The instances list the leases to find each other. There is no join step: an instance that starts on the same bucket is in the cluster.
+
+The bucket is Amazon S3, Cloudflare R2 or Google Cloud Storage. The **cluster key** is a secret every instance shares, which they use to prove to each other that they belong. Whoever holds the bucket's credentials, or the key and a route to the instances, controls the cluster.
+
+A pool creates its bucket and its key for you. See [Buckets and keys](/workerd/buckets-and-keys).
+
+## Workers
+
+A **Worker** is a program an instance runs in an isolate: it handles requests, and reaches everything else through bindings. On workerd it is the same program it is on Cloudflare.
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.succeed(HttpServerResponse.text("Hello, world!")),
+    };
+  }),
+) {}
+```
+
+Each Worker of a pool listens on a port of its own, on every instance. See [Workers](/workerd/workers).
+
+## Durable Objects
+
+A **Durable Object** is a class with one instance per name. Each has its own SQLite database, an alarm, and WebSockets it can hold. It runs on one thread, on one instance of the pool at a time.
+
+An object is in memory only while it has work. After ten seconds without an event it is removed from memory, and the next call starts it again from its storage. Its instance stays its leader until that instance stops, when another takes it over from the bucket with everything it wrote.
+
+See [Durable Objects](/workerd/durable-objects) and [Leaders and durability](/workerd/leaders-and-durability).
+
+## Services built on Durable Objects
+
+workerd implements KV, D1, Queues, Workflows and cron triggers as Workers of its own that keep their data in Durable Objects, so they replicate the way objects do. R2 stores each object as an object of the cluster's bucket.
+
+```typescript title="src/resources.ts"
+import * as Workerd from "@alchemy.run/workerd";
+
+export const Sessions = Workerd.KV.Namespace("Sessions");
+export const Uploads = Workerd.R2.Bucket("Uploads");
+export const App = Workerd.D1.Database("App");
+export const Jobs = Workerd.Queues.Queue("Jobs");
+```
+
+Each is a name. It exists once a Worker that binds it is deployed, and its data lives with the pool. See [KV](/workerd/kv), [R2](/workerd/r2), [D1](/workerd/d1) and [Queues](/workerd/queues).
+
+## What workerd leaves out
+
+workerd is the runtime, without Cloudflare's network around it. There is no edge cache, no geolocation on a request, no jurisdictions, and no managed domains or TLS: your platform's load balancer does that. Workers AI, Vectorize, Hyperdrive, Browser Rendering, Images and Email Workers are Cloudflare services, not part of workerd.
+
+See [Differences from Cloudflare](/workerd/differences-from-cloudflare).
+
+## How @alchemy.run/workerd models these concepts
+
+A pool is a Layer, one for each platform: `WorkerdDocker.SwarmPool`, `WorkerdKubernetes.DeploymentPool`, `WorkerdAWS.EcsPool`. Provide it to a Stack and every `Workerd.Worker` in it runs on that pool. The pool builds one node image holding every Worker's bundle and the configuration that serves them, and runs it on its platform. `Workerd.DurableObject`, the KV, R2, D1 and Queues bindings, `Workerd.cron` and the workflow engine have the shape of their Cloudflare counterparts, so code written for one runs on the other.
+
+Next, install the provider in [Setup](/workerd/setup).

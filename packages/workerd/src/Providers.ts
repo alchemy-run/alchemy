@@ -1,0 +1,47 @@
+import * as Provider from "alchemy/Provider";
+import { Random, RandomProvider } from "alchemy/Random";
+import * as Layer from "effect/Layer";
+import { Database, DatabaseProvider } from "./D1/Database.ts";
+import { Namespace, NamespaceProvider } from "./KV/Namespace.ts";
+import { Pool, PoolProvider } from "./Pool.ts";
+import { Queue, QueueProvider } from "./Queues/Queue.ts";
+import { Bucket, BucketProvider } from "./R2/Bucket.ts";
+import { Worker, WorkerProvider } from "./Worker.ts";
+
+/** Service tag bundling every workerd provider. */
+export class Providers extends Provider.ProviderCollection<Providers>()("Workerd") {}
+
+export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
+
+/**
+ * The workerd providers Layer. workerd has no account and no API: a pool's
+ * nodes run on the cloud its pool Layer names, so add that cloud's
+ * providers beside these.
+ *
+ * @example
+ * ```ts
+ * Alchemy.Stack(
+ *   "App",
+ *   { providers: Layer.mergeAll(Docker.providers(), Workerd.providers()) },
+ *   ...
+ * )
+ * ```
+ */
+export const providers = () =>
+  Layer.effect(
+    Providers,
+    Provider.collection([Bucket, Database, Namespace, Pool, Queue, Random, Worker]),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        BucketProvider(),
+        DatabaseProvider(),
+        NamespaceProvider(),
+        PoolProvider(),
+        QueueProvider(),
+        RandomProvider(),
+        WorkerProvider(),
+      ),
+    ),
+    Layer.orDie,
+  );

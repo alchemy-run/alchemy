@@ -1,0 +1,141 @@
+---
+title: Effect Workflows
+description: Run durable Effect workflows on a workerd pool — each run is a Durable Object that journals its steps, sleeps without compute, waits for signals, and survives its instance stopping.
+---
+
+A workflow is a function whose progress survives a crash. Each **activity** it runs is recorded once it finishes, so a run that is interrupted picks up after the last recorded step instead of starting over. It can sleep for days and wait for a signal from outside.
+
+On a workerd pool, every run is one Durable Object of the Worker that hosts the workflow. Its journal is the object's SQLite database, and its timers are the object's alarm. A run whose instance stops moves to another with everything it journaled.
+
+Workflows are written with `effect/workflow` and `alchemy/Workflows`, so the same workflow runs on Cloudflare and on AWS Lambda.
+
+## Define a workflow
+
+```typescript title="src/workflows.ts"
+import * as Schema from "effect/Schema";
+import { Workflow } from "effect/workflow";
+
+export const Greet = Workflow.make("Greet", {
+  payload: { id: Schema.String, name: Schema.String },
+  success: Schema.String,
+  idempotencyKey: ({ id }) => id,
+});
+```
+
+`idempotencyKey` names a run: starting `Greet` twice with the same `id` runs it once.
+
+## Implement its steps
+
+```typescript title="src/workflows.ts"
+import * as Workflows from "alchemy/Workflows";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Activity } from "effect/workflow";
+
+export const GreetLive = Workflows.layer(
+  Greet,
+  Effect.gen(function* () {
+    return Effect.fn(function* ({ name }) {
+      return yield* Activity.make({
+        name: "greet",
+        success: Schema.String,
+        execute: Effect.succeed(`hello ${name}`),
+      });
+    });
+  }),
+);
+```
+
+## Run it on the Durable Object engine
+
+Provide `Workerd.Workflows.layerDurableObjectEngine()` beside the workflow's Layer, on the Worker that hosts it:
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Workflows from "alchemy/Workflows";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import { Greet, GreetLive } from "./workflows.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const greet = yield* Workflows.RunWorkflow(Greet);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const run = yield* greet.start({ id: "g-1", name: "sam" });
+        return yield* HttpServerResponse.json({ status: yield* run.status });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(
+    Effect.provide(GreetLive.pipe(Layer.provideMerge(Workerd.Workflows.layerDurableObjectEngine()))),
+  ),
+) {}
+```
+
+`RunWorkflow` requires the workflow to be implemented, so running one nothing implements is a type error.
+
+## Start and read a run
+
+```typescript title="src/api.ts"
+const run = yield* greet.start({ id: "g-1", name: "sam" });
+yield* run.status; // NotStarted | Running | Completed | Failed | Interrupted | Died
+yield* run.interrupt;
+```
+
+## Sleep durably
+
+`DurableClock.sleep` ends the run's current event. The object's alarm wakes it when the time comes, so nothing runs while it waits:
+
+```typescript title="src/workflows.ts"
+yield* DurableClock.sleep({ name: "cool-off", duration: "1 day" });
+```
+
+## Wait for a signal
+
+A `DurableDeferred` is a value a run waits for, delivered from outside:
+
+```typescript title="src/workflows.ts"
+export const Approval = DurableDeferred.make("approval", { success: Schema.String });
+
+const approvedBy = yield* DurableDeferred.await(Approval);
+```
+
+```typescript title="src/api.ts"
+yield* run.signal(Approval, "agent-7");
+```
+
+## Undo a step
+
+`withCompensation` attaches what to do if the run fails after the step succeeded. When a later step fails, or the run is interrupted, the compensations run in reverse:
+
+```typescript title="src/workflows.ts"
+yield* reserve(order).pipe(
+  Checkout.withCompensation(() => Activity.make({ name: "release", execute: release(order) })),
+);
+```
+
+## Use bindings in a step
+
+A workflow's Layer resolves bindings once, when the Worker starts, and its steps use them:
+
+```typescript title="src/workflows.ts"
+export const ReceiptLive = Workflows.layer(
+  Receipt,
+  Effect.gen(function* () {
+    const receipts = yield* Workerd.R2.WriteBucket(Receipts);
+
+    return Effect.fn(function* ({ id }) {
+      yield* Activity.make({
+        name: "store",
+        execute: receipts.put(`${id}.txt`, "paid").pipe(Effect.orDie),
+      });
+    });
+  }),
+);
+```
+
+The engine passes the conformance suite every Alchemy workflow engine does: results, idempotent starts, durable sleeps, signals, compensations, defects, retries, races, parallel activities, interrupts and child workflows.

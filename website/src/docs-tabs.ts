@@ -134,6 +134,7 @@ export const DOCS_TABS: DocsTab[] = [
   },
 
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),
+  hub("workerd", "workerd", "Actors", "workers · durable objects · pools", ["/providers/workerd"]),
   hub("Effect Cluster", "cluster", "Actors", "entities · workflows · pools", [
     "/providers/cluster",
   ]),

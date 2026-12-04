@@ -1,0 +1,64 @@
+---
+title: KV
+description: A KV namespace on a workerd pool is a key-value store kept in Durable Objects — declare it, bind it for reading or writing, and what that makes different from Cloudflare KV.
+---
+
+KV is a key-value store a Worker reaches through a binding. On workerd a namespace is kept in Durable Objects of workerd's own, so a read returns the latest write: there is no propagation delay, and no copy in a city near the reader.
+
+## Declare a namespace
+
+```typescript title="src/resources.ts"
+import * as Workerd from "@alchemy.run/workerd";
+
+export const Sessions = Workerd.KV.Namespace("Sessions");
+```
+
+A namespace is a name. It exists once a Worker that binds it is deployed, and Workers that bind the same one share it.
+
+## Read and write
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Sessions } from "./resources.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const sessions = yield* Workerd.KV.ReadWriteNamespace(Sessions);
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* sessions.put("user-42", "signed-in");
+        return HttpServerResponse.text((yield* sessions.get("user-42")) ?? "none");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Workerd.KV.ReadWriteNamespaceBinding)),
+) {}
+```
+
+## Ask for less
+
+A Worker that only reads binds `ReadNamespace`, and one that only writes binds `WriteNamespace`. Each has its own Layer:
+
+```typescript title="src/reader.ts"
+const sessions = yield* Workerd.KV.ReadNamespace(Sessions);
+```
+
+```typescript title="src/reader.ts"
+Effect.provide(Workerd.KV.ReadNamespaceBinding)
+```
+
+## Expire a key
+
+```typescript title="src/api.ts"
+yield* sessions.put("user-42", "signed-in", { expirationTtl: 3600 });
+```
+
+## Limits
+
+A namespace has the write throughput of one Durable Object. Use more namespaces to write more.
+
+workerd's own tooling does not yet serve KV in a cluster. Alchemy configures the same KV service with its cluster mode on, with large values in the pool's bucket, and tests it on a pool of two instances. Treat it as less settled than Durable Objects.

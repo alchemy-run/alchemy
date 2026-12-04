@@ -1,0 +1,93 @@
+---
+title: Buckets and keys
+description: What holds a workerd cluster together — the bucket its instances share and the key they prove membership with — who can do what with each, and how to give a pool a bucket of your own.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+workerd has no account. A cluster is whatever shares one bucket and one key, so those two things are what you protect.
+
+## The bucket holds everything
+
+Every instance of a pool reads and writes one bucket. It holds each instance's lease, the record of which instance leads each Durable Object, every object's database as a log of its writes, and the data of services such as R2.
+
+<Tree
+  nodes={[
+    { id: "bucket", label: "s3://my-cluster", type: "bucket" },
+    { id: "default", label: "Default", type: "under app-prod-default/", parent: "bucket", dashed: true },
+    { id: "nodes", label: "v1/nodes/", type: "a lease per instance", parent: "default", icon: "server" },
+    { id: "do", label: "v1/do/", type: "leader + log per object", parent: "default", icon: "box" },
+    { id: "services", label: "v1/services/", type: "R2 objects · KV values", parent: "default", icon: "hard-drive" },
+    { id: "media", label: "Media", type: "under app-prod-media/", parent: "bucket", dashed: true },
+    { id: "nodes2", label: "v1/nodes/", type: "its own leases", parent: "media", icon: "server" },
+    { id: "do2", label: "v1/do/", type: "its own objects", parent: "media", icon: "box" },
+  ]}
+  caption="Each pool keeps its cluster's keys under its own name, so two pools that share a bucket are two clusters. Everything a cluster knows is under its prefix."
+/>
+
+So the bucket's credentials are the cluster's: whoever can write the bucket can read and change every Durable Object.
+
+## A pool creates its bucket
+
+Given nothing, a pool declares the bucket its platform offers and gives its instances access to it.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdAWS from "@alchemy.run/workerd/AWS";
+
+export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 });
+```
+
+On AWS that is an S3 bucket, which the tasks reach as their task role: no access key exists. On Docker and Kubernetes the pool runs a small S3-compatible store beside its instances, which suits one machine and nothing more.
+
+## Use a bucket you already have
+
+`Workerd.ExternalBucket` names a bucket by its URL. Provide it to the pool:
+
+```typescript title="src/cluster.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Config from "effect/Config";
+import * as Layer from "effect/Layer";
+
+const State = Workerd.ExternalBucket({
+  url: "s3://my-cluster",
+  endpoint: Config.String("R2_ENDPOINT"),
+  region: "auto",
+  accessKeyId: Config.String("R2_ACCESS_KEY_ID"),
+  secretAccessKey: Config.Redacted("R2_SECRET_ACCESS_KEY"),
+});
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(State),
+);
+```
+
+`s3://` is Amazon S3, Cloudflare R2 or another S3-compatible store, and `gs://` is Google Cloud Storage. The store must refuse a write whose key already exists or changed since it was read. An instance tests its bucket when it starts, and exits if the test fails.
+
+Give the instances a credential that reaches this bucket and nothing else.
+
+## Share a bucket between pools
+
+Each pool keeps its keys under its own name, so one bucket can hold several clusters:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdAWS from "@alchemy.run/workerd/AWS";
+import * as Layer from "effect/Layer";
+
+const State = WorkerdAWS.S3Bucket("State");
+
+export const Default = WorkerdAWS.EcsPool("Default").pipe(Layer.provide(State));
+export const Media = WorkerdAWS.EcsPool("Media").pipe(Layer.provide(State));
+```
+
+A pool given another name starts an empty cluster.
+
+## The cluster key
+
+The key is 32 random bytes the pool creates and gives every instance as a secret. Each connection between instances opens with a proof made from it.
+
+The proof shows that the caller holds the key. It does not encrypt what follows, so the instances must be on a private network. See [Networks](/workerd/networks).
+
+To change the key, every instance must stop: there is no rolling change.
+
+Next, see [Secrets](/workerd/secrets).

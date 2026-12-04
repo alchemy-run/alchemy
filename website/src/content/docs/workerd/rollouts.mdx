@@ -1,0 +1,55 @@
+---
+title: Rollouts
+description: What a deploy does to a running workerd pool — a new image rolled out instance by instance, objects handed over as each one stops, and what both versions must tolerate meanwhile.
+---
+
+import Timeline from "../../../components/diagrams/Timeline.astro";
+
+A deploy that changes a Worker builds a new image for its pool and replaces the instances with it, a few at a time. The pool keeps serving throughout.
+
+<Timeline
+  end={12}
+  lanes={[
+    { id: "one", label: "instance 1" },
+    { id: "two", label: "instance 2" },
+    { id: "three", label: "instance 3" },
+  ]}
+  bars={[
+    { lane: "one", start: 0, end: 2, label: "v1" },
+    { lane: "one", start: 2, end: 3, label: "handoff", tone: "warn" },
+    { lane: "one", start: 3, end: 12, label: "v2", tone: "accent" },
+    { lane: "two", start: 0, end: 5, label: "v1" },
+    { lane: "two", start: 5, end: 6, label: "handoff", tone: "warn" },
+    { lane: "two", start: 6, end: 12, label: "v2", tone: "accent" },
+    { lane: "three", start: 0, end: 8, label: "v1" },
+    { lane: "three", start: 8, end: 9, label: "handoff", tone: "warn" },
+    { lane: "three", start: 9, end: 12, label: "v2", tone: "accent" },
+  ]}
+  caption="Instances are replaced one after another. While one hands its objects over, the other two serve, one of them still on the old version."
+/>
+
+## Both versions run at once
+
+During a rollout a request on one version can call an object on the other. Keep each version able to answer the previous one's calls: add a method before anything calls it, and remove one only after nothing does.
+
+An object runs the new code the next time it starts.
+
+## An instance hands its objects over
+
+An instance that is told to stop finishes the calls in flight, releases its objects, and exits. The next call for each object claims it on another instance.
+
+`stopTimeout` is how long that may take. The pool gives its platform a grace period that covers it, so the platform doesn't kill an instance mid-handoff:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", { stopTimeout: 20 });
+```
+
+A call to an object stays in flight until its response body is read. Read or cancel the body of every response you don't use, or the handoff waits for it.
+
+## What clients see
+
+Requests keep being answered. A WebSocket held by an instance that stops is closed, and its client connects again. A call that was on its way to an object as its instance stopped can fail once.
+
+## Rename a Worker with care
+
+A Worker's Durable Objects are stored under its name. A Worker deployed under another `name` starts with empty objects, and the old ones stay in the bucket.

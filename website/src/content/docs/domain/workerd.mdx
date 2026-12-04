@@ -1,0 +1,104 @@
+---
+title: workerd
+description: Host a domain model on the Durable Objects of a workerd pool you run yourself, and serve its Apis from the Worker that hosts it.
+---
+
+Host your model on [workerd](/workerd), and every aggregate instance, view key and policy runs as a Durable Object with its own SQLite, on a pool of workerd instances you run on Docker, Kubernetes or AWS.
+
+## Host the model
+
+Provide `DomainWorkerd.layerDurableObjects()` to the model's Layer, as you would `DomainCloudflare.layerDurableObjects()` or `Domain.InMemory`. Then provide `Workerd.layerObjectHost()`: it makes each class of the model a Durable Object class of the Worker that provides the Layer.
+
+```typescript
+// packages/server/src/BankLive.ts
+import * as DomainWorkerd from "@alchemy.run/domain/Workerd";
+import * as Workerd from "@alchemy.run/workerd";
+import { Bank, BankHandlers } from "@bank/domain/Bank.model";
+import * as Layer from "effect/Layer";
+
+export const BankLive = Bank.layer(BankHandlers).pipe(
+  Layer.provide(DomainWorkerd.layerDurableObjects()),
+  Layer.provide(Workerd.layerObjectHost()),
+);
+```
+
+## Serve the Api
+
+The Worker that provides `BankLive` hosts the model's classes and serves its Api:
+
+```typescript
+// packages/server/src/BankWorker.ts
+import * as Workerd from "@alchemy.run/workerd";
+import { CustomerApi } from "@bank/domain/CustomerApi.api";
+import * as Effect from "effect/Effect";
+import { BankLive } from "./BankLive.ts";
+
+export default class BankWorker extends Workerd.Worker<BankWorker>()(
+  "BankWorker",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const api = yield* CustomerApi;
+    return { fetch: api.fetch };
+  }).pipe(Effect.provide(BankLive)),
+) {}
+```
+
+Every instance of the pool serves the Api. Each of the model's objects runs on one of them, and the others forward its calls there.
+
+## Deploy it
+
+Give the Stack a pool. The Worker and the model's classes run on it:
+
+```typescript
+// alchemy.run.ts
+import * as Docker from "@alchemy.run/docker";
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import BankWorker from "@bank/server/BankWorker";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
+
+export default Alchemy.Stack(
+  "Bank",
+  {
+    providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const worker = yield* BankWorker;
+    return { url: worker.url };
+  }).pipe(Effect.provide(Default)),
+);
+```
+
+Swap `WorkerdDocker.SwarmPool` for `WorkerdKubernetes.DeploymentPool` or `WorkerdAWS.EcsPool` to run it elsewhere. See [Pools](/workerd/pools).
+
+## What a commit costs
+
+A command commits its events, its state and its outbox together in the aggregate instance's SQLite. The pool's bucket holds that commit before the command is answered, so a command takes at least one upload to the bucket.
+
+An object that moves to another instance, because its instance stopped, takes all of it along. See [Leaders and durability](/workerd/leaders-and-durability).
+
+## Live reads
+
+Over `Domain.protocolWebSocket`, a live read's WebSocket is held by the object that owns the key, which pushes every commit down it. When that object moves to another instance the socket closes, and the client connects again and resumes from its cursor.
+
+## Keep dedupe rows for a while
+
+Receipts, policy delivery marks and cancelled scheduled commands exist only to drop repeats. Each object deletes a few that are past their window every time it commits:
+
+```typescript
+export const BankLive = Bank.layer(BankHandlers).pipe(
+  Layer.provide(
+    DomainWorkerd.layerDurableObjects({
+      retention: { receipts: "365 days", deliveries: "forever" },
+    }),
+  ),
+  Layer.provide(Workerd.layerObjectHost()),
+);
+```
+
+workerd clusters are experimental. Under sustained write load, an object's commit can fail inside workerd and its instances can lose their place in the cluster: try a model on it, and don't run one in production yet.

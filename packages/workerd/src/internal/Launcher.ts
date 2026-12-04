@@ -1,0 +1,122 @@
+/**
+ * The program every node of a pool starts with. workerd needs the address
+ * the other nodes reach this one at, and the directories its disk services
+ * keep their state in; neither is known when the image is built. The
+ * launcher finds the address, makes the directories, and runs workerd,
+ * passing it the signals the supervisor sends.
+ *
+ * It is plain Node with no dependencies, so the node image needs nothing
+ * installed.
+ *
+ * @internal
+ */
+export const LAUNCHER = String.raw`import { spawn } from "node:child_process";
+import { createHash, createHmac } from "node:crypto";
+import { promises as dns } from "node:dns";
+import { mkdirSync, readFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
+
+// A host that keeps secrets in a store of its own hands them over as one
+// JSON object, so the node needs one secret however many its Workers have.
+if (process.env.WORKERD_SECRETS) {
+  Object.assign(process.env, JSON.parse(process.env.WORKERD_SECRETS));
+  delete process.env.WORKERD_SECRETS;
+}
+const env = process.env;
+const manifest = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.url), "utf8"));
+const log = (message) => console.log("[workerd-launcher] " + message);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+for (const dir of manifest.dirs) mkdirSync(dir, { recursive: true });
+
+const local = () =>
+  Object.values(networkInterfaces())
+    .flat()
+    .filter((address) => address && !address.internal);
+
+const isPrivate = (address) => {
+  if (address.family === "IPv4") {
+    const [a, b] = address.address.split(".").map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return /^f[cd]/i.test(address.address);
+};
+
+// The address the other nodes reach this one at. A host that knows it sets
+// WORKERD_CLUSTER_ADVERTISE. Otherwise WORKERD_CLUSTER_DISCOVER names a DNS
+// record that lists every node (a Swarm service's tasks, a headless
+// Service): the one address of it this machine has is its own. Without
+// either, it is the machine's first private address.
+const advertise = async () => {
+  if (env.WORKERD_CLUSTER_ADVERTISE) return env.WORKERD_CLUSTER_ADVERTISE;
+  if (env.WORKERD_CLUSTER_DISCOVER) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const mine = new Set(local().map((address) => address.address));
+      const listed = await dns.lookup(env.WORKERD_CLUSTER_DISCOVER, { all: true }).catch(() => []);
+      const own = listed.find((address) => mine.has(address.address));
+      if (own) return own.address;
+      await sleep(1000);
+    }
+    throw new Error("None of this machine's addresses is listed by " + env.WORKERD_CLUSTER_DISCOVER);
+  }
+  const address = local().find(isPrivate);
+  if (!address) throw new Error("This machine has no private address for the cluster to use");
+  return address.address;
+};
+
+// Create the cluster's bucket, on a store that has none yet: a signed
+// PUT of the bucket, which answers 409 when it is already there.
+const createBucket = async () => {
+  const bucket = new URL(env.WORKERD_CLUSTER_BUCKET).host;
+  const endpoint = new URL(env.AWS_ENDPOINT_URL);
+  const region = env.AWS_REGION || "us-east-1";
+  const now = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const date = now.slice(0, 8);
+  const hash = (value) => createHash("sha256").update(value).digest("hex");
+  const hmac = (key, value) => createHmac("sha256", key).update(value).digest();
+  const payload = hash("");
+  const headers = "host:" + endpoint.host + "\nx-amz-content-sha256:" + payload + "\nx-amz-date:" + now + "\n";
+  const signed = "host;x-amz-content-sha256;x-amz-date";
+  const request = ["PUT", "/" + bucket, "", headers, signed, payload].join("\n");
+  const scope = date + "/" + region + "/s3/aws4_request";
+  const key = ["s3", "aws4_request"].reduce(hmac, hmac(hmac("AWS4" + env.AWS_SECRET_ACCESS_KEY, date), region));
+  const signature = createHmac("sha256", key)
+    .update(["AWS4-HMAC-SHA256", now, scope, hash(request)].join("\n"))
+    .digest("hex");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(new URL("/" + bucket, endpoint), {
+        method: "PUT",
+        headers: {
+          "x-amz-content-sha256": payload,
+          "x-amz-date": now,
+          authorization:
+            "AWS4-HMAC-SHA256 Credential=" + env.AWS_ACCESS_KEY_ID + "/" + scope +
+            ", SignedHeaders=" + signed + ", Signature=" + signature,
+        },
+      });
+      if (response.ok || response.status === 409) return;
+      throw new Error("The bucket's store answered " + response.status + ": " + (await response.text()));
+    } catch (error) {
+      if (attempt >= 60) throw error;
+      await sleep(1000);
+    }
+  }
+};
+
+const args = ["serve", "--experimental"];
+if (manifest.clustered) {
+  if (env.WORKERD_CLUSTER_BUCKET_CREATE === "1") await createBucket();
+  const address = await advertise();
+  const host = address.includes(":") ? "[" + address + "]" : address;
+  args.push("--cluster-addr", "0.0.0.0:" + manifest.clusterPort, "--cluster-advertise", host + ":" + manifest.clusterPort);
+  log("joining the cluster as " + host + ":" + manifest.clusterPort);
+}
+args.push(new URL("./config.capnp", import.meta.url).pathname);
+
+const child = spawn("workerd", args, { stdio: "inherit" });
+// workerd hands its Durable Objects to its peers on SIGTERM; SIGINT stops
+// it at once, as a crash does. A supervisor that sends either means "stop".
+for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => child.kill("SIGTERM"));
+child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+`;

@@ -1,0 +1,64 @@
+---
+title: Networks
+description: The two ports of a workerd instance — the one that serves a Worker and the one instances reach each other on — and how each platform's pool exposes the first and protects the second.
+---
+
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
+
+An instance listens on two kinds of port. Each Worker has a port of its own, which serves its requests. One more, port 7000, is where the instances of a pool reach each other.
+
+<Boundaries
+  nodes={[
+    { id: "caller", label: "caller", col: 0 },
+    { id: "balancer", label: "load balancer", type: "TLS · your domain", col: 1 },
+    { id: "one", label: "instance 1", type: "Api on :8080", col: 2, row: 0, tone: "accent" },
+    { id: "two", label: "instance 2", type: "Api on :8080", col: 2, row: 1 },
+  ]}
+  zones={[{ id: "net", label: "private network", nodes: ["one", "two"], labelAt: "right" }]}
+  links={[
+    { from: "caller", to: "balancer", label: "HTTPS" },
+    { from: "balancer", to: "one", label: ":8080" },
+    { from: "one", to: "two", label: ":7000" },
+    { from: "caller", to: "net", kind: "blocked", label: ":7000" },
+  ]}
+  caption="A Worker's port is what the load balancer forwards to. Port 7000 is for the instances alone: nothing outside their network reaches it."
+/>
+
+## A port for each Worker
+
+A pool gives every Worker a port, chosen from the Worker's name so it is the same on every deploy. The pool's platform publishes it, and `url` is where callers reach it:
+
+```typescript title="alchemy.run.ts"
+const api = yield* Api;
+return { url: api.url };
+```
+
+Choose the port yourself with `port`:
+
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, port: 8080 },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }),
+) {}
+```
+
+A Worker's port serves plain HTTP. TLS and a domain belong to what stands in front: a load balancer, an ingress, a proxy.
+
+## The cluster port stays private
+
+Anything that holds the cluster's key and reaches port 7000 can call every Worker and every Durable Object, and the traffic on it is not encrypted. workerd refuses to listen on a public address for it.
+
+Each pool keeps it private in its platform's way. On Docker it is on an overlay network only the pool's services join. On AWS the tasks' security group admits port 7000 only from itself. On Kubernetes it is the pods' own addresses: run the pool on a cluster that enforces NetworkPolicy, and allow the port only between the pool's pods.
+
+## Calls between Workers never leave the instance
+
+A Worker that calls another Worker of its pool does it through a binding, from isolate to isolate in one process. No port, address or credential is involved. See [Calling a Worker](/workerd/calling).
+
+## Reaching your own network
+
+A Worker's `fetch()` and `connect()` reach public addresses. An address on your private network, such as `10.0.0.5`, is refused.
+
+Next, see [Secrets](/workerd/secrets).
