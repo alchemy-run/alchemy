@@ -203,6 +203,21 @@ export interface VolumeLookup {
  * });
  * ```
  *
+ * ### Delete protection
+ * A protected Volume refuses `destroy` and replacement with
+ * `Hetzner.VolumeDeleteProtected`. Set `deleteProtection: false` and deploy
+ * before removing it.
+ *
+ * **Example:** Protect a Volume from deletion
+ * ```typescript
+ * const volume = yield* Hetzner.Volume("data", {
+ *   size: 20,
+ *   format: "ext4",
+ *   location: "nbg1",
+ *   deleteProtection: true,
+ * });
+ * ```
+ *
  * ### Looking up an existing volume
  * `Volume.lookup` references a volume Alchemy doesn't manage (created in
  * the Hetzner Console or by another stack). It is read during plan/deploy,
