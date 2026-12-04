@@ -565,6 +565,25 @@ export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
  *
  * For a class-form Web Function, pass the class: `function: Api`.
  *
+ * ### Web Functions that call each other
+ * Two Web Functions can bind each other's URL. On the first deploy each is
+ * created with a placeholder that answers 503 and its endpoint, so both URLs
+ * exist before either is deployed; the placeholder is then replaced.
+ *
+ * **Example:** A front end and the API that allows it as a CORS origin
+ * ```typescript
+ * const api = yield* AWS.Lambda.WebFunction("Api", {
+ *   main: "./src/api.ts",
+ *   authType: "ApplicationManaged",
+ * });
+ * const web = yield* AWS.Lambda.WebFunction("Web", {
+ *   main: "./src/web.ts",
+ *   authType: "ApplicationManaged",
+ * });
+ * yield* web.bind`ApiUrl`({ env: { API_URL: api.url } });
+ * yield* api.bind`WebOrigin`({ env: { CORS_ORIGIN: web.url } });
+ * ```
+ *
  * @resource
  */
 /** `vpc` and `regions` together: VPC egress needs a single-Region endpoint. */
