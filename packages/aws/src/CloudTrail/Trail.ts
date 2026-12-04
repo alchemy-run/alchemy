@@ -126,7 +126,9 @@ export interface TrailProps {
   enableLogFileValidation?: boolean;
   /**
    * ARN of the CloudWatch Logs log group to which CloudTrail delivers
-   * events. Requires `cloudWatchLogsRoleArn`.
+   * events. Requires `cloudWatchLogsRoleArn`. On an existing trail, omit
+   * both ARNs to leave delivery unchanged, or set both to empty strings
+   * to disable it.
    */
   cloudWatchLogsLogGroupArn?: string;
   /**
@@ -514,9 +516,12 @@ export const TrailProvider = () =>
           if ((trail.LogFileValidationEnabled ?? false) !== desired.EnableLogFileValidation) {
             settingsDelta.EnableLogFileValidation = desired.EnableLogFileValidation;
           }
+          // UpdateTrail requires the group when updating the delivery role.
           if (
             desired.CloudWatchLogsLogGroupArn !== undefined &&
-            trail.CloudWatchLogsLogGroupArn !== desired.CloudWatchLogsLogGroupArn
+            ((trail.CloudWatchLogsLogGroupArn ?? "") !== desired.CloudWatchLogsLogGroupArn ||
+              (desired.CloudWatchLogsRoleArn !== undefined &&
+                (trail.CloudWatchLogsRoleArn ?? "") !== desired.CloudWatchLogsRoleArn))
           ) {
             settingsDelta.CloudWatchLogsLogGroupArn = desired.CloudWatchLogsLogGroupArn;
             settingsDelta.CloudWatchLogsRoleArn = desired.CloudWatchLogsRoleArn;

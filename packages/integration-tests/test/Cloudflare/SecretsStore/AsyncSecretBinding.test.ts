@@ -67,7 +67,7 @@ const assertSecret = (url: string) =>
 
 // Style (1): `Cloudflare.SecretsStore.ReadSecret(secret)` inside the Worker
 // init, binding provided via `ReadSecretBinding`. Drives the full
-// `ReadSecretClient` surface (direct Effect, `.get()`, `.raw`).
+// `ReadSecretClient` surface (`.get()`, `.raw`).
 test(
   "effect-worker: ReadSecret client round-trips the secret value at runtime",
   Effect.gen(function* () {

@@ -235,6 +235,9 @@ const headOf = (text: string): string | undefined => {
 /** A name no TypeScript value is given: the constant a value is read back through. */
 const READ = "$read.";
 
+/** How many answers one solver keeps before it starts again. */
+const ANSWERED = 10_000;
+
 /** The most work the solver does on one question, in its own units: a few seconds of it. */
 const RLIMIT = 40_000_000;
 
@@ -297,6 +300,10 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
       }),
     );
 
+  // A fresh solver, fixed seeds and a limit of work, not time: the same text gets the same
+  // answer. Paths ask the same question many times over, so it is asked once.
+  const answered = new Map<string, Answer>();
+
   const check = Effect.fn(function* (query: Query) {
     const sorts = sortsOf(query.declarations);
     const reads: Array<string> = [];
@@ -355,6 +362,8 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
       } as const;
     });
 
+    const known = answered.get(text);
+    if (known) return known;
     // A solver remembers what it was told to declare, so each query gets its own.
     const answer: Answer = yield* Effect.acquireUseRelease(
       call("z3 failed", text, () => {
@@ -365,6 +374,8 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
       ask,
       (handle) => Effect.sync(() => Z3.solver_dec_ref(context, handle)),
     );
+    if (answered.size >= ANSWERED) answered.clear();
+    answered.set(text, answer);
     return answer;
   });
   return { check };

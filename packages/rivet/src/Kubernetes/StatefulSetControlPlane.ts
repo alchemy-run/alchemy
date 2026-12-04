@@ -16,6 +16,7 @@ import {
 } from "../internal/ObjectStorage.ts";
 import { stackDnsLabel } from "../internal/PoolHost.ts";
 import { Namespace } from "../Namespace.ts";
+import { Network } from "./Network.ts";
 
 export { ObjectStorageRequired, type ObjectStorage } from "../internal/ObjectStorage.ts";
 
@@ -36,12 +37,13 @@ export type ControlPlaneExposure =
   | {
       /**
        * A fixed node port, reached at `endpoint` (e.g. a kind cluster's
-       * port mapping, `http://localhost:16450`). Callers inside the cluster
-       * use the cluster-internal address.
+       * port mapping, `http://localhost:16450`, or an Effect reading the
+       * port from the cluster). Callers inside the cluster use the
+       * cluster-internal address.
        */
       readonly type: "NodePort";
       readonly nodePort: number;
-      readonly endpoint: string;
+      readonly endpoint: Input<string> | Effect.Effect<Input<string>, never, any>;
     }
   | {
       /** A cluster-internal Service, reached at `endpoint` through your own ingress. */
@@ -96,12 +98,31 @@ export interface StatefulSetControlPlaneProps {
    * @default ${stack}-${stage}-${id}
    */
   name?: string;
+  /**
+   * Further engine configuration, as the engine's environment variables:
+   * `RIVET__` and the config path in upper case, `__` between levels
+   * (`RIVET__STORAGE__BALANCING__ENABLED: "false"`). An entry replaces the
+   * control plane's own variable of the same name.
+   */
+  env?: Record<string, string>;
 }
 
 /** The control plane's load balancer never got an address. */
 export class LoadBalancerNotReady extends Data.TaggedError("RivetKubernetes.LoadBalancerNotReady")<{
   readonly message: string;
 }> {}
+
+/** The engine's variables with `env`'s entries replacing or added to them. */
+const withEngineEnv = <V extends { readonly name: string }>(
+  env: Record<string, string> | undefined,
+  base: ReadonlyArray<V>,
+): Array<V | { name: string; value: string }> => {
+  if (env === undefined) return [...base];
+  return [
+    ...base.filter((variable) => !(variable.name in env)),
+    ...Object.entries(env).map(([name, value]) => ({ name, value })),
+  ];
+};
 
 /** Object storage settings that are credentials, kept in a Secret. */
 const SECRET_SETTINGS = /__(SECRET_ACCESS_KEY|SERVICE_ACCOUNT_KEY)$/;
@@ -167,6 +188,28 @@ const storageEnvironment = Effect.fn(function* (
  * export const Cluster = RivetKubernetes.StatefulSetControlPlane("Rivet", {
  *   cluster: Kind,
  *   expose: { type: "NodePort", nodePort: 30642, endpoint: "http://localhost:16450" },
+ * });
+ * ```
+ *
+ * **Example:** On the host port kind picked for the node port
+ * ```typescript
+ * export const Kind = Kubernetes.LocalCluster("Kind", {
+ *   nodes: [{ role: "control-plane", extraPortMappings: [{ containerPort: 30642, hostPort: 0 }] }],
+ * });
+ * export const Cluster = RivetKubernetes.StatefulSetControlPlane("Rivet", {
+ *   cluster: Kind,
+ *   expose: {
+ *     type: "NodePort",
+ *     nodePort: 30642,
+ *     endpoint: Effect.map(Kind, (kind) =>
+ *       kind.ports.pipe(
+ *         Output.map((ports) => {
+ *           const port = ports.find((p) => p.containerPort === 30642);
+ *           return `http://localhost:${port?.hostPort}`;
+ *         }),
+ *       ),
+ *     ),
+ *   },
  * });
  * ```
  *
@@ -247,7 +290,7 @@ export const StatefulSetControlPlane = (id: string, props: StatefulSetControlPla
                       { name: "api", containerPort: API_PORT },
                       { name: "peer", containerPort: PEER_PORT },
                     ],
-                    env: [
+                    env: withEngineEnv(props.env, [
                       { name: "POD_IP", valueFrom: { fieldRef: { fieldPath: "status.podIP" } } },
                       {
                         name: "RIVET__AUTH__ADMIN_TOKEN",
@@ -262,7 +305,7 @@ export const StatefulSetControlPlane = (id: string, props: StatefulSetControlPla
                       },
                       { name: "RIVET__TELEMETRY__ENABLED", value: "false" },
                       ...storage.env,
-                    ],
+                    ]),
                     volumeMounts: [{ name: "data", mountPath: DATA_PATH }],
                     readinessProbe: {
                       httpGet: { path: "/health", port: API_PORT },
@@ -316,14 +359,20 @@ export const StatefulSetControlPlane = (id: string, props: StatefulSetControlPla
       });
 
       const internal = `http://${name}.${k8sNamespace}.svc.cluster.local:${API_PORT}`;
-      const external: Output.Output<string> =
+      const endpoint =
         expose.type === "LoadBalancer"
+          ? undefined
+          : !Output.isOutput(expose.endpoint) && Effect.isEffect(expose.endpoint)
+            ? yield* expose.endpoint
+            : expose.endpoint;
+      const external: Output.Output<string> =
+        endpoint === undefined
           ? Output.all(api.connection, api.ref).pipe(
               Output.mapEffect(([connection, ref]) => loadBalancerEndpoint(connection, ref)),
             )
-          : Output.isOutput(expose.endpoint)
-            ? (expose.endpoint as Output.Output<string>)
-            : Output.literal(expose.endpoint as string);
+          : Output.isOutput(endpoint)
+            ? (endpoint as Output.Output<string>)
+            : Output.literal(endpoint as string);
 
       const namespace = yield* Namespace(`${id}Namespace`, {
         // Created through the API the engines serve, once they are declared.
@@ -336,7 +385,7 @@ export const StatefulSetControlPlane = (id: string, props: StatefulSetControlPla
         // A node port's endpoint is the deploying machine's (a local cluster's
         // port mapping); callers in the cluster use the Service.
         clientEndpoint: expose.type === "NodePort" ? internal : external,
-        network: { kind: "kubernetes", cluster, namespace: k8sNamespace },
+        network: Network({ cluster, namespace: k8sNamespace }),
         token: token.text,
         namespace: namespace.name,
       };

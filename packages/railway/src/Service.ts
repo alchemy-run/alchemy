@@ -2,7 +2,7 @@ import type { Builder, RestartPolicyType } from "@distilled.cloud/railway";
 import type { HttpEffect } from "alchemy/Http";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import type { Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -16,6 +16,7 @@ import type { Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { serveRailwayRpc } from "./rpc-server.ts";
 import { mintRpcToken } from "./rpc-token.ts";
+import type { ServiceLimits } from "./ServiceLimits.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -23,7 +24,7 @@ import { mintRpcToken } from "./rpc-token.ts";
  */
 type Ref<T> = T | Effect.Effect<T, never, Providers>;
 
-export type { ExtraFile, RailwayBuildOptions };
+export type { ExtraFile, RailwayBuildOptions, ServiceLimits };
 
 /**
  * Environment identity a Service is deployed into. Accepts a
@@ -77,6 +78,19 @@ export interface ServiceProps extends PlatformProps {
    */
   region?: string;
   /**
+   * Number of replicas Railway runs in {@link region} (or in the region
+   * the service already runs in). Railway load-balances requests across
+   * them, and every replica shares the service's one volume. Omit it and
+   * the current count is left alone.
+   */
+  replicas?: number;
+  /**
+   * Resource limits of each replica: Railway's *Resource Limits*
+   * (`deploy.limitOverride`). A limit left out is left as it is; omit the
+   * prop and the current limits are left alone.
+   */
+  limits?: ServiceLimits;
+  /**
    * Port the process listens on. Written to `PORT` and used as the
    * generated `*.up.railway.app` `targetPort`. Default is `3000` for
    * Effect-native (`main`) Services. Pass `5678` for
@@ -89,6 +103,14 @@ export interface ServiceProps extends PlatformProps {
    * @default true
    */
   publicDomain?: boolean;
+  /**
+   * DNS label to claim for the generated domain, so its URL is
+   * `https://{subdomain}.up.railway.app` and known before the service
+   * exists. The label is global across Railway: a label another service
+   * holds fails the deploy. Ignored when {@link publicDomain} is `false`.
+   * @default the name Railway generates (`{name}-{environment}`)
+   */
+  subdomain?: string;
   /**
    * Additional environment variables. Merged after binding-injected
    * `env`. Upserted as service-scoped Railway variables with
@@ -169,9 +191,11 @@ export interface ServiceProps extends PlatformProps {
   /**
    * HTTP healthcheck path (`/health`). Synced via
    * `serviceInstanceUpdate.healthcheckPath`. Alias of {@link healthcheck}
-   * (Railway IaC `healthcheck: "/health"`).
+   * (Railway IaC `healthcheck: "/health"`). Pass `null` for a service that
+   * serves no HTTP, so Railway marks it live once it starts.
+   * @default "/health" for a `main` program, none otherwise
    */
-  healthcheckPath?: string;
+  healthcheckPath?: string | null;
   /**
    * HTTP healthcheck path. Same as {@link healthcheckPath}; matches
    * Railway IaC `healthcheck`.
@@ -247,11 +271,10 @@ export type Service = Resource<
     healthcheckPath: string | undefined;
     /** Observed healthcheck timeout in seconds. */
     healthcheckTimeout: number | undefined;
-    /**
-     * Observed replica count. Alchemy does not set this — Railway
-     * load-balances whatever is running (default 1).
-     */
+    /** Observed replica count, across every region. */
     replicas: number | undefined;
+    /** Observed resource limits of each replica, if any are set. */
+    limits: ServiceLimits | undefined;
     /** Observed build command. */
     buildCommand: string | undefined;
     /** Observed start command. */

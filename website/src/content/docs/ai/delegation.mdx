@@ -1,0 +1,280 @@
+---
+title: Delegation
+description: A user delegates work to a session, which then calls tools, models and commands as them, checked by your own Effect RPC middleware. Set it up step by step, then apply it to scoping data, revoking access, metering and Domain commands.
+---
+
+A user delegates work to an agent, and the agent is held to the same rules as that user. You say whom a session works for once, when you start it. Every tool call and model round it makes then runs through Effect RPC middleware you declare, and your code reads whom it works for with `yield*`.
+
+Take one small app: a shop's support agent that can refund a customer's orders.
+
+## 1. Declare whom a request is for
+
+A **request context** is a Context service with a schema. The schema is what lets a session keep it between calls and across restarts.
+
+```typescript title="src/Customer.ts"
+import * as Alchemy from "alchemy";
+import * as Schema from "effect/Schema";
+
+export class Customer extends Alchemy.RequestContext<Customer>()("Shop/Customer", Schema.String) {}
+```
+
+`Domain.RequestContext` is the same constructor, so a Domain model and its agents share one declaration.
+
+## 2. Declare the middleware that says who is calling
+
+An Effect RPC middleware provides the request context:
+
+```typescript title="src/Session.ts"
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schema from "effect/Schema";
+import { Customer } from "./Customer.ts";
+
+export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()(
+  "Unauthenticated",
+  {},
+) {}
+
+export class Session extends RpcMiddleware.Service<Session, { provides: Customer }>()(
+  "Shop/Session",
+  { error: Unauthenticated },
+) {}
+```
+
+Your HTTP Api implements `Session` by reading a cookie. A session needs no implementation: what it was started as answers `Session` for it.
+
+## 3. Guard a tool with the middleware
+
+A tool lists the middleware every call runs through, and its handler reads what they provide:
+
+```typescript title="src/Refund.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Customer } from "./Customer.ts";
+import { Session } from "./Session.ts";
+
+export class Refund extends AI.Tool<Refund>()("refund", {
+  description: "Refund one of the customer's orders.",
+  parameters: Schema.Struct({ orderId: Schema.String }),
+  success: Schema.Struct({ refunded: Schema.String }),
+  middleware: [Session],
+}) {}
+
+export const RefundLive = Refund.make(
+  Effect.fn(function* ({ orderId }) {
+    const customer = yield* Customer;
+    yield* Effect.log(`refunding ${orderId} for ${customer}`);
+    return { refunded: orderId };
+  }),
+);
+```
+
+`yield* Customer` compiles only because `Refund` lists `Session`. In a tool that lists no middleware providing it, the same line is a type error.
+
+## 4. Mention the tool in a process
+
+```typescript title="src/Support.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Refund } from "./Refund.tool.ts";
+
+export class Support extends (AI.Process<Support>()("Support", {
+  description: "Help one customer with their orders.",
+})`
+  Help the customer. Refund an order with ${Refund} when it arrived broken.
+`) {}
+```
+
+Because `Refund` sits behind `Session`, a session of `Support` must be started as a `Customer`. The same holds for a tool inside `AI.CodeMode(...)`, and for every process `Support` mentions: a process is started as everything the processes it mentions need, and a session it starts acts as whoever it does.
+
+A process declared by name has its prose in a Layer, so the class says what its sessions act as:
+
+```typescript title="src/Support.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Customer } from "./Customer.ts";
+import { Refund } from "./Refund.tool.ts";
+
+export class Support extends AI.Process<Support>()("Support", { as: [Customer] }) {}
+
+export const SupportLive = Support.toLayer({ description: "Help one customer with their orders." })`
+  Help the customer. Refund an order with ${Refund} when it arrived broken.
+`;
+```
+
+Leave `as` out and `SupportLive` does not compile: its prose mentions `Refund`, which needs a `Customer`.
+
+## 5. Start a session as the user
+
+Sign the person in where you already do, then start their session as them:
+
+```typescript
+const customer = yield* signedInCustomer(request);
+yield* support.start(customer, { as: Customer.context(customer) });
+const reply = yield* support.get(customer).prompt("Order 42 arrived broken.");
+```
+
+`start` does not compile without `as`. What it is given is stored beside the session, never shown to the model, and read again on every call. A session resumed after its host restarts still works for the same customer.
+
+## 6. Provide the Layers
+
+Provide the tool's Layer where the process runs, as with any tool. Don't provide your HTTP `Session` Layer there: it would look for a cookie on a session's call and refuse it.
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Pi from "@alchemy.run/pi";
+import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
+import * as Layer from "effect/Layer";
+import { Smart, SmartLive } from "./models.ts";
+import { RefundLive } from "./Refund.tool.ts";
+
+export const SupportLayers = Layer.mergeAll(
+  RefundLive,
+  AI.DefaultModel(Smart),
+  Pi.HarnessLive,
+).pipe(Layer.provideMerge(SmartLive), Layer.provide(PiCloudflare.DurableObjectStorage));
+```
+
+The agent now refunds orders as the customer who started it.
+
+## Scope a tool to the user's data
+
+Read the request context in the handler and pass it to every query, so the model can only ever see the customer's own records:
+
+```typescript title="src/ListOrders.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Customer } from "./Customer.ts";
+import { Orders } from "./Orders.ts";
+import { Session } from "./Session.ts";
+
+export class ListOrders extends AI.Tool<ListOrders>()("list_orders", {
+  description: "List the customer's recent orders.",
+  parameters: Schema.Struct({}),
+  success: Schema.Struct({ orderIds: Schema.Array(Schema.String) }),
+  middleware: [Session],
+}) {}
+
+export const ListOrdersLive = ListOrders.make(
+  Effect.gen(function* () {
+    const orders = yield* Orders;
+    return Effect.fn(function* () {
+      return { orderIds: yield* orders.ofCustomer(yield* Customer) };
+    });
+  }),
+);
+```
+
+There is no customer parameter for the model to fill in.
+
+## Refuse what the user may no longer do
+
+A middleware that provides nothing checks something. It declares what it needs with `requires`, runs after `Session`, and is checked on every call, so access you take away stops the agent at its next call:
+
+```typescript title="src/Standing.ts"
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schema from "effect/Schema";
+import { Accounts } from "./Accounts.ts";
+import { Customer } from "./Customer.ts";
+
+export class Suspended extends Schema.TaggedError<Suspended>()("Suspended", {}) {}
+
+export class Standing extends RpcMiddleware.Service<Standing, { requires: Customer }>()(
+  "Shop/Standing",
+  { error: Suspended },
+) {}
+
+export const StandingLive = Layer.effect(
+  Standing,
+  Effect.gen(function* () {
+    const accounts = yield* Accounts;
+    return (call) =>
+      Effect.gen(function* () {
+        if (yield* accounts.isSuspended(yield* Customer)) return yield* new Suspended();
+        return yield* call;
+      });
+  }),
+);
+```
+
+List it after `Session`, as `middleware: [Session, Standing]`. Middleware runs in list order, so `Session` says who is calling before `Standing` checks them. A process that mentions the tool then needs `StandingLive` where it runs, and does not compile without it. A refusal reaches the model as the tool's error, with its `_tag`.
+
+## Meter or cap each user's spend
+
+A model lists middleware too. Every round, one call of its `LanguageModel`, runs through it as the round's session acts:
+
+```typescript title="src/SpendCap.ts"
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schema from "effect/Schema";
+import { Budgets } from "./Budgets.ts";
+import { Customer } from "./Customer.ts";
+
+export class OverBudget extends Schema.TaggedError<OverBudget>()("OverBudget", {}) {}
+
+export class SpendCap extends RpcMiddleware.Service<SpendCap, { requires: Customer }>()(
+  "Shop/SpendCap",
+  { error: OverBudget },
+) {}
+
+export const SpendCapLive = Layer.effect(
+  SpendCap,
+  Effect.gen(function* () {
+    const budgets = yield* Budgets;
+    return (round) =>
+      Effect.gen(function* () {
+        const customer = yield* Customer;
+        if (yield* budgets.exceeded(customer)) return yield* new OverBudget();
+        yield* budgets.count(customer);
+        return yield* round;
+      });
+  }),
+);
+```
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Layer from "effect/Layer";
+import { languageModel } from "./llm.ts";
+import { Session } from "./Session.ts";
+import { SpendCap, SpendCapLive } from "./SpendCap.ts";
+
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = Smart.layer(languageModel).pipe(Layer.provide(SpendCapLive));
+```
+
+A refusal fails the round, and the turn ends with that error. A session runs on the model it is started on, or the [default model](/ai/models#set-the-default-model), so mention `Smart` in the prose and start on it:
+
+```typescript
+yield* support.start(customer, { as: Customer.context(customer), model: Smart });
+```
+
+## Send Domain commands as the user
+
+A [Domain](/ai/domain) command guarded by the same `Session` runs as whoever the session was started as. Its `decide` reads `yield* Customer`, so the model's own rules hold for the agent: a session started as Ada can't refund Bob's order. See [Say who a session acts as](/ai/domain#say-who-a-session-acts-as).
+
+## Start a session from a policy
+
+A [policy](/ai/domain#let-a-policy-hand-it-work) has no caller, so it starts the session as whoever the event names. Record who acted on the event for this:
+
+```typescript
+yield* support.start(key, { as: Customer.context(event.by) });
+yield* support.get(key).send(event.text);
+```
+
+A session another session starts acts as whoever that one does.
+
+## Tell the agent apart from the user
+
+A session reads as the person it works for. When a rule should treat an agent differently, declare a request context of your own and start the session with both:
+
+```typescript
+yield* support.start(customer, {
+  as: Context.merge(Customer.context(customer), Via.context("agent")),
+});
+```
+
+Have `Session` provide `Via` too, and a command's `decide` or a checking middleware reads it as it reads `Customer`: refunds over $50 only when `Via` is `"person"`, for example.

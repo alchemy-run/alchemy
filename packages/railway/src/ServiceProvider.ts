@@ -21,6 +21,7 @@ import { Stack } from "alchemy/Stack";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -50,7 +51,8 @@ import {
   findServiceDomainById,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
-import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
+import { readServiceLimits, syncServiceLimits, type ServiceLimits } from "./ServiceLimits.ts";
+import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
@@ -256,7 +258,7 @@ const instanceSettingsDelta = (input: {
     buildCommand?: string;
     preDeploy?: { command: string | null };
     startCommand?: string | null;
-    healthcheckPath?: string;
+    healthcheckPath?: string | null;
     healthcheck?: string;
     healthcheckTimeout?: number;
     cronSchedule?: string;
@@ -316,13 +318,21 @@ const instanceSettingsDelta = (input: {
     delta.startCommand = startCommand === null ? "" : startCommand;
     changed = true;
   }
-  changed =
-    assignIfChanged(
-      delta,
-      "healthcheckPath",
-      input.props.healthcheckPath ?? input.props.healthcheck,
-      instance?.healthcheckPath,
-    ) || changed;
+  if (input.props.healthcheckPath === null) {
+    // Railway treats a `null` path as no change; `""` turns the check off.
+    if (undef(instance?.healthcheckPath) !== undefined) {
+      delta.healthcheckPath = "";
+      changed = true;
+    }
+  } else {
+    changed =
+      assignIfChanged(
+        delta,
+        "healthcheckPath",
+        input.props.healthcheckPath ?? input.props.healthcheck,
+        instance?.healthcheckPath,
+      ) || changed;
+  }
   changed =
     assignIfChanged(
       delta,
@@ -540,10 +550,12 @@ const fetchDeployLogs = (deploymentId: string | undefined) =>
         Effect.orElseSucceed(() => ""),
       );
 
-// Railway builds routinely take 60–90s and exceed 90s when its build queue is
-// busy (observed 2026-10: a small bundled service stuck BUILDING past 90s), so
-// a 90s cap failed healthy deploys. Allow up to 150 seconds while bounding
-// both the retry count and time spent in API requests.
+// Railway builds routinely take 60–90s, exceed 90s when its build queue is
+// busy, and a compiled image (a Rust crate) or a slow health check takes
+// minutes. Giving up early fails a deploy Railway then finishes, and the next
+// run redeploys it. Allow up to 10 minutes, bounding both the retry count and
+// time spent in API requests.
+const DEPLOY_WAIT = { times: 60, spaced: "10 seconds", budget: "10 minutes" } as const;
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   Effect.gen(function* () {
     const instance = yield* getInstance(environmentId, serviceId);
@@ -560,11 +572,11 @@ const waitForDeployment = (environmentId: string, serviceId: string) =>
   }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Railway.ServiceDeployPending",
-      times: 15,
-      schedule: Schedule.spaced("10 seconds"),
+      times: DEPLOY_WAIT.times,
+      schedule: Schedule.spaced(DEPLOY_WAIT.spaced),
     }),
     Effect.timeoutOrElse({
-      duration: "150 seconds",
+      duration: DEPLOY_WAIT.budget,
       orElse: () => Effect.fail(new ServiceDeployPending({ serviceId, status: "pending" })),
     }),
   );
@@ -645,13 +657,13 @@ const waitForDeploymentById = (input: {
   }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Railway.ServiceDeployPending",
-      times: 15,
-      schedule: Schedule.spaced("10 seconds"),
+      times: DEPLOY_WAIT.times,
+      schedule: Schedule.spaced(DEPLOY_WAIT.spaced),
     }),
     // Surface the budget as a pending deploy so the final check below still
     // reports a ready instance, or a failed deploy with its logs.
     Effect.timeoutOrElse({
-      duration: "150 seconds",
+      duration: DEPLOY_WAIT.budget,
       orElse: () =>
         Effect.fail(new ServiceDeployPending({ serviceId: input.serviceId, status: "pending" })),
     }),
@@ -705,7 +717,9 @@ const upsertVariable = (input: {
     skipDeploys: true,
   });
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -828,6 +842,8 @@ const toAttrs = (input: {
   codeHash: string;
   rpcToken: string;
   region: string | undefined;
+  replicas?: number | undefined;
+  limits?: ServiceLimits | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -837,7 +853,8 @@ const toAttrs = (input: {
   repo: input.instance?.source?.repo ?? undefined,
   healthcheckPath: input.instance?.healthcheckPath ?? undefined,
   healthcheckTimeout: input.instance?.healthcheckTimeout ?? undefined,
-  replicas: input.instance?.numReplicas ?? undefined,
+  replicas: input.replicas ?? input.instance?.numReplicas ?? undefined,
+  limits: input.limits,
   buildCommand: input.instance?.buildCommand ?? undefined,
   startCommand: input.instance?.startCommand ?? undefined,
   cronSchedule: input.instance?.cronSchedule ?? undefined,
@@ -944,13 +961,21 @@ export const ServiceProvider = () =>
                   domainId: output.domainId,
                 })
               : undefined;
-          const region =
+          const placement =
             resolvedEnvId.length > 0
-              ? yield* readServiceRegion({
+              ? yield* readServicePlacement({
                   environmentId: resolvedEnvId,
                   projectId: resolvedProjectId,
                   serviceId: found.id,
                   legacy: instance?.region,
+                })
+              : undefined;
+          const limits =
+            resolvedEnvId.length > 0
+              ? yield* readServiceLimits({
+                  environmentId: resolvedEnvId,
+                  projectId: resolvedProjectId,
+                  serviceId: found.id,
                 })
               : undefined;
           const attrs = toAttrs({
@@ -962,7 +987,9 @@ export const ServiceProvider = () =>
             port: output?.port ?? olds?.port,
             codeHash: output?.code.hash ?? "",
             rpcToken: output?.rpcToken ?? "",
-            region,
+            region: placement?.region,
+            replicas: placement?.replicas,
+            limits,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1025,6 +1052,7 @@ export const ServiceProvider = () =>
             healthcheckPath: undefined,
             healthcheckTimeout: undefined,
             replicas: undefined,
+            limits: undefined,
             buildCommand: undefined,
             startCommand: undefined,
             cronSchedule: undefined,
@@ -1231,11 +1259,14 @@ export const ServiceProvider = () =>
               // Default `/health`, not `/`: user fetch handlers often 404
               // `/` (BucketApi) and Railway treats that as FAILED.
               healthcheckPath:
-                props.healthcheckPath ??
-                props.healthcheck ??
-                (hostedMain !== undefined ? "/health" : undefined),
+                props.healthcheckPath === null
+                  ? null
+                  : (props.healthcheckPath ??
+                    props.healthcheck ??
+                    (hostedMain !== undefined ? "/health" : undefined)),
               healthcheckTimeout:
-                props.healthcheckTimeout ?? (hostedMain !== undefined ? 300 : undefined),
+                props.healthcheckTimeout ??
+                (hostedMain !== undefined && props.healthcheckPath !== null ? 300 : undefined),
             },
           });
           if (instanceDelta !== undefined) {
@@ -1252,15 +1283,23 @@ export const ServiceProvider = () =>
           // in case the deploy wrote the workspace default back.
           const serviceId = current.id;
           const placeRegion = () =>
-            syncServiceRegion({
+            syncServicePlacement({
               environmentId,
               projectId,
               serviceId,
               region: props.region,
+              replicas: props.replicas,
               legacy: instance?.region,
               fallbackReplicas: instance?.numReplicas,
             });
-          let region = yield* placeRegion();
+          let placement = yield* placeRegion();
+          // A limits patch redeploys the service by itself.
+          const limits = yield* syncServiceLimits({
+            environmentId,
+            projectId,
+            serviceId,
+            limits: props.limits,
+          });
 
           if (sourceRepo !== undefined) {
             const branchChanged = yield* syncBranch({
@@ -1300,13 +1339,14 @@ export const ServiceProvider = () =>
           });
           if (envChanged) needsDeploy = true;
 
-          if (publicDomain && port !== undefined) {
+          if (publicDomain && (port !== undefined || props.subdomain !== undefined)) {
             domain = yield* ensureServiceDomain({
               projectId,
               environmentId,
               serviceId: current.id,
               domainId: domain?.id,
               targetPort: port,
+              subdomain: props.subdomain,
             });
           }
 
@@ -1378,7 +1418,7 @@ export const ServiceProvider = () =>
             instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
           }
 
-          region = yield* placeRegion();
+          placement = yield* placeRegion();
 
           return toAttrs({
             service: current,
@@ -1389,7 +1429,9 @@ export const ServiceProvider = () =>
             port,
             codeHash,
             rpcToken,
-            region,
+            region: placement.region,
+            replicas: placement.replicas,
+            limits,
           });
         }),
 
