@@ -3,7 +3,7 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import type { Region } from "@distilled.cloud/aws/Region";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
 import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -22,6 +22,8 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { sha256 } from "alchemy/Util/sha256";
+import { zipCode } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -95,6 +97,21 @@ const ENTRY_FILE = "index.mjs";
 
 /** Inline policy denying the execution role `logs:CreateLogGroup` on its own groups. */
 const LOG_GROUP_GUARD_POLICY = "AlchemyDenyLogGroupCreate";
+
+/**
+ * Description of the revision `precreate` serves until the first reconcile.
+ * It marks the stub, so a canary never keeps traffic on it.
+ */
+const STUB_REVISION_DESCRIPTION = "Alchemy placeholder: the function is initializing";
+
+/** The stub server: answers 503 on the address Lambda assigns. */
+const STUB_SERVER = `import { createServer } from "node:http";
+const [host, port] = (process.env.AWS_LAMBDA_HTTP_ENDPOINT ?? "127.0.0.1:8080").split(":");
+createServer((_req, res) => {
+  res.writeHead(503, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: "function initializing" }));
+}).listen(Number(port), host);
+`;
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
 const DEFAULT_MAX_CONCURRENCY = 64;
@@ -1255,6 +1272,125 @@ export const WebFunctionProvider = () =>
           } satisfies WebFunction["Attributes"];
           return (yield* hasAlchemyTags(id, extras.tags)) ? attrs : Unowned(attrs);
         }),
+        observe: Effect.fn(function* ({ id, news }) {
+          // Precreate creates the function named here; its execution role is
+          // named from the logical id alone.
+          if (!isResolved(news.functionName)) return Unresolved;
+          const { functionName } = yield* createNames(id, news.functionName);
+          const fn = yield* getFunction(functionName);
+          if (fn === undefined) return undefined;
+          const tags = yield* LambdaWeb.listTags({ resource: fn.functionArn }).pipe(
+            Effect.map((r) => tagRecord(r.tags)),
+            Effect.catchTag("ResourceNotFoundException", () =>
+              Effect.succeed({} as Record<string, string>),
+            ),
+          );
+          const observed = { functionArn: fn.functionArn, functionName: fn.functionName };
+          return (yield* hasAlchemyTags(id, tags)) ? observed : Unowned(observed);
+        }),
+        // A dependency cycle (two Web Functions bound to each other's URL)
+        // needs the URL before either reconciles: create the function with
+        // a stub revision that answers 503, and its built-in endpoint.
+        // Reconcile then publishes the real revision to the same endpoint.
+        precreate: Effect.fn(function* ({ id, news, session }) {
+          const unresolved = (prop: string) =>
+            new UnresolvedIdentity({
+              message:
+                `WebFunction(${id}): \`${prop}\` depends on a resource in this ` +
+                "Web Function's dependency cycle, so precreate cannot create its " +
+                "endpoint. Use a literal value, or one from outside the cycle.",
+              resourceType: WebFunctionTypeId,
+              logicalId: id,
+            });
+          if (!isResolved(news.functionName)) return yield* unresolved("functionName");
+          // The endpoint's name and Regions decide its URL.
+          if (!isResolved(news.endpointName)) return yield* unresolved("endpointName");
+          if (!isResolved(news.regions)) return yield* unresolved("regions");
+          const names = yield* createNames(id, news.functionName);
+          const { functionName, roleName } = names;
+          const roleArn = yield* ensureRole(id, roleName);
+          yield* syncLogGroups({ id, functionName, roleName });
+
+          const endpoint: WebFunctionEndpointSpec = {
+            endpointName: news.endpointName ?? DEFAULT_ENDPOINT_NAME,
+            // Reconcile applies the real auth type in place; until then the
+            // stub stays private.
+            authType: isResolved(news.authType) ? news.authType : "IamAuth",
+            regions: news.regions,
+          };
+
+          // Stub revisions run the same 503 server as the same config.
+          const createStubRevision = Effect.gen(function* () {
+            const code = new TextEncoder().encode(STUB_SERVER);
+            const archive = yield* zipCode(code);
+            const hash = yield* sha256(code);
+            const bucket = yield* assets.bucketName;
+            yield* ensureLambdaWebCodeAccess(bucket);
+            const key = yield* assets.uploadAsset(`web/${hash}`, archive);
+            return {
+              description: STUB_REVISION_DESCRIPTION,
+              buildConfig: {
+                codeConfig: { s3Object: { bucket, key } },
+                runtimeConfig: { runtime: "nodejs24.x" },
+              },
+              serviceConfig: {
+                executionRoleArn: roleArn,
+                timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
+                maxConcurrencyPerEnvironment: DEFAULT_MAX_CONCURRENCY,
+                environmentVariables: {
+                  ...alchemyEnv,
+                  AWS_LAMBDA_NODEJS_ENTRYPOINT: ENTRY_FILE,
+                },
+              },
+            } satisfies LambdaWeb.RevisionConfig;
+          });
+
+          // Observe → ensure the function. `observe` has already admitted an
+          // existing one, whose served code stays until reconcile.
+          let stubRevisionId: string | undefined;
+          if ((yield* getFunction(functionName)) === undefined) {
+            const created = yield* retryRolePropagation(
+              LambdaWeb.createWebFunction({
+                functionName,
+                revisionConfig: yield* createStubRevision,
+                endpointConfig: createEndpointConfig(endpoint),
+                tags: yield* createInternalTags(id),
+              }),
+              session,
+              functionName,
+            ).pipe(Effect.catchTag("ConflictException", () => Effect.undefined));
+            stubRevisionId = created?.revision?.revisionId;
+          }
+          const fn = yield* waitForFunctionActive(functionName, session);
+
+          // Ensure the endpoint serves a revision; the URL is its domain.
+          let settled = yield* getEndpoint(functionName, endpoint.endpointName);
+          if (settled === undefined || servedRevisions(settled).length === 0) {
+            if (stubRevisionId === undefined) {
+              const revision = yield* createStubRevision;
+              stubRevisionId = (yield* retryRolePropagation(
+                LambdaWeb.createWebFunctionRevision({
+                  functionName,
+                  description: revision.description,
+                  buildConfig: revision.buildConfig,
+                  serviceConfig: revision.serviceConfig,
+                }),
+                session,
+                functionName,
+              )).revisionId;
+            }
+            yield* waitForRevisionActive(functionName, stubRevisionId, session);
+            settled = yield* syncEndpoint({
+              functionName,
+              spec: endpoint,
+              revisionId: stubRevisionId,
+              session,
+            });
+          }
+          yield* session.note(`https://${settled.domainName}`);
+          // An empty hash and revision: nothing has been published yet.
+          return toAttributes(fn, settled, { roleName, roleArn }, { hash: "" }, "");
+        }),
         reconcile: Effect.fn(function* ({ id, news, output, bindings, session }) {
           // Values that were Outputs at plan are resolved now.
           yield* checkWebFunctionProps(id, news);
@@ -1414,11 +1550,19 @@ export const WebFunctionProvider = () =>
           }
           yield* waitForRevisionActive(functionName, revisionId, session);
 
+          // An endpoint that serves only precreate's stub has no stable
+          // revision to keep a canary's remaining traffic on.
+          const servesOnlyStub =
+            observedEndpoint !== undefined &&
+            (yield* Effect.forEach(servedRevisions(observedEndpoint), (w) =>
+              getRevision(functionName, w.revisionId),
+            )).every((revision) => revision?.description === STUB_REVISION_DESCRIPTION);
+
           // Sync the built-in endpoint onto the revision. A renamed endpoint is
           // a new endpoint: create it, then remove the previous one.
           const settled = yield* syncEndpoint({
             functionName,
-            spec: endpoint,
+            spec: servesOnlyStub ? { ...endpoint, canary: undefined } : endpoint,
             revisionId,
             published: output?.revisionId,
             session,
