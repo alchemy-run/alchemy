@@ -1461,6 +1461,7 @@ export const LiveWorkerProvider = () =>
         });
 
       const reconcileDomains = (
+        logicalId: string,
         scriptName: string,
         desired: string[],
         zone?: ZoneReference,
@@ -1516,7 +1517,8 @@ export const LiveWorkerProvider = () =>
           // the hostname is already attached to *this* Worker — that's a
           // no-op for Cloudflare and avoids the "already in use" 409.
           // If it's attached to a *different* Worker, refuse with a
-          // clear message rather than silently re-routing traffic.
+          // clear message rather than silently re-routing traffic, unless
+          // that Worker is this resource's previous generation.
           const attachDomain = Effect.fn(function* (hostname: string) {
             const live = liveByHostname.get(hostname);
             const desiredZoneId =
@@ -1549,7 +1551,33 @@ export const LiveWorkerProvider = () =>
               ),
               Effect.orElseSucceed(() => undefined),
             );
-            if (otherOwner?.id) {
+            // A replacement (e.g. a `name` change) creates the new Worker
+            // before deleting the old one, which still holds the hostname.
+            // The old one carries this resource's ownership tags: move the
+            // hostname over instead of failing.
+            const owner =
+              otherOwner?.id && otherOwner.service
+                ? {
+                    domainId: otherOwner.id,
+                    service: otherOwner.service,
+                    zoneId: otherOwner.zoneId ?? undefined,
+                    previewsEnabled: otherOwner.previewsEnabled === true,
+                  }
+                : undefined;
+            const previousGeneration = owner
+              ? yield* workers
+                  .getScriptScriptAndVersionSetting({ accountId, scriptName: owner.service })
+                  .pipe(
+                    Effect.map((settings) =>
+                      hasAlchemyWorkerTags(logicalId, settings.tags ?? []) ? owner : undefined,
+                    ),
+                    Effect.catchTags({
+                      WorkerNotFound: () => Effect.undefined,
+                      WorkerHasNoVersions: () => Effect.undefined,
+                    }),
+                  )
+              : undefined;
+            if (otherOwner?.id && previousGeneration === undefined) {
               return yield* Effect.die(
                 new Error(
                   `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
@@ -1560,11 +1588,41 @@ export const LiveWorkerProvider = () =>
             }
 
             const zoneId = desiredZoneId ?? (yield* inferZoneIdForHostname(hostname, zoneCache));
+            // Detach from the previous generation only once everything the
+            // attach needs is resolved, so the hostname is unattached as
+            // briefly as possible.
+            const detachPrevious = previousGeneration
+              ? workers
+                  .deleteDomain({ accountId, domainId: previousGeneration.domainId })
+                  .pipe(Effect.catchTag("DomainNotFound", () => Effect.void))
+              : Effect.void;
+            // If the new Worker doesn't get the hostname (a failure, or an
+            // interruption such as a sibling hostname failing), give it back
+            // to the previous generation, which still serves.
+            const restorePrevious = previousGeneration
+              ? workers
+                  .putDomain({
+                    accountId,
+                    hostname,
+                    service: previousGeneration.service,
+                    zoneId: previousGeneration.zoneId ?? zoneId,
+                    ...(previousGeneration.previewsEnabled ? { previewsEnabled: true } : {}),
+                  })
+                  .pipe(
+                    // Cloudflare can still report the just-detached hostname
+                    // as in use for a few seconds.
+                    Effect.retry({
+                      while: (error) => error._tag === "HostnameAlreadyInUse",
+                      schedule: workerDomainConflictSchedule,
+                    }),
+                    Effect.ignore,
+                  )
+              : Effect.void;
             // Same eventual-consistency window as `setWorkerSubdomain`:
             // PUT /accounts/.../workers/domains right after `putScript`
             // can return `WorkerNotFound` until Cloudflare's script
             // registry has propagated. Retry on that specific tag.
-            const res = yield* workers
+            const attach = workers
               .putDomain({
                 accountId,
                 hostname,
@@ -1586,6 +1644,9 @@ export const LiveWorkerProvider = () =>
                   schedule: workerDomainConflictSchedule,
                 }),
               );
+            const res = yield* Effect.andThen(detachPrevious, attach).pipe(
+              Effect.onError(() => restorePrevious),
+            );
             return { hostname, id: res.id ?? "", zoneId: res.zoneId ?? zoneId };
           });
 
@@ -4473,6 +4534,7 @@ export const LiveWorkerProvider = () =>
             Effect.orElseSucceed(() => []),
           );
           const reconciled = yield* reconcileDomains(
+            id,
             name,
             desiredHostnames,
             domainConfig?.zone,
@@ -4844,10 +4906,20 @@ export const LiveWorkerProvider = () =>
           // form against the stripped stored props and re-plans an update
           // forever (#874).
           const news = stripEffects(desired);
-          if (!isResolved(news)) return undefined;
           if ((output?.accountId ?? accountId) !== accountId) {
             return { action: "replace" };
           }
+          // Each replace-forcing field is checked on its own: an unresolved
+          // binding (e.g. a resource created in the same deploy) must not
+          // hide an explicit rename (#4040).
+          const newName = "name" in news ? news.name : undefined;
+          if (newName !== undefined && isResolved(newName)) {
+            const oldWorkerName = output?.workerName ?? (yield* createWorkerName(id, olds?.name));
+            if (newName !== oldWorkerName) {
+              return { action: "replace" };
+            }
+          }
+          if (!isResolved(news)) return undefined;
           // An account-level script and a dispatch-namespace ("user worker")
           // script are distinct cloud resources; moving a Worker into, out of,
           // or between namespaces requires a replacement.

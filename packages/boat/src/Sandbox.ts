@@ -355,6 +355,7 @@ export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRu
 } = Object.assign(
   Platform("Boat.Sandbox", {
     createRuntimeContext: createHostRuntimeContext("Boat.Sandbox"),
+    sandbox: {},
     // A declaration passed as a prop (`snapshot: Golden`) is an Effect until
     // yielded. Yield it here so it is registered and the prop resolves to
     // its attributes, as with `yield* Golden` inside Effect.gen.
