@@ -1,4 +1,5 @@
 import type * as cf from "@cloudflare/workers-types";
+import * as Output from "alchemy/Output";
 import { isResourceOfType } from "alchemy/Resource";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
 import * as Config from "effect/Config";
@@ -130,13 +131,15 @@ const bindingOf = (worker: Worker, name: string, value: unknown) => {
 };
 
 const isDeclaration = (value: unknown): value is WorkerBindingDeclaration =>
-  isDurableObjectLike(value) ||
-  is<Namespace>("Workerd.KV.Namespace", value) ||
-  is<Bucket>("Workerd.R2.Bucket", value) ||
-  is<Database>("Workerd.D1.Database", value) ||
-  is<Queue>("Workerd.Queues.Queue", value) ||
-  is<Worker>(WorkerTypeId, value) ||
-  (isYieldableEffectLike(value) && !Config.isConfig(value));
+  // A resource's attribute is a value the Worker is passed, not a binding.
+  !Output.isOutput(value) &&
+  (isDurableObjectLike(value) ||
+    is<Namespace>("Workerd.KV.Namespace", value) ||
+    is<Bucket>("Workerd.R2.Bucket", value) ||
+    is<Database>("Workerd.D1.Database", value) ||
+    is<Queue>("Workerd.Queues.Queue", value) ||
+    is<Worker>(WorkerTypeId, value) ||
+    (isYieldableEffectLike(value) && !Config.isConfig(value)));
 
 /**
  * Split a plain Worker's `env` into the values workerd passes as they are

@@ -177,7 +177,11 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
       const self = Option.getOrUndefined(yield* Effect.serviceOption(Self));
       const hostsSelf = self !== undefined && self.Type === WorkerTypeId;
       if (globalThis.__ALCHEMY_RUNTIME__) {
-        return { id: options.id, host: () => Effect.void } satisfies PoolHost["Service"];
+        return {
+          id: options.id,
+          host: () => Effect.void,
+          locate: (logicalId) => Effect.succeed({ name: logicalId, url: "" }),
+        } satisfies PoolHost["Service"];
       }
       // Named up front, so a Worker knows its pool without depending on
       // the pool resource, whose bindings carry every Worker's description.
@@ -187,27 +191,36 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
       const context = yield* Effect.context<Stack | Providers | Req>();
       const stopTimeout = options.settings.stopTimeout ?? 8;
 
+      /** Where the Worker `logicalId` is on the pool: its name, port and address. */
+      const locate = Effect.fn(function* (
+        logicalId: string,
+        props: { name?: string; port?: number },
+      ) {
+        const workerName = props.name ?? (yield* stackDnsLabel(logicalId));
+        const socket = {
+          name: workerName,
+          port: props.port ?? (yield* portOf(workerName)),
+        };
+        const ingress = yield* options.ingress(name);
+        const located = yield* options.url(ingress, socket);
+        // workerd terminates TLS itself when the pool has a certificate.
+        const route: PoolRoute =
+          options.settings.tls === undefined
+            ? located
+            : {
+                ...located,
+                url: output(located.url).pipe(Output.map((url) => url.replace(/^http:/, "https:"))),
+              };
+        return { socket, ingress, route };
+      });
+
       /** Place `worker` on the pool, bind where it is onto it, and declare the pool. */
       const deploy = (worker: Worker) => {
         const program = Effect.gen(function* () {
-          const props = (worker.Props ?? {}) as { name?: string; port?: number };
-          const workerName = props.name ?? (yield* stackDnsLabel(worker.LogicalId));
-          const socket = {
-            name: workerName,
-            port: props.port ?? (yield* portOf(workerName)),
-          };
-          const ingress = yield* options.ingress(name);
-          const located = yield* options.url(ingress, socket);
-          // workerd terminates TLS itself when the pool has a certificate.
-          const route: PoolRoute =
-            options.settings.tls === undefined
-              ? located
-              : {
-                  ...located,
-                  url: output(located.url).pipe(
-                    Output.map((url) => url.replace(/^http:/, "https:")),
-                  ),
-                };
+          const { socket, ingress, route } = yield* locate(
+            worker.LogicalId,
+            (worker.Props ?? {}) as { name?: string; port?: number },
+          );
           yield* worker.bind`Pool`({
             placement: {
               pool: name,
@@ -341,7 +354,15 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
         ).registerPool(deploy);
       }
 
-      return { id: options.id, host: deploy } satisfies PoolHost["Service"];
+      return {
+        id: options.id,
+        host: deploy,
+        locate: (logicalId, props = {}) =>
+          locate(logicalId, props).pipe(
+            Effect.map(({ socket, route }) => ({ name: socket.name, url: route.url })),
+            Effect.provide(context),
+          ) as Effect.Effect<{ name: string; url: Input<string> }>,
+      } satisfies PoolHost["Service"];
     }),
   );
 

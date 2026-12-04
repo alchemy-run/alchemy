@@ -872,6 +872,7 @@ const SECTIONS: Section[] = [
         "cluster/hetzner",
         "cluster/railway",
         "cluster/cloudflare",
+        "cluster/workerd",
       ],
     },
   },

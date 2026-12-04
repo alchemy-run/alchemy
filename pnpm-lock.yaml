@@ -10248,6 +10248,9 @@ importers:
       '@alchemy.run/railway':
         specifier: workspace:*
         version: link:../railway
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../workerd
       alchemy:
         specifier: workspace:*
         version: link:../alchemy

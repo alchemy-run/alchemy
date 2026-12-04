@@ -39,6 +39,16 @@ export class PoolHost extends Context.Service<
     readonly id: string;
     /** Host `worker` on the pool's nodes. */
     readonly host: (worker: Worker) => Effect.Effect<void>;
+    /**
+     * Where a Worker declared as `logicalId` is on the pool, without
+     * declaring it: its name there, and the address callers reach it at.
+     * Both are known before the Worker exists, so what reads them doesn't
+     * wait for it.
+     */
+    readonly locate: (
+      logicalId: string,
+      props?: { name?: string; port?: number },
+    ) => Effect.Effect<{ readonly name: string; readonly url: Input<string> }>;
   }
 >()("Workerd.PoolHost") {}
 

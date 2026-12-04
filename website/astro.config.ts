@@ -2560,6 +2560,7 @@ export default defineConfig({
                 { label: "Hetzner", link: "/cluster/hetzner" },
                 { label: "Railway", link: "/cluster/railway" },
                 { label: "Cloudflare", link: "/cluster/cloudflare" },
+                { label: "workerd", link: "/cluster/workerd" },
               ],
             },
             providerApiReferenceEntry("Cluster"),
