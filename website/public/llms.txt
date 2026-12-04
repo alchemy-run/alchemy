@@ -997,6 +997,8 @@ Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, 
 - [workerd](https://alchemy.run/workerd) — Build on workerd with Alchemy. Declare Workers, Durable Objects, KV, R2, D1 and Queues in TypeScript, and run them on a workerd cluster you host on Docker, Kubernetes or AWS.
 - [What is workerd?](https://alchemy.run/workerd/what-is-workerd) — The concepts behind workerd — instances, clusters, the bucket, leaders, Workers, Durable Objects and the services built on them — and how @alchemy.run/workerd models each of them.
 - [Setup](https://alchemy.run/workerd/setup) — Install the workerd provider and the provider for the platform you run it on, and get Docker ready to run a workerd cluster on your machine.
+- [Part 1: Your First Cluster](https://alchemy.run/workerd/tutorial/part-1) — Run a three-instance workerd cluster on Docker, and deploy a Worker to it.
+- [Part 2: A Room for Each Name](https://alchemy.run/workerd/tutorial/part-2) — Give each chat room a Durable Object with its own SQLite database, and call it from the Worker.
 - [Buckets and keys](https://alchemy.run/workerd/buckets-and-keys) — What holds a workerd cluster together — the bucket its instances share and the key they prove membership with — who can do what with each, and how to give a pool a bucket of your own.
 - [Networks](https://alchemy.run/workerd/networks) — The two ports of a workerd instance — the one that serves a Worker and the one instances reach each other on — and how each platform's pool exposes the first and protects the second.
 - [Secrets](https://alchemy.run/workerd/secrets) — How a secret reaches a Worker on a workerd pool — read with Config, kept out of the node image, and delivered through the platform's own secret store.

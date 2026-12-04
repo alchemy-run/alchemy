@@ -89,6 +89,16 @@ export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
 );
 ```
 
+## Develop locally
+
+`alchemy dev` deploys the pool to your machine's swarm and prints each Worker's URL:
+
+```sh
+alchemy dev
+```
+
+There is no separate local emulation: the instances you develop against are a real cluster, with the same Workers, Durable Objects and bindings it has anywhere else.
+
 ## Run on a remote swarm
 
 Name a Docker context, and the hostname callers reach the swarm at:

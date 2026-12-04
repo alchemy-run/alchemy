@@ -807,6 +807,8 @@ const SECTIONS: Section[] = [
         "workerd/index",
         "workerd/what-is-workerd",
         "workerd/setup",
+        "workerd/tutorial/part-1",
+        "workerd/tutorial/part-2",
         "workerd/buckets-and-keys",
         "workerd/networks",
         "workerd/secrets",

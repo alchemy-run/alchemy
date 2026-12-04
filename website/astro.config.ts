@@ -2453,6 +2453,10 @@ export default defineConfig({
             { label: "What is workerd?", link: "/workerd/what-is-workerd" },
             { label: "Setup", link: "/workerd/setup" },
             {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "workerd/tutorial" } }],
+            },
+            {
               label: "Clusters & access",
               items: [
                 { label: "Buckets and keys", link: "/workerd/buckets-and-keys" },

@@ -51,6 +51,8 @@ A request has no `cf` fields: workerd doesn't know a caller's country, city or T
 
 Jurisdictions and location hints have no effect: an object runs on whichever instance first got a call for it. A WebSocket closes when its object moves to another instance.
 
+Facets have no Alchemy API on either platform. On both, the native state is `state.raw`.
+
 ## KV, D1, R2 and Queues
 
 KV reads return the latest write, with no propagation delay. D1 has no read replicas and no Time Travel, and its [migrations](/workerd/d1#apply-migrations) run through the pool, since workerd has no API for them. R2 has no S3 endpoint and no event notifications. A queue's consumer is a Worker of the same pool.
