@@ -105,8 +105,8 @@ export interface OAuth2CredentialProviderLookup {
  *   credentialProviderVendor: "GithubOauth2",
  *   oauth2ProviderConfigInput: {
  *     githubOauth2ProviderConfig: {
- *       clientId: yield* Config.string("GITHUB_CLIENT_ID"),
- *       clientSecret: yield* Config.redacted("GITHUB_CLIENT_SECRET"),
+ *       clientId: yield* Config.String("GITHUB_CLIENT_ID"),
+ *       clientSecret: yield* Config.Redacted("GITHUB_CLIENT_SECRET"),
  *     },
  *   },
  * });
@@ -119,8 +119,8 @@ export interface OAuth2CredentialProviderLookup {
  *   oauth2ProviderConfigInput: {
  *     customOauth2ProviderConfig: {
  *       oauthDiscovery: { discoveryUrl: "https://auth.example.com/.well-known/openid-configuration" },
- *       clientId: yield* Config.string("TICKETS_CLIENT_ID"),
- *       clientSecret: yield* Config.redacted("TICKETS_CLIENT_SECRET"),
+ *       clientId: yield* Config.String("TICKETS_CLIENT_ID"),
+ *       clientSecret: yield* Config.Redacted("TICKETS_CLIENT_SECRET"),
  *     },
  *   },
  * });

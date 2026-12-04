@@ -233,6 +233,53 @@ export const EngineerLive = Engineer.toLayer({
 
 Claude Code sees your tools as one MCP server in the sandbox. That server holds nothing: it writes each call to a file, your program takes it over the connection it already has to the sandbox, runs the tool with its own bindings, and writes the result back. Nothing in the sandbox can reach your program, and no key of yours is there.
 
+## Keep a tool's key in AgentCore Identity
+
+A tool that calls another company's API needs that API's key. AgentCore Identity keeps it: the key is stored once, at deploy, and the tool reads it when a call needs it, as a workload identity only this host may use.
+
+```typescript title="src/Tickets.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+
+export class SearchTickets extends AI.Tool<SearchTickets>()("search_tickets", {
+  description: "Search support tickets by text.",
+  parameters: Schema.Struct({ query: Schema.String }),
+  success: Schema.Struct({ tickets: Schema.String }),
+}) {}
+
+export const SearchTicketsLive = SearchTickets.make(
+  Effect.gen(function* () {
+    const key = yield* AWS.BedrockAgentCore.ApiKeyCredentialProvider("MyTicketsKey", {
+      apiKey: Config.Redacted("TICKETS_API_KEY"),
+    });
+    const identity = yield* AWS.BedrockAgentCore.WorkloadIdentity("MyTickets");
+    const readKey = yield* AWS.BedrockAgentCore.GetResourceApiKey(key, { as: identity });
+    const client = yield* HttpClient.HttpClient;
+
+    return Effect.fn(function* ({ query }) {
+      const apiKey = yield* readKey().pipe(Effect.orDie);
+      const response = yield* client
+        .execute(
+          HttpClientRequest.get("https://tickets.example.com/search").pipe(
+            HttpClientRequest.setUrlParam("q", query),
+            HttpClientRequest.bearerToken(Redacted.value(apiKey)),
+          ),
+        )
+        .pipe(Effect.orDie);
+      return { tickets: yield* response.text.pipe(Effect.orDie) };
+    });
+  }).pipe(Effect.provide(AWS.BedrockAgentCore.GetResourceApiKeyHttp)),
+);
+```
+
+The key is in no environment variable of the host, and never in a sandbox: a model reaches the API only through the tool. The host is granted that one key and nothing else in the vault.
+
 ## Run processes on an AgentCore harness
 
 An AgentCore harness is AWS's own agent loop, in a microVM for each session. Declare one, and `AIAWS.AgentCoreHarness` runs every process on it, each turn with that process's prose, model and tools:

@@ -89,7 +89,7 @@ export interface ApiKeyCredentialProviderLookup {
  * import * as Config from "effect/Config";
  *
  * const linearKey = yield* AWS.BedrockAgentCore.ApiKeyCredentialProvider("LinearKey", {
- *   apiKey: yield* Config.redacted("LINEAR_API_KEY"),
+ *   apiKey: yield* Config.Redacted("LINEAR_API_KEY"),
  * });
  * ```
  *
