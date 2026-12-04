@@ -220,6 +220,7 @@ const redactChildProcessHandle = (
   return ChildProcessSpawner.makeHandle({
     pid: child.pid,
     exitCode: child.exitCode,
+    exitStatus: child.exitStatus,
     isRunning: child.isRunning,
     kill: child.kill,
     stdin: child.stdin,

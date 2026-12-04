@@ -843,7 +843,26 @@ function rowsToDownloadResponse(
   return result;
 }
 
-export class StreamBinding extends WorkerEntrypoint<Env> {
+/** Resolves the origin preview URLs are built on. */
+type EntryUrl = () => Promise<URL>;
+
+/** Props a binding passes to {@link StreamBinding}. */
+export interface StreamBindingProps {
+  /**
+   * The bound Worker's public URL, which preview URLs use. Without it they
+   * use the entry URL of the runtime hosting the simulator.
+   */
+  readonly publicUrl?: string;
+}
+
+export class StreamBinding extends WorkerEntrypoint<Env, StreamBindingProps> {
+  readonly #entryUrl: EntryUrl = () => {
+    const publicUrl = this.ctx.props?.publicUrl;
+    return publicUrl === undefined
+      ? getPublicUrl(this.env[BINDING_STREAM_LOOPBACK])
+      : Promise.resolve(new URL(publicUrl));
+  };
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const match = url.pathname.match(
@@ -888,7 +907,7 @@ export class StreamBinding extends WorkerEntrypoint<Env> {
     }
     const stub = getStub(this.env);
     const row = await stub.createVideo(body, params ?? {});
-    const entryUrl = await getPublicUrl(this.env[BINDING_STREAM_LOOPBACK]);
+    const entryUrl = await this.#entryUrl();
     return rowToStreamVideo(row, entryUrl);
   }
 
@@ -898,11 +917,11 @@ export class StreamBinding extends WorkerEntrypoint<Env> {
   }
 
   video(id: string): StreamVideoHandle {
-    return new StreamVideoHandleImpl(this.env, id);
+    return new StreamVideoHandleImpl(this.env, id, this.#entryUrl);
   }
 
   get videos(): StreamVideos {
-    return new StreamVideosImpl(this.env);
+    return new StreamVideosImpl(this.env, this.#entryUrl);
   }
 
   get watermarks(): StreamWatermarks {
@@ -975,24 +994,26 @@ class StreamScopedDownloadsImpl extends RpcTarget implements StreamScopedDownloa
 class StreamVideoHandleImpl extends RpcTarget implements StreamVideoHandle {
   readonly id: string;
   readonly #env: Env;
+  readonly #entryUrl: EntryUrl;
 
-  constructor(env: Env, id: string) {
+  constructor(env: Env, id: string, entryUrl: EntryUrl) {
     super();
     this.#env = env;
     this.id = id;
+    this.#entryUrl = entryUrl;
   }
 
   async details(): Promise<StreamVideo> {
     const stub = getStub(this.#env);
     const row = await stub.getVideo(this.id);
-    const entryUrl = await getPublicUrl(this.#env[BINDING_STREAM_LOOPBACK]);
+    const entryUrl = await this.#entryUrl();
     return rowToStreamVideo(row, entryUrl);
   }
 
   async update(params: StreamUpdateVideoParams): Promise<StreamVideo> {
     const stub = getStub(this.#env);
     const row = await stub.updateVideo(this.id, params);
-    const entryUrl = await getPublicUrl(this.#env[BINDING_STREAM_LOOPBACK]);
+    const entryUrl = await this.#entryUrl();
     return rowToStreamVideo(row, entryUrl);
   }
 
@@ -1017,16 +1038,18 @@ class StreamVideoHandleImpl extends RpcTarget implements StreamVideoHandle {
 
 class StreamVideosImpl extends RpcTarget implements StreamVideos {
   readonly #env: Env;
+  readonly #entryUrl: EntryUrl;
 
-  constructor(env: Env) {
+  constructor(env: Env, entryUrl: EntryUrl) {
     super();
     this.#env = env;
+    this.#entryUrl = entryUrl;
   }
 
   async list(params?: StreamVideosListParams): Promise<Array<StreamVideo>> {
     const stub = getStub(this.#env);
     const rows = await stub.listVideos(params);
-    const entryUrl = await getPublicUrl(this.#env[BINDING_STREAM_LOOPBACK]);
+    const entryUrl = await this.#entryUrl();
     return rows.map((row) => rowToStreamVideo(row, entryUrl));
   }
 }

@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -39,7 +40,7 @@ export interface PutObjectRetention extends Binding.Service<
   ) => Effect.Effect<
     (
       request: PutObjectRetentionRequest,
-    ) => Effect.Effect<S3.PutObjectRetentionOutput, S3.PutObjectRetentionError>
+    ) => Effect.Effect<S3.PutObjectRetentionOutput, S3.PutObjectRetentionError, RuntimeContext>
   >
 > {}
 export const PutObjectRetention = Binding.Service<PutObjectRetention>("AWS.S3.PutObjectRetention");

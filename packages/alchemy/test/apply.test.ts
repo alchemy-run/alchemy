@@ -1,6 +1,7 @@
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Data, Layer } from "effect";
+import * as ByteSize from "effect/ByteSize";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -41,6 +42,7 @@ import {
   aliasedWidgetProvider,
   ArtifactProbe,
   BindingTarget,
+  ByteSizeResource,
   capturedConfigHost,
   CollisionRegistry,
   DeleteFirstResource,
@@ -6314,6 +6316,34 @@ describe("Duration round-trip through state", { tags: ["unit", "local"] }, () =>
         const persisted = yield* getState<{ attr: DurationResource["Attributes"] }>("Timer");
         expect(Duration.isDuration(persisted.attr.computedTimeout)).toBe(true);
         expect(Duration.toMillis(persisted.attr.computedTimeout)).toBe(16_000);
+      }),
+  );
+});
+
+describe("ByteSize round-trip through state", { tags: ["unit", "local"] }, () => {
+  test.provider(
+    "a ByteSize prop and attribute survive state and an unchanged redeploy plans a noop",
+    (stack) =>
+      Effect.gen(function* () {
+        const program = ByteSizeResource("Disk", { size: ByteSize.gigabytes(5) });
+        const first = yield* stack.deploy(program);
+        expect(first.observedSize).toBe(ByteSize.gigabytes(5));
+        expect(first.computedSize).toBe(ByteSize.bytes(5_000_001_000));
+
+        expect(actionOfPlan(yield* stack.plan(program), "Disk")).toBe("noop");
+
+        const second = yield* stack.deploy(program);
+        expect(second.computedSize).toBe(ByteSize.bytes(5_000_001_000));
+
+        const persisted = yield* getState<{
+          props: { size: unknown };
+          attr: { computedSize: unknown };
+        }>("Disk");
+        expect(persisted.props.size).toBe(ByteSize.gigabytes(5));
+        expect(persisted.attr.computedSize).toBe(ByteSize.bytes(5_000_001_000));
+
+        const changed = ByteSizeResource("Disk", { size: ByteSize.gigabytes(6) });
+        expect(actionOfPlan(yield* stack.plan(changed), "Disk")).toBe("update");
       }),
   );
 });

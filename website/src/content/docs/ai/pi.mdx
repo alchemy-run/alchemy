@@ -47,7 +47,7 @@ Take one small app: a `Session` Durable Object for the user `sam`, with two conv
 
 <PackageManagers add="@alchemy.run/pi @alchemy.run/ai" />
 
-Pi itself needs no account. The model is yours, through any [model](/ai/models) Layer, and so is the [sandbox platform](/ai/sandbox-platforms), when the harness uses one.
+Pi itself needs no account. The model is yours, through any [model](/ai/models) Layer, and so is the [sandbox platform](/ai/sandboxes#use-another-platform), when the harness uses one.
 
 ## Run processes on Pi
 
@@ -144,6 +144,14 @@ const settled = yield* submission.wait;
 yield* harness.submit("pr-142", { type: "input", content: "Use pnpm, not npm.", whenBusy: "steer" });
 yield* harness.abort("pr-142");
 ```
+
+`deleteConversation` stops a conversation the same way, then removes it: its entries, tasks, submissions, documents and sandbox, and the conversations its tasks own. Its name is free again:
+
+```typescript
+yield* harness.deleteConversation("pr-142");
+```
+
+Pi's own storage only appends, so the removal is done by the `Pi.Storage` under the harness, in one transaction on SQLite. A conversation another was forked from is refused, because the fork reads its entries.
 
 `configure` changes a conversation from its next model request. Tools and extensions are set exactly, or with `add` and `remove`; a field set to `null` goes back to the harness's default:
 
@@ -300,12 +308,14 @@ import { AddLive } from "./Add.tool.ts";
 export const HarnessLive = Layer.mergeAll(
   FastLive,
   AddLive,
-  Pi.SqliteFile("/data/pi.sqlite"),
+  Pi.SqliteFileStorage("/data/pi.sqlite"),
   Pi.CodingTools.pipe(Layer.provideMerge(Pi.LocalEnv({ cwd: "/workspace" }))),
   AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
 );
 ```
 
-Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. These need Node.js or Bun.
+Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. `Pi.SqliteFileStorage` opens the file with the SQLite built into its runtime: `bun:sqlite` on Bun, `node:sqlite` on Node.js.
+
+On an [Effect Cluster](/ai/effect-cluster) entity, `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) keeps conversations in Pi's tables beside the entity, in the cluster's Postgres or, on a `DurableObjectPool`, in the entity's Durable Object's SQLite, so they follow it to whichever runner holds its shard. On a Durable Object of your own, `PiCloudflare.DurableObjectStorage` is the one to use.
 
 In tests, `Pi.MemoryStorage` keeps conversations in memory and loses them when the process ends.

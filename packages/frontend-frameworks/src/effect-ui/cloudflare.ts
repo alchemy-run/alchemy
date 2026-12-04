@@ -20,7 +20,7 @@ const SPA = { notFoundHandling: "single-page-application" } as const;
 const NOT_FOUND_PAGE = { notFoundHandling: "404-page" } as const;
 
 /** The module `HtmlServerVite` builds as the `ssr` environment's input. */
-const SERVER_ID = "virtual:@effect/ui/server";
+const SERVER_ID = "virtual:effect/ui/server";
 /** The Worker that adapts it to a `fetch` handler. */
 const WORKER_ID = "virtual:alchemy/effect-ui-worker";
 
@@ -53,7 +53,7 @@ const commonDirectory = (root: string, a: string, b: string): string => {
 /**
  * Hand `HtmlServerVite`'s server to the Cloudflare plugin as the Worker.
  *
- * The plugin builds `virtual:@effect/ui/server`, which exports `handler`;
+ * The plugin builds `virtual:effect/ui/server`, which exports `handler`;
  * workerd wants a default export with `fetch`, so the Worker is a module that
  * re-exports the server (the plugin's prerender step imports the built entry
  * and reads `prerender` from it) and adds `fetch`. Without `serverOutDir` the
@@ -61,7 +61,7 @@ const commonDirectory = (root: string, a: string, b: string): string => {
  *
  * In dev the Worker renders every page in workerd, so the plugin's own Node
  * middleware stands down; its `configureServer` still runs, since the
- * `virtual:@effect/ui/document` template reads the dev server it records.
+ * `virtual:effect/ui/document` template reads the dev server it records.
  */
 const htmlServerWorker = (options: CloudflareVitePluginOptions): Plugin => {
   let serves = false;

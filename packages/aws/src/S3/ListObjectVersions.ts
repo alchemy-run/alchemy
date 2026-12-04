@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -31,7 +32,7 @@ export interface ListObjectVersions extends Binding.Service<
   ) => Effect.Effect<
     (
       request?: ListObjectVersionsRequest,
-    ) => Effect.Effect<S3.ListObjectVersionsOutput, S3.ListObjectVersionsError>
+    ) => Effect.Effect<S3.ListObjectVersionsOutput, S3.ListObjectVersionsError, RuntimeContext>
   >
 > {}
 export const ListObjectVersions = Binding.Service<ListObjectVersions>("AWS.S3.ListObjectVersions");
