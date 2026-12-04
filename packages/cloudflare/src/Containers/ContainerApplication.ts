@@ -1067,6 +1067,8 @@ export declare namespace DevContainerImage {
   }
   export interface Pull extends Base {
     readonly imageUri: string;
+    /** Credentials the local runtime pulls {@link imageUri} with. */
+    readonly registry?: ImageRegistry;
   }
   export interface Ref extends Base {
     readonly tag: string;

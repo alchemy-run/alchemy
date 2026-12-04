@@ -461,7 +461,13 @@ export const LocalWorkerProvider = () =>
                 env: unwrapRedacted(image.env),
                 buildSecrets: unwrapRedacted(image.buildSecrets),
               }
-            : { ...image, env: unwrapRedacted(image.env) };
+            : "imageUri" in image
+              ? {
+                  ...image,
+                  env: unwrapRedacted(image.env),
+                  registry: unwrapRedacted(image.registry),
+                }
+              : { ...image, env: unwrapRedacted(image.env) };
         const exportMap = (props.exports ?? {}) as Record<string, unknown>;
         yield* assertBindingContainersOnAsyncClasses(
           containerRows,
