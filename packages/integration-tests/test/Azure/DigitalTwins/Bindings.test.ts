@@ -97,7 +97,7 @@ type Body = { ok: boolean; result?: any; error?: string };
  * cold start and role propagation (about 4 minutes), then return the last
  * answer so a real failure shows its Azure error.
  */
-const call = (route: string) =>
+const call = (route: string, attempts = 48) =>
   Effect.gen(function* () {
     const { url } = yield* stack;
     return yield* HttpClient.execute(HttpClientRequest.get(`${url}${route}`)).pipe(
@@ -105,7 +105,7 @@ const call = (route: string) =>
       Effect.flatMap((response) => response.json),
       Effect.map((json) => json as Body),
       Effect.flatMap((json) => (json?.ok ? Effect.succeed(json) : Effect.fail(json))),
-      Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 48 }),
+      Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: attempts }),
       Effect.catch((json) => Effect.succeed(json as Body)),
     );
   });
@@ -395,11 +395,14 @@ describe(
       test(
         "finds the room by model",
         Effect.gen(function* () {
-          const body = yield* call("/query");
+          // QueryTwins grants a custom role the stack defines; the data
+          // plane honors a new custom role minutes after the built-in ones
+          // (still Forbidden after 4 minutes in a full run).
+          const body = yield* call("/query", 120);
           expectOk(body);
           expect(body.result.ids).toEqual([ROOM_ID]);
         }),
-        { timeout: 300_000 },
+        { timeout: 900_000 },
       );
     });
 
