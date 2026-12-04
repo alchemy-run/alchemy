@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/domain",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Domain-driven backends for Alchemy: aggregates, commands, events, projections, sagas and stories over Effect.",
   "keywords": [
     "alchemy",
@@ -102,7 +102,6 @@
     "@domain-test/rules": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
-    "@effect/ui": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
@@ -121,7 +120,6 @@
     "@alchemy.run/rivet": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
     "@effect/sql-pg": "catalog:",
-    "@effect/ui": "*",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:"
@@ -146,9 +144,6 @@
       "optional": true
     },
     "@effect/sql-pg": {
-      "optional": true
-    },
-    "@effect/ui": {
       "optional": true
     },
     "foldkit": {

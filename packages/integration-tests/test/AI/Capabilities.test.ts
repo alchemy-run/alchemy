@@ -49,7 +49,7 @@ test(
       failed: {
         _tag: "CapabilityDenied",
         message:
-          "Tool leak used Cloudflare.KVNamespace.ReadWrite on Cloudflare.KV.Namespace(GuardedNotes), which the plan does not list under it. Bind it where the tool is built.",
+          "Tool leak used Cloudflare.KVNamespace.ReadWrite on Cloudflare.KV.Namespace(GuardedNotes), which it does not bind where it is built. Bind it where the tool is built.",
       },
     });
   }),

@@ -59,6 +59,16 @@ export const JUDGED: ReadonlyMap<string, string> = new Map([
   ...each("Fiber", ["getCurrent"], FIBER),
   ...each(
     "Effect",
+    ["withSupervisor"],
+    "runs an effect on a fiber of its own for a Supervisor to watch, and a Supervisor is the runtime's",
+  ),
+  ...each(
+    "Context",
+    ["isServiceNotFoundError"],
+    "tests for the error a missing service throws, where the prover stops and holds no error",
+  ),
+  ...each(
+    "Effect",
     [
       "currentSpan",
       "currentParentSpan",

@@ -341,7 +341,7 @@ const passthroughFetch = async (
   if (chain.length > 0) {
     headers.set(HEADER_CHAIN, encodeURIComponent(JSON.stringify(encodeChain(binding, chain))));
   }
-  return await fetch(new URL(PATH_FETCH, client.url), {
+  const response = await fetch(new URL(PATH_FETCH, client.url), {
     method: request.method,
     headers,
     body: request.body,
@@ -349,6 +349,13 @@ const passthroughFetch = async (
     // Required by undici when forwarding a streaming body.
     ...(request.body !== null ? { duplex: "half" } : {}),
   } as RequestInit);
+  // The binding's own fetch threw inside the proxy worker: reject like the
+  // binding would, rather than hand back the proxy's error envelope as if
+  // the binding had answered with it.
+  if (response.headers.get(HEADER_RESULT) === "error") {
+    throw await decodeCallError(response);
+  }
+  return response;
 };
 
 const stubDescription = (binding: string, chain: ReadonlyArray<ChainSegment>): string =>

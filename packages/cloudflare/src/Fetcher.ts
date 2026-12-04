@@ -73,19 +73,20 @@ export const toCloudflareFetcher = Effect.fn(function* (fetcher: Fetcher) {
 });
 
 export const fromCloudflareFetcher = (fetcher: cf.Fetcher | globalThis.Fetcher): Fetcher => {
+  const send = (request: Request) =>
+    Effect.tryPromise({
+      try: (signal) => (fetcher as globalThis.Fetcher).fetch(request, { signal }),
+      catch: (cause) =>
+        isHandlerNotReady(cause) ? new HandlerNotReady(cause) : new FetcherFailure(cause),
+    });
   const fetch = (request: Request) =>
-    Effect.suspend(() => {
+    Effect.suspend(() =>
       // Clone per attempt, keeping `request` pristine: the HandlerNotReady
       // retry below re-runs this suspend, and replaying a Request whose body
       // the failed attempt already consumed makes workerd reject with
       // "TypeError: Cannot reconstruct a Request with a used body".
-      const attempt = request.clone() as Request;
-      return Effect.tryPromise({
-        try: (signal) => (fetcher as globalThis.Fetcher).fetch(attempt, { signal }),
-        catch: (cause) =>
-          isHandlerNotReady(cause) ? new HandlerNotReady(cause) : new FetcherFailure(cause),
-      });
-    }).pipe(
+      send(request.clone() as Request),
+    ).pipe(
       // Retry only freshly deployed handlers that haven't propagated. The
       // budget and backoff apply to both overloads; an exhausted retry stays
       // typed until the overload decides how to surface the original cause.
@@ -107,7 +108,15 @@ export const fromCloudflareFetcher = (fetcher: cf.Fetcher | globalThis.Fetcher):
         ? request.pipe(
             HttpServerRequest.fromClientRequest,
             HttpServerRequest.toWeb,
-            Effect.flatMap(fetch),
+            // A streamed body is sent once, as it is, and never retried.
+            // Cloning it tees the stream: the branch kept pristine for a
+            // retry is never read, so it buffers the whole body in memory
+            // while the other branch is sent. A file streamed to a Durable
+            // Object's container port was held whole this way, enough to push
+            // the object past its memory limit. A retry couldn't replay such a
+            // body anyway: its source (an R2 object, a response body) can only
+            // be read once.
+            Effect.flatMap(request.body._tag === "Stream" ? send : fetch),
             // A client-shaped fetch still treats native fetcher rejections
             // as defects, rather than manufacturing a server error response.
             Effect.catchTag(["HandlerNotReady", "FetcherFailure"], (error) =>

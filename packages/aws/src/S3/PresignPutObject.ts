@@ -1,5 +1,6 @@
 import type { PresignError } from "@distilled.cloud/aws/Presign";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -53,7 +54,9 @@ export interface PresignPutObject extends Binding.Service<
   "AWS.S3.PresignPutObject",
   (
     bucket: Bucket,
-  ) => Effect.Effect<(request: PresignPutObjectRequest) => Effect.Effect<string, PresignError>>
+  ) => Effect.Effect<
+    (request: PresignPutObjectRequest) => Effect.Effect<string, PresignError, RuntimeContext>
+  >
 > {}
 
 export const PresignPutObject = Binding.Service<PresignPutObject>("AWS.S3.PresignPutObject");

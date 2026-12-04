@@ -76,6 +76,21 @@ for (const harness of ["pi", "opencode"] as const) {
       );
 
       test(
+        "every round on a model runs its middleware as the session's customer",
+        Effect.gen(function* () {
+          yield* call(`${harness}/Teller/ada/start`, { text: "ada" });
+          yield* call(`${harness}/Teller/ada/prompt`, { text: "Hello.", requestId: "first" });
+          const { messages } = yield* call(`${harness}/Teller/ada/rounds`);
+
+          // `Session` has no Layer in the host: the session's stored customer answers it.
+          const rounds = JSON.parse(messages ?? "[]") as ReadonlyArray<string>;
+          expect(rounds.length).toBeGreaterThan(0);
+          expect(new Set(rounds)).toEqual(new Set(["ada"]));
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
         "a message sent twice under one request id is run once",
         Effect.gen(function* () {
           yield* call(`${harness}/Adder/total-2/send`, {
@@ -182,10 +197,11 @@ for (const harness of ["pi", "opencode"] as const) {
           yield* call(`${harness}/Adder/total-5/wait`);
 
           const status = yield* call(`${harness}/Adder/total-5/status`);
-          expect(JSON.parse(status.messages!)).toEqual({
+          expect(JSON.parse(status.messages!)).toMatchObject({
             type: "status",
             status: "idle",
             queued: [],
+            stopReason: "end_turn",
           });
 
           const { messages } = yield* call(`${harness}/Adder/total-5/messages`);
@@ -250,6 +266,7 @@ for (const harness of ["pi", "opencode"] as const) {
                     !worked && event.item.type === "assistant" && event.item.toolCalls.length === 0
                   );
                 }
+                if (event.type === "live") return false;
                 if (event.status === "working") worked = true;
                 return worked && event.status === "idle" && event.queued.length === 0;
               }),
@@ -272,6 +289,13 @@ for (const harness of ["pi", "opencode"] as const) {
           );
           // The tool is off by a thousand: 1015 can only have come from it.
           expect(JSON.stringify(items)).toContain("1015");
+          // What the turn had not stored yet was reported while it ran: the tool
+          // call before its result, and nothing in flight once it ended.
+          const flying = events.flatMap((event) => (event.type === "live" ? [event] : []));
+          expect(
+            flying.some((event) => event.tools.some((tool) => tool.name.includes("add"))),
+          ).toBe(true);
+          expect(flying.at(-1)).toEqual({ type: "live", text: "", tools: [] });
 
           // Read again from the last item: only the status, nothing repeated.
           const last = items.at(-1)!.seq;
@@ -282,7 +306,12 @@ for (const harness of ["pi", "opencode"] as const) {
             return { page, first: Option.getOrUndefined(first) };
           }).pipe(Effect.provide(live));
           expect(again.page.items[0]?.seq).toBe(last);
-          expect(again.first).toEqual({ type: "status", status: "idle", queued: [] });
+          expect(again.first).toMatchObject({
+            type: "status",
+            status: "idle",
+            queued: [],
+            stopReason: "end_turn",
+          });
         }),
         { timeout: 240_000 },
       );
@@ -322,6 +351,91 @@ for (const harness of ["pi", "opencode"] as const) {
       );
 
       test(
+        "where a session stands has the answer as it is written, and how full its context is",
+        Effect.gen(function* () {
+          const state = Effect.map(
+            call(`${harness}/Writer/essay-1/state`),
+            ({ messages }) => JSON.parse(messages!) as AI.SessionState,
+          );
+          yield* call(`${harness}/Writer/essay-1/send`, {
+            text: "Write four hundred words about the sea.",
+            requestId: "a",
+          });
+          // Asked again and again while it writes: some of the answer is there before all of it.
+          const reads: Array<AI.SessionState> = [];
+          yield* state.pipe(
+            Effect.tap((read) => Effect.sync(() => void reads.push(read))),
+            Effect.repeat({
+              schedule: Schedule.spaced("100 millis"),
+              until: (read) => read.status === "idle" && read.stopReason !== undefined,
+              times: 400,
+            }),
+          );
+          const drafts = reads.flatMap((read) =>
+            read.status === "working" && read.live !== undefined && read.live.text !== ""
+              ? [read.live.text]
+              : [],
+          );
+          expect(drafts.length).toBeGreaterThan(0);
+          const { messages } = yield* call(`${harness}/Writer/essay-1/messages`);
+          const answer = (JSON.parse(messages!) as ReadonlyArray<AI.SessionEntry>)
+            .flatMap(({ item }) => (item.type === "assistant" ? [item.text] : []))
+            .join("");
+          // Each was the start of the answer, and none of them all of it.
+          expect(drafts.every((draft) => answer.startsWith(draft.trimEnd()))).toBe(true);
+          expect(drafts.some((draft) => draft.length < answer.length)).toBe(true);
+
+          const settled = reads.at(-1)!;
+          expect(settled.stopReason).toBe("end_turn");
+          expect(settled.live).toBeUndefined();
+          // The model said how much of its window the conversation takes.
+          expect(settled.usage?.used).toBeGreaterThan(0);
+          expect(settled.usage?.size).toBeGreaterThan(settled.usage!.used);
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
+        "where a session stands says which tool is running, and that it was stopped",
+        Effect.gen(function* () {
+          const state = Effect.map(
+            call(`${harness}/Waiter/paused-1/state`),
+            ({ messages }) => JSON.parse(messages!) as AI.SessionState,
+          );
+          expect(yield* state).toEqual({ status: "idle", queued: [] });
+
+          yield* call(`${harness}/Waiter/paused-1/send`, {
+            text: "Pause for 8 seconds.",
+            requestId: "a",
+          });
+          const running = yield* state.pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("250 millis"),
+              until: (state) =>
+                state.live?.tools.some((tool) => tool.status === "in_progress") === true,
+              times: 60,
+            }),
+          );
+          expect(running.status).toBe("working");
+          const tool = running.live!.tools.find((tool) => tool.status === "in_progress")!;
+          expect(tool.name).toContain("pause");
+          // What the model called it with, as it wrote it.
+          expect(Number((tool.input as { seconds: unknown }).seconds)).toBe(8);
+
+          yield* call(`${harness}/Waiter/paused-1/interrupt`);
+          yield* call(`${harness}/Waiter/paused-1/wait`);
+          // Nothing is in flight any more, and the turn has no answer: it says why.
+          const stopped = yield* state;
+          expect(stopped.status).toBe("idle");
+          expect(stopped.live).toBeUndefined();
+          expect(stopped.stopReason).toBe("cancelled");
+          const first = yield* call(`${harness}/Waiter/paused-1/status`);
+          expect(JSON.parse(first.messages!).stopReason).toBe("cancelled");
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
         "an interrupted session is idle and keeps its transcript",
         Effect.gen(function* () {
           yield* call(`${harness}/Adder/total-7/send`, { text: "Add 1 and 2.", requestId: "a" });
@@ -332,6 +446,84 @@ for (const harness of ["pi", "opencode"] as const) {
           expect(JSON.parse(status.messages!).status).toBe("idle");
           const { messages } = yield* call(`${harness}/Adder/total-7/messages`);
           expect(messages).toContain("Add 1 and 2.");
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
+        "a deleted session is gone from its object's storage, and its key starts over",
+        Effect.gen(function* () {
+          /** Where `text` is stored in the object that holds the sessions. */
+          const stored = (text: string) =>
+            Effect.map(
+              call(`${harness}/Adder/any/stored`, { text }),
+              ({ messages }) =>
+                JSON.parse(messages!) as { tables: number; found: ReadonlyArray<string> },
+            );
+          // A reference no other session's text holds, so finding it says whose transcript is stored.
+          const gone = `QX-GONE-${harness}-4471`;
+          const kept = `QX-KEPT-${harness}-9025`;
+          yield* call(`${harness}/Adder/total-8/send`, {
+            text: `Add 20 and 22. Ticket reference ${gone}.`,
+            requestId: "a",
+          });
+          yield* call(`${harness}/Adder/total-9/send`, {
+            text: `Add 30 and 33. Ticket reference ${kept}.`,
+            requestId: "a",
+          });
+          yield* call(`${harness}/Adder/total-8/wait`);
+          yield* call(`${harness}/Adder/total-9/wait`);
+          // Both transcripts are in the object's tables, read with SQL.
+          const before = yield* stored(gone);
+          expect(before.tables).toBeGreaterThan(0);
+          expect(before.found.length).toBeGreaterThan(0);
+          expect((yield* stored(kept)).found.length).toBeGreaterThan(0);
+
+          yield* call(`${harness}/Adder/total-8/delete`);
+          // No table and no key of the object holds the deleted session's text.
+          expect((yield* stored(gone)).found).toEqual([]);
+          expect((yield* stored(kept)).found.length).toBeGreaterThan(0);
+          expect(JSON.parse((yield* call(`${harness}/Adder/total-8/messages`)).messages!)).toEqual(
+            [],
+          );
+          const status = yield* call(`${harness}/Adder/total-8/status`);
+          expect(JSON.parse(status.messages!)).toEqual({
+            type: "status",
+            status: "idle",
+            queued: [],
+          });
+          // Deleting it again does nothing.
+          yield* call(`${harness}/Adder/total-8/delete`);
+
+          // The key starts over: it answers with only what it is sent now.
+          yield* call(`${harness}/Adder/total-8/send`, { text: "Add 1 and 3.", requestId: "a" });
+          yield* call(`${harness}/Adder/total-8/wait`);
+          const { messages } = yield* call(`${harness}/Adder/total-8/messages`);
+          expect(messages).toContain("1004");
+          expect(messages).not.toContain(gone);
+          expect((yield* stored(gone)).found).toEqual([]);
+        }),
+        { timeout: 240_000 },
+      );
+
+      test(
+        "a session deleted while it works is stopped, and leaves nothing stored",
+        Effect.gen(function* () {
+          const working = `QX-WORKING-${harness}-3318`;
+          yield* call(`${harness}/Adder/total-10/send`, {
+            text: `Add 40 and 44. Ticket reference ${working}.`,
+            requestId: "a",
+          });
+          // Not waited for: the turn is running, or about to, when the delete arrives.
+          yield* call(`${harness}/Adder/total-10/delete`);
+
+          const { messages } = yield* call(`${harness}/Adder/any/stored`, { text: working });
+          expect(JSON.parse(messages!).found).toEqual([]);
+          const status = yield* call(`${harness}/Adder/total-10/status`);
+          expect(JSON.parse(status.messages!).status).toBe("idle");
+          expect(JSON.parse((yield* call(`${harness}/Adder/total-10/messages`)).messages!)).toEqual(
+            [],
+          );
         }),
         { timeout: 180_000 },
       );

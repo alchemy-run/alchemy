@@ -243,6 +243,7 @@ it.effect(
 
 Rules of thumb:
 
+- Pass `story`, made with the model's real Layer. `Verify` reads each policy, saga and projection from the `toLayer` call that Layer holds, wherever its file is, and runs what it finds on the real model. Without one it only looks in the files the model's file imports.
 - A failure prints the shortest sequence that breaks the rule, and a `Story` to paste in as a regression test. Fix the model, or fix the rule when the business agrees it was wrong.
 - `Proved` holds for every state and input. `Checked` holds in the sequences run (2 commands deep by default, each event delivered twice, each saga step run twice, reactions reordered, schedules late, every answer an external system's schema allows). `Sampled` is 200 seeded random walks of up to 12 commands, for rules that take longer to break. Raise `depth` with `faults` off, or `walks`, when you need more.
 - Keep numbers that are added or multiplied whole (`Schema.Int`, `Schema.BigInt`, money in cents) or in a `BigDecimal`, which is exact and read as written. Arithmetic JavaScript rounds is reported as not supported. A division is read through `Math.floor`, `Math.ceil` or `Math.trunc`.

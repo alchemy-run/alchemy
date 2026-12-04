@@ -23,6 +23,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Tool as AiTool, type Prompt, type Response, type Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -31,9 +32,17 @@ import { messageOf } from "./promise.ts";
 
 export const API = "alchemy-effect-ai";
 
+/**
+ * Runs one round through the model's middleware, as the session of the
+ * round's Pi provider session id acts.
+ */
+export type RoundModel = (
+  sessionId: string | undefined,
+) => <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, unknown, RuntimeContext>;
+
 /** Runs the model's Effect where the harness was yielded. */
 export type RunModel = <A, E>(
-  effect: Effect.Effect<A, E>,
+  effect: Effect.Effect<A, E, RuntimeContext>,
   signal: AbortSignal | undefined,
 ) => Promise<Exit.Exit<A, E>>;
 
@@ -168,11 +177,11 @@ const toolkitOf = (
  * Stream one answer from an Effect `LanguageModel` as Pi's events.
  */
 const streamWith =
-  (languageModel: LanguageModel.LanguageModel, run: RunModel) =>
+  (languageModel: LanguageModel.LanguageModel, run: RunModel, round: RoundModel | undefined) =>
   (
     model: Model<string>,
     context: TranscriptContext,
-    options?: { readonly signal?: AbortSignal },
+    options?: { readonly signal?: AbortSignal; readonly sessionId?: string },
   ) => {
     const events = createAssistantMessageEventStream();
     const partial: AssistantMessage = {
@@ -281,6 +290,8 @@ const streamWith =
           case "finish": {
             partial.usage = usageOf(part.usage as Response.Usage);
             partial.stopReason = stopOf(part.reason);
+            // Pi has no stop reason for a model that would not answer: kept as the model said it.
+            if (part.reason === "content-filter") partial.rawStopReason = part.reason;
             return;
           }
           case "error": {
@@ -293,7 +304,7 @@ const streamWith =
 
     const { tools } = systemOf(context.messages);
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
-    const request = languageModel
+    const streamed = languageModel
       .streamText({
         prompt: promptOf(context.messages),
         toolkit: toolkitOf(tools),
@@ -303,6 +314,7 @@ const streamWith =
       .pipe(
         Stream.runForEach((part) => onPart(part as unknown as Response.StreamPartEncoded)),
       ) as Effect.Effect<void, unknown>;
+    const request = round === undefined ? streamed : round(options?.sessionId)(streamed);
 
     push({ type: "start", partial });
     void run(request, options?.signal).then((exit) => {
@@ -336,8 +348,9 @@ export const makeProvider = (
   languageModel: LanguageModel.LanguageModel,
   run: RunModel,
   options: ModelOptions = {},
+  round?: RoundModel,
 ): Provider => {
-  const stream = streamWith(languageModel, run);
+  const stream = streamWith(languageModel, run, round);
   return createProvider({
     id: name,
     name,

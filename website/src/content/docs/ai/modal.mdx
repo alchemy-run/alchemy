@@ -1,0 +1,67 @@
+---
+title: Modal
+description: Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Run a harness's [sandboxes](/ai/sandboxes) on [Modal](/modal). Each sandbox starts from a Modal image. Modal has no pause: an idle sandbox ends, and its files with it.
+
+## Install
+
+<PackageManagers add="@alchemy.run/modal" />
+
+`@alchemy.run/modal` is an optional peer of `@alchemy.run/ai`. Add `Modal.providers()` to your Stack and log in to Modal with your profile, as [Setup](/modal/setup) shows.
+
+## Start sandboxes from an image
+
+A Modal image belongs to an app, so declare both in an Effect and give it to `AIModal.Sandboxes`:
+
+```typescript title="src/Sandbox.ts"
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
+export const Sandbox = AIModal.Sandboxes(Base);
+```
+
+The deploy builds the image. See [Images](/modal/sandboxes/images).
+
+## Idle timeout
+
+Modal ends a sandbox idle for `idleTimeout`, `"10 minutes"` by default:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
+-export const Sandbox = AIModal.Sandboxes(Base);
++export const Sandbox = AIModal.Sandboxes(Base, {
++  idleTimeout: "30 minutes",
++});
+```
+
+## Keys and suspending
+
+Modal names a sandbox by its key. `open` returns the running sandbox of that name, or creates it. `suspend` does nothing, because Modal can't pause a sandbox. Once Modal has ended an idle one, the next `open` creates an empty one.
+
+## The image
+
+The image needs the commands Pi installs its daemon with and OpenCode's coding tools run. `node:22-bookworm` has them all. See [What the image needs](/ai/sandboxes#what-the-image-needs).

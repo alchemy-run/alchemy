@@ -651,7 +651,7 @@ export const LiveContainerProvider = () =>
           // to pull from, so when the pull fails and the image is present
           // locally, publish the local copy.
           const usedLocalImage = yield* docker.image
-            .pull(build.image, platform, undefined, session)
+            .pull(build.image, platform, undefined, session, props.registry)
             .pipe(
               Effect.as(false),
               Effect.catch((pullError) =>
@@ -1811,6 +1811,13 @@ export const LiveContainerProvider = () =>
                 image: output?.image,
               };
             });
+
+          // A Durable Object Container records no application: its Durable
+          // Object class owns it, and reads it as its own resource. There is
+          // nothing of this Container's to look up.
+          if (output?.schedulingPolicy === "durable_object" && output.applicationId === "") {
+            return output;
+          }
 
           let attrs: ContainerApplication["Attributes"] | undefined;
           // A `dev:` applicationId never exists on Cloudflare — look the
