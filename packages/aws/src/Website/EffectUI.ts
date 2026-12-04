@@ -64,7 +64,7 @@ export type EffectUIProps = FrameworkSiteProps<
  *
  * **Example:** vite.config.ts for a server-rendered app
  * ```typescript
- * import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+ * import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
  * import { defineConfig } from "vite";
  *
  * export default defineConfig({

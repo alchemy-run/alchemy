@@ -14,9 +14,11 @@ import type {
   SessionEvent,
   SessionPage,
 } from "@alchemy.run/ai/Harness";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
+import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
+import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
   callTool,
   parametersJsonSchema,
@@ -89,7 +91,24 @@ export interface HarnessOptions<
   readonly cwd?: string;
   /** OpenCode's own configuration (`opencode.json`), merged under what the harness sets. */
   readonly config?: Readonly<Record<string, unknown>>;
+  /**
+   * What each session acts as, by its name: what a model's middleware is
+   * answered with on each round.
+   *
+   * @internal
+   */
+  readonly acting?: (session: string) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
+   * What the sandboxes of sessions are given, by the start of the session's
+   * name. `OpenCode.HarnessLive` sets it from the bindings each process
+   * mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
+
+/** The header a model request carries its session's name under, from OpenCode to this harness. */
+const SESSION_HEADER = "x-alchemy-session";
 
 /** What a prompt runs with. Unset fields keep the session's, then the harness's. */
 export interface PromptOptions {
@@ -223,6 +242,14 @@ export interface Session {
    * tool call starts one again, empty. The session keeps its transcript.
    */
   readonly removeSandbox: Effect.Effect<void, OpenCodeError, RuntimeContext>;
+  /**
+   * Delete the session and everything OpenCode stored for it. What is in
+   * its inbox is withdrawn and the prompt that is running stopped; its
+   * sandbox is removed; then OpenCode removes the session with its
+   * transcript, and its name is free again. Does nothing when there is no
+   * session with the name.
+   */
+  readonly delete: Effect.Effect<void, OpenCodeError, RuntimeContext>;
 }
 
 /** A harness: sessions, and the models and tools they may use. */
@@ -798,19 +825,23 @@ export const Harness = <
       const cwd = options.cwd;
       const at = (path: string) =>
         cwd === undefined || path.startsWith("/") ? path : `${cwd.replace(/\/+$/, "")}/${path}`;
-      return {
-        exec: (command, execOptions) =>
-          Effect.flatMap(open, (sandbox) =>
-            sandbox.exec(command, {
-              ...(cwd === undefined ? {} : { cwd }),
-              ...execOptions,
-            }),
-          ),
-        readFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readFile(at(path))),
-        readTextFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readTextFile(at(path))),
-        writeFile: (path, content) =>
-          Effect.flatMap(open, (sandbox) => sandbox.writeFile(at(path), content)),
-      };
+      // Every command runs with what the session's process was granted.
+      return granting(
+        {
+          exec: (command, execOptions) =>
+            Effect.flatMap(open, (sandbox) =>
+              sandbox.exec(command, {
+                ...(cwd === undefined ? {} : { cwd }),
+                ...execOptions,
+              }),
+            ),
+          readFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readFile(at(path))),
+          readTextFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readTextFile(at(path))),
+          writeFile: (path, content) =>
+            Effect.flatMap(open, (sandbox) => sandbox.writeFile(at(path), content)),
+        },
+        grantsOf(options.grants ?? [], session),
+      );
     };
 
     /** OpenCode's id for each session, and the session each id is. */
@@ -846,6 +877,12 @@ export const Harness = <
           namesById.set(sessionID, session);
           return session;
         };
+        // A model with middleware is told which session each request is for.
+        if (models.some(({ model }) => model.middleware.length > 0)) {
+          await ctx.session.hook("model.request", async (request) => {
+            request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
+          });
+        }
         const tools = await ctx.tool.transform((editor) => {
           for (const [server, listed] of Object.entries(state.servers)) {
             for (const tool of listed) {
@@ -907,8 +944,21 @@ export const Harness = <
             { status: 404 },
           );
         }
+        const guarded = models.find((each) => each.model.modelName === body.model);
+        const session = request.headers.get(SESSION_HEADER);
+        const acting = options.acting;
+        // A round runs through its model's middleware, as its session acts.
+        const answer =
+          guarded === undefined || guarded.model.middleware.length === 0
+            ? complete(model, body)
+            : Effect.flatMap(
+                session === null || acting === undefined
+                  ? Effect.succeed(undefined)
+                  : Effect.orDie(acting(session)),
+                (as) => guarded.service.round(as)(complete(model, body)),
+              );
         const reply = await Effect.runPromiseWith(base!)(
-          complete(model, body).pipe(
+          answer.pipe(
             Effect.map((reply) => ({ reply })),
             Effect.catchCause((cause) =>
               Effect.succeed({ error: messageOf(cause.pipe(Cause.squash)) }),
@@ -1587,6 +1637,43 @@ export const Harness = <
         ),
         suspendSandbox: onSandbox(sessionName, (sandboxes, key) => sandboxes.suspend(key)),
         removeSandbox: onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key)),
+        delete: Effect.gen(function* () {
+          const sessionID = sessionIdFor(sessionName);
+          const exists = yield* use(
+            (client) =>
+              client.session.get({ sessionID }).then(
+                () => true,
+                () => false,
+              ),
+            "session",
+          );
+          if (!exists) return;
+          // Stopped before the lock is asked for: a prompt that is waiting for its answer holds it.
+          const inbox = yield* use((client) => client.session.inbox.list({ sessionID }), "inbox");
+          yield* Effect.forEach(
+            inbox,
+            (item) =>
+              use(
+                (client) => client.session.inbox.cancel({ sessionID, inboxID: item.id }),
+                "withdraw",
+              ),
+            { discard: true },
+          );
+          yield* use((client) => client.session.interrupt({ sessionID }), "interrupt");
+          yield* Effect.gen(function* () {
+            yield* use((client) => client.experimental.session.wait({ sessionID }), "wait");
+            yield* onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key));
+            yield* use((client) => client.session.remove({ sessionID }), "remove");
+            // What this instance remembers of the session goes with it.
+            sessionIds.delete(sessionName);
+            namesById.delete(sessionID);
+            fresh.delete(sessionID);
+            for (const key of applied.keys()) {
+              if (key.startsWith(`${sessionID}:`)) applied.delete(key);
+            }
+            if (wake !== undefined) yield* Effect.ignore(wake.cancel(sessionID));
+          }).pipe(lockOf(sessionName).withPermits(1));
+        }).pipe(Effect.ensuring(closeSoon)),
       };
     };
 

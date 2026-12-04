@@ -310,13 +310,13 @@ A session needs two things from where it runs: storage that only it owns, for it
 On a long-lived machine, such as a container or a Fly Machine, the storage is a SQLite file:
 
 ```typescript
-const StorageLive = Pi.SqliteFile("/data/pi.sqlite");
+const StorageLive = Pi.SqliteFileStorage("/data/pi.sqlite");
 ```
 
 On Cloudflare it is a Durable Object, and you do not write it. Give the process's Layer to a host, and each session gets an object of its own:
 
 ```typescript title="src/Worker.ts"
-const TriageSessions = AICloudflare.ProcessSessions(
+const TriageSessions = AICloudflare.DurableObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 ```

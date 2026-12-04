@@ -614,6 +614,24 @@ export const make = (host: Host) => {
         ? Effect.succeed([{ takes: (input, at) => takes(pattern, input, at), handler }])
         : wrongArguments(site, "Match.when"),
     ),
+    // The handler is given what the filter passes, not the input.
+    "effect/Match:whenFilter": adding("Match.whenFilter", ([filter, handler], site) => {
+      if (!filter || !handler) return wrongArguments(site, "Match.whenFilter");
+      const passed = (input: V, at: Site) =>
+        Effect.map(host.call(filter, [input], at), (result) => {
+          const read = Brands.resultOf(result);
+          return read?._tag === "Success" ? read.success : undefined;
+        });
+      return Effect.succeed([
+        {
+          takes: (input, at) => Effect.map(passed(input, at), (pass) => pass !== undefined),
+          handler: native("Match.whenFilter", ([input, ...args], at) =>
+            // A case is run on what it takes: the filter passes it again.
+            Effect.flatMap(passed(input!, at), (pass) => host.call(handler, [pass!, ...args], at)),
+          ),
+        },
+      ]);
+    }),
     "effect/Match:not": adding("Match.not", ([pattern, handler], site) =>
       pattern && handler
         ? Effect.succeed([

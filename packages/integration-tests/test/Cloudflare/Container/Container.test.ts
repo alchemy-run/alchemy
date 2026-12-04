@@ -143,6 +143,23 @@ describe.concurrent.each([
         { timeout },
       );
 
+      // A streamed request body goes to the container once, as it is. The
+      // fetcher used to clone every request for its handler-not-ready
+      // retry; cloning a stream tees it, and the unread branch buffered the
+      // whole body inside the Durable Object until 512 MiB pushed it past
+      // its 128 MB memory limit and reset it.
+      test(
+        "fetch: streams a body larger than the object's memory to the container",
+        Effect.gen(function* () {
+          const { url } = yield* stack;
+          const mib = 512;
+
+          const body = yield* fetchReady(new URL(`/upload?mib=${mib}`, url), "bytes");
+          expect(JSON.parse(body)).toEqual({ bytes: mib * 1024 * 1024 });
+        }).pipe(logLevel),
+        { timeout },
+      );
+
       // Guest code changes only the bundle, never a prop. The program in
       // `exports` is an Effect, which `isResolved` never accepts, so the live
       // diff used to return before its image hash check and plan a noop.

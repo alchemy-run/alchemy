@@ -1,6 +1,6 @@
-import { Head, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
+import { Head, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { AppRoute } from "./routes.ts";
 
 const countOf = (route: AppRoute): number => (route._tag === "NotFound" ? 0 : route.search.count);

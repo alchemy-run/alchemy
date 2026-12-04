@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { ChatHandlers } from "./chat/Handlers.ts";
 import { ChatRpcs } from "./chat/Rpcs.ts";
-import { Adder, Operator, ProcessesLive } from "./Processes.ts";
+import { Adder, Customer, Metered, Operator, ProcessesLive, rounds, Teller } from "./Processes.ts";
 
 /** What a test asks of a session. */
 export interface Ask {
@@ -28,7 +28,35 @@ const sessions = Effect.gen(function* () {
   const processes: Record<string, AI.ProcessClient<any>> = {
     Adder: yield* Adder,
     Operator: yield* Operator,
+    Teller: yield* Teller,
   };
+  const state = yield* Cloudflare.DurableObjectState;
+
+  /**
+   * Where `text` is stored in this object: the SQLite tables with a row
+   * that holds it, and the keys whose value does. A harness keeps its
+   * sessions in the tables, and what is beside them under the keys.
+   */
+  const holding = Effect.fn(function* (text: string) {
+    const held = (value: unknown) =>
+      JSON.stringify(value, (_, each) =>
+        each instanceof ArrayBuffer ? new TextDecoder().decode(each) : each,
+      ).includes(text);
+    const tables = yield* (yield* state.storage.sql.exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table'",
+    )).toArray();
+    const found: Array<string> = [];
+    for (const { name } of tables) {
+      // The platform's own tables cannot be read, and hold nothing of a harness.
+      if (name.startsWith("_cf_")) continue;
+      const rows = yield* (yield* state.storage.sql.exec(`SELECT * FROM "${name}"`)).toArray();
+      if (held(rows)) found.push(name);
+    }
+    for (const [key, value] of yield* state.storage.list()) {
+      if (held(value)) found.push(`key:${key}`);
+    }
+    return { tables: tables.length, found };
+  });
 
   return Effect.succeed({
     ask: Effect.fn(function* (name: string, key: string, ask: Ask) {
@@ -37,6 +65,18 @@ const sessions = Effect.gen(function* () {
       const session = process.get(key);
       const sent = ask.requestId === undefined ? {} : { requestId: ask.requestId };
       return yield* Match.value(ask.action).pipe(
+        // Start the session as the customer named in `text`.
+        Match.when("start", () =>
+          Effect.as(
+            (process.start as AI.ProcessClient<Customer>["start"])(key, {
+              as: Customer.context(ask.text ?? ""),
+              model: Metered,
+            }),
+            { ok: true },
+          ),
+        ),
+        // Whom each round on a metered model was counted against, in this instance.
+        Match.when("rounds", () => Effect.succeed({ messages: JSON.stringify(rounds) })),
         Match.when("send", () => Effect.as(session.send(ask.text ?? "", sent), { ok: true })),
         Match.when("prompt", () => session.prompt(ask.text ?? "", sent)),
         Match.when("steer", () => Effect.as(session.steer(ask.text ?? "", sent), { ok: true })),
@@ -52,6 +92,10 @@ const sessions = Effect.gen(function* () {
           ),
         ),
         Match.when("interrupt", () => Effect.as(session.interrupt, { ok: true })),
+        Match.when("delete", () => Effect.as(process.delete(key), { ok: true })),
+        Match.when("stored", () =>
+          Effect.map(holding(ask.text ?? ""), (stored) => ({ messages: JSON.stringify(stored) })),
+        ),
         Match.when("status", () =>
           Effect.map(Stream.runHead(session.events()), (first) => ({
             messages: JSON.stringify(Option.getOrUndefined(first)),

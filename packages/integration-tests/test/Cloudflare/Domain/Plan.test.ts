@@ -19,40 +19,64 @@ describe(
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
   () => {
     test.provider(
-      "a model owns every binding it declares, and a policy is listed under its own",
+      "a model binds its one class, and the classes it moves out of only ride along as exports",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
+          let exports: Record<string, unknown> = {};
           const plan = yield* stack.plan(
             Effect.gen(function* () {
-              return { worker: yield* Worker };
+              const worker = yield* Worker;
+              exports = (worker.Props.exports ?? {}) as Record<string, unknown>;
+              return { worker };
             }),
           );
-          const terms = plan.resources["DomainCounterWorker"]?.capabilities ?? [];
-          const model = terms.find((term) => term.id === "Model:Counters");
-          // Its class, its backfill, and each piece's old classes and their retirement.
-          expect(model?.resources).toEqual(
-            expect.arrayContaining([
-              "Counters.Domain",
-              "Counters.DomainBackfill",
-              "Counters.CounterAggregate",
-              "Counters.CounterAggregate.BeforeVersions",
-              "Counters.CounterAggregate.Retiring",
-              "Counters.StartMirrorPolicy",
-              "Counters.StartMirrorPolicy.Retiring",
+          // A fresh Worker binds the model's class, and nothing for the classes an upgrade moves out of.
+          expect(
+            (plan.resources["DomainCounterWorker"]?.bindings ?? [])
+              .map((binding) => binding.sid)
+              .filter((sid) => sid.startsWith("Counters.")),
+          ).toEqual(["Counters.Domain", "Counters.DomainBackfill"]);
+          // The old classes are still exported, with no binding: the model's class lists
+          // what it retires on its own binding, for a deploy whose Worker has them.
+          expect(exports["Counters.CounterAggregate"]).toMatchObject({ kind: "durableObject" });
+          const domain = (plan.resources["DomainCounterWorker"]?.bindings ?? []).find(
+            (binding) => binding.sid === "Counters.Domain",
+          );
+          expect(domain?.data).toMatchObject({
+            retiringClasses: expect.arrayContaining([
+              expect.objectContaining({
+                group: "Counters",
+                className: "Counters.CounterAggregate",
+                binding: "Counters.CounterAggregate",
+              }),
             ]),
-          );
-          // Every binding named for the model is the model's.
-          const named = (plan.resources["DomainCounterWorker"]?.bindings ?? [])
-            .map((binding) => binding.sid)
-            .filter((sid) => sid.startsWith("Counters."));
-          expect(named.filter((sid) => !model?.resources?.includes(sid))).toEqual([]);
-          expect(terms.find((term) => term.id === "Policy:StartMirror")?.host).toBe(
-            "Counters.StartMirrorPolicy",
-          );
+          });
           yield* stack.destroy();
         }),
       { timeout: 180_000 },
+    );
+
+    test.provider(
+      "a deployed model plans no change",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const program = Effect.gen(function* () {
+            return { worker: yield* Worker };
+          });
+          yield* stack.deploy(program);
+          // The Worker leaves the classes it never had out of its upload: the
+          // hash it stores still covers what the model declared, as the plan's does.
+          const plan = yield* stack.plan(program);
+          expect(
+            Object.values(plan.resources)
+              .filter((node) => node.action !== "noop")
+              .map((node) => `${node.resource.FQN} ${node.action}`),
+          ).toEqual([]);
+          yield* stack.destroy();
+        }),
+      { timeout: 300_000 },
     );
 
     test.provider(
@@ -85,6 +109,43 @@ describe(
           expect(yield* migrations(MixedWorker)).toEqual({
             AlchemyDomainMigration: "none",
             AlchemyDomainMigrationEu: "eu",
+          });
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
+      "a model's backfill Workflow is in the model's jurisdiction (#3321)",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          /** The jurisdiction each backfill Workflow the plan creates is created in. */
+          const backfills = (worker: typeof Worker | typeof EuWorker | typeof MixedWorker) =>
+            Effect.map(
+              stack.plan(
+                Effect.gen(function* () {
+                  return { worker: yield* worker };
+                }),
+              ),
+              (plan) =>
+                Object.fromEntries(
+                  Object.values(plan.resources).flatMap((node) =>
+                    node.action === "create" &&
+                    node.resource.Type === "Cloudflare.Workflow" &&
+                    node.resource.LogicalId.includes(".DomainBackfill") &&
+                    !node.resource.LogicalId.endsWith("Run")
+                      ? [[node.resource.LogicalId, node.props.jurisdiction ?? "none"]]
+                      : [],
+                  ),
+                ),
+            );
+          expect(yield* backfills(Worker)).toEqual({ "Counters.DomainBackfill": "none" });
+          expect(yield* backfills(EuWorker)).toEqual({ "Counters.DomainBackfill": "eu" });
+          // Each model's backfill follows its own platform's jurisdiction.
+          expect(yield* backfills(MixedWorker)).toEqual({
+            "Billing.DomainBackfill": "eu",
+            "Audit.DomainBackfill": "none",
           });
           yield* stack.destroy();
         }),

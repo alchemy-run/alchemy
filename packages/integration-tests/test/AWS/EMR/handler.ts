@@ -42,12 +42,16 @@ export default EmrTestFunction.make(
     const listReleaseLabels = yield* EMR.ListReleaseLabels();
     const describeReleaseLabel = yield* EMR.DescribeReleaseLabel();
     const listSupportedInstanceTypes = yield* EMR.ListSupportedInstanceTypes();
+    const getSystemTablesConfiguration = yield* EMR.GetSystemTablesConfiguration();
+    const putSystemTablesConfiguration = yield* EMR.PutSystemTablesConfiguration();
 
     const bound = {
       listClusters,
       listReleaseLabels,
       describeReleaseLabel,
       listSupportedInstanceTypes,
+      getSystemTablesConfiguration,
+      putSystemTablesConfiguration,
     };
 
     return {
@@ -99,6 +103,25 @@ export default EmrTestFunction.make(
           });
         }
 
+        // System tables: the configuration, or the typed rejection of an
+        // account they aren't available to. The put names no platform, so
+        // it changes nothing where the feature is available.
+        if (request.method === "GET" && pathname === "/system-tables") {
+          const get = yield* getSystemTablesConfiguration().pipe(
+            Effect.map((r) => ({ tag: "Ok", count: r.Configurations.length })),
+            Effect.catchTag("ValidationException", (e) =>
+              Effect.succeed({ tag: e._tag, message: e.message }),
+            ),
+          );
+          const put = yield* putSystemTablesConfiguration({}).pipe(
+            Effect.map((r) => ({ tag: "Ok", count: r.Configurations.length })),
+            Effect.catchTag("ValidationException", (e) =>
+              Effect.succeed({ tag: e._tag, message: e.message }),
+            ),
+          );
+          return yield* HttpServerResponse.json({ get, put });
+        }
+
         return yield* HttpServerResponse.json(
           { error: "Not found", method: request.method, pathname },
           { status: 404 },
@@ -113,6 +136,8 @@ export default EmrTestFunction.make(
         EMR.ListReleaseLabelsHttp,
         EMR.DescribeReleaseLabelHttp,
         EMR.ListSupportedInstanceTypesHttp,
+        EMR.GetSystemTablesConfigurationHttp,
+        EMR.PutSystemTablesConfigurationHttp,
       ),
     ),
   ),
