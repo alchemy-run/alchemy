@@ -29,7 +29,7 @@ import { localAccountId } from "../LocalAccount.ts";
 import { generateLocalId } from "../LocalRuntime.ts";
 import type { Providers } from "../Providers.ts";
 import { Worker, WorkerEnvironment, type WorkerServices } from "../Workers/Worker.ts";
-import { generateWorkflowName } from "./WorkflowName.ts";
+import { generateWorkflowName, workflowPhysicalName } from "./WorkflowName.ts";
 
 export class WorkflowInvalidProps extends Data.TaggedError("WorkflowInvalidProps")<{
   readonly message: string;
@@ -138,11 +138,16 @@ export type WorkflowJurisdiction = workflows.WorkflowJurisdiction;
  * a Workflow class to a plain async Worker (one without an Effect runtime) via
  * the Worker's `env`. Mirrors `DurableObjectProps`.
  */
-export interface WorkflowRefProps {
+export type WorkflowRefProps = HostedWorkflowRefProps | RemoteWorkflowRefProps;
+
+/**
+ * A Workflow hosted by the Worker that declares the binding.
+ */
+export interface HostedWorkflowRefProps {
   /**
    * Account-global Workflow name. Adopting an existing Workflow requires
    * `--adopt`; unused names do not. If omitted, Alchemy preserves the deployed
-   * name or derives a stage-scoped default from the hosting Worker and class.
+   * name, or generates one unique to this Workflow when it creates it.
    * Changing this name replaces the Workflow. Fixed names must be unique to
    * each independently managed stack and stage.
    */
@@ -153,14 +158,9 @@ export interface WorkflowRefProps {
    * @default name
    */
   className?: string;
+  scriptName?: undefined;
   /**
-   * Worker script that hosts the Workflow class. Omit this when the workflow
-   * is hosted by the Worker that declares the binding.
-   */
-  scriptName?: Input<string>;
-  /**
-   * Limits applied to the workflow. Only applies when the workflow is hosted by
-   * the Worker that declares the binding; ignored when `scriptName` is set.
+   * Limits applied to the workflow.
    */
   limits?: WorkflowLimits;
   /**
@@ -171,9 +171,6 @@ export interface WorkflowRefProps {
    * `scheduled` handler called `workflow.create()`. Pass an empty
    * array to remove all schedules.
    *
-   * Only applies when the workflow is hosted by the Worker that declares
-   * the binding; ignored when `scriptName` is set.
-   *
    * Account-wide limit: 100 cron expressions.
    */
   schedules?: string[];
@@ -183,10 +180,30 @@ export interface WorkflowRefProps {
    *
    * Cloudflare sets the jurisdiction when it creates the Workflow and can't
    * change it, so changing or removing it replaces the Workflow and deletes
-   * its instances. Ignored when `scriptName` is set; set it on the Worker
-   * that hosts the Workflow. Local development ignores it.
+   * its instances. Local development ignores it.
    */
   jurisdiction?: WorkflowJurisdiction;
+}
+
+/**
+ * A Workflow hosted by another Worker script.
+ */
+export interface RemoteWorkflowRefProps {
+  /**
+   * The Workflow's account-global name, as its host deployed it: the host's
+   * `env.<NAME>.workflowName`, for one this stack deploys.
+   */
+  workflowName: Input<string>;
+  /**
+   * Name of the exported `WorkflowEntrypoint` class.
+   *
+   * @default name
+   */
+  className?: string;
+  /**
+   * Worker script that hosts the Workflow class.
+   */
+  scriptName: Input<string>;
 }
 
 /**
@@ -198,7 +215,7 @@ export interface WorkflowProps {
   /**
    * Account-global Workflow name. Adopting an existing Workflow requires
    * `--adopt`; unused names do not. If omitted, Alchemy preserves the deployed
-   * name or derives a stage-scoped default from the hosting Worker and class.
+   * name, or generates one unique to this Workflow when it creates it.
    * Changing this name replaces the Workflow. Fixed names must be unique to
    * each independently managed stack and stage.
    */
@@ -239,7 +256,7 @@ export interface WorkflowLike<Params = unknown> {
   kind: TypeId;
   name: string;
   /** Account-global Workflow name, when explicitly configured. */
-  workflowName?: string;
+  workflowName?: Input<string>;
   /** @internal phantom */
   className?: string;
   /** @internal phantom */
@@ -266,7 +283,7 @@ export interface WorkflowLike<Params = unknown> {
  * For a locally-hosted Workflow, `workflowName` and `scriptName` resolve from
  * the {@link WorkflowResource} the binding registers, so a consumer deploys
  * after `putWorkflow` has run. A cross-script reference (`scriptName` set)
- * registers no resource; both outputs derive from the declared host script.
+ * registers no resource; its outputs are the name and script it was given.
  */
 export interface WorkflowBinding<Params = unknown> {
   kind: TypeId;
@@ -729,7 +746,8 @@ export class WorkflowScope extends Context.Service<WorkflowScope, WorkflowHandle
  * Async Workers can also bind to a Workflow hosted by another Worker
  * script. The host Worker declares and exports the `WorkflowEntrypoint`
  * class. The consumer Worker declares a `Workflow` with `scriptName` set
- * to the host Worker's script name. Cross-script references are bindings
+ * to the host Worker's script name and `workflowName` to the Workflow's
+ * name, which the host's `env` carries. Cross-script references are bindings
  * only — Alchemy does not drive `putWorkflow` for the foreign class, so
  * deploy the host first.
  *
@@ -741,9 +759,7 @@ export class WorkflowScope extends Context.Service<WorkflowScope, WorkflowHandle
  *     MY_WORKFLOW: Cloudflare.Workflow("MyWorkflow", {
  *       className: "MyWorkflow",
  *       scriptName: host.workerName,
- *       // Repeat the host's explicit or preserved physical name when it
- *       // does not use Alchemy's current generated default.
- *       workflowName: "my-existing-workflow",
+ *       workflowName: host.env.MY_WORKFLOW.workflowName,
  *     }),
  *   },
  * });
@@ -842,9 +858,13 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
       workflowName: refProps?.workflowName,
       className: refProps?.className ?? name,
       scriptName: refProps?.scriptName,
-      limits: refProps?.limits,
-      schedules: refProps?.schedules,
-      jurisdiction: refProps?.jurisdiction,
+      ...(refProps?.scriptName === undefined
+        ? {
+            limits: refProps?.limits,
+            schedules: refProps?.schedules,
+            jurisdiction: refProps?.jurisdiction,
+          }
+        : {}),
     } satisfies WorkflowLike;
   }
   const props = Effect.isEffect(second) ? undefined : (second as WorkflowProps);
@@ -942,8 +962,8 @@ Workflow.lookup = (props) => WorkflowResource.lookup(props);
 
 export interface WorkflowResourceProps {
   /**
-   * Account-global Workflow name. If omitted, a deterministic name is derived
-   * from `scriptName` and `className`.
+   * Account-global Workflow name. If omitted, Alchemy generates one unique to
+   * each Workflow it creates (see `workflowPhysicalName`).
    *
    * @internal
    */
@@ -1104,31 +1124,41 @@ export const ProviderLive = () =>
         }
         return { action: "replace" } as const;
       }
-      // Cloudflare fixes the jurisdiction at creation. The replacement keeps
-      // the same account-global name, so the old Workflow goes first.
+      // Cloudflare fixes the jurisdiction at creation. A fixed name stays with
+      // the replacement, so the old Workflow goes first; a generated one doesn't.
       if (
         "jurisdiction" in news &&
         isResolved(news.jurisdiction) &&
         news.jurisdiction !== (output?.jurisdiction ?? olds.jurisdiction)
       ) {
-        return { action: "replace", deleteFirst: true } as const;
+        return explicitName === undefined
+          ? ({ action: "replace" } as const)
+          : ({ action: "replace", deleteFirst: true } as const);
       }
       if (!isResolved(newBindings) || havePropsChanged(oldBindings, newBindings)) {
         return { action: "update" } as const;
       }
     }),
-    read: Effect.fn(function* ({ output, olds, previous }) {
+    read: Effect.fn(function* ({ id, instanceId, output, olds, previous }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const workflowName =
-        output?.workflowName ??
-        olds?.workflowName ??
-        (olds?.scriptName === undefined
-          ? undefined
-          : yield* generateWorkflowName(olds.scriptName, olds.className));
-      if (workflowName === undefined) return undefined;
-
       const acct = output?.accountId ?? accountId;
-      const workflow = yield* getWorkflowOrUndefined(acct, workflowName);
+      const known = output?.workflowName ?? olds?.workflowName;
+      // Without one, the name this generation creates, then the default from before
+      // names carried the instance (see `workflowPhysicalName`).
+      const candidates =
+        known !== undefined
+          ? [known]
+          : [
+              yield* workflowPhysicalName(id, instanceId),
+              ...(olds?.scriptName === undefined
+                ? []
+                : [yield* generateWorkflowName(olds.scriptName, olds.className)]),
+            ];
+      let workflow: Effect.Success<ReturnType<typeof getWorkflowOrUndefined>>;
+      for (const name of candidates) {
+        workflow = yield* getWorkflowOrUndefined(acct, name);
+        if (workflow !== undefined) break;
+      }
       if (workflow === undefined) return undefined;
       const attrs = {
         workflowId: workflow.id,
@@ -1147,14 +1177,12 @@ export const ProviderLive = () =>
         ? Unowned(attrs)
         : attrs;
     }),
-    reconcile: Effect.fn(function* ({ id, news, output, bindings }) {
+    reconcile: Effect.fn(function* ({ id, instanceId, news, output, bindings }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const scriptName = yield* resolveWorkflowScriptName(news, bindings);
       const acct = output?.accountId ?? accountId;
       const workflowName =
-        news.workflowName ??
-        output?.workflowName ??
-        (yield* generateWorkflowName(scriptName, news.className));
+        news.workflowName ?? output?.workflowName ?? (yield* workflowPhysicalName(id, instanceId));
 
       if (
         news.workflowName !== undefined &&
@@ -1258,7 +1286,7 @@ export const ProviderLocal = () =>
       // Purely virtual — the persisted state row is the source of truth.
       return output ?? undefined;
     }),
-    reconcile: Effect.fn(function* ({ news, output, bindings }) {
+    reconcile: Effect.fn(function* ({ id, instanceId, news, output, bindings }) {
       const accountId = yield* localAccountId;
       const scriptName = yield* resolveWorkflowScriptName(news, bindings);
       if (
@@ -1275,7 +1303,7 @@ export const ProviderLocal = () =>
         workflowName:
           news.workflowName ??
           output?.workflowName ??
-          (yield* generateWorkflowName(scriptName, news.className)),
+          (yield* workflowPhysicalName(id, instanceId)),
         className: news.className,
         scriptName,
         accountId: output?.accountId ?? accountId,

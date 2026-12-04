@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
 /** Which of OpenAI's models answers, and with what key and parameters. */
@@ -65,8 +66,8 @@ export interface ModelOptions extends HarnessOptions {
  * @provides AI.Model
  * @peer @effect/ai-openai
  */
-export const Model = <Self>(
-  model: ModelClass<Self, string>,
+export const Model = <Self, const Ms extends List = List>(
+  model: ModelClass<Self, string, Ms>,
   {
     model: id,
     apiKey = Config.Redacted("OPENAI_API_KEY"),
