@@ -485,8 +485,10 @@ const cases: Case[] = [
     title: "returns the IANA database version",
     op: timezone.GetTimezoneTimezoneIANAVersion,
     request: { format: "json" },
-    stable: (r) => r.version,
-    check: (version) => expect(version).toMatch(/^\d{4}[a-z]$/),
+    // Maps backends roll out a new tz database one by one, so two calls can
+    // answer different versions ("2026e" and "2026f"); compare the shape.
+    stable: (r) => /^\d{4}[a-z]$/.test(r.version ?? ""),
+    check: (valid) => expect(valid).toBe(true),
   },
   {
     binding: "GetTimezoneWindowsToIANA",
