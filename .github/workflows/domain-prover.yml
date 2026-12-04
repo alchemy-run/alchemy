@@ -9,6 +9,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "crates/**"
       - "packages/formal-effect/**"
       - "packages/domain/**"
       - "examples/cloudflare-domain/packages/domain/**"
@@ -16,6 +17,7 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
     paths:
+      - "crates/**"
       - "packages/formal-effect/**"
       - "packages/domain/**"
       - "examples/cloudflare-domain/packages/domain/**"
@@ -66,6 +68,12 @@ jobs:
         env:
           MISUSE: "1"
           PROVER_PART: "1"
+
+      # The native engine the Domain tests start: `crates/rust-toolchain.toml` names the Rust it needs.
+      - name: Build the native engine
+        if: matrix.part == 1
+        working-directory: crates
+        run: cargo build --release --locked
 
       - name: Run the Domain prover's tests
         if: matrix.part == 1

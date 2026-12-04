@@ -1,0 +1,335 @@
+//! What a model's code is lowered to: the same for every engine.
+//!
+//! The TypeScript is read once, with oxc, and each handler becomes a small
+//! tree of these. An engine never sees the source: one that runs states
+//! interprets the tree, one that hands the model to another checker writes
+//! it out in that checker's language.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+/// A name, as a number: two names are the same when their numbers are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct Sym(pub u32);
+
+#[derive(Default)]
+pub struct Names {
+    by_text: BTreeMap<Arc<str>, Sym>,
+    texts: Vec<Arc<str>>,
+}
+
+impl Names {
+    pub fn of(&mut self, text: &str) -> Sym {
+        if let Some(sym) = self.by_text.get(text) {
+            return *sym;
+        }
+        let sym = Sym(self.texts.len() as u32);
+        let text: Arc<str> = Arc::from(text);
+        self.texts.push(text.clone());
+        self.by_text.insert(text, sym);
+        sym
+    }
+    pub fn find(&self, text: &str) -> Option<Sym> {
+        self.by_text.get(text).copied()
+    }
+    pub fn text(&self, sym: Sym) -> &str {
+        &self.texts[sym.0 as usize]
+    }
+}
+
+/// A value a handler holds while it runs.
+#[derive(Clone)]
+pub enum Value {
+    Undef,
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(Arc<str>),
+    Arr(Arc<Vec<Value>>),
+    Obj(Arc<Obj>),
+    Fn(Arc<Closure>),
+    /// Something of the library or the model that code calls or yields.
+    Lib(Arc<Lib>),
+}
+
+/// An object: its fields in the order they were written, and the class it was made with.
+pub struct Obj {
+    pub class: Option<Sym>,
+    pub fields: Vec<(Sym, Value)>,
+}
+
+impl Obj {
+    pub fn get(&self, key: Sym) -> Option<&Value> {
+        self.fields
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+    }
+}
+
+pub struct Closure {
+    pub function: Arc<Function>,
+    pub env: Env,
+}
+
+/// The variables in scope, innermost last.
+#[derive(Clone, Default)]
+pub struct Env(pub Option<Arc<Frame>>);
+
+pub struct Frame {
+    pub name: Sym,
+    pub value: Value,
+    pub parent: Env,
+}
+
+impl Env {
+    pub fn with(&self, name: Sym, value: Value) -> Env {
+        Env(Some(Arc::new(Frame {
+            name,
+            value,
+            parent: self.clone(),
+        })))
+    }
+    pub fn get(&self, name: Sym) -> Option<&Value> {
+        let mut at = &self.0;
+        while let Some(frame) = at {
+            if frame.name == name {
+                return Some(&frame.value);
+            }
+            at = &frame.parent.0;
+        }
+        None
+    }
+}
+
+/// What the library and the model give code to call: the engine says what each does.
+pub enum Lib {
+    /// `Effect`, `Schema`, `Activity` and the like, by name.
+    Module(Sym),
+    /// A member of one: `Effect.map`.
+    Member(Sym, Sym),
+    /// An aggregate, saga, event, command or rejection the model declares.
+    Class(Sym),
+    /// What `yield* Aggregate` gives: the way to send to it.
+    Client(Sym),
+    /// `client.send`, not yet called.
+    Send(Sym),
+    /// What `yield* Saga` gives, and its `start`.
+    Runs(Sym),
+    Start(Sym),
+    /// An effect, not yet run.
+    Effect(Effect),
+    /// A step of `pipe`: what to do with an effect.
+    Op(Op),
+    /// A method of a value, not yet called: `list.map`.
+    Method(Value, Sym),
+}
+
+pub enum Effect {
+    Succeed(Value),
+    Fail(Value),
+    /// A command sent to an aggregate.
+    Send {
+        aggregate: Sym,
+        command: Value,
+    },
+    /// A saga started under a key.
+    Start {
+        saga: Sym,
+        key: Value,
+        input: Value,
+    },
+    /// A generator function, with its arguments: its body is run when the effect is.
+    Gen {
+        closure: Arc<Closure>,
+        args: Vec<Value>,
+    },
+    Piped {
+        base: Value,
+        ops: Vec<Arc<Lib>>,
+    },
+}
+
+pub enum Op {
+    Map(Value),
+    FlatMap(Value),
+    AsVoid,
+    As(Value),
+    Ignore,
+    CatchTag(Vec<Sym>, Value),
+    CatchAll(Value),
+}
+
+pub struct Function {
+    pub params: Vec<Pattern>,
+    pub body: Body,
+    pub generator: bool,
+}
+
+pub enum Body {
+    Expr(Expr),
+    Block(Vec<Stmt>),
+}
+
+pub enum Pattern {
+    Name(Sym),
+    Object(Vec<(Sym, Pattern)>),
+    Ignore,
+}
+
+pub enum Stmt {
+    Let(Pattern, Expr),
+    Expr(Expr),
+    Return(Option<Expr>),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+}
+
+pub enum Expr {
+    Lit(Value),
+    Var(Sym, u32),
+    Array(Vec<Item>),
+    Object(Vec<Field>),
+    Member(Box<Expr>, Sym),
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Expr>, u32),
+    New(Sym, Vec<Expr>),
+    Function(Arc<Function>),
+    Cond(Box<Expr>, Box<Expr>, Box<Expr>),
+    Binary(Binary, Box<Expr>, Box<Expr>),
+    And(Box<Expr>, Box<Expr>),
+    Or(Box<Expr>, Box<Expr>),
+    Coalesce(Box<Expr>, Box<Expr>),
+    Not(Box<Expr>),
+    Neg(Box<Expr>),
+    /// `yield* effect`: run it, and go on with what it gives.
+    Yield(Box<Expr>),
+}
+
+pub enum Item {
+    One(Expr),
+    Spread(Expr),
+}
+
+pub enum Field {
+    One(Sym, Expr),
+    Spread(Expr),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Binary {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Undef, Value::Undef) | (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Num(a), Value::Num(b)) => a.to_bits() == b.to_bits(),
+            (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Arr(a), Value::Arr(b)) => a == b,
+            (Value::Obj(a), Value::Obj(b)) => a.class == b.class && a.fields == b.fields,
+            (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b),
+            (Value::Lib(a), Value::Lib(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Value {}
+
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Value::Undef => 0u8.hash(state),
+            Value::Null => 1u8.hash(state),
+            Value::Bool(value) => (2u8, value).hash(state),
+            Value::Num(value) => (3u8, value.to_bits()).hash(state),
+            Value::Str(value) => (4u8, value).hash(state),
+            Value::Arr(items) => {
+                5u8.hash(state);
+                items.len().hash(state);
+                for item in items.iter() {
+                    item.hash(state);
+                }
+            }
+            Value::Obj(obj) => {
+                6u8.hash(state);
+                obj.class.hash(state);
+                obj.fields.len().hash(state);
+                for (name, value) in &obj.fields {
+                    name.hash(state);
+                    value.hash(state);
+                }
+            }
+            Value::Fn(closure) => (7u8, Arc::as_ptr(closure) as usize).hash(state),
+            Value::Lib(lib) => (8u8, Arc::as_ptr(lib) as usize).hash(state),
+        }
+    }
+}
+
+impl Value {
+    pub fn str(text: &str) -> Value {
+        Value::Str(Arc::from(text))
+    }
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Undef | Value::Null => false,
+            Value::Bool(value) => *value,
+            Value::Num(value) => *value != 0.0 && !value.is_nan(),
+            Value::Str(value) => !value.is_empty(),
+            _ => true,
+        }
+    }
+    /// As JSON, for a report: a class is written as its fields.
+    pub fn json(&self, names: &Names) -> serde_json::Value {
+        match self {
+            Value::Undef | Value::Null => serde_json::Value::Null,
+            Value::Bool(value) => serde_json::Value::Bool(*value),
+            Value::Num(value) => {
+                if value.fract() == 0.0 && value.abs() < 9.0e15 {
+                    serde_json::Value::from(*value as i64)
+                } else {
+                    serde_json::Value::from(*value)
+                }
+            }
+            Value::Str(value) => serde_json::Value::String(value.to_string()),
+            Value::Arr(items) => {
+                serde_json::Value::Array(items.iter().map(|item| item.json(names)).collect())
+            }
+            Value::Obj(obj) => serde_json::Value::Object(
+                obj.fields
+                    .iter()
+                    .map(|(name, value)| (names.text(*name).to_string(), value.json(names)))
+                    .collect(),
+            ),
+            Value::Fn(_) => serde_json::Value::String("<function>".into()),
+            Value::Lib(_) => serde_json::Value::String("<library>".into()),
+        }
+    }
+}
+
+/// Code an engine does not run: what it is, and where.
+#[derive(Debug, Clone)]
+pub struct Unread {
+    pub line: u32,
+    pub what: String,
+}
+
+impl fmt::Display for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.what)
+    }
+}

@@ -1,0 +1,439 @@
+//! Reads a model's TypeScript with oxc and lowers what it declares.
+//!
+//! oxc parses the file. The tree is taken as ESTree, which is the same shape
+//! whatever version of oxc wrote it, and each handler is lowered once to
+//! `ir`. Nothing after this file looks at the source.
+
+use crate::ir::*;
+use oxc_allocator::Allocator;
+use oxc_parser::Parser;
+use oxc_span::SourceType;
+use rustc_hash::FxHashMap;
+use serde_json::Value as Json;
+use std::sync::Arc;
+
+/// What a class of the model is, by what it extends: `Domain.Aggregate(...)` and so on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Aggregate,
+    Event,
+    Command,
+    Rejection,
+    Policy,
+    Saga,
+    Model,
+    Other,
+}
+
+pub struct Declared {
+    pub kind: Kind,
+    /// The name the declaration gives it: `Domain.Event("Opened", ...)`.
+    pub tag: Sym,
+    /// The object it was declared with, lowered: an aggregate's holds `decide` and `evolve`.
+    pub definition: Option<Expr>,
+}
+
+/// One file of a model, lowered.
+pub struct Module {
+    pub classes: FxHashMap<Sym, Declared>,
+    /// The module's own functions and values, by name: `const total = (amounts) => ...`.
+    pub consts: Vec<(Sym, Expr)>,
+    /// What each policy and saga is built with: the argument of `toLayer`.
+    pub layers: FxHashMap<Sym, Expr>,
+    pub unread: Vec<Unread>,
+}
+
+struct Lowering<'a> {
+    names: &'a mut Names,
+    source: &'a str,
+    unread: Vec<Unread>,
+}
+
+fn kind_of(name: &str) -> Kind {
+    match name {
+        "Aggregate" => Kind::Aggregate,
+        "Event" => Kind::Event,
+        "Command" => Kind::Command,
+        "Rejection" => Kind::Rejection,
+        "Policy" => Kind::Policy,
+        "Saga" => Kind::Saga,
+        "Model" => Kind::Model,
+        _ => Kind::Other,
+    }
+}
+
+pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, String> {
+    let allocator = Allocator::default();
+    let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if parsed.fatal_error || parsed.diagnostics.has_errors() {
+        return Err(format!(
+            "{path} does not parse: {}",
+            parsed
+                .diagnostics
+                .errors()
+                .next()
+                .map(|error| error.to_string())
+                .unwrap_or_default()
+        ));
+    }
+    let tree: Json = serde_json::from_str(&parsed.program.to_estree_json(true, true))
+        .map_err(|error| error.to_string())?;
+    let mut lowering = Lowering {
+        names,
+        source,
+        unread: Vec::new(),
+    };
+    let mut module = Module {
+        classes: FxHashMap::default(),
+        consts: Vec::new(),
+        layers: FxHashMap::default(),
+        unread: Vec::new(),
+    };
+    for statement in tree["body"].as_array().into_iter().flatten() {
+        let declaration = if statement["type"] == "ExportNamedDeclaration" {
+            &statement["declaration"]
+        } else {
+            statement
+        };
+        match declaration["type"].as_str() {
+            Some("ClassDeclaration") => {
+                let Some(name) = declaration["id"]["name"].as_str() else {
+                    continue;
+                };
+                let call = &declaration["superClass"];
+                // `Domain.Kind(tag, definition)`, or `Domain.Decision(Command, definition)`.
+                let kind = call["callee"]["property"]["name"]
+                    .as_str()
+                    .map(kind_of)
+                    .unwrap_or(Kind::Other);
+                let arguments = call["arguments"].as_array();
+                let tag = arguments
+                    .and_then(|list| list.first())
+                    .and_then(|first| first["value"].as_str())
+                    .unwrap_or(name);
+                let definition = match kind {
+                    Kind::Aggregate | Kind::Model => arguments
+                        .and_then(|list| list.get(1))
+                        .map(|node| lowering.expr(node)),
+                    _ => None,
+                };
+                let sym = lowering.names.of(name);
+                let tag = lowering.names.of(tag);
+                module.classes.insert(
+                    sym,
+                    Declared {
+                        kind,
+                        tag,
+                        definition,
+                    },
+                );
+            }
+            Some("VariableDeclaration") => {
+                for declarator in declaration["declarations"].as_array().into_iter().flatten() {
+                    let Some(name) = declarator["id"]["name"].as_str() else {
+                        continue;
+                    };
+                    let init = &declarator["init"];
+                    // `Policy.toLayer(...)`: what the policy or saga is built with.
+                    if init["type"] == "CallExpression" && init["callee"]["property"]["name"] == "toLayer" {
+                        if let (Some(of), Some(argument)) = (
+                            init["callee"]["object"]["name"].as_str(),
+                            init["arguments"].as_array().and_then(|list| list.first()),
+                        ) {
+                            let of = lowering.names.of(of);
+                            let lowered = lowering.expr(argument);
+                            module.layers.insert(of, lowered);
+                        }
+                        continue;
+                    }
+                    // A function of the module, or a plain value: what handlers call by name.
+                    if matches!(
+                        init["type"].as_str(),
+                        Some("ArrowFunctionExpression" | "FunctionExpression" | "Literal")
+                    ) {
+                        let sym = lowering.names.of(name);
+                        let lowered = lowering.expr(init);
+                        module.consts.push((sym, lowered));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    module.unread = lowering.unread;
+    Ok(module)
+}
+
+impl Lowering<'_> {
+    fn line(&self, node: &Json) -> u32 {
+        let start = node["start"].as_u64().unwrap_or(0) as usize;
+        1 + self.source.as_bytes()[..start.min(self.source.len())]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count() as u32
+    }
+
+    fn no(&mut self, node: &Json, what: &str) -> Expr {
+        let line = self.line(node);
+        self.unread.push(Unread {
+            line,
+            what: what.to_string(),
+        });
+        Expr::Lit(Value::Undef)
+    }
+
+    fn key(&mut self, node: &Json) -> Sym {
+        let text = node["name"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| match &node["value"] {
+                Json::String(text) => text.clone(),
+                other => other.to_string(),
+            });
+        self.names.of(&text)
+    }
+
+    fn pattern(&mut self, node: &Json) -> Pattern {
+        match node["type"].as_str() {
+            Some("Identifier") => Pattern::Name(self.names.of(node["name"].as_str().unwrap_or(""))),
+            Some("ObjectPattern") => Pattern::Object(
+                node["properties"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|property| (self.key(&property["key"]), self.pattern(&property["value"])))
+                    .collect(),
+            ),
+            // A parameter with a type and nothing else is its name.
+            Some("TSParameterProperty") => self.pattern(&node["parameter"]),
+            _ => {
+                let line = self.line(node);
+                self.unread.push(Unread {
+                    line,
+                    what: "a pattern other than a name or an object of names".into(),
+                });
+                Pattern::Ignore
+            }
+        }
+    }
+
+    fn function(&mut self, node: &Json) -> Arc<Function> {
+        let params = node["params"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|param| self.pattern(param))
+            .collect();
+        let body = &node["body"];
+        let body = if body["type"] == "BlockStatement" {
+            Body::Block(self.block(body))
+        } else {
+            Body::Expr(self.expr(body))
+        };
+        Arc::new(Function {
+            params,
+            body,
+            generator: node["generator"] == true,
+        })
+    }
+
+    fn block(&mut self, node: &Json) -> Vec<Stmt> {
+        node["body"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|statement| self.stmt(statement))
+            .collect()
+    }
+
+    fn stmt(&mut self, node: &Json) -> Vec<Stmt> {
+        match node["type"].as_str() {
+            Some("VariableDeclaration") => node["declarations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|declarator| {
+                    let pattern = self.pattern(&declarator["id"]);
+                    Stmt::Let(pattern, self.expr(&declarator["init"]))
+                })
+                .collect(),
+            Some("ExpressionStatement") => vec![Stmt::Expr(self.expr(&node["expression"]))],
+            Some("ReturnStatement") => {
+                let argument = &node["argument"];
+                vec![Stmt::Return(if argument.is_null() {
+                    None
+                } else {
+                    Some(self.expr(argument))
+                })]
+            }
+            Some("IfStatement") => {
+                let test = self.expr(&node["test"]);
+                let then = self.branch(&node["consequent"]);
+                let otherwise = if node["alternate"].is_null() {
+                    Vec::new()
+                } else {
+                    self.branch(&node["alternate"])
+                };
+                vec![Stmt::If(test, then, otherwise)]
+            }
+            Some("BlockStatement") => self.block(node),
+            Some("EmptyStatement") => Vec::new(),
+            other => {
+                let what = format!("a statement the engine does not run: {}", other.unwrap_or("?"));
+                vec![Stmt::Expr(self.no(node, &what))]
+            }
+        }
+    }
+
+    fn branch(&mut self, node: &Json) -> Vec<Stmt> {
+        if node["type"] == "BlockStatement" {
+            self.block(node)
+        } else {
+            self.stmt(node)
+        }
+    }
+
+    fn list(&mut self, nodes: &Json) -> Vec<Expr> {
+        nodes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|node| self.expr(node))
+            .collect()
+    }
+
+    fn expr(&mut self, node: &Json) -> Expr {
+        match node["type"].as_str() {
+            Some("Literal") => match &node["value"] {
+                Json::String(text) => Expr::Lit(Value::str(text)),
+                Json::Bool(value) => Expr::Lit(Value::Bool(*value)),
+                Json::Number(number) => Expr::Lit(Value::Num(number.as_f64().unwrap_or(f64::NAN))),
+                Json::Null if node["raw"] == "null" => Expr::Lit(Value::Null),
+                _ => self.no(node, "a literal that is no text, number, boolean or null"),
+            },
+            Some("TemplateLiteral") if node["expressions"].as_array().is_some_and(Vec::is_empty) => {
+                Expr::Lit(Value::str(
+                    node["quasis"][0]["value"]["cooked"].as_str().unwrap_or(""),
+                ))
+            }
+            Some("Identifier") => {
+                let name = node["name"].as_str().unwrap_or("");
+                if name == "undefined" {
+                    return Expr::Lit(Value::Undef);
+                }
+                Expr::Var(self.names.of(name), self.line(node))
+            }
+            Some("ArrayExpression") => Expr::Array(
+                node["elements"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|element| {
+                        if element["type"] == "SpreadElement" {
+                            Item::Spread(self.expr(&element["argument"]))
+                        } else {
+                            Item::One(self.expr(element))
+                        }
+                    })
+                    .collect(),
+            ),
+            Some("ObjectExpression") => Expr::Object(
+                node["properties"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|property| {
+                        if property["type"] == "SpreadElement" {
+                            Field::Spread(self.expr(&property["argument"]))
+                        } else if property["computed"] == true {
+                            let unread = self.no(property, "a key that is computed");
+                            Field::Spread(unread)
+                        } else {
+                            let key = self.key(&property["key"]);
+                            Field::One(key, self.expr(&property["value"]))
+                        }
+                    })
+                    .collect(),
+            ),
+            Some("ArrowFunctionExpression" | "FunctionExpression") => Expr::Function(self.function(node)),
+            Some("ConditionalExpression") => Expr::Cond(
+                Box::new(self.expr(&node["test"])),
+                Box::new(self.expr(&node["consequent"])),
+                Box::new(self.expr(&node["alternate"])),
+            ),
+            Some("LogicalExpression") => {
+                let left = Box::new(self.expr(&node["left"]));
+                let right = Box::new(self.expr(&node["right"]));
+                match node["operator"].as_str() {
+                    Some("&&") => Expr::And(left, right),
+                    Some("||") => Expr::Or(left, right),
+                    _ => Expr::Coalesce(left, right),
+                }
+            }
+            Some("BinaryExpression") => {
+                let operator = match node["operator"].as_str() {
+                    Some("===" | "==") => Binary::Eq,
+                    Some("!==" | "!=") => Binary::Ne,
+                    Some("<") => Binary::Lt,
+                    Some("<=") => Binary::Le,
+                    Some(">") => Binary::Gt,
+                    Some(">=") => Binary::Ge,
+                    Some("+") => Binary::Add,
+                    Some("-") => Binary::Sub,
+                    Some("*") => Binary::Mul,
+                    Some("/") => Binary::Div,
+                    Some("%") => Binary::Rem,
+                    other => {
+                        let what = format!("the operator {}", other.unwrap_or("?"));
+                        return self.no(node, &what);
+                    }
+                };
+                Expr::Binary(
+                    operator,
+                    Box::new(self.expr(&node["left"])),
+                    Box::new(self.expr(&node["right"])),
+                )
+            }
+            Some("UnaryExpression") => match node["operator"].as_str() {
+                Some("!") => Expr::Not(Box::new(self.expr(&node["argument"]))),
+                Some("-") => Expr::Neg(Box::new(self.expr(&node["argument"]))),
+                Some("+") => self.expr(&node["argument"]),
+                Some("void") => Expr::Lit(Value::Undef),
+                other => {
+                    let what = format!("the operator {}", other.unwrap_or("?"));
+                    self.no(node, &what)
+                }
+            },
+            Some("MemberExpression") => {
+                let object = Box::new(self.expr(&node["object"]));
+                if node["computed"] == true {
+                    Expr::Index(object, Box::new(self.expr(&node["property"])))
+                } else {
+                    Expr::Member(object, self.key(&node["property"]))
+                }
+            }
+            Some("ChainExpression" | "ParenthesizedExpression") => self.expr(&node["expression"]),
+            Some("TSAsExpression" | "TSSatisfiesExpression" | "TSNonNullExpression" | "TSTypeAssertion") => {
+                self.expr(&node["expression"])
+            }
+            Some("CallExpression") => {
+                let line = self.line(node);
+                Expr::Call(
+                    Box::new(self.expr(&node["callee"])),
+                    self.list(&node["arguments"]),
+                    line,
+                )
+            }
+            Some("NewExpression") => match node["callee"]["name"].as_str() {
+                Some(name) => Expr::New(self.names.of(name), self.list(&node["arguments"])),
+                None => self.no(node, "new of something that is not a class by name"),
+            },
+            Some("YieldExpression") => Expr::Yield(Box::new(self.expr(&node["argument"]))),
+            other => {
+                let what = format!("an expression the engine does not run: {}", other.unwrap_or("?"));
+                self.no(node, &what)
+            }
+        }
+    }
+}

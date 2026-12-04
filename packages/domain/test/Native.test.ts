@@ -1,0 +1,93 @@
+import * as Native from "@alchemy.run/domain/Native";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
+import { Rush, RushApi } from "./fixtures/Rush.model.ts";
+
+// The engine in `crates/formal-effect`: it reads the model's file itself, and is started
+// once with what only the loaded model knows.
+
+const scope = { ids: ["a", "b"], numbers: [1, 2, 60] };
+
+it.effect(
+  "the native engine reaches every model three commands leave, and breaks no rule that holds",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Kitty, {
+        source: new URL("./fixtures/Kitty.model.ts", import.meta.url),
+        apis: [KittyApi],
+        depth: 3,
+        scope,
+      });
+      expect(report.complete).toBe(true);
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.states).toBeGreaterThan(100);
+      expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+        ["PurseNeverOverdrawn", "checked"],
+        ["PurseClosedEmpty", "checked"],
+        ["PurseHoldsWhatCameIn", "checked"],
+        ["PurseClosedCount", "checked"],
+        ["PurseDrawsNoMoreThanFills", "checked"],
+      ]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "it lands a caller's command between the two a policy sends",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Rush, {
+        source: new URL("./fixtures/Rush.model.ts", import.meta.url),
+        apis: [RushApi],
+        depth: 3,
+        scope,
+      });
+      const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
+      // A caller finishes the order before the policy has drawn for it.
+      expect(rules.OrderDoneWasDrawn).toMatchObject({ standing: "broken" });
+      expect(rules.OrderDoneWasDrawn!.trace!.map((step) => step.split(" ")[0])).toEqual([
+        "AskOrder",
+        "",
+        "FinishOrder",
+        "",
+      ]);
+      // A caller hurries the order after it is asked and before the policy finishes it.
+      expect(rules.NoOrderDoneInAHurry).toMatchObject({ standing: "broken" });
+      // What every command keeps is kept wherever anything lands.
+      expect(rules.DepotNeverOverdrawn).toMatchObject({ standing: "checked" });
+      expect(rules.DepotHoldsWhatCameIn).toMatchObject({ standing: "checked" });
+    }),
+  60_000,
+);
+
+it.effect(
+  "two commands are too few for a hurry to land in between",
+  () =>
+    Effect.gen(function* () {
+      // The depot has to be opened, the order asked, and then hurried.
+      const report = yield* Native.check(Rush, {
+        source: new URL("./fixtures/Rush.model.ts", import.meta.url),
+        apis: [RushApi],
+        depth: 2,
+        scope,
+      });
+      const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
+      expect(rules.NoOrderDoneInAHurry).toMatchObject({ standing: "checked" });
+    }),
+  60_000,
+);
+
+it.effect(
+  "an engine nobody built is refused by name",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Native.check(Kitty, {
+        source: new URL("./fixtures/Kitty.model.ts", import.meta.url),
+        apis: [KittyApi],
+        engine: "abacus",
+      }).pipe(Effect.flip);
+      expect(failed.reason).toBe("no engine is named abacus: there is explicit");
+    }),
+  60_000,
+);
