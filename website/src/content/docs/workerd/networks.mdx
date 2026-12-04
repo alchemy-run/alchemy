@@ -5,7 +5,7 @@ description: The two ports of a workerd instance — the one that serves a Worke
 
 import Boundaries from "../../../components/diagrams/Boundaries.astro";
 
-An instance listens on two kinds of port. Each Worker has a port of its own, which serves its requests. One more, port 7000, is where the instances of a pool reach each other.
+An instance listens on two kinds of port. Each Worker has a port of its own, which serves its requests, and so does the pool's admin Worker, which a deploy applies [D1 migrations](/workerd/d1#how-a-deploy-reaches-the-database) through. One more, port 7000, is where the instances of a pool reach each other.
 
 <Boundaries
   nodes={[

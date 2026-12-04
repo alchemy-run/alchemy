@@ -79,6 +79,21 @@ export interface Database extends Resource<
  * const users = yield* sql`SELECT id, name FROM users`;
  * ```
  *
+ * ### Migrations
+ * **Example:** Applying a directory of SQL files on deploy
+ * ```typescript
+ * const db = yield* Workerd.D1.QueryDatabase(
+ *   yield* Workerd.D1.Database("App", { migrations: "./migrations" }),
+ * );
+ * ```
+ *
+ * **Example:** Keeping the history in a table of your own
+ * ```typescript
+ * const App = Workerd.D1.Database("App", {
+ *   migrations: { dir: "./migrations", table: "schema_migrations" },
+ * });
+ * ```
+ *
  * @resource
  * @product D1
  * @category Storage & Databases

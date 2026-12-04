@@ -48,7 +48,7 @@ Jurisdictions and location hints have no effect: an object runs on whichever ins
 
 ## KV, D1, R2 and Queues
 
-KV reads return the latest write, with no propagation delay. D1 applies no migrations, has no read replicas and no Time Travel. R2 has no S3 endpoint and no event notifications. A queue's consumer is a Worker of the same pool.
+KV reads return the latest write, with no propagation delay. D1 has no read replicas and no Time Travel, and its [migrations](/workerd/d1#apply-migrations) run through the pool, since workerd has no API for them. R2 has no S3 endpoint and no event notifications. A queue's consumer is a Worker of the same pool.
 
 ## Rate limits
 

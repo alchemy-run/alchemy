@@ -66,11 +66,29 @@ yield* db.batch([
 ]);
 ```
 
-## Create the schema
+## Apply migrations
 
-workerd applies no migrations to a D1 database, and has no API to run SQL on one from outside. Create the schema from the Worker, with statements that are safe to run again, as the example above does.
+Point `migrations` at a directory of SQL files, and yield the database where the Worker binds it:
 
-A Durable Object's own database does have migrations: see [Durable Objects](/workerd/durable-objects#apply-migrations).
+```typescript title="src/api.ts"
+const db = yield* Workerd.D1.QueryDatabase(
+  yield* Workerd.D1.Database("App", { migrations: "./migrations" }),
+);
+```
+
+A deploy applies the files that haven't run yet, in order, each in one transaction, and records them in the database's `__alchemy_migrations` table. A file that was applied can't be edited or removed: add a new one. See [SQL migrations](/sql/effect-sql/migrations) for the layouts the directory can have.
+
+## How a deploy reaches the database
+
+workerd has no API to run SQL on a D1 database from outside the cluster. So each pool runs one more Worker beside yours, an admin Worker on a port of its own, and the deploy sends the migrations to it once the pool's instances are rolled out.
+
+The admin Worker reaches only the databases that declared `migrations`, and answers only a request that carries the pool's admin token: 32 random bytes the pool creates, which its instances read as a secret.
+
+The deploy has to reach that port. It can wherever a Worker's `url` is reachable from the machine that deploys: a Docker swarm's published ports, or an internet-facing load balancer on AWS. A Kubernetes pool behind a `ClusterIP` Service, or an AWS pool with `scheme: "internal"`, needs the deploy to run inside that network.
+
+Your new code can serve requests for a moment before its migrations have run, while the instances roll out. Write a release so it works on the schema from before it.
+
+A Durable Object's own database has migrations too: see [Durable Objects](/workerd/durable-objects#apply-migrations).
 
 ## Limits
 
