@@ -160,6 +160,8 @@ export const ExpressRouteCircuitPeeringProvider = () => {
   const base = networkProvider<ExpressRouteCircuitPeering>()({
     label: "ExpressRoute circuit peering",
     nameAttr: "peeringName",
+    // Peering updates take ~5 minutes and deletes run past 5 minutes.
+    slow: true,
     parents: ["circuit"],
     tracked: false,
     immutable: (news, output) =>

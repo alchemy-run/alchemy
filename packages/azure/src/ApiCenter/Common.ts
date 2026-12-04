@@ -6,6 +6,7 @@ import type { Input } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import {
+  deleteUntilGone,
   ensureRegistered,
   ignoreNotFound,
   orUndefinedIfNotFound,
@@ -13,7 +14,6 @@ import {
   type ProvisioningTimedOut,
   stackAndStage,
   waitForProvisioned,
-  waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
 
@@ -234,11 +234,12 @@ export const entityLifecycle = <P extends object, A extends object, K extends En
     delete: Effect.fn(function* ({ output }: { output: A }) {
       const { subscriptionId } = yield* AzureEnvironment.current;
       const key = spec.keyOfAttrs(output);
-      yield* ignoreNotFound(spec.remove(subscriptionId, key));
-      yield* waitUntilGone(spec.label(key), get(subscriptionId, key), {
-        interval: "2 seconds",
-        times: 30,
-      });
+      yield* deleteUntilGone(
+        spec.label(key),
+        ignoreNotFound(spec.remove(subscriptionId, key)),
+        get(subscriptionId, key),
+        { interval: "3 seconds", times: 40 },
+      );
     }),
 
     nuke: { dependsOn: ["Azure.ApiCenter.Service"] },

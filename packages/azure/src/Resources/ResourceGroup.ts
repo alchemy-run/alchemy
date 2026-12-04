@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import {
   collectAll,
+  deleteUntilGone,
   desiredTags,
   hasAnyAlchemyTag,
   ignoreNotFound,
@@ -18,7 +19,6 @@ import {
   tagsDiffer,
   userTags,
   waitForProvisioned,
-  waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -442,16 +442,18 @@ export const ResourceGroupProvider = () =>
         }
         yield* requireEmpty(subscriptionId, name);
       }
-      yield* ignoreNotFound(
-        resources.DeleteResourceGroup({
-          subscriptionId,
-          resourceGroupName: name,
-        }),
+      // Deleting a group deletes its contents, which can take over ten
+      // minutes (a Notification Hubs namespace held one past five).
+      yield* deleteUntilGone(
+        `resource group ${name}`,
+        ignoreNotFound(
+          resources.DeleteResourceGroup({
+            subscriptionId,
+            resourceGroupName: name,
+          }),
+        ),
+        getGroup(subscriptionId, name),
+        { interval: "10 seconds", times: 90, resendEvery: 18 },
       );
-      // Deleting a group deletes its contents, which can take minutes.
-      yield* waitUntilGone(`resource group ${name}`, getGroup(subscriptionId, name), {
-        interval: "5 seconds",
-        times: 60,
-      });
     }),
   });

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import {
+  deleteUntilGone,
   desiredTags,
   ensureRegistered,
   ignoreNotFound,
@@ -13,7 +14,6 @@ import {
   tagsDiffer,
   userTags,
   waitForProvisioned,
-  waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -257,16 +257,16 @@ export const UserProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       const { subscriptionId } = yield* AzureEnvironment.current;
-      yield* ignoreNotFound(
-        devtestlabs.DeleteUser({
-          subscriptionId,
-          resourceGroupName: output.resourceGroup,
-          labName: output.lab,
-          name: output.userName,
-        }),
-      );
-      yield* waitUntilGone(
+      yield* deleteUntilGone(
         `lab user ${output.userName}`,
+        ignoreNotFound(
+          devtestlabs.DeleteUser({
+            subscriptionId,
+            resourceGroupName: output.resourceGroup,
+            labName: output.lab,
+            name: output.userName,
+          }),
+        ),
         getUser(subscriptionId, output.resourceGroup, output.lab, output.userName),
         { interval: "5 seconds", times: 60 },
       );

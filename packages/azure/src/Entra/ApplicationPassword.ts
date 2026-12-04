@@ -295,11 +295,14 @@ export const ApplicationPasswordProvider = () =>
         return found === undefined ? ("gone" as const) : ("pending" as const);
       }).pipe(
         // Graph intermittently fails tenant reads ("Unable to read the
-        // company information from the directory").
+        // company information from the directory"), and answers concurrent
+        // writes to the tenant with `DirectoryConcurrencyViolation` for tens
+        // of seconds while other stacks change applications.
         Effect.retry({
-          while: (e) => e._tag === "DirectoryObjectNotFound",
+          while: (e) =>
+            e._tag === "DirectoryObjectNotFound" || e._tag === "DirectoryConcurrencyViolation",
           schedule: Schedule.spaced("5 seconds"),
-          times: 6,
+          times: 12,
         }),
       );
       const last = yield* removeOnce.pipe(

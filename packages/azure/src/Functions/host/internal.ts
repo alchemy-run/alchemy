@@ -339,6 +339,13 @@ export const deployPackage = (options: {
           schedule: Schedule.spaced("10 seconds"),
           times: 12,
         }),
+        // A new app's storage role takes minutes to reach the deployment
+        // service, which rejects the upload with a 403 until it does.
+        Effect.retry({
+          while: (e) => e._tag === "KuduDeploymentStorageForbidden",
+          schedule: Schedule.spaced("10 seconds"),
+          times: 24,
+        }),
       );
     const latest = yield* orUndefinedIfNotFound(kudu.GetLatestDeployment({ scmHostName })).pipe(
       Effect.repeat({

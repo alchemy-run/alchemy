@@ -219,6 +219,39 @@ export const waitUntilGone = <A, E, R>(
 };
 
 /**
+ * Delete a resource and wait until it is gone, re-sending the delete while
+ * it is still readable. Some resource providers accept a DELETE and then
+ * drop it (a DevTest Labs user stayed for 5 minutes until a second DELETE
+ * removed it in 27 seconds), and some answer a read with 404 right after
+ * the DELETE and then serve the resource again (an API Center definition),
+ * so "gone" counts only when two reads in a row agree.
+ */
+export const deleteUntilGone = <A, E1, R1, E2, R2>(
+  resource: string,
+  remove: Effect.Effect<unknown, E1, R1>,
+  get: Effect.Effect<A | undefined, E2, R2>,
+  budget: WaitBudget & {
+    /** Polls between re-sent deletes. @default 6 */
+    readonly resendEvery?: number;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const times = budget.times ?? 40;
+    const resendEvery = budget.resendEvery ?? 6;
+    let goneInARow = 0;
+    for (let poll = 0; poll < times; poll++) {
+      if (poll % resendEvery === 0 && goneInARow === 0) yield* remove;
+      if (poll > 0) yield* Effect.sleep(budget.interval ?? "3 seconds");
+      goneInARow = (yield* get) === undefined ? goneInARow + 1 : 0;
+      if (goneInARow >= 2) return;
+    }
+    return yield* new DeleteTimedOut({
+      resource,
+      message: `${resource} still exists after ${times} polls`,
+    });
+  });
+
+/**
  * Every item of a paginated ARM list, following `nextLink` across pages.
  * Returns the `{ value }` shape of a single list page so callers read
  * `page.value` as before.
