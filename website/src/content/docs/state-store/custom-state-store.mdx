@@ -327,6 +327,96 @@ const service: StateService = {
 };
 ```
 
+## Hold the deployment run
+
+`getDeploymentRun` and `setDeploymentRun` are optional. A store that
+has them keeps the [deployment run](/state-store/deployment-run) of
+each stage: the record of the repository, commit and CI run that last
+deployed it. Alchemy calls `setDeploymentRun` after each full
+successful deploy. On a store without the method it writes no record,
+and the deploy works as before.
+
+The record is not a resource and not part of the stack output, so it
+gets a table of its own:
+
+```diff lang="typescript"
+// src/postgres-state.ts
+import {
+  State,
+  StateStoreError,
++  decodeDeploymentRun,
+  encodeState,
+  reviveState,
+  type StateService,
+} from "alchemy/State";
+
+// ... next to the first `create table` ...
++    yield* Effect.promise(
++      () => sql`
++        create table if not exists alchemy_deployment_run (
++          stack text not null,
++          stage text not null,
++          value text not null,
++          primary key (stack, stage)
++        )
++      `,
++    );
+
+const service: StateService = {
+  // ...
+
++  getDeploymentRun: ({ stack, stage }) =>
++    run(
++      () => sql<{ value: string }[]>`
++        select value from alchemy_deployment_run
++        where stack = ${stack} and stage = ${stage}
++      `,
++    ).pipe(
++      Effect.map((rows) =>
++        rows.length === 0
++          ? undefined
++          : decodeDeploymentRun(JSON.parse(rows[0].value)),
++      ),
++    ),
++
++  setDeploymentRun: ({ stack, stage, value }) =>
++    run(
++      () => sql`
++        insert into alchemy_deployment_run (stack, stage, value)
++        values (${stack}, ${stage}, ${JSON.stringify(value)})
++        on conflict (stack, stage)
++        do update set value = excluded.value
++      `,
++    ).pipe(Effect.asVoid),
+
+  deleteStack: ({ stack, stage }) =>
+-    run(() =>
+-      stage === undefined
+-        ? sql`delete from alchemy_state where stack = ${stack}`
+-        : sql`delete from alchemy_state where stack = ${stack} and stage = ${stage}`,
+-    ).pipe(Effect.asVoid),
++    run(async () => {
++      if (stage === undefined) {
++        await sql`delete from alchemy_deployment_run where stack = ${stack}`;
++        await sql`delete from alchemy_state where stack = ${stack}`;
++      } else {
++        await sql`delete from alchemy_deployment_run where stack = ${stack} and stage = ${stage}`;
++        await sql`delete from alchemy_state where stack = ${stack} and stage = ${stage}`;
++      }
++    }),
+};
+```
+
+Three rules for any backend:
+
+- **Store the value as you get it, and decode it on read.**
+  `decodeDeploymentRun` drops the fields this version does not know
+  and returns `undefined` for a value that is no record. A store that
+  validates on write would lose the fields a later version adds.
+- **`deleteStack` removes it.** A destroyed stage has no record.
+- **`list`, `get` and `getOutput` never return it.** Alchemy reads
+  every FQN that `list` returns as a resource.
+
 ## Plug it into a stack
 
 Pass your layer as the `state` option, exactly like the built-in

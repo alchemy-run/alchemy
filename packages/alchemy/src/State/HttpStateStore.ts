@@ -8,6 +8,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { profileCommandHint } from "../Util/interactive.ts";
+import { decodeDeploymentRun } from "./DeploymentRun.ts";
 import { StateApi, StateStoreFailure } from "./HttpStateApi.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
 import {
@@ -214,9 +215,33 @@ export const makeHttpStateStore = ({ url, authToken, transformClient, id }: Http
           ),
           Effect.map(() => request.value),
         ),
+      getDeploymentRun: (request) =>
+        state
+          .getDeploymentRun({ params: { stack: request.stack, stage: request.stage } })
+          .pipe(withoutRunRoute, mapStateStoreError, Effect.map(decodeDeploymentRun)),
+      setDeploymentRun: (request) =>
+        state
+          .setDeploymentRun({
+            params: { stack: request.stack, stage: request.stage },
+            payload: request.value,
+          })
+          .pipe(withoutRunRoute, Effect.asVoid, mapStateStoreError),
     };
     return service;
   });
+
+/**
+ * A server from before the deployment run record has no route for it, and
+ * answers 404. That reads as a store that holds no record, not as a failure
+ * to retry: the deploy that writes the record has already used the server.
+ */
+const withoutRunRoute = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
+  eff.pipe(
+    Effect.catchIf(
+      (e) => HttpClientError.isHttpClientError(e) && e.response?.status === 404,
+      () => Effect.undefined,
+    ),
+  );
 
 /**
  * Predicate over an `HttpClientError`-shaped failure that returns `true`

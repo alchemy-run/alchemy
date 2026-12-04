@@ -1,0 +1,204 @@
+---
+title: Deployment Run
+description: The record a stage's state keeps of the run that last deployed it. Repository, commit, ref, pull request and CI run, why each field has its name, and what the record cannot tell you.
+---
+
+After each full successful deploy, Alchemy writes a small record of the
+run into the stage's state: which repository and commit were deployed,
+from which ref and pull request, and by which CI run. A dashboard or a
+script reads it to answer "what is running in `prod`, and where did it
+come from?" without asking the CI system.
+
+```json
+{
+  "version": 1,
+  "recordedAt": "2030-01-02T03:04:05.000Z",
+  "stackFile": "apps/web/alchemy.run.ts",
+  "repository": {
+    "provider": "github",
+    "serverUrl": "https://github.com",
+    "id": "1001",
+    "ownerId": "2002",
+    "name": "acme/web"
+  },
+  "commit": "8c1f4be0a6d1f0c3b7e2a95d4f6b1c2d3e4f5a6b",
+  "ref": "refs/heads/feature",
+  "change": {
+    "id": "42",
+    "url": "https://github.com/acme/web/pull/42",
+    "headCommit": "5d2e9a7c4b1f8e6d3c0a9b8f7e6d5c4b3a2f1e0d"
+  },
+  "ci": {
+    "system": "github-actions",
+    "url": "https://github.com/acme/web/actions/runs/7001/attempts/2"
+  }
+}
+```
+
+A deploy from a laptop writes less:
+
+```json
+{
+  "version": 1,
+  "recordedAt": "2030-01-02T03:04:05.000Z",
+  "stackFile": "apps/web/alchemy.run.ts",
+  "repository": {
+    "provider": "github",
+    "serverUrl": "https://github.com",
+    "name": "acme/web"
+  },
+  "commit": "8c1f4be0a6d1f0c3b7e2a95d4f6b1c2d3e4f5a6b",
+  "ref": "refs/heads/main",
+  "ci": null
+}
+```
+
+The record is on by default and needs no setup. It is kept apart from
+the [stack output](/infrastructure-as-code/references): it is not a key
+of the output, and a stack that returns no output has one too.
+
+## When it is written
+
+- `alchemy deploy` writes it once the whole plan has applied. Its
+  `recordedAt` is the time of that write.
+- A failed deploy does not write it, so the stage keeps the record of
+  the last deploy that succeeded.
+- A deploy of selected resources (`--include`, `--exclude`) does not
+  write it: the stage then holds resources from more than one run.
+- `alchemy destroy` removes it with the rest of the stage.
+
+## Where the values come from
+
+On GitHub Actions (`GITHUB_ACTIONS=true`) the values come from the
+runner's variables and the event payload. The commit is the one checked
+out in the working directory, read with git.
+
+Anywhere else they come from git in the working directory: `HEAD`, the
+branch it points to, and the `origin` remote when it is on github.com.
+No request leaves the machine, so such a record has no repository ids.
+
+A value the run cannot find is left out. The deploy logs one warning
+that names each missing value and why, and then carries on: the record
+never fails a deploy.
+
+## Fields
+
+| Field                | Meaning                                                                                                                   | Why this name and shape                                                                                                                                                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`            | `1`.                                                                                                                      | An integer, not a schema URL: a URL needs a host somebody owns. Readers ignore fields they do not know, so a new field does not raise it. Only a breaking change does.                                                                                                                                              |
+| `recordedAt`         | When the record was written, ISO 8601 in UTC.                                                                             | Not `deployedAt`: a deploy takes minutes and each resource finishes at its own time. The one moment the writer knows is its own write.                                                                                                                                                                              |
+| `stackFile`          | Path of the stack file from the repository root, with `/` separators.                                                     | One repository can hold several stacks, and the stack name alone does not say which file declares it.                                                                                                                                                                                                               |
+| `repository`         | The repository that was deployed.                                                                                         | One object for the five values that describe it. See the next rows.                                                                                                                                                                                                                                                 |
+| `repository.provider` | The software that hosts it, such as `github`. An open string.                                                             | Together with `serverUrl` it replaces one closed list of hosts. `provider` says how to read ids and build links; `serverUrl` says which instance.                                                                                                                                                                   |
+| `repository.serverUrl` | The base URL of the instance, such as `https://github.com`.                                                              | A self-hosted instance has the same `provider` and another `serverUrl`. Ids are unique only inside one instance, so the URL scopes them. A reader builds the repository link as `serverUrl + "/" + name` and hard-codes no host.                                                                                    |
+| `repository.id`      | The id the host gives the repository. An opaque string.                                                                   | A rename or a transfer keeps the id and changes the name. A reader that follows a repository over time compares ids. A string, since not every host uses numbers.                                                                                                                                                   |
+| `repository.ownerId` | The id of the owner at deploy time. An opaque string.                                                                     | It sits next to `id` because a transfer to another owner keeps `id` and changes this one, which is how a reader notices the transfer.                                                                                                                                                                               |
+| `repository.name`    | The full path at deploy time, such as `acme/web`. It can hold more than one `/`.                                          | Kept next to the ids because people read names and links need them. It is the whole path, not `owner` and `name` apart: some hosts nest groups.                                                                                                                                                                     |
+| `commit`             | The full hash that was checked out and deployed.                                                                          | It says what runs. On a pull request a CI job often checks out a merge commit, which is not the head of the branch, so the head has its own field, `change.headCommit`. One field named `headCommit` would claim the head was deployed when it was not.                                                              |
+| `ref`                | The full git ref: `refs/heads/main`, `refs/tags/v1.2.0`, `refs/pull/42/merge`.                                            | Not `branch`: a deploy also runs from a tag or a pull request ref, and a full ref tells a branch `v1` from a tag `v1`. A detached `HEAD` has no ref, and the field is left out.                                                                                                                                      |
+| `change`             | The pull request or merge request that was deployed.                                                                      | Not `pullRequest`: that is one host's word. Others say merge request or change. `change` is the word OpenTelemetry uses for all of them.                                                                                                                                                                            |
+| `change.id`          | The id the repository gives the change, such as `"42"`.                                                                   | A string, since not every host numbers its changes.                                                                                                                                                                                                                                                                 |
+| `change.url`         | The page of the change.                                                                                                   | Left out when the repository is not known.                                                                                                                                                                                                                                                                          |
+| `change.headCommit`  | The head commit of the change.                                                                                            | It differs from `commit` when a merge commit was deployed. A reader that marks a pull request as deployed compares this one.                                                                                                                                                                                        |
+| `ci`                 | The CI run that deployed, or `null` for a deploy run by hand.                                                             | One value instead of a `source` string beside a run URL. With two fields a record can say "by hand" and still carry a run URL. Here a run URL exists only inside a CI system. `ci` is always written, so `null` is a statement, not a gap.                                                                           |
+| `ci.system`          | The CI system, such as `github-actions`, or `unknown` when `CI` is set and the system is not recognised. An open string. | A new system needs no new version.                                                                                                                                                                                                                                                                                  |
+| `ci.url`             | The page of the run.                                                                                                      | It points at the run and its attempt, so a reader opens the logs of this deploy.                                                                                                                                                                                                                                    |
+
+Two choices hold for the whole record.
+
+**Nested camelCase, with OpenTelemetry's words.** The words
+`repository`, `ref`, `change` and `provider` follow OpenTelemetry's
+`vcs` and `cicd` attributes, so the record maps to telemetry without a
+dictionary. The keys are not the dotted attribute names themselves
+(`vcs.ref.head.name`, `cicd.pipeline.run.url.full`): those groups were
+release candidates when the record was designed, a stored record
+outlives a renamed attribute, and dotted keys suit a flat attribute map
+more than a JSON document read with `jq` or a property path.
+
+**Left out, not `null`.** A value that is not known has no key, so a
+reader checks one thing: is the key there. `ci` is the exception, and
+its `null` is a known fact.
+
+## Read it
+
+From an Effect that has the stack's state store:
+
+```typescript
+import { State } from "alchemy/State";
+import * as Effect from "effect/Effect";
+
+const lastRun = Effect.gen(function* () {
+  const state = yield* yield* State;
+  // A store that does not hold the record has no such method.
+  if (state.getDeploymentRun === undefined) return undefined;
+  return yield* state.getDeploymentRun({ stack: "MyApp", stage: "prod" });
+});
+```
+
+From JSON you fetched yourself, `decodeDeploymentRun` checks the shape
+and drops the fields this version does not know. It imports nothing
+from Node, so it runs in a Worker or a browser:
+
+```typescript
+import { decodeDeploymentRun } from "alchemy/State/DeploymentRun";
+
+const run = decodeDeploymentRun(JSON.parse(text));
+if (run?.ci === null) {
+  console.log(`deployed by hand at ${run.recordedAt}`);
+}
+```
+
+## Where each store keeps it
+
+| Store                                                | Where                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Local (`localState()`)                               | `.alchemy/state/{stack}/{stage}/__deployment_run__`, a JSON file                                        |
+| S3 (`AWS.state({ backend: "s3" })`)                  | `{prefix}{stack}/{stage}/__deployment_run__`, a JSON object                                             |
+| Cloud Storage (`GCP.state()`)                        | `{prefix}{stack}/{stage}/__deployment_run__`, a JSON object                                             |
+| Cloudflare (`Cloudflare.state()`)                    | In the stack's Durable Object, encrypted like the rest of the state                                     |
+| HTTP (`makeHttpStateStore`)                          | `GET` and `PUT /state/stacks/{stack}/stages/{stage}/run`                                                |
+| In-memory (`inMemoryState()`)                        | In the process                                                                                          |
+
+The file has no `.json` extension on purpose. Alchemy versions from
+before the record read every other `.json` file of a stage as a
+resource, and they keep working next to a version that writes the
+record.
+
+The record is plain JSON in the file and bucket stores, also when
+[secret encryption](/state-store#encrypting-secrets) is on: it holds no
+secret.
+
+`Cloudflare.state()` needs a store at version 11. A version of Alchemy
+that writes the record asks to upgrade an older store on its first
+deploy, and `--yes` skips the question. In CI it stops and names the
+command to run instead, `alchemy state bootstrap`. Older versions of
+Alchemy refuse an upgraded store, so upgrade every machine and CI job
+that uses the store together.
+
+An HTTP state server from before the record answers 404 on the route.
+The client reads that as "no record", and the deploy succeeds.
+
+## Limits
+
+- **Self-reported and unsigned.** The process that deploys writes the
+  record from its own environment, and anyone who can write the state
+  can write the record. It is not SLSA provenance: it names no artifact
+  digest and carries no signature. Use it to show and to link, not to
+  decide who may do what.
+- **Only a full successful deploy writes it.** After a failed deploy or
+  a deploy of selected resources, the stage can hold resources newer
+  than the record.
+- **A destroy removes it.** A destroyed stage has no history.
+- **One record per stage.** Each deploy overwrites the last one.
+- **A deploy by hand knows less.** It has no repository ids, and it
+  names the repository only when `origin` is on github.com.
+- **Only GitHub Actions is read in full.** Another CI system gives
+  `ci: { "system": "unknown" }` and the values git has.
+- **Not every store holds it yet.** The DynamoDB store (`AWS.state()`),
+  the Postgres store and a custom store without the two methods keep no
+  record, and deploys on them work as before. `alchemy state migrate`
+  from S3 to DynamoDB does not carry it.
+- **The `alchemy state` commands do not show it yet.**
+
+To hold the record in your own store, see
+[Custom State Store](/state-store/custom-state-store#hold-the-deployment-run).

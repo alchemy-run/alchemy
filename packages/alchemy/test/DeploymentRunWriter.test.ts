@@ -1,0 +1,207 @@
+import { expect, layer } from "@alchemy.run/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
+import {
+  currentRunEnvironment,
+  deriveDeploymentRun,
+  type RunEnvironment,
+} from "@/DeploymentRunWriter.ts";
+
+const git = (cwd: string, ...args: string[]) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const out = yield* spawner.string(
+      ChildProcess.make("git", args, {
+        cwd,
+        // Keep the user's global git config, such as commit signing, out of the result.
+        env: { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+        extendEnv: true,
+      }),
+    );
+    return out.trim();
+  });
+
+/** A repository in a temporary directory, on `branch`, with `origin` as its remote. */
+const checkout = (branch: string, origin: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-deployment-run-" });
+    yield* git(root, "init", "-q", "-b", branch);
+    yield* git(root, "remote", "add", "origin", origin);
+    return root;
+  });
+
+const commit = (root: string) =>
+  Effect.gen(function* () {
+    yield* git(
+      root,
+      "-c",
+      "user.name=deploy",
+      "-c",
+      "user.email=",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "first",
+    );
+    return yield* git(root, "rev-parse", "HEAD");
+  });
+
+/** The record of a run in `where`, and the warnings the writer logged for it. */
+const derive = (where: RunEnvironment) => {
+  const warnings: string[] = [];
+  const capture = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Warn") warnings.push(String(message));
+  });
+  return deriveDeploymentRun(where).pipe(
+    Effect.provide(Logger.layer([capture])),
+    Effect.map((run) => ({ run, warnings })),
+  );
+};
+
+const recordedAt = "2030-01-02T03:04:05.000Z";
+
+layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
+  it.effect(
+    "a pull request on GitHub Actions: the checked-out commit, the head branch, the change",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse(recordedAt));
+        const root = yield* checkout("main", "https://github.com/acme/web.git");
+        const checkedOut = yield* commit(root);
+        const app = path.join(root, "apps", "web");
+        yield* fs.makeDirectory(app, { recursive: true });
+        yield* fs.writeFileString(path.join(app, "alchemy.run.ts"), "");
+        const headCommit = "2222222222222222222222222222222222222222";
+        const eventPath = path.join(root, "event.json");
+        yield* fs.writeFileString(
+          eventPath,
+          JSON.stringify({
+            action: "synchronize",
+            pull_request: { number: 42, head: { ref: "feature", sha: headCommit } },
+          }),
+        );
+
+        const { run, warnings } = yield* derive({
+          cwd: app,
+          stackFile: "alchemy.run.ts",
+          env: {
+            CI: "true",
+            GITHUB_ACTIONS: "true",
+            GITHUB_SERVER_URL: "https://github.com",
+            GITHUB_REPOSITORY: "acme/web",
+            GITHUB_REPOSITORY_ID: "1001",
+            GITHUB_REPOSITORY_OWNER_ID: "2002",
+            // The merge commit of the event, which this workflow did not check out.
+            GITHUB_SHA: "3333333333333333333333333333333333333333",
+            GITHUB_REF: "refs/pull/42/merge",
+            GITHUB_HEAD_REF: "feature",
+            GITHUB_EVENT_PATH: eventPath,
+            GITHUB_RUN_ID: "7001",
+            GITHUB_RUN_ATTEMPT: "2",
+          },
+        });
+
+        expect(run).toEqual({
+          version: 1,
+          recordedAt,
+          stackFile: "apps/web/alchemy.run.ts",
+          repository: {
+            provider: "github",
+            serverUrl: "https://github.com",
+            id: "1001",
+            ownerId: "2002",
+            name: "acme/web",
+          },
+          commit: checkedOut,
+          ref: "refs/heads/feature",
+          change: { id: "42", url: "https://github.com/acme/web/pull/42", headCommit },
+          ci: {
+            system: "github-actions",
+            url: "https://github.com/acme/web/actions/runs/7001/attempts/2",
+          },
+        });
+        expect(warnings).toEqual([]);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "a deploy by hand: the repository of the origin remote without ids, and no CI",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(recordedAt));
+        const root = yield* checkout("main", "git@github.com:acme/web.git");
+        const checkedOut = yield* commit(root);
+
+        const { run, warnings } = yield* derive({ cwd: root, env: {} });
+
+        expect(run).toEqual({
+          version: 1,
+          recordedAt,
+          repository: { provider: "github", serverUrl: "https://github.com", name: "acme/web" },
+          commit: checkedOut,
+          ref: "refs/heads/main",
+          ci: null,
+        });
+        expect(warnings).toEqual([]);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "what a run cannot find is left out, with one warning that names it and no remote URL",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(recordedAt));
+        // No commit yet, a stack file that is not there, and a remote on another host.
+        const root = yield* checkout("main", "https://deploy:s3cr3t@git.example/acme/web.git");
+
+        const { run, warnings } = yield* derive({
+          cwd: root,
+          stackFile: "alchemy.run.ts",
+          env: { CI: "1" },
+        });
+
+        expect(run).toEqual({
+          version: 1,
+          recordedAt,
+          ref: "refs/heads/main",
+          ci: { system: "unknown" },
+        });
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain("the stack file (alchemy.run.ts is gone)");
+        expect(warnings[0]).toContain("the repository (the origin remote is not on github.com)");
+        expect(warnings[0]).toContain("the commit (git rev-parse HEAD failed");
+        expect(warnings[0]).not.toContain("s3cr3t");
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "the variables of a run come from its configuration",
+    () =>
+      Effect.gen(function* () {
+        const env = { CI: "true", GITHUB_REF: "refs/heads/main", UNRELATED: "left out" };
+        const where = yield* currentRunEnvironment("alchemy.run.ts").pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        );
+
+        expect(where.stackFile).toBe("alchemy.run.ts");
+        expect(where.env).toMatchObject({ CI: "true", GITHUB_REF: "refs/heads/main" });
+        expect(where.env["GITHUB_ACTIONS"]).toBeUndefined();
+        expect(where.env).not.toHaveProperty("UNRELATED");
+      }),
+    { tags: ["unit", "local"] },
+  );
+});

@@ -31,6 +31,7 @@ import {
   failCredentialsRequired,
   demandPlanCredentials,
 } from "./Auth/Demand.ts";
+import { currentRunEnvironment, deriveDeploymentRun } from "./DeploymentRunWriter.ts";
 import { havePropsChanged, isResolved, stripEffects, stripUnresolved } from "./Diff.ts";
 import { captureEmit, failureMessage, type ApplyEvent, type ApplyStatus } from "./Events.ts";
 import type { Input } from "./Input.ts";
@@ -416,16 +417,26 @@ export const apply = <P extends Plan>(
       return undefined;
     }
 
-    if (plan.selectedFqns !== undefined || !plan.output) {
+    if (plan.selectedFqns !== undefined) {
       return undefined;
     }
 
-    const resolved = yield* Output.evaluate(plan.output, outputs);
+    const resolved = plan.output ? yield* Output.evaluate(plan.output, outputs) : undefined;
 
-    // Persist the stack's evaluated outputs so cross-stack references
-    // (`yield* OtherStack` / `OtherStack.stage.<name>` / `Output.stackRef`)
-    // can read them back out of the state store.
-    yield* state.setOutput({ stack: stackName, stage, value: resolved });
+    if (plan.output) {
+      // Persist the stack's evaluated outputs so cross-stack references
+      // (`yield* OtherStack` / `OtherStack.stage.<name>` / `Output.stackRef`)
+      // can read them back out of the state store.
+      yield* state.setOutput({ stack: stackName, stage, value: resolved });
+    }
+
+    // The record of this deploy is kept apart from the output, so a stack
+    // that returns no output has one too.
+    if (state.setDeploymentRun) {
+      const entrypoint = Option.getOrUndefined(alchemy)?.entrypoint;
+      const value = yield* deriveDeploymentRun(yield* currentRunEnvironment(entrypoint));
+      yield* state.setDeploymentRun({ stack: stackName, stage, value });
+    }
 
     return resolved;
   }).pipe(

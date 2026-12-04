@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { recordStateStoreInit } from "../Telemetry/Metrics.ts";
+import type { DeploymentRun } from "./DeploymentRun.ts";
 import { STATE_STORE_VERSION } from "./HttpStateApi.ts";
 import type { ResourceState } from "./ResourceState.ts";
 import { State, type PersistedState } from "./State.ts";
@@ -21,6 +22,7 @@ export const inMemoryState = (
 export const InMemoryService = (
   state: Record<StackId, Record<StageId, Record<Fqn, ResourceState>>> = {},
   outputs: Record<StackId, Record<StageId, unknown>> = {},
+  runs: Record<StackId, Record<StageId, DeploymentRun>> = {},
 ) =>
   State.of(
     Effect.succeed({
@@ -61,9 +63,11 @@ export const InMemoryService = (
           if (stage === undefined) {
             delete state[stack];
             delete outputs[stack];
+            delete runs[stack];
           } else {
             delete state[stack]?.[stage];
             delete outputs[stack]?.[stage];
+            delete runs[stack]?.[stage];
           }
         }),
       list: ({ stack, stage }: { stack: string; stage: string }) =>
@@ -75,6 +79,21 @@ export const InMemoryService = (
           const stackOutputs = (outputs[stack] ??= {});
           stackOutputs[stage] = value;
           return value;
+        }),
+      getDeploymentRun: ({ stack, stage }: { stack: string; stage: string }) =>
+        Effect.succeed(runs[stack]?.[stage]),
+      setDeploymentRun: ({
+        stack,
+        stage,
+        value,
+      }: {
+        stack: string;
+        stage: string;
+        value: DeploymentRun;
+      }) =>
+        Effect.sync(() => {
+          const stackRuns = (runs[stack] ??= {});
+          stackRuns[stage] = value;
         }),
     }),
   );

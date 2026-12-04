@@ -9,6 +9,7 @@ import { decodeFqn, encodeFqn } from "../FQN.ts";
 import { recordStateStoreInit } from "../Telemetry/Metrics.ts";
 import { writeFileAtomic } from "../Util/AtomicFile.ts";
 import { initialCwd } from "../Util/Node.ts";
+import { decodeDeploymentRunJson, DEPLOYMENT_RUN_FILE } from "./DeploymentRun.ts";
 import { STATE_STORE_VERSION } from "./HttpStateApi.ts";
 import { markStoredInOldForm, State, StateStoreError, type StateService } from "./State.ts";
 import { type SealingScope, stateCodec } from "./StateEncryption.ts";
@@ -102,6 +103,9 @@ export const makeLocalState = () =>
 
     const outputFile = ({ stack, stage }: { stack: string; stage: string }) =>
       path.join(stateDir, stack, stage, `__stack_output__.json`);
+
+    const runFile = ({ stack, stage }: { stack: string; stage: string }) =>
+      path.join(stateDir, stack, stage, DEPLOYMENT_RUN_FILE);
 
     // Write state files atomically so a concurrent `get` (e.g. a parallel
     // test reading shared `.alchemy/state`) never observes a truncated,
@@ -279,6 +283,20 @@ export const makeLocalState = () =>
             ),
           ),
           Effect.map(() => request.value),
+        ),
+      getDeploymentRun: (request) =>
+        checkFormat.pipe(
+          Effect.andThen(fs.readFileString(runFile(request)).pipe(recover)),
+          Effect.map((text) => (text === undefined ? undefined : decodeDeploymentRunJson(text))),
+        ),
+      setDeploymentRun: (request) =>
+        stampFormat.pipe(
+          Effect.andThen(
+            ensure(stageDir(request)).pipe(
+              Effect.andThen(writeAtomic(runFile(request), JSON.stringify(request.value, null, 2))),
+              recover,
+            ),
+          ),
         ),
     };
     return state;

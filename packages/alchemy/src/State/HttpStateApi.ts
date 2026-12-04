@@ -186,6 +186,29 @@ export const SetStackOutput = HttpApiEndpoint.put(
   },
 );
 
+// The record crosses the wire as any JSON, like the output, so a server
+// keeps the fields a newer client adds; the reader decodes it.
+export const GetDeploymentRun = HttpApiEndpoint.get(
+  "getDeploymentRun",
+  "/state/stacks/:stack/stages/:stage/run",
+  {
+    params: StackStage,
+    success: Schema.UndefinedOr(ResourceStateSchema),
+    error: StateStoreFailure,
+  },
+);
+
+export const SetDeploymentRun = HttpApiEndpoint.put(
+  "setDeploymentRun",
+  "/state/stacks/:stack/stages/:stage/run",
+  {
+    params: StackStage,
+    payload: ResourceStateSchema,
+    success: HttpApiSchema.NoContent,
+    error: StateStoreFailure,
+  },
+);
+
 /**
  * Version of the State Store wire / behavioural contract.
  *
@@ -223,6 +246,8 @@ export class StateGroup extends HttpApiGroup.make("state")
   .add(DeleteStack)
   .add(GetStackOutput)
   .add(SetStackOutput)
+  .add(GetDeploymentRun)
+  .add(SetDeploymentRun)
   .middleware(StateAuth) {}
 
 export class VersionGroup extends HttpApiGroup.make("version").add(GetVersion) {}

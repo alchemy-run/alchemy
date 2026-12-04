@@ -6,6 +6,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { decodeFqn, encodeFqn } from "../FQN.ts";
+import { decodeDeploymentRunJson, DEPLOYMENT_RUN_FILE } from "./DeploymentRun.ts";
 import { STATE_STORE_VERSION } from "./HttpStateApi.ts";
 import { StateStoreError, type PersistedState, type StateService } from "./State.ts";
 import { type SealingScope, type StateCodec, stateCodec } from "./StateEncryption.ts";
@@ -26,6 +27,7 @@ import {
  * ```
  * {prefix}{stack}/{stage}/{fqn}.json
  * {prefix}{stack}/{stage}/__stack_output__.json
+ * {prefix}{stack}/{stage}/__deployment_run__
  * {prefix}{stack}/{stage}/__lease__.json
  * ```
  *
@@ -232,6 +234,8 @@ export const makeBucketState = (options: BucketStateOptions) =>
       `${stagePrefix(request)}${encodeFqn(request.fqn)}.json`;
     const outputKey = (request: { stack: string; stage: string }) =>
       `${stagePrefix(request)}${OUTPUT_FILE}`;
+    const runKey = (request: { stack: string; stage: string }) =>
+      `${stagePrefix(request)}${DEPLOYMENT_RUN_FILE}`;
     const leaseKey = (request: { stack: string; stage: string }) =>
       `${stagePrefix(request)}${LEASE_FILE}`;
 
@@ -544,6 +548,25 @@ export const makeBucketState = (options: BucketStateOptions) =>
         guarded(
           request,
           writeJson(request, outputKey(request), request.value).pipe(Effect.as(request.value)),
+        ),
+      getDeploymentRun: (request) =>
+        guarded(
+          request,
+          use((o) => o.read(runKey(request))).pipe(
+            Effect.map((object) =>
+              object === undefined ? undefined : decodeDeploymentRunJson(object.text),
+            ),
+          ),
+        ),
+      setDeploymentRun: (request) =>
+        guarded(
+          request,
+          stampFormat.pipe(
+            Effect.andThen(
+              use((o) => o.write(runKey(request), JSON.stringify(request.value, null, 2))),
+            ),
+            Effect.asVoid,
+          ),
         ),
     };
     return state;

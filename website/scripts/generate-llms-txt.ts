@@ -151,7 +151,9 @@ const SECTIONS: Section[] = [
   },
   {
     heading: "State Store",
-    pages: { slugs: ["state-store/index", "state-store/custom-state-store"] },
+    pages: {
+      slugs: ["state-store/index", "state-store/deployment-run", "state-store/custom-state-store"],
+    },
   },
   {
     heading: "Project structure",

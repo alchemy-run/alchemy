@@ -4,6 +4,7 @@ import { makeObjectMedia } from "@alchemy.run/gcp/Storage/ObjectMedia";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
+import { DEPLOYMENT_RUN_FILE } from "alchemy/State/DeploymentRun";
 import * as Effect from "effect/Effect";
 import {
   current,
@@ -47,7 +48,13 @@ test.provider(
         });
         const objects = new Map<string, string>();
         for (const { name } of listed.items ?? []) {
-          if (name === undefined || name.endsWith("__lease__.json")) continue;
+          // The deployment run is no state object: every deploy writes it again, unsealed.
+          if (
+            name === undefined ||
+            name.endsWith("__lease__.json") ||
+            name.endsWith(DEPLOYMENT_RUN_FILE)
+          )
+            continue;
           objects.set(name, yield* objectText(name));
         }
         return objects;

@@ -49,7 +49,9 @@ export const STATE_STORE_SCRIPT_NAME = DEFAULT_STATE_STORE_NAME;
 // v10: Store calls ride out the Durable Object internal errors that follow a
 // store's first deploy, and an entry under a lost key reads as absent instead
 // of failing the request (#1399).
-export const STATE_STORE_VERSION = 10 as const;
+// v11: each stage holds the record of its last full deploy, read and written
+// at `/state/stacks/:stack/stages/:stage/run`. A v10 Worker has no such route.
+export const STATE_STORE_VERSION = 11 as const;
 
 /**
  * The stack older Alchemy versions deployed the store itself with. Those
@@ -379,6 +381,37 @@ export default Worker(
             Effect.withSpan("state_store.setStackOutput", {
               attributes: {
                 "alchemy.state_store.op": "setStackOutput",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
+        )
+        .handle("getDeploymentRun", ({ params }) =>
+          Effect.suspend(() =>
+            store.getByName(params.stack).getDeploymentRun({ stage: params.stage }),
+          ).pipe(
+            failed("getDeploymentRun"),
+            Effect.withSpan("state_store.getDeploymentRun", {
+              attributes: {
+                "alchemy.state_store.op": "getDeploymentRun",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": params.stage,
+              },
+            }),
+          ),
+        )
+        .handle("setDeploymentRun", ({ params, payload }) =>
+          Effect.suspend(() =>
+            store.getByName(params.stack).setDeploymentRun({ stage: params.stage, value: payload }),
+          ).pipe(
+            Effect.tap(() =>
+              store.getByName(Store.ROOT_DO_NAME).registerStack({ stack: params.stack }),
+            ),
+            failed("setDeploymentRun"),
+            Effect.withSpan("state_store.setDeploymentRun", {
+              attributes: {
+                "alchemy.state_store.op": "setDeploymentRun",
                 "alchemy.state_store.stack": params.stack,
                 "alchemy.state_store.stage": params.stage,
               },

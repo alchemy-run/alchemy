@@ -91,6 +91,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 ## State Store
 
 - [State Store](https://alchemy.run/state-store) — How Alchemy persists resource state between deploys to compute diffs and track infrastructure.
+- [Deployment Run](https://alchemy.run/state-store/deployment-run) — The record a stage's state keeps of the run that last deployed it. Repository, commit, ref, pull request and CI run, why each field has its name, and what the record cannot tell you.
 - [Custom State Store](https://alchemy.run/state-store/custom-state-store) — Build a Postgres-backed Alchemy state store step by step — implement the StateService interface, plug it into a stack, and test it end-to-end.
 
 ## Project structure
