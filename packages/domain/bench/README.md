@@ -25,9 +25,9 @@ It proves:
 
 A model's invariants are proved together, each with the others, and each step has to keep them.
 
-The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. On the bank it runs 15,741 sequences in about twenty seconds.
+The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. A caller's commands land between its reactions, and between a saga's steps, as they can. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. On the bank it does not run out inside its 20,000 sequences, which take about forty seconds: the bank's two rules about each transfer are checked, and not proved.
 
-On the example bank 14 of 16 rules are proved.
+On the example bank 12 of 16 rules are proved.
 
 ## A search holds up to a number of commands
 
@@ -92,26 +92,40 @@ A rule that was proved and that either breaks is a wrong proof, and the run fail
 
 | | |
 | --- | --- |
-| Rules proved, of the 539 that look true in 60 models | 524 (97%) |
+| Rules proved, of the 344 that look true in 40 models | 271 (79%) |
 | Wrong proofs | 0 |
-| Time to verify a model | median 6.8s, longest 17.4s |
+| False rules a search of two commands does not reach | 12 |
+| Time to verify a model | median 10.1s, longest 46.4s |
 
-It began at 43%. What it found is in `test/Sums.test.ts`.
+It began at 43%, and what it found is in `test/Sums.test.ts`.
 
-It has no views, projections, decisions, schedules or external systems yet, and it sends one command at a time: nothing lands between an event and what reacts to it.
+### A command lands between a reaction's commands
+
+A reaction runs some time after the event it reacts to, and the commands it sends land some time apart. A caller's command can land anywhere between. The judge's runs do that: the in-memory platform runs one queued item at a time, and makes each command a policy or a saga sends a turn of its own. The generator writes commands a caller can only send in that gap: cancelling a job, or hurrying one, while it is still asked.
+
+That found 32 rules in 40 models that were proved and are false. Each was proved by taking a command and what reacts to it as one step. Now:
+
+- a rule every command keeps by itself is proved first, and only such rules are assumed after;
+- a rule that only adds things up is proved across a command and what reacts to it, with each instance the step meets again taken as changed where anything else could have changed it;
+- any other rule is proved that way only where all but one of the step's commands land on an instance nothing else can change meanwhile;
+- a search leaves what reacts to a command for after the caller's next one, and stops a saga between its steps.
+
+`test/Between.test.ts` has the runs and the rules.
+
+It has no views, projections, decisions, schedules or external systems yet.
 
 ## Where it stands
 
 | | |
 | --- | --- |
-| Rules proved, of the 31 a proof could be had of | 30 |
-| Rules settled, of 42 | 30 |
+| Rules proved, of the 31 a proof could be had of | 28 |
+| Rules settled, of 42 | 28 |
 | Rules a search broke, as written to | 8 |
-| Rules true, and checked only to a depth | 1 |
+| Rules true, and checked only to a depth | 3 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
-| Reach | 129 of 140 |
+| Reach | 125 of 140 |
 
-The one rule that is true and checked only to a depth is the bank's: no transfer loses money. A deeper search will not close it. It holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in. And it is a sum over every account, so one instance does not stand for all.
+The three are the bank's. Two say each transfer ends: the search of one transfer does not run out with commands landing between its saga's steps. The third says no transfer loses money, and a deeper search will not close it. It holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in. And it is a sum over every account, so one instance does not stand for all.
 
 ## What keeps a merge honest
 
