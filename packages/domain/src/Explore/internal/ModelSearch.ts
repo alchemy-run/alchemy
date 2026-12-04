@@ -1508,7 +1508,7 @@ const amongOthers = Effect.fn(function* (
 const ALONE_DEPTH = 64;
 
 /** The most sequences that search runs before it is given up. */
-const ALONE_BUDGET = 20_000;
+const ALONE_BUDGET = 5_000;
 
 /**
  * Whether a rule of the model has read the events an instance recorded. Until
@@ -3199,7 +3199,7 @@ const searchWith = Effect.fn(function* (
               frame.journal.set(name.value, { _tag: "Success", value: result.success });
               // A saga's next step runs some time after this one: the run stops here, and
               // goes on from what it kept when its turn comes.
-              if (holding && frame.meets) {
+              if (holding && focus !== undefined && frame.meets) {
                 frame.paused = true;
                 return yield* new Value.Rejected({ rejection: SUSPENDED });
               }
@@ -3391,7 +3391,16 @@ const searchWith = Effect.fn(function* (
       let reactions = 0;
       while (sequence.queue.length > 0) {
         // What is left to react may wait for the caller's next command.
-        if (holding && meets(sequence.queue[0]!) && interpreter.current.run.choose(2) === 1) return;
+        // A search to a depth leaves everything that reacts to a command, or nothing: the
+        // caller's next command lands before any of it. One instance searched for a proof
+        // is left at every point, between any two reactions.
+        if (
+          holding &&
+          (focus !== undefined || reactions === 0) &&
+          meets(sequence.queue[0]!) &&
+          interpreter.current.run.choose(2) === 1
+        )
+          return;
         const next = sequence.queue.shift()!;
         if (++reactions > MAX_REACTIONS) {
           sequence.unsettled = true;
@@ -4688,12 +4697,18 @@ const searchWith = Effect.fn(function* (
         strayed = undefined;
         // Every key of a view is one the sequence knows nothing of.
         if (focus) anyModel = [];
-        // One instance among any is searched for a proof: there it is never left out.
+        // One instance among any is searched for a proof: there reactions are left to wait
+        // as often as they can be. A search to a depth leaves them once in a sequence, as
+        // it runs one event twice and one reaction late: the sequences that take two
+        // commands landing early are many, and far fewer rules need them.
         holding =
-          (focus !== undefined || options.faults.reorder) &&
           !ending &&
           !pick &&
-          from.length + 1 < options.depth;
+          from.length + 1 < options.depth &&
+          (focus !== undefined ||
+            (options.faults.reorder &&
+              (from.held?.length ?? 0) === 0 &&
+              !from.trail.some((entry) => entry.behind)));
         const ran = yield* Effect.suspend(() => move(run)).pipe(
           Effect.flatMap(() => drain()),
           Effect.result,
@@ -4967,8 +4982,33 @@ const searchWith = Effect.fn(function* (
     });
 
     /** Each move that can follow a sequence: a caller's command, or a schedule that comes due. */
-    const moves = (from: Open): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => [
+    const moves = (from: Open): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => {
+      // Reactions were left to wait for this command. One on an aggregate none of them
+      // sends to leaves the same model as it would after them, which is a sequence
+      // already run: only a command that can land where they do is sent.
+      const waiting = focus ? undefined : touchedBy(from.held ?? [], from.sagas);
+      return movesOf(from, waiting);
+    };
+    /** The aggregates the reactions left to wait may send to: `undefined` for none waiting, or any. */
+    const touchedBy = (
+      held: ReadonlyArray<Trigger | Resume>,
+      sagasOf?: ReadonlyArray<SagaRun>,
+    ): ReadonlySet<unknown> | undefined => {
+      if (held.length === 0) return undefined;
+      const touched = new Set<unknown>();
+      for (const item of held) {
+        const writes = "resume" in item ? sagasOf?.[item.resume]?.saga.writes : item.policy.writes;
+        if (writes === undefined) return undefined;
+        for (const cls of writes) touched.add(cls);
+      }
+      return touched;
+    };
+    const movesOf = (
+      from: Open,
+      waiting: ReadonlySet<unknown> | undefined,
+    ): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => [
       ...externals.flatMap(({ agg, command }) => {
+        if (waiting && !waiting.has(agg.cls)) return [];
         // Callers send to the one instance alone: a new one first, then that one.
         if (focus && agg !== focus) return [];
         const existing = from.instances.flatMap((instance, index) =>
@@ -4995,7 +5035,12 @@ const searchWith = Effect.fn(function* (
           return apply(agg, index, command, undefined);
         });
       }),
-      ...(focus ? [] : decided).map((decision) => () => applyDecision(decision, undefined, true)),
+      ...(focus ? [] : decided)
+        .filter(
+          (decision) =>
+            !waiting || Object.values(decision.aggs).some((agg) => waiting.has(agg.cls)),
+        )
+        .map((decision) => () => applyDecision(decision, undefined, true)),
       ...from.timers.map((timer, at) => () => {
         sequence.timers = sequence.timers.filter((_, index) => index !== at);
         return Effect.flatMap(resolve(timer.agg, timer.address, textOf(timer.address)!), (index) =>

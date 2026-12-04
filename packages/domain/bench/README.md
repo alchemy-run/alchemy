@@ -25,7 +25,7 @@ It proves:
 
 A model's invariants are proved together, each with the others, and each step has to keep them.
 
-The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. A caller's commands land between its reactions, and between a saga's steps, as they can. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. On the bank it does not run out inside its 20,000 sequences, which take about forty seconds: the bank's two rules about each transfer are checked, and not proved.
+The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. A caller's commands land between its reactions, and between a saga's steps, as they can. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. On the bank it does not run out inside its 5,000 sequences, which take about ten seconds: the bank's two rules about each transfer are checked, and not proved.
 
 On the example bank 12 of 16 rules are proved.
 
@@ -35,15 +35,15 @@ A rule that is **checked** was looked at on every sequence of up to `depth` comm
 
 This is bounded model checking. It finds the shortest sequence that breaks a rule, and it says nothing of sequences longer than it ran. It is used for what the prover does not yet prove: a rule that sums over instances, reads the events an instance recorded, or holds only once every reaction has run.
 
-The count grows by about 18 times for each command on the bank:
+Each sequence is also run with a caller's command landing before anything has reacted to the one before it, once in a sequence. That is what a rule that holds only if nothing lands in between is broken by, and it is most of what a search costs on a model with sagas:
 
 | Bank, every fault | Sequences | Time |
 | --- | --- | --- |
-| 2 commands (the default) | 2,688 | 2.5s |
-| 3 commands | 26,606 | 12s |
-| 4 commands | 472,498 | 4.6 min |
+| 1 command | 130 | 34s |
+| 2 commands (the default) | 18,412 | 53s |
+| 3 commands | | over 60s |
 
-`workers` runs the longest sequences in several processes. Eight of them ran the bank's four commands in 1 min 26 s on a 14-core machine that was doing other work, against 4.6 min in one. Twelve took longer, 1 min 49 s: each process is given 8 GB and repeats the shorter sequences. `BENCH_WORKERS=8 pnpm bench` measures with them.
+About ten seconds of each is the search of one transfer among any accounts, which stops at its 5,000 sequences without running out. Before commands landed in between, two commands were 2,688 sequences and 2.5s, and four were 4.6 min in one process and 1 min 26 s in eight: `workers` runs the longest sequences in several, and `BENCH_WORKERS=8 pnpm bench` measures with them. Those have not been measured again.
 
 `depth` is the length of a sequence, not the number of commands an aggregate has. A model of one aggregate with two or three commands searches ten deep in about a second.
 
@@ -95,7 +95,7 @@ A rule that was proved and that either breaks is a wrong proof, and the run fail
 | Rules proved, of the 344 that look true in 40 models | 271 (79%) |
 | Wrong proofs | 0 |
 | False rules a search of two commands does not reach | 12 |
-| Time to verify a model | median 10.1s, longest 46.4s |
+| Time to verify a model | median 10.8s, longest 45.6s |
 
 It began at 43%, and what it found is in `test/Sums.test.ts`.
 
@@ -108,7 +108,8 @@ That found 32 rules in 40 models that were proved and are false. Each was proved
 - a rule every command keeps by itself is proved first, and only such rules are assumed after;
 - a rule that only adds things up is proved across a command and what reacts to it, with each instance the step meets again taken as changed where anything else could have changed it;
 - any other rule is proved that way only where all but one of the step's commands land on an instance nothing else can change meanwhile;
-- a search leaves what reacts to a command for after the caller's next one, and stops a saga between its steps.
+- a search to a depth leaves what reacts to a command for after the caller's next one, once in a sequence;
+- the search of one instance for a proof does so at every point, and stops a saga between its steps.
 
 `test/Between.test.ts` has the runs and the rules.
 
@@ -123,7 +124,7 @@ It has no views, projections, decisions, schedules or external systems yet.
 | Rules a search broke, as written to | 8 |
 | Rules true, and checked only to a depth | 3 |
 | Rules that say something can happen, which a search answers by getting there | 3 |
-| Reach | 125 of 140 |
+| Reach | 127 of 140 |
 
 The three are the bank's. Two say each transfer ends: the search of one transfer does not run out with commands landing between its saga's steps. The third says no transfer loses money, and a deeper search will not close it. It holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in. And it is a sum over every account, so one instance does not stand for all.
 
