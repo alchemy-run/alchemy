@@ -64,6 +64,8 @@ pub struct Request {
     pub context_types: BTreeMap<String, Type>,
     #[serde(default)]
     pub rewrites: Vec<RewriteRequest>,
+    #[serde(default)]
+    pub compactions: Vec<CompactionRequest>,
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
@@ -204,6 +206,14 @@ pub struct AggregateRequest {
 pub struct EventRequest {
     pub name: String,
     pub input: Type,
+}
+
+#[derive(Deserialize)]
+pub struct CompactionRequest {
+    /// The compaction's class, by name.
+    pub name: String,
+    /// The aggregate whose instances it rolls up.
+    pub of: String,
 }
 
 #[derive(Deserialize)]
@@ -378,6 +388,9 @@ pub struct Model {
     pub rewrites: Vec<Rewrite>,
     /// The rewrites the engine did not read, by the aggregate each is of.
     pub unread_rewrites: Vec<Sym>,
+    /// What rolls an instance's events up into fewer: the aggregate, and what makes the
+    /// events from its state. One the engine did not read has nothing to run.
+    pub compactions: Vec<(Sym, Option<Value>)>,
     /// The aggregates whose instances keep the events they recorded: the ones whose
     /// history some code of the model can read.
     pub histories: Vec<Sym>,
@@ -637,6 +650,7 @@ impl Model {
                     "decide"
                         | "evolve"
                         | "events"
+                        | "rollup"
                         | "keyOf"
                         | "initial"
                         | "invariants"
@@ -1118,7 +1132,20 @@ impl Model {
                 None => unread_rewrites.push(of),
             }
         }
+        let compactions = request
+            .compactions
+            .iter()
+            .filter_map(|requested| {
+                let of = program.names.find(&requested.of)?;
+                let rollup = definition(&requested.name)
+                    .ok()
+                    .map(|defined| field(&program, &defined, "rollup"))
+                    .filter(|rollup| matches!(rollup, Value::Fn(_)));
+                Some((of, rollup))
+            })
+            .collect();
         Ok(Model {
+            compactions,
             rewrites,
             unread_rewrites,
             context_types: request

@@ -18,6 +18,7 @@ import { Levers, LeversApi } from "./fixtures/Lever.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
+import { Generous, Safe, SafeApi } from "./fixtures/Safe.model.ts";
 import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
@@ -869,6 +870,31 @@ it.effect(
       expect(shallow.OrderDoneIsWhatWasDrawn).toBe("checked");
       expect(shallow.DepotHoldsWhatCameIn).toBe("proved");
       expect((yield* rush(3)).OrderDoneIsWhatWasDrawn).toBe("broken");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a compaction is one more writer: what its events come to has to keep the aggregate's rules",
+  () =>
+    Effect.gen(function* () {
+      const coffer = (model: Model.Any) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Safe.model.ts", import.meta.url),
+          apis: [SafeApi],
+          depth: 1,
+          scope: { ids: ["a"], numbers: [1] },
+        }).pipe(Effect.map(standings));
+      // A roll-up that carries the whole state, and a rewrite that changes only an owner.
+      expect(yield* coffer(Safe)).toEqual({
+        "Coffer.NeverOverdrawn": "proved",
+        "Coffer.CountsItsDeposits": "proved",
+      });
+      // Deposits doubled leave a balance that could be anything: nothing is proved of it.
+      expect(yield* coffer(Generous)).toEqual({
+        "Coffer.NeverOverdrawn": "checked",
+        "Coffer.CountsItsDeposits": "checked",
+      });
     }),
   60_000,
 );

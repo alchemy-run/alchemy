@@ -71,7 +71,8 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 - A rewrite is a writer too. Recorded one event at a time beside the events as they were, the two states are shown to differ in no field but a few, a field at a time. What the aggregate declares of a state then has to hold whatever those fields are, and of where an instance starts for a rewrite that removes one.
 - A relation is proved of commands and decisions, as the TypeScript prover claims it: a rewrite that removes one side is not asked about.
 - Optics, the day a time falls on, and rules written as effects are run on names for values as handlers are.
-- Nothing is proved of an aggregate a compaction records on, or whose handlers it does not run on names for values: division, list methods, a library function given one.
+- A compaction is a writer too: any state the rules allow is rolled up into events, and what those come to from where an instance starts has to be a state the schema and the rules allow.
+- Nothing is proved of an aggregate whose handlers it does not run on names for values: division, list methods, a library function given one.
 - With no `z3` on the path, or one that does not answer, nothing is proved.
 
 ## What it does not do yet

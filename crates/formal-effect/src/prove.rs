@@ -2041,6 +2041,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
     if !model.decisions.is_empty()
         || !model.rewrites.is_empty()
         || !model.unread_rewrites.is_empty()
+        || !model.compactions.is_empty()
         || model.aggregates.iter().any(|aggregate| !aggregate.closed)
     {
         return Vec::new();
@@ -2368,6 +2369,67 @@ impl Run<'_> {
             }
             let held = self.same(&self.member(&before, *field)?, &self.member(&after, *field)?)?;
             self.ask(field_of(at), held, queries);
+        }
+        Ok(())
+    }
+
+    /// A compaction as a writer: any state the rules allow is rolled up into events, and
+    /// what an instance holds after is what those come to from where an instance starts.
+    fn compacted(
+        &mut self,
+        aggregate: &Aggregate,
+        rollup: &Value,
+        assumed: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        // What else it is given is not something a proof has.
+        if matches!(rollup, Value::Fn(closure) if closure.function.params.len() > 1) {
+            return Err(No::Unproved);
+        }
+        let before = self.any(state_type, "state", true)?;
+        for at in assumed {
+            let held = self.held(&model.checks[*at].rule, vec![before.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        let events: Vec<S> = match self.call(&S::Val(rollup.clone()), vec![before], 0)? {
+            S::Arr(events) => events.to_vec(),
+            S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+            _ => return Err(No::Unproved),
+        };
+        let now = self.name("at");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let mut after = S::Val(aggregate.initial.clone());
+        for event in &events {
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = aggregate.evolve.get(tag) {
+                let clock = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                }));
+                after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
+            }
+        }
+        let fitted = match self.fits(&after, state_type)? {
+            Some(goals) if goals.is_empty() => Truth::Known(true),
+            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
+            None => Truth::Known(false),
+        };
+        self.ask(schema_of(model, aggregate.name), fitted, queries);
+        for at in assumed {
+            let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
+            let held = self.truth(&held);
+            self.ask(*at, held, queries);
         }
         Ok(())
     }
@@ -2923,6 +2985,15 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             }
         }
     }
+    for (of, rollup) in &model.compactions {
+        if let (Some(at), None) = (place(*of), rollup) {
+            note(&format!(
+                "a compaction of {} is not read",
+                model.program.names.text(*of)
+            ));
+            provable[at] = false;
+        }
+    }
     assumed.retain(|at| place(model.checks[*at].of).is_some_and(|at| provable[at]));
     // A relation is over two instances, each of an aggregate a proof is being had of: a
     // writer that is not run could leave either anything.
@@ -2998,6 +3069,32 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 Ok(()) => queries.extend(more),
                 Err(_) => {
                     provable[*at] = false;
+                    changed = true;
+                }
+            }
+        }
+        for (of, rollup) in &model.compactions {
+            let (Some(at), Some(rollup)) = (place(*of).filter(|at| provable[*at]), rollup) else {
+                continue;
+            };
+            let aggregate = &model.aggregates[at];
+            let mine: Vec<usize> = assumed
+                .iter()
+                .copied()
+                .filter(|rule| model.checks[*rule].of == aggregate.name)
+                .collect();
+            let mut more = Vec::new();
+            let ran = ways(model, &given, &mut more, |run, queries| {
+                run.compacted(aggregate, rollup, &mine, queries)
+            });
+            match ran {
+                Ok(()) => queries.extend(more),
+                Err(_) => {
+                    note(&format!(
+                        "a compaction of {} is not run",
+                        model.program.names.text(*of)
+                    ));
+                    provable[at] = false;
                     changed = true;
                 }
             }

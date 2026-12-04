@@ -485,11 +485,6 @@ export const request = (model: Model.Any, options: Options) => {
           (source.viewName === undefined ? source : source.definition?.key) === reader.key,
       )
       .map(sourceName);
-  const compacted = new Set(
-    (definitions.definitions.compactions ?? []).map(
-      (compaction) => compaction.definition.of.aggregateName,
-    ),
-  );
   /** What a class's fields say it is: an event's, a command's, a rewrite's. */
   const shapeOf = (fields: Readonly<Record<string, unknown>>) => ({
     t: "struct" as const,
@@ -531,9 +526,9 @@ export const request = (model: Model.Any, options: Options) => {
       name: aggregate.aggregateName,
       commands: aggregate.definition.commands.map(commandOf),
       state: typeOf(aggregate.definition.state?.ast),
-      // A proof of one of its rules speaks for every writer. The engine runs commands,
-      // decisions and rewrites: nothing is proved of an aggregate a compaction records on.
-      closed: !compacted.has(aggregate.aggregateName),
+      // A proof of one of its rules speaks for every writer, and the engine is told of each:
+      // commands, decisions, rewrites and compactions.
+      closed: true,
       events: (aggregate.definition.events ?? []).map((event) => ({
         name: event.name,
         input: shapeOf(event.fields),
@@ -546,6 +541,10 @@ export const request = (model: Model.Any, options: Options) => {
             options.requestContexts.map((context) => [context.name, typeOf(context.schema.ast)]),
           ),
         }),
+    compactions: (definitions.definitions.compactions ?? []).map((compaction) => ({
+      name: compaction.name,
+      of: compaction.definition.of.aggregateName,
+    })),
     rewrites: (definitions.definitions.rewrites ?? []).map((rewrite) => ({
       name: rewrite.name,
       of: rewrite.definition.of.aggregateName,

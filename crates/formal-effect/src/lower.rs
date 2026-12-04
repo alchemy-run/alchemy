@@ -31,6 +31,8 @@ pub enum Kind {
     Projection,
     /// Something that changes what an aggregate's instances recorded.
     Rewrite,
+    /// Something that puts what an instance recorded into fewer events.
+    Compaction,
     Other,
 }
 
@@ -101,6 +103,7 @@ fn kind_of(name: &str) -> Kind {
         "View" => Kind::View,
         "Projection" => Kind::Projection,
         "Rewrite" => Kind::Rewrite,
+        "Compaction" => Kind::Compaction,
         _ => Kind::Other,
     }
 }
@@ -175,7 +178,8 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     | Kind::Decision
                     | Kind::View
                     | Kind::Projection
-                    | Kind::Rewrite => arguments
+                    | Kind::Rewrite
+                    | Kind::Compaction => arguments
                         .and_then(|list| list.get(1))
                         .map(|node| lowering.expr(node)),
                     _ => None,
