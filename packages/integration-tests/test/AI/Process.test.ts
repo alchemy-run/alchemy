@@ -847,6 +847,12 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
         return { customer: yield* Customer };
       }),
     );
+    // A process declared by name says what it acts as, and its prose may mention no more.
+    class Desk extends AI.Process<Desk>()("Desk", {}) {}
+    // @ts-expect-error `WhoAmI` is behind `Session`, so `Desk` must declare `as: [Customer]`
+    Desk.toLayer({ description: "Help." })`Find out who you work for with ${WhoAmI}.`;
+    class Counter extends AI.Process<Counter>()("Counter", { as: [Customer] }) {}
+    Counter.toLayer({ description: "Help." })`Find out who you work for with ${WhoAmI}.`;
     expect([needsStanding, needsSession]).toEqual([true, false]);
   });
 });

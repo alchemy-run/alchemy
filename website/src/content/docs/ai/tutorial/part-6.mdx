@@ -97,7 +97,7 @@ import { Board } from "./Board/Board.model.ts";
 +export class Triage extends AI.Process<Triage>()("Triage", { as: [Maintainer] }) {}
 ```
 
-From here on, `triage.start(key)` does not compile without `as`.
+From here on, `triage.start(key)` does not compile without `as`. Leave `as` out of the declaration and `TriageLive` does not compile instead: its prose mentions `LabelIssue`, which needs a `Maintainer`.
 
 ## List the maintainers
 

@@ -86,6 +86,22 @@ export class Support extends (AI.Process<Support>()("Support", {
 
 Because `Refund` sits behind `Session`, a session of `Support` must be started as a `Customer`. The same holds for a tool inside `AI.CodeMode(...)`, and for every process `Support` mentions: a process is started as everything the processes it mentions need, and a session it starts acts as whoever it does.
 
+A process declared by name has its prose in a Layer, so the class says what its sessions act as:
+
+```typescript title="src/Support.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Customer } from "./Customer.ts";
+import { Refund } from "./Refund.tool.ts";
+
+export class Support extends AI.Process<Support>()("Support", { as: [Customer] }) {}
+
+export const SupportLive = Support.toLayer({ description: "Help one customer with their orders." })`
+  Help the customer. Refund an order with ${Refund} when it arrived broken.
+`;
+```
+
+Leave `as` out and `SupportLive` does not compile: its prose mentions `Refund`, which needs a `Customer`.
+
 ## 5. Start a session as the user
 
 Sign the person in where you already do, then start their session as them:

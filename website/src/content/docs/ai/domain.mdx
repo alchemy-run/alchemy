@@ -86,7 +86,7 @@ A session has no cookie to show. It is started as someone, and that answers ever
 yield* assistant.start(customer.customerId, { as: CurrentActor.context(customer) });
 ```
 
-`as` is required: `start` does not compile without a `CurrentActor`, because `Assistant` declares that its sessions act as one. The declaration says so with `as: [CurrentActor]`, since its prose, which mentions a command that needs one, is a Layer and not part of the class. It is kept with the session and never shown to the model. Every command the session sends runs as that customer, so the model's own rules decide what happens: a session started as Ada cannot touch Bob's account, because `decide` rejects it.
+`as` is required: `start` does not compile without a `CurrentActor`, because `Assistant` declares that its sessions act as one. The declaration says so with `as: [CurrentActor]`, since its prose, which mentions a command that needs one, is a Layer and not part of the class. Without it, `AssistantLive` does not compile. The value is kept with the session and never shown to the model. Every command the session sends runs as that customer, so the model's own rules decide what happens: a session started as Ada cannot touch Bob's account, because `decide` rejects it.
 
 Authenticate the person where you already do, in your Worker, and start the session as them:
 

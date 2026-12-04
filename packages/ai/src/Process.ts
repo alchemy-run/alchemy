@@ -428,14 +428,29 @@ export interface ProcessTag<Service, Name extends string, As = never> extends Co
    * A mention may be a thunk, `${() => Board.LabelIssue}`, read when the
    * prose is first used. Write one when the mentioned module imports this
    * one, as a Domain model whose policy holds the process does.
+   *
+   * What the prose mentions may need a session to be started as no more
+   * than the process declares with `as`: a mention behind middleware that
+   * provides something else is a type error here.
    */
   toLayer(options: {
     /** When to follow or start this process: what another process's model reads to choose it. */
     readonly description: string;
   }): <const Refs extends ReadonlyArray<unknown>>(
-    strings: TemplateStringsArray,
+    strings: [Exclude<Acts<Refs[number]>, As>] extends [never]
+      ? TemplateStringsArray
+      : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
     ...refs: Refs
   ) => Layer.Layer<Service, never, Requires<Refs[number]> | Harness | DefaultModel>;
+}
+
+/**
+ * The prose of a process declared by name mentions something its sessions
+ * would have to be started as, which the declaration's `as` leaves out.
+ */
+export interface NotDeclaredAs<Missing> {
+  readonly "~error": "The prose mentions something behind middleware that provides a request context this process does not declare in `as`";
+  readonly missing: Missing;
 }
 
 /** Any process, structurally. */
@@ -478,9 +493,10 @@ export interface ProcessConstructor {
        */
       readonly description?: Description;
       /**
-       * What a session must be started as: the request context of the
-       * commands and views its prose may mention. Prose on the class works
-       * this out from what it mentions.
+       * What a session must be started as: the request context that the
+       * middleware of what its prose mentions provides. `toLayer` takes no
+       * prose that needs more. Prose on the class works this out from what
+       * it mentions.
        */
       readonly as?: ReadonlyArray<As>;
     },
