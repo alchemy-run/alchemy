@@ -516,6 +516,106 @@ test(
   { tags, timeout: 180_000 },
 );
 
+/** The code mode results that failed, as the model was told them. */
+const failuresOf = (results: Results) =>
+  results
+    .filter((result) => result.tool === "codemode" && result.isError)
+    .map((result) => result.text)
+    .join("\n---\n");
+
+/**
+ * Where `text` is in the program the model sent, as a stack writes it. A
+ * model asked to run a script unchanged still indents or wraps it, so the
+ * position is read from what it sent.
+ */
+const positionOf = (programs: ReadonlyArray<string>, text: string) => {
+  const program = programs.find((sent) => sent.includes(text)) ?? "";
+  const before = program.slice(0, program.indexOf(text)).split("\n");
+  return `program.js:${before.length}:${before.at(-1)!.length + 1}`;
+};
+
+/** Ask for one failing script, and read back what was sent and what the model was told. */
+const failing = Effect.fn(function* (path: string, script: string, requestId: string) {
+  yield* call(`${path}/prompt`, {
+    text: `Run exactly this script with the codemode tool, unchanged, once. It fails: do not fix it or run anything else.\n\n${script}`,
+    requestId,
+  });
+  return {
+    failed: failuresOf((yield* call(`${path}/results`)) as Results),
+    programs: (yield* call(`${path}/programs`)) as ReadonlyArray<string>,
+  };
+});
+
+test(
+  "an async script that throws tells the model the line, in a QuickJS VM on the Durable Object",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/script/create`, { tools: ["add"] });
+    yield* call(`/${user}/script/codemode`, {});
+    const { failed, programs } = yield* failing(
+      `/${user}/script`,
+      "const added = await tools.add({ a: 2, b: 3 });\nconst account = undefined;\nconsole.log(account.name + added.sum);",
+      "script-located-1",
+    );
+    expect(failed).toContain("cannot read property 'name' of undefined");
+    // QuickJS points at the object a property is read from.
+    expect(failed).toContain(`    at ${positionOf(programs, "account.name")}`);
+    // Only the program's frames: none of the wrapper's or the VM's.
+    expect(failed).not.toContain("codemode");
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "an Effect script that throws tells the model the line, in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `effect-${Date.now()}`;
+    yield* call(`/effect/${name}/create`, {});
+    const { failed, programs } = yield* failing(
+      `/effect/${name}`,
+      "const added = yield* tools.add({ a: 2, b: 3 });\nconst account = undefined;\nreturn account.name + added.sum;",
+      "effect-located-1",
+    );
+    expect(failed).toContain("Cannot read properties of undefined (reading 'name')");
+    // V8 points at the property.
+    expect(failed).toContain(`    at ${positionOf(programs, "name + added")}`);
+    expect(failed).not.toContain("script.js");
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a tool's failure tells the model which call made it, in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `effect-${Date.now()}`;
+    yield* call(`/effect/${name}/create`, {});
+    const { failed, programs } = yield* failing(
+      `/effect/${name}`,
+      'const added = yield* tools.add({ a: 2, b: 3 });\n\nreturn yield* tools.withdraw({ account: "frozen", amount: added.sum });',
+      "effect-located-2",
+    );
+    expect(failed).toContain("AccountFrozen");
+    expect(failed).toContain(`    at ${positionOf(programs, "withdraw(")}`);
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a script that throws tells the model the line, in a QuickJS VM in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `mcp-located-${Date.now()}`;
+    yield* call(`/mcp/${name}/create`, { withServer: true, programs: true });
+    const { failed, programs } = yield* failing(
+      `/mcp/${name}`,
+      'const found = await tools.codes.lookup_code({ word: "teal" });\nconst missing = undefined;\nconsole.log(missing.code + found.code);',
+      "mcp-located-1",
+    );
+    expect(failed).toContain("cannot read property 'code' of undefined");
+    expect(failed).toContain(`    at ${positionOf(programs, "missing.code")}`);
+  }),
+  { tags, timeout: 180_000 },
+);
+
 test(
   "an MCP server's tools are listed, called, and added or removed as one",
   Effect.gen(function* () {

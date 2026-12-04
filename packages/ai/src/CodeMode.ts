@@ -30,7 +30,17 @@ const load = <A>(run: () => Promise<A>): Effect.Effect<A, CodeModeError> =>
     catch: (cause) => new CodeModeError({ message: messageOf(cause), cause }),
   });
 
-/** What one program produced: its value, or why it failed, and what it printed. */
+/**
+ * What one program produced: its value, or why it failed, and what it
+ * printed. A failure's `message` ends with the frames of its stack that
+ * are in the program, each by the line and column the model wrote:
+ *
+ * ```
+ * Cannot read properties of undefined (reading 'name')
+ *     at read (program.js:2:29)
+ *     at program.js:4:16
+ * ```
+ */
 export type Evaluation =
   | { readonly ok: true; readonly value: unknown; readonly output: ReadonlyArray<string> }
   | { readonly ok: false; readonly message: string; readonly output: ReadonlyArray<string> };
@@ -144,7 +154,11 @@ export const CodeMode = <const Tools extends ReadonlyArray<unknown>>(
 export interface Program {
   /** The TypeScript declaration of `tools`. */
   readonly declarations: string;
-  /** The script the sandbox runs, around the model's code. */
+  /**
+   * The script the sandbox runs, around the model's code. A script that
+   * fails throws an error whose message says where in the model's code,
+   * so every evaluator reports it.
+   */
   readonly wrap: (code: string) => string;
 }
 
@@ -177,6 +191,67 @@ export class CodeModeConvention extends Context.Service<
       readonly engine: string;
     }
 >()("AI.CodeModeConvention") {}
+
+/** The name a program's own frames are reported under. */
+const PROGRAM_FILE = "program.js";
+
+/**
+ * Says where in the program a failure happened. A wrapped script starts
+ * with the program, so a line of the script is the same line of the
+ * program, and two probes measure what the evaluator put in front of it:
+ * `first` on the script's first line, `later` on a line of its own.
+ *
+ * A stack's frames inside the program are kept, by the line and column
+ * the model wrote; the wrapper's and the evaluator's frames are dropped.
+ */
+const LOCATE = String.raw`function __alchemyFrame(stack) {
+  const match = /([^\s()]+):(\d+):(\d+)\)?\s*$/m.exec(String(stack));
+  return match === null ? undefined : { file: match[1], line: Number(match[2]), column: Number(match[3]) };
+}
+function __alchemyOrigin(first, later, lines, prefix) {
+  const a = __alchemyFrame(first);
+  const b = __alchemyFrame(later);
+  if (a === undefined || b === undefined || a.file !== b.file) return undefined;
+  return { file: a.file, line: a.line - 1, column: a.column - b.column + prefix, lines };
+}
+function __alchemyTrace(stack, where) {
+  return String(stack).split("\n").flatMap((line) => {
+    const frame = /^\s+at (?:async )?(?:(.*?) \()?([^\s()]+):(\d+):(\d+)\)?\s*$/.exec(line);
+    if (frame === null || frame[2] !== where.file) return [];
+    const at = Number(frame[3]) - where.line;
+    if (at < 1 || at > where.lines) return [];
+    const position = "${PROGRAM_FILE}:" + at + ":" + (at === 1 ? Number(frame[4]) - where.column : Number(frame[4]));
+    const name = frame[1] ?? "";
+    return [name === "" || name.includes("<anonymous>") || name.includes("__alchemy") ? "    at " + position : "    at " + name + " (" + position + ")"];
+  });
+}
+function __alchemyFailure(error, where) {
+  if (where === undefined || error === null || typeof error !== "object" || typeof error.stack !== "string") return error;
+  const frames = __alchemyTrace(error.stack, where);
+  try {
+    error.message = [String(error.message), ...frames].join("\n");
+    error.stack = "";
+  } catch {}
+  return error;
+}
+function __alchemyAt(error, site) {
+  if (error !== null && typeof error === "object") {
+    try { error.stack = site.stack; } catch {}
+  }
+  return error;
+}`;
+
+/** The script's first probe, on the line the program starts on. */
+const FIRST_PROBE = "const __alchemyFirst = new Error().stack; ";
+
+/** The script's second probe, at the start of a line: the same text as the first. */
+const LATER_PROBE = "const __alchemyLater = new Error().stack;";
+
+/** Where the program is in a script that starts with `open` and `lines` lines of it. */
+const origin = (open: string, lines: number) =>
+  `const __alchemyWhere = __alchemyOrigin(__alchemyFirst, __alchemyLater, ${lines}, ${open.length});`;
+
+const lineCount = (text: string) => text.split("\n").length;
 
 /**
  * Builds `tools` as the declarations describe it: each tool by its path,
@@ -212,7 +287,8 @@ function __alchemyTools(raw, manifest, lift, makeClass) {
     return Object.freeze(scope);
   };
   return freeze(root);
-}`;
+}
+${LOCATE}`;
 
 /** A fence a model put around its program, which the input should not have. */
 const FENCE = /^\s*```[a-zA-Z]*\n([\s\S]*?)\n```\s*$/;
@@ -271,32 +347,67 @@ const keyOf = (node: { readonly type: string; readonly name?: string; readonly v
   node.type === "Identifier" ? node.name! : JSON.stringify(node.value);
 
 /**
+ * What a module's default export is assigned to. With its `=` it is as
+ * wide as `export default`, which it replaces.
+ */
+const DEFAULT = "__alchemyOut";
+
+/**
  * A program as the body of a function. A program written as a module
  * returns its default export, its imports become lookups, and its other
  * exports plain declarations; any other program is already a body.
  *
  * The program is parsed, so only its own `import` and `export` statements
- * change. One that is neither a module nor a body becomes a body that
- * throws the `SyntaxError`, with the line and column in the program.
+ * change. Each stays on the lines it was written on, and what replaces
+ * `export` is as wide as what it replaces, so a line and column of the
+ * body is the same line and column of the program. One that is neither a
+ * module nor a body becomes a body that throws the `SyntaxError`, with
+ * the line and column in the program.
  */
 export const programBody = (
   source: string,
 ): { readonly body: string; readonly module: boolean } => {
+  const { body, module } = bodyOf(source);
+  return { body, module };
+};
+
+/** `programBody`, and how many lines of the body are the program's own. */
+const bodyOf = (
+  source: string,
+): { readonly body: string; readonly module: boolean; readonly lines: number } => {
   const code = source.replace(FENCE, "$1");
   const parsed = parseProgram(code, "module");
   if ("failure" in parsed) {
     // `yield*` is not legal in a module: the body of a generator parses inside one.
     const body = parseProgram(`${BODY_PREFIX}${code}\n}`, "script");
-    if ("program" in body) return { body: code, module: false };
+    if ("program" in body) return { body: code, module: false, lines: lineCount(code) };
     // Whichever reading got further is the one the program meant.
     const failure =
       body.failure.pos - BODY_PREFIX.length > parsed.failure.pos
         ? { ...body.failure, line: body.failure.line - 1 }
         : parsed.failure;
     const message = `${failure.message} (${failure.line}:${failure.column})`;
-    return { body: `throw new SyntaxError(${JSON.stringify(message)});`, module: false };
+    // The message says where the program stops; the `throw` is not a line of it.
+    return { body: `throw new SyntaxError(${JSON.stringify(message)});`, module: false, lines: 0 };
   }
   const edits: Array<{ readonly start: number; readonly end: number; readonly text: string }> = [];
+  /** Replace a statement, keeping the lines it was written on. */
+  const replace = (start: number, end: number, text: string) =>
+    edits.push({
+      start,
+      end,
+      text: `${text}${"\n".repeat(code.slice(start, end).split("\n").length - 1)}`,
+    });
+  /** Replace the keywords in front of a declaration, keeping where it starts. */
+  const overwrite = (start: number, end: number, text: string) => {
+    const written = code.slice(start, end);
+    const blank = written.replace(/[^\s]/g, " ");
+    // Text wider than the keywords, or keywords over two lines, moves what follows.
+    if (text.length > written.length || written.slice(0, text.length).includes("\n")) {
+      return replace(start, end, text);
+    }
+    return edits.push({ start, end, text: `${text}${blank.slice(text.length)}` });
+  };
   let module = false;
   for (const node of parsed.program.body) {
     if (node.type === "ImportDeclaration") {
@@ -317,7 +428,7 @@ export const programBody = (
         ...(named.length > 0 ? [`const { ${named.join(", ")} } = ${from};`] : []),
         ...(node.specifiers.length === 0 ? [`${from};`] : []),
       ].join(" ");
-      edits.push({ start: node.start, end: node.end, text });
+      replace(node.start, node.end, text);
     } else if (node.type === "ExportDefaultDeclaration") {
       module = true;
       const declared = node.declaration;
@@ -326,50 +437,46 @@ export const programBody = (
         declared.id != null
       ) {
         // A named declaration keeps its name, which the rest of the program may use.
-        edits.push({ start: node.start, end: declared.start, text: "" });
+        overwrite(node.start, declared.start, "");
         edits.push({
           start: node.end,
           end: node.end,
-          text: `\nconst __alchemyDefault = ${declared.id.name};`,
+          text: ` ${DEFAULT} = ${declared.id.name};`,
         });
       } else {
-        edits.push({ start: node.start, end: declared.start, text: "const __alchemyDefault = " });
+        overwrite(node.start, declared.start, `${DEFAULT} =`);
         // A function or class expression ends without one.
         if (code[node.end - 1] !== ";") edits.push({ start: node.end, end: node.end, text: ";" });
       }
     } else if (node.type === "ExportNamedDeclaration") {
       if (node.declaration != null) {
-        edits.push({ start: node.start, end: node.declaration.start, text: "" });
+        overwrite(node.start, node.declaration.start, "");
       } else if (node.source != null) {
-        edits.push({
-          start: node.start,
-          end: node.end,
-          text: `__alchemyImport(${JSON.stringify(node.source.value)});`,
-        });
+        replace(node.start, node.end, `__alchemyImport(${JSON.stringify(node.source.value)});`);
       } else {
         const exported = node.specifiers.find(
           (specifier) => nameOf(specifier.exported) === "default",
         );
         if (exported !== undefined) module = true;
-        edits.push({
-          start: node.start,
-          end: node.end,
-          text: exported === undefined ? "" : `const __alchemyDefault = ${nameOf(exported.local)};`,
-        });
+        replace(
+          node.start,
+          node.end,
+          exported === undefined ? "" : `${DEFAULT} = ${nameOf(exported.local)};`,
+        );
       }
     } else if (node.type === "ExportAllDeclaration") {
-      edits.push({
-        start: node.start,
-        end: node.end,
-        text: `__alchemyImport(${JSON.stringify(node.source.value)});`,
-      });
+      replace(node.start, node.end, `__alchemyImport(${JSON.stringify(node.source.value)});`);
     }
   }
   const body = edits.reduceRight(
     (text, edit) => `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`,
     code,
   );
-  return module ? { body: `${body}\nreturn __alchemyDefault;`, module } : { body, module };
+  const lines = lineCount(code);
+  // A `var` is in scope from the body's first line, wherever it is declared.
+  return module
+    ? { body: `${body}\nvar ${DEFAULT}; return ${DEFAULT};`, module, lines }
+    : { body, module, lines };
 };
 
 const TOOLS_RULE =
@@ -392,19 +499,32 @@ const asyncConvention: Convention = {
     const manifest = manifestOf(tools);
     return {
       declarations: renderDeclarations("async", tools),
-      wrap: (code) => wrapAsync(programBody(code).body, manifest),
+      wrap: (code) => wrapAsync(bodyOf(code), manifest),
     };
   },
 };
 
-const wrapAsync = (body: string, manifest: Manifest) => `${PRELUDE}
+/** What the async form's program is the body of. */
+const ASYNC_OPEN = `${FIRST_PROBE}const __alchemyMain = async (tools) => {`;
+
+const wrapAsync = (
+  { body, lines }: { readonly body: string; readonly lines: number },
+  manifest: Manifest,
+) => `${ASYNC_OPEN}${body}
+};
+${LATER_PROBE}
+${PRELUDE}
+${origin(ASYNC_OPEN, lines)}
 const __alchemyImport = (name) => {
   throw new Error("Programs cannot import " + JSON.stringify(name) + ": everything a program can use is in scope.");
 };
-const __alchemyResult = await (async (tools) => {
-${body}
-})(__alchemyTools(tools, ${JSON.stringify(manifest)},
-  (call, failure) => (...args) => call(...args).catch((error) => { throw failure(error) ?? error; }),
+try {
+const __alchemyResult = await __alchemyMain(__alchemyTools(tools, ${JSON.stringify(manifest)},
+  // A tool's failure is made here, so it takes the stack of the call the program made.
+  (call, failure) => (...args) => {
+    const site = new Error();
+    return call(...args).catch((error) => { throw __alchemyAt(failure(error) ?? error, site); });
+  },
   (tag, name) => {
     const declared = class extends Error {
       constructor(fields) {
@@ -418,7 +538,10 @@ ${body}
     return declared;
   },
 ));
-return typeof __alchemyResult === "function" ? await __alchemyResult() : __alchemyResult;`;
+return typeof __alchemyResult === "function" ? await __alchemyResult() : __alchemyResult;
+} catch (error) {
+  throw __alchemyFailure(error, __alchemyWhere);
+}`;
 
 /** A program that runs its own Effect instead of exporting it. */
 const RUNS_ITSELF = /\bEffect\s*\.\s*run(?:Promise|PromiseExit|Fork|Sync)\b/;
@@ -441,14 +564,18 @@ const effectConvention = (names: ReadonlyArray<string>, runtime: string): Conven
     return {
       declarations: renderDeclarations("effect", tools),
       wrap: (code) => {
-        const { body, module } = programBody(code);
+        const { body, module, lines } = bodyOf(code);
         // A module, or a body that runs its Effect itself, is an async
         // function; any other body is the generator of `Effect.gen`.
-        const program =
-          module || RUNS_ITSELF.test(body)
-            ? `await (async (tools) => {\n${body}\n})(__alchemyScope)`
-            : `((tools) => Effect.gen(function* () {\n${body}\n}))(__alchemyScope)`;
-        return `${PRELUDE}
+        const asynchronous = module || RUNS_ITSELF.test(body);
+        const open = `${FIRST_PROBE}const __alchemyMain = ${
+          asynchronous ? "async (tools) => {" : "(tools) => Effect.gen(function* () {"
+        }`;
+        return `${open}${body}
+}${asynchronous ? "" : ")"};
+${LATER_PROBE}
+${PRELUDE}
+${origin(open, lines)}
 // The sandbox has no timers. Effect yields with a zero delay, which a
 // microtask keeps deterministic; any real delay is a defect that says why.
 const setTimeout = (callback, delay) => {
@@ -468,15 +595,20 @@ const __alchemyImport = (name) => {
   throw new Error("Programs cannot import " + JSON.stringify(name) + ": only these effect modules exist here: ${names.join(", ")}.");
 };
 const __alchemyScope = __alchemyTools(tools, ${JSON.stringify(manifest)},
-  (call, failure) => (...args) =>
-    Effect.flatMap(
+  // A tool's failure is made here, so it takes the stack of the call the program made.
+  (call, failure) => (...args) => {
+    const site = new Error();
+    return Effect.flatMap(
       Effect.promise(() => call(...args).then((value) => ({ value }), (error) => ({ error }))),
       (result) => {
         if (!("error" in result)) return Effect.succeed(result.value);
         const failed = failure(result.error);
-        return failed === undefined ? Effect.die(result.error) : Effect.fail(failed);
+        return failed === undefined
+          ? Effect.die(__alchemyAt(result.error, site))
+          : Effect.fail(__alchemyAt(failed, site));
       },
-    ),
+    );
+  },
   (tag, name) => {
     const declared = class extends Data.TaggedError(tag) {
       constructor(fields) {
@@ -488,12 +620,27 @@ const __alchemyScope = __alchemyTools(tools, ${JSON.stringify(manifest)},
     return declared;
   },
 );
-let __alchemyProgram = ${program};
-if (typeof __alchemyProgram === "function") __alchemyProgram = await __alchemyProgram();
-if (!Effect.isEffect(__alchemyProgram)) return __alchemyProgram;
-const __alchemyExit = await Effect.runPromiseExit(__alchemyProgram);
+let __alchemyExit;
+try {
+  let __alchemyProgram = ${asynchronous ? "await " : ""}__alchemyMain(__alchemyScope);
+  if (typeof __alchemyProgram === "function") __alchemyProgram = await __alchemyProgram();
+  if (!Effect.isEffect(__alchemyProgram)) return __alchemyProgram;
+  __alchemyExit = await Effect.runPromiseExit(__alchemyProgram);
+} catch (error) {
+  throw __alchemyFailure(error, __alchemyWhere);
+}
 if (Exit.isSuccess(__alchemyExit)) return __alchemyExit.value;
-throw new Error(Cause.pretty(__alchemyExit.cause));`;
+// What failed, as Effect words it, then where: Effect's own rendering reads
+// a stack as V8 writes it, so the frames come from the failure itself.
+const __alchemyPretty = Cause.pretty(__alchemyExit.cause);
+if (__alchemyWhere === undefined) throw new Error(__alchemyPretty);
+const __alchemyCause = Cause.squash(__alchemyExit.cause);
+const __alchemyFailed = new Error([
+  ...__alchemyPretty.split("\\n").filter((line) => !/^\\s+at /.test(line)),
+  ...__alchemyTrace(__alchemyCause !== null && typeof __alchemyCause === "object" ? __alchemyCause.stack : "", __alchemyWhere),
+].join("\\n"));
+__alchemyFailed.stack = "";
+throw __alchemyFailed;`;
       },
     };
   },

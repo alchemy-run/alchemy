@@ -1,7 +1,7 @@
 /**
  * A front's fetch with one Durable Streams route next to the conformance
  * routes: `/durable-stream/<key>` appends two messages, then reads the
- * stream back.
+ * stream back. `/health` answers without touching the cluster.
  */
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -20,6 +20,9 @@ export const durableStreamFront = Effect.gen(function* () {
       const [group, key] = new URL(request.url, "http://front").pathname
         .split("/")
         .filter((segment) => segment.length > 0);
+      // Platforms that health-check the front (Railway) get an answer
+      // without a call into the cluster.
+      if (group === "health") return HttpServerResponse.text("ok");
       if (group === "durable-stream" && key !== undefined) {
         yield* chat.appendAll(key, [
           { user: "a", text: "one" },

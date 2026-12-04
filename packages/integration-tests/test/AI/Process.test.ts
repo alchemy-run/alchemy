@@ -1,7 +1,10 @@
 import * as AI from "@alchemy.run/ai";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import * as Pi from "@alchemy.run/pi";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Alchemy from "alchemy";
+import * as Binding from "alchemy/Binding";
 import {
   CapabilityGraph,
   makeCapabilityGraph,
@@ -11,10 +14,16 @@ import {
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
+import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { LanguageModel } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -22,6 +31,7 @@ import * as App from "./fixtures/chat/App.ts";
 import { Chat, follow } from "./fixtures/chat/Client.ts";
 import { ChatHandlers } from "./fixtures/chat/Handlers.ts";
 import { ChatRpcs } from "./fixtures/chat/Rpcs.ts";
+import { deleting } from "./fixtures/PiNotes.ts";
 import { recording } from "./fixtures/recording.ts";
 
 class Fast extends AI.Model<Fast>()("fast") {}
@@ -207,6 +217,34 @@ describe("AI.Process", { tags: ["unit"] }, () => {
         const events = yield* Stream.runCollect(session.events());
         expect(Array.from(events)).toEqual([{ type: "status", status: "idle", queued: [] }]);
         expect(yield* session.history()).toEqual({ items: [] });
+      }),
+    ),
+  );
+
+  it.effect("deletes a session: its harness no longer has it, and its key is empty again", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const research = yield* Research;
+        yield* research.get("q1").send("Where is the parser?");
+        yield* research.get("q2").send("Where is the lexer?");
+
+        yield* research.delete("q1");
+        // Only that session went, and the harness was asked to forget it.
+        expect([...harness.sessions.keys()]).toEqual(["Research/q2"]);
+        const session = research.get("q1");
+        expect(yield* session.history()).toEqual({ items: [] });
+        expect(yield* session.status).toEqual({ status: "idle", queued: [] });
+
+        // A key nobody used, and one already deleted: nothing to do.
+        yield* research.delete("nobody");
+        yield* research.delete("q1");
+        expect([...harness.sessions.keys()]).toEqual(["Research/q2"]);
+
+        // The key starts over: none of what the deleted session held comes back.
+        yield* session.send("Where is the printer?");
+        expect(harness.sessions.get("Research/q1")!.messages).toEqual([
+          { text: "Where is the printer?", model: "smart" },
+        ]);
       }),
     ),
   );
@@ -484,6 +522,87 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     }),
   );
 
+  it.effect("a mentioned binding is given to the sandbox of the process's sessions", () =>
+    Effect.suspend(() => {
+      /** A binding a sandbox's own programs use: it gives them an environment. */
+      interface Reach extends Binding.Service<
+        Reach,
+        "Test.Reach",
+        (name: string) => Effect.Effect<SandboxGrantable>
+      > {}
+      const Reach = Binding.Service<Reach>("Test.Reach");
+      let read = 0;
+      const ReachLive = Layer.succeed(Reach, (name: string) =>
+        Effect.succeed({
+          [SandboxGrantTypeId]: {
+            mention: Effect.succeed(`\`reach ${name}\``),
+            // A credential that is new each time it is read. A variable the
+            // bindings share is the binding's to combine: each adds to `REACHES`.
+            sandbox: (env: Readonly<Record<string, string>>) =>
+              Effect.sync(() => ({
+                env: {
+                  ...env,
+                  [`REACH_${name.toUpperCase()}`]:
+                    env[`REACH_${name.toUpperCase()}`] ?? `token-${++read}`,
+                  REACHES: [env.REACHES, name].filter(Boolean).join(","),
+                },
+              })),
+          },
+        }),
+      );
+
+      class Shipping extends (AI.Process<Shipping>()("Shipping", { description: "Ship it." })`
+        Ship with ${Reach("api")} and ${Reach("web")}.
+      `) {}
+      class Talking extends (AI.Process<Talking>()("Talking", { description: "Talk." })`
+        Answer in one sentence.
+      `) {}
+
+      const harness = recording();
+      /** A sandbox that reports the environment each command ran with. */
+      const ran: Array<Record<string, string> | undefined> = [];
+      const sandbox = {
+        exec: (_command: string | ReadonlyArray<string>, options?: AI.ExecOptions) =>
+          Effect.sync(() => {
+            ran.push(options?.env);
+            return { exitCode: 0, stdout: "", stderr: "" };
+          }),
+      } as unknown as AI.Sandbox["Service"];
+
+      return Effect.gen(function* () {
+        const shipping = yield* Shipping;
+        yield* Talking;
+        yield* shipping.get("a").prompt("Go");
+
+        // The model reads what each binding lets the sandbox do.
+        expect(harness.sessions.get("Shipping/a")!.instructions).toBe(
+          "Ship with `reach api` and `reach web`.",
+        );
+
+        // Every command of the session's sandbox runs with what both gave, in the order they are mentioned.
+        const granted = harness.sandboxOf("Shipping/a", sandbox);
+        yield* granted.exec("git push");
+        expect(ran[0]).toEqual({ REACH_API: "token-1", REACH_WEB: "token-2", REACHES: "api,web" });
+        // Each is read again for the next command, on top of what the command sets.
+        yield* granted.exec("git push", { env: { REACH_API: "mine", REACHES: "cli" } });
+        expect(ran[1]).toEqual({ REACH_API: "mine", REACH_WEB: "token-3", REACHES: "cli,api,web" });
+
+        // A process that mentions no binding gives its sandbox nothing.
+        expect(harness.sandboxOf("Talking/a", sandbox)).toBe(sandbox);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            RuntimeContext.phantom,
+            ReachLive,
+            Layer.succeed(AI.Sandboxes, undefined as never),
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
   it.effect("a session that acts as nobody needs no start", () =>
     Effect.suspend(() => {
       class Chat extends (AI.Process<Chat>()("Chat", { description: "Talk." })`
@@ -504,5 +623,428 @@ describe("AI.Process", { tags: ["unit"] }, () => {
         ),
       );
     }),
+  );
+});
+
+// ---------------------------------------------------------------- acting for someone
+
+/** Who a session works for: the user's own request context. */
+class Customer extends Alchemy.RequestContext<Customer>()("Test/Customer", Schema.String) {}
+class Unauthenticated extends Schema.TaggedError<Unauthenticated>()("Unauthenticated", {}) {}
+/** Says who is calling. With no Layer where the process runs, the session's `as` answers it. */
+class Session extends RpcMiddleware.Service<Session, { provides: Customer }>()("Test/Session", {
+  error: Unauthenticated,
+}) {}
+
+class Suspended extends Schema.TaggedError<Suspended>()("Suspended", { customer: Schema.String }) {}
+/** Checks something about whoever `Session` says is calling. */
+class Standing extends RpcMiddleware.Service<Standing, { requires: Customer }>()("Test/Standing", {
+  error: Suspended,
+}) {}
+const StandingLive = Layer.succeed(Standing, (effect) =>
+  Effect.flatMap(Effect.service(Customer), (customer) =>
+    customer === "mallory" ? Effect.fail(new Suspended({ customer })) : effect,
+  ),
+);
+
+class WhoAmI extends AI.Tool<WhoAmI>()("who_am_i", {
+  description: "Say who you work for.",
+  parameters: Schema.Struct({}),
+  success: Schema.Struct({ customer: Schema.String }),
+  middleware: [Session, Standing],
+}) {}
+const WhoAmILive = WhoAmI.make(
+  Effect.fn(function* () {
+    return { customer: yield* Customer };
+  }),
+);
+
+class Concierge extends (AI.Process<Concierge>()("Concierge", {
+  description: "Help one customer.",
+})`
+  Find out who you work for with ${WhoAmI}.
+`) {}
+
+describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"] }, () => {
+  const run = <A, E>(effect: (harness: ReturnType<typeof recording>) => Effect.Effect<A, E, any>) =>
+    Effect.suspend(() => {
+      const harness = recording();
+      return effect(harness).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            WhoAmILive,
+            StandingLive,
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      ) as Effect.Effect<A, E>;
+    });
+
+  it.effect("runs a tool's middleware as whoever the session was started as", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const concierge = yield* Concierge;
+        yield* concierge.start("ada", { as: Customer.context("ada") });
+
+        const answer = yield* harness.call("who_am_i", {}, "call-1", "Concierge/ada");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+        // What the session acts as is stored beside it, never shown to the model.
+        expect(harness.values.get("as:Concierge/ada")).toBe(
+          JSON.stringify({ "Test/Customer": "ada" }),
+        );
+        expect(harness.sessions.get("Concierge/ada")?.messages ?? []).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("gives a middleware's refusal to the model as the tool's error", () =>
+    run((harness) =>
+      Effect.gen(function* () {
+        const concierge = yield* Concierge;
+        yield* concierge.start("mallory", { as: Customer.context("mallory") });
+
+        const answer = yield* harness.call("who_am_i", {}, "call-1", "Concierge/mallory");
+        expect(answer).toMatchObject({
+          isError: true,
+          structured: { _tag: "Suspended", customer: "mallory" },
+        });
+      }),
+    ),
+  );
+
+  it.effect("refuses to start a session without who it acts as", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const concierge = yield* Concierge;
+        // @ts-expect-error `WhoAmI` is behind `Session`, so a session is started as a Customer
+        const error = yield* Effect.flip(concierge.start("ada"));
+        expect(error.message).toContain("acts as someone");
+      }),
+    ),
+  );
+
+  it.effect("runs the middleware of a tool a program calls, in code mode", () =>
+    Effect.suspend(() => {
+      class Scripter extends (AI.Process<Scripter>()("Scripter", { description: "Script." })`
+        Find out who you work for from a program, with ${AI.CodeMode(WhoAmI)}.
+      `) {}
+      const harness = recording();
+      return Effect.gen(function* () {
+        const scripter = yield* Scripter;
+        // @ts-expect-error `WhoAmI` is behind `Session` in code mode too
+        expect((yield* Effect.flip(scripter.start("bob"))).message).toContain("acts as someone");
+        yield* scripter.start("ada", { as: Customer.context("ada") });
+
+        const answer = yield* harness.call("who_am_i", {}, "call-1", "Scripter/ada");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            WhoAmILive,
+            StandingLive,
+            Layer.succeed(AI.CodeModeConvention, undefined as never),
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
+  it.effect("starts a process it mentions as whoever it acts as", () =>
+    Effect.suspend(() => {
+      class Front extends (AI.Process<Front>()("Front", { description: "Greet." })`
+        Hand every customer to a ${Concierge}.
+      `) {}
+      const harness = recording();
+      return Effect.gen(function* () {
+        const front = yield* Front;
+        // @ts-expect-error a Concierge acts as a Customer, so a Front must be started as one
+        expect((yield* Effect.flip(front.start("bob"))).message).toContain("acts as someone");
+        yield* front.start("ada", { as: Customer.context("ada") });
+
+        yield* harness.call(
+          "start_concierge",
+          { text: "Help.", session: "c1" },
+          "call-1",
+          "Front/ada",
+        );
+        const answer = yield* harness.call("who_am_i", {}, "call-2", "Concierge/c1");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            WhoAmILive,
+            StandingLive,
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
+  it.effect("starts a process hosted in an instance of its own as whoever it acts as", () =>
+    Effect.suspend(() => {
+      class Clerk extends AI.Process<Clerk>()("Clerk", { as: [Customer] }) {}
+      class Lobby extends (AI.Process<Lobby>()("Lobby", { description: "Greet." })`
+        Hand every customer to a ${Clerk}.
+      `) {}
+      const front = recording();
+      const back = recording();
+      // The Clerk's prose lives with its own harness, in an instance of its own.
+      const ClerkHosted = AI.MemorySessions(
+        Clerk.toLayer({ description: "Help one customer." })`
+          Find out who you work for with ${WhoAmI}.
+        `.pipe(
+          Layer.provide(
+            Layer.mergeAll(back.layer, AI.DefaultModel(Smart), WhoAmILive, StandingLive).pipe(
+              Layer.provideMerge(ModelsLive),
+            ),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const lobby = yield* Lobby;
+        // @ts-expect-error a Clerk acts as a Customer, so a Lobby must be started as one
+        expect((yield* Effect.flip(lobby.start("bob"))).message).toContain("acts as someone");
+        yield* lobby.start("ada", { as: Customer.context("ada") });
+
+        yield* front.call("start_clerk", { text: "Help.", session: "k1" }, "call-1", "Lobby/ada");
+        const answer = yield* back.call("who_am_i", {}, "call-2", "Clerk/k1");
+        expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            front.layer,
+            AI.DefaultModel(Smart),
+            ClerkHosted,
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
+  it("types what a handler may read, and what running the process requires", () => {
+    type Requires<P> = P extends Effect.Effect<any, any, infer R> ? R : never;
+    // A middleware that checks something needs a Layer; one that says who is calling does not.
+    const needsStanding: Standing extends Requires<typeof Concierge> ? true : false = true;
+    const needsSession: Session extends Requires<typeof Concierge> ? true : false = false;
+    // Only a tool that lists `Session` may read `Customer`.
+    class Plain extends AI.Tool<Plain>()("plain", {
+      description: "Nothing.",
+      parameters: Schema.Struct({}),
+      success: Schema.Struct({ customer: Schema.String }),
+    }) {}
+    Plain.make(
+      // @ts-expect-error `plain` lists no middleware that provides a Customer
+      Effect.fn(function* () {
+        return { customer: yield* Customer };
+      }),
+    );
+    // A process declared by name says what it acts as, and its prose may mention no more.
+    class Desk extends AI.Process<Desk>()("Desk", {}) {}
+    // @ts-expect-error `WhoAmI` is behind `Session`, so `Desk` must declare `as: [Customer]`
+    Desk.toLayer({ description: "Help." })`Find out who you work for with ${WhoAmI}.`;
+    class Counter extends AI.Process<Counter>()("Counter", { as: [Customer] }) {}
+    Counter.toLayer({ description: "Help." })`Find out who you work for with ${WhoAmI}.`;
+    expect([needsStanding, needsSession]).toEqual([true, false]);
+  });
+});
+
+/** Counts each round, per customer: a usage meter. */
+class Meter extends RpcMiddleware.Service<Meter, { requires: Customer }>()("Test/Meter") {}
+
+/** A model every round on which is counted against the customer. */
+class Metered extends AI.Model<Metered>()("metered", { middleware: [Session, Meter] }) {}
+
+class Teller extends (AI.Process<Teller>()("Teller", { description: "Talk to a customer." })`
+  Answer the customer on ${Metered}.
+`) {}
+
+/** Answers every round with "ok". */
+const Replies = Layer.effect(
+  LanguageModel.LanguageModel,
+  LanguageModel.make({
+    generateText: () => Effect.succeed([]),
+    streamText: () =>
+      Stream.make(
+        { type: "text-start", id: "t" },
+        { type: "text-delta", id: "t", delta: "ok" },
+        { type: "text-end", id: "t" },
+      ) as never,
+  }),
+);
+
+describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () => {
+  it.effect("meters each round for whoever its session acts as, after a restart too", () =>
+    Effect.gen(function* () {
+      const rounds: Array<string> = [];
+      const MeterLive = Layer.succeed(Meter, (effect) =>
+        Effect.flatMap(Effect.service(Customer), (customer) =>
+          Effect.andThen(
+            Effect.sync(() => void rounds.push(customer)),
+            effect,
+          ),
+        ),
+      );
+      // One Pi storage and one store of values, kept across two instances.
+      const kept = yield* Effect.flatMap(
+        Effect.service(Pi.Storage),
+        (storage) => storage.instance,
+      ).pipe(Effect.provide(Pi.MemoryStorage));
+      const memory = yield* kept.open("pi_");
+      const values = new Map<string, string>();
+      const Kept = Layer.succeed(Pi.Storage, {
+        instance: Effect.succeed({
+          ...kept,
+          open: () => Effect.succeed(memory),
+          values: {
+            get: (key: string) => Effect.sync(() => values.get(key)),
+            put: (key: string, value: string) => Effect.sync(() => void values.set(key, value)),
+            delete: (key: string) => Effect.sync(() => void values.delete(key)),
+          },
+        }),
+      });
+      /** A fresh instance: nothing in memory but the storage. */
+      const instance = () =>
+        Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Metered), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Metered.layer(Replies).pipe(Layer.provide(MeterLive))),
+          Layer.provide(Kept),
+        );
+
+      yield* Effect.gen(function* () {
+        const teller = yield* Teller;
+        yield* teller.start("ada", { as: Customer.context("ada") });
+        expect((yield* teller.get("ada").prompt("Hello")).text).toBe("ok");
+      }).pipe(Effect.provide(instance()));
+      expect(rounds).toEqual(["ada"]);
+
+      // The instance is gone; the session resumes on a new one.
+      yield* Effect.gen(function* () {
+        const teller = yield* Teller;
+        expect((yield* teller.get("ada").prompt("Again")).text).toBe("ok");
+      }).pipe(Effect.provide(instance()));
+      expect(rounds).toEqual(["ada", "ada"]);
+    }),
+  );
+});
+
+/** What `deleting` must leave, on any storage. */
+const expectDeleted = (report: Effect.Success<ReturnType<typeof deleting>>) => {
+  /** Only the session nobody deleted is stored. */
+  const only = { KEPT: true, GONE: false, BUSY: false, AGAIN: false, LATE: false };
+  expect(report.before).toEqual({ KEPT: true, GONE: true, BUSY: false, AGAIN: false, LATE: false });
+  // The deleted session's messages are nowhere in the storage; the other's still are.
+  expect(report.after).toEqual(only);
+  expect(report.history).toBe(0);
+  expect(report.status).toBe("idle");
+  // Deleted while its model was a minute from answering: stopped, not waited for.
+  expect(report.busy.was).toBe("working");
+  expect(report.busy.millis).toBeLessThan(30_000);
+  expect(report.busy.held).toEqual(only);
+  // A message that arrived while a delete ran left nothing a delete does not reach.
+  expect(report.raced).toEqual(only);
+  // The key starts over, with only what it was sent since.
+  expect(report.again.held).toEqual({ ...only, AGAIN: true });
+  expect(report.again.texts).toHaveLength(2);
+  expect(report.again.texts[0]).toContain("MARKER-AGAIN");
+};
+
+describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"] }, () => {
+  it.live(
+    "removes its transcript from memory storage",
+    () =>
+      Effect.suspend(() => {
+        // Pi's storage as the harness opened it, so the case reads what it holds.
+        const opened: Array<{ readonly state: unknown }> = [];
+        const Watched = Layer.effect(
+          Pi.Storage,
+          Effect.map(Effect.service(Pi.Storage), (real) => ({
+            instance: Effect.map(real.instance, (instance) => ({
+              ...instance,
+              open: (prefix: string) =>
+                Effect.tap(instance.open(prefix), (storage) =>
+                  Effect.sync(() => void opened.push(storage as never)),
+                ),
+            })),
+          })),
+        ).pipe(Layer.provide(Pi.MemoryStorage));
+        const read = Effect.sync(() =>
+          JSON.stringify(opened[0]!.state, (_, value) =>
+            value instanceof Map ? [...value] : value,
+          ),
+        );
+        return Effect.map(deleting(Watched, read), expectDeleted);
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "removes its transcript from a SQLite file, opened with bun:sqlite on Bun",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-sqlite-file-bun-" });
+        const file = path.join(dir, "notes.sqlite");
+        // Every row of every table in the file, read on a connection of its own.
+        const read = Effect.promise(async () => {
+          const { Database } = await import("bun:sqlite");
+          const database = new Database(file, { readonly: true });
+          const tables = database
+            .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .all();
+          const rows = tables.map(({ name }) => [
+            name,
+            database.query(`SELECT * FROM "${name}"`).all(),
+          ]);
+          database.close();
+          return JSON.stringify(rows);
+        });
+        expectDeleted(yield* deleting(Pi.SqliteFileStorage(file), read));
+        // Pi's own tables, which the harness made and read back through the same connection.
+        expect(yield* read).toContain("pi_conversations");
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "removes its transcript from a SQLite file, opened with node:sqlite on Node.js",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-sqlite-file-" });
+        // The same case in a Node.js process, which prints what it left.
+        const handle = yield* ChildProcess.make(
+          "node",
+          [
+            "--experimental-transform-types",
+            "--no-warnings",
+            path.join(import.meta.dirname, "fixtures", "PiSqliteFile.ts"),
+            path.join(dir, "notes.sqlite"),
+          ],
+          { extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+        );
+        const text = (stream: typeof handle.stdout) =>
+          stream.pipe(
+            Stream.decodeText,
+            Stream.runCollect,
+            Effect.map((chunks) => Array.from(chunks).join("")),
+          );
+        const [printed, errors, code] = yield* Effect.all(
+          [text(handle.stdout), text(handle.stderr), handle.exitCode],
+          { concurrency: 3 },
+        );
+        expect({ code: Number(code), errors }).toEqual({ code: 0, errors: "" });
+        expectDeleted(JSON.parse(printed.trim().split("\n").at(-1)!));
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+    { timeout: 120_000 },
   );
 });

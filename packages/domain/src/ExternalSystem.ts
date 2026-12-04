@@ -351,7 +351,7 @@ export const make = <const Name extends string, const Ops extends Record<string,
     ): Layer.Layer<ExternalSystemKey<Name>, E, R> {
       return Layer.effect(
         Tag,
-        // Built as a term of its own: a plan lists what the system binds.
+        // Built as a term of its own: what the system binds is recorded under it.
         framed("External", name, { hosted: false })(
           Effect.gen(function* () {
             const clash = Object.keys(ops).find((op) => reserved.has(op));

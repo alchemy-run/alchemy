@@ -1,4 +1,4 @@
-import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
 import { defineConfig } from "vite";
 
 // SSR: every page renders on request; nothing is prerendered.

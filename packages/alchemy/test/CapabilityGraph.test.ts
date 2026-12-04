@@ -27,7 +27,6 @@ import {
   makeCapabilityGraph,
   observeLayerBuilds,
   observeLookups,
-  own,
   policyOf,
   reach,
   recordAcquisition,
@@ -289,7 +288,7 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
         term: "peek",
         binding: "Test.Store",
         message:
-          "Tool peek used Test.Store, which the plan does not list under it. Bind it where the tool is built.",
+          "Tool peek used Test.Store, which it does not bind where it is built. Bind it where the tool is built.",
       });
       // A tool the plan never saw is held to nothing, and so are forked fibers of a tool.
       expect(Exit.isFailure(yield* Effect.exit(calling("Tool", "new")(store.count)))).toBe(true);
@@ -445,26 +444,6 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
     }).pipe(Effect.provide(Layer.mergeAll(StoreLive, SendLive))),
   );
 
-  it.effect("a term owns the bindings recorded as its resources", () =>
-    Effect.gen(function* () {
-      const graph = makeCapabilityGraph();
-      yield* Effect.all([
-        own("Model", "Board", "Board.IssueView"),
-        own("Model", "Board", "Board.IssueAggregate"),
-      ]).pipe(Effect.provideService(CapabilityGraph, graph));
-      expect(graph.describe()).toEqual([
-        {
-          id: "Model:Board",
-          kind: "Model",
-          name: "Board",
-          bindings: [],
-          references: [],
-          resources: ["Board.IssueAggregate", "Board.IssueView"],
-        },
-      ]);
-    }),
-  );
-
   it.effect("a term said to be hosted, and the terms built inside it, are hosted there", () =>
     Effect.gen(function* () {
       const graph = makeCapabilityGraph();
@@ -598,32 +577,10 @@ const program = Effect.gen(function* () {
 }).pipe(Effect.provide([GraphWidgetLive as Layer.Layer<never>]));
 
 test.provider(
-  "a plan lists a runtime's processes, their tools and what each binds",
+  "a runtime stores what its processes and tools may bind, as the limit at runtime",
   (stack) =>
     Effect.gen(function* () {
-      const plan = yield* stack.plan(program);
-      const widget = Object.values(plan.resources).find(
-        (node) => node.resource.Type === "Test.GraphWidget",
-      )!;
-      expect(widget.capabilities).toEqual([
-        {
-          id: "Process:Prober",
-          kind: "Process",
-          name: "Prober",
-          bindings: [],
-          references: [{ relation: "uses", to: "Tool:probe" }],
-        },
-        {
-          id: "Tool:probe",
-          kind: "Tool",
-          name: "probe",
-          bindings: [
-            { binding: "Test.ProbeBinding", targets: ["Test.ModalResource(probed)"], via: [] },
-          ],
-          references: [],
-        },
-      ]);
-      // The same list is stored on the runtime, where it is the limit.
+      yield* stack.plan(program);
       expect(JSON.parse(stored.ALCHEMY_CAPABILITIES as string)).toEqual({
         bindings: ["Test.ProbeBinding|Test.ModalResource(probed)"],
         terms: { "Process:Prober": [], "Tool:probe": [0] },

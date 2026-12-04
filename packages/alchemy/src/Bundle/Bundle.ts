@@ -175,6 +175,14 @@ const ALCHEMY_DEFINE: Record<string, string> = {
 };
 
 /**
+ * `globalThis.__ALCHEMY_GATEWAY__` says whether the bundle is a sandbox
+ * gateway's. It is folded to `false` in every bundle but a gateway's, whose
+ * build sets it to `true` (`Gateway.programPlugin`), so the half of a
+ * binding that runs only in a gateway ships only there.
+ */
+const GATEWAY_DEFINE = "globalThis.__ALCHEMY_GATEWAY__";
+
+/**
  * Default rolldown `moduleTypes` applied to every bundle, mirroring the
  * `Text` module rules Wrangler applies to Workers (and alchemy's own
  * {@link defaultModuleRules} for prebuilt bundles): importing a `.sql`,
@@ -210,6 +218,7 @@ const withAlchemyDefine = (inputOptions: rolldown.InputOptions): rolldown.InputO
   transform: {
     ...inputOptions.transform,
     define: {
+      [GATEWAY_DEFINE]: "false",
       ...inputOptions.transform?.define,
       ...ALCHEMY_DEFINE,
     },

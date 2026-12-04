@@ -1,4 +1,5 @@
 import { Data } from "effect";
+import * as ByteSize from "effect/ByteSize";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -803,6 +804,37 @@ export const durationResourceProvider = () =>
     delete: Effect.fn(function* () {}),
   });
 
+export type ByteSizeResourceProps = {
+  size: ByteSize.ByteSize;
+};
+
+export interface ByteSizeResource extends Resource<
+  "Test.ByteSizeResource",
+  ByteSizeResourceProps,
+  {
+    observedSize: ByteSize.ByteSize;
+    computedSize: ByteSize.ByteSize;
+  }
+> {}
+
+export const ByteSizeResource = Resource<ByteSizeResource>("Test.ByteSizeResource");
+
+export const byteSizeResourceProvider = () =>
+  Provider.succeed(ByteSizeResource, {
+    list: () => Effect.succeed([]),
+    diff: Effect.fn(function* ({ news }) {
+      if (!isResolved(news)) return undefined;
+      return undefined;
+    }),
+    reconcile: Effect.fn(function* ({ news }) {
+      return {
+        observedSize: news.size,
+        computedSize: ByteSize.sum(news.size, ByteSize.kilobytes(1)),
+      };
+    }),
+    delete: Effect.fn(function* () {}),
+  });
+
 // DeleteFirstResource — exercises `{ action: "replace", deleteFirst: true }`.
 //
 // Models a resource whose replacement cannot coexist with the original (a
@@ -1545,6 +1577,7 @@ export const TestLayers = () =>
     phasedTargetProvider(),
     noPrecreateBindingTargetProvider(),
     durationResourceProvider(),
+    byteSizeResourceProvider(),
     deleteFirstResourceProvider(),
     driftResourceProvider(),
     modalResourceProvider(),
