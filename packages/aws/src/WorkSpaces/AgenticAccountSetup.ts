@@ -1,7 +1,9 @@
+import * as iam from "@distilled.cloud/aws/iam";
 import * as workspaces from "@distilled.cloud/aws/workspaces";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { createInternalTags, createTagsList, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -37,6 +39,11 @@ export interface AgenticAccountSetup extends Resource<
     status: workspaces.AgenticAccountSetupStatus;
     /** The region that is set up. */
     region: string;
+    /**
+     * ARN of `AgenticWorkspacesInferenceRole`, the IAM role Amazon WorkSpaces
+     * assumes to call Amazon Bedrock for the account's agents.
+     */
+    inferenceRoleArn: string;
   },
   never,
   Providers
@@ -46,15 +53,17 @@ export interface AgenticAccountSetup extends Resource<
  * The one-time setup of Agentic WorkSpaces for an account in a region. Models
  * and connectors can't be configured until it is `READY`.
  *
- * Setup creates the IAM role `AgenticWorkspacesInferenceRole`, which lets
- * Amazon WorkSpaces call Amazon Bedrock, so the deploying identity needs
- * `iam:CreateRole`, `iam:GetRole` and `iam:PutRolePolicy`. It takes about 20
- * seconds.
+ * Setup needs the IAM role `AgenticWorkspacesInferenceRole`, which lets
+ * Amazon WorkSpaces call Amazon Bedrock for the account's agents. AWS creates
+ * it the first time an account is set up and never again, so this resource
+ * keeps it in place: a deploy creates the role when it is missing. The
+ * deploying identity needs `iam:CreateRole`, `iam:GetRole`,
+ * `iam:PutRolePolicy` and `iam:TagRole`. Setup takes about 20 seconds.
  *
- * AWS has no operation to undo setup. Destroying this resource removes it
- * from the stack and leaves the account set up, with its IAM role in place.
- * AWS does not create the role again if you delete it: the account still
- * reports `READY`, and starting setup again changes nothing.
+ * AWS has no operation to undo setup, so the account stays set up after a
+ * destroy. A destroy does remove the role when this stack created it, which
+ * stops the account's agents from reaching their models. A role that existed
+ * before the stack is left alone.
  *
  * ### Setting Up an Account
  * **Example:** Set up the stack's region
@@ -84,6 +93,69 @@ export const AgenticAccountSetup = Resource<AgenticAccountSetup>(
   "AWS.WorkSpaces.AgenticAccountSetup",
 );
 
+const inferenceRoleName = "AgenticWorkspacesInferenceRole";
+const inferencePolicyName = "AgenticWorkspacesInferencePolicy";
+
+// The trust and permissions AWS gives the role when it creates it.
+const inferenceTrustPolicy = {
+  Version: "2012-10-17",
+  Statement: [
+    {
+      Effect: "Allow",
+      Principal: { Service: "workspaces.amazonaws.com" },
+      Action: "sts:AssumeRole",
+      Condition: {
+        StringEquals: { "sts:ExternalId": "agentic-workspaces-inference-credential" },
+      },
+    },
+  ],
+};
+const inferencePolicy = {
+  Version: "2012-10-17",
+  Statement: [
+    {
+      Sid: "BedrockInference",
+      Effect: "Allow",
+      Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      Resource: "*",
+    },
+    {
+      Sid: "BedrockApiKeyUsage",
+      Effect: "Allow",
+      Action: "bedrock:CallWithBearerToken",
+      Resource: "*",
+    },
+    {
+      Sid: "BedrockModelDiscovery",
+      Effect: "Allow",
+      Action: [
+        "bedrock:ListFoundationModels",
+        "bedrock:ListInferenceProfiles",
+        "bedrock:ListProvisionedModelThroughputs",
+        "bedrock:ListCustomModelDeployments",
+        "bedrock:ListImportedModels",
+        "bedrock:ListMarketplaceModelEndpoints",
+        "bedrock:ListPromptRouters",
+      ],
+      Resource: "*",
+    },
+  ],
+};
+
+/** The ARN of the inference role, or `undefined` when the account has none. */
+const readInferenceRoleArn = iam.getRole({ RoleName: inferenceRoleName }).pipe(
+  Effect.map((r): string | undefined => r.Role.Arn),
+  Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)),
+);
+
+/** Whether the inference role's inline policy is in place. */
+const hasInferencePolicy = iam
+  .getRolePolicy({ RoleName: inferenceRoleName, PolicyName: inferencePolicyName })
+  .pipe(
+    Effect.as(true),
+    Effect.catchTag("NoSuchEntityException", () => Effect.succeed(false)),
+  );
+
 const readSetup = workspaces
   .getAgenticAccountSetup({})
   .pipe(Effect.map((r) => r.AgenticAccountSetup));
@@ -96,12 +168,15 @@ export const AgenticAccountSetupProvider = () =>
     AgenticAccountSetup,
     Effect.gen(function* () {
       return AgenticAccountSetup.Provider.of({
-        stables: ["region"],
+        stables: ["region", "inferenceRoleArn"],
 
         list: Effect.fn(function* () {
           const region = yield* regionOf(undefined);
           const live = yield* readSetup;
-          return live.Status === "NOT_SET_UP" ? [] : [{ status: live.Status, region }];
+          const inferenceRoleArn = yield* readInferenceRoleArn;
+          return live.Status === "NOT_SET_UP" || inferenceRoleArn === undefined
+            ? []
+            : [{ status: live.Status, region, inferenceRoleArn }];
         }),
 
         // Setup belongs to the account, not to a stack: starting it again is
@@ -109,7 +184,10 @@ export const AgenticAccountSetupProvider = () =>
         read: Effect.fn(function* ({ olds, output }) {
           const region = yield* regionOf(output?.region ?? olds?.region);
           const live = yield* readSetup.pipe(inRegion(region));
-          return live.Status === "NOT_SET_UP" ? undefined : { status: live.Status, region };
+          const inferenceRoleArn = yield* readInferenceRoleArn;
+          return live.Status === "NOT_SET_UP" || inferenceRoleArn === undefined
+            ? undefined
+            : { status: live.Status, region, inferenceRoleArn };
         }),
 
         diff: Effect.fn(function* ({ news, olds }) {
@@ -117,20 +195,28 @@ export const AgenticAccountSetupProvider = () =>
           if ((yield* regionOf(news.region)) !== (yield* regionOf(olds.region))) {
             return { action: "replace" } as const;
           }
+          // AWS never puts a deleted inference role back, and the account
+          // still reports READY without it, so look for it on every plan.
+          if ((yield* readInferenceRoleArn) === undefined || !(yield* hasInferencePolicy)) {
+            return { action: "update" } as const;
+          }
         }),
 
-        reconcile: Effect.fn(function* ({ news, output, session }) {
+        reconcile: Effect.fn(function* ({ id, news, output, session }) {
+          const ownershipTags = createTagsList(yield* createInternalTags(id));
           const region = yield* regionOf(output?.region ?? news.region);
 
           return yield* inRegion(region)(
             Effect.gen(function* () {
               // OBSERVE
               let live = yield* readSetup;
+              let startedHere = false;
 
               // ENSURE — start setup unless it is ready or already running.
               // Starting it on a set-up account returns `READY` unchanged.
               if (live.Status !== "READY" && !inProgress(live.Status)) {
                 live = (yield* workspaces.startAgenticAccountSetup({})).AgenticAccountSetup;
+                startedHere = true;
                 yield* session.note(`Started Agentic WorkSpaces setup in ${region}`);
               }
 
@@ -152,13 +238,65 @@ export const AgenticAccountSetupProvider = () =>
                 });
               }
 
-              return { status: live.Status, region };
+              // SYNC the inference role. AWS creates it only when it first
+              // sets the account up, so a role deleted since is created here.
+              // A role AWS made for this deploy is this stack's too.
+              let inferenceRoleArn = yield* readInferenceRoleArn;
+              if (inferenceRoleArn === undefined) {
+                inferenceRoleArn = yield* iam
+                  .createRole({
+                    RoleName: inferenceRoleName,
+                    AssumeRolePolicyDocument: JSON.stringify(inferenceTrustPolicy),
+                    Description:
+                      "Allows Amazon WorkSpaces to access approved Amazon Bedrock models",
+                    MaxSessionDuration: 43200,
+                    Tags: ownershipTags,
+                  })
+                  .pipe(
+                    Effect.map((r): string | undefined => r.Role.Arn),
+                    Effect.catchTag("EntityAlreadyExistsException", () => readInferenceRoleArn),
+                  );
+                yield* session.note(`Created IAM role ${inferenceRoleName}`);
+              } else if (startedHere) {
+                yield* iam.tagRole({ RoleName: inferenceRoleName, Tags: ownershipTags });
+              }
+              if (!(yield* hasInferencePolicy)) {
+                yield* iam.putRolePolicy({
+                  RoleName: inferenceRoleName,
+                  PolicyName: inferencePolicyName,
+                  PolicyDocument: JSON.stringify(inferencePolicy),
+                });
+              }
+              if (inferenceRoleArn === undefined) {
+                return yield* new AgenticAccountSetupFailed({
+                  message: `IAM role ${inferenceRoleName} was not found after it was created.`,
+                  status: live.Status,
+                  errorCode: undefined,
+                });
+              }
+
+              return { status: live.Status, region, inferenceRoleArn };
             }),
           );
         }),
 
-        // AWS has no operation that undoes setup.
-        delete: Effect.fn(function* () {}),
+        // AWS has no operation that undoes setup. The inference role goes
+        // only when this stack created it; anyone else's is left in place.
+        delete: Effect.fn(function* ({ id }) {
+          const tags = yield* iam.listRoleTags({ RoleName: inferenceRoleName }).pipe(
+            Effect.map((r): Record<string, string> =>
+              Object.fromEntries(r.Tags.map((tag) => [tag.Key, tag.Value])),
+            ),
+            Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)),
+          );
+          if (tags === undefined || !(yield* hasAlchemyTags(id, tags))) return;
+          yield* iam
+            .deleteRolePolicy({ RoleName: inferenceRoleName, PolicyName: inferencePolicyName })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+          yield* iam
+            .deleteRole({ RoleName: inferenceRoleName })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+        }),
       });
     }),
   );

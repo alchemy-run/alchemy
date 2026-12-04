@@ -18,6 +18,9 @@ import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
+// Account setup and its IAM role are one per account, so the suites that
+// declare them take turns (the `exclusive` label on each test).
+
 // Agentic WorkSpaces is served in us-east-2 only for now, so the resources
 // and every out-of-band call are pinned there.
 const region = "us-east-2";
@@ -144,7 +147,7 @@ describe(
             .pipe(inRegion);
           expect(connectors.Connectors[0]?.ActivationStatus).toEqual("DEACTIVATED");
         }),
-      { timeout: 240_000 },
+      { timeout: 240_000, exclusive: "aws:workspaces-agentic-setup" },
     );
   },
 );
