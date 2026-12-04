@@ -73,6 +73,12 @@ export {
   type SandboxHandle,
 } from "./Sandbox.ts";
 export {
+  Workspace,
+  WorkspaceStore,
+  type WorkspaceOptions,
+  type WorkspaceStorage,
+} from "./Workspace.ts";
+export {
   isMcpServer,
   McpServer,
   type AnyMcpServer,
