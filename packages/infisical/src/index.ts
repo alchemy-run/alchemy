@@ -13,10 +13,13 @@ export {
   type InfisicalResolvedCredentials,
 } from "./AuthProvider.ts";
 export {
+  SecretReferences,
   Secrets,
+  InfisicalSecretReferenceError,
   InfisicalSecretsError,
   InfisicalSecretsProvider,
   type InfisicalOptions,
+  type InfisicalSecretReferencesOptions,
 } from "./SecretsProvider.ts";
 export * from "./Credentials.ts";
 export {
