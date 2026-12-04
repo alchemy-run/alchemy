@@ -4,6 +4,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { AuthError } from "./AuthProvider.ts";
 import { getEnv } from "./Env.ts";
@@ -42,6 +43,16 @@ export const SUPPORTED_OIDC_PLATFORMS =
 
 /** Metadata and internal endpoints answer fast or not at all. */
 const PROBE_TIMEOUT = Duration.seconds(5);
+
+/**
+ * GitHub's token endpoint occasionally drops a request or answers 5xx/429;
+ * a few quick retries ride those out before the login fails.
+ */
+const GITHUB_TOKEN_RETRY = {
+  retryOn: "errors-and-responses",
+  schedule: Schedule.exponential("250 millis"),
+  times: 3,
+} as const;
 
 const GitHubTokenResponse = Schema.Struct({
   value: Schema.optional(Schema.String),
@@ -83,7 +94,10 @@ const PLATFORMS: ReadonlyArray<{
 
       const url = new URL(requestUrl);
       if (audience !== undefined) url.searchParams.set("audience", audience);
-      const client = yield* HttpClient.HttpClient;
+      const client = (yield* HttpClient.HttpClient).pipe(
+        HttpClient.timeout(PROBE_TIMEOUT),
+        HttpClient.retryTransient(GITHUB_TOKEN_RETRY),
+      );
       const response = yield* client.get(url, {
         headers: {
           Authorization: `Bearer ${bearer}`,
@@ -95,7 +109,9 @@ const PLATFORMS: ReadonlyArray<{
           message: `GitHub Actions' OIDC token request answered ${response.status}`,
         });
       }
-      const body = yield* HttpClientResponse.schemaBodyJson(GitHubTokenResponse)(response);
+      const body = yield* HttpClientResponse.schemaBodyJson(GitHubTokenResponse)(response).pipe(
+        Effect.timeout(PROBE_TIMEOUT),
+      );
       return body.value ? Redacted.make(body.value) : undefined;
     }),
   },
@@ -142,8 +158,9 @@ const PLATFORMS: ReadonlyArray<{
  * Find the OIDC token of the platform this process is running on. The
  * caller's explicit variable wins; otherwise platforms are probed in
  * order and the first token wins. `undefined` means nothing was detected.
- * A GitHub Actions token request that fails or hangs is an error the
- * caller can retry; GCP's markers are also set off GCP, so its failed
+ * A GitHub Actions token request is retried through transient failures
+ * (network errors, timeouts, 408/429/5xx) and fails with an `AuthError`
+ * once they persist or GitHub refuses it; GCP's markers are also set off GCP, so its failed
  * probe counts as "not this platform".
  */
 export const detectOidcToken = Effect.fn("detectOidcToken")(function* (env: OidcTokenEnv) {
@@ -159,11 +176,13 @@ export const detectOidcToken = Effect.fn("detectOidcToken")(function* (env: Oidc
   const audience = yield* getEnv(env.audience);
   for (const platform of PLATFORMS) {
     const token = yield* platform.probe(audience).pipe(
-      Effect.timeout(PROBE_TIMEOUT),
       Effect.mapError((cause) =>
         Schema.is(AuthError)(cause)
           ? cause
-          : AuthError.make({ message: `Requesting the ${platform.name} OIDC token failed`, cause }),
+          : AuthError.make({
+              message: `Requesting the ${platform.name} OIDC token failed`,
+              cause,
+            }),
       ),
     );
     if (token !== undefined) {
