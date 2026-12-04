@@ -110,11 +110,14 @@ const requestJson = Effect.fn(function* ({
   path,
   body,
   redactions = [],
+  omitErrorBody = false,
 }: {
   transport: ClusterTransport;
-  method: string;
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
   body?: Record<string, unknown>;
+  /** A rendered hook can contain secrets transformed by arbitrary chart templates. */
+  omitErrorBody?: boolean;
   /** Secrets already plaintext in `body` (Helm renders them). */
   redactions?: readonly string[];
 }) {
@@ -155,7 +158,8 @@ const requestJson = Effect.fn(function* ({
           ...(prepared.payload === undefined
             ? {}
             : {
-                "Content-Type": "application/apply-patch+yaml",
+                "Content-Type":
+                  method === "PATCH" ? "application/apply-patch+yaml" : "application/json",
                 "Content-Length": prepared.contentLength,
               }),
         },
@@ -235,10 +239,11 @@ const requestJson = Effect.fn(function* ({
     // Transport-level failures (ECONNREFUSED/ECONNRESET/ETIMEDOUT/DNS,
     // the per-attempt deadline) are transient — a fresh managed endpoint's
     // load balancer can refuse connections for a short window after the
-    // cluster reports ready. Every request here is idempotent (GET / SSA
-    // PATCH / DELETE), so retry them. HTTP status errors are classified
+    // cluster reports ready. GET/SSA PATCH/DELETE are safe to retry. A
+    // hook POST might already have executed and disappeared: never blindly replay it. HTTP status errors are classified
     // below and are not retried here.
     Effect.retry({
+      while: () => method !== "POST",
       schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(8)]),
     }),
   );
@@ -246,7 +251,9 @@ const requestJson = Effect.fn(function* ({
   if (response.statusCode < 200 || response.statusCode >= 300) {
     // Error bodies can echo the request. Scrub only failures —
     // a successful dry-run is the object we compare for drift.
-    const responseBody = yield* Effect.sync(() => redactJson(response.body, prepared.secrets));
+    const responseBody = omitErrorBody
+      ? ""
+      : yield* Effect.sync(() => redactJson(response.body, prepared.secrets));
     if (response.statusCode === 404) {
       return yield* new KubernetesNotFound({ method, path, body: responseBody });
     }
@@ -414,12 +421,30 @@ export const applyObject = Effect.fn(function* ({
   );
 });
 
+/** Create a named object without taking over an existing object (unlike SSA). */
+export const createHookObject = Effect.fn(function* (
+  transport: ClusterTransport,
+  object: KubernetesObjectDefinition,
+) {
+  const path = yield* buildPath({ transport, object: toKubernetesObjectRef(object) });
+  return yield* requestJson({
+    transport,
+    method: "POST",
+    path: path.slice(0, path.lastIndexOf("/")),
+    body: object,
+    omitErrorBody: true,
+  });
+});
+
 export const deleteObject = Effect.fn(function* ({
   transport,
   object,
+  uid = object.uid,
 }: {
   transport: ClusterTransport;
   object: KubernetesObjectRef;
+  /** Never delete a replacement with the same name after observing a hook. */
+  uid?: string;
 }) {
   yield* buildPath({ transport, object }).pipe(
     Effect.flatMap((path) =>
@@ -429,6 +454,16 @@ export const deleteObject = Effect.fn(function* ({
         // batch/v1 Jobs orphan their pods on DELETE unless a propagation
         // policy is set; Background matches kubectl's default.
         path: `${path}?propagationPolicy=Background`,
+        ...(uid === undefined
+          ? {}
+          : {
+              body: {
+                apiVersion: "v1",
+                kind: "DeleteOptions",
+                propagationPolicy: "Background",
+                preconditions: { uid },
+              },
+            }),
       }),
     ),
     Effect.catchTag("KubernetesNotFound", () => Effect.void),
@@ -440,10 +475,12 @@ export const reconcileObjects = Effect.fn(function* ({
   previousObjects,
   desiredObjects,
   redactions,
+  recordNamespaceUids,
 }: {
   transport: ClusterTransport;
   previousObjects: ReadonlyArray<KubernetesObjectRef>;
   desiredObjects: ReadonlyArray<KubernetesObjectDefinition>;
+  recordNamespaceUids?: boolean;
   redactions?: readonly string[];
 }) {
   const desiredRefs = desiredObjects.map(toKubernetesObjectRef);
@@ -460,7 +497,7 @@ export const reconcileObjects = Effect.fn(function* ({
     });
   }
 
-  const baselines = new Map<string, { baselineHash: string; driftMask: unknown }>();
+  const baselines = new Map<string, { baselineHash: string; driftMask: unknown; uid?: string }>();
   for (const chunk of chunkByApplyRank(desiredObjects)) {
     yield* Effect.forEach(
       chunk,
@@ -474,6 +511,13 @@ export const reconcileObjects = Effect.fn(function* ({
           const ref = toKubernetesObjectRef(object);
           const witnessed = isPlainObject(applied) ? applied : undefined;
           baselines.set(kubernetesObjectKey(ref), {
+            ...(recordNamespaceUids &&
+            ref.apiVersion === "v1" &&
+            ref.kind === "Namespace" &&
+            isPlainObject(witnessed?.metadata) &&
+            typeof witnessed.metadata.uid === "string"
+              ? { uid: witnessed.metadata.uid }
+              : {}),
             driftMask: driftMask(object, witnessed),
             baselineHash: yield* hashDriftSelection(object, witnessed ?? object),
           });

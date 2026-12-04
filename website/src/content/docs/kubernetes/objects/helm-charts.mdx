@@ -103,24 +103,50 @@ then CRDs, then everything else, so a chart's own custom resources
 find their definitions. Set `includeCrds: false` when the CRDs are
 managed elsewhere.
 
-## Hooks aren't run
+## Lifecycle hooks
 
-The chart is rendered with `--no-hooks`. Objects annotated with
-`helm.sh/hook` are neither applied nor run. These include install
-and upgrade Jobs and test pods. Some charts depend on hooks to work
-correctly, for example to run database migrations or generate
-certificates. Install those charts with Helm itself.
+Hooks are skipped by default. For a chart that generates certificates or
+runs migrations in a hook, set `hooks: true` on `Kubernetes.HelmChart`.
+Alchemy creates the managed Namespace first, then runs `pre-install`
+before applying ordinary objects and `post-install` afterwards. Updates
+use `pre-upgrade` and `post-upgrade`; an unchanged deploy or drift repair
+doesn't run them again. On destroy, `pre-delete` runs before ordinary
+objects are removed and `post-delete` after they disappear but before
+the managed Namespace is deleted. Only Namespaces are bootstrapped for
+pre-install hooks. If a pre-install hook uses a custom kind, install its
+CRD beforehand.
+
+Within each phase, hooks run serially by numeric weight, then name, keeping
+Helm's rendered kind order for ties. A Job must complete and a Pod must
+succeed within five minutes; for other hooks, API acceptance is enough.
+Post-install and post-upgrade do not wait for every ordinary Deployment to
+roll out. Test and rollback hooks are ignored. Supported hooks need a
+concrete `metadata.name` so a retry can find the same object.
+
+Alchemy honors `hook-succeeded`, `hook-failed`, and `before-hook-creation`.
+The last is the default only if no deletion policy is set. Retained hook
+objects are not ordinary managed objects and aren't automatically pruned;
+deletion policies never remove hook CRDs. A conflicting object owned by
+another chart or created by hand isn't adopted or deleted.
+
+**Design hooks with idempotent side effects.** A retry can reuse a surviving
+hook of the same generation if its declared fields still match. If a TTL
+or deletion policy already removed it, a retry can run it again. A failed
+first install has no completed inventory to roll back: retry it or inspect
+and clean up the partial install. Delete hooks use their installed manifests,
+not a fresh render; these manifests can contain secrets, so configure state
+encryption accordingly.
 
 ## No Helm release
 
 Alchemy doesn't create a Helm release. `helm list` won't show the
 chart, and `helm upgrade` or `helm rollback` don't apply. Alchemy
-records every object it applied and, on each update:
+records the ordinary objects it applied and, on each update:
 
 - applies the new render,
 - deletes objects that were in the previous render but not in the
   new one,
-- on destroy, deletes every object it applied.
+- on destroy, deletes the ordinary objects it manages.
 
 To move a chart that's currently installed with `helm install` under
 Alchemy, run `helm uninstall` first, then deploy the `HelmChart`.
@@ -131,7 +157,7 @@ Alchemy, run `helm uninstall` first, then deploy the `HelmChart`.
 - `namespace` is the namespace the chart rendered into.
 - `chart` is the chart reference.
 - `version` is the pinned version, if any.
-- `objects` holds references to every applied object.
+- `objects` holds references to ordinary managed objects, excluding hooks.
 - `connection` is the cluster connection.
 
 ## Where next

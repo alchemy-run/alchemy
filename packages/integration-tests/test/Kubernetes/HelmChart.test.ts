@@ -11,7 +11,9 @@ import * as Core from "@alchemy.run/test/Core";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -236,6 +238,27 @@ metadata:
         );
 
         expect(objects.map((object) => object.metadata.name)).toEqual(["ordinary"]);
+      }),
+    { tags: ["unit", "provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
+  );
+
+  it.effect(
+    "ignores generated-name test and rollback hooks without validating them as managed resources",
+    () =>
+      Effect.gen(function* () {
+        const docs = yield* parseRenderedManifests(
+          "example",
+          `apiVersion: v1
+kind: ConfigMap
+metadata: { name: supported, annotations: { helm.sh/hook: pre-install } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { generateName: test-, annotations: { helm.sh/hook: "test,pre-rollback" } }`,
+          [],
+          true,
+        );
+        expect(docs.map((object) => object.metadata.name)).toEqual(["supported"]);
       }),
     { tags: ["unit", "provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
@@ -556,6 +579,217 @@ suite(
           }
         }),
       { timeout: 180_000 },
+    );
+
+    // Reuse the cluster's own kube-proxy executable: --version completes
+    // and an unknown flag fails. The fixtures need no remote workload image.
+    const fixtureImage = () =>
+      kubectl(cluster, [
+        "get",
+        "daemonset",
+        "kube-proxy",
+        "-n",
+        "kube-system",
+        "-o",
+        "jsonpath={.spec.template.spec.containers[0].image}",
+      ]);
+    const hookChart = (
+      namespace: string,
+      chart: string,
+      image: string,
+      payload: string,
+      fail = false,
+    ) =>
+      Kubernetes.HelmChart("HookChart", {
+        cluster: cluster.connection,
+        chart,
+        releaseName: "hooks",
+        namespace,
+        createNamespace: true,
+        hooks: true,
+        values: { image, payload: Redacted.make(payload), fail },
+      });
+    const hookDir = `${import.meta.dirname}/fixtures/hook-chart`;
+
+    test.provider(
+      "rejects physical identity collisions across served API versions before any write",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          for (const conflict of ["ordinary", "two-hooks", "cluster", "custom"]) {
+            const namespace = "helm-collision-" + conflict;
+            const result = yield* Effect.exit(
+              stack.deploy(
+                Kubernetes.HelmChart("Collision", {
+                  cluster: cluster.connection,
+                  chart: hookDir,
+                  releaseName: "collision",
+                  namespace,
+                  createNamespace: true,
+                  hooks: true,
+                  values: { image: "unused", payload: "unused", conflict },
+                }),
+              ),
+            );
+            expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "succeeded").toContain(
+              conflict === "custom"
+                ? "hooks.example.org/Example/_cluster/sample has a conflicting identity in pre-install"
+                : conflict === "cluster"
+                  ? "rbac.authorization.k8s.io/ClusterRole/_cluster/permissions has a conflicting identity in pre-install"
+                  : `autoscaling/HorizontalPodAutoscaler/${namespace}/scale has a conflicting identity in pre-install`,
+            );
+            expect(yield* kubectlGet(cluster, ["namespace", namespace])).toBe(undefined);
+          }
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
+      { timeout: 90_000 },
+    );
+
+    test.provider(
+      "orders and waits for real hooks, rotates only on change, and destroys the installed revision",
+      (stack) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* stack.destroy();
+            const image = yield* fixtureImage();
+            const namespace = "helm-lifecycle";
+            const fs = yield* FileSystem.FileSystem;
+            const chart = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-helm-hooks-" });
+            yield* fs.copy(hookDir, chart);
+            const release = (payload: string) => hookChart(namespace, chart, image, payload);
+            const get = (kind: string, name: string) =>
+              kubectlGet(cluster, [kind, name, "-n", namespace]);
+            const installed = yield* stack.deploy(release("first"));
+            expect(installed.objects.map((obj) => obj.name).sort()).toEqual(
+              ["app", namespace].sort(),
+            );
+            const initial = yield* get("job", "cert-generator");
+            expect(initial?.status.succeeded).toBe(1);
+            expect(initial.metadata.annotations.purpose).toBe("install");
+            expect((yield* get("pod", "after-write"))?.status.phase).toBe("Succeeded");
+            for (const kind of ["serviceaccount", "role", "rolebinding"]) {
+              expect(yield* get(kind, "cert-generator")).toBe(undefined);
+            }
+            expect(yield* get("configmap", "priority")).toBe(undefined);
+            expect(yield* get("configmap", "unsupported")).toBe(undefined);
+            expect(Redacted.isRedacted(installed.hookGeneration?.deleteHooks)).toBe(true);
+
+            let latest = initial.metadata.uid;
+            for (const payload of ["second", "first", "second"]) {
+              yield* stack.deploy(release(payload));
+              const rotated = yield* get("job", "cert-generator");
+              expect(rotated.status.succeeded).toBe(1);
+              expect(rotated.metadata.annotations.purpose).toBe("upgrade");
+              expect(rotated.metadata.uid).not.toBe(latest);
+              latest = rotated.metadata.uid;
+            }
+            yield* stack.deploy(release("second"));
+            expect((yield* get("job", "cert-generator")).metadata.uid).toBe(latest);
+            yield* kubectl(cluster, ["delete", "configmap", "app", "-n", namespace]);
+            yield* Drift.repair({ name: stack.name, stage: stack.stage });
+            expect((yield* get("configmap", "app"))?.data.payload).toBe("second");
+            expect((yield* get("job", "cert-generator")).metadata.uid).toBe(latest);
+            // Destroy must not re-render a mutable or unavailable chart directory.
+            yield* fs.remove(chart, { recursive: true });
+            yield* stack.destroy();
+            expect((yield* readConfigMap(`post-delete-${namespace}`))?.data.payload).toBe("second");
+            yield* kubectl(cluster, [
+              "delete",
+              "configmap",
+              `post-delete-${namespace}`,
+              "-n",
+              "default",
+            ]);
+          }),
+        ).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
+      { timeout: 300_000 },
+    );
+
+    test.provider(
+      "refuses foreign hooks, resumes an interrupted generation and cleans failed hooks",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const image = yield* fixtureImage();
+          const namespace = "helm-hook-recovery";
+          const release = (fail: boolean) => hookChart(namespace, hookDir, image, "same", fail);
+          const get = (kind: string, name: string) =>
+            kubectlGet(cluster, [kind, name, "-n", namespace]);
+          // A foreign Pod blocks the post hook after a real pre-install Job ran.
+          yield* kubectl(cluster, ["create", "namespace", namespace]);
+          yield* kubectl(cluster, [
+            "run",
+            "after-write",
+            "-n",
+            namespace,
+            "--restart=Never",
+            "--image",
+            image,
+            "--command",
+            "--",
+            "/usr/local/bin/kube-proxy",
+            "--version",
+          ]);
+          const foreign = yield* get("pod", "after-write");
+          const first = yield* Effect.exit(stack.deploy(release(false)));
+          expect(Exit.isFailure(first) ? Cause.pretty(first.cause) : "succeeded").toContain(
+            "outside this chart instance",
+          );
+          expect((yield* get("pod", "after-write")).metadata.uid).toBe(foreign.metadata.uid);
+          const retained = yield* get("job", "cert-generator");
+          expect(retained?.status.succeeded).toBe(1);
+          // Both candidates have the same public hash: the changed secret must
+          // not consume a successful witness from a different Job declaration.
+          const changedInput = yield* Effect.exit(
+            stack.deploy(hookChart(namespace, hookDir, image, "changed")),
+          );
+          expect(
+            Exit.isFailure(changedInput) ? Cause.pretty(changedInput.cause) : "succeeded",
+          ).toContain("does not match the rendered declaration");
+          expect((yield* get("job", "cert-generator")).metadata.uid).toBe(retained.metadata.uid);
+          yield* kubectl(cluster, ["delete", "pod", "after-write", "-n", namespace]);
+          yield* stack.deploy(release(false));
+          expect((yield* get("job", "cert-generator")).metadata.uid).toBe(retained.metadata.uid);
+
+          // This generation configures hook-failed only: never implicitly destroy
+          // the retained job without before-hook-creation.
+          const conflict = yield* Effect.exit(stack.deploy(release(true)));
+          expect(Exit.isFailure(conflict) ? Cause.pretty(conflict.cause) : "succeeded").toContain(
+            "deletion policy",
+          );
+          yield* kubectl(cluster, ["delete", "job", "cert-generator", "-n", namespace]);
+          const failed = yield* Effect.exit(stack.deploy(release(true)));
+          expect(Exit.isFailure(failed) ? Cause.pretty(failed.cause) : "succeeded").toContain(
+            "terminal failure",
+          );
+          expect(yield* get("job", "cert-generator")).toBe(undefined);
+          expect(yield* get("serviceaccount", "cert-generator")).toBe(undefined);
+          // Model replay after this release's namespace was removed. A new
+          // namespace and same-named ordinary object must survive destruction.
+          yield* kubectl(cluster, ["delete", "namespace", namespace]);
+          yield* kubectl(cluster, ["create", "namespace", namespace]);
+          yield* kubectl(cluster, [
+            "create",
+            "configmap",
+            "app",
+            "-n",
+            namespace,
+            "--from-literal=foreign=yes",
+          ]);
+          const replacement = yield* get("configmap", "app");
+          yield* stack.destroy();
+          expect((yield* get("configmap", "app")).metadata.uid).toBe(replacement.metadata.uid);
+          expect((yield* readConfigMap(`post-delete-${namespace}`))?.data.payload).toBe("same");
+          yield* kubectl(cluster, ["delete", "namespace", namespace]);
+          yield* kubectl(cluster, [
+            "delete",
+            "configmap",
+            `post-delete-${namespace}`,
+            "-n",
+            "default",
+            "--ignore-not-found",
+          ]);
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
+      { timeout: 300_000 },
     );
 
     test.provider(

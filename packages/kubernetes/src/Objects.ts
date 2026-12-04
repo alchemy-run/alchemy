@@ -19,6 +19,8 @@ export type KubernetesObjectDefinition = {
 } & Record<string, unknown>;
 
 export interface KubernetesObjectRef {
+  /** Installed UID when destruction depends on this particular namespace generation. */
+  uid?: string;
   apiVersion: string;
   kind: string;
   name: string;
