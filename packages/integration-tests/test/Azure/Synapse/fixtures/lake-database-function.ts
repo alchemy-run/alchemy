@@ -72,6 +72,22 @@ export const databaseProperties = (name: string) => ({
   publishStatus: "PUBLISHED",
 });
 
+/**
+ * The same properties for a DDL entity. The SDK types an entity's
+ * `properties` as unknown, so they go out as written: in SyMS's PascalCase
+ * (camelCase `source` is rejected with "Invalid DDL payload property
+ * './properties/Source'").
+ */
+export const ddlDatabaseProperties = (name: string) => ({
+  Source: {
+    Provider: "ADLS",
+    Location: `abfss://lake@example.dfs.core.windows.net/${name}`,
+    Properties: { FormatType: "csv", LinkedServiceName: "lake" },
+  },
+  Properties: {},
+  PublishStatus: "PUBLISHED",
+});
+
 /** Answer `{ ok, result }`, or `{ ok: false, error }` with a 500 so callers retry. */
 const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
   effect.pipe(
@@ -171,7 +187,7 @@ export default class SynLakeFunction extends Azure.Functions.Function<SynLakeFun
                       newEntity: {
                         name: DDL_DATABASE,
                         type: "DATABASE",
-                        properties: databaseProperties(DDL_DATABASE),
+                        properties: ddlDatabaseProperties(DDL_DATABASE),
                       },
                     },
                   ],
@@ -191,7 +207,7 @@ export default class SynLakeFunction extends Azure.Functions.Function<SynLakeFun
                       oldEntity: {
                         name: DDL_DATABASE,
                         type: "DATABASE",
-                        properties: databaseProperties(DDL_DATABASE),
+                        properties: ddlDatabaseProperties(DDL_DATABASE),
                       },
                     },
                   ],

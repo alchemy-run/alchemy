@@ -274,11 +274,7 @@ describe(
     });
 
     describe("Synapse.ExecuteChange", () => {
-      // Skipped: SyMS rejects the DDL entity's properties since late 2026
-      // ("Bad request. Invalid DDL payload property './properties/Source' for
-      // 'DATABASE-alchemyddl'") while PutDatabase accepts the same properties;
-      // the DDL entity format needs re-deriving from a live SyMS payload.
-      test.skip(
+      test(
         "creates and drops a database through DDL",
         Effect.gen(function* () {
           const created = yield* call("/ddl/create", 12);
