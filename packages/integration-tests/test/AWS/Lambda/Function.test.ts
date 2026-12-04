@@ -15,17 +15,22 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { aliasFunction, AliasFunction } from "./fixtures/alias-handler.ts";
+import CorsFunctionLive, { allowedOrigin, CorsFunction } from "./fixtures/cors-handler.ts";
 import { TestFunction, TestFunctionLive } from "./handler.ts";
 import StreamingFunctionLive, { StreamingFunction } from "./streaming-handler.ts";
 
 const asyncHandlerPath = fileURLToPath(new URL("./async-handler.ts", import.meta.url));
 const namedHandlerPath = fileURLToPath(new URL("./named-handler.ts", import.meta.url));
+const nodeVersionHandlerPath = fileURLToPath(
+  new URL("./fixtures/node-version-handler.ts", import.meta.url),
+);
 const timeoutHandlerPath = fileURLToPath(new URL("./timeout-handler.ts", import.meta.url));
 const externalPackageHandlerPath = fileURLToPath(
   new URL("./external-package-handler.ts", import.meta.url),
@@ -197,6 +202,50 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
     timeout: 120_000,
+  },
+);
+
+test.provider(
+  "runs on nodejs26.x and switches runtime in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (runtime: "nodejs24.x" | "nodejs26.x") =>
+        stack.deploy(
+          AWS.Lambda.Function("NodeVersionFn", {
+            main: nodeVersionHandlerPath,
+            functionUrl: false,
+            runtime,
+          }),
+        );
+      const nodeVersion = Effect.fn(function* (functionName: string) {
+        const response = yield* Lambda.invoke({ FunctionName: functionName, Payload: "{}" });
+        expect(response.FunctionError).toBeUndefined();
+        const payload = response.Payload
+          ? yield* response.Payload.pipe(Stream.decodeText(), Stream.mkString)
+          : "";
+        return (JSON.parse(payload) as { version: string }).version;
+      });
+
+      const node26 = yield* deploy("nodejs26.x");
+      const created = yield* Lambda.getFunctionConfiguration({ FunctionName: node26.functionName });
+      expect(created.Runtime).toBe("nodejs26.x");
+      expect(yield* nodeVersion(node26.functionName)).toMatch(/^v26\./);
+
+      const node24 = yield* deploy("nodejs24.x");
+      expect(node24.functionName).toBe(node26.functionName);
+      const updated = yield* Lambda.getFunctionConfiguration({ FunctionName: node24.functionName });
+      expect(updated.Runtime).toBe("nodejs24.x");
+      expect(yield* nodeVersion(node24.functionName)).toMatch(/^v24\./);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(node24.functionName);
+      yield* assertRoleDeleted(node24.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+    timeout: 180_000,
   },
 );
 
@@ -397,6 +446,59 @@ test.provider(
       expect(yield* describeGroup).toBeUndefined();
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:logs", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "sets and updates the execution role's permissions boundary",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const boundaryDocument = (action: string) => ({
+        Version: "2012-10-17" as const,
+        Statement: [{ Effect: "Allow" as const, Action: [action], Resource: ["*"] }],
+      });
+
+      const deploy = (boundary: "first" | "second") =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const first = yield* AWS.IAM.Policy("BoundaryFirst", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const second = yield* AWS.IAM.Policy("BoundarySecond", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const fn = yield* AWS.Lambda.Function("BoundaryFn", {
+              main: timeoutHandlerPath,
+              handler: "handler",
+              isExternal: true,
+              functionUrl: false,
+              permissionsBoundary: (boundary === "first" ? first : second).policyArn,
+            });
+            return {
+              roleName: fn.roleName,
+              first: first.policyArn,
+              second: second.policyArn,
+            };
+          }),
+        );
+
+      const boundaryOf = (roleName: string) =>
+        iam
+          .getRole({ RoleName: roleName })
+          .pipe(Effect.map((role) => role.Role.PermissionsBoundary?.PermissionsBoundaryArn));
+
+      const created = yield* deploy("first");
+      expect(yield* boundaryOf(created.roleName)).toBe(created.first);
+
+      const updated = yield* deploy("second");
+      expect(updated.roleName).toBe(created.roleName);
+      expect(yield* boundaryOf(updated.roleName)).toBe(updated.second);
+
+      yield* stack.destroy();
+      yield* assertRoleDeleted(created.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:iam", "live"], timeout: 180_000 },
 );
 
 // Roles deployed by older Alchemy versions have no guard; the next deploy
@@ -958,6 +1060,68 @@ test.provider(
 
       yield* stack.destroy();
       yield* assertFunctionDeleted(deployed.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
+);
+
+// `HttpRouter.cors` answers the preflight itself, and adds its headers to
+// every other response through a pre-response handler, which only a request
+// root runs (#4079).
+test.provider(
+  "HttpRouter.cors adds its headers to GET, POST, 404 and 500 Function URL responses",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { functionName, functionUrl } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* CorsFunction;
+        }).pipe(Effect.provide(CorsFunctionLive)),
+      );
+      const base = functionUrl!.replace(/\/$/, "");
+
+      // Send `request` from the allowed origin, retrying until the fresh
+      // Function URL serves `status`.
+      const send = (request: HttpClientRequest.HttpClientRequest, status: number) =>
+        HttpClient.execute(request.pipe(HttpClientRequest.setHeader("origin", allowedOrigin))).pipe(
+          Effect.flatMap((response) =>
+            response.status === status
+              ? Effect.succeed(response)
+              : Effect.fail(new Error(`Expected ${status}, got ${response.status}`)),
+          ),
+          Effect.retry({
+            schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+          }),
+        );
+
+      const preflight = yield* send(
+        HttpClientRequest.make("OPTIONS")(`${base}/echo`).pipe(
+          HttpClientRequest.setHeader("access-control-request-method", "POST"),
+        ),
+        204,
+      );
+      expect(preflight.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+
+      const get = yield* send(HttpClientRequest.get(`${base}/hello`), 200);
+      expect(yield* get.text).toBe("hello");
+      const post = yield* send(
+        HttpClientRequest.post(`${base}/echo`).pipe(HttpClientRequest.bodyText("ping")),
+        200,
+      );
+      expect(yield* post.json).toEqual({ body: "ping" });
+      const missing = yield* send(HttpClientRequest.get(`${base}/missing`), 404);
+      const failed = yield* send(HttpClientRequest.get(`${base}/boom`), 500);
+
+      for (const response of [get, post, missing, failed]) {
+        expect(response.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+        expect(response.headers["access-control-allow-credentials"]).toBe("true");
+      }
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(functionName);
     }).pipe(
       Effect.tap(() => stack.destroy()),
       Effect.onError(() => stack.destroy().pipe(Effect.ignore)),

@@ -3,7 +3,9 @@ import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
 import * as Workers from "@distilled.cloud/cloudflare/workers";
+import * as Drift from "alchemy/Drift";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
@@ -88,16 +90,27 @@ const expectSettingsConflict = (exit: Exit.Exit<unknown, unknown>) => {
   }
 };
 
-/** GET a route; a non-2xx response fails with its status and body. */
-const getText = (baseUrl: string, path: string) =>
-  Effect.gen(function* () {
-    const response = yield* HttpClient.get(new URL(path, baseUrl));
-    const body = yield* response.text;
-    if (response.status < 200 || response.status >= 300) {
-      return yield* Effect.fail(new Error(`GET ${path} failed (${response.status}): ${body}`));
-    }
-    return body;
-  });
+/** A fixture route answered outside 2xx. */
+class RouteFailed extends Data.TaggedError("RouteFailed")<{
+  readonly method: "GET" | "PUT";
+  readonly path: string;
+  readonly status: number;
+  readonly body: string;
+}> {
+  override get message() {
+    return `${this.method} ${this.path} failed (${this.status}): ${this.body}`;
+  }
+}
+
+/** GET a route; a non-2xx response fails with {@link RouteFailed}. */
+const getText = Effect.fn(function* (baseUrl: string, path: string) {
+  const response = yield* HttpClient.get(new URL(path, baseUrl));
+  const body = yield* response.text;
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new RouteFailed({ method: "GET", path, status: response.status, body });
+  }
+  return body;
+});
 
 /** PUT a text body to a route; a non-2xx response fails with its status and body. */
 const putText = (baseUrl: string, path: string, body: string) =>
@@ -106,9 +119,12 @@ const putText = (baseUrl: string, path: string, body: string) =>
       HttpClientRequest.put(new URL(path, baseUrl)).pipe(HttpClientRequest.bodyText(body)),
     );
     if (response.status < 200 || response.status >= 300) {
-      return yield* Effect.fail(
-        new Error(`PUT ${path} failed (${response.status}): ${yield* response.text}`),
-      );
+      return yield* new RouteFailed({
+        method: "PUT",
+        path,
+        status: response.status,
+        body: yield* response.text,
+      });
     }
   });
 
@@ -156,7 +172,17 @@ const waitUntilReady = (url: string) =>
  * other suites' builds took more than 25s to answer on 2026-11-11.
  */
 const probe = (url: string, query = "") =>
-  getJson<Probe>(url, `/probe${query}`).pipe(within(`/probe${query}`, "60 seconds"));
+  getJson<Probe>(url, `/probe${query}`).pipe(
+    // A Container the request just started can still be booting under load:
+    // workerd's `exec` rejects with this message, which the fixture returns.
+    Effect.retry({
+      while: (error) =>
+        error._tag === "RouteFailed" && error.body.includes("requires a running container"),
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+    within(`/probe${query}`, "60 seconds"),
+  );
 
 const readMetadata = (url: string, query = "") =>
   getJson<Metadata>(url, `/metadata${query}`).pipe(within(`/metadata${query}`, "10 seconds"));
@@ -500,6 +526,25 @@ for (const dev of [true, false]) {
                 expect((yield* observe(application)).configuration?.wranglerSsh?.enabled).toBe(
                   true,
                 );
+              }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+            }),
+          { timeout: 180_000, retry: 0 },
+        );
+
+        // #4034: a Durable Object Container records no application of its
+        // own, so `read` must not look one up by its generated name.
+        test.provider(
+          "drift reports deployed Durable Object Containers as unchanged",
+          (stack) =>
+            Effect.gen(function* () {
+              yield* stack.destroy();
+              yield* Effect.gen(function* () {
+                yield* stack.deploy(settingsStack());
+                const detected = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+                  Effect.provide(stack.state),
+                );
+                expect(detected.resources.SettingsShell?.action).toBe("unchanged");
+                expect(detected.resources.SettingsTools?.action).toBe("unchanged");
               }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
             }),
           { timeout: 180_000, retry: 0 },
@@ -959,9 +1004,14 @@ for (const dev of [true, false]) {
                 getJson<RunResult>(url, `/run?box=${box}`).pipe(
                   // A Durable Object can run the deploy's placeholder for
                   // minutes after its Worker serves the new code. The
-                  // placeholder runs none of the real code, so retry it.
+                  // placeholder runs none of the real code, so retry it. A
+                  // fresh workers.dev URL can also still 404 on an edge
+                  // that has not seen it, after another one answered /ready.
                   Effect.retry({
-                    while: (error) => String(error).includes("Alchemy worker is being deployed"),
+                    while: (error) =>
+                      error._tag === "RouteFailed" &&
+                      (error.status === 404 ||
+                        error.body.includes("Alchemy worker is being deployed")),
                     schedule: Schedule.spaced("10 seconds"),
                     times: 18,
                   }),

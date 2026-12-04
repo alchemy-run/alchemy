@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as persistent from "@distilled.cloud/modal/persistent";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: Modal.providers() });
 
@@ -23,7 +24,11 @@ const deployBox = (workdir: string) =>
     });
   });
 
-test.provider.skipIf(entitled)(
+// Skipped: since 2026-11-29 Modal answers `CreatePersistentSandbox` with gRPC
+// UNIMPLEMENTED ("Unexpected <class 'NotImplementedError'>: Method not
+// implemented!", surfaced as `InternalServerError`) instead of
+// PERMISSION_DENIED, so the beta's gate can no longer be probed.
+test.provider.skip(
   "a workspace outside the beta gets PersistentSandboxesNotAvailable",
   (stack) =>
     Effect.gen(function* () {
@@ -62,7 +67,7 @@ test.provider.skipIf(!entitled)(
       const after = yield* persistent
         .getPersistentSandbox({ persistentSandboxId: replaced.persistentSandboxId })
         .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.succeed(undefined)));
-      expect(after?.sandboxId ?? "").toBe("");
+      expect(after?.currentSandboxId ?? "").toBe("");
     }),
   { tags: ["provider:modal", "provider:modal:sandbox", "live"], timeout: 600_000 },
 );

@@ -186,9 +186,75 @@ export const refreshGrant = (grant: E2BGrant): Effect.Effect<E2BGrant, E2BLoginE
       expires: jwtExpiry(tokens.access_token),
     };
   }).pipe(
+    // Callers save the rotated token through refreshAndSave, which waits on
+    // this request, so it must end on its own.
+    Effect.timeout("30 seconds"),
     Effect.catchIf(
       (e): e is Exclude<typeof e, E2BLoginError> => e._tag !== "E2BLoginError",
       (cause) => Effect.fail(new E2BLoginError({ message: "E2B token refresh failed", cause })),
+    ),
+    Effect.provide(FetchHttpClient.layer),
+  );
+
+/** E2B's workspace API, which lists an access token's workspaces and projects. */
+const workspaceApiBase = (domain: string) =>
+  domain === "e2b.app" || domain === "e2b.dev"
+    ? "https://workspace-api.e2b.dev"
+    : `https://workspace-api.${domain}`;
+
+const Me = Schema.Struct({
+  workspaces: Schema.Array(
+    Schema.Struct({
+      projects: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          public_id: Schema.String.pipe(Schema.NullOr, Schema.optional),
+          control_plane_domain: Schema.String,
+        }),
+      ),
+    }),
+  ),
+});
+
+/**
+ * The domain a project's control plane and sandboxes live under. Each E2B
+ * project has its own (`e2b-foxtrot.dev`, …); the API is `api.<domain>`.
+ * `teamId` is the project id the access token is sent with (`X-Team-ID`).
+ */
+export const projectDomain = (
+  access: Redacted.Redacted<string>,
+  domain: string,
+  teamId: string,
+): Effect.Effect<string, E2BLoginError> =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.execute(
+      HttpClientRequest.get(`${workspaceApiBase(domain)}/v1/me`).pipe(
+        HttpClientRequest.bearerToken(Redacted.value(access)),
+        HttpClientRequest.setHeader("Accept", "application/json"),
+      ),
+    );
+    if (response.status >= 400) {
+      const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+      return yield* new E2BLoginError({
+        message: `E2B project lookup failed (${response.status}): ${body.slice(0, 200)}`,
+      });
+    }
+    const me = yield* Schema.decodeUnknownEffect(Me)(yield* response.json);
+    const project = me.workspaces
+      .flatMap((workspace) => workspace.projects)
+      .find((project) => project.id === teamId || project.public_id === teamId);
+    if (project === undefined) {
+      return yield* new E2BLoginError({
+        message: `E2B project ${teamId} is not in any workspace this login can access`,
+      });
+    }
+    return project.control_plane_domain;
+  }).pipe(
+    Effect.timeout("30 seconds"),
+    Effect.catchIf(
+      (e): e is Exclude<typeof e, E2BLoginError> => e._tag !== "E2BLoginError",
+      (cause) => Effect.fail(new E2BLoginError({ message: "E2B project lookup failed", cause })),
     ),
     Effect.provide(FetchHttpClient.layer),
   );

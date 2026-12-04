@@ -13,9 +13,11 @@ const PREFIX = "alchemy-convex-test-";
 
 /**
  * Convex derives a project's slug from its name and refuses one over 64
- * characters. Tests add up to three more (`-a`, `-2`) for a second project.
+ * characters. A name a deleted project once had (every rerun's) gets a
+ * 6-character suffix, and tests add up to three more (`-a`, `-2`) for a
+ * second project.
  */
-const MAX_NAME = 60;
+const MAX_NAME = 55;
 
 /**
  * A deterministic project name for this test and stage. A long stage (a linked

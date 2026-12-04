@@ -49,6 +49,7 @@ import type { HostedSingleton } from "../Singleton.ts";
 import type { HostedWorkflow } from "../Workflow.ts";
 import { GATEWAY_PORT, RUNNER_PORT, gatewayLayer } from "./Gateway.ts";
 import { HasNoPool, type HostedRuntimeContext } from "./HostedRuntime.ts";
+import { loadSecretEnv } from "./SecretEnv.ts";
 
 const env = (name: string) => process.env[name];
 
@@ -75,7 +76,8 @@ const inIpv4Range = (address: string, range: string) => {
 /**
  * The address other runners reach this one at: an explicit
  * `CLUSTER_RUNNER_HOST`, else the local address that
- * `CLUSTER_PEERS` (a DNS name every runner resolves to) lists,
+ * `CLUSTER_PEERS` (a DNS name every runner resolves to) lists (on
+ * Railway, its private network address),
  * else the first non-internal IPv4 address.
  */
 const runnerHost = Effect.gen(function* () {
@@ -111,6 +113,13 @@ const runnerHost = Effect.gen(function* () {
     );
     if (address) return address;
   }
+  // On Railway, the replica's address on the project's private network: an
+  // IPv6 unique local address (`fd12:…`). Its other addresses don't reach
+  // the other replicas.
+  if (env("RAILWAY_PRIVATE_DOMAIN")) {
+    const privateAddress = local.find((address) => /^fd[0-9a-f]{2}:/i.test(address));
+    if (privateAddress) return privateAddress;
+  }
   const peers = env("CLUSTER_PEERS");
   if (peers) {
     const resolved = yield* Effect.tryPromise(() => lookup(peers, { all: true })).pipe(
@@ -139,6 +148,7 @@ export const runExternal = (
   runProcess(
     "Effect Cluster runner",
     Effect.gen(function* () {
+      yield* Effect.sync(loadSecretEnv);
       const host = yield* runnerHost;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -366,5 +376,8 @@ export const bootstrap = (
     );
   }).pipe(Effect.provide(platform), Effect.scoped);
 
-  return runProcess("Effect Cluster runner", program as Effect.Effect<never, unknown, never>);
+  return runProcess(
+    "Effect Cluster runner",
+    Effect.andThen(Effect.sync(loadSecretEnv), program) as Effect.Effect<never, unknown, never>,
+  );
 };
