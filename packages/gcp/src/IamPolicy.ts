@@ -539,23 +539,19 @@ export const projectRolesOf = (project: string, member: string) =>
     }),
   );
 
-/**
- * True when `member` holds `role` on the resource: unconditionally, or under
- * exactly `condition` when one is given.
- */
+/** True when `member` holds `role` unconditionally on the resource. */
 export const hasIamMembership = (options: {
   kind: GcpIamResourceKind;
   name: string;
   member: string;
   role: string;
-  condition?: IamCondition;
 }) =>
   TARGETS[options.kind](targetName(options.kind, options.name)).get.pipe(
     Effect.map((policy) =>
       (policy.bindings ?? []).some(
         (binding) =>
           binding.role === options.role &&
-          sameCondition(binding.condition, options.condition) &&
+          binding.condition === undefined &&
           (binding.members ?? []).includes(principal(options.member)),
       ),
     ),

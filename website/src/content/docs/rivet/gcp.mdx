@@ -117,8 +117,6 @@ The app deploy's identity holds roles in the app's project and on that bucket, a
 
 The bucket holds both stacks' state, so an identity that can write to it can change the control plane's records. Where that is too much, pass the address and token [as config](/rivet/tokens-and-networks#keep-app-deploys-away-from-the-control-plane) and give the app a state store of its own.
 
-When both must share a project, a [conditional grant](/providers/gcp/iam#member) can keep a role off some resources, on the services that support IAM Conditions. A project of its own is the simpler wall.
-
 ## Rivet Services
 
 `ServicesPool` runs [Rivet Services](/rivet/durable-streams) on a Cloud Run worker pool:
