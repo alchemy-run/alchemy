@@ -1,3 +1,4 @@
+import type * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -70,7 +71,7 @@ const PLATFORMS: ReadonlyArray<{
     audience: string | undefined,
   ) => Effect.Effect<
     Redacted.Redacted<string> | undefined,
-    AuthError | HttpClientError.HttpClientError | Schema.SchemaError,
+    AuthError | HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
     HttpClient.HttpClient
   >;
 }> = [
