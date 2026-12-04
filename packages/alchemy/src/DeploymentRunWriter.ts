@@ -1,4 +1,3 @@
-import * as Config from "effect/Config";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -7,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
   DeploymentRun,
@@ -34,7 +34,6 @@ const VARIABLES: ReadonlyArray<string> = [
   "GITHUB_REPOSITORY",
   "GITHUB_REPOSITORY_ID",
   "GITHUB_REPOSITORY_OWNER_ID",
-  "GITHUB_SHA",
   "GITHUB_REF",
   "GITHUB_HEAD_REF",
   "GITHUB_EVENT_PATH",
@@ -44,20 +43,18 @@ const VARIABLES: ReadonlyArray<string> = [
 
 /**
  * Where this run is: the directory the process started in, and the variables
- * of the run's configuration. A variable whose source fails reads as not set.
+ * of the process itself. They describe the runner, so the stack's
+ * configuration is not asked: a dotenv file or a secrets provider cannot
+ * override them, and a disabled `ProcessEnv` does not hide them.
  */
 export const currentRunEnvironment = (
   stackFile: string | undefined,
 ): Effect.Effect<RunEnvironment> =>
-  Effect.forEach(VARIABLES, (name) =>
-    Config.String(name).pipe(
-      Config.option,
-      Effect.orElseSucceed(() => Option.none<string>()),
-      Effect.map((value): [string, string | undefined] => [name, Option.getOrUndefined(value)]),
-    ),
-  ).pipe(
-    Effect.map((entries) => ({ cwd: initialCwd, env: Object.fromEntries(entries), stackFile })),
-  );
+  Effect.sync(() => ({
+    cwd: initialCwd,
+    env: Object.fromEntries(VARIABLES.map((name) => [name, process.env[name]])),
+    stackFile,
+  }));
 
 /** The part of the GitHub Actions event payload that the record reads. A push event has no `pull_request`. */
 const EventPayload = Schema.fromJsonString(
@@ -68,11 +65,43 @@ const EventPayload = Schema.fromJsonString(
   }),
 );
 
-/** `owner/name` of an https, ssh, or scp-like git URL of github.com. */
-const GITHUB_REMOTE_URL =
-  /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/]+)\/([^/]+?)(?:\.git)?\/?$/;
-
 const GITHUB_SERVER_URL = "https://github.com";
+
+const isNameSegment = (segment: string | undefined): segment is string =>
+  segment !== undefined && /^[A-Za-z0-9._-]+$/.test(segment) && segment !== "." && segment !== "..";
+
+/** Host and path of an `https://` or `ssh://` URL, without its credentials and port. */
+const urlLocation = (remote: string) => {
+  if (!URL.canParse(remote)) return undefined;
+  const url = new URL(remote);
+  return url.protocol === "https:" || url.protocol === "ssh:"
+    ? { host: url.hostname, path: url.pathname }
+    : undefined;
+};
+
+/** Host and path of an scp-like remote, `user@host:path`. */
+const scpLocation = (remote: string) => {
+  const match = /^(?:[^@/:]+@)?([^@/:]+):(.*)$/.exec(remote);
+  const [host, path] = [match?.[1], match?.[2]];
+  return host === undefined || path === undefined ? undefined : { host, path };
+};
+
+/**
+ * `owner/repo` of a git remote on github.com, or undefined. A remote with a
+ * query or a fragment, or with other characters in the owner or the
+ * repository than GitHub allows, is refused whole: such a part can hold a
+ * token, and nothing of a refused remote is returned.
+ */
+const githubRepositoryOf = (remote: string): string | undefined => {
+  if (/[?#\s]/.test(remote)) return undefined;
+  const location = remote.includes("://") ? urlLocation(remote) : scpLocation(remote);
+  if (location?.host.toLowerCase() !== "github.com") return undefined;
+  const segments = location.path.replace(/^\/|\/$/g, "").split("/");
+  const [owner, repository] = [segments[0], segments[1]?.replace(/\.git$/, "")];
+  return segments.length === 2 && isNameSegment(owner) && isNameSegment(repository)
+    ? `${owner}/${repository}`
+    : undefined;
+};
 
 /** What the record of a run leaves out, each with why, for the one debug line of the run. */
 type Gaps = Array<string>;
@@ -83,9 +112,12 @@ const gap = (gaps: Gaps, what: string, why: string) => {
   return undefined;
 };
 
-/** The value of `effect`, or undefined with a gap when it fails. */
-const orGap = <A>(gaps: Gaps, what: string, effect: Effect.Effect<A, string>) =>
-  effect.pipe(Effect.catch((why) => Effect.sync(() => gap(gaps, what, why))));
+/** A value the run looked for, or why it has none. */
+type Found<A> = Result.Result<A, string>;
+
+/** The value of `found`, or undefined with a gap. */
+const orGap = <A>(gaps: Gaps, what: string, found: Found<A>) =>
+  Result.isSuccess(found) ? found.success : gap(gaps, what, found.failure);
 
 /**
  * A platform service of the run. The engine's own requirements do not name
@@ -111,6 +143,11 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
       Effect.scoped,
       Effect.provideService(ChildProcessSpawner, spawner),
       Effect.mapError((error) => `${command} did not run: ${error.message}`),
+      // A git that hangs, such as on a stale network mount, must not hold the deploy.
+      Effect.timeoutOrElse({
+        duration: "5 seconds",
+        orElse: () => Effect.fail(`${command} did not finish in 5 seconds`),
+      }),
     );
     if (exitCode !== 0) {
       // Only the first line of stderr, never stdout: stdout can hold a remote URL.
@@ -132,11 +169,40 @@ const stackFileOf = (cwd: string, stackFile: string) =>
       fs.realPath(path.resolve(cwd, stackFile)),
     ]).pipe(Effect.mapError(() => `${stackFile} is gone`));
     const relative = path.relative(realTop, realFile);
-    if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (
+      relative === "" ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
       return yield* Effect.fail(`${stackFile} is outside the repository`);
     }
     return relative.split(path.sep).join("/");
   });
+
+/** What git says about the working directory. Each value fails alone. */
+interface Checkout {
+  /** Undefined for a stack that was not imported from a file, which is no gap. */
+  readonly stackFile: Found<string> | undefined;
+  readonly commit: Found<string>;
+  /** A detached HEAD has no ref, and `symbolic-ref` fails on it. */
+  readonly ref: Found<string>;
+  readonly origin: Found<string>;
+}
+
+const readCheckout = ({ cwd, stackFile }: RunEnvironment): Effect.Effect<Checkout> =>
+  Effect.all(
+    {
+      stackFile:
+        stackFile === undefined
+          ? Effect.succeed(undefined)
+          : Effect.result(stackFileOf(cwd, stackFile)),
+      commit: Effect.result(git(cwd, ["rev-parse", "HEAD"])),
+      ref: Effect.result(git(cwd, ["symbolic-ref", "-q", "HEAD"])),
+      origin: Effect.result(git(cwd, ["remote", "get-url", "origin"])),
+    },
+    { concurrency: "unbounded" },
+  );
 
 const variable = (env: RunEnvironment["env"], name: string) => {
   const value = env[name];
@@ -197,37 +263,46 @@ const repositoryOfActions = (
   };
 };
 
-/** A stack that was not imported from a file has no stack file, which is no gap. */
-const stackFileIn = ({ cwd, stackFile }: RunEnvironment, gaps: Gaps) =>
-  stackFile === undefined
-    ? Effect.succeed(undefined)
-    : orGap(gaps, "the stack file", stackFileOf(cwd, stackFile));
+/**
+ * Whether a workflow checked out another github.com repository than its own
+ * into the working directory. The runner's variables describe the workflow's
+ * repository, so they say nothing of such a checkout.
+ */
+const isCheckoutOfAnotherRepository = (env: RunEnvironment["env"], checkout: Checkout) => {
+  const workflow = variable(env, "GITHUB_REPOSITORY");
+  const checkedOut = Result.isSuccess(checkout.origin)
+    ? githubRepositoryOf(checkout.origin.success)
+    : undefined;
+  return (
+    workflow !== undefined &&
+    checkedOut !== undefined &&
+    checkedOut.toLowerCase() !== workflow.toLowerCase()
+  );
+};
 
-const fromGitHubActions = (where: RunEnvironment, gaps: Gaps) =>
+const stackFileIn = (checkout: Checkout, gaps: Gaps) =>
+  checkout.stackFile === undefined ? undefined : orGap(gaps, "the stack file", checkout.stackFile);
+
+const fromGitHubActions = ({ env }: RunEnvironment, checkout: Checkout, gaps: Gaps) =>
   Effect.gen(function* () {
-    const { cwd, env } = where;
-    const stackFile = yield* stackFileIn(where, gaps);
+    const stackFile = stackFileIn(checkout, gaps);
     const repository = repositoryOfActions(gaps, env);
-    const sha = variable(env, "GITHUB_SHA");
-    // A workflow can check out another commit than the one of its event.
-    const commit = yield* git(cwd, ["rev-parse", "HEAD"]).pipe(
-      Effect.catch((why) =>
-        Effect.sync(() => sha ?? gap(gaps, "the commit", `${why}, and GITHUB_SHA is not set`)),
-      ),
-    );
-    const headRef = variable(env, "GITHUB_HEAD_REF");
-    const ref =
-      headRef === undefined
-        ? (variable(env, "GITHUB_REF") ?? gap(gaps, "the ref", "GITHUB_REF is not set"))
-        : `refs/heads/${headRef}`;
+    // A workflow can check out another commit than the one of its event, so GITHUB_SHA is not read.
+    const commit = orGap(gaps, "the commit", checkout.commit);
+    const ref = variable(env, "GITHUB_REF") ?? gap(gaps, "the ref", "GITHUB_REF is not set");
     const eventPath = variable(env, "GITHUB_EVENT_PATH");
     const payload =
       eventPath === undefined
         ? undefined
-        : yield* orGap(gaps, "the pull request and its head commit", readEventPayload(eventPath));
+        : orGap(
+            gaps,
+            "the pull request and its head commit",
+            yield* Effect.result(readEventPayload(eventPath)),
+          );
     const pullRequest = payload?.pull_request;
-    const mergeRef = /^refs\/pull\/(\d+)\/merge$/.exec(env["GITHUB_REF"] ?? "");
+    const mergeRef = /^refs\/pull\/(\d+)\/merge$/.exec(ref ?? "");
     const number = pullRequest?.number ?? mergeRef?.[1];
+    const headRef = variable(env, "GITHUB_HEAD_REF");
     return {
       ...(stackFile === undefined ? {} : { stackFile }),
       ...(repository === undefined ? {} : { repository }),
@@ -241,66 +316,63 @@ const fromGitHubActions = (where: RunEnvironment, gaps: Gaps) =>
               ...(repository === undefined
                 ? {}
                 : { url: `${repository.serverUrl}/${repository.name}/pull/${number}` }),
+              ...(headRef === undefined ? {} : { headRef: `refs/heads/${headRef}` }),
               ...(pullRequest === undefined ? {} : { headCommit: pullRequest.head.sha }),
             },
           }),
     };
   });
 
-const repositoryOfCheckout = (cwd: string, gaps: Gaps) =>
-  Effect.gen(function* () {
-    const origin = yield* orGap(gaps, "the repository", git(cwd, ["remote", "get-url", "origin"]));
-    if (origin === undefined) return undefined;
-    const match = GITHUB_REMOTE_URL.exec(origin);
-    // The URL itself is not logged: it can hold a token.
-    if (match === null) {
-      return gap(gaps, "the repository", "the origin remote is not on github.com");
-    }
-    const repository: DeploymentRunRepository = {
-      provider: "github",
-      serverUrl: GITHUB_SERVER_URL,
-      name: `${match[1]}/${match[2]}`,
-    };
-    return repository;
-  });
+const repositoryOfCheckout = (
+  checkout: Checkout,
+  gaps: Gaps,
+): DeploymentRunRepository | undefined => {
+  const origin = orGap(gaps, "the repository", checkout.origin);
+  if (origin === undefined) return undefined;
+  const name = githubRepositoryOf(origin);
+  // Nothing of the remote is logged: it can hold a token.
+  if (name === undefined) {
+    return gap(gaps, "the repository", "the origin remote is not a repository on github.com");
+  }
+  return { provider: "github", serverUrl: GITHUB_SERVER_URL, name };
+};
 
-const fromCheckout = (where: RunEnvironment, gaps: Gaps) =>
-  Effect.gen(function* () {
-    const { cwd } = where;
-    const stackFile = yield* stackFileIn(where, gaps);
-    const repository = yield* repositoryOfCheckout(cwd, gaps);
-    const commit = yield* orGap(gaps, "the commit", git(cwd, ["rev-parse", "HEAD"]));
-    // symbolic-ref fails on a detached HEAD, which has no ref; outside git the commit says why.
-    const ref = yield* orGap(
-      gaps,
-      "the ref",
-      git(cwd, ["symbolic-ref", "-q", "HEAD"]).pipe(
-        Effect.mapError((why) => (commit === undefined ? why : "HEAD is detached")),
-      ),
-    );
-    return {
-      ...(stackFile === undefined ? {} : { stackFile }),
-      ...(repository === undefined ? {} : { repository }),
-      ...(commit === undefined ? {} : { commit }),
-      ...(ref === undefined ? {} : { ref }),
-    };
-  });
+const fromCheckout = (checkout: Checkout, gaps: Gaps) => {
+  const stackFile = stackFileIn(checkout, gaps);
+  const repository = repositoryOfCheckout(checkout, gaps);
+  const commit = orGap(gaps, "the commit", checkout.commit);
+  // Outside git the commit already says why.
+  const ref = orGap(
+    gaps,
+    "the ref",
+    Result.mapError(checkout.ref, (why) => (commit === undefined ? why : "HEAD is detached")),
+  );
+  return {
+    ...(stackFile === undefined ? {} : { stackFile }),
+    ...(repository === undefined ? {} : { repository }),
+    ...(commit === undefined ? {} : { commit }),
+    ...(ref === undefined ? {} : { ref }),
+  };
+};
 
 /**
  * The record of this run: from the GitHub Actions variables and the event
- * payload when GITHUB_ACTIONS is `true`, else from git in `cwd`. No request
- * leaves the machine, so a checkout gives a repository without ids. A value
- * that cannot be found is left out, and one debug line names each such value
- * and why; nothing is guessed, and nothing here fails a deploy. With nothing
- * found the record still holds `recordedAt` and `ci`.
+ * payload when GITHUB_ACTIONS is `true`, else from git in `cwd`. A workflow
+ * that checked out another github.com repository than its own is read from
+ * git too. The commit always comes from git. No request leaves the machine,
+ * so a checkout gives a repository without ids. A value that cannot be found
+ * is left out, and one debug line names each such value and why; nothing is
+ * guessed, and nothing here fails a deploy. With nothing found the record
+ * still holds `recordedAt` and `ci`.
  */
 export const deriveDeploymentRun = (where: RunEnvironment): Effect.Effect<DeploymentRun> =>
   Effect.gen(function* () {
     const gaps: Gaps = [];
+    const checkout = yield* readCheckout(where);
     const found =
-      where.env["GITHUB_ACTIONS"] === "true"
-        ? yield* fromGitHubActions(where, gaps)
-        : yield* fromCheckout(where, gaps);
+      where.env["GITHUB_ACTIONS"] === "true" && !isCheckoutOfAnotherRepository(where.env, checkout)
+        ? yield* fromGitHubActions(where, checkout, gaps)
+        : fromCheckout(checkout, gaps);
     const ci = ciOf(gaps, where.env);
     if (gaps.length > 0) {
       // Debug level: a deploy outside git, or from another host than github.com, is no fault.

@@ -73,7 +73,7 @@ const recordedAt = "2030-01-02T03:04:05.000Z";
 
 layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
   it.effect(
-    "a pull request on GitHub Actions: the checked-out commit, the head branch, the change",
+    "a pull request on GitHub Actions: the checked-out commit, the merge ref, the change and its head",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -126,8 +126,13 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
             name: "acme/web",
           },
           commit: checkedOut,
-          ref: "refs/heads/feature",
-          change: { id: "42", url: "https://github.com/acme/web/pull/42", headCommit },
+          ref: "refs/pull/42/merge",
+          change: {
+            id: "42",
+            url: "https://github.com/acme/web/pull/42",
+            headRef: "refs/heads/feature",
+            headCommit,
+          },
           ci: {
             system: "github-actions",
             url: "https://github.com/acme/web/actions/runs/7001/attempts/2",
@@ -139,11 +144,50 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
   );
 
   it.effect(
-    "a deploy by hand: the repository of the origin remote without ids, and no CI",
+    "a workflow that checked out another repository records that checkout, and no change",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse(recordedAt));
-        const root = yield* checkout("main", "git@github.com:acme/web.git");
+        const root = yield* checkout("main", "git@github.com:acme/infra.git");
+        const checkedOut = yield* commit(root);
+
+        const { run, notes } = yield* derive({
+          cwd: root,
+          env: {
+            GITHUB_ACTIONS: "true",
+            GITHUB_SERVER_URL: "https://github.com",
+            GITHUB_REPOSITORY: "acme/web",
+            GITHUB_REPOSITORY_ID: "1001",
+            GITHUB_REPOSITORY_OWNER_ID: "2002",
+            GITHUB_REF: "refs/pull/42/merge",
+            GITHUB_HEAD_REF: "feature",
+            GITHUB_RUN_ID: "7001",
+            GITHUB_RUN_ATTEMPT: "1",
+          },
+        });
+
+        expect(run).toEqual({
+          version: 1,
+          recordedAt,
+          repository: { provider: "github", serverUrl: "https://github.com", name: "acme/infra" },
+          commit: checkedOut,
+          ref: "refs/heads/main",
+          ci: {
+            system: "github-actions",
+            url: "https://github.com/acme/web/actions/runs/7001/attempts/1",
+          },
+        });
+        expect(notes).toEqual([]);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "a deploy by hand: the repository of the origin remote without ids or credentials, and no CI",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(recordedAt));
+        const root = yield* checkout("main", "https://deploy:FAKE@GitHub.com/acme/web.git");
         const checkedOut = yield* commit(root);
 
         const { run, notes } = yield* derive({ cwd: root, env: {} });
@@ -162,12 +206,12 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
   );
 
   it.effect(
-    "what a run cannot find is left out, with one debug line that names it and no remote URL",
+    "what a run cannot find is left out, with one debug line that names it and nothing of the remote",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse(recordedAt));
-        // No commit yet, a stack file that is not there, and a remote on another host.
-        const root = yield* checkout("main", "https://deploy:s3cr3t@git.example/acme/web.git");
+        // No commit yet, a stack file that is not there, and a remote with a query.
+        const root = yield* checkout("main", "https://github.com/acme/web.git?token=FAKE");
 
         const { run, notes } = yield* derive({
           cwd: root,
@@ -183,26 +227,27 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
         });
         expect(notes).toHaveLength(1);
         expect(notes[0]).toContain("the stack file (alchemy.run.ts is gone)");
-        expect(notes[0]).toContain("the repository (the origin remote is not on github.com)");
+        expect(notes[0]).toContain(
+          "the repository (the origin remote is not a repository on github.com)",
+        );
         expect(notes[0]).toContain("the commit (git rev-parse HEAD failed");
-        expect(notes[0]).not.toContain("s3cr3t");
+        expect(notes[0]).not.toContain("FAKE");
       }),
     { tags: ["unit", "local"] },
   );
 
   it.effect(
-    "the variables of a run come from its configuration",
+    "the variables of a run come from the process, whatever the stack's configuration says",
     () =>
       Effect.gen(function* () {
-        const env = { CI: "true", GITHUB_REF: "refs/heads/main", UNRELATED: "left out" };
+        const env = { CI: "from a provider", GITHUB_RUN_ID: "from a provider" };
         const where = yield* currentRunEnvironment("alchemy.run.ts").pipe(
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
         );
 
         expect(where.stackFile).toBe("alchemy.run.ts");
-        expect(where.env).toMatchObject({ CI: "true", GITHUB_REF: "refs/heads/main" });
-        expect(where.env["GITHUB_ACTIONS"]).toBeUndefined();
-        expect(where.env).not.toHaveProperty("UNRELATED");
+        expect(where.env["CI"]).toBe(process.env.CI);
+        expect(where.env["GITHUB_RUN_ID"]).toBe(process.env.GITHUB_RUN_ID);
       }),
     { tags: ["unit", "local"] },
   );

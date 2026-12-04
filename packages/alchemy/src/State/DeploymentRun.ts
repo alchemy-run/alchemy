@@ -29,6 +29,11 @@ export interface DeploymentRunChange {
   /** The id the repository gives the change, such as `"42"`. */
   readonly id: string;
   readonly url?: string;
+  /**
+   * The full ref of the change's head branch, such as `refs/heads/feature`.
+   * It names a branch of the head repository, which for a fork is not `repository`.
+   */
+  readonly headRef?: string;
   /** The head commit of the change, which differs from `commit` when a merge commit was deployed. */
   readonly headCommit?: string;
 }
@@ -45,9 +50,11 @@ export interface DeploymentRunCi {
  * What a stage's state says about the last full deploy that wrote it.
  *
  * A value that is not known is left out, never null; `ci` alone is always
- * written, and null there says the deploy was run by hand. Readers ignore
- * fields they do not know, so only a breaking change raises `version`. The
- * record is self-reported, unsigned, and holds no secret.
+ * written, and null there says that no CI system was detected, such as for a
+ * deploy by hand. Readers ignore fields they do not know, so only a breaking
+ * change raises `version`. The record is self-reported and unsigned, and the
+ * file and bucket stores keep it as plain JSON: its repository, branch and
+ * file names are readable there.
  */
 export interface DeploymentRun {
   readonly version: 1;
@@ -58,10 +65,13 @@ export interface DeploymentRun {
   readonly repository?: DeploymentRunRepository;
   /** The full hash that was checked out and deployed. */
   readonly commit?: string;
-  /** The full git ref: `refs/heads/…`, `refs/tags/…`, or `refs/pull/42/merge`. */
+  /**
+   * The full git ref that was deployed: `refs/heads/…`, `refs/tags/…`, or for
+   * a pull request `refs/pull/42/merge`, whose branch is `change.headRef`.
+   */
   readonly ref?: string;
   readonly change?: DeploymentRunChange;
-  /** The CI system that ran the deploy, or null for a deploy run by hand, such as on a laptop. */
+  /** The CI system that ran the deploy, or null when none was detected, such as for a deploy by hand. */
   readonly ci: DeploymentRunCi | null;
 }
 
@@ -84,6 +94,7 @@ export const DeploymentRunSchema: Schema.Codec<DeploymentRun, unknown> = Schema.
     Schema.Struct({
       id: Schema.String,
       url: Schema.optionalKey(Schema.String),
+      headRef: Schema.optionalKey(Schema.String),
       headCommit: Schema.optionalKey(Schema.String),
     }),
   ),

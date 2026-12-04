@@ -14,10 +14,11 @@ export const pullRequestRun: DeploymentRun = {
     name: "acme/web",
   },
   commit: "1111111111111111111111111111111111111111",
-  ref: "refs/heads/feature",
+  ref: "refs/pull/42/merge",
   change: {
     id: "42",
     url: "https://github.com/acme/web/pull/42",
+    headRef: "refs/heads/feature",
     headCommit: "2222222222222222222222222222222222222222",
   },
   ci: {
