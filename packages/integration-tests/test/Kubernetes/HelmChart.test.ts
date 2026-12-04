@@ -57,7 +57,7 @@ describe("renderHelmChart (local fixture)", (it) => {
     "renders values, release name, and namespace",
     () =>
       Effect.gen(function* () {
-        const objects = yield* renderHelmChart({
+        const { objects } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -83,7 +83,7 @@ describe("renderHelmChart (local fixture)", (it) => {
     () =>
       Effect.gen(function* () {
         const secret = "helm-values-sentinel";
-        const objects = yield* renderHelmChart({
+        const { objects } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -101,14 +101,14 @@ describe("renderHelmChart (local fixture)", (it) => {
     "values toggle conditional templates on and off",
     () =>
       Effect.gen(function* () {
-        const withoutSecond = yield* renderHelmChart({
+        const { objects: withoutSecond } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
         });
         expect(withoutSecond).toHaveLength(1);
 
-        const withSecond = yield* renderHelmChart({
+        const { objects: withSecond } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -131,7 +131,7 @@ describe("renderHelmChart (local fixture)", (it) => {
     "excludes Helm lifecycle hooks from the render",
     () =>
       Effect.gen(function* () {
-        const objects = yield* renderHelmChart({
+        const { objects } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -191,7 +191,7 @@ describe("parseRenderedManifests", (it) => {
     "ignores Helm OCI pull metadata",
     () =>
       Effect.gen(function* () {
-        const objects = yield* parseRenderedManifests(
+        const { objects } = yield* parseRenderedManifests(
           "oci://registry.example.test/charts/example",
           `Pulled: registry.example.test/charts/example:1.2.3
 Digest: sha256:0123456789abcdef
@@ -221,7 +221,7 @@ metadata:
     "excludes helm.sh/hook-annotated objects (#1312)",
     () =>
       Effect.gen(function* () {
-        const objects = yield* parseRenderedManifests(
+        const { objects } = yield* parseRenderedManifests(
           "example",
           `apiVersion: v1
 kind: ConfigMap
@@ -265,7 +265,8 @@ metadata: { generateName: test-, annotations: { helm.sh/hook: "test,pre-rollback
           [],
           true,
         );
-        expect(docs.map((object) => object.metadata.name)).toEqual(["supported"]);
+        expect(docs.objects).toEqual([]);
+        expect(docs.hooks.map((hook) => hook.declaration.metadata.name)).toEqual(["supported"]);
       }),
     { tags: ["unit", "provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
@@ -291,7 +292,9 @@ metadata: { generateName: test-, annotations: { helm.sh/hook: "test,pre-rollback
             expect(Result.isFailure(result)).toBe(true);
           }
         }
-        const [object] = yield* parseRenderedManifests(
+        const {
+          objects: [object],
+        } = yield* parseRenderedManifests(
           "example",
           manifest +
             `
@@ -306,6 +309,37 @@ status: { vendorExtension: foo }
           metadata: { name: "open", customField: { arbitrary: [true, 2] } },
           spec: { unknown: { nested: { arbitrary: [null, false, 3] } } },
           status: { vendorExtension: "foo" },
+        });
+      }),
+    { tags: parserTags },
+  );
+
+  it.effect(
+    "retains YAML stream and alias semantics without expanding literal merge-like keys",
+    () =>
+      Effect.gen(function* () {
+        const rendered = yield* parseRenderedManifests(
+          "yaml compatibility",
+          `---
+# Empty document.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: config }
+data:
+  base: &base { label: "01" }
+  exact: { <<: *base }
+  block: |-
+    first
+    second
+---
+`,
+        );
+        expect(rendered.objects).toHaveLength(1);
+        expect(rendered.objects[0]?.data).toEqual({
+          base: { label: "01" },
+          exact: { "<<": { label: "01" } },
+          block: "first\nsecond",
         });
       }),
     { tags: parserTags },
@@ -381,7 +415,7 @@ Digest: sha256:0123456789abcdef
     () =>
       Effect.gen(function* () {
         const secret = "helm-kept-secret";
-        const objects = yield* parseRenderedManifests(
+        const { objects } = yield* parseRenderedManifests(
           "example",
           `apiVersion: v1
 kind: ConfigMap
@@ -647,11 +681,11 @@ suite(
     const hookDir = `${import.meta.dirname}/fixtures/hook-chart`;
 
     test.provider(
-      "rejects physical identity collisions across served API versions before any write",
+      "rejects invalid CRD scope and physical identity collisions before any write",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
-          for (const conflict of ["ordinary", "two-hooks", "cluster", "custom"]) {
+          for (const conflict of ["ordinary", "two-hooks", "cluster", "custom", "malformed-crd"]) {
             const namespace = "helm-collision-" + conflict;
             const result = yield* Effect.exit(
               stack.deploy(
@@ -667,11 +701,13 @@ suite(
               ),
             );
             expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "succeeded").toContain(
-              conflict === "custom"
-                ? "hooks.example.org/Example/_cluster/sample has a conflicting identity in pre-install"
-                : conflict === "cluster"
-                  ? "rbac.authorization.k8s.io/ClusterRole/_cluster/permissions has a conflicting identity in pre-install"
-                  : `autoscaling/HorizontalPodAutoscaler/${namespace}/scale has a conflicting identity in pre-install`,
+              conflict === "malformed-crd"
+                ? "contains an invalid CRD scope, kind or served version"
+                : conflict === "custom"
+                  ? "hooks.example.org/Example/_cluster/sample has a conflicting identity in pre-install"
+                  : conflict === "cluster"
+                    ? "rbac.authorization.k8s.io/ClusterRole/_cluster/permissions has a conflicting identity in pre-install"
+                    : `autoscaling/HorizontalPodAutoscaler/${namespace}/scale has a conflicting identity in pre-install`,
             );
             expect(yield* kubectlGet(cluster, ["namespace", namespace])).toBe(undefined);
           }
@@ -828,7 +864,7 @@ suite(
     );
 
     test.provider(
-      "destroy does not cascade a known replacement child through its managed namespace",
+      "neither drift repair nor destroy takes over or cascades a replacement child",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
@@ -855,10 +891,19 @@ suite(
               "app",
               "-n",
               namespace,
-              "--from-literal=foreign=yes",
+              "--from-literal=payload=owned",
             ]);
             const replacement = yield* readConfigMap("app", namespace);
             expect(replacement?.metadata.uid).not.toBe(old);
+            const repair = yield* Effect.exit(
+              Drift.repair({ name: stack.name, stage: stack.stage }),
+            );
+            expect(Exit.isFailure(repair) && Cause.pretty(repair.cause)).toContain(
+              "was replaced or is terminating",
+            );
+            expect((yield* readConfigMap("app", namespace))?.metadata.uid).toBe(
+              replacement?.metadata.uid,
+            );
             yield* stack.destroy();
             expect((yield* readConfigMap("app", namespace))?.metadata.uid).toBe(
               replacement?.metadata.uid,

@@ -459,9 +459,36 @@ export const selectDrift = (declaration: unknown, document: unknown): unknown =>
   return selectDeclared(fields, normalizeApplied(document, fields), lists, []);
 };
 
+/** Kubernetes encodes a nil ObjectMeta annotations map as absent. The built-in
+ * Job's Pod template is a typed ObjectMeta, unlike an arbitrary CRD field at
+ * the same path. Keep this comparison-only so persisted drift hashes do not
+ * change. Nonempty declared maps still participate in the normal projection.
+ */
+const canonicalJobTemplateAnnotations = (document: unknown) => {
+  if (
+    !isPlainObject(document) ||
+    document.apiVersion !== "batch/v1" ||
+    document.kind !== "Job" ||
+    !isPlainObject(document.spec) ||
+    !isPlainObject(document.spec.template) ||
+    !isPlainObject(document.spec.template.metadata) ||
+    document.spec.template.metadata.annotations !== null
+  ) {
+    return document;
+  }
+  const { annotations: _, ...metadata } = document.spec.template.metadata;
+  return {
+    ...document,
+    spec: { ...document.spec, template: { ...document.spec.template, metadata } },
+  };
+};
+
 /** True when a live object and a baseline agree on the declared fields. */
 export const appliedObjectsMatch = (live: unknown, preview: unknown, desired: unknown): boolean =>
-  deepEqual(selectDrift(desired, live), selectDrift(desired, preview));
+  deepEqual(
+    selectDrift(desired, canonicalJobTemplateAnnotations(live)),
+    selectDrift(desired, canonicalJobTemplateAnnotations(preview)),
+  );
 
 /** Hash of {@link selectDrift}. The apply response and a later GET share it. */
 export const hashDriftSelection = (declaration: unknown, document: unknown) =>

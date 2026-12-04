@@ -104,7 +104,7 @@ metadata:
   annotations:
     helm.sh/hook: test,pre-rollback
 
-{{- if eq .Values.conflict "custom" }}
+{{- if or (eq .Values.conflict "custom") (eq .Values.conflict "malformed-crd") }}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -112,7 +112,7 @@ metadata: { name: examples.hooks.example.org }
 spec:
   group: hooks.example.org
   names: { kind: Example, plural: examples }
-  scope: Cluster
+  scope: {{ ternary "Bogus" "Cluster" (eq .Values.conflict "malformed-crd") }}
   versions:
     - name: v1
       served: true

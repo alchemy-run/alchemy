@@ -139,16 +139,25 @@ and clean up the partial install. Delete hooks use their installed manifests,
 not a fresh render; these manifests can contain secrets, so configure state
 encryption accordingly.
 
-With hooks enabled, Alchemy records the Kubernetes UID of each ordinary
-object and uses it when deleting that object, so a new object with the same
-name is not mistaken for the old one. If a tracked child was replaced,
-Alchemy leaves its managed Namespace intact to avoid cascading deletion.
-Previously saved chart output may
-lack these UIDs; if a matching installed declaration cannot be established,
-inspect the live resources before retrying. Alchemy checks managed Namespace
-UIDs before running hooks on destroy. Kubernetes does not support an atomic
-Namespace UID precondition on creating a namespaced object, so avoid
-recreating a managed namespace during a deploy or destroy.
+With hooks enabled, Alchemy records each ordinary object's Kubernetes UID.
+Later applies and deletes use that UID rather than take over a replacement
+with the same name. A repair of a missing, previously tracked object uses a
+named create, which cannot overwrite an object that reclaims the name while
+the repair is running. If that create's response is lost and ownership
+cannot be proven, inspect the live object before continuing.
+
+If a tracked child was replaced, Alchemy leaves its managed Namespace intact
+when it observes that replacement, to avoid deleting the child indirectly.
+A live object in historical state without a recorded UID blocks guarded
+deletion. Verify the live object's ownership and reconcile the chart to
+record its UID before trying again. A matching manifest alone isn't proof
+that the live object is the original.
+
+Alchemy also checks the managed Namespace UID before running delete hooks.
+Kubernetes does not offer an atomic Namespace UID precondition on creating
+a namespaced object. Don't recreate a managed Namespace during deploy or
+destroy. Removing a managed Namespace normally removes its contents.
+
 
 ## No Helm release
 

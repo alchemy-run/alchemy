@@ -13,10 +13,14 @@ import { collectRedactedSecrets, redactJson } from "alchemy/Util/Redaction";
  * {@link ClusterTransport}, so short-lived tokens (EKS SigV4 presigns,
  * exec-plugin credentials) stay fresh.
  */
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import {
   ClusterNotFoundError,
   findClusterAdapter,
@@ -28,6 +32,9 @@ import {
   buildKubernetesObjectPathWithSpec,
   chunkByApplyRank,
   DEFAULT_APPLY_RANK,
+  isNamespace,
+  kubernetesDiscoveryPath,
+  KubernetesObservedObject,
   kubernetesObjectKey,
   kubernetesPhysicalObjectKey,
   lookupKubernetesKindSpec,
@@ -52,6 +59,19 @@ export class KubernetesHookCreateUncertain extends Data.TaggedError(
   readonly message: string;
 }> {}
 
+/** A successful HTTP status did not carry the expected Kubernetes response. */
+export class KubernetesInvalidResponse extends Data.TaggedError("KubernetesInvalidResponse")<{
+  readonly message: string;
+  readonly reason?: "Malformed" | "Identity";
+}> {}
+
+const decodeJson = Schema.decodeResult(Schema.fromJsonString(Schema.Unknown));
+const decodeObservedObject = Schema.decodeUnknownResult(KubernetesObservedObject);
+type KubernetesRequestMethod = "GET" | "POST" | "PATCH" | "DELETE";
+
+const isWrite = (method: KubernetesRequestMethod) => method === "POST" || method === "PATCH";
+const isSuccess = (status: number) => status >= 200 && status < 300;
+
 export class KubernetesApiError extends Data.TaggedError("KubernetesApiError")<{
   method: string;
   path: string;
@@ -64,6 +84,9 @@ export class KubernetesApiError extends Data.TaggedError("KubernetesApiError")<{
     }`;
   }
 }
+
+export const isKubernetesConflict = (error: unknown): error is KubernetesApiError =>
+  error instanceof KubernetesApiError && error.statusCode === 409;
 
 /** An object ref that cannot be mapped to a REST path (e.g. a namespaced kind without a namespace). */
 export class KubernetesObjectPathError extends Data.TaggedError("KubernetesObjectPathError")<{
@@ -122,7 +145,7 @@ const requestJson = Effect.fn(function* ({
   omitErrorBody = false,
 }: {
   transport: ClusterTransport;
-  method: "GET" | "POST" | "PATCH" | "DELETE";
+  method: KubernetesRequestMethod;
   path: string;
   body?: Record<string, unknown>;
   /** A rendered hook can contain secrets transformed by arbitrary chart templates. */
@@ -187,11 +210,11 @@ const requestJson = Effect.fn(function* ({
       },
       (incoming) => {
         const statusCode = incoming.statusCode ?? 500;
-        if (omitErrorBody && (statusCode < 200 || statusCode >= 300)) {
+        if (omitErrorBody && !isSuccess(statusCode)) {
           // Rejection headers are definitive even if their error body is cut
           // off. Never read server-provided body text for protected charts.
-          incoming.resume();
           resume(Effect.succeed({ statusCode, body: "" }));
+          incoming.destroy();
           return;
         }
         const chunks: Uint8Array[] = [];
@@ -249,7 +272,7 @@ const requestJson = Effect.fn(function* ({
       request.socket?.destroy();
     });
   }).pipe(
-    Effect.timeout(method === "GET" || method === "DELETE" ? requestTimeout : writeTimeout),
+    Effect.timeout(isWrite(method) ? writeTimeout : requestTimeout),
     Effect.mapError((error) => {
       if (method === "POST") {
         return new KubernetesHookCreateUncertain({
@@ -274,7 +297,7 @@ const requestJson = Effect.fn(function* ({
     }),
   );
 
-  if (response.statusCode < 200 || response.statusCode >= 300) {
+  if (!isSuccess(response.statusCode)) {
     // Error bodies can echo the request. Scrub only failures —
     // a successful dry-run is the object we compare for drift.
     const responseBody = omitErrorBody
@@ -291,26 +314,28 @@ const requestJson = Effect.fn(function* ({
     });
   }
 
-  if (!response.body.trim()) return undefined;
-  return yield* Effect.sync(() => {
-    try {
-      return JSON.parse(response.body) as unknown;
-    } catch {
-      return response.body;
-    }
-  });
+  if (method === "DELETE" && !response.body.trim()) return undefined;
+  const decoded = decodeJson(response.body);
+  if (Result.isSuccess(decoded)) return decoded.success;
+  const message = `Kubernetes ${method} ${path} did not return valid JSON`;
+  return yield* method === "POST"
+    ? new KubernetesHookCreateUncertain({ message })
+    : new KubernetesInvalidResponse({ message });
 });
 
 // ─────────────────────────────────────────────────────── kind discovery ──
 
-interface ApiResourceList {
-  resources?: {
-    name?: string;
-    kind?: string;
-    namespaced?: boolean;
-  }[];
-}
-
+const decodeApiResourceList = Schema.decodeUnknownResult(
+  Schema.Struct({
+    resources: Schema.Array(
+      Schema.Struct({
+        name: Schema.NonEmptyString,
+        kind: Schema.NonEmptyString,
+        namespaced: Schema.Boolean,
+      }),
+    ),
+  }),
+);
 // One resolution per (endpoint, apiVersion, kind) per process. Plain cached
 // values (no finalizers), so module scope is safe.
 const discoveredKinds = new Map<string, KubernetesObjectKindSpec>();
@@ -334,21 +359,23 @@ export const resolveKindSpec = Effect.fn(function* ({
   const cached = discoveredKinds.get(cacheKey);
   if (cached) return cached;
 
-  const discoveryPath = input.apiVersion.includes("/")
-    ? `/apis/${input.apiVersion}`
-    : `/api/${input.apiVersion}`;
+  const discoveryPath = kubernetesDiscoveryPath(input.apiVersion);
+  const listed = decodeApiResourceList(
+    yield* requestJson({
+      transport,
+      method: "GET",
+      path: discoveryPath,
+      omitErrorBody: true,
+    }),
+  );
+  if (Result.isFailure(listed)) {
+    return yield* new KubernetesInvalidResponse({
+      message: `Kubernetes discovery ${discoveryPath} returned an invalid resource list`,
+    });
+  }
 
-  const listed = (yield* requestJson({
-    transport,
-    method: "GET",
-    path: discoveryPath,
-  })) as ApiResourceList;
-
-  const resource = listed.resources?.find(
-    (candidate) =>
-      candidate.kind === input.kind &&
-      typeof candidate.name === "string" &&
-      !candidate.name.includes("/"),
+  const resource = listed.success.resources.find(
+    (candidate) => candidate.kind === input.kind && !candidate.name.includes("/"),
   );
 
   if (!resource?.name) {
@@ -376,7 +403,7 @@ const buildPath = Effect.fn(function* ({
   object: KubernetesObjectRef;
 }) {
   const spec = yield* resolveKindSpec({ transport, input: object });
-  return yield* Effect.try({
+  const path = yield* Effect.try({
     try: () => buildKubernetesObjectPathWithSpec(object, spec),
     catch: (error) =>
       new KubernetesObjectPathError({
@@ -384,6 +411,7 @@ const buildPath = Effect.fn(function* ({
         cause: error,
       }),
   });
+  return { path, ref: spec.scope === "Cluster" ? { ...object, namespace: undefined } : object };
 });
 
 // ─────────────────────────────────────────────────────────── object ops ──
@@ -391,15 +419,18 @@ const buildPath = Effect.fn(function* ({
 export const readObject = Effect.fn(function* ({
   transport,
   object,
+  omitErrorBody = false,
 }: {
   transport: ClusterTransport;
   object: KubernetesObjectRef;
+  omitErrorBody?: boolean;
 }) {
-  return yield* requestJson({
-    transport,
-    method: "GET",
-    path: yield* buildPath({ transport, object }),
-  }).pipe(
+  const { path } = yield* buildPath({ transport, object });
+  return yield* readPath(transport, path, omitErrorBody);
+});
+
+const readPath = (transport: ClusterTransport, path: string, omitErrorBody: boolean) =>
+  requestJson({ transport, method: "GET", path, omitErrorBody }).pipe(
     // Drift reads a whole Helm release at once. A 429 is the apiserver
     // asking for a pause, not a failed object.
     Effect.retry({
@@ -407,7 +438,6 @@ export const readObject = Effect.fn(function* ({
       schedule: Schedule.max([Schedule.spaced("1 second"), Schedule.recurs(4)]),
     }),
   );
-});
 
 export const applyObject = Effect.fn(function* ({
   transport,
@@ -421,7 +451,7 @@ export const applyObject = Effect.fn(function* ({
   redactions?: readonly string[];
   omitErrorBody?: boolean;
 }) {
-  const basePath = yield* buildPath({
+  const { path: basePath } = yield* buildPath({
     transport,
     object: toKubernetesObjectRef(object),
   });
@@ -450,28 +480,60 @@ export const applyObject = Effect.fn(function* ({
   );
 });
 
-/** Hook reads never emit server-provided body text. Discovery failure is not absence. */
-export const observeHookObject = Effect.fn(function* (
+/**
+ * Decode a named object's concrete identity, not just its declared fields.
+ * Wrong routed identity in a successful reply is an invalid protocol receipt.
+ */
+export const decodeNamedObject = (raw: unknown, expected: KubernetesObjectRef) => {
+  const decoded = decodeObservedObject(raw);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(
+      new KubernetesInvalidResponse({
+        reason: "Malformed",
+        message: `Kubernetes returned invalid object metadata for ${kubernetesObjectKey(expected)}`,
+      }),
+    );
+  }
+  const { apiVersion, kind, metadata } = decoded.success;
+  if (
+    apiVersion !== expected.apiVersion ||
+    kind !== expected.kind ||
+    metadata.name !== expected.name ||
+    metadata.namespace !== expected.namespace
+  ) {
+    return Result.fail(
+      new KubernetesInvalidResponse({
+        reason: "Identity",
+        message: `Kubernetes returned an unexpected object identity for ${kubernetesObjectKey(expected)}`,
+      }),
+    );
+  }
+  return Result.succeed({ metadata, raw });
+};
+
+/** Only an object-level GET 404 proves absence; discovery failures propagate. */
+export const observeNamedObject = Effect.fn(function* (
   transport: ClusterTransport,
   object: KubernetesObjectRef,
 ) {
-  const path = yield* buildPath({ transport, object });
-  return yield* requestJson({ transport, method: "GET", path, omitErrorBody: true }).pipe(
+  const { path, ref } = yield* buildPath({ transport, object });
+  return yield* readPath(transport, path, true).pipe(
+    Effect.flatMap((raw) => Effect.fromResult(decodeNamedObject(raw, ref))),
     Effect.asSome,
-    Effect.catchTag("KubernetesNotFound", () => Effect.succeed(Option.none<unknown>())),
+    Effect.catchTag("KubernetesNotFound", () => Effect.succeedNone),
   );
 });
 
 /** Create a named object without taking over an existing object (unlike SSA). */
-export const createHookObject = Effect.fn(function* (
+export const createNamedObject = Effect.fn(function* (
   transport: ClusterTransport,
   object: KubernetesObjectDefinition,
 ) {
-  const path = yield* buildPath({ transport, object: toKubernetesObjectRef(object) });
+  const { path } = yield* buildPath({ transport, object: toKubernetesObjectRef(object) });
   return yield* requestJson({
     transport,
     method: "POST",
-    path: path.slice(0, path.lastIndexOf("/")),
+    path: `${path.slice(0, path.lastIndexOf("/"))}?fieldManager=${fieldManager}`,
     body: object,
     omitErrorBody: true,
   });
@@ -491,29 +553,126 @@ export const deleteObject = Effect.fn(function* ({
   omitErrorBody?: boolean;
   propagationPolicy?: "Foreground" | "Background";
 }) {
-  yield* buildPath({ transport, object }).pipe(
-    Effect.flatMap((path) =>
-      requestJson({
-        transport,
-        method: "DELETE",
-        omitErrorBody,
-        // batch/v1 Jobs orphan their pods on DELETE unless a propagation
-        // policy is set; Background matches kubectl's default.
-        path: `${path}?propagationPolicy=${propagationPolicy}`,
-        ...(uid === undefined
-          ? {}
-          : {
-              body: {
-                apiVersion: "v1",
-                kind: "DeleteOptions",
-                propagationPolicy,
-                preconditions: { uid },
-              },
-            }),
+  const { path } = yield* buildPath({ transport, object });
+  yield* requestJson({
+    transport,
+    method: "DELETE",
+    omitErrorBody,
+    // batch/v1 Jobs orphan their pods on DELETE unless a propagation
+    // policy is set; Background matches kubectl's default.
+    path: `${path}?propagationPolicy=${propagationPolicy}`,
+    ...(uid === undefined
+      ? {}
+      : {
+          body: {
+            apiVersion: "v1",
+            kind: "DeleteOptions",
+            propagationPolicy,
+            preconditions: { uid },
+          },
+        }),
+  }).pipe(Effect.catchTag("KubernetesNotFound", () => Effect.void));
+});
+
+/** Finish a UID-conditioned DELETE without treating other HTTP conflicts as success. */
+export const deleteObservedObject = Effect.fn(function* (
+  transport: ClusterTransport,
+  object: KubernetesObjectRef & { uid: string },
+  propagationPolicy: "Foreground" | "Background" = "Background",
+) {
+  return yield* deleteObject({ transport, object, propagationPolicy, omitErrorBody: true }).pipe(
+    Effect.as("Deleted" as const),
+    Effect.catchIf(isKubernetesConflict, (original) =>
+      Effect.gen(function* () {
+        const observed = yield* Effect.exit(observeNamedObject(transport, object));
+        if (Exit.isFailure(observed)) {
+          return yield* Cause.fail(original).pipe(Cause.combine(observed.cause), Effect.failCause);
+        }
+        if (Option.isNone(observed.value)) return "Absent" as const;
+        if (observed.value.value.metadata.uid !== object.uid) return "Replaced" as const;
+        return yield* original;
       }),
     ),
-    Effect.catchTag("KubernetesNotFound", () => Effect.void),
   );
+});
+
+/** Wait for the installed UID, not for a replacement with the same name. */
+export const observeDeletion = (
+  transport: ClusterTransport,
+  ref: KubernetesObjectRef & { uid: string },
+) =>
+  observeNamedObject(transport, ref).pipe(
+    Effect.repeat({
+      while: (item) => Option.isSome(item) && item.value.metadata.uid === ref.uid,
+      schedule: Schedule.spaced("500 millis"),
+    }),
+  );
+
+/** Bound deletion observation as one concurrent batch; report known replacements. */
+export const waitForDeletes = (
+  transport: ClusterTransport,
+  refs: readonly (KubernetesObjectRef & { uid: string })[],
+) =>
+  Effect.forEach(
+    refs,
+    (ref) =>
+      observeDeletion(transport, ref).pipe(
+        Effect.map((item) => (Option.isSome(item) ? ref : undefined)),
+      ),
+    { concurrency: 8 },
+  ).pipe(
+    Effect.map((replacements) => replacements.filter((ref) => ref !== undefined)),
+    Effect.timeoutOrElse({
+      duration: "5 minutes",
+      orElse: () =>
+        Effect.fail(
+          new KubernetesClientOperationFailed({
+            message: "Timed out waiting for the installed Kubernetes objects to disappear",
+          }),
+        ),
+    }),
+  );
+
+/** State without a recorded UID cannot authorize a delete of a live object. */
+export const installedObject = Effect.fn(function* (
+  transport: ClusterTransport,
+  ref: KubernetesObjectRef,
+) {
+  if (ref.uid) return { ...ref, uid: ref.uid };
+  const live = yield* observeNamedObject(transport, ref);
+  if (Option.isNone(live)) return undefined;
+  return yield* new KubernetesClientOperationFailed({
+    message: `No installed UID for ${kubernetesObjectKey(ref)}; verify ownership and reconcile the chart before removing it`,
+  });
+});
+
+/** Reconcile a guarded, historically owned name without taking over a different UID. */
+const reconcileOwnedObject = Effect.fn(function* (
+  transport: ClusterTransport,
+  object: KubernetesObjectDefinition,
+  uid: string,
+  redactions: readonly string[] | undefined,
+) {
+  const ref = toKubernetesObjectRef(object);
+  const current = yield* observeNamedObject(transport, ref);
+  if (Option.isNone(current)) {
+    // No apply-as-create here: an actor can win the name between GET and the
+    // write. A named POST is create-only and must never be replayed.
+    return { response: yield* createNamedObject(transport, object), expectedUid: undefined };
+  }
+  if (current.value.metadata.uid !== uid || current.value.metadata.deletionTimestamp) {
+    return yield* new KubernetesClientOperationFailed({
+      message: `Managed Kubernetes object ${kubernetesObjectKey(ref)} was replaced or is terminating; refusing to reconcile it`,
+    });
+  }
+  const metadata = { ...object.metadata, uid };
+  const response = yield* applyObject({
+    transport,
+    object: { ...object, metadata },
+    redactions,
+    omitErrorBody: true,
+  });
+  return { response, expectedUid: uid };
 });
 
 export const reconcileObjects = Effect.fn(function* ({
@@ -532,46 +691,74 @@ export const reconcileObjects = Effect.fn(function* ({
   const desiredRefs = desiredObjects.map(toKubernetesObjectRef);
   const key = recordUids ? kubernetesPhysicalObjectKey : kubernetesObjectKey;
   const desiredKeys = new Set(desiredRefs.map(key));
+  const previousByIdentity = new Map(previousObjects.map((ref) => [key(ref), ref]));
 
   const removedObjects = previousObjects.filter((object) => !desiredKeys.has(key(object)));
 
+  const retainedNamespaces = new Set<string>();
+  const pendingChildren = new Map<string, (KubernetesObjectRef & { uid: string })[]>(
+    removedObjects.filter(isNamespace).map((ref) => [ref.name, []]),
+  );
   for (const object of sortRefsForDelete(removedObjects)) {
-    yield* deleteObject({ transport, object, omitErrorBody: recordUids });
+    if (!recordUids && !object.uid) {
+      yield* deleteObject({ transport, object });
+      continue;
+    }
+    if (isNamespace(object)) {
+      if (retainedNamespaces.has(object.name)) continue;
+      const children = pendingChildren.get(object.name) ?? [];
+      if (children.length && (yield* waitForDeletes(transport, children)).length) continue;
+    }
+    const installed = yield* installedObject(transport, object);
+    if (installed) {
+      const outcome = yield* deleteObservedObject(transport, installed);
+      if (!object.namespace) continue;
+      if (outcome === "Replaced") retainedNamespaces.add(object.namespace);
+      if (outcome === "Deleted") pendingChildren.get(object.namespace)?.push(installed);
+    }
   }
 
   const baselines = new Map<string, { baselineHash: string; driftMask: unknown; uid?: string }>();
   for (const chunk of chunkByApplyRank(desiredObjects)) {
-    yield* Effect.forEach(
+    const applied = yield* Effect.forEach(
       chunk,
       (object) =>
         Effect.gen(function* () {
-          const applied = yield* applyObject({
-            transport,
-            object,
-            redactions,
-            omitErrorBody: recordUids || !!redactions?.length,
-          });
           const ref = toKubernetesObjectRef(object);
-          const witnessed = isPlainObject(applied) ? applied : undefined;
-          const uid =
-            isPlainObject(witnessed?.metadata) &&
-            typeof witnessed.metadata.uid === "string" &&
-            witnessed.metadata.uid.length > 0
-              ? witnessed.metadata.uid
-              : undefined;
-          if (recordUids && uid === undefined) {
-            return yield* new KubernetesClientOperationFailed({
-              message: `Kubernetes apply did not return a UID for ${kubernetesObjectKey(ref)}`,
+          const priorUid = recordUids ? previousByIdentity.get(key(ref))?.uid : undefined;
+          const { response, expectedUid } =
+            priorUid === undefined
+              ? {
+                  response: yield* applyObject({
+                    transport,
+                    object,
+                    redactions,
+                    omitErrorBody: recordUids || !!redactions?.length,
+                  }),
+                  expectedUid: undefined,
+                }
+              : yield* reconcileOwnedObject(transport, object, priorUid, redactions);
+          const witnessed = isPlainObject(response) ? response : undefined;
+          const observed = recordUids
+            ? yield* Effect.fromResult(decodeNamedObject(response, ref))
+            : undefined;
+          if (expectedUid !== undefined && observed?.metadata.uid !== expectedUid) {
+            return yield* new KubernetesInvalidResponse({
+              message: `Kubernetes returned a different UID while applying ${kubernetesObjectKey(ref)}`,
             });
           }
-          baselines.set(kubernetesObjectKey(ref), {
-            ...(recordUids && uid !== undefined ? { uid } : {}),
-            driftMask: driftMask(object, witnessed),
-            baselineHash: yield* hashDriftSelection(object, witnessed ?? object),
-          });
+          return [
+            kubernetesObjectKey(ref),
+            {
+              ...(observed ? { uid: observed.metadata.uid } : {}),
+              driftMask: driftMask(object, witnessed),
+              baselineHash: yield* hashDriftSelection(object, witnessed ?? object),
+            },
+          ] as const;
         }),
       { concurrency: recordUids ? 8 : "unbounded" },
     );
+    for (const [key, baseline] of applied) baselines.set(key, baseline);
   }
 
   return desiredRefs.map((ref) => ({
