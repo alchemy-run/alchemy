@@ -136,6 +136,8 @@ for (let walk = 0; walk < walks; walk++) {
                   kind === "amount" ? pick([1, 1, 2, 5, 60]) : pick(["a", "b", "house"]);
               sent.push(`${command.tag}(${JSON.stringify(input)})`);
               commands++;
+              // A command that is refused is one that landed and did nothing.
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the command is of a model written at run time: what it rejects with has no type here
               yield* internals.commands
                 .get(command.tag)!
                 .send(new module[command.tag](input), { commandId: `walk:${turn}` })
