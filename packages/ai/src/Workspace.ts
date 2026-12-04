@@ -7,9 +7,11 @@ import {
   type WorkspaceStore as Files,
   type WorkspaceTransport,
 } from "alchemy/SandboxWorkspace";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Random from "effect/Random";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { SandboxError, Sandboxes, sandboxOf, type SandboxHandle } from "./Sandbox.ts";
@@ -228,7 +230,7 @@ export const Workspace = (
       const generationOf = Effect.fnUntraced(function* (storage: WorkspaceStorage) {
         const known = yield* storage.get("generation");
         if (known !== undefined) return known;
-        const made = yield* Effect.sync(() => crypto.randomUUID());
+        const made = `${yield* Clock.currentTimeMillis}-${yield* Random.nextInt}`;
         yield* storage.set("generation", made);
         return made;
       });

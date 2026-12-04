@@ -475,7 +475,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
           }
           return (yield* at.store.list).some((other) => other.path.startsWith(`${at.relative}/`))
             ? ({ path, type: "directory" } satisfies FileEntry)
-            : yield* Effect.fail(missing("stat", path));
+            : yield* missing("stat", path);
         });
       }),
     remove: (path) =>
