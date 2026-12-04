@@ -332,11 +332,6 @@ const MIN_MAX_CAPACITY = 1;
 const MAX_MAX_CAPACITY = 64;
 const MIN_AUTO_PAUSE_SECONDS = 300;
 const MAX_AUTO_PAUSE_SECONDS = 86_400;
-const TERMINAL_FAILED_STATUSES = new Set([
-  "failed",
-  "insufficient-capacity",
-  "incompatible-network",
-]);
 
 /**
  * Validate `BranchProps` against Aurora PostgreSQL branching limits before
@@ -359,12 +354,7 @@ const validateBranchProps = (
   }
   if (parentBranch === undefined && news.ttl !== undefined) {
     const ttlSeconds = toWireSeconds(news.ttl);
-    if (
-      ttlSeconds === undefined ||
-      !Number.isInteger(ttlSeconds) ||
-      ttlSeconds < MIN_TTL_SECONDS ||
-      ttlSeconds > MAX_TTL_SECONDS
-    ) {
+    if (ttlSeconds === undefined || ttlSeconds < MIN_TTL_SECONDS || ttlSeconds > MAX_TTL_SECONDS) {
       return new RDSBranchInvalidProps({
         message: `\`ttl\` must be between 1 hour (${MIN_TTL_SECONDS}s) and 90 days (${MAX_TTL_SECONDS}s), got ${ttlSeconds}s`,
       });
@@ -387,7 +377,6 @@ const validateBranchProps = (
     const autoPauseSeconds = toWireSeconds(news.autoPause);
     if (
       autoPauseSeconds === undefined ||
-      !Number.isInteger(autoPauseSeconds) ||
       autoPauseSeconds < MIN_AUTO_PAUSE_SECONDS ||
       autoPauseSeconds > MAX_AUTO_PAUSE_SECONDS
     ) {
@@ -557,15 +546,6 @@ export const BranchProvider = () =>
             // authoritative. Only an explicit name can rename (replace).
             const newName = news.name ?? output.branchName;
             const newCluster = normalizeClusterIdentifier(clusterIdentifierOf(news.cluster));
-            const deleteFirst =
-              news.name !== undefined &&
-              newName === output.branchName &&
-              newCluster === output.dbClusterIdentifier;
-
-            if (output.status !== undefined && TERMINAL_FAILED_STATUSES.has(output.status)) {
-              return { action: "replace", deleteFirst } as const;
-            }
-
             const oldParent = branchNameOf(olds?.parentBranch);
             const newParent = branchNameOf(news.parentBranch);
             const oldScaling = scalingOf(olds ?? {});
@@ -589,7 +569,10 @@ export const BranchProvider = () =>
               // which Aurora refuses while the branch has children.
               return {
                 action: "replace",
-                deleteFirst,
+                deleteFirst:
+                  news.name !== undefined &&
+                  newName === output.branchName &&
+                  newCluster === output.dbClusterIdentifier,
               } as const;
             }
           }
