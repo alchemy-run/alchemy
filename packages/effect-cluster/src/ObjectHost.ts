@@ -77,7 +77,7 @@ export {
 } from "./internal/ObjectStorage.ts";
 
 /** Whether the storage refused a commit or a read, as another runner's instance had committed. */
-const isFenced = (cause: Cause.Cause<unknown>) =>
+const isFenced = <E>(cause: Cause.Cause<E>) =>
   Predicate.isTagged(Cause.squash(cause), "Cluster.ObjectFenced");
 
 /**
