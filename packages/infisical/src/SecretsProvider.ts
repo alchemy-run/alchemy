@@ -132,11 +132,26 @@ const resolveCredentials = Effect.gen(function* () {
 
 const isUUID = Schema.is(Schema.String.check(Schema.isUUID()));
 
+class InvalidInfisicalProjectResponse extends Data.TaggedError("InvalidInfisicalProjectResponse")<{
+  readonly message: string;
+}> {}
+
 // The v4 secrets API only accepts project IDs, so resolve slugs first.
 const resolveProjectId = (project: string) =>
   isUUID(project)
     ? Effect.succeed(project)
-    : getProjectBySlug({ slug: project }).pipe(Effect.map(({ id }) => id));
+    : getProjectBySlug({ slug: project }).pipe(
+        Effect.flatMap((response) => {
+          const id = response?.id;
+          return typeof id === "string" && id.length > 0
+            ? Effect.succeed(id)
+            : Effect.fail(
+                new InvalidInfisicalProjectResponse({
+                  message: "The Infisical API did not return a project ID.",
+                }),
+              );
+        }),
+      );
 
 const text = (value: string | Redacted.Redacted<string>) =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
@@ -246,7 +261,7 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
       const reference = JSON.stringify([path, name]);
       let value = values.get(reference);
       if (value === undefined) {
-        const { secret } = yield* readReferenceRequest(
+        const response = yield* readReferenceRequest(
           getSecretByNameV4({
             secretName: name,
             projectId,
@@ -260,13 +275,21 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
           `read the secret for config key '${key}'`,
           "Check the reference and the identity's read access.",
         );
-        if (secret.secretValueHidden) {
+        const secret = response?.secret;
+        if (secret?.secretValueHidden === true) {
           return yield* new InfisicalSecretReferenceError({
             reason: "Hidden",
             message: `Infisical withheld the value for config key '${key}'. Check that the identity can read the secret value.`,
           });
         }
-        value = text(secret.secretValue);
+        const secretValue = secret?.secretValue;
+        value = Redacted.isRedacted(secretValue) ? Redacted.value(secretValue) : secretValue;
+        if (secret?.secretValueHidden !== false || typeof value !== "string") {
+          return yield* new InfisicalSecretReferenceError({
+            reason: "Unavailable",
+            message: `Infisical did not return a readable secret value for config key '${key}'.`,
+          });
+        }
         values.set(reference, value);
       }
       entries.push([key, value]);

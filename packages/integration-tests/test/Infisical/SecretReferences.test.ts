@@ -289,6 +289,20 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
       "rate limit exceeded",
       () => Response.json({ message: "fixture-private-error" }, { status: 429 }),
     ],
+    ...[
+      ["omits the secret", { unrelated: "fixture-private-error" }],
+      ["omits the value", { secret: { secretValueHidden: false } }],
+      ["returns a nonstring value", { secret: { secretValueHidden: false, secretValue: 42 } }],
+      ["omits the value visibility", { secret: { secretValue: "fixture-private-error" } }],
+    ].map(
+      ([failure, payload]) =>
+        [
+          failure,
+          "Unavailable",
+          "did not return a readable secret value",
+          () => Response.json(payload),
+        ] as const,
+    ),
   ] as const) {
     it.effect(
       `fails the stack when a reference ${failure}`,
@@ -336,6 +350,32 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
       { exclusive: true, retry: 0 },
     );
   }
+
+  it.effect(
+    "stops when a project slug lookup returns no ID",
+    () => {
+      const { client, seen } = requests(() => Response.json({ id: null }));
+      return withCredentials(
+        selfHosted,
+        Effect.gen(function* () {
+          const error = yield* runStack(
+            Infisical.SecretReferences({
+              project: projectSlug,
+              environment: "prod",
+              references: { SERVICE_KEY: { name: "SERVICE_TOKEN" } },
+            }),
+            client,
+          ).pipe(Effect.flip);
+          expect(String(error)).toContain(`could not resolve project '${projectSlug}'`);
+          expect(providerError(error)).toMatchObject({ reason: "Unavailable" });
+          expect(seen.map(({ url }) => url.pathname)).toEqual([
+            `/api/v1/projects/slug/${projectSlug}`,
+          ]);
+        }),
+      );
+    },
+    { exclusive: true, retry: 0 },
+  );
 
   it.effect(
     "identifies a timed-out read by its config key",
