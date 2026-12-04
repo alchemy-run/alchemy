@@ -1,4 +1,5 @@
-import type { Credentials } from "@distilled.cloud/daytona-v2/Credentials";
+import * as apiKeys from "@distilled.cloud/daytona-v2/api_keys";
+import type { Credentials, Endpoints } from "@distilled.cloud/daytona-v2/Credentials";
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -7,7 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import { fromRuntimeConfig } from "./Credentials.ts";
+import type * as Redacted from "effect/Redacted";
+import { fromApiKey, fromRuntimeConfig } from "./Credentials.ts";
 import { toLabels } from "./internal/Labels.ts";
 import { OrgApiKey } from "./OrgApiKey.ts";
 import { ProjectApiKey } from "./ProjectApiKey.ts";
@@ -48,13 +50,39 @@ export interface DaytonaV2OrgAccess {
 }
 
 /**
+ * An existing Daytona v2 project API key a binding uses instead of minting its
+ * own. Minting a key needs a user session at deploy; an existing key does not,
+ * so stacks that hold one can deploy from CI. Read it with `Config.Redacted`
+ * in the host's init so Alchemy binds it to the host as a secret.
+ */
+export interface ExistingApiKey extends Pick<
+  Endpoints,
+  "apiBaseUrl" | "toolboxBaseUrl" | "region"
+> {
+  readonly apiKey: Redacted.Redacted<string>;
+}
+
+const existingKeyAccess = (key: ExistingApiKey): DaytonaV2Access => {
+  const credentials = Layer.mergeAll(Layer.orDie(fromApiKey(key)), FetchHttpClient.layer);
+  const authorize = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(Effect.provide(credentials));
+  const current = authorize(apiKeys.getCurrentApiKey({})).pipe(Effect.orDie);
+  return {
+    authorize,
+    projectId: Effect.map(current, (k) => k.project_id),
+    orgId: Effect.map(current, (k) => k.context.org_id),
+  };
+};
+
+/**
  * Resolve once when a binding's layer is built: mints (at deploy) and reads
  * back (at runtime) a least-privilege {@link ProjectApiKey} for the current
- * host.
+ * host, or uses the {@link ExistingApiKey} the binding was given.
  */
 export const makeProjectAccess = Effect.gen(function* () {
   const Key = yield* ProjectApiKey;
-  return Effect.fn(function* (purpose: string, permissions: string[]) {
+  return Effect.fn(function* (purpose: string, permissions: string[], existing?: ExistingApiKey) {
+    if (existing !== undefined) return existingKeyAccess(existing);
     const host = yield* Binding.Host;
     // Explicitly opt out of v0 key sync so least-privilege v2 runtime keys never
     // inherit Daytona's default `sync_to_v0: true` org-wide v0 read copy.

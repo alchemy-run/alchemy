@@ -84,13 +84,17 @@ export const CreateSandboxHttp = Layer.effect(
       const matchesPrefix = (name: string | null | undefined) =>
         prefix === undefined || (name !== undefined && name !== null && name.startsWith(prefix));
       const purpose = `${base?.LogicalId ?? ""}Sandboxes`;
-      const { authorize } = yield* access(purpose, [
-        "read:sandboxes",
-        "write:sandboxes",
-        "delete:sandboxes",
-        "write:snapshots",
-        "write:images",
-      ]);
+      const { authorize } = yield* access(
+        purpose,
+        [
+          "read:sandboxes",
+          "write:sandboxes",
+          "delete:sandboxes",
+          "write:snapshots",
+          "write:images",
+        ],
+        options?.apiKey === undefined ? undefined : { apiKey: options.apiKey },
+      );
       const ownerLabels = yield* makeOwnerLabels;
       const isSnapshot = base?.Type === "DaytonaV2.Snapshot";
       const baseName = base ? yield* base.name : undefined;

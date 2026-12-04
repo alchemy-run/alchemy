@@ -5,6 +5,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type { NameOutsidePrefix } from "./CreateVolume.ts";
+import type { ExistingApiKey } from "./DaytonaBindings.ts";
 import type { Image } from "./Image.ts";
 import type { StateFailed, StateTimeout } from "./internal/Wait.ts";
 import type { VolumeMount } from "./MountVolume.ts";
@@ -24,6 +25,12 @@ export interface CreateSandboxOptions {
    * `ProjectApiKey` still carries project-scoped sandbox permissions.
    */
   readonly prefix?: string;
+  /**
+   * Use this project API key instead of minting one. Minting needs a Daytona
+   * v2 user session at deploy; with an existing key, an API key is enough. The
+   * key needs the sandbox permissions the host uses.
+   */
+  readonly apiKey?: ExistingApiKey["apiKey"];
 }
 
 /** Sandbox events socket whose `.subscribe()` also enforces the binding's `prefix`. */
@@ -167,8 +174,8 @@ export interface CreateSandboxClient {
  * operation to sandboxes whose names start with `prefix`.
  *
  * Mints a least-privilege {@link ProjectApiKey} with `read:sandboxes`,
- * `write:sandboxes`, `delete:sandboxes`, `write:snapshots`, and `write:images`,
- * and stamps `alchemy.stack`, `alchemy.stage`, and `alchemy.id` labels on
+ * `write:sandboxes`, `delete:sandboxes`, `write:snapshots`, and `write:images`
+ * (or uses the `apiKey` option instead), and stamps `alchemy.stack`, `alchemy.stage`, and `alchemy.id` labels on
  * every created sandbox.
  *
  * ### Ephemeral Sandbox per Request

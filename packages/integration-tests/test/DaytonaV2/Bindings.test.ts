@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import ExistingKeyHost from "./fixtures/bindings/existingKeyHost.ts";
 import BindingsHost from "./fixtures/bindings/host.ts";
 import { Target } from "./fixtures/bindings/resources.ts";
 
@@ -56,6 +57,24 @@ test.provider.skipIf(!process.env.DAYTONA_JWT_TOKEN)(
       expect(usage.hasLimits).toBe(true);
       expect((yield* getJson(`${host.url}/org`)).roles).toContain("admin");
       expect(target.sandboxId).toBeTypeOf("string");
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);
+
+// With an existing key nothing is minted, so an API key deploys it.
+test.provider.skipIf(!process.env.DAYTONA_V2_API_KEY)(
+  "CreateSandbox with an existing apiKey deploys and runs without a user session",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const host = yield* stack.deploy(ExistingKeyHost);
+      expect(yield* getJson(`${host.url}/sandbox`)).toEqual({
+        name: "alchemy-fx-existing-key",
+        stdout: "created",
+      });
 
       yield* stack.destroy();
     }),
