@@ -25,7 +25,9 @@ let siteUrl = "";
 let plainUrl = "";
 
 // A Worker with no code of its own: workerd serves the files of a directory.
-const Site = Workerd.Worker("Site", { assets: `${import.meta.dirname}/fixtures/public` });
+const Site = Workerd.Worker("Site", { assets: `${import.meta.dirname}/fixtures/public` }).pipe(
+  Effect.provide(Default),
+);
 
 const getJson = <T>(url: string) =>
   HttpClient.get(url).pipe(
@@ -60,9 +62,9 @@ describe.skipIf(!!process.env.FAST)(
               backendUrl: backend.url,
               siteUrl: site.url,
             };
-            // The pool hosts every Worker; the Backend's implementation is
-            // the Layer its declaration is satisfied by.
-          }).pipe(Effect.provide(BackendLive.pipe(Layer.provideMerge(Default)))),
+            // The Backend's implementation is the Layer its declaration is
+            // satisfied by; each Worker names its own pool.
+          }).pipe(Effect.provide(BackendLive)),
         );
         expect(outputs.url).toMatch(/^http:\/\/localhost:\d+$/);
         baseUrl = outputs.url;

@@ -41,11 +41,16 @@ In Alchemy, the instances that serve your Workers are a **pool**: a Layer that n
 
 ```typescript title="src/cluster.ts"
 import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
 
-export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
+export const Bucket = WorkerdDocker.RustfsBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
-Every instance of a pool runs the same configuration, with every Worker the pool was given. See [Pools](/workerd/pools).
+`Bucket` is the object store the instances share, here one the swarm runs. Every instance of a pool runs the same configuration, with every Worker the pool was given. See [Pools](/workerd/pools).
 
 ## The bucket and the key
 
@@ -53,7 +58,7 @@ A cluster has no control plane. Each instance writes a **lease** to the bucket, 
 
 The bucket is Amazon S3, Cloudflare R2 or Google Cloud Storage. The **cluster key** is a secret every instance shares, which they use to prove to each other that they belong. Whoever holds the bucket's credentials, or the key and a route to the instances, controls the cluster.
 
-A pool creates its bucket and its key for you. See [Buckets and keys](/workerd/buckets-and-keys).
+A pool is given its bucket as a Layer, and creates the key. See [Buckets and keys](/workerd/buckets-and-keys).
 
 ## Workers
 
@@ -63,6 +68,7 @@ A **Worker** is a program an instance runs in an isolate: it handles requests, a
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -71,7 +77,7 @@ export default class Api extends Workerd.Worker<Api>()(
     return {
       fetch: Effect.succeed(HttpServerResponse.text("Hello, world!")),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 
@@ -108,6 +114,6 @@ See [Differences from Cloudflare](/workerd/differences-from-cloudflare).
 
 ## How @alchemy.run/workerd models these concepts
 
-A pool is a Layer, one for each platform: `WorkerdDocker.SwarmPool`, `WorkerdKubernetes.DeploymentPool`, `WorkerdAWS.EcsPool`. Provide it to a Stack and every `Workerd.Worker` in it runs on that pool. The pool builds one node image holding every Worker's bundle and the configuration that serves them, and runs it on its platform. `Workerd.DurableObject`, the KV, R2, D1 and Queues bindings, `Workerd.cron` and the workflow engine have the shape of their Cloudflare counterparts, so code written for one runs on the other.
+A pool is a Layer, one for each platform: `WorkerdDocker.SwarmPool`, `WorkerdKubernetes.DeploymentPool`, `WorkerdAWS.EcsPool`. Provide it to a `Workerd.Worker` and the Worker runs on that pool. The pool builds one node image holding every Worker's bundle and the configuration that serves them, and runs it on its platform. `Workerd.DurableObject`, the KV, R2, D1 and Queues bindings, `Workerd.cron` and the workflow engine have the shape of their Cloudflare counterparts, so code written for one runs on the other.
 
 Next, install the provider in [Setup](/workerd/setup).

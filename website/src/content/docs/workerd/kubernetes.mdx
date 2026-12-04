@@ -8,14 +8,19 @@ description: Run a workerd pool on Kubernetes — a Deployment of workerd pods a
 ```typescript title="src/cluster.ts"
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import * as WorkerdKubernetes from "@alchemy.run/workerd/Kubernetes";
+import * as Layer from "effect/Layer";
 
 export const Cluster = Kubernetes.LocalCluster("Local");
+
+export const Bucket = WorkerdKubernetes.RustfsBucket("State", { cluster: Cluster });
 
 export const Default = WorkerdKubernetes.DeploymentPool("Default", {
   cluster: Cluster,
   replicas: 3,
-});
+}).pipe(Layer.provide(Bucket));
 ```
+
+`WorkerdKubernetes.RustfsBucket` runs an S3-compatible store in the cluster as the cluster's bucket. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
 
 Install `@alchemy.run/kubernetes` and add its providers next to workerd's. See [Connecting to clusters](/kubernetes/clusters/connecting) for clusters other than a local one.
 
@@ -30,7 +35,7 @@ export const Default = WorkerdKubernetes.DeploymentPool("Default", {
   cluster: Cluster,
   serviceType: "LoadBalancer",
   hostname: "api.example.com",
-});
+}).pipe(Layer.provide(Bucket));
 ```
 
 With `serviceType: "NodePort"`, a Worker whose `port` is between 30000 and 32767 is published on that port of every node.
@@ -39,7 +44,7 @@ A Worker serves plain HTTP. Terminate TLS in a Gateway or an ingress in front of
 
 ## The bucket
 
-Given no bucket, the pool runs a RustFS store in the cluster: one pod with one volume claim. That suits a local cluster. It has no redundancy, and losing its volume loses every Durable Object.
+`WorkerdKubernetes.RustfsBucket` is one pod with one volume claim. That suits a local cluster. It has no redundancy, and losing its volume loses every Durable Object.
 
 On a real cluster, give the pool a bucket its pods can write through their workload identity, so no key is stored:
 
@@ -71,7 +76,7 @@ export const Default = WorkerdKubernetes.DeploymentPool("Default", {
   cluster: Cluster,
   resources: { requests: { cpu: "500m", memory: "256Mi" } },
   architecture: "arm64",
-});
+}).pipe(Layer.provide(Bucket));
 ```
 
 An instance runs JavaScript on one thread, so a pod uses about one core. Add pods, not cores.

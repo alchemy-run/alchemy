@@ -29,8 +29,8 @@ export interface HostedWorker {
 
 /**
  * What a pool Layer gives the Effect it is provided to: a way to run a
- * `Workerd.Worker` on the pool's nodes. Provide a pool to a Stack to host
- * every Worker in it, or to one Worker's Effect to host that Worker.
+ * `Workerd.Worker` on the pool's nodes. Provide a pool to each Worker's
+ * Effect; every Worker given the same pool runs on the same nodes.
  */
 export class PoolHost extends Context.Service<
   PoolHost,
@@ -63,8 +63,9 @@ export interface ClusterBucketShape {
 /**
  * The bucket a pool's nodes share. Instances that share a bucket and a key
  * form a cluster: each Durable Object runs on one of them, and a write is
- * acknowledged once the bucket holds it. Every host's pool creates one by
- * default; provide a bucket Layer to the pool to use another.
+ * acknowledged once the bucket holds it. Provide a bucket Layer to the pool:
+ * one its host runs (`WorkerdDocker.RustfsBucket`, `WorkerdAWS.S3Bucket`), or
+ * `Workerd.ExternalBucket` for one that exists already.
  */
 export class ClusterBucket extends Context.Service<ClusterBucket, ClusterBucketShape>()(
   "Workerd.ClusterBucket",

@@ -94,15 +94,15 @@ export const declareRustfsBucket = (id: string, props: RustfsBucketProps = {}) =
 /**
  * A cluster bucket on the Docker swarm itself: a RustFS service, with a
  * volume for its data, on an overlay network the pool's nodes join.
- * `WorkerdDocker.SwarmPool` declares one of its own when it is given no
- * bucket, so declare this only to share one store between pools.
+ * Provide it to a `WorkerdDocker.SwarmPool`; pools given the same one share
+ * the store, each under its own name.
  *
  * The store is one task with one volume. It has no redundancy: losing the
  * volume loses the cluster's state, and the cluster is unavailable while
  * the task restarts. Use it on one machine; give a swarm of several an R2
  * or S3 bucket.
  *
- * ### Sharing a store between pools
+ * ### Running a store on the swarm
  * **Example:** Two pools, one store
  * ```typescript
  * const State = WorkerdDocker.RustfsBucket("State");

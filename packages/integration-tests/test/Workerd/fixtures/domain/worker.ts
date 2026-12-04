@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { app } from "../../../Domain/conformance/app.ts";
 import { ConformanceLive, RECEIPT_RETENTION } from "../../../Domain/conformance/model.ts";
+import { Pool } from "./pool.ts";
 
 const ModelLive = ConformanceLive.pipe(
   Layer.provide(DomainWorkerd.layerDurableObjects({ retention: { receipts: RECEIPT_RETENTION } })),
@@ -19,5 +20,5 @@ export default class DomainWorker extends Workerd.Worker<DomainWorker>()(
   { main: import.meta.url },
   Effect.gen(function* () {
     return { fetch: yield* app };
-  }).pipe(Effect.provide(ModelLive)),
+  }).pipe(Effect.provide(Layer.mergeAll(ModelLive, Pool))),
 ) {}

@@ -12,6 +12,8 @@ A cron runs a Worker at times a cron expression names, with no request to start 
 ```typescript title="src/sweeper.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Default } from "./cluster.ts";
 
 export default class Sweeper extends Workerd.Worker<Sweeper>()(
   "Sweeper",
@@ -20,7 +22,7 @@ export default class Sweeper extends Workerd.Worker<Sweeper>()(
     yield* Workerd.cron("*/5 * * * *", (controller) =>
       Effect.log(`sweeping at ${controller.scheduledTime}`),
     );
-  }).pipe(Effect.provide(Workerd.CronEventSourceLive)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.CronEventSourceLive))),
 ) {}
 ```
 

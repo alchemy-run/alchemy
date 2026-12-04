@@ -2,7 +2,9 @@ import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import Counter from "../counter.ts";
+import { Default } from "./cluster.ts";
 
 export const Files = Workerd.R2.Bucket("AwsFiles");
 
@@ -38,5 +40,5 @@ export default class AwsApi extends Workerd.Worker<AwsApi>()(
         }
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Workerd.R2.ReadWriteBucketBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.R2.ReadWriteBucketBinding))),
 ) {}

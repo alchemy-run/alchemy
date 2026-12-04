@@ -20,8 +20,10 @@ export const Jobs = Workerd.Queues.Queue("Jobs");
 ```typescript title="src/api.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Jobs } from "./resources.ts";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -35,7 +37,7 @@ export default class Api extends Workerd.Worker<Api>()(
         return HttpServerResponse.text("queued");
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Workerd.Queues.WriteQueueBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.Queues.WriteQueueBinding))),
 ) {}
 ```
 
@@ -48,8 +50,10 @@ export default class Api extends Workerd.Worker<Api>()(
 ```typescript title="src/consumer.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { Jobs } from "./resources.ts";
+import { Default } from "./cluster.ts";
 
 export default class Consumer extends Workerd.Worker<Consumer>()(
   "Consumer",
@@ -58,7 +62,7 @@ export default class Consumer extends Workerd.Worker<Consumer>()(
     yield* Workerd.Queues.consumeQueueMessages<{ key: string }>(yield* Jobs, (messages) =>
       Stream.runForEach(messages, (message) => Effect.log(message.body.key)),
     );
-  }).pipe(Effect.provide(Workerd.Queues.EventSourceLive)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.Queues.EventSourceLive))),
 ) {}
 ```
 

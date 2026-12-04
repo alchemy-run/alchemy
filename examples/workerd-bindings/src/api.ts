@@ -4,6 +4,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { Default } from "./cluster.ts";
 import { App, Jobs, Sessions, Uploads } from "./resources.ts";
 
 /**
@@ -76,6 +77,7 @@ export default class Api extends Workerd.Worker<Api>()(
         Workerd.Queues.WriteQueueBinding,
         Workerd.Queues.EventSourceLive,
         Workerd.CronEventSourceLive,
+        Default,
       ),
     ),
   ),

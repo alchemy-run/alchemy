@@ -1,4 +1,10 @@
 import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
 
-/** Two nodes on the local swarm, with a RustFS store of the pool's own as the cluster's bucket. */
-export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 2 });
+/** A RustFS store on the local swarm: the bucket the pool's nodes share. */
+export const Bucket = WorkerdDocker.RustfsBucket("DefaultState");
+
+/** Two nodes on the local swarm. */
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 2 }).pipe(
+  Layer.provide(Bucket),
+);

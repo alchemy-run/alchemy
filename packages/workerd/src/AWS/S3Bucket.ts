@@ -1,4 +1,3 @@
-import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import * as S3 from "@alchemy.run/aws/S3";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
@@ -27,26 +26,24 @@ export interface S3BucketShape extends ClusterBucketShape {
  */
 export const declareS3Bucket = (id: string, props: S3BucketProps = {}) =>
   Effect.gen(function* () {
-    const { region } = yield* AWSEnvironment.current;
     const bucket = yield* S3.Bucket(id, { forceDestroy: props.forceDestroy ?? false });
     return {
       url: bucket.bucketName.pipe(Output.map((name) => `s3://${name}`)),
       // No keys: the nodes sign in as their task's role, which the pool
       // grants the bucket.
-      environment: { AWS_REGION: region },
+      environment: { AWS_REGION: bucket.region },
       bucketArn: bucket.bucketArn,
     } satisfies S3BucketShape;
   });
 
 /**
- * A cluster bucket on Amazon S3. `WorkerdAWS.EcsPool` declares one of its
- * own when it is given no bucket, so declare this only to share one bucket
- * between pools. Each pool keeps its cluster's keys under its own name.
+ * A cluster bucket on Amazon S3. Provide it to a `WorkerdAWS.EcsPool`;
+ * pools given the same one share the bucket, each under its own name.
  *
  * The nodes of a `WorkerdAWS.EcsPool` are granted the bucket through their
  * task role, so no access key is created.
  *
- * ### Sharing a bucket between pools
+ * ### Declaring the cluster's bucket
  * **Example:** Two pools, one bucket
  * ```typescript
  * const State = WorkerdAWS.S3Bucket("State");

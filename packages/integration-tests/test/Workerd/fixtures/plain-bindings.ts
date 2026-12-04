@@ -1,5 +1,7 @@
 import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
 import type { Tally } from "./plain.ts";
+import { Default } from "./pool.ts";
 import { Sessions } from "./resources.ts";
 
 /**
@@ -13,6 +15,6 @@ export const Plain = Workerd.Worker("Plain", {
     TALLY: Workerd.DurableObject<Tally>("Tally"),
     GREETING: "from a plain Worker",
   },
-});
+}).pipe(Effect.provide(Default));
 
 export type PlainEnv = Workerd.InferEnv<typeof Plain>;

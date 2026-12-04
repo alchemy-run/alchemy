@@ -7,7 +7,7 @@ import HubMap from "../../../components/HubMap.astro";
 
 workerd is the open-source JavaScript runtime of Cloudflare Workers. It runs Workers and Durable Objects on your own machines. Several workerd processes that share an object store bucket form a cluster: each Durable Object runs on one of them at a time, every process sends its calls there, and a write is acknowledged only once the bucket holds it.
 
-In Alchemy, a `Workerd.Worker` and a `Workerd.DurableObject` are declared the way their Cloudflare counterparts are, and the machines that run them are a pool: a Layer in your Stack.
+In Alchemy, a `Workerd.Worker` and a `Workerd.DurableObject` are declared the way their Cloudflare counterparts are, and the machines that run them are a pool: a Layer you give each Worker.
 
 workerd clusters are experimental. Try them, and don't run them in production yet.
 
@@ -42,13 +42,27 @@ export default class Counter extends Workerd.DurableObject<Counter>()(
 ) {}
 ```
 
-A Worker hosts the class and calls an instance by its name:
+A pool is the instances it runs on, here three on your machine, and the bucket they share:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdDocker.RustfsBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+A Worker hosts the class, calls an instance by its name, and names its pool:
 
 ```typescript title="src/api.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import Counter from "./counter.ts";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -62,22 +76,19 @@ export default class Api extends Workerd.Worker<Api>()(
         return HttpServerResponse.text(String(count));
       }),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 
-And the Stack gives it a pool to run on, here three workerd nodes on your machine:
+The Stack deploys it:
 
 ```typescript title="alchemy.run.ts"
 import * as Docker from "@alchemy.run/docker";
 import * as Workerd from "@alchemy.run/workerd";
-import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import Api from "./src/api.ts";
-
-const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
 
 export default Alchemy.Stack(
   "MyApp",
@@ -88,7 +99,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const api = yield* Api;
     return { url: api.url };
-  }).pipe(Effect.provide(Default)),
+  }),
 );
 ```
 

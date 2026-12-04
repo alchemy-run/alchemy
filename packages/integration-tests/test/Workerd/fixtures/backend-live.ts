@@ -3,6 +3,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Backend, Refused } from "./backend.ts";
 import Notes from "./notes.ts";
+import { Default } from "./pool.ts";
 
 /**
  * The Backend Worker: its methods, a Durable Object class it hosts, and a
@@ -30,5 +31,5 @@ export default Backend.make(
         return HttpServerResponse.text(`backend saw ${url.pathname}`);
       }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 );

@@ -9,27 +9,36 @@ A pool is a group of workerd instances that run the same Workers and form one cl
 
 ## Declare it
 
-A pool is a Layer, one for each platform:
+A pool is a Layer, one for each platform, given the bucket its instances share:
 
 ```typescript title="src/cluster.ts"
 import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
 
-export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
+export const Bucket = WorkerdDocker.RustfsBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
-It creates what a cluster needs: a bucket, a key, and a private network for the instances.
+The bucket is a Layer too, so a pool on another platform, or on a bucket you already have, changes only this file. The pool creates the rest of what a cluster needs: a key, and a private network for the instances.
 
 ## Put Workers on it
 
-Provide the pool to the Stack, and every Worker in it runs there:
+Provide the pool to each Worker's Effect:
 
-```typescript title="alchemy.run.ts"
-Effect.gen(function* () {
-  const api = yield* Api;
-  const jobs = yield* Jobs;
-  return { url: api.url };
-}).pipe(Effect.provide(Default));
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Default)),
+) {}
 ```
+
+Every Worker given the pool runs on every one of its instances. A Worker given no pool fails its deploy with `WorkerHasNoPool`.
 
 Each deploy builds one image for the pool, holding every Worker's code and the configuration that serves them, and rolls it out to the instances.
 
@@ -53,7 +62,9 @@ Each deploy builds one image for the pool, holding every Worker's code and the c
 More instances serve more requests and run more objects at once:
 
 ```typescript title="src/cluster.ts"
-export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 6 });
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 6 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
 One object still runs on one instance, on one thread. More instances help a pool with many busy objects, not one very busy object.
@@ -62,10 +73,10 @@ An object stays on the instance that first ran it until that instance stops. A n
 
 ## Split it
 
-A Worker with different needs takes a pool of its own, provided to its own Effect:
+A Worker with different needs takes another pool:
 
 ```typescript title="src/transcoder.ts"
-const Media = WorkerdDocker.SwarmPool("Media", { replicas: 4 });
+const Media = WorkerdDocker.SwarmPool("Media", { replicas: 4 }).pipe(Layer.provide(Bucket));
 
 export default class Transcoder extends Workerd.Worker<Transcoder>()(
   "Transcoder",
@@ -76,14 +87,16 @@ export default class Transcoder extends Workerd.Worker<Transcoder>()(
 ) {}
 ```
 
-Two pools are two clusters. A Worker on one reaches a Worker on the other at its `url`, not through a binding.
+Two pools are two clusters, even on one bucket: each keeps its keys under its own name. A Worker on one reaches a Worker on the other at its `url`, not through a binding.
 
 ## Choose the workerd release
 
 A pool runs the workerd release Alchemy was tested with. Name another with `version`:
 
 ```typescript title="src/cluster.ts"
-export const Default = WorkerdDocker.SwarmPool("Default", { version: "1.20261202.1" });
+export const Default = WorkerdDocker.SwarmPool("Default", { version: "1.20261202.1" }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
 Every Worker's compatibility date must be one the release supports.
@@ -93,7 +106,9 @@ Every Worker's compatibility date must be one the release supports.
 An instance that is asked to stop hands its objects to the others before it exits. `stopTimeout` is how long it may take, in seconds:
 
 ```typescript title="src/cluster.ts"
-export const Default = WorkerdDocker.SwarmPool("Default", { stopTimeout: 20 });
+export const Default = WorkerdDocker.SwarmPool("Default", { stopTimeout: 20 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
 See [Rollouts](/workerd/rollouts).

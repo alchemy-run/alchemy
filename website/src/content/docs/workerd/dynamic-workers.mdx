@@ -14,6 +14,7 @@ import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Default } from "./cluster.ts";
 
 export default class Runner extends Workerd.Worker<Runner>()(
   "Runner",
@@ -35,7 +36,7 @@ export default class Runner extends Workerd.Worker<Runner>()(
         return HttpServerResponse.text(yield* response.text);
       }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 

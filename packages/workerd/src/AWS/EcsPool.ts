@@ -1,7 +1,6 @@
 import * as EC2 from "@alchemy.run/aws/EC2";
 import * as ECS from "@alchemy.run/aws/ECS";
 import * as ELBv2 from "@alchemy.run/aws/ELBv2";
-import type { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import type * as AWS from "@alchemy.run/aws/Providers";
 import * as SecretsManager from "@alchemy.run/aws/SecretsManager";
 import type { Input } from "alchemy/Input";
@@ -10,11 +9,11 @@ import type { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import type { PoolHost } from "../Host.ts";
+import type { ClusterBucket, PoolHost } from "../Host.ts";
 import { CLUSTER_PORT } from "../internal/Naming.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
-import { declareS3Bucket, type S3BucketShape } from "./S3Bucket.ts";
+import type { S3BucketShape } from "./S3Bucket.ts";
 
 /** The VPC a pool's tasks run in. */
 export interface EcsPoolNetwork {
@@ -91,13 +90,17 @@ interface Ingress {
  * in a Secrets Manager secret of the pool's own, which the task definition
  * names and ECS reads into each task as it starts.
  *
- * Given no bucket, the pool declares an S3 bucket of its own (see
- * `WorkerdAWS.S3Bucket`).
+ * The pool is given its bucket as a Layer: `WorkerdAWS.S3Bucket` declares
+ * one.
  *
  * ### Running Workers on ECS
  * **Example:** Three tasks in a VPC of the pool's own
  * ```typescript
- * export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 });
+ * export const Bucket = WorkerdAWS.S3Bucket("State");
+ *
+ * export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 }).pipe(
+ *   Layer.provide(Bucket),
+ * );
  * ```
  *
  * **Example:** In your own VPC, behind an internal load balancer
@@ -111,7 +114,7 @@ interface Ingress {
  *   scheme: "internal",
  *   cpu: 1024,
  *   memory: 2048,
- * });
+ * }).pipe(Layer.provide(Bucket));
  * ```
  *
  * @layer
@@ -121,14 +124,13 @@ interface Ingress {
 export const EcsPool = (
   id: string,
   options: EcsPoolOptions = {},
-): Layer.Layer<PoolHost, never, Stack | Providers | AWS.Providers | AWSEnvironment> =>
-  makePoolLayer<Providers | AWS.Providers | AWSEnvironment, Ingress>({
+): Layer.Layer<PoolHost, never, Stack | Providers | ClusterBucket | AWS.Providers> =>
+  makePoolLayer<Providers | AWS.Providers, Ingress>({
     label: "WorkerdAWS.EcsPool",
     id,
     settings: options,
     // A load balancer's name is at most 32 characters.
     nameLength: 32,
-    bucket: declareS3Bucket(`${id}State`, { forceDestroy: true }),
     ingress: () =>
       Effect.gen(function* () {
         const network: EcsPoolNetwork =

@@ -34,7 +34,7 @@ export interface ExternalBucketProps {
 /**
  * A cluster bucket that exists already: an S3, R2 or Google Cloud Storage
  * bucket named by its URL. Provide it to a pool to keep the cluster's state
- * there, in place of the bucket the pool's host declares by default.
+ * there.
  *
  * The store must refuse a write whose key exists or changed since it was
  * read, and list a key as soon as it is written. S3, R2 and Google Cloud

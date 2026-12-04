@@ -18,10 +18,6 @@ const { test, beforeAll, afterAll } = Test.make(testOptions);
 // previous (interrupted or NO_DESTROY) run left behind.
 const stack = Core.scratchStack(testOptions, "WorkerdDomain", import.meta.url);
 
-// Two nodes: each of the model's objects runs on one of them, and both
-// serve the Api.
-const Pool = WorkerdDocker.SwarmPool("Domain", { replicas: 2 });
-
 let url = "";
 const workerUrl = Effect.sync(() => url);
 
@@ -32,7 +28,7 @@ const deploy = (version: 0 | 1) =>
       Effect.gen(function* () {
         const worker = yield* version === 0 ? DomainWorker : DomainWorkerV1;
         return { url: worker.url, name: worker.workerName };
-      }).pipe(Effect.provide(Pool)),
+      }),
     )
     .pipe(
       Effect.tap((outputs) =>

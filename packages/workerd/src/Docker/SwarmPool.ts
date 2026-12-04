@@ -5,10 +5,10 @@ import type { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import type { PoolHost } from "../Host.ts";
+import type { ClusterBucket, PoolHost } from "../Host.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
-import { declareRustfsBucket, type RustfsBucketShape } from "./RustfsBucket.ts";
+import type { RustfsBucketShape } from "./RustfsBucket.ts";
 
 export interface SwarmPoolOptions extends PoolSettings {
   /**
@@ -49,29 +49,29 @@ const isOnDocker = (bucket: unknown): bucket is RustfsBucketShape =>
  * overlay network. Each Worker's port is published on the swarm, so a
  * request to any swarm node reaches one of the pool's nodes.
  *
- * Given no bucket, the pool runs a RustFS store of its own on the swarm
- * (see `WorkerdDocker.RustfsBucket`), which suits one machine. On a swarm
- * of several, provide an R2 or S3 bucket.
+ * The pool is given its bucket as a Layer. `WorkerdDocker.RustfsBucket`
+ * runs a store on the swarm, which suits one machine. On a swarm of
+ * several, provide an R2 or S3 bucket with `Workerd.ExternalBucket`.
  *
  * ### Running Workers on Docker
  * **Example:** Three nodes on the local swarm
  * ```typescript
- * export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
+ * export const Bucket = WorkerdDocker.RustfsBucket("State");
+ *
+ * export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+ *   Layer.provide(Bucket),
+ * );
  * ```
  *
- * **Example:** Hosting every Worker of a Stack
+ * **Example:** A Worker on the pool
  * ```typescript
- * export default Alchemy.Stack(
- *   "MyApp",
- *   {
- *     providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
- *     state: Alchemy.localState(),
- *   },
+ * export default class Api extends Workerd.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
  *   Effect.gen(function* () {
- *     const api = yield* Api;
- *     return { url: api.url };
+ *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
  *   }).pipe(Effect.provide(Default)),
- * );
+ * ) {}
  * ```
  *
  * ### Running on a remote engine
@@ -82,7 +82,7 @@ const isOnDocker = (bucket: unknown): bucket is RustfsBucketShape =>
  *   context: "vps",
  *   hostname: "vps.example.com",
  *   replicas: 2,
- * });
+ * }).pipe(Layer.provide(Bucket));
  * ```
  *
  * @layer
@@ -92,14 +92,13 @@ const isOnDocker = (bucket: unknown): bucket is RustfsBucketShape =>
 export const SwarmPool = (
   id: string,
   options: SwarmPoolOptions = {},
-): Layer.Layer<PoolHost, never, Stack | Providers | Docker.Providers> => {
+): Layer.Layer<PoolHost, never, Stack | Providers | ClusterBucket | Docker.Providers> => {
   const context = options.context === undefined ? {} : { context: options.context };
   const imageContext = Docker.dockerEngineContextName(options.context);
   return makePoolLayer<Providers | Docker.Providers, { readonly network: string }>({
     label: "WorkerdDocker.SwarmPool",
     id,
     settings: options,
-    bucket: declareRustfsBucket(`${id}State`, { ...context }),
     ingress: () =>
       // The network the nodes reach each other on: the bucket's when it
       // is on one, which `nodes` joins beside this one.

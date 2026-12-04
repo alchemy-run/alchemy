@@ -19,9 +19,6 @@ const testOptions = { providers: Layer.mergeAll(Docker.providers(), Workerd.prov
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 const stack = Core.scratchStack(testOptions, "WorkerdWorkflows", import.meta.url);
 
-// Two nodes: a run's object can be on either, and both start and read runs.
-const Pool = WorkerdDocker.SwarmPool("Workflows", { replicas: 2 });
-
 let baseUrl = "";
 
 // Effect workflows on the Durable Object engine, on a workerd cluster of
@@ -35,7 +32,7 @@ describe.skipIf(!!process.env.FAST)("Workflows on workerd's Durable Object engin
         Effect.gen(function* () {
           const worker = yield* WorkflowWorker;
           return { url: worker.url };
-        }).pipe(Effect.provide(Pool)),
+        }),
       );
       baseUrl = outputs.url;
       // The nodes join the cluster, and the swarm starts routing to them.

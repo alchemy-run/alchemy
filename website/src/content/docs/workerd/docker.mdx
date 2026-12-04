@@ -9,9 +9,16 @@ import Tree from "../../../components/diagrams/Tree.astro";
 
 ```typescript title="src/cluster.ts"
 import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
 
-export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
+export const Bucket = WorkerdDocker.RustfsBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
+
+`WorkerdDocker.RustfsBucket` runs an S3-compatible store on the swarm as the cluster's bucket. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
 
 Install `@alchemy.run/docker`, turn swarm mode on (`docker swarm init`), and add its providers next to workerd's:
 
@@ -22,7 +29,6 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import Api from "./src/api.ts";
-import { Default } from "./src/cluster.ts";
 
 export default Alchemy.Stack(
   "MyApp",
@@ -33,7 +39,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const api = yield* Api;
     return { url: api.url };
-  }).pipe(Effect.provide(Default)),
+  }),
 );
 ```
 
@@ -53,14 +59,14 @@ export default Alchemy.Stack(
     { from: "caller", to: "pool", label: "port" },
     { from: "pool", to: "store", label: "writes" },
   ]}
-  caption="The swarm publishes each Worker's port and spreads requests over the pool's tasks. The tasks keep the cluster's state in a store the pool runs beside them."
+  caption="The swarm publishes each Worker's port and spreads requests over the pool's tasks. The tasks keep the cluster's state in a store on the swarm."
 />
 
 A deploy builds the node image on the Docker engine and starts the service. `api.url` is `http://localhost:<port>`, on the port the pool chose for the Worker.
 
 ## The store beside the pool
 
-Given no bucket, the pool runs [RustFS](https://rustfs.com), an S3-compatible store, as one task with one volume. That is enough to run a cluster on one machine.
+`WorkerdDocker.RustfsBucket` runs [RustFS](https://rustfs.com), an S3-compatible store, as one task with one volume. That is enough to run a cluster on one machine.
 
 It has no redundancy. Losing the volume loses every Durable Object, and the cluster stops while the task restarts. For anything you want to keep, give the pool a bucket:
 
@@ -92,7 +98,7 @@ export const Default = WorkerdDocker.SwarmPool("Default", {
   context: "vps",
   hostname: "vps.example.com",
   replicas: 2,
-});
+}).pipe(Layer.provide(Bucket));
 ```
 
 Create the context once with `docker context create vps --docker host=ssh://deploy@vps`.

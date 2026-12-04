@@ -124,8 +124,6 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
   readonly settings: PoolSettings;
   /** The longest pool name the host accepts. @default 63 */
   readonly nameLength?: number;
-  /** The bucket the pool's nodes share, when no `Workerd.ClusterBucket` was provided. */
-  readonly bucket: Effect.Effect<ClusterBucketShape, never, Req>;
   /** What callers reach the pool through, declared before its nodes. */
   readonly ingress: (name: string) => Effect.Effect<Ingress, never, Req>;
   /** Where callers reach one Worker's socket, declaring what routes to it. */
@@ -134,7 +132,7 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
     socket: Omit<PoolSocket, "route">,
   ) => Effect.Effect<PoolRoute, never, Req>;
   readonly nodes: (nodes: PoolNodes<Ingress>) => Effect.Effect<void, never, Req>;
-}): Layer.Layer<PoolHost, never, Stack | Providers | Req> =>
+}): Layer.Layer<PoolHost, never, Stack | Providers | ClusterBucket | Req> =>
   Layer.effect(
     PoolHost,
     Effect.gen(function* () {
@@ -146,7 +144,8 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
       // Named up front, so a Worker knows its pool without depending on
       // the pool resource, whose bindings carry every Worker's description.
       const name = options.settings.name ?? (yield* stackDnsLabel(options.id, options.nameLength));
-      const provided = Option.getOrUndefined(yield* Effect.serviceOption(ClusterBucket));
+      // The bucket Layer the pool was given: it declared the bucket.
+      const bucket = yield* ClusterBucket;
       const context = yield* Effect.context<Stack | Providers | Req>();
       const stopTimeout = options.settings.stopTimeout ?? 8;
 
@@ -159,7 +158,6 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
             name: workerName,
             port: props.port ?? (yield* portOf(workerName)),
           };
-          const bucket = provided ?? (yield* options.bucket);
           const ingress = yield* options.ingress(name);
           const route = yield* options.url(ingress, socket);
           yield* worker.bind`Pool`({
@@ -245,8 +243,8 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
 
       // The generic `Self` is the runtime whose Construction phase is
       // running. When it is a Worker, the pool was provided to that
-      // Worker's own Effect: it hosts the Worker once the phase has run,
-      // in place of any pool the Worker was declared under.
+      // Worker's own Effect: it hosts the Worker once the phase has run.
+      // A plain Worker has no phase: its declaration reads `host`.
       if (hostsSelf) {
         yield* (
           self as unknown as { RuntimeContext?: WorkerdRuntimeContext } & WorkerdRuntimeContext

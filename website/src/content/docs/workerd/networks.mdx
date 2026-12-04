@@ -41,7 +41,7 @@ export default class Api extends Workerd.Worker<Api>()(
   { main: import.meta.url, port: 8080 },
   Effect.gen(function* () {
     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 

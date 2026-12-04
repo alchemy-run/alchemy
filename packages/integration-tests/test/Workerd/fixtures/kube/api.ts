@@ -2,7 +2,9 @@ import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import Counter from "../counter.ts";
+import { Default } from "./cluster.ts";
 import { API_NODE_PORT } from "./cluster.ts";
 
 export const Notes = Workerd.KV.Namespace("KubeNotes");
@@ -35,5 +37,5 @@ export default class KubeApi extends Workerd.Worker<KubeApi>()(
         }
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Workerd.KV.ReadWriteNamespaceBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.KV.ReadWriteNamespaceBinding))),
 ) {}

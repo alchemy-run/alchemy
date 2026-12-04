@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { Backend } from "./backend.ts";
 import Counter from "./counter.ts";
+import { Default } from "./pool.ts";
 import { App, Jobs, Sessions, Uploads } from "./resources.ts";
 
 /** One route per behaviour the suite checks. */
@@ -133,6 +134,7 @@ export default class Api extends Workerd.Worker<Api>()(
         Workerd.Queues.EventSourceLive,
         Workerd.CronEventSourceLive,
         Workerd.FetchBinding,
+        Default,
       ),
     ),
   ),

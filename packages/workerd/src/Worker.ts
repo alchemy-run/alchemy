@@ -229,26 +229,27 @@ export type HostOnPool = (worker: Worker) => Effect.Effect<void>;
 
 export interface WorkerdRuntimeContext extends WorkerRuntimeContext {
   /**
-   * Called by a pool Layer provided to this Worker's own Effect: `host`
-   * runs once the Construction phase has, in place of the pool the Worker
-   * was declared under.
+   * Called by the pool Layer provided to this Worker's own Effect: `host`
+   * runs once the Construction phase has.
    * @internal
    */
   readonly registerPool: (host: HostOnPool) => Effect.Effect<void>;
 }
 
-/** Host `worker` on the pool its own Effect was given, else on the one it was declared under. */
-const hostOn = (worker: Worker, own: HostOnPool | undefined) =>
-  own !== undefined
-    ? own(worker)
-    : Effect.flatMap(
-        Effect.serviceOption(PoolHost),
-        Option.match({
-          // Its provider reports the missing pool, naming the Worker.
-          onNone: () => Effect.void,
-          onSome: (pool) => pool.host(worker),
-        }),
-      );
+/**
+ * Host a plain Worker on the pool its declaration was given. It has no
+ * Construction phase for a pool Layer to register with, so the declaration
+ * reads the pool from its own context.
+ */
+const hostDeclared = (worker: Worker) =>
+  Effect.flatMap(
+    Effect.serviceOption(PoolHost),
+    Option.match({
+      // Its provider reports the missing pool, naming the Worker.
+      onNone: () => Effect.void,
+      onSome: (pool) => pool.host(worker),
+    }),
+  );
 
 const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
   const base = makeWorkerRuntimeContext(id);
@@ -268,7 +269,10 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
         globalThis.__ALCHEMY_RUNTIME__
           ? Effect.void
           : // The Construction phase has run: every binding is on the Worker.
-            Effect.flatMap(Self(WorkerTypeId), (self) => hostOn(self as unknown as Worker, own)),
+            // A Worker given no pool is reported by its provider, by name.
+            own === undefined
+            ? Effect.void
+            : Effect.flatMap(Self(WorkerTypeId), (self) => own!(self as unknown as Worker)),
       )) as WorkerRuntimeContext["serve"],
   });
 };
@@ -284,12 +288,20 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
  * RPC methods), which run once per event.
  *
  * Where it runs is a pool Layer (`WorkerdDocker.SwarmPool("Default")`),
- * provided to the Stack to host every Worker in it, or to one Worker's
- * Effect to host that Worker. Every Worker given the same pool runs on the
- * same nodes.
+ * provided to the Worker's Effect. Every Worker given the same pool runs on
+ * the same nodes.
  *
  * ### Declaring a Worker
- * **Example:** A Worker that answers every request
+ * **Example:** A pool, and the bucket its instances share
+ * ```typescript
+ * export const Bucket = WorkerdDocker.RustfsBucket("State");
+ *
+ * export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+ *   Layer.provide(Bucket),
+ * );
+ * ```
+ *
+ * **Example:** A Worker on the pool
  * ```typescript
  * export default class Api extends Workerd.Worker<Api>()(
  *   "Api",
@@ -300,25 +312,8 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
  *         return HttpServerResponse.text("Hello, world!");
  *       }),
  *     };
- *   }),
- * ) {}
- * ```
- *
- * **Example:** Deploying it to a pool
- * ```typescript
- * const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 });
- *
- * export default Alchemy.Stack(
- *   "MyApp",
- *   {
- *     providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
- *     state: Alchemy.localState(),
- *   },
- *   Effect.gen(function* () {
- *     const api = yield* Api;
- *     return { url: api.url };
  *   }).pipe(Effect.provide(Default)),
- * );
+ * ) {}
  * ```
  *
  * ### Binding a resource
@@ -337,7 +332,7 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
  *         return HttpServerResponse.text("stored");
  *       }),
  *     };
- *   }).pipe(Effect.provide(Workerd.R2.ReadWriteBucketBinding)),
+ *   }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.R2.ReadWriteBucketBinding))),
  * ) {}
  * ```
  *
@@ -354,21 +349,7 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
  *   },
  *   Effect.gen(function* () {
  *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
- *   }),
- * ) {}
- * ```
- *
- * ### Running a Worker on a pool of its own
- * **Example:** A pool provided to one Worker
- * ```typescript
- * const Media = WorkerdDocker.SwarmPool("Media", { replicas: 2 });
- *
- * export default class Transcoder extends Workerd.Worker<Transcoder>()(
- *   "Transcoder",
- *   { main: import.meta.url },
- *   Effect.gen(function* () {
- *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
- *   }).pipe(Effect.provide(Media)),
+ *   }).pipe(Effect.provide(Default)),
  * ) {}
  * ```
  *
@@ -382,7 +363,7 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
  *     TALLY: Workerd.DurableObject<Tally>("Tally"),
  *     GREETING: "hello",
  *   },
- * });
+ * }).pipe(Effect.provide(Default));
  *
  * // src/worker.ts: `async fetch(request, env: LegacyEnv)`
  * export type LegacyEnv = Workerd.InferEnv<typeof Legacy>;
@@ -420,14 +401,14 @@ export const Worker: {
     };
   } = Platform(WorkerTypeId, {
   // A Worker with no Effect implementation never runs `serve`, so the pool
-  // it was declared under hosts it here.
+  // its declaration was given hosts it here.
   // The hook is handed the props as they were written: the resource
   // carries whether it was declared without an implementation.
   onCreate: (resource: Worker) => {
     const props = resource.Props as WorkerProps | undefined;
     return globalThis.__ALCHEMY_RUNTIME__ || props?.isExternal !== true
       ? Effect.void
-      : Effect.andThen(bindWorkerBindings(resource, props.bindings), hostOn(resource, undefined));
+      : Effect.andThen(bindWorkerBindings(resource, props.bindings), hostDeclared(resource));
   },
   // A plain Worker's `env` holds declarations beside its values: they are
   // bound, not passed, and name the classes its module exports.
@@ -468,8 +449,8 @@ const descriptionOf = Effect.fn(function* (input: {
   if (placement === undefined) {
     return yield* new WorkerHasNoPool({
       message:
-        `Workerd.Worker '${id}' has no pool. Provide a pool Layer to the Stack or to the ` +
-        `Worker's Effect, for example WorkerdDocker.SwarmPool("Default").`,
+        `Workerd.Worker '${id}' has no pool. Provide a pool Layer to the Worker's Effect, or to ` +
+        `the declaration of a Worker written without Effect: .pipe(Effect.provide(Default)).`,
     });
   }
   if (!WORKER_NAME.test(placement.name)) {

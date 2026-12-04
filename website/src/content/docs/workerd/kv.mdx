@@ -20,8 +20,10 @@ A namespace is a name. It exists once a Worker that binds it is deployed, and Wo
 ```typescript title="src/api.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Sessions } from "./resources.ts";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -35,7 +37,7 @@ export default class Api extends Workerd.Worker<Api>()(
         return HttpServerResponse.text((yield* sessions.get("user-42")) ?? "none");
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Workerd.KV.ReadWriteNamespaceBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.KV.ReadWriteNamespaceBinding))),
 ) {}
 ```
 

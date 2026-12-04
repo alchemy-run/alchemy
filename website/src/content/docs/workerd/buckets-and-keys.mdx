@@ -27,17 +27,22 @@ Every instance of a pool reads and writes one bucket. It holds each instance's l
 
 So the bucket's credentials are the cluster's: whoever can write the bucket can read and change every Durable Object.
 
-## A pool creates its bucket
+## Give a pool its bucket
 
-Given nothing, a pool declares the bucket its platform offers and gives its instances access to it.
+A bucket is a Layer you provide to the pool. Each platform has one that declares the bucket for you:
 
 ```typescript title="src/cluster.ts"
 import * as WorkerdAWS from "@alchemy.run/workerd/AWS";
+import * as Layer from "effect/Layer";
 
-export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 });
+export const Bucket = WorkerdAWS.S3Bucket("State");
+
+export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
-On AWS that is an S3 bucket, which the tasks reach as their task role: no access key exists. On Docker and Kubernetes the pool runs a small S3-compatible store beside its instances, which suits one machine and nothing more.
+On AWS that is an S3 bucket, which the tasks reach as their task role: no access key exists. `WorkerdDocker.RustfsBucket` and `WorkerdKubernetes.RustfsBucket` run a small S3-compatible store beside the instances, which suits one machine and nothing more.
 
 ## Use a bucket you already have
 

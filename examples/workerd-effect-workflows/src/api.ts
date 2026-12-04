@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import { Default } from "./cluster.ts";
 import { Approval, Order, OrderLive } from "./workflows.ts";
 
 /**
@@ -47,6 +48,7 @@ export default class Api extends Workerd.Worker<Api>()(
             Workerd.R2.WriteBucketBinding,
           ),
         ),
+        Layer.provideMerge(Default),
       ),
     ),
   ),

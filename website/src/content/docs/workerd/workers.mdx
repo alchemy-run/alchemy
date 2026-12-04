@@ -48,18 +48,54 @@ export default class Api extends Workerd.Worker<Api>()(
 
 ## Give it a pool
 
-A Worker runs on the pool it is given. Provide a pool to the Stack, and every Worker in it runs there:
+A Worker runs on the pool it is given. A pool is a Layer, declared with the bucket its instances share:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdDocker.RustfsBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 2 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Provide it to the Worker's Effect:
+
+```diff lang="typescript" title="src/api.ts"
+ import * as Workerd from "@alchemy.run/workerd";
+ import * as Effect from "effect/Effect";
+ import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import { Default } from "./cluster.ts";
+
+ export default class Api extends Workerd.Worker<Api>()(
+   "Api",
+   { main: import.meta.url },
+   Effect.gen(function* () {
+     return {
+       fetch: Effect.gen(function* () {
+         return HttpServerResponse.text("Hello, world!");
+       }),
+     };
+-  }),
++  }).pipe(Effect.provide(Default)),
+ ) {}
+```
+
+Every Worker given the same pool runs on the same instances. A Worker given none fails its deploy with `WorkerHasNoPool`. See [Pools](/workerd/pools).
+
+## Deploy it
+
+Yield the Worker in a Stack. `api.url` is where the pool's platform publishes it:
 
 ```typescript title="alchemy.run.ts"
 import * as Docker from "@alchemy.run/docker";
 import * as Workerd from "@alchemy.run/workerd";
-import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import Api from "./src/api.ts";
-
-const Default = WorkerdDocker.SwarmPool("Default", { replicas: 2 });
 
 export default Alchemy.Stack(
   "MyApp",
@@ -70,11 +106,9 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const api = yield* Api;
     return { url: api.url };
-  }).pipe(Effect.provide(Default)),
+  }),
 );
 ```
-
-`api.url` is where the pool's platform publishes the Worker. See [Pools](/workerd/pools).
 
 ## Bind a resource
 
@@ -83,7 +117,9 @@ Declare a Bucket and bind it. The binding hands back a typed client, and the Lay
 ```typescript title="src/api.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Default } from "./cluster.ts";
 
 export const Uploads = Workerd.R2.Bucket("Uploads");
 
@@ -100,7 +136,7 @@ export default class Api extends Workerd.Worker<Api>()(
         return HttpServerResponse.text(object === null ? "missing" : yield* object.text());
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Workerd.R2.ReadWriteBucketBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.R2.ReadWriteBucketBinding))),
 ) {}
 ```
 
@@ -116,7 +152,7 @@ export default class Api extends Workerd.Worker<Api>()(
   { main: import.meta.url, name: "api", port: 8080 },
   Effect.gen(function* () {
     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 
@@ -135,32 +171,9 @@ export default class Api extends Workerd.Worker<Api>()(
   },
   Effect.gen(function* () {
     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
-
-## Run a Worker on a pool of its own
-
-A Worker with different needs takes its own pool, provided to its own Effect:
-
-```typescript title="src/transcoder.ts"
-import * as Workerd from "@alchemy.run/workerd";
-import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
-import * as Effect from "effect/Effect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
-
-const Media = WorkerdDocker.SwarmPool("Media", { replicas: 4 });
-
-export default class Transcoder extends Workerd.Worker<Transcoder>()(
-  "Transcoder",
-  { main: import.meta.url },
-  Effect.gen(function* () {
-    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
-  }).pipe(Effect.provide(Media)),
-) {}
-```
-
-A Worker that is given no pool fails its deploy with `WorkerHasNoPool`.
 
 ## Deploy a Worker written without Effect
 
@@ -168,6 +181,8 @@ A Worker doesn't have to be an Effect program. Point `main` at a module that exp
 
 ```typescript title="src/legacy.ts"
 import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import { Default } from "./cluster.ts";
 import { Sessions } from "./resources.ts";
 import type { Tally } from "./worker.ts";
 
@@ -178,12 +193,12 @@ export const Legacy = Workerd.Worker("Legacy", {
     TALLY: Workerd.DurableObject<Tally>("Tally"),
     GREETING: "hello",
   },
-});
+}).pipe(Effect.provide(Default));
 
 export type LegacyEnv = Workerd.InferEnv<typeof Legacy>;
 ```
 
-`InferEnv` gives each entry the type workerd hands the module: a KV Namespace is a `KVNamespace`, a Durable Object class a `DurableObjectNamespace`, and a value a `string`. A Durable Object class in `env` is one the module exports.
+`InferEnv` gives each entry the type workerd hands the module: a KV Namespace is a `KVNamespace`, a Durable Object class a `DurableObjectNamespace`, and a value a `string`. A Durable Object class in `env` is one the module exports. The declaration takes the pool, since the module has no Effect to give it to.
 
 The module is bundled as it is written:
 

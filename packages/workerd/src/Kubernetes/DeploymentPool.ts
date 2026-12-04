@@ -4,10 +4,9 @@ import * as Output from "alchemy/Output";
 import type { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import type { PoolHost } from "../Host.ts";
+import type { ClusterBucket, PoolHost } from "../Host.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
-import { declareRustfsBucket } from "./RustfsBucket.ts";
 
 export interface DeploymentPoolOptions extends PoolSettings {
   /** The Kubernetes cluster the pods run on. */
@@ -64,9 +63,9 @@ export interface DeploymentPoolOptions extends PoolSettings {
  * on a cluster that enforces NetworkPolicy, and allow port 7000 only
  * between the pool's pods. Pod addresses must be private.
  *
- * Given no bucket, the pool runs a RustFS store of its own on the cluster
- * (see `WorkerdKubernetes.RustfsBucket`), which suits a local cluster.
- * Give a real one an S3, R2 or Google Cloud Storage bucket.
+ * The pool is given its bucket as a Layer. `WorkerdKubernetes.RustfsBucket`
+ * runs a store on the cluster, which suits a local one. Give a real
+ * cluster an S3, R2 or Google Cloud Storage bucket.
  *
  * ### Running Workers on Kubernetes
  * **Example:** Three pods, with a bucket the pods' identity can write
@@ -80,11 +79,14 @@ export interface DeploymentPoolOptions extends PoolSettings {
  * }).pipe(Layer.provide(State));
  * ```
  *
- * **Example:** A local kind cluster, with a store of the pool's own
+ * **Example:** A local kind cluster, with a store on the cluster
  * ```typescript
  * const Cluster = Kubernetes.LocalCluster("Local");
+ * const Bucket = WorkerdKubernetes.RustfsBucket("State", { cluster: Cluster });
  *
- * export const Default = WorkerdKubernetes.DeploymentPool("Default", { cluster: Cluster });
+ * export const Default = WorkerdKubernetes.DeploymentPool("Default", { cluster: Cluster }).pipe(
+ *   Layer.provide(Bucket),
+ * );
  * ```
  *
  * @layer
@@ -94,7 +96,7 @@ export interface DeploymentPoolOptions extends PoolSettings {
 export const DeploymentPool = (
   id: string,
   options: DeploymentPoolOptions,
-): Layer.Layer<PoolHost, never, Stack | Providers | Kubernetes.Providers> => {
+): Layer.Layer<PoolHost, never, Stack | Providers | ClusterBucket | Kubernetes.Providers> => {
   const namespace = options.namespace ?? "default";
   const cluster = Effect.isEffect(options.cluster)
     ? (options.cluster as Effect.Effect<Kubernetes.ClusterLike>)
@@ -105,7 +107,6 @@ export const DeploymentPool = (
     settings: options,
     // The Service that exposes the Workers is named after the pool.
     nameLength: 55,
-    bucket: declareRustfsBucket(`${id}State`, { cluster: options.cluster, namespace }),
     ingress: (name) => Effect.succeed({ service: `${name}-workers` }),
     url: ({ service }, socket) =>
       Effect.succeed({

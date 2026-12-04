@@ -42,7 +42,7 @@ describe.skipIf(!!process.env.FAST)(
             const cluster = yield* Kind;
             const api = yield* KubeApi;
             return { url: api.url, ports: cluster.ports };
-          }).pipe(Effect.provide(Default)),
+          }),
         );
         // Inside the cluster, the Worker is at its Service's name.
         expect(outputs.url).toMatch(/-workers\.default\.svc\.cluster\.local:30688$/);

@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import { app } from "../../../Workflows/conformance/app.ts";
 import { WorkflowsLive } from "../../../Workflows/conformance/workflows.ts";
 import { JournalLive } from "./journal.ts";
+import { Pool } from "./pool.ts";
 
 /** The conformance workflows on the Durable Object engine, on a workerd pool. */
 export default class WorkflowWorker extends Workerd.Worker<WorkflowWorker>()(
@@ -15,6 +16,7 @@ export default class WorkflowWorker extends Workerd.Worker<WorkflowWorker>()(
         Layer.provideMerge(
           Layer.mergeAll(Workerd.Workflows.layerDurableObjectEngine(), JournalLive),
         ),
+        Layer.provideMerge(Pool),
       ),
     ),
   ),

@@ -24,6 +24,7 @@ Its implementation is a Layer, in a file of its own:
 ```typescript title="src/backend-live.ts"
 import * as Effect from "effect/Effect";
 import { Backend } from "./backend.ts";
+import { Default } from "./cluster.ts";
 
 export default Backend.make(
   { main: import.meta.url },
@@ -31,7 +32,7 @@ export default Backend.make(
     return {
       greet: (name: string) => Effect.succeed(`hello ${name}`),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 );
 ```
 
@@ -42,6 +43,7 @@ import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Backend } from "./backend.ts";
+import { Default } from "./cluster.ts";
 
 export default class Front extends Workerd.Worker<Front>()(
   "Front",
@@ -54,18 +56,18 @@ export default class Front extends Workerd.Worker<Front>()(
         return HttpServerResponse.text(yield* backend.greet("sam"));
       }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 
-The Stack provides the implementation beside the pool:
+The Stack provides the implementation:
 
 ```typescript title="alchemy.run.ts"
 Effect.gen(function* () {
   const front = yield* Front;
   yield* Backend;
   return { url: front.url };
-}).pipe(Effect.provide(BackendLive.pipe(Layer.provideMerge(Default))));
+}).pipe(Effect.provide(BackendLive));
 ```
 
 A method's typed failure reaches the caller as the same failure, and a method that returns a Stream is a Stream on the other side.
@@ -79,9 +81,11 @@ A Worker declared with its implementation inline can be bound too, as long as it
 ```typescript title="src/front.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Backend } from "./backend.ts";
+import { Default } from "./cluster.ts";
 
 export default class Front extends Workerd.Worker<Front>()(
   "Front",
@@ -95,7 +99,7 @@ export default class Front extends Workerd.Worker<Front>()(
         return HttpServerResponse.text(yield* response.text);
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Workerd.FetchBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.FetchBinding))),
 ) {}
 ```
 

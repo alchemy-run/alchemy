@@ -57,6 +57,7 @@ import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import { Greet, GreetLive } from "./workflows.ts";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -71,7 +72,12 @@ export default class Api extends Workerd.Worker<Api>()(
       }).pipe(Effect.orDie),
     };
   }).pipe(
-    Effect.provide(GreetLive.pipe(Layer.provideMerge(Workerd.Workflows.layerDurableObjectEngine()))),
+    Effect.provide(
+      GreetLive.pipe(
+        Layer.provideMerge(Workerd.Workflows.layerDurableObjectEngine()),
+        Layer.provideMerge(Default),
+      ),
+    ),
   ),
 ) {}
 ```

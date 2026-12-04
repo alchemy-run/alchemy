@@ -128,17 +128,17 @@ export const declareRustfsBucket = (id: string, props: RustfsBucketProps) =>
 
 /**
  * A cluster bucket on the Kubernetes cluster itself: a RustFS StatefulSet
- * with one pod and a volume claim. `WorkerdKubernetes.DeploymentPool`
- * declares one of its own when it is given no bucket, so declare this only
- * to share one store between pools.
+ * with one pod and a volume claim. Provide it to a
+ * `WorkerdKubernetes.DeploymentPool`; pools given the same one share the
+ * store, each under its own name.
  *
  * The store is one pod with one volume. It has no redundancy: losing the
  * volume loses the cluster's state, and the cluster is unavailable while
  * the pod restarts. Use it on a local cluster; give a real one an S3, R2
  * or Google Cloud Storage bucket (`Workerd.ExternalBucket`).
  *
- * ### Sharing a store between pools
- * **Example:** Two pools, one store
+ * ### Running a store on the cluster
+ * **Example:** A pool and its store
  * ```typescript
  * const State = WorkerdKubernetes.RustfsBucket("State", { cluster: Cluster });
  *

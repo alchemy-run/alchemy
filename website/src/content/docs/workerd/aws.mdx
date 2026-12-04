@@ -9,9 +9,16 @@ import Tree from "../../../components/diagrams/Tree.astro";
 
 ```typescript title="src/cluster.ts"
 import * as WorkerdAWS from "@alchemy.run/workerd/AWS";
+import * as Layer from "effect/Layer";
 
-export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 });
+export const Bucket = WorkerdAWS.S3Bucket("State");
+
+export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
+
+`WorkerdAWS.S3Bucket` declares the S3 bucket the tasks share. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
 
 Install `@alchemy.run/aws`, finish [AWS setup](/aws/setup), and add its providers next to workerd's:
 
@@ -22,7 +29,6 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import Api from "./src/api.ts";
-import { Default } from "./src/cluster.ts";
 
 export default Alchemy.Stack(
   "MyApp",
@@ -33,7 +39,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const api = yield* Api;
     return { url: api.url };
-  }).pipe(Effect.provide(Default)),
+  }),
 );
 ```
 
@@ -80,7 +86,7 @@ export const Default = WorkerdAWS.EcsPool("Default", {
     assignPublicIp: false,
   },
   scheme: "internal",
-});
+}).pipe(Layer.provide(Bucket));
 ```
 
 Tasks in private subnets need a route to S3 and to the image registry: a NAT gateway, or VPC endpoints.
@@ -93,7 +99,7 @@ export const Default = WorkerdAWS.EcsPool("Default", {
   cpu: 1024,
   memory: 2048,
   architecture: "ARM64",
-});
+}).pipe(Layer.provide(Bucket));
 ```
 
 An instance runs JavaScript on one thread, so a task uses about one vCPU. Add tasks, not vCPUs.

@@ -20,8 +20,10 @@ A database is a name. workerd creates it the first time a Worker uses it.
 ```typescript title="src/api.ts"
 import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { App } from "./resources.ts";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -37,7 +39,7 @@ export default class Api extends Workerd.Worker<Api>()(
         return HttpServerResponse.text(String(row?.n ?? 0));
       }),
     };
-  }).pipe(Effect.provide(Workerd.D1.QueryDatabaseBinding)),
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.D1.QueryDatabaseBinding))),
 ) {}
 ```
 

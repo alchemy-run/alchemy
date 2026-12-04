@@ -68,6 +68,7 @@ import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import Counter from "./counter.ts";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -81,7 +82,7 @@ export default class Api extends Workerd.Worker<Api>()(
         return HttpServerResponse.text(String(count));
       }),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 

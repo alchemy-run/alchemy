@@ -1,5 +1,6 @@
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import * as WorkerdKubernetes from "@alchemy.run/workerd/Kubernetes";
+import * as Layer from "effect/Layer";
 
 /** The node port the suite's Worker is published on. */
 export const API_NODE_PORT = 30688;
@@ -17,9 +18,12 @@ export const Kind = Kubernetes.LocalCluster("WorkerdKind", {
   ],
 });
 
-/** Two pods, with a RustFS store of the pool's own as the cluster's bucket. */
+/** A RustFS store on the cluster: the bucket the pool's pods share. */
+export const Bucket = WorkerdKubernetes.RustfsBucket("DefaultState", { cluster: Kind });
+
+/** Two pods. */
 export const Default = WorkerdKubernetes.DeploymentPool("Default", {
   cluster: Kind,
   replicas: 2,
   serviceType: "NodePort",
-});
+}).pipe(Layer.provide(Bucket));

@@ -12,6 +12,7 @@ import * as Workerd from "@alchemy.run/workerd";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Default } from "./cluster.ts";
 
 export default class Api extends Workerd.Worker<Api>()(
   "Api",
@@ -32,7 +33,7 @@ export default class Api extends Workerd.Worker<Api>()(
           : HttpServerResponse.text("slow down", { status: 429 });
       }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Default)),
 ) {}
 ```
 

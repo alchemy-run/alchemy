@@ -41,7 +41,9 @@ An instance that is told to stop finishes the calls in flight, releases its obje
 `stopTimeout` is how long that may take. The pool gives its platform a grace period that covers it, so the platform doesn't kill an instance mid-handoff:
 
 ```typescript title="src/cluster.ts"
-export const Default = WorkerdDocker.SwarmPool("Default", { stopTimeout: 20 });
+export const Default = WorkerdDocker.SwarmPool("Default", { stopTimeout: 20 }).pipe(
+  Layer.provide(Bucket),
+);
 ```
 
 A call to an object stays in flight until its response body is read. Read or cancel the body of every response you don't use, or the handoff waits for it.

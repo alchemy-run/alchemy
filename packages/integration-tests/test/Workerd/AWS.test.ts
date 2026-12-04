@@ -58,7 +58,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             const api = yield* AwsApi;
             return { url: api.url };
-          }).pipe(Effect.provide(Default)),
+          }),
         );
         expect(outputs.url).toMatch(/^http:\/\/.+\.elb\..+\.amazonaws\.com:8080$/);
         baseUrl = outputs.url;
