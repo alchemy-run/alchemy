@@ -63,6 +63,7 @@ import type { WorkerAssetsConfig, WorkerProps } from "../Workers/Worker.ts";
 import { readAssetsConfigFiles } from "./Assets.ts";
 import { getCompatibility } from "./Compatibility.ts";
 import { isDurableObjectExport } from "./DurableObject.ts";
+import { retiringBindings } from "./DurableObjectRetirement.ts";
 import { LocalEdge } from "./LocalEdge.ts";
 import { routePatternHost } from "./RoutePattern.ts";
 import { materializeRuntimeBindings, WorkerValidationError } from "./RuntimeBindings.ts";
@@ -136,6 +137,7 @@ export const LocalWorkerProvider = () =>
       const runtime = yield* Runtime;
       const stack = yield* Stack;
       const storageDirectory = yield* localStorageDirectory;
+      const fs = yield* PlatformFileSystem.FileSystem;
       const path = yield* Path.Path;
       const localRuntimeState = yield* LocalRuntimeState;
       const workerProxy = yield* WorkerProxy.WorkerProxy;
@@ -318,6 +320,32 @@ export const LocalWorkerProvider = () =>
       });
 
       /**
+       * The namespace bindings of the retiring classes this local Worker
+       * hosted, as a deploy binds the retiring classes its script has.
+       * Locally, "hosted" means `workerd` stores objects of the class: a
+       * folder named for its namespace id under the storage directory. A
+       * retiring class with stored objects is bound so its objects move out;
+       * one the Worker never hosted is left out, so nothing moves out of an
+       * empty object of it.
+       */
+      const hostedRetiringBindings = Effect.fn(function* (
+        bindings: LocalProvider.LocalProviderInput<Worker>["bindings"],
+        name: string,
+      ) {
+        const retiring = bindings.flatMap(({ data }) => data.retiringClasses ?? []);
+        if (retiring.length === 0) return [];
+        const stored = new Set(
+          yield* fs.readDirectory(storageDirectory).pipe(Effect.orElseSucceed((): string[] => [])),
+        );
+        return retiringBindings(
+          retiring.filter(({ className }) =>
+            stored.has(encodeURIComponent(`${name}-${className}`)),
+          ),
+          bindings.flatMap(({ data }) => data.bindings ?? []),
+        );
+      });
+
+      /**
        * The restart-relevant, canonically-hashable view of a local Worker's
        * desired state — `LocalProvider`'s `resolveConfig`. Everything here
        * is plain data: binding *descriptors* (not `BindingHook` closures —
@@ -360,7 +388,10 @@ export const LocalWorkerProvider = () =>
         const containerHashes: Record<string, string> = {};
         const containerRows: NonNullable<Worker["Binding"]["containers"]> = [];
         const boundEnv: Record<string, any> = { ...props.env };
-        for (const { data } of bindings) {
+        const retiring = yield* hostedRetiringBindings(bindings, name);
+        const rows: ReadonlyArray<{ readonly data: Worker["Binding"] }> =
+          retiring.length === 0 ? bindings : [...bindings, { data: { bindings: [...retiring] } }];
+        for (const { data } of rows) {
           if (data.env) Object.assign(boundEnv, data.env);
           for (const binding of data.bindings ?? []) {
             if (
