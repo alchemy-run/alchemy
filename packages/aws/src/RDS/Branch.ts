@@ -596,6 +596,12 @@ export const BranchProvider = () =>
             : undefined;
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          // Planning a create reads with the desired props: reject invalid
+          // ones before they reach RDS, which refuses a malformed name.
+          const invalid = output === undefined && olds ? validateBranchProps(olds) : undefined;
+          if (invalid) {
+            return yield* invalid;
+          }
           const dbClusterIdentifier =
             output?.dbClusterIdentifier ?? clusterIdentifierOf(olds?.cluster);
           if (!dbClusterIdentifier) return undefined;
