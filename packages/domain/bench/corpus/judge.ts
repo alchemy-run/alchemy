@@ -96,12 +96,17 @@ for (let walk = 0; walk < walks; walk++) {
 // the last one has run, and between two steps of a saga. Each rule is called wherever
 // nothing is left to react, which is where a model's rule is said to hold.
 const between = new Map<string, ReadonlyArray<string>>();
+// Each command a reaction sends is a turn of its own: a policy that sends two is two.
+const apart = Story.make(model, {
+  ...(module.Live ? { layer: module.Live } : {}),
+  apart: true,
+} as never) as (...steps: ReadonlyArray<unknown>) => Effect.Effect<void, Error>;
 for (let walk = 0; walk < walks; walk++) {
   const next = random(seed * 104729 + walk);
   const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(next() * from.length)]!;
   const sent: Array<string> = [];
   const exit = await Effect.runPromiseExit(
-    story(
+    apart(
       loose,
       probe(({ internals, control, committed }) =>
         Effect.gen(function* () {

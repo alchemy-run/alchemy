@@ -1091,6 +1091,13 @@ interface StoryOptions<Policies, LE, LR, Systems, Provided = never, Hosted = nev
    * ```
    */
   readonly host?: (model: Layer.Layer<Provided>) => Layer.Layer<Hosted>;
+  /**
+   * Each command a policy or a saga sends is a turn of its own, so a probe
+   * can send a command between two of them: see `InMemory.Options.apart`.
+   *
+   * @internal
+   */
+  readonly apart?: boolean;
 }
 
 /**
@@ -1295,7 +1302,12 @@ const make = <
     explore(steps, (scheduler) =>
       Effect.gen(function* () {
         const clockState = { now: Date.parse("2026-01-01T00:00:00.000Z") };
-        const platform = InMemory.make({ manual: true, now: () => clockState.now, ...scheduler });
+        const platform = InMemory.make({
+          manual: true,
+          now: () => clockState.now,
+          ...scheduler,
+          ...(options.apart ? { apart: true } : {}),
+        });
         const calls: Array<PendingCall> = [];
         const observed: Array<ObservedCall> = [];
         const stubbed = new Set((options.stub ?? []).map((system) => system.systemName));
