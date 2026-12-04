@@ -4,6 +4,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { Backend } from "./backend.ts";
 import Counter from "./counter.ts";
@@ -42,6 +43,15 @@ export default class Api extends Workerd.Worker<Api>()(
       sessions.put("cron:last", String(controller.scheduledTime)).pipe(Effect.orDie),
     );
 
+    const signing = yield* Workerd.SecretKey("SIGNING_KEY", {
+      format: "raw",
+      algorithm: { name: "HMAC", hash: "SHA-256" },
+      usages: ["sign", "verify"],
+      // A fixed test key: 32 bytes, base64.
+      keyBase64: Redacted.make("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+    });
+    const cache = yield* Workerd.MemoryCache("CACHE", { maxKeys: 100 });
+    let computed = 0;
     const orders = yield* Order;
 
     return {
@@ -66,6 +76,23 @@ export default class Api extends Workerd.Worker<Api>()(
           case "order-status": {
             const instance = yield* orders.get(name);
             return yield* HttpServerResponse.json(yield* instance.status());
+          }
+          case "sign": {
+            const key = yield* signing;
+            const signature = yield* Effect.promise(() =>
+              crypto.subtle.sign("HMAC", key, new TextEncoder().encode(name)),
+            );
+            return yield* HttpServerResponse.json({
+              signature: Buffer.from(signature).toString("hex"),
+              extractable: key.extractable,
+            });
+          }
+          case "cached": {
+            const value = yield* cache.read(
+              name,
+              Effect.sync(() => ({ value: `${name}:${++computed}` })),
+            );
+            return yield* HttpServerResponse.json({ value });
           }
           case "count":
             return yield* HttpServerResponse.json({

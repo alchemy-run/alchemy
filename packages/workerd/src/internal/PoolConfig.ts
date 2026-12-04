@@ -173,6 +173,18 @@ const bindingOf = (worker: WorkerSpec, binding: WorkerBinding): Capnp.Value => {
           ],
         },
       };
+    case "memory_cache":
+      return {
+        name: binding.name,
+        memoryCache: {
+          id: binding.id,
+          limits: {
+            maxKeys: binding.maxKeys,
+            maxValueSize: binding.maxValueSize,
+            maxTotalValueSize: binding.maxTotalValueSize,
+          },
+        },
+      };
     case "ratelimit":
       return {
         name: binding.name,

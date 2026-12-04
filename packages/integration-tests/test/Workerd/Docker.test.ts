@@ -368,5 +368,47 @@ describe.skipIf(!!process.env.FAST)(
       }),
       { timeout: 120_000 },
     );
+
+    test(
+      "a Worker signs with a key it can't read",
+      Effect.gen(function* () {
+        const signed = yield* getJson<{ signature: string; extractable: boolean }>(
+          `${baseUrl}/sign/hello`,
+        );
+        // HMAC-SHA256 of "hello" under the fixture's key, computed here.
+        const key = yield* Effect.promise(() =>
+          crypto.subtle.importKey(
+            "raw",
+            Uint8Array.from({ length: 32 }, (_, i) => i),
+            { name: "HMAC", hash: "SHA-256" },
+            false,
+            ["sign"],
+          ),
+        );
+        const expected = yield* Effect.promise(() =>
+          crypto.subtle.sign("HMAC", key, new TextEncoder().encode("hello")),
+        );
+        expect(signed).toEqual({
+          signature: Buffer.from(expected).toString("hex"),
+          extractable: false,
+        });
+      }),
+      { timeout: 60_000 },
+    );
+
+    test(
+      "a memory cache computes a value once for each instance",
+      Effect.gen(function* () {
+        const key = `k-${crypto.randomUUID().slice(0, 8)}`;
+        const values = new Set<string>();
+        for (let i = 0; i < 12; i++) {
+          values.add((yield* getJson<{ value: string }>(`${baseUrl}/cached/${key}`)).value);
+        }
+        // Two nodes, each with a cache of its own: at most one value from each.
+        expect(values.size).toBeGreaterThanOrEqual(1);
+        expect(values.size).toBeLessThanOrEqual(2);
+      }),
+      { timeout: 60_000 },
+    );
   },
 );

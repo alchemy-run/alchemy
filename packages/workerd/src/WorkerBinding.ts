@@ -13,6 +13,7 @@ export type WorkerBinding =
   | WorkerBinding.D1
   | WorkerBinding.Queue
   | WorkerBinding.Workflow
+  | WorkerBinding.MemoryCache
   | WorkerBinding.RateLimit
   | WorkerBinding.Service
   | WorkerBinding.WorkerLoader
@@ -71,6 +72,15 @@ export declare namespace WorkerBinding {
     name: string;
     workflowName: string;
     className: string;
+  }
+  interface MemoryCache {
+    type: "memory_cache";
+    name: string;
+    /** Workers that name the same id share one cache on each instance. */
+    id: string;
+    maxKeys: number;
+    maxValueSize: number;
+    maxTotalValueSize: number;
   }
   interface RateLimit {
     type: "ratelimit";
