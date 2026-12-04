@@ -263,7 +263,7 @@ export const scopedBuildx = Effect.fn(function* (version: string | undefined) {
       ),
     );
   }
-  return { config };
+  return { config, endpoint };
 });
 
 /**
