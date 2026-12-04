@@ -37,7 +37,7 @@ export class RDSBranchNotReady extends Data.TaggedError("RDSBranchNotReady")<{
   readonly status: string | undefined;
 }> {}
 
-/** `ttl` and `parentBranch` were both set, or a value is out of range. */
+/** `name` is malformed, `ttl` and `parentBranch` were both set, or a value is out of range. */
 export class RDSBranchInvalidProps extends Data.TaggedError("RDSBranchInvalidProps")<{
   readonly message: string;
 }> {}
