@@ -22,8 +22,14 @@ const getAttestation = (scope: string, attestationName: string) =>
 
 // A scan triggered right after an assignment is created can run before
 // the assignment has propagated and report nothing, so re-trigger the scan
-// each round until the assignment's compliance records appear.
-const awaitComplianceData = (resourceGroupName: string, assignmentId: string) =>
+// each round until the assignment has a compliance record for every
+// resource the test attests (a record for one identity is not enough: the
+// attestation on the other fails with AttestationComplianceDataNotFound).
+const awaitComplianceData = (
+  resourceGroupName: string,
+  assignmentId: string,
+  resourceIds: ReadonlyArray<string>,
+) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
     const hasState = policyinsights
@@ -38,11 +44,16 @@ const awaitComplianceData = (resourceGroupName: string, assignmentId: string) =>
             `policy states: ${(page.value ?? []).map((state) => state.policyAssignmentName).join(", ")}`,
           ),
         ),
-        Effect.map((page) =>
-          (page.value ?? []).some(
-            (state) => state.policyAssignmentId?.toLowerCase() === assignmentId.toLowerCase(),
-          ),
-        ),
+        Effect.map((page) => {
+          const covered = new Set(
+            (page.value ?? [])
+              .filter(
+                (state) => state.policyAssignmentId?.toLowerCase() === assignmentId.toLowerCase(),
+              )
+              .map((state) => state.resourceId?.toLowerCase()),
+          );
+          return resourceIds.every((id) => covered.has(id.toLowerCase()));
+        }),
       );
     const round = Effect.gen(function* () {
       yield* policyinsights.TriggerPolicyStateResourceGroupEvaluation({
@@ -106,7 +117,8 @@ const program = (attestation: {
     return { group, identity, secondary, assignment, attested };
   });
 
-test.provider(
+// Policy compliance scans take 5-40 minutes to report a new assignment.
+test.provider.skipIf(!!process.env.FAST)(
   "attest a manual policy on a resource, update it, replace it, and delete it",
   (stack) =>
     Effect.gen(function* () {
@@ -116,7 +128,10 @@ test.provider(
       // the scope, so deploy the assignment, scan on demand (~5 min), then
       // attest.
       const base = yield* stack.deploy(baseProgram());
-      yield* awaitComplianceData(base.group.resourceGroupName, base.assignment.policyAssignmentId);
+      yield* awaitComplianceData(base.group.resourceGroupName, base.assignment.policyAssignmentId, [
+        base.identity.identityId,
+        base.secondary.identityId,
+      ]);
 
       const { identity, assignment, attested } = yield* stack.deploy(
         program({
