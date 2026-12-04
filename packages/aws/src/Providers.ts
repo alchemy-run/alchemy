@@ -225,6 +225,7 @@ import * as VerifiedPermissions from "./VerifiedPermissions/index.ts";
 import * as VpcLattice from "./VpcLattice/index.ts";
 import * as WAFv2 from "./WAFv2/index.ts";
 import * as Website from "./Website/index.ts";
+import * as WorkSpaces from "./WorkSpaces/index.ts";
 import * as XRay from "./XRay/index.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("AWS") {}
@@ -1038,6 +1039,13 @@ export const providers = () =>
         WAFv2.WebACLAssociation,
         Website.AssetDeployment,
         WebsiteServer,
+        WorkSpaces.AccountModel,
+        WorkSpaces.AgentEnforcedPolicy,
+        WorkSpaces.AgenticAccountSetup,
+        WorkSpaces.AgenticConnectorActivation,
+        WorkSpaces.AgenticContext,
+        WorkSpaces.AgenticPersonaConfiguration,
+        WorkSpaces.WorkspaceEnforcedPolicy,
         XRay.Group,
         XRay.ResourcePolicy,
         XRay.SamplingRule,
@@ -2087,6 +2095,19 @@ export const providers = () =>
           ),
           flociDual(CredentialBroker.CredentialProviderPool, () =>
             CredentialBroker.CredentialProviderPoolProvider(),
+          ),
+          flociDual(WorkSpaces.AccountModel, () => WorkSpaces.AccountModelProvider()),
+          flociDual(WorkSpaces.AgentEnforcedPolicy, () => WorkSpaces.AgentEnforcedPolicyProvider()),
+          flociDual(WorkSpaces.AgenticAccountSetup, () => WorkSpaces.AgenticAccountSetupProvider()),
+          flociDual(WorkSpaces.AgenticConnectorActivation, () =>
+            WorkSpaces.AgenticConnectorActivationProvider(),
+          ),
+          flociDual(WorkSpaces.AgenticContext, () => WorkSpaces.AgenticContextProvider()),
+          flociDual(WorkSpaces.AgenticPersonaConfiguration, () =>
+            WorkSpaces.AgenticPersonaConfigurationProvider(),
+          ),
+          flociDual(WorkSpaces.WorkspaceEnforcedPolicy, () =>
+            WorkSpaces.WorkspaceEnforcedPolicyProvider(),
           ),
         ),
       ),
