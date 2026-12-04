@@ -264,8 +264,8 @@ export type PlanOutput<Output, O extends PlanOptions> = O extends { readonly ope
 /**
  * Plan a deploy or a destroy of `stack`. A filtered deploy plan applies to
  * `undefined` and leaves the persisted stack output untouched. The build,
- * and the stage's state-store lease, stay open until the surrounding
- * `Scope` closes.
+ * and the stage's state-store lease unless the run is read-only, stay open
+ * until the surrounding `Scope` closes.
  */
 export const plan = Effect.fn("Alchemist.plan")(function* <
   Output,
