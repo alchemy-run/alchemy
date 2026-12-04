@@ -708,6 +708,80 @@ Verify.model(Bank, {
 });
 ```
 
+## Search natively
+
+`native` searches the model again with an engine written in Rust. It reads the model's file itself, and reaches every model a sequence of commands can leave, on the values its scope gives.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: {
+    depth: 4,
+    externals: [FraudCheck, Payments],
+    scope: {
+      ids: ["a", "b"],
+      numbers: [1, 2000],
+      fields: { transferId: ["t"], accountId: ["a-main", "b-main"] },
+    },
+    contexts: { CurrentActor: [{ _tag: "Customer", customerId: "a" }] },
+  },
+});
+```
+
+A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are 97,849 models, in about a second.
+
+`scope` says which values a command's fields take. `ids` and `numbers` are tried for every text and number field, and `fields` names the values for one field. Every value multiplies the commands a caller can send, so give a field that names a transfer one id where an account needs two.
+
+`times` are the moments a command can be handled at. A sequence starts at the first and moves on to each in turn, at any point:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { scope: { times: ["0 millis", "1 day", "2 days"] } },
+});
+```
+
+The default is now and a day later, which is what a daily limit turns on. A model that never reads the time is searched at one.
+
+Events come twice and steps run again, as in [Delivery goes wrong](#delivery-goes-wrong). `faults` turns either off:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { faults: { redeliver: false, rerun: false } },
+});
+```
+
+The report lists each rule the engine looked at, and what it left out:
+
+```text
+Searched natively: every order of up to 4 commands and what reacts to them, on the values the scope gives
+97,849 models, in 1.0s
+  ✓ Bank.TransfersLoseNoMoney
+  ✓ Bank.AnAccountHoldsMoney
+  ✓ Account.NeverOverdrawn
+  It did not run:
+    - EraseCustomer is left out: yield* Domain.Vault, which the engine has no model for
+```
+
+A rule it breaks fails the verification, with the commands that break it. A rule it keeps is checked, not proved: it held in every model reached, in as many commands as `depth` allows.
+
+The engine is built from `crates/formal-effect` with `cargo build --release`. `Native.check` runs it on its own:
+
+```typescript title="packages/domain/test/Bank.native.test.ts"
+import * as Native from "@alchemy.run/domain/Native";
+import * as Effect from "effect/Effect";
+import { Bank } from "../src/Bank.model.ts";
+import { CustomerApi } from "../src/CustomerApi.api.ts";
+import { SupportApi } from "../src/SupportApi.api.ts";
+
+export const searched = Native.check(Bank, {
+  source: new URL("../src/Bank.model.ts", import.meta.url),
+  apis: [CustomerApi, SupportApi],
+  depth: 4,
+}).pipe(Effect.map((report) => report.rules));
+```
+
 ## Verify one aggregate
 
 `Verify.aggregate` proves and searches a single aggregate, with no model around it. It's the fastest check, and the one to write first.

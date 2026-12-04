@@ -33,15 +33,26 @@ An engine that hands the model to another checker is one more of these: it write
 
 ## What it runs
 
-Aggregates, with `decide` written plainly or as an effect that yields its rejections, the caller's request context, the clock and optics. Decisions across several instances. Policies and sagas, with activities, compensation, finalizers, signals a saga waits for, and commands scheduled for later. Views keyed by the instances of the one aggregate they read, with what they emit, and projections. External systems, with every answer the request gave for each operation tried.
+Aggregates, with `decide` written plainly or as an effect that yields its rejections, the caller's request context, the clock and optics. Decisions across several instances. Policies and sagas, with activities, compensation, finalizers, signals a saga waits for, and commands scheduled for later. Views, keyed by an aggregate's instances or by a value, with `keyOf` routes that send one event to several keys, what they emit, and the views, policies and projections that read them. A policy or a saga that reads a view. External systems, with every answer the request gave for each operation tried.
 
-A policy or a saga is stopped before each command it sends. A scheduled command lands at any time from when it was scheduled. A rule under `invariants` is looked at wherever nothing is left to react, and one under `eventually` once nothing is scheduled either.
+A policy or a saga is stopped before each command it sends, so every order is reached. A scheduled command lands at any time from when it was scheduled. Time moves on to each of the request's `times`, at any point, in a model that reads it.
+
+Delivery goes wrong the two ways the kernel lets it. An event comes to a policy a second time where that can come to something else: its handler called an external system, or a command it sent was refused. A saga's step runs again, once in a sequence, as when the saga stopped before what the step gave was kept. Either way a command's id comes from the delivery or the step and its place in it, so an instance that took one does nothing the second time.
+
+## What it checks
+
+| Rule | Where it is looked at |
+| --- | --- |
+| The model's `invariants` | Wherever nothing is left to react. |
+| The model's `eventually` | There, once nothing is scheduled either. |
+| The model's `sometimes` | The same place: a model where it holds is looked for, and the way there is shown. |
+| The model's `relations` | In every model reached, of every choice of instances. |
+| An aggregate's `invariants` | Wherever one of its instances records, by a command or a decision. |
+| An aggregate's or a decision's `transitions` | The same, with the state before, the state after, and the command. |
 
 ## What it does not do yet
 
-- A view keyed some other way than by one aggregate's instances, a projection of one, and a saga or policy that reads one are left out, and the report says so.
-- Time does not pass: every command is handled at one moment, so a daily limit never rolls over.
-- No event delivered twice, and no step of a saga run twice.
-- Relations, and an aggregate's own invariants and transitions, are not looked at: only the model's rules.
+- Rewrites, compactions and `Domain.Vault`: a saga that uses one is left out, and the report says so.
 - A state holds every event each instance recorded, so states multiply with the values a scope gives each field.
+- It proves nothing: a rule it reports as `checked` held in every model it reached, in as many commands as it was asked to search.
 - Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.
