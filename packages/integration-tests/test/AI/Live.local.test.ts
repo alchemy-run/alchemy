@@ -70,11 +70,19 @@ const turn = <E, R>(events: Stream.Stream<SessionEvent, E, R>) => {
   );
 };
 
+/** How a turn that answered ends. */
+const ANSWERED: SessionEvent = {
+  type: "status",
+  status: "idle",
+  queued: [],
+  stopReason: "end_turn",
+};
+
 /** What every reader of the fixture's one turn must have seen, however it read it. */
 const expectTurn = (events: ReadonlyArray<SessionEvent>) => {
   // The status comes first, and the turn ends idle.
   expect(events[0]?.type).toBe("status");
-  expect(events.at(-1)).toEqual({ type: "status", status: "idle", queued: [] });
+  expect(events.at(-1)).toEqual(ANSWERED);
 
   const live = events.flatMap((event) => (event.type === "live" ? [event] : []));
   // The answer was shown before it was whole, and the tool while it ran.
@@ -84,7 +92,7 @@ const expectTurn = (events: ReadonlyArray<SessionEvent>) => {
   expect(
     live.flatMap((event) =>
       event.tools.flatMap((tool) =>
-        tool.name === "wait" && tool.status === "running" ? [tool.input] : [],
+        tool.name === "wait" && tool.status === "in_progress" ? [tool.input] : [],
       ),
     ),
   ).toContainEqual({ millis: 1500 });
@@ -129,13 +137,13 @@ test(
     expect(reads.flatMap((read) => texts(read.items))).not.toContain("Looking");
     // The tool was seen running, before its result was stored.
     const running = reads.find((read) =>
-      read.state.live?.tools.some((tool) => tool.name === "wait" && tool.status === "running"),
+      read.state.live?.tools.some((tool) => tool.name === "wait" && tool.status === "in_progress"),
     );
     expect(running).toBeDefined();
     expect(running!.items.some(({ item }) => item.type === "tool")).toBe(false);
 
     const settled = reads.at(-1)!;
-    expect(settled.state).toEqual({ status: "idle", queued: [] });
+    expect(settled.state).toEqual({ status: "idle", queued: [], stopReason: "end_turn" });
     expect(texts(settled.items)).toEqual(["Looking it up.", "It took a while."]);
   }),
   { tags, timeout: 120_000 },
@@ -260,7 +268,7 @@ test(
     // The second turn ran in an instance built after the first one's: the object slept.
     expect(builtOf(second)).toBeGreaterThan(builtOf(first));
     // The socket outlived it, and was pushed the whole second turn.
-    expect(second.at(-1)).toEqual({ type: "status", status: "idle", queued: [] });
+    expect(second.at(-1)).toEqual(ANSWERED);
     expect(second.flatMap((event) => (event.type === "item" ? [event.item.type] : []))).toEqual([
       "user",
       "assistant",
@@ -326,12 +334,12 @@ test(
     const read = yield* get<Read>("/state/refused").pipe(
       Effect.repeat({
         schedule: Schedule.spaced("250 millis"),
-        until: (read) => read.state.status === "idle" && read.state.failure !== undefined,
+        until: (read) => read.state.status === "idle" && read.state.stopReason !== undefined,
         times: 80,
       }),
     );
-    expect(read.state.failure?.reason).toBe("error");
-    expect(read.state.failure?.message).toContain("The model refused.");
+    expect(read.state.stopReason).toBe("error");
+    expect(read.state.error).toContain("The model refused.");
     // Its message is stored, and no answer has a word in it.
     expect(read.items[0]?.item).toEqual({ type: "user", text: "Refuse." });
     expect(texts(read.items).join("")).toBe("");
@@ -341,10 +349,11 @@ test(
       type: "status",
       status: "idle",
       queued: [],
-      failure: read.state.failure,
+      stopReason: "error",
+      error: read.state.error,
     });
 
-    // The next turn that answers has no failure.
+    // The next turn answers: it ended its turn, with no error.
     yield* get("/send/refused?id=second");
     const answered = yield* get<Read>("/state/refused").pipe(
       Effect.repeat({
@@ -354,7 +363,7 @@ test(
         times: 80,
       }),
     );
-    expect(answered.state).toEqual({ status: "idle", queued: [] });
+    expect(answered.state).toEqual({ status: "idle", queued: [], stopReason: "end_turn" });
   }),
   { tags, timeout: 120_000 },
 );
@@ -372,15 +381,17 @@ test(
         return yield* Fiber.join(reading);
       }),
     );
-    const retries = events.flatMap((event) =>
-      event.type === "live" && event.retry !== undefined ? [event.retry] : [],
+    const notices = events.flatMap((event) =>
+      event.type === "live" && event.notice !== undefined ? [event.notice] : [],
     );
-    expect(retries.length).toBeGreaterThan(0);
-    expect(retries[0]!.error).toContain("overloaded");
-    expect(retries[0]!.at).toBeGreaterThan(0);
-    // It gave up: the turn ends idle, with why.
+    expect(notices.length).toBeGreaterThan(0);
+    expect(notices[0]!.title).toBe("Trying again");
+    expect(notices[0]!.severity).toBe("warning");
+    expect(notices[0]!.description).toContain("overloaded");
+    // It gave up: the turn ends idle, in error.
     const last = events.at(-1);
-    expect(last?.type === "status" ? last.failure?.reason : undefined).toBe("error");
+    expect(last?.type === "status" ? last.stopReason : undefined).toBe("error");
+    expect(last?.type === "status" ? last.error : undefined).toContain("overloaded");
     expect(events.findLast((event) => event.type === "live")).toEqual({
       type: "live",
       text: "",

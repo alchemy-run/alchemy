@@ -63,7 +63,13 @@ const expectSlowTurn = (key: string, events: ReadonlyArray<SessionEvent>) => {
   // already working where the session was sent its message before the
   // reader's object had it.
   expect(events[0]?.type).toBe("status");
-  expect(events.at(-1)).toEqual({ type: "status", status: "idle", queued: [] });
+  // It answered: the turn ended.
+  expect(events.at(-1)).toEqual({
+    type: "status",
+    status: "idle",
+    queued: [],
+    stopReason: "end_turn",
+  });
   // The answer was shown before it was stored, then taken back once it was.
   // A reader that arrives while nothing is in flight is told so first.
   const live = events
@@ -135,7 +141,7 @@ export const hosted = ({ test, url, timeout = 120_000 }: HostedOptions) => {
         ),
       );
       expect(Array.from(late)).toEqual([
-        { type: "status", status: "idle", queued: [] },
+        { type: "status", status: "idle", queued: [], stopReason: "end_turn" },
         {
           type: "item",
           seq: 2,

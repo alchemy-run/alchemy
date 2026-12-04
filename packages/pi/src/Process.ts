@@ -24,7 +24,7 @@ import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import { Harness, type Conversation, type Enabled, type Listed } from "./Harness.ts";
-import { failureOf, inFlight, liveOf, NOTHING } from "./Live.ts";
+import { inFlight, liveOf, NOTHING, stoppedOf } from "./Live.ts";
 import { Storage } from "./Storage.ts";
 
 const failed = (error: PiError | NotOnHarness | ConversationNotFound) =>
@@ -95,11 +95,11 @@ const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status
         }>;
       }
     | undefined;
-  const failure = live?.run === undefined ? failureOf(view) : undefined;
+  const stopped = live?.run === undefined ? stoppedOf(view) : undefined;
   return {
     type: "status",
     status: live?.run === undefined ? "idle" : "working",
-    ...(failure === undefined ? {} : { failure }),
+    ...stopped,
     queued: (inbox?.items ?? []).flatMap((item): ReadonlyArray<QueuedMessage> =>
       item.mode === "write"
         ? []

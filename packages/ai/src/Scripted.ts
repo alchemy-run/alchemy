@@ -72,10 +72,12 @@ export const scripted = <Service, R = never>(
           Effect.sync(() => {
             for (const follower of followers) follower(event);
           });
-        const status = (): SessionEvent => ({
+        // A scripted answer always ends its turn.
+        const status = (): Extract<SessionEvent, { type: "status" }> => ({
           type: "status",
           status: working > 0 ? "working" : "idle",
           queued: [],
+          ...(working === 0 && items.length > 0 ? { stopReason: "end_turn" as const } : {}),
         });
         const store = (item: SessionItem) =>
           Effect.suspend(() => {
@@ -131,11 +133,10 @@ export const scripted = <Service, R = never>(
                 (follower) => Effect.sync(() => void followers.delete(follower)),
               ),
             ),
-          status: Effect.sync((): SessionState => ({
-            status: working > 0 ? "working" : "idle",
-            queued: [],
-            ...(said === "" ? {} : { live: { text: said, tools: [] } }),
-          })),
+          status: Effect.sync((): SessionState => {
+            const { type: _, ...state } = status();
+            return { ...state, ...(said === "" ? {} : { live: { text: said, tools: [] } }) };
+          }),
           history: (options) =>
             Effect.sync(() => {
               const after = options?.after ?? 0;

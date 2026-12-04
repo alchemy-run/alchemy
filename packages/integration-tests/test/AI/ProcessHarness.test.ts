@@ -186,6 +186,7 @@ for (const harness of ["pi", "opencode"] as const) {
             type: "status",
             status: "idle",
             queued: [],
+            stopReason: "end_turn",
           });
 
           const { messages } = yield* call(`${harness}/Adder/total-5/messages`);
@@ -290,7 +291,12 @@ for (const harness of ["pi", "opencode"] as const) {
             return { page, first: Option.getOrUndefined(first) };
           }).pipe(Effect.provide(live));
           expect(again.page.items[0]?.seq).toBe(last);
-          expect(again.first).toEqual({ type: "status", status: "idle", queued: [] });
+          expect(again.first).toEqual({
+            type: "status",
+            status: "idle",
+            queued: [],
+            stopReason: "end_turn",
+          });
         }),
         { timeout: 240_000 },
       );
@@ -346,12 +352,12 @@ for (const harness of ["pi", "opencode"] as const) {
             Effect.repeat({
               schedule: Schedule.spaced("250 millis"),
               until: (state) =>
-                state.live?.tools.some((tool) => tool.status === "running") === true,
+                state.live?.tools.some((tool) => tool.status === "in_progress") === true,
               times: 60,
             }),
           );
           expect(running.status).toBe("working");
-          const tool = running.live!.tools.find((tool) => tool.status === "running")!;
+          const tool = running.live!.tools.find((tool) => tool.status === "in_progress")!;
           expect(tool.name).toContain("pause");
           // What the model called it with, as it wrote it.
           expect(Number((tool.input as { seconds: unknown }).seconds)).toBe(8);
@@ -362,9 +368,9 @@ for (const harness of ["pi", "opencode"] as const) {
           const stopped = yield* state;
           expect(stopped.status).toBe("idle");
           expect(stopped.live).toBeUndefined();
-          expect(stopped.failure?.reason).toBe("interrupted");
+          expect(stopped.stopReason).toBe("cancelled");
           const first = yield* call(`${harness}/Waiter/paused-1/status`);
-          expect(JSON.parse(first.messages!).failure?.reason).toBe("interrupted");
+          expect(JSON.parse(first.messages!).stopReason).toBe("cancelled");
         }),
         { timeout: 180_000 },
       );

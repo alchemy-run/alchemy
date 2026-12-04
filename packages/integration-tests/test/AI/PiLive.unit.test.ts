@@ -1,4 +1,4 @@
-import { failureOf, inFlight, liveOf } from "@alchemy.run/pi/Live";
+import { inFlight, liveOf, stoppedOf } from "@alchemy.run/pi/Live";
 import { describe, expect, test } from "@alchemy.run/test";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import * as Effect from "effect/Effect";
@@ -72,7 +72,7 @@ describe("what a Pi conversation has in flight", { tags }, () => {
           {
             callId: "call-1",
             name: "wait",
-            status: "running",
+            status: "in_progress",
             input: { millis: 1500 },
             output: "half",
           },
@@ -80,7 +80,7 @@ describe("what a Pi conversation has in flight", { tags }, () => {
       }),
   );
 
-  test.effect("a call Pi parks, under whichever name, is waiting", () =>
+  test.effect("a call Pi parks, under whichever name, is in progress", () =>
     Effect.sync(() => {
       const live = liveOf(
         view({
@@ -91,7 +91,11 @@ describe("what a Pi conversation has in flight", { tags }, () => {
           ],
         }),
       );
-      expect(live.tools.map((tool) => tool.status)).toEqual(["waiting", "waiting", "pending"]);
+      expect(live.tools.map((tool) => tool.status)).toEqual([
+        "in_progress",
+        "in_progress",
+        "pending",
+      ]);
     }),
   );
 
@@ -112,6 +116,14 @@ describe("what a Pi conversation has in flight", { tags }, () => {
             {
               callId: "call-1/b",
               name: "add",
+              status: "done",
+              parentCallId: "call-1",
+              arguments: { a: 5, b: 6 },
+              summary: { isError: false },
+            },
+            {
+              callId: "call-1/c",
+              name: "add",
               status: "running",
               parentCallId: "call-1",
               arguments: { a: 3, b: 4 },
@@ -123,15 +135,21 @@ describe("what a Pi conversation has in flight", { tags }, () => {
         {
           callId: "call-1/a",
           name: "add",
-          status: "done",
+          status: "failed",
           input: { a: 1, b: 2 },
           parent: "call-1",
-          isError: true,
         },
         {
           callId: "call-1/b",
           name: "add",
-          status: "running",
+          status: "completed",
+          input: { a: 5, b: 6 },
+          parent: "call-1",
+        },
+        {
+          callId: "call-1/c",
+          name: "add",
+          status: "in_progress",
           input: { a: 3, b: 4 },
           parent: "call-1",
         },
@@ -139,10 +157,14 @@ describe("what a Pi conversation has in flight", { tags }, () => {
     }),
   );
 
-  test.effect("a request that is tried again says when and why", () =>
+  test.effect("a request that is tried again is a notice that says why", () =>
     Effect.sync(() => {
       const live = liveOf(view({ generation: { attempt: 2, retry: { at: 1700, error: "busy" } } }));
-      expect(live).toEqual({ text: "", tools: [], retry: { error: "busy", at: 1700 } });
+      expect(live).toEqual({
+        text: "",
+        tools: [],
+        notice: { title: "Trying again", severity: "warning", description: "busy" },
+      });
       expect(inFlight(live)).toBe(true);
     }),
   );
@@ -152,26 +174,34 @@ describe("what a Pi conversation has in flight", { tags }, () => {
       const compaction = (blocking: boolean) => ({
         compactions: [{ taskId: 1, trigger: "threshold", blocking, attempt: 1 }],
       });
-      expect(liveOf(view(compaction(true)))).toEqual({ text: "", tools: [], compacting: true });
+      expect(liveOf(view(compaction(true)))).toEqual({
+        text: "",
+        tools: [],
+        compaction: { status: "in_progress" },
+      });
       expect(liveOf(view(compaction(false)))).toEqual({ text: "", tools: [] });
     }),
   );
 
-  test.effect("a run that ended without an answer says why", () =>
+  test.effect("an idle conversation says how its newest run ended", () =>
     Effect.sync(() => {
+      const entry = { id: 1, model: [] };
       const failed = (reason: string, detail?: string) =>
-        failureOf(view({ runFailure: { taskId: 1, inputs: [], reason, detail } }));
+        stoppedOf(view({ runFailure: { taskId: 1, inputs: [], reason, detail } }, [entry]));
       expect(failed("model_error", "overloaded")).toEqual({
-        reason: "error",
-        message: "overloaded",
+        stopReason: "error",
+        error: "overloaded",
       });
-      expect(failed("faulted")).toEqual({ reason: "error" });
-      expect(failed("aborted")).toEqual({ reason: "interrupted" });
-      expect(failed("turn_limit", "3 turns")).toEqual({ reason: "limit", message: "3 turns" });
+      expect(failed("faulted")).toEqual({ stopReason: "error" });
+      expect(failed("aborted")).toEqual({ stopReason: "cancelled" });
+      expect(failed("turn_limit", "3 turns")).toEqual({ stopReason: "max_turn_requests" });
       // A run Pi ended to start over, or with nothing to answer, did not fail.
-      expect(failed("reset")).toBeUndefined();
-      expect(failed("nothing_to_answer")).toBeUndefined();
-      expect(failureOf(view({}))).toBeUndefined();
+      expect(failed("reset")).toEqual({ stopReason: "end_turn" });
+      expect(failed("nothing_to_answer")).toEqual({ stopReason: "end_turn" });
+      // A run that answered.
+      expect(stoppedOf(view({}, [entry]))).toEqual({ stopReason: "end_turn" });
+      // Nothing in its transcript: it has had no turn.
+      expect(stoppedOf(view({}))).toBeUndefined();
     }),
   );
 });

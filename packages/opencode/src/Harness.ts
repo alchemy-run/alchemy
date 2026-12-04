@@ -214,7 +214,7 @@ export interface Session {
   }) => Stream.Stream<SessionEvent, OpenCodeError, RuntimeContext>;
   /**
    * Where the session stands now: whether it is working, what is queued,
-   * the tools that are running, and why its newest turn has no answer.
+   * the tools that are running, and how its newest turn ended.
    */
   readonly state: Effect.Effect<SessionState, OpenCodeError, RuntimeContext>;
   /** A page of the transcript, numbered as `events` numbers it. */
@@ -1391,14 +1391,14 @@ export const Harness = <
       }, "log");
     /**
      * Where the session stands, from OpenCode and the log it has stored: the
-     * tools that are running and why its newest turn has no answer. What the
+     * tools that are running and how its newest turn ended. What the
      * model is writing is not stored, so only `events` reports it.
      */
     /** What the session's stored log leaves in flight. */
     const flownOf = (sessionID: string) =>
       use(async (client) => {
         const flight = inFlight();
-        let flown: Flight = { live: { text: "", tools: [] }, failure: undefined };
+        let flown: Flight = { live: { text: "", tools: [] }, stopped: undefined };
         for await (const event of client.experimental.session.log({ sessionID })) {
           flown = flight(event as LogEvent);
         }
@@ -1410,9 +1410,7 @@ export const Harness = <
         const { type: _, ...status } = yield* statusOf(sessionID);
         return {
           ...status,
-          ...(status.status === "idle" && flown.failure !== undefined
-            ? { failure: flown.failure }
-            : {}),
+          ...(status.status === "idle" ? flown.stopped : {}),
           ...(status.status === "working" && says(flown.live) ? { live: flown.live } : {}),
         } satisfies SessionState;
       });

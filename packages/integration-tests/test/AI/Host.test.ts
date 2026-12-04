@@ -142,7 +142,12 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
       expect((yield* helper.get("t-2").history()).items).toHaveLength(2);
       expect((yield* helper.get("t-3").history()).items).toHaveLength(0);
       // Where each stands is read from outside it too.
-      expect(yield* helper.get("t-2").status).toEqual({ status: "idle", queued: [] });
+      // One answered, and says so; the other has had no turn.
+      expect(yield* helper.get("t-2").status).toEqual({
+        status: "idle",
+        queued: [],
+        stopReason: "end_turn",
+      });
       expect(yield* helper.get("t-3").status).toEqual({ status: "idle", queued: [] });
     }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
   );
@@ -191,14 +196,18 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
           // The answer is stored, then nothing is in flight, then it is idle.
           { type: "item", seq: 2, item: { type: "assistant", text: "Closed.", toolCalls: [] } },
           { type: "live", text: "", tools: [] },
-          { type: "status", status: "idle", queued: [] },
+          { type: "status", status: "idle", queued: [], stopReason: "end_turn" },
         ]);
-        expect(yield* session.status).toEqual({ status: "idle", queued: [] });
+        expect(yield* session.status).toEqual({
+          status: "idle",
+          queued: [],
+          stopReason: "end_turn",
+        });
 
         // Reading on from an item skips what came before it.
         const after = yield* session.events({ after: 1 }).pipe(Stream.take(2), Stream.runCollect);
         expect(Array.from(after)).toEqual([
-          { type: "status", status: "idle", queued: [] },
+          { type: "status", status: "idle", queued: [], stopReason: "end_turn" },
           { type: "item", seq: 2, item: { type: "assistant", text: "Closed.", toolCalls: [] } },
         ]);
       }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),

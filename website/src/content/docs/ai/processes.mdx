@@ -153,7 +153,7 @@ A `live` event is what the running turn has not stored yet: the answer so far, a
 ```typescript
 if (event.type === "live") {
   draft = event.text;
-  running = event.tools.filter((tool) => tool.status === "running").map((tool) => tool.name);
+  running = event.tools.filter((tool) => tool.status === "in_progress").map((tool) => tool.name);
 }
 ```
 
@@ -171,11 +171,11 @@ const { status, queued, live } = yield* session.status;
 
 It works from anywhere the client does, a hosted session's included.
 
-When the newest turn ended without an answer, `failure` says why, until the next turn starts:
+An idle session says how its newest turn ended, until the next one starts:
 
 ```typescript
-const { failure } = yield* session.status;
-if (failure !== undefined) yield* Effect.log(failure.reason, failure.message);
+const { stopReason, error } = yield* session.status;
+if (stopReason === "error") yield* Effect.log(error);
 ```
 
 On OpenCode, `status` carries the tools that are running but not the text being written, which OpenCode sends only to a reader that follows `events`.

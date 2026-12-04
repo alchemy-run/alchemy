@@ -17,12 +17,15 @@ export {
   QueuedMessage,
   SessionEntry,
   SessionEvent,
-  SessionFailure,
+  SessionCompaction,
   SessionItem,
   SessionLive,
+  SessionNotice,
   SessionPage,
   SessionState,
   SessionStatus,
+  StopReason,
+  ToolCallStatus,
 } from "./Session.ts";
 
 /** A harness could not run what a process asked of it. */

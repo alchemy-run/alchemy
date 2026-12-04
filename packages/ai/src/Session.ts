@@ -50,35 +50,72 @@ export const SessionStatus = Schema.Literals(["idle", "working"]);
 /** Whether a session is working on a turn. */
 export type SessionStatus = typeof SessionStatus.Type;
 
+/**
+ * Where a tool call stands, as the Agent Client Protocol names it: `pending`
+ * has not started (the model is still writing its input, or it waits to be
+ * approved), `in_progress` is running, `completed` and `failed` have ended.
+ */
+export const ToolCallStatus = Schema.Literals(["pending", "in_progress", "completed", "failed"]);
+/** Where a tool call stands. */
+export type ToolCallStatus = typeof ToolCallStatus.Type;
+
 /** One tool call that has not been stored as a `tool` item yet. */
 export const LiveTool = Schema.Struct({
   /** The call's id: its `tool` item carries it as `callId`. */
   callId: Schema.String,
   name: Schema.String,
   /**
-   * `pending` is called and not started, and `running` is started. `waiting`
-   * is started and parked on something outside it: an approval, a timer, a
-   * task it handed off. `done` has ended and is not stored: a call a tool
-   * made is never stored, and stays `done` until the tool that made it ends.
+   * A call that has ended is in flight until it is stored. A call a tool
+   * made is never stored, and stays until the tool that made it ends.
    */
-  status: Schema.Literals(["pending", "running", "waiting", "done"]),
+  status: ToolCallStatus,
   /** What the call was made with, as far as the model has written it. */
   input: Schema.optional(Schema.Unknown),
   /** What the tool has printed so far. A harness keeps the end of a long output. */
   output: Schema.optional(Schema.String),
   /** The call that made this one, when a tool called it (a code mode program's calls). */
   parent: Schema.optional(Schema.String),
-  /** Whether a `done` call failed, where the harness says. */
-  isError: Schema.optional(Schema.Boolean),
 });
 /** One tool call that has not been stored as a `tool` item yet. */
 export type LiveTool = typeof LiveTool.Type;
+
+/**
+ * Something to tell the user that is not part of the transcript, as the
+ * Agent Client Protocol's `notice`: a request that failed and is tried again.
+ */
+export const SessionNotice = Schema.Struct({
+  /** Says it by itself, in a few words. */
+  title: Schema.String,
+  severity: Schema.Literals(["info", "warning", "error"]),
+  /** The detail: the error the harness was given. */
+  description: Schema.optional(Schema.String),
+});
+/** Something to tell the user that is not part of the transcript. */
+export type SessionNotice = typeof SessionNotice.Type;
+
+/**
+ * A session summarizing its context to make room, as the Agent Client
+ * Protocol's `compaction_update`. It is in flight while it holds the answer
+ * up, and once it `failed`, until the turn ends.
+ */
+export const SessionCompaction = Schema.Struct({
+  status: Schema.Literals(["in_progress", "failed"]),
+  /** Why it failed. */
+  error: Schema.optional(Schema.String),
+});
+/** A session summarizing its context to make room. */
+export type SessionCompaction = typeof SessionCompaction.Type;
 
 /**
  * What a working session has not stored yet: the answer as far as the model
  * has written it, and the tool calls that are running. It is a snapshot, so
  * each one replaces the last, and none of it is in `history`. A harness
  * updates it a few times a second, not on every token.
+ *
+ * Its parts are named as the Agent Client Protocol names its session
+ * updates. What differs is that this is the whole of it each time, where the
+ * protocol sends chunks to append: a reader that polls, or comes back, needs
+ * no earlier one.
  */
 export const SessionLive = Schema.Struct({
   /** The answer so far. Empty until the model writes some. */
@@ -87,38 +124,46 @@ export const SessionLive = Schema.Struct({
   reasoning: Schema.optional(Schema.String),
   /** The calls of the current answer that have no `tool` item yet, in call order. */
   tools: Schema.Array(LiveTool),
-  /**
-   * The model's request failed and is tried again: nothing is written until
-   * then. `at` is when, in milliseconds since the epoch, where the harness says.
-   */
-  retry: Schema.optional(
-    Schema.Struct({ error: Schema.String, at: Schema.optional(Schema.Number) }),
-  ),
-  /** The session is summarizing its context to make room, and writes nothing meanwhile. */
-  compacting: Schema.optional(Schema.Boolean),
+  /** Why nothing is being written, when the session has something to say about it. */
+  notice: Schema.optional(SessionNotice),
+  /** The session is summarizing its context first. */
+  compaction: Schema.optional(SessionCompaction),
 });
 /** What a working session has not stored yet. */
 export type SessionLive = typeof SessionLive.Type;
 
 /**
- * Why a session's newest turn ended without an answer. `error` is a failure
- * of the model or the harness, `interrupted` a turn that was stopped, and
- * `limit` one that ran out of the tool rounds it may take.
+ * How a session's newest turn ended, as the Agent Client Protocol's
+ * `StopReason`: `end_turn` is an answer, `max_tokens` an answer cut short,
+ * `max_turn_requests` a turn that ran out of the tool rounds it may take,
+ * `refusal` a model that would not go on, and `cancelled` a turn that was
+ * stopped. `error` is one more: the model or the harness failed, where the
+ * protocol answers the prompt with an error.
  */
-export const SessionFailure = Schema.Struct({
-  reason: Schema.Literals(["error", "interrupted", "limit"]),
-  /** What the harness says about it: the model's error, what was cut off. */
-  message: Schema.optional(Schema.String),
-});
-/** Why a session's newest turn ended without an answer. */
-export type SessionFailure = typeof SessionFailure.Type;
+export const StopReason = Schema.Literals([
+  "end_turn",
+  "max_tokens",
+  "max_turn_requests",
+  "refusal",
+  "cancelled",
+  "error",
+]);
+/** How a session's newest turn ended. */
+export type StopReason = typeof StopReason.Type;
+
+/** How a session's newest turn ended, on its state and its `status` events. */
+const stopped = {
+  /** How the newest turn ended. Absent while one runs, and before the first. */
+  stopReason: Schema.optional(StopReason),
+  /** What the harness says of a turn that ended in `error`. */
+  error: Schema.optional(Schema.String),
+};
 
 /** Where a session stands: whether it is working on a turn, and what is queued for it. */
 export const SessionState = Schema.Struct({
   status: SessionStatus,
   queued: Schema.Array(QueuedMessage),
-  /** Why the newest turn ended without an answer. Absent once a turn starts, or answers. */
-  failure: Schema.optional(SessionFailure),
+  ...stopped,
   /** What the turn that is running has not stored yet. Absent when there is none of it. */
   live: Schema.optional(SessionLive),
 });
@@ -128,8 +173,7 @@ export type SessionState = typeof SessionState.Type;
 /**
  * What a session reports. `status` says whether it is working and what is
  * queued: it is the first event of every `events` stream, and is sent again
- * whenever either changes. One that goes `idle` with a `failure` says why
- * the turn has no answer. `item` is a transcript item, stored and numbered.
+ * whenever either changes. One that goes `idle` says how the turn ended. `item` is a transcript item, stored and numbered.
  * `live` is what the running turn has not stored yet: each one replaces the
  * last, and one with no text and no tools says nothing is in flight. Every
  * stream reports one as it starts, after the items stored by then, so a
@@ -140,7 +184,7 @@ export const SessionEvent = Schema.Union([
     type: Schema.Literal("status"),
     status: SessionStatus,
     queued: Schema.Array(QueuedMessage),
-    failure: Schema.optional(SessionFailure),
+    ...stopped,
   }),
   Schema.Struct({ type: Schema.Literal("item"), seq: Schema.Number, item: SessionItem }),
   Schema.Struct({ type: Schema.Literal("live"), ...SessionLive.fields }),

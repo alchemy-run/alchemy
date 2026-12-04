@@ -1248,7 +1248,8 @@ const hostedAs = (name: string): Hosted => {
                   type: "status",
                   status: state.status,
                   queued: state.queued,
-                  ...(state.failure === undefined ? {} : { failure: state.failure }),
+                  ...(state.stopReason === undefined ? {} : { stopReason: state.stopReason }),
+                  ...(state.error === undefined ? {} : { error: state.error }),
                 };
                 const statusKey = JSON.stringify(status);
                 const first = lastStatus === "";

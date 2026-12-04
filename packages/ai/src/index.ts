@@ -40,12 +40,15 @@ export {
   type SendOptions,
   SessionEntry,
   SessionEvent,
-  SessionFailure,
+  SessionCompaction,
   SessionItem,
   SessionLive,
+  SessionNotice,
   SessionPage,
   SessionState,
   SessionStatus,
+  StopReason,
+  ToolCallStatus,
 } from "./Harness.ts";
 export {
   Acting,

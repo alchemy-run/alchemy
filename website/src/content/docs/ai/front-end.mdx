@@ -1030,42 +1030,42 @@ export const draftOf = (draft: Draft, event: SessionEvent): Draft =>
   event.type === "live"
     ? {
         text: event.text,
-        running: event.tools.filter((tool) => tool.status === "running").map((tool) => tool.name),
+        running: event.tools.filter((tool) => tool.status === "in_progress").map((tool) => tool.name),
       }
     : draft;
 ```
 
 The finished answer arrives as an `item`, and a `live` event with no text and no tools follows it, so the draft clears by itself. Every stream also reports one `live` as it starts, so a page that reconnects after the turn ended drops the draft it kept.
 
-A tool's `status` is `pending`, `running`, `waiting` (parked on an approval, a timer, or a task it handed off) or `done`.
+The names are the [Agent Client Protocol](https://agentclientprotocol.com)'s. A tool's `status` is `pending` (not started: the model is still writing its input, or it waits to be approved), `in_progress`, `completed` or `failed`. Where the protocol sends chunks to append, a `live` event is the whole of what is in flight each time, so a page that polls or comes back needs no earlier one.
 
 ### Say why nothing is being written
 
-A turn can be working with nothing to show. `live.retry` says the model's request failed and is tried again, and `live.compacting` that the session is summarizing its context first:
+A turn can be working with nothing to show. `live.notice` is something to tell the user that is not part of the transcript, such as a request that failed and is tried again. `live.compaction` says the session is summarizing its context first:
 
 ```typescript title="web/src/waiting.ts"
 import type { SessionEvent } from "@alchemy.run/ai/Session";
 
 export const waitingOf = (event: Extract<SessionEvent, { type: "live" }>) =>
-  event.retry !== undefined
-    ? `Trying again: ${event.retry.error}`
-    : event.compacting === true
+  event.notice !== undefined
+    ? `${event.notice.title}: ${event.notice.description ?? ""}`
+    : event.compaction?.status === "in_progress"
       ? "Making room"
       : undefined;
 ```
 
-### Say why a turn has no answer
+### Say how a turn ended
 
-A turn that ends without an answer goes `idle` with a `failure`. Its `reason` is `error` (the model or the harness failed), `interrupted` or `limit` (it ran out of tool rounds), and `message` is what the harness says about it:
+A session that goes `idle` says how its turn ended, as the protocol's `stopReason`: `end_turn` (it answered), `max_tokens`, `max_turn_requests` (it ran out of tool rounds), `refusal`, `cancelled` or `error`. A turn that ended in `error` carries what the harness says about it:
 
-```typescript title="web/src/failure.ts"
+```typescript title="web/src/stopped.ts"
 import type { SessionEvent } from "@alchemy.run/ai/Session";
 
-export const failureOf = (event: SessionEvent) =>
-  event.type === "status" && event.status === "idle" ? event.failure : undefined;
+export const problemOf = (event: SessionEvent) =>
+  event.type === "status" && event.stopReason === "error" ? event.error : undefined;
 ```
 
-`session.status` carries the same `failure`, until the next turn starts.
+`session.status` carries the same `stopReason`, until the next turn starts.
 
 ### Let the page send
 

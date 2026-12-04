@@ -4,8 +4,11 @@
  *
  * @module
  */
-import type { SessionFailure, SessionLive } from "@alchemy.run/ai/Session";
+import type { SessionLive, StopReason, ToolCallStatus } from "@alchemy.run/ai/Session";
 import type { ConversationView, LiveState } from "@earendil-works/pi-durable";
+
+/** What a reader is told while a failed request waits to be sent again. */
+export const RETRYING = "Trying again";
 
 /** Nothing in flight. */
 export const NOTHING: SessionLive = { text: "", tools: [] };
@@ -71,49 +74,65 @@ export const liveOf = (view: ConversationView): SessionLive => {
       ...(live.nestedTools ?? []).map((slot) => ({
         callId: slot.callId,
         name: slot.name,
-        status: statusOfSlot(slot.status),
+        status: statusOfSlot(slot.status, slot.summary?.isError),
         input: slot.arguments,
         ...(slot.output === undefined ? {} : { output: slot.output }),
         parent: slot.parentCallId,
-        ...(slot.summary === undefined ? {} : { isError: slot.summary.isError }),
       })),
     ],
-    ...(retry === undefined ? {} : { retry: { error: retry.error, at: retry.at } }),
+    ...(retry === undefined
+      ? {}
+      : { notice: { title: RETRYING, severity: "warning" as const, description: retry.error } }),
     // A compaction the answer waits for; one that runs beside it holds nothing up.
     ...((live.compactions ?? []).some((compaction) => compaction.blocking)
-      ? { compacting: true }
+      ? { compaction: { status: "in_progress" as const } }
       : {}),
   };
 };
 
 /**
- * A slot's status as a session reports it. Pi parks a call on an approval,
- * a timer or a child task under names of its own: all of them are `waiting`.
+ * A slot's status as the Agent Client Protocol names it. A call Pi parks
+ * (on an approval, a timer, a child task) has started and has not ended: it
+ * is `in_progress`, under whichever name Pi parks it.
  */
-const statusOfSlot = (status: string): SessionLive["tools"][number]["status"] =>
-  status === "pending" || status === "running" || status === "done" ? status : "waiting";
+const statusOfSlot = (status: string, isError?: boolean): ToolCallStatus =>
+  status === "pending"
+    ? "pending"
+    : status === "done"
+      ? isError === true
+        ? "failed"
+        : "completed"
+      : "in_progress";
 
 /** Whether a snapshot says anything: a session that has none of it reports no `live`. */
 export const inFlight = (live: SessionLive) =>
   live.text !== "" ||
   live.reasoning !== undefined ||
   live.tools.length > 0 ||
-  live.retry !== undefined ||
-  live.compacting === true;
+  live.notice !== undefined ||
+  live.compaction !== undefined;
+
+/** How a conversation's newest run ended. */
+export interface Stopped {
+  readonly stopReason: StopReason;
+  /** What Pi says of a run that ended in `error`. */
+  readonly error?: string;
+}
 
 /**
- * Why the conversation's newest run ended without an answer. A run Pi ended
- * to start a new context, or because there was nothing to answer, did not fail.
+ * How the conversation's newest run ended, for one that is idle. A run Pi
+ * ended to start a new context, or because there was nothing to answer, did
+ * not fail: like a run that answered, it ended its turn. A conversation
+ * with nothing in its transcript has had no turn.
  */
-export const failureOf = (view: ConversationView): SessionFailure | undefined => {
+export const stoppedOf = (view: ConversationView): Stopped | undefined => {
   const failed = (view.docs["pi.live"] as LiveState | undefined)?.runFailure;
-  if (failed === undefined) return undefined;
-  if (failed.reason === "reset" || failed.reason === "nothing_to_answer") return undefined;
-  const reason =
-    failed.reason === "aborted"
-      ? "interrupted"
-      : failed.reason === "turn_limit"
-        ? "limit"
-        : "error";
-  return { reason, ...(failed.detail === undefined ? {} : { message: failed.detail }) };
+  if (failed === undefined || failed.reason === "reset" || failed.reason === "nothing_to_answer") {
+    return view.entries.length === 0 && view.before === undefined
+      ? undefined
+      : { stopReason: "end_turn" };
+  }
+  if (failed.reason === "aborted") return { stopReason: "cancelled" };
+  if (failed.reason === "turn_limit") return { stopReason: "max_turn_requests" };
+  return { stopReason: "error", ...(failed.detail === undefined ? {} : { error: failed.detail }) };
 };

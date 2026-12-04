@@ -46,7 +46,7 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
     }),
   );
 
-  test.effect("a tool is pending, then running with its input, then gone with its result", () =>
+  test.effect("a tool is pending, then in progress with its input, then gone with its result", () =>
     Effect.sync(() => {
       const started = event("session.tool.input.started", { id: "call-1", name: "add" });
       const called = event("session.tool.called", { id: "call-1", input: { a: 1 } });
@@ -54,7 +54,7 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
         { callId: "call-1", name: "add", status: "pending" },
       ]);
       expect(after(started, called).live.tools).toEqual([
-        { callId: "call-1", name: "add", status: "running", input: { a: 1 } },
+        { callId: "call-1", name: "add", status: "in_progress", input: { a: 1 } },
       ]);
       expect(
         after(started, called, event("session.tool.success", { id: "call-1" })).live.tools,
@@ -68,11 +68,19 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
       expect(after(retry).live).toEqual({
         text: "",
         tools: [],
-        retry: { error: "busy", at: 1700 },
+        notice: { title: "Trying again", severity: "warning", description: "busy" },
       });
       expect(after(retry, event("session.text.started")).live).toEqual({ text: "", tools: [] });
       const compacting = event("session.compaction.started", { reason: "auto" });
-      expect(after(compacting).live).toEqual({ text: "", tools: [], compacting: true });
+      expect(after(compacting).live).toEqual({
+        text: "",
+        tools: [],
+        compaction: { status: "in_progress" },
+      });
+      expect(
+        after(compacting, event("session.compaction.failed", { error: { message: "Too long" } }))
+          .live,
+      ).toEqual({ text: "", tools: [], compaction: { status: "failed", error: "Too long" } });
       expect(after(compacting, event("session.compaction.ended")).live).toEqual({
         text: "",
         tools: [],
@@ -80,18 +88,20 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
     }),
   );
 
-  test.effect("a turn that fails or is interrupted says why, until the next one starts", () =>
+  test.effect("a turn says how it ended, until the next one starts", () =>
     Effect.sync(() => {
       const failed = event("session.execution.failed", { error: { message: "No credit" } });
       expect(after(event("session.tool.called", { id: "call-1" }), failed)).toEqual({
         live: { text: "", tools: [] },
-        failure: { reason: "error", message: "No credit" },
+        stopped: { stopReason: "error", error: "No credit" },
       });
-      expect(after(event("session.execution.interrupted")).failure).toEqual({
-        reason: "interrupted",
+      expect(after(event("session.execution.interrupted")).stopped).toEqual({
+        stopReason: "cancelled",
       });
-      expect(after(failed, event("session.execution.started")).failure).toBeUndefined();
-      expect(after(failed, event("session.execution.succeeded")).failure).toBeUndefined();
+      expect(after(event("session.execution.succeeded")).stopped).toEqual({
+        stopReason: "end_turn",
+      });
+      expect(after(failed, event("session.execution.started")).stopped).toBeUndefined();
     }),
   );
 });
@@ -137,7 +147,7 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
         {
           type: "live",
           text: "",
-          tools: [{ callId: "call-1", name: "add", status: "running", input: { a: 1 } }],
+          tools: [{ callId: "call-1", name: "add", status: "in_progress", input: { a: 1 } }],
         },
       ]);
     }),
@@ -170,7 +180,8 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
           type: "status",
           status: "idle",
           queued: [],
-          failure: { reason: "error", message: "No credit" },
+          stopReason: "error",
+          error: "No credit",
         },
         { type: "live", text: "", tools: [] },
       ]);
@@ -188,7 +199,8 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
           type: "status",
           status: "idle",
           queued: [],
-          failure: { reason: "error", message: "No credit" },
+          stopReason: "error",
+          error: "No credit",
         },
         { type: "live", text: "", tools: [] },
       ]);
@@ -224,7 +236,7 @@ describe("how often an OpenCode reader is sent what is written", { tags }, () =>
   const live = (text: string, tools: ReadonlyArray<string> = []): SessionEvent => ({
     type: "live",
     text,
-    tools: tools.map((callId) => ({ callId, name: "add", status: "running" as const })),
+    tools: tools.map((callId) => ({ callId, name: "add", status: "in_progress" as const })),
   });
   const sent = (events: ReadonlyArray<SessionEvent>) =>
     throttled(Stream.fromIterable(events)).pipe(

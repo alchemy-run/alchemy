@@ -4,12 +4,7 @@
  *
  * @module
  */
-import type {
-  SessionEntry,
-  SessionEvent,
-  SessionFailure,
-  SessionLive,
-} from "@alchemy.run/ai/Session";
+import type { SessionEntry, SessionEvent, SessionLive, StopReason } from "@alchemy.run/ai/Session";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -21,11 +16,22 @@ export interface LogEvent {
   readonly data?: { readonly [key: string]: any };
 }
 
-/** What a session's log says is in flight, and why its newest turn has no answer. */
+/** How a session's newest turn ended. */
+export interface Stopped {
+  readonly stopReason: StopReason;
+  /** What OpenCode says of a turn that ended in `error`. */
+  readonly error?: string;
+}
+
+/** What a session's log says is in flight, and how its newest turn ended. */
 export interface Flight {
   readonly live: SessionLive;
-  readonly failure: SessionFailure | undefined;
+  /** Absent while a turn runs, and before the first. */
+  readonly stopped: Stopped | undefined;
 }
+
+/** What a reader is told while a failed request waits to be sent again. */
+export const RETRYING = "Trying again";
 
 /**
  * Reads a session's log into what its running turn has not stored yet: the
@@ -36,20 +42,23 @@ export interface Flight {
 export const inFlight = () => {
   let text = "";
   let reasoning = "";
-  let retry: SessionLive["retry"];
-  let compacting = false;
-  let failure: SessionFailure | undefined;
-  const tools = new Map<string, { name: string; status: "pending" | "running"; input?: unknown }>();
+  let notice: SessionLive["notice"];
+  let compaction: SessionLive["compaction"];
+  let stopped: Stopped | undefined;
+  const tools = new Map<
+    string,
+    { name: string; status: "pending" | "in_progress"; input?: unknown }
+  >();
   return (event: LogEvent): Flight => {
     const data = event.data ?? {};
     switch (event.type) {
       case "session.execution.started":
-        failure = undefined;
+        stopped = undefined;
         break;
       case "session.text.started":
       case "session.text.ended":
         text = "";
-        retry = undefined;
+        notice = undefined;
         break;
       case "session.text.delta":
         text += String(data.delta ?? "");
@@ -57,19 +66,19 @@ export const inFlight = () => {
       case "session.reasoning.started":
       case "session.reasoning.ended":
         reasoning = "";
-        retry = undefined;
+        notice = undefined;
         break;
       case "session.reasoning.delta":
         reasoning += String(data.delta ?? "");
         break;
       case "session.tool.input.started":
-        retry = undefined;
+        notice = undefined;
         tools.set(data.id, { name: data.name, status: "pending" });
         break;
       case "session.tool.called":
         tools.set(data.id, {
           name: tools.get(data.id)?.name ?? "",
-          status: "running",
+          status: "in_progress",
           input: data.input,
         });
         break;
@@ -78,35 +87,41 @@ export const inFlight = () => {
         tools.delete(data.id);
         break;
       case "session.retry.scheduled":
-        retry = {
-          error: String(data.error?.message ?? ""),
-          ...(typeof data.at === "number" ? { at: data.at } : {}),
+        notice = {
+          title: RETRYING,
+          severity: "warning",
+          ...(typeof data.error?.message === "string" ? { description: data.error.message } : {}),
         };
         break;
       case "session.compaction.started":
-        compacting = true;
+        compaction = { status: "in_progress" };
         break;
       case "session.compaction.ended":
+        compaction = undefined;
+        break;
       case "session.compaction.failed":
-        compacting = false;
+        compaction = {
+          status: "failed",
+          ...(typeof data.error?.message === "string" ? { error: data.error.message } : {}),
+        };
         break;
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         text = "";
         reasoning = "";
-        retry = undefined;
-        compacting = false;
+        notice = undefined;
+        compaction = undefined;
         tools.clear();
-        failure =
+        stopped =
           event.type === "session.execution.failed"
             ? {
-                reason: "error",
-                ...(typeof data.error?.message === "string" ? { message: data.error.message } : {}),
+                stopReason: "error",
+                ...(typeof data.error?.message === "string" ? { error: data.error.message } : {}),
               }
             : event.type === "session.execution.interrupted"
-              ? { reason: "interrupted" }
-              : undefined;
+              ? { stopReason: "cancelled" }
+              : { stopReason: "end_turn" };
         break;
     }
     return {
@@ -114,10 +129,10 @@ export const inFlight = () => {
         text,
         ...(reasoning === "" ? {} : { reasoning }),
         tools: [...tools].map(([callId, tool]) => ({ callId, ...tool })),
-        ...(retry === undefined ? {} : { retry }),
-        ...(compacting ? { compacting } : {}),
+        ...(notice === undefined ? {} : { notice }),
+        ...(compaction === undefined ? {} : { compaction }),
       },
-      failure,
+      stopped,
     };
   };
 };
@@ -127,8 +142,8 @@ export const says = (live: SessionLive) =>
   live.text !== "" ||
   live.reasoning !== undefined ||
   live.tools.length > 0 ||
-  live.retry !== undefined ||
-  live.compacting === true;
+  live.notice !== undefined ||
+  live.compaction !== undefined;
 
 type Status = Extract<SessionEvent, { type: "status" }>;
 
@@ -145,7 +160,7 @@ export const logReader = <E, R>(options: {
   readonly after: number;
   /**
    * What the stored log leaves in flight, read before the log is followed:
-   * with it, the first status already says why the newest turn has no answer.
+   * with it, the first status already says how the newest turn ended.
    */
   readonly standing?: Flight;
   readonly status: Effect.Effect<Status, E, R>;
@@ -157,11 +172,11 @@ export const logReader = <E, R>(options: {
   let synced = false;
   let last = "";
   let lastLive = "";
-  let flying: Flight = options.standing ?? { live: { text: "", tools: [] }, failure: undefined };
+  let flying: Flight = options.standing ?? { live: { text: "", tools: [] }, stopped: undefined };
   const status = Effect.map(options.status, (asked): Array<SessionEvent> => {
     const next: Status =
-      asked.status === "idle" && flying.failure !== undefined
-        ? { ...asked, failure: flying.failure }
+      asked.status === "idle" && flying.stopped !== undefined
+        ? { ...asked, ...flying.stopped }
         : asked;
     const key = JSON.stringify(next);
     if (key === last) return [];
