@@ -97,6 +97,26 @@ impl Program {
             })
             .collect();
         program.globals.extend(consts);
+        // Any other value of the module is what its expression gives, where the engine runs
+        // it: a limit, a list of names. One it does not run is left out, and code that
+        // reads it is stopped there. Twice over, so that one may read another written after it.
+        for _ in 0..2 {
+            let made: Vec<(Sym, Value)> = program
+                .module
+                .consts
+                .iter()
+                .filter(|(name, expr)| {
+                    !matches!(expr, Expr::Function(_) | Expr::Lit(_)) && !program.globals.contains_key(name)
+                })
+                .filter_map(|(name, expr)| {
+                    program
+                        .eval(expr, &Env::default(), &mut None)
+                        .ok()
+                        .map(|value| (*name, value))
+                })
+                .collect();
+            program.globals.extend(made);
+        }
         program
     }
 
@@ -658,6 +678,7 @@ impl Program {
                 let effect = self.eval(inner, env, host)?;
                 self.perform(&effect, 0, host)
             }
+            Expr::Unread(line, what) => unread(*line, what.to_string()),
         }
     }
 }

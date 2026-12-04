@@ -41,6 +41,26 @@ pub struct Module {
     /// What each policy and saga is built with: the argument of `toLayer`.
     pub layers: FxHashMap<Sym, Expr>,
     pub unread: Vec<Unread>,
+    /// The files it imports by a path of its own: `./Account.aggregate.ts`.
+    pub imports: Vec<String>,
+}
+
+impl Module {
+    /// Take in what another file of the model declares. A name both declare stays this one's.
+    pub fn absorb(&mut self, other: Module) {
+        for (name, declared) in other.classes {
+            self.classes.entry(name).or_insert(declared);
+        }
+        for (name, layer) in other.layers {
+            self.layers.entry(name).or_insert(layer);
+        }
+        for (name, expr) in other.consts {
+            if !self.consts.iter().any(|(known, _)| *known == name) {
+                self.consts.push((name, expr));
+            }
+        }
+        self.unread.extend(other.unread);
+    }
 }
 
 struct Lowering<'a> {
@@ -89,8 +109,18 @@ pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, Str
         consts: Vec::new(),
         layers: FxHashMap::default(),
         unread: Vec::new(),
+        imports: Vec::new(),
     };
     for statement in tree["body"].as_array().into_iter().flatten() {
+        if statement["type"] == "ImportDeclaration" && statement["importKind"] != "type" {
+            if let Some(from) = statement["source"]["value"]
+                .as_str()
+                .filter(|from| from.starts_with('.'))
+            {
+                module.imports.push(from.to_string());
+            }
+            continue;
+        }
         let declaration = if statement["type"] == "ExportNamedDeclaration" {
             &statement["declaration"]
         } else {
@@ -148,10 +178,7 @@ pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, Str
                         continue;
                     }
                     // A function of the module, or a plain value: what handlers call by name.
-                    if matches!(
-                        init["type"].as_str(),
-                        Some("ArrowFunctionExpression" | "FunctionExpression" | "Literal")
-                    ) {
+                    if !init.is_null() {
                         let sym = lowering.names.of(name);
                         let lowered = lowering.expr(init);
                         module.consts.push((sym, lowered));
@@ -175,12 +202,7 @@ impl Lowering<'_> {
     }
 
     fn no(&mut self, node: &Json, what: &str) -> Expr {
-        let line = self.line(node);
-        self.unread.push(Unread {
-            line,
-            what: what.to_string(),
-        });
-        Expr::Lit(Value::Undef)
+        Expr::Unread(self.line(node), Arc::from(what))
     }
 
     fn key(&mut self, node: &Json) -> Sym {

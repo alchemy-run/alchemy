@@ -33,7 +33,6 @@ An engine that hands the model to another checker is one more of these: it write
 
 ## What it does not do yet
 
-- It reads one file. A model spread over several, like the example bank, is refused.
-- It runs the TypeScript and the parts of Effect the generated models in `packages/domain/bench/corpus` use. Code outside that is reported as unread, never guessed at.
+- It runs the TypeScript and the parts of Effect the generated models in `packages/domain/bench/corpus` use. Code outside that stops the run that reaches it and is reported as unread, never guessed at. The example bank is not run yet: its `decide` is written with `Effect.fn`, optics, the caller's identity and the clock.
 - No views, projections, decisions, schedules or external systems, and no event delivered twice.
 - A state holds every event each instance recorded, so states multiply quickly past three or four commands.

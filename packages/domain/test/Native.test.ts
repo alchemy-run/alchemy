@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
+import { Split, SplitApi } from "./fixtures/Split.model.ts";
 
 // The engine in `crates/formal-effect`: it reads the model's file itself, and is started
 // once with what only the loaded model knows.
@@ -88,6 +89,31 @@ it.effect(
         engine: "abacus",
       }).pipe(Effect.flip);
       expect(failed.reason).toBe("no engine is named abacus: there is explicit");
+    }),
+  60_000,
+);
+
+it.effect(
+  "it reads the files a model imports, and says which code it did not run",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Split, {
+        source: new URL("./fixtures/Split.model.ts", import.meta.url),
+        apis: [SplitApi],
+        depth: 2,
+        scope,
+      });
+      const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
+      // The purse is declared in another file: its commands ran.
+      expect(rules.PurseNeverOverdrawn).toMatchObject({ standing: "checked" });
+      expect(rules.NoPurseHoldsTwo).toMatchObject({ standing: "broken" });
+      expect(rules.NoPurseHoldsTwo!.trace).toEqual([
+        'OpenPurse {"_tag":"OpenPurse","amount":2,"id":"a"}',
+      ]);
+      // A rule written with a loop is not run, and the report says so: it is not passed off as kept.
+      expect(report.unread).toEqual([
+        "line 16: a statement the engine does not run: ForOfStatement",
+      ]);
     }),
   60_000,
 );

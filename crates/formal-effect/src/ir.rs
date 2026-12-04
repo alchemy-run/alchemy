@@ -205,6 +205,9 @@ pub enum Expr {
     Neg(Box<Expr>),
     /// `yield* effect`: run it, and go on with what it gives.
     Yield(Box<Expr>),
+    /// Code the engine does not run. It stops a run that gets to it, and only that:
+    /// a file may hold much that no handler the model runs ever reaches.
+    Unread(u32, Arc<str>),
 }
 
 pub enum Item {

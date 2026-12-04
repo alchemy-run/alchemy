@@ -159,9 +159,27 @@ impl Model {
         let source = std::fs::read_to_string(&request.source)
             .map_err(|error| format!("{}: {error}", request.source))?;
         let mut names = Names::default();
-        let module = lower::module(&source, &request.source, &mut names)?;
-        if let Some(first) = module.unread.first() {
-            return Err(format!("{}:{}", request.source, first));
+        let mut module = lower::module(&source, &request.source, &mut names)?;
+        // A model is declared across files: each one it imports by a path of its own is
+        // read too, and what they declare is one namespace.
+        let mut read = std::collections::BTreeSet::from([std::path::PathBuf::from(&request.source)]);
+        let mut waiting: Vec<(std::path::PathBuf, String)> = module
+            .imports
+            .iter()
+            .map(|from| (std::path::PathBuf::from(&request.source), from.clone()))
+            .collect();
+        while let Some((by, from)) = waiting.pop() {
+            let path = by.parent().unwrap_or(std::path::Path::new(".")).join(&from);
+            let Ok(path) = path.canonicalize() else { continue };
+            if !read.insert(path.clone()) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let other = lower::module(&text, &path.to_string_lossy(), &mut names)?;
+            waiting.extend(other.imports.iter().map(|from| (path.clone(), from.clone())));
+            module.absorb(other);
         }
         // Every name a request gives is one the program can look up.
         for aggregate in &request.aggregates {
@@ -190,13 +208,28 @@ impl Model {
             let Some(expr) = class.and_then(|declared| declared.definition.as_ref()) else {
                 return Err(format!("{} declares no {name}", request.source));
             };
-            match program
-                .eval(expr, &Env::default(), &mut None)
-                .map_err(|stop| stopped(stop, name))?
-            {
-                Value::Obj(obj) => Ok(obj),
-                _ => Err(format!("{name} is declared with something that is no object")),
+            // Only what an engine runs is built: a schema is declared with much it never reads.
+            let Expr::Object(fields) = expr else {
+                return Err(format!("{name} is declared with something that is no object"));
+            };
+            let mut built = Vec::new();
+            for field in fields {
+                let Field::One(key, expr) = field else { continue };
+                if !matches!(
+                    program.names.text(*key),
+                    "decide" | "evolve" | "keyOf" | "initial" | "invariants"
+                ) {
+                    continue;
+                }
+                let value = program
+                    .eval(expr, &Env::default(), &mut None)
+                    .map_err(|stop| stopped(stop, name))?;
+                built.push((*key, value));
             }
+            Ok(Arc::new(Obj {
+                class: None,
+                fields: built,
+            }))
         };
 
         let mut aggregates = Vec::new();
