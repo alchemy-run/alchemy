@@ -43,7 +43,8 @@ const program = (props: { vlanId: number; peerAsn: number }) =>
 // Azure accepts the peering configuration before the provider provisions
 // the circuit. An unprovisioned 50 Mbps metered circuit bills ≈ $55/month
 // prorated: a few cents for the ~10 minutes this test holds it.
-test.provider(
+// Circuit create ~8 min, peering update ~5 min, peering delete past 5 min.
+test.provider.skipIf(!!process.env.FAST)(
   "create, update, and delete an ExpressRoute private peering",
   (stack) =>
     Effect.gen(function* () {
@@ -79,5 +80,5 @@ test.provider(
         ),
       ).toEqual("gone");
     }).pipe(logLevel),
-  { tags, timeout: 1_200_000 },
+  { tags, timeout: 2_400_000 },
 );
