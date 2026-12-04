@@ -13,9 +13,11 @@ import type {
   SessionEntry,
   SessionEvent,
   SessionPage,
+  SessionState,
 } from "@alchemy.run/ai/Harness";
 import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
+import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
@@ -36,6 +38,7 @@ import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { LanguageModel, McpClient, Tool as AiToolSchema } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -44,7 +47,23 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { NotOnHarness, OpenCodeError } from "./Errors.ts";
-import { chatResponse, complete, type ChatRequest } from "./internal/chat.ts";
+import {
+  chatResponse,
+  chatStream,
+  complete,
+  type ChatDelta,
+  type ChatRequest,
+} from "./internal/chat.ts";
+import {
+  inFlight,
+  logReader,
+  NOTHING,
+  says,
+  throttled,
+  WRITING,
+  type Flight,
+  type LogEvent,
+} from "./Live.ts";
 import { Storage, type Host } from "./Storage.ts";
 import {
   ENGINE,
@@ -91,6 +110,13 @@ export interface HarnessOptions<
   /** OpenCode's own configuration (`opencode.json`), merged under what the harness sets. */
   readonly config?: Readonly<Record<string, unknown>>;
   /**
+   * What each session acts as, by its name: what a model's middleware is
+   * answered with on each round.
+   *
+   * @internal
+   */
+  readonly acting?: (session: string) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
    * What the sandboxes of sessions are given, by the start of the session's
    * name. `OpenCode.HarnessLive` sets it from the bindings each process
    * mentions.
@@ -98,6 +124,9 @@ export interface HarnessOptions<
    */
   readonly grants?: ReadonlyArray<SessionGrants>;
 }
+
+/** The header a model request carries its session's name under, from OpenCode to this harness. */
+const SESSION_HEADER = "x-alchemy-session";
 
 /** What a prompt runs with. Unset fields keep the session's, then the harness's. */
 export interface PromptOptions {
@@ -210,6 +239,11 @@ export interface Session {
   readonly events: (options?: {
     readonly after?: number;
   }) => Stream.Stream<SessionEvent, OpenCodeError, RuntimeContext>;
+  /**
+   * Where the session stands now: whether it is working, what is queued,
+   * the tools that are running, and how its newest turn ended.
+   */
+  readonly state: Effect.Effect<SessionState, OpenCodeError, RuntimeContext>;
   /** A page of the transcript, numbered as `events` numbers it. */
   readonly history: (
     options?: HistoryOptions,
@@ -359,6 +393,9 @@ interface Built {
   /** How programs are written, when the harness runs them itself. */
   readonly convention?: Convention;
 }
+
+/** How long a prompt waits for the instance to be reading its session's log. */
+const WATCH_READY = Duration.seconds(5);
 
 /** How long OpenCode stays open after its last call with nothing running. */
 const IDLE_CLOSE = Duration.seconds(30);
@@ -866,6 +903,12 @@ export const Harness = <
           namesById.set(sessionID, session);
           return session;
         };
+        // A model with middleware is told which session each request is for.
+        if (models.some(({ model }) => model.middleware.length > 0)) {
+          await ctx.session.hook("model.request", async (request) => {
+            request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
+          });
+        }
         const tools = await ctx.tool.transform((editor) => {
           for (const [server, listed] of Object.entries(state.servers)) {
             for (const tool of listed) {
@@ -927,14 +970,30 @@ export const Harness = <
             { status: 404 },
           );
         }
-        const reply = await Effect.runPromiseWith(base!)(
-          complete(model, body).pipe(
-            Effect.map((reply) => ({ reply })),
-            Effect.catchCause((cause) =>
-              Effect.succeed({ error: messageOf(cause.pipe(Cause.squash)) }),
+        const guarded = models.find((each) => each.model.modelName === body.model);
+        const session = request.headers.get(SESSION_HEADER);
+        const acting = options.acting;
+        // A round runs through its model's middleware, as its session acts.
+        const answer = (onDelta?: (delta: ChatDelta) => void) =>
+          Effect.runPromiseWith(base!)(
+            (guarded === undefined || guarded.model.middleware.length === 0
+              ? complete(model, body, onDelta)
+              : Effect.flatMap(
+                  session === null || acting === undefined
+                    ? Effect.succeed(undefined)
+                    : Effect.orDie(acting(session)),
+                  (as) => guarded.service.round(as)(complete(model, body, onDelta)),
+                )
+            ).pipe(
+              Effect.map((reply) => ({ reply })),
+              Effect.catchCause((cause) =>
+                Effect.succeed({ error: messageOf(cause.pipe(Cause.squash)) }),
+              ),
             ),
-          ),
-        );
+          );
+        // OpenCode asks for a stream: it is given the answer as the model writes it.
+        if (body.stream === true) return chatStream(body, answer);
+        const reply = await answer();
         return "error" in reply
           ? Response.json(
               { error: { message: reply.error, type: "server_error" } },
@@ -1051,6 +1110,10 @@ export const Harness = <
           ? Effect.void
           : wake.schedule(sessionID, { payload: sessionID, after: 0 }).pipe(Effect.ignore),
       );
+    // Set once the log can be read: it is defined below, after the client.
+    const reading = {
+      current: (_sessionID: string): Effect.Effect<void, never, RuntimeContext> => Effect.never,
+    };
     const callbacks = storage.callbacks;
     if (storage.evictable && callbacks !== undefined) {
       const setup = yield* Effect.serviceOption(InstanceSetup);
@@ -1081,8 +1144,11 @@ export const Harness = <
                   after: Duration.sum(WAKE_SLICE, Duration.seconds(10)),
                 });
                 if ((yield* active).has(sessionID)) {
+                  // While it waits, it reads what the session writes, for a
+                  // caller that asks where the session stands.
                   yield* use((client) => client.experimental.session.wait({ sessionID })).pipe(
                     Effect.timeoutOption(WAKE_SLICE),
+                    Effect.raceFirst(reading.current(sessionID)),
                   );
                 }
                 if ((yield* active).has(sessionID)) {
@@ -1267,11 +1333,6 @@ export const Harness = <
     /** One prompt at a time per session: a second waits for the first. */
     const locks = new Map<string, Semaphore.Semaphore>();
     /** One event of a session's log, as OpenCode stores it. */
-    interface LogEvent {
-      readonly type: string;
-      readonly durable?: { readonly seq: number };
-      readonly data?: { readonly [key: string]: any };
-    }
     const contentText = (content: unknown): string =>
       Array.isArray(content)
         ? content
@@ -1387,6 +1448,110 @@ export const Harness = <
         }
         return entries;
       }, "log");
+    /**
+     * Where the session stands, from OpenCode and the log it has stored: the
+     * tools that are running and how its newest turn ended. What the
+     * model is writing is not stored, so only `events` reports it.
+     */
+    /** The context window of a model, by its name. */
+    const sizeOf = (model: string) => {
+      const listed = models.find((each) => each.model.modelName === model);
+      return listed === undefined ? undefined : (listed.service.options.contextWindow ?? 128_000);
+    };
+    /** What the session's stored log leaves in flight. */
+    const flownOf = (sessionID: string) =>
+      use(async (client) => {
+        const flight = inFlight(sizeOf);
+        let flown = NOTHING;
+        for await (const event of client.experimental.session.log({ sessionID })) {
+          flown = flight(event as LogEvent);
+        }
+        return flown;
+      }, "log");
+    /**
+     * What each working session has in flight, as the instance reads it
+     * while the session runs: what the model is writing is in no stored log.
+     */
+    const watched = new Map<string, Flight>();
+    /**
+     * The session's log as it grows, and beside it what its model is
+     * writing, which OpenCode says on its event bus and stores none of.
+     */
+    const followed = (client: Host, sessionID: string) =>
+      Stream.merge(
+        Stream.fromAsyncIterable(
+          client.experimental.session.log({ sessionID, follow: true }),
+          (cause) => failureOf("log", cause),
+        ).pipe(Stream.map((event) => ({ event: event as LogEvent, written: false }))),
+        Stream.fromAsyncIterable(
+          client.event.subscribe({ types: WRITING as ReadonlyArray<never> }),
+          (cause) => failureOf("events", cause),
+        ).pipe(
+          Stream.map((event) => ({ event: event as unknown as LogEvent, written: true })),
+          Stream.filter(({ event }) => event.data?.sessionID === sessionID),
+        ),
+      );
+    /** The sessions whose log the instance is reading. */
+    const watching = new Set<string>();
+    /**
+     * Read the session's log, keeping what is in flight for `stateOf`, until
+     * the turn that runs ends. `reading` is done once it reads what is
+     * written from then on. One read per session: a second ends at once.
+     */
+    const watch = (sessionID: string, reading?: Deferred.Deferred<void>) =>
+      Effect.gen(function* () {
+        if (watching.has(sessionID)) return;
+        watching.add(sessionID);
+        const client = yield* open;
+        const flight = inFlight(sizeOf);
+        let synced = false;
+        let flown = NOTHING;
+        yield* followed(client, sessionID).pipe(
+          Stream.mapEffect(({ event, written }) =>
+            Effect.gen(function* () {
+              const type = event.type;
+              if (written || !WRITING.includes(type)) flown = flight(event);
+              if (type === "log.synced") {
+                synced = true;
+                if (reading !== undefined) yield* Deferred.succeed(reading, undefined);
+              }
+              if (synced) watched.set(sessionID, flown);
+              // What ends the turn, read as it happens and not from storage.
+              return synced && flown.stopped !== undefined && type !== "log.synced";
+            }),
+          ),
+          Stream.takeUntil((ended) => ended),
+          Stream.runDrain,
+        );
+      }).pipe(
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.suspend(() => {
+            watching.delete(sessionID);
+            watched.delete(sessionID);
+            return reading === undefined ? Effect.void : Deferred.succeed(reading, undefined);
+          }),
+        ),
+      );
+    /**
+     * Where the session stands, from OpenCode and its log: the tools that are
+     * running and how its newest turn ended, from what is stored, and what
+     * the model is writing, where the instance is reading the session's log.
+     */
+    const stateOf = (sessionID: string) =>
+      Effect.gen(function* () {
+        const { type: _, ...status } = yield* statusOf(sessionID);
+        const flown =
+          (status.status === "working" ? watched.get(sessionID) : undefined) ??
+          (yield* flownOf(sessionID));
+        return {
+          ...status,
+          ...(status.status === "idle" ? flown.stopped : {}),
+          ...(flown.usage === undefined ? {} : { usage: flown.usage }),
+          ...(status.status === "working" && says(flown.live) ? { live: flown.live } : {}),
+        } satisfies SessionState;
+      });
+    reading.current = watch;
     const eventsOf = (sessionID: string, after: number) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -1398,38 +1563,21 @@ export const Harness = <
             ),
             () => Effect.sync(() => host.inFlight--),
           );
-          const fold = folder();
-          let live = false;
-          let last = "";
-          const status = Effect.map(statusOf(sessionID), (next): Array<SessionEvent> => {
-            const key = JSON.stringify(next);
-            if (key === last) return [];
-            last = key;
-            return [next];
+          const reader = logReader({
+            after,
+            fold: folder(),
+            status: statusOf(sessionID),
+            sizeOf,
+            standing: yield* flownOf(sessionID),
           });
           return Stream.concat(
-            Stream.fromIterableEffect(status),
-            Stream.fromAsyncIterable(
-              client.experimental.session.log({ sessionID, follow: true }),
-              (cause) => failureOf("log", cause),
-            ).pipe(
-              Stream.mapEffect((event) =>
-                Effect.gen(function* () {
-                  // Everything stored has been read: what follows is live.
-                  if ((event as LogEvent).type === "log.synced") {
-                    live = true;
-                    return yield* status;
-                  }
-                  const folded = fold(event as LogEvent);
-                  const events: Array<SessionEvent> = [];
-                  if (folded?.entry !== undefined && folded.entry.seq > after) {
-                    events.push({ type: "item", ...folded.entry });
-                  }
-                  if (live && folded?.status === true) events.push(...(yield* status));
-                  return events;
-                }),
+            Stream.fromIterableEffect(reader.first),
+            followed(client, sessionID).pipe(
+              Stream.mapEffect(({ event, written }) =>
+                written ? Effect.succeed(reader.written(event)) : reader.on(event),
               ),
               Stream.flatMap((events) => Stream.fromIterable(events)),
+              throttled,
             ),
           );
         }),
@@ -1510,6 +1658,11 @@ export const Harness = <
               (yield* transcript(sessionID)).some((message) => message.id === messageID));
           // The alarm is armed first: an eviction right after the prompt is stored still wakes.
           yield* armWake(sessionID);
+          // The log is read from before the prompt is given, so a caller that
+          // asks where the session stands gets the answer from its first word.
+          const reading = yield* Deferred.make<void>();
+          yield* Effect.forkDetach(watch(sessionID, reading));
+          yield* Deferred.await(reading).pipe(Effect.timeoutOption(WATCH_READY));
           if (!known) {
             yield* use(
               (client) =>
@@ -1580,6 +1733,7 @@ export const Harness = <
               eventsOf(sessionID, eventOptions?.after ?? 0),
             ),
           ),
+        state: Effect.flatMap(sessionIdOf(sessionName), stateOf).pipe(Effect.ensuring(closeSoon)),
         history: (historyOptions = {}) =>
           Effect.gen(function* () {
             const entries = yield* stored(yield* sessionIdOf(sessionName));

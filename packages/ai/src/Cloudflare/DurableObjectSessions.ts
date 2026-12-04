@@ -72,8 +72,7 @@ import { ObjectSessions } from "../Host.ts";
  *
  * ### Reaching a session
  * Whatever the hosted Layer is provided to holds the process's client. Each
- * call goes to the object of the session it names. A session's live
- * `events` stay in its object: from outside, read `status` and `history`.
+ * call goes to the object of the session it names.
  *
  * **Example:** Send a session work, and read what it did
  * ```typescript
@@ -81,8 +80,36 @@ import { ObjectSessions } from "../Host.ts";
  * const session = engineer.get(taskId);
  *
  * yield* session.send("Rename the config flag.", { requestId: "start" });
- * const { status, queued } = yield* session.status;
+ * // `live` is the answer so far and the tools that are running.
+ * const { status, queued, live } = yield* session.status;
  * const page = yield* session.history({ after: lastSeq, take: 100 });
+ * ```
+ *
+ * ### Pushing a session to a browser
+ * `serve` answers a WebSocket upgrade with a socket the session's object
+ * holds. The object pushes every event to it, and hibernates with the
+ * socket open while the session is idle.
+ *
+ * **Example:** Serve a session from the Worker
+ * ```typescript
+ * const engineer = yield* Engineer;
+ *
+ * return {
+ *   fetch: Effect.gen(function* () {
+ *     const request = yield* HttpServerRequest;
+ *     const id = new URL(request.url, "http://api").pathname.slice("/sessions/".length);
+ *     return yield* engineer.get(id).serve(request);
+ *   }).pipe(Effect.orDie),
+ * };
+ * ```
+ *
+ * **Example:** Follow it from the page
+ * ```typescript
+ * import * as SessionClient from "@alchemy.run/ai/SessionClient";
+ *
+ * yield* SessionClient.events(`/sessions/${id}`, { after: lastSeq }).pipe(
+ *   Stream.runForEach((event) => Effect.log(event.type)),
+ * );
  * ```
  *
  * @layer
