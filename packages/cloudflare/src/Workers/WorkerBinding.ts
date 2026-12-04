@@ -27,6 +27,7 @@ import type { Queue } from "../Queues/Queue.ts";
 import type { Bucket } from "../R2/Bucket.ts";
 import type { S3Credentials } from "../R2/S3Credentials.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
+import type { MediaBinding } from "../Stream/MediaBinding.ts";
 import type { StreamBinding } from "../Stream/StreamBinding.ts";
 import type { Index as VectorizeIndex } from "../Vectorize/VectorizeIndex.ts";
 import type { VpcService } from "../VpcService/VpcService.ts";
@@ -240,6 +241,7 @@ export type WorkerBindingResource =
   | FlagshipApp
   | ImagesBinding
   | StreamBinding
+  | MediaBinding
   | PipelinesStream
   | LegacyPipeline
   | K2Stream
