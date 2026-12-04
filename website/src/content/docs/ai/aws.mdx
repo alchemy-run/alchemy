@@ -1,0 +1,154 @@
+---
+title: AWS
+description: Run processes on Claude Managed Agents for Amazon Bedrock with AIAWS.ClaudeHarness, back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with the host's IAM role.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Amazon Bedrock hosts models, and runs Claude's own agent loop as a service: Claude Managed Agents. Bedrock AgentCore Runtime starts a microVM for each session of an agent. `@alchemy.run/ai/AWS` uses the three as a [model](/ai/models), a [harness](/ai/harnesses) and [sandboxes](/ai/sandboxes). Each signs with the IAM role of the host it runs on, so there is no key to keep.
+
+## Install
+
+<PackageManagers add="@alchemy.run/aws" />
+
+`@alchemy.run/aws` is an optional peer of `@alchemy.run/ai`. Add `AWS.providers()` to your Stack and sign in with your profile, as [Setup](/aws/setup) shows. Building the tool runner's image needs Docker on the machine that deploys.
+
+## Back a model with Bedrock
+
+`AIAWS.Model` backs a model with one Bedrock hosts. The host's role is granted `bedrock:InvokeModel` on that model alone:
+
+```typescript title="src/Models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAWS.Model(Smart, {
+  model: "us.anthropic.claude-sonnet-5-5",
+  contextWindow: 200_000,
+  images: true,
+});
+```
+
+Name the model by its inference profile, the id with a geography in front (`us.`, `eu.`, `global.`). The model must be enabled for the account in the Bedrock console, or its calls fail with `AccessDeniedException`.
+
+## Declare where Claude's tools run
+
+Claude Managed Agents runs the agent loop in Bedrock, and a session's own tools (`bash`, `read`, `edit`) in a container in your account. `AWS.Bedrock.ToolRunner` declares where: an AgentCore Runtime on AWS's tool runner, with one container per session.
+
+```typescript title="src/Tools.ts"
+import * as AWS from "@alchemy.run/aws";
+
+export const Tools = AWS.Bedrock.ToolRunner("MyTools", {
+  packages: ["git", "ripgrep"],
+});
+```
+
+It builds the image from the bundle AWS publishes, and creates the role the container runs as. That role may pull the image, write logs and connect to its sessions. Grant it more with `policyStatements`.
+
+Every command the model runs can use that role and reach that network, and so can any text the model reads. Keep credentials for other systems out of the container: reach them from a [tool](/ai/tools) of yours, which runs in your own program.
+
+## Run processes on Claude Managed Agents
+
+`AIAWS.ClaudeHarness` runs every session as a session of the service. Give it the tool runner, and provide Claude's coding tools with `AIAWS.ClaudeCodingTools`:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+import { Tools } from "./Tools.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(AIAWS.ClaudeCodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.ClaudeHarness(Tools), SmartLive)),
+    ),
+  ),
+);
+```
+
+The processes, their tools and their models are the ones every harness runs. What differs is where each thing runs:
+
+- A coding tool the process mentions (`AI.Bash`, `AI.Edit`) is Claude's own, in the session's container.
+- A tool of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, with its bindings, when the model calls them.
+- A tool's `AI.Sandbox` is that session's container, so it sees the files Claude's tools wrote.
+
+The host must run as an IAM role (a Lambda Function, an ECS Task): the service refuses a user's access key. Every model must be one Bedrock hosts, provided with `AIAWS.Model`.
+
+## Keep sessions across restarts
+
+The service keeps each session's transcript and its turn. The harness remembers only which of the service's sessions each of yours is, and which messages it has sent. Without storage it keeps that in memory. Give it a DynamoDB table wherever a host can restart:
+
+```typescript title="src/Sessions.ts"
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+
+export const Sessions = AWS.DynamoDB.Table("MySessions", {
+  partitionKey: "pk",
+  attributes: { pk: "S" },
+});
+
+export const Storage = AIAWS.ClaudeTableStorage(Sessions);
+```
+
+```diff lang="typescript" title="src/Layers.ts"
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+-    Layer.mergeAll(AIAWS.ClaudeCodingTools, AI.DefaultModel(Smart)).pipe(
++    Layer.mergeAll(AIAWS.ClaudeCodingTools, Storage, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.ClaudeHarness(Tools), SmartLive)),
+    ),
+  ),
+);
+```
+
+With it, a session is found again in one read, and a message's `requestId` is run once across restarts and across hosts.
+
+## What the service decides
+
+A session's model is fixed by its first message, and a session keeps the prose and tools it started with. A message sent while a turn runs joins that turn at its next step, so `steer` and `send` do the same thing, and a stored message can't be withdrawn.
+
+The service counts every message and every tool result against 60 sends a minute for the account. Reach tools that are called often from [code mode](/ai/code-mode), where one program answers many calls.
+
+## Name each session in IAM
+
+Every session shares the tool runner's role. An IAM workload identity template gives each one a name of its own on that role, which a policy can match and CloudTrail records:
+
+```typescript title="src/Tools.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+
+export const Tools = Effect.gen(function* () {
+  const identities = yield* AWS.IAM.WorkloadIdentityProvider("MyIdentities", {
+    trustDomain: "agents.example.com",
+  });
+  const perSession = yield* AWS.IAM.WorkloadIdentityTemplate("MyTemplate", {
+    workloadIdentityProviderArn: identities.workloadIdentityProviderArn,
+    definition: "bedrock-agentcore.amazonaws.com/runtime/account-provider-session:1",
+  });
+  return yield* AWS.Bedrock.ToolRunner("MyTools", {
+    workloadIdentityTemplateArn: perSession.workloadIdentityTemplateArn,
+  });
+});
+```
+
+An account's providers each need a trust domain of their own. The feature is in preview at AWS.
+
+## Use AgentCore Runtime as sandboxes
+
+`AIAWS.Sandboxes` gives any harness its sandboxes on an AgentCore Runtime: each is one session of the runtime, a microVM started from its image the first time it is used.
+
+```typescript title="src/Sandbox.ts"
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["git", "curl", "nodejs", "npm"],
+});
+
+export const Sandbox = AIAWS.Sandboxes(Base);
+```
+
+A session has no pause. The runtime ends one left idle, and its files go with it unless the runtime mounts storage. The next `open` of that key starts an empty one. A started command's output is followed over one request and takes no input.

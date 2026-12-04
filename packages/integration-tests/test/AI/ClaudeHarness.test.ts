@@ -162,6 +162,33 @@ describe.skipIf(!!process.env.FAST).sequential(
     );
 
     test(
+      "a message sent without waiting is answered by whoever reads the session next",
+      Effect.gen(function* () {
+        const key = { session: `${session}-sent` };
+        // The Function answers at once and stops: nobody follows the turn.
+        expect(yield* call("Worker/send", { ...key, text: "Add 7 and 8." })).toEqual({
+          sent: true,
+        });
+
+        // Reading the session finds the tool call waiting, and runs it here.
+        const page = yield* call("Worker/history", key).pipe(
+          Effect.map((body) => body as AI.SessionPage),
+          Effect.repeat({
+            schedule: Schedule.spaced("3 seconds"),
+            until: (page) => {
+              const last = page.items.at(-1)?.item;
+              return last?.type === "assistant" && last.text.includes("1015");
+            },
+            times: 30,
+          }),
+        );
+        expect(toolCalls(page)).toContain("add");
+        expect(yield* call("Worker/delete", key)).toEqual({ items: [] });
+      }),
+      { timeout: 300_000 },
+    );
+
+    test(
       "a program calls the process's tools in the host, in one tool call",
       Effect.gen(function* () {
         const reply = (yield* call("Planner/prompt", {

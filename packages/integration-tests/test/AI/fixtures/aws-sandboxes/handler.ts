@@ -12,7 +12,10 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-const Base = Bedrock.ToolRunner("SandboxBase");
+// The working directory is on session storage, so it outlives a container.
+const Base = Bedrock.ToolRunner("SandboxBase", {
+  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
+});
 
 export class AwsSandboxesFunction extends Lambda.Function<Lambda.Function>()(
   "AwsSandboxesFunction",
@@ -77,6 +80,13 @@ export default AwsSandboxesFunction.make(
           return yield* HttpServerResponse.json({ output });
         }
 
+        if (url.pathname === "/suspend") {
+          yield* sandboxes.suspend(key);
+          // Suspending what is not running does nothing.
+          yield* sandboxes.suspend(key);
+          return yield* HttpServerResponse.json({ suspended: true });
+        }
+
         if (url.pathname === "/remove") {
           yield* sandboxes.remove(key);
           // Removing what is gone does nothing.
@@ -87,5 +97,5 @@ export default AwsSandboxesFunction.make(
         return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(AIAWS.Sandboxes(Base))),
+  }).pipe(Effect.provide(AIAWS.Sandboxes(Base, { persistent: true }))),
 );

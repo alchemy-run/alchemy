@@ -9,6 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
   AgentCoreProvisioningFailed,
+  holds,
   createAgentCoreName,
   readAgentCoreTags,
   retryWhileConflict,
@@ -79,6 +80,34 @@ export interface RuntimeProps {
    * existing runtime keeps its current platform version.
    */
   platformVersion?: string;
+  /**
+   * File systems mounted in each session, passed through to the AgentCore
+   * API unchanged: `{ sessionStorage: { mountPath } }` keeps a session's
+   * files across its containers, `{ s3BucketMount }` mounts a bucket (with
+   * `{runtimeSessionId}` in its prefix, a folder per session), and
+   * `{ s3FilesAccessPoint }` or an EFS access point shares files between
+   * sessions. Mounts need platform version `"V2"`.
+   */
+  filesystemConfigurations?: control.FilesystemConfiguration[];
+  /**
+   * The CPU architecture sessions run on. It is fixed when the runtime is
+   * created: changing it replaces the runtime.
+   * @default ARM64
+   */
+  cpuConfigurations?: control.CpuConfiguration[];
+  /**
+   * A committed baseline of CPU and memory for each session, which a
+   * session may burst above. Needs platform version `"V2"`.
+   */
+  resourceConfigurations?: control.ResourceConfiguration[];
+  /**
+   * Lifecycle hooks of the runtime, such as the build warmup hook.
+   */
+  hooksConfiguration?: control.RuntimeHooksConfiguration;
+  /**
+   * Ports of a session that callers may reach beside the invocation port.
+   */
+  allowedPorts?: control.AllowedPort[];
   /**
    * The ARN of an `AWS.IAM.WorkloadIdentityTemplate` that names this runtime.
    * With one, every AWS call it makes with its role carries its own
@@ -234,6 +263,9 @@ export const RuntimeProvider = () =>
         );
       });
 
+      /** Whether something that was declared is not what the runtime has. */
+      const differs = (desired: unknown, observed: unknown) => !holds(observed, desired);
+
       const toAttributes = (runtime: control.GetAgentRuntimeResponse) => ({
         agentRuntimeId: runtime.agentRuntimeId,
         agentRuntimeArn: runtime.agentRuntimeArn,
@@ -286,6 +318,13 @@ export const RuntimeProvider = () =>
           if (oldName !== newName) {
             return { action: "replace" } as const;
           }
+          // The architecture is fixed when the runtime is created.
+          if (
+            JSON.stringify(olds?.cpuConfigurations ?? null) !==
+            JSON.stringify(news?.cpuConfigurations ?? null)
+          ) {
+            return { action: "replace" } as const;
+          }
           // artifact, role, network, protocol, env vars, and tags converge
           // via update (each update publishes a new runtime version).
         }),
@@ -324,6 +363,11 @@ export const RuntimeProvider = () =>
                 lifecycleConfiguration: props.lifecycleConfiguration,
                 environmentVariables: props.environmentVariables,
                 platformVersion: props.platformVersion,
+                filesystemConfigurations: props.filesystemConfigurations,
+                cpuConfigurations: props.cpuConfigurations,
+                resourceConfigurations: props.resourceConfigurations,
+                hooksConfiguration: props.hooksConfiguration,
+                allowedPorts: props.allowedPorts,
                 workloadIdentityTemplateArn: props.workloadIdentityTemplateArn,
                 tags: desiredTags,
               })
@@ -369,7 +413,11 @@ export const RuntimeProvider = () =>
             (props.platformVersion !== undefined &&
               runtime.platformVersion !== props.platformVersion) ||
             (props.workloadIdentityTemplateArn !== undefined &&
-              runtime.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn);
+              runtime.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn) ||
+            differs(props.filesystemConfigurations, runtime.filesystemConfigurations) ||
+            differs(props.resourceConfigurations, runtime.resourceConfigurations) ||
+            differs(props.hooksConfiguration, runtime.hooksConfiguration) ||
+            differs(props.allowedPorts, runtime.allowedPorts);
           if (drifted) {
             yield* control
               .updateAgentRuntime({
@@ -385,6 +433,12 @@ export const RuntimeProvider = () =>
                 environmentVariables: props.environmentVariables,
                 // Unset keeps the observed version, so unrelated updates never move the platform.
                 platformVersion: props.platformVersion ?? runtime.platformVersion,
+                filesystemConfigurations:
+                  props.filesystemConfigurations ?? runtime.filesystemConfigurations,
+                resourceConfigurations:
+                  props.resourceConfigurations ?? runtime.resourceConfigurations,
+                hooksConfiguration: props.hooksConfiguration ?? runtime.hooksConfiguration,
+                allowedPorts: props.allowedPorts ?? runtime.allowedPorts,
                 workloadIdentityTemplateArn:
                   props.workloadIdentityTemplateArn ?? runtime.workloadIdentityTemplateArn,
               })

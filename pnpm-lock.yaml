@@ -1131,6 +1131,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/aws-claude-agents:
+    dependencies:
+      '@alchemy.run/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
+      '@alchemy.run/aws':
+        specifier: workspace:*
+        version: link:../../packages/aws
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
   examples/aws-convex-self-hosted:
     dependencies:
       '@tanstack/react-router':

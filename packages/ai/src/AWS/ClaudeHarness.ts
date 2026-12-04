@@ -662,6 +662,24 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       });
 
       /**
+       * The session's events, once every tool call the turn is waiting on
+       * has been answered here. A message sent without waiting leaves its
+       * turn to whoever is listening; on a host that stops between requests
+       * (a Lambda Function) nobody is, so whatever reads the session next
+       * answers what it finds waiting.
+       */
+      const settled = (
+        id: string,
+      ): Effect.Effect<ReadonlyArray<Event>, HarnessError, RuntimeContext> =>
+        Effect.gen(function* () {
+          const events = yield* listed(id);
+          const calls = driving.has(name) ? [] : pendingCalls(events);
+          if (calls.length === 0) return events;
+          yield* Effect.forEach(calls, (call) => answer(id, call), { concurrency: 4 });
+          return yield* listed(id);
+        }).pipe(Effect.mapError(failed));
+
+      /**
        * Follow the turn that began with `anchor` until it ends, answering
        * the custom tool calls it stops for. It keeps nothing: started again
        * after anything, it finds where the turn stands from the events.
@@ -747,6 +765,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
             const running = driving.get(name);
             if (running !== undefined) yield* Fiber.interrupt(running);
             const fiber = yield* drive(id, anchor).pipe(
+              Effect.ensuring(Effect.sync(() => void driving.delete(name))),
               Effect.provideContext(context),
               Effect.forkIn(scope),
             );
@@ -802,7 +821,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
               // What this stream has said so far, across reconnects.
               let emitted = options?.after ?? 0;
               let status: SessionStatus | undefined;
-              const round = Effect.map(listed(id), (events): ReadonlyArray<SessionEvent> => {
+              const round = Effect.map(settled(id), (events): ReadonlyArray<SessionEvent> => {
                 const now = statusOf(events);
                 const fresh = entries(events).filter((entry) => entry.seq > emitted);
                 const out: Array<SessionEvent> = [];
@@ -828,7 +847,6 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
                   ),
                 ),
                 Stream.flatMap((events) => Stream.fromIterable(events)),
-                Stream.mapError(failed),
               );
             }),
           ),
@@ -836,7 +854,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
           Effect.gen(function* () {
             const id = yield* lookup;
             if (id === undefined) return { items: [] };
-            const all = entries(yield* listed(id).pipe(Effect.mapError(failed)));
+            const all = entries(yield* settled(id));
             const take = options?.take ?? 50;
             const desc = options?.order === "desc";
             const after = options?.after;

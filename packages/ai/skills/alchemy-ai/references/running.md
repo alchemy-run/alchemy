@@ -18,6 +18,27 @@ const HarnessLive = Layer.mergeAll(OpenCode.HarnessLive, OpenCode.CodingTools).p
 
 More: [Run processes on Pi](https://alchemy.run/ai/harnesses#run-processes-on-pi), [Run them on OpenCode instead](https://alchemy.run/ai/harnesses#run-them-on-opencode-instead).
 
+## Run on Claude Managed Agents (AWS)
+
+Claude's own loop, run by Amazon Bedrock and signed for with the host's IAM role: no key. Claude's coding tools run in a container of the tool runner; your tools, MCP servers and code mode run in the host. Models must come from `AIAWS.Model`, and the host must run as a role (a Lambda Function, an ECS Task).
+
+```typescript
+const Tools = AWS.Bedrock.ToolRunner("MyTools", { packages: ["git"] });
+
+const HarnessLive = Layer.mergeAll(AIAWS.ClaudeCodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      AIAWS.ClaudeHarness(Tools),
+      AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+    ),
+  ),
+);
+```
+
+Add `AIAWS.ClaudeTableStorage(table)` wherever the host can restart.
+
+More: [Run processes on Claude Managed Agents](https://alchemy.run/ai/aws#run-processes-on-claude-managed-agents), [Keep sessions across restarts](https://alchemy.run/ai/aws#keep-sessions-across-restarts).
+
 ## Host the model, then the process
 
 Host the model as any model is. Then give `AICloudflare.DurableObjectSessions` the prose of each process, provided with what a session runs on and the models it mentions. It gives back the same process, with one Durable Object for each session, named after its key. Do not write the object.
@@ -151,7 +172,7 @@ export const SandboxLive = AIBoat.Sandboxes(
 );
 ```
 
-E2B, Daytona, Modal and Archil have the same Layer under `@alchemy.run/ai/<Platform>`. Only tools that use `AI.Sandbox`, and the coding tools, need one.
+E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. Only tools that use `AI.Sandbox`, and the coding tools, need one.
 
 More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run).
 

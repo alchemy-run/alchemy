@@ -81,6 +81,16 @@ describe.skipIf(!!process.env.FAST).sequential(
     );
 
     test(
+      "a suspended sandbox keeps its files, and opens again with them",
+      Effect.gen(function* () {
+        expect(yield* call("suspend")).toEqual({ suspended: true });
+        // A new container of the same session: the working directory came with it.
+        expect(yield* call("exists")).toEqual({ exists: true });
+      }),
+      { timeout: 180_000 },
+    );
+
+    test(
       "a removed sandbox is gone, and its key opens an empty one",
       Effect.gen(function* () {
         expect(yield* call("remove")).toEqual({ removed: true });

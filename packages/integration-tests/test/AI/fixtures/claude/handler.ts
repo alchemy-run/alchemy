@@ -188,6 +188,11 @@ export default ClaudeHarnessFunction.make(
             yield* session.prompt(url.searchParams.get("text")!, { requestId }),
           );
         }
+        if (action === "send") {
+          // Stores the message and answers: nothing here waits for the turn.
+          yield* session.send(url.searchParams.get("text")!, { requestId });
+          return yield* HttpServerResponse.json({ sent: true });
+        }
         if (action === "history") {
           return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));
         }

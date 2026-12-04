@@ -74,7 +74,7 @@ More: [Work in the sandbox](https://alchemy.run/ai/tools#work-in-the-sandbox).
 
 ## Coding tools
 
-`AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep`, `AI.Glob`, or all six as `AI.CodingTools`. They are names: provide `Pi.CodingTools` or `OpenCode.CodingTools`, and an `AI.Sandboxes` Layer.
+`AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep`, `AI.Glob`, or all six as `AI.CodingTools`. They are names: provide `Pi.CodingTools` or `OpenCode.CodingTools`, and an `AI.Sandboxes` Layer. On Claude Managed Agents, `AIAWS.ClaudeCodingTools` are Claude's own, and need no other sandbox.
 
 More: [Mention them in a process](https://alchemy.run/ai/coding-tools#mention-them-in-a-process).
 

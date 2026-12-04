@@ -108,3 +108,33 @@ export const retryWhileValidation = <A, E extends { readonly _tag: string }, R>(
     while: (e) => e._tag === "ValidationException",
     schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(8)]),
   });
+
+/**
+ * Whether `observed` holds everything `desired` says. The service fills in
+ * defaults beside what it was given (a model's `apiFormat`, a mount's
+ * owner), so what was declared is compared, and what was left out is the
+ * service's to choose.
+ */
+export const holds = (observed: unknown, desired: unknown): boolean => {
+  if (desired === undefined) return true;
+  if (Redacted.isRedacted(observed) || Redacted.isRedacted(desired)) {
+    return unredact(observed as string) === unredact(desired as string);
+  }
+  if (Array.isArray(desired)) {
+    return (
+      Array.isArray(observed) &&
+      observed.length === desired.length &&
+      desired.every((each, index) => holds(observed[index], each))
+    );
+  }
+  if (desired !== null && typeof desired === "object") {
+    return (
+      observed !== null &&
+      typeof observed === "object" &&
+      Object.entries(desired).every(([key, value]) =>
+        holds((observed as Readonly<Record<string, unknown>>)[key], value),
+      )
+    );
+  }
+  return observed === desired;
+};

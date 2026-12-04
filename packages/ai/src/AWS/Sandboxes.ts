@@ -15,6 +15,20 @@ import { containerOf } from "./internal.ts";
  */
 const sessionOf = (key: string) => `alchemy-sandbox-${key}-`.padEnd(33, "0");
 
+/** Options of {@link Sandboxes}. */
+export interface SandboxesOptions {
+  /**
+   * Whether the runtime keeps a session's working directory across its
+   * containers, which it does when it mounts session storage there
+   * (`filesystemConfigurations: [{ sessionStorage: { mountPath:
+   * "/mnt/workspace" } }]`). `suspend` then stops the session and keeps its
+   * files, and `remove` empties the directory first.
+   *
+   * @default false
+   */
+  readonly persistent?: boolean;
+}
+
 /**
  * Run a harness's sandboxes on an Amazon Bedrock AgentCore Runtime: each is
  * one session of the runtime, a microVM of its own started from the
@@ -26,11 +40,13 @@ const sessionOf = (key: string) => `alchemy-sandbox-${key}-`.padEnd(33, "0");
  * health check, as `AWS.Bedrock.ToolRunner`'s does. A command runs as the
  * container's user, with the permissions of the role the runtime runs as.
  *
- * A sandbox has no pause. One left idle is ended by the runtime after its
- * idle timeout, and its files go with it unless the runtime mounts storage:
- * the next `open` starts an empty one. A started command's output is
- * followed over one request and takes no input, so it suits a harness that
- * only reads what its command prints.
+ * A sandbox's files live in its container. One left idle is ended by the
+ * runtime after its idle timeout, and the next `open` starts an empty one.
+ * To keep them, mount session storage on the runtime's working directory
+ * and say `persistent: true`: `suspend` then stops the session, which stops
+ * paying for it, and its files are there when it is opened again. A started
+ * command's output is followed over one request and takes no input, so it
+ * suits a harness that only reads what its command prints.
  *
  * **Example:** Sandboxes on a runtime
  * ```typescript
@@ -42,26 +58,48 @@ const sessionOf = (key: string) => `alchemy-sandbox-${key}-`.padEnd(33, "0");
  * export const Sandbox = AIAWS.Sandboxes(Base);
  * ```
  *
+ * **Example:** Sandboxes that keep their files while suspended
+ * ```typescript
+ * import * as AIAWS from "@alchemy.run/ai/AWS";
+ * import * as AWS from "@alchemy.run/aws";
+ *
+ * const Base = AWS.Bedrock.ToolRunner("Base", {
+ *   filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
+ * });
+ *
+ * export const Sandbox = AIAWS.Sandboxes(Base, { persistent: true });
+ * ```
+ *
  * @layer
  * @provides AI.Sandboxes
  * @peer @alchemy.run/aws
  */
-export const Sandboxes = <E, R>(runtime: Effect.Effect<AgentCore.Runtime, E, R>) =>
+export const Sandboxes = <E, R>(
+  runtime: Effect.Effect<AgentCore.Runtime, E, R>,
+  options: SandboxesOptions = {},
+) =>
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
       const resolved = yield* runtime;
       const command = yield* AgentCore.InvokeAgentRuntimeCommand(resolved);
       const stop = yield* AgentCore.StopRuntimeSession(resolved);
+      const end = (key: string) =>
+        stop({ runtimeSessionId: sessionOf(key) }).pipe(
+          // A session that never started, or already ended, is gone.
+          Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+        );
       return {
         open: (key) => Effect.succeed(containerOf(command, sessionOf(key))),
-        // A session has no pause: the runtime ends it once it is idle.
-        suspend: () => Effect.void,
+        // Without storage, stopping a session would take its files with it.
+        suspend: (key) => (options.persistent === true ? end(key) : Effect.void),
         remove: (key) =>
-          stop({ runtimeSessionId: sessionOf(key) }).pipe(
-            // A session that never started, or already ended, is gone.
-            Effect.catchTag("ResourceNotFoundException", () => Effect.void),
-          ),
+          options.persistent === true
+            ? // The storage outlives the session: what is in it goes first.
+              containerOf(command, sessionOf(key))
+                .exec("find . -mindepth 1 -delete")
+                .pipe(Effect.andThen(end(key)))
+            : end(key),
       };
     }),
   ).pipe(

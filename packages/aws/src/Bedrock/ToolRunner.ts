@@ -61,6 +61,14 @@ export interface ToolRunnerProps {
    * can admit one agent, or one session, and not everything on the role.
    */
   workloadIdentityTemplateArn?: Input<string>;
+  /**
+   * File systems mounted in each session's container, as
+   * `AWS.BedrockAgentCore.Runtime` takes them. A session's files live in
+   * its container and go with it: `[{ sessionStorage: { mountPath:
+   * "/mnt/workspace" } }]` keeps the working directory across a session's
+   * containers.
+   */
+  filesystemConfigurations?: RuntimeProps["filesystemConfigurations"];
   /** Environment variables of the container, read by every command. */
   environmentVariables?: Record<string, string>;
   /** Tags on the runtime, the role and the image's repository. */
@@ -261,6 +269,9 @@ ENTRYPOINT ["/opt/cma/bin/cma-tool-runner", "agentcore"]
       ...(props.environmentVariables === undefined
         ? {}
         : { environmentVariables: props.environmentVariables }),
+      ...(props.filesystemConfigurations === undefined
+        ? {}
+        : { filesystemConfigurations: props.filesystemConfigurations }),
       ...(props.workloadIdentityTemplateArn === undefined
         ? {}
         : { workloadIdentityTemplateArn: props.workloadIdentityTemplateArn }),
