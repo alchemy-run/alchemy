@@ -195,6 +195,21 @@ Bind it where the tool is built.
 
 So bind inside the tool: in the Effect given to `make`, or to the class. A service the tool looks up while it is built counts too, with whatever that service's Layer bound.
 
+## Guard it with middleware
+
+A tool may list Effect RPC middleware every call runs through. The handler reads what they provide, such as who the session works for:
+
+```typescript
+export class Refund extends AI.Tool<Refund>()("refund", {
+  description: "Refund one of the customer's orders.",
+  parameters: Schema.Struct({ orderId: Schema.String }),
+  success: Schema.Struct({ refunded: Schema.String }),
+  middleware: [Session],
+}) {}
+```
+
+A session of a process that mentions it is then started as a `Customer`. See [Delegation](/ai/delegation).
+
 ## Know which call is running
 
 `AI.ToolCall` is the call a handler is answering: its id, and the conversation it belongs to as the harness identifies it.
