@@ -10,7 +10,11 @@ import { envChanges, envHash } from "./internal/env.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface EnvironmentVariablesProps {
-  /** The deployment's URL. */
+  /**
+   * The deployment's URL. After a change to another deployment's URL, that
+   * deployment keeps every variable this resource didn't set there, and the
+   * old deployment keeps the variables it has.
+   */
   url: string;
   /** A deploy key or admin key with `deployment:env:view` and `deployment:env:write`. */
   token: Redacted.Redacted<string>;
@@ -24,6 +28,11 @@ export interface EnvironmentVariablesProps {
 }
 
 export interface EnvironmentVariablesAttributes {
+  /**
+   * The origin of the deployment the names were set on. State saved before
+   * this existed has none, and the `url` it was deployed with stands in.
+   */
+  url?: string;
   /** The names this resource set, which are the only ones it will delete. */
   managed: string[];
   /** Changes when any variable does. Keyed, so it reveals nothing about a value. */
@@ -54,6 +63,8 @@ export const EnvironmentVariables = Resource<EnvironmentVariables>("Convex.Envir
 const on = (url: string, token: Redacted.Redacted<string>) =>
   Effect.provide(fromDeployment({ url, token }));
 
+const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
+
 const plain = (env: EnvironmentVariablesProps["env"]) =>
   Object.fromEntries(
     Object.entries(env).map(([name, value]) => [
@@ -72,22 +83,27 @@ export const EnvironmentVariablesProvider = () =>
       read: Effect.fn(function* ({ output }) {
         return output;
       }),
-      reconcile: Effect.fn(function* ({ news, output, session }) {
+      reconcile: Effect.fn(function* ({ news, olds, output, session }) {
         const desired = plain(news.env);
+        const url = originOf(news.url);
 
         // Observe the deployment, never `olds`: someone may have changed a value.
         const { environmentVariables: observed } = yield* deployment
           .listEnvironmentVariables({})
           .pipe(on(news.url, news.token));
 
+        // Names set on another target are not ours here.
+        const target = output?.url ?? (olds && originOf(olds.url));
+        const managed = output !== undefined && target === url ? output.managed : [];
+
         // Sync
-        const changes = envChanges(observed, desired, output?.managed ?? []);
+        const changes = envChanges(observed, desired, managed);
         if (changes.length > 0) {
           yield* session.note(`Updating ${changes.length} environment variables...`);
           yield* deployment.updateEnvironmentVariables({ changes }).pipe(on(news.url, news.token));
         }
         const hash = yield* Effect.sync(() => envHash(desired, Redacted.value(news.token)));
-        return { managed: Object.keys(desired).toSorted(), hash };
+        return { url, managed: Object.keys(desired).toSorted(), hash };
       }),
       // Variables live on their deployment and go with it.
       list: () => Effect.succeed([]),
