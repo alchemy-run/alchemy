@@ -260,6 +260,9 @@ pub struct Function {
     pub params: Vec<Pattern>,
     pub body: Body,
     pub generator: bool,
+    /// What it was written as, as one number: two functions written the same are the same
+    /// number. Nothing where it was not written in the model's files.
+    pub written: u64,
 }
 
 pub enum Body {

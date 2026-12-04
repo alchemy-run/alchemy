@@ -348,6 +348,7 @@ pub fn of_each(names: &Names, rule: &Value, aggregates: &[Sym]) -> Option<(Sym, 
             *line,
         )),
         generator: false,
+        written: 0,
     };
     Some((
         *aggregate,

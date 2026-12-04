@@ -309,10 +309,27 @@ impl Lowering<'_> {
         } else {
             Body::Expr(self.expr(body))
         };
+        // What it was written as, less how it was spaced.
+        let written = {
+            use std::hash::{Hash, Hasher};
+            let (start, end) = (
+                node["start"].as_u64().unwrap_or(0) as usize,
+                node["end"].as_u64().unwrap_or(0) as usize,
+            );
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            match self.source.get(start..end) {
+                Some(text) if !text.is_empty() => {
+                    text.split_whitespace().for_each(|part| part.hash(&mut hasher));
+                    hasher.finish() | 1
+                }
+                _ => 0,
+            }
+        };
         Arc::new(Function {
             params,
             body,
             generator: node["generator"] == true,
+            written,
         })
     }
 

@@ -149,6 +149,9 @@ struct Run<'m> {
     /// What is taken of the parts of lists that are not known: each by what it is of, and
     /// the name the solver knows it by.
     unknown: Vec<(String, String)>,
+    /// What was made of each of an aggregate's other instances, by the name of the part:
+    /// the aggregate, and the function each instance was given to.
+    mapped: Vec<(String, Sym, S)>,
 }
 
 /// What is taken as holding while the rules of every aggregate are proved together.
@@ -163,6 +166,8 @@ struct Given {
     /// Which pair of instances a relation is asked of this time through. Each pair brings an
     /// instance of its own to choose, so all of them at once would be more ways than are followed.
     focus: usize,
+    /// The solver's program, for what has to be settled while a way is followed.
+    solver: String,
 }
 
 /// The place of a relation among what the solver is asked.
@@ -1424,6 +1429,43 @@ impl<'m> Run<'m> {
     }
 }
 
+/// What was settled of each function a list of instances was given to: whether what it
+/// makes of an instance is never below nothing. A function is the same one for as long as
+/// the engine runs, so each is settled once.
+static SETTLED: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether what a function makes of any instance of an aggregate is a number not below
+/// nothing: of any state the aggregate's proved rules allow.
+fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, function: &S) -> bool {
+    if let Some((_, known)) = SETTLED.lock().unwrap().iter().find(|(key, _)| key == named) {
+        return *known;
+    }
+    let mut queries = Vec::new();
+    let ran = ways(model, given, &mut queries, |run, queries| {
+        let Some(instance) = run.other(aggregate, &[])? else {
+            return Ok(());
+        };
+        // What it recorded is not known: a function that reads it is not settled here.
+        let mut fields = run.fields(&instance).ok_or(No::Unproved)?;
+        fields.push((
+            run.program.names.met("events"),
+            S::List(Arc::new(SList {
+                items: Vec::new(),
+                rests: vec!["what another recorded".to_string()],
+            })),
+        ));
+        let instance = S::Obj(Arc::new(SObj { class: None, fields }));
+        let made = run.call(function, vec![instance], 0)?;
+        let (term, _) = run.numeric(&made).ok_or(No::Unproved)?;
+        run.ask(0, Truth::Term(format!("(>= {term} 0)")), queries);
+        Ok(())
+    });
+    let settled =
+        ran.is_ok() && answers(&given.solver, &queries).is_some_and(|answered| answered.iter().all(|no| *no));
+    SETTLED.lock().unwrap().push((named.to_string(), settled));
+    settled
+}
+
 /// The place of a rule of the model among what the solver is asked.
 fn whole_of(at: usize) -> usize {
     usize::MAX / 8 + at
@@ -1605,6 +1647,26 @@ impl Run<'_> {
     /// What a function is, as part of the name of what it makes of a part that is not known.
     fn named(&self, function: &S) -> P<usize> {
         match function {
+            // Written the same, and reading nothing but what it is given and what the model's
+            // files declare, two functions are one: what each makes of a part that is not
+            // known is the same thing. A function that closed over anything is only itself.
+            S::Fn(inner, scope) if inner.written != 0 => {
+                let closed = free(inner).into_iter().any(|name| {
+                    let mut at = &scope.local;
+                    while let Some(local) = at {
+                        if local.name == name {
+                            return true;
+                        }
+                        at = &local.parent;
+                    }
+                    false
+                });
+                Ok(if closed {
+                    Arc::as_ptr(inner) as usize
+                } else {
+                    inner.written as usize
+                })
+            }
             S::Fn(inner, _) => Ok(Arc::as_ptr(inner) as usize),
             S::Val(Value::Fn(closure)) => Ok(Arc::as_ptr(&closure.function) as usize),
             S::Val(Value::Lib(inner)) => Ok(Arc::as_ptr(inner) as *const u8 as usize),
@@ -1664,6 +1726,24 @@ impl Run<'_> {
                     true => Vec::new(),
                     false => {
                         let named = self.named(&function)?;
+                        // A number made of each of an aggregate's other instances: what they
+                        // add up to can be said something of, from what is proved of each.
+                        if method == "map" {
+                            for rest in &list.rests {
+                                let of = self
+                                    .model
+                                    .aggregates
+                                    .iter()
+                                    .find(|one| self.program.names.text(one.name) == rest);
+                                if let Some(of) = of {
+                                    self.mapped.push((
+                                        format!("{rest}|{method}:{named}"),
+                                        of.name,
+                                        function.clone(),
+                                    ));
+                                }
+                            }
+                        }
                         list.rests
                             .iter()
                             .map(|rest| format!("{rest}|{method}:{named}"))
@@ -1758,8 +1838,21 @@ impl Run<'_> {
                     sum = self.binary(Binary::Add, sum, item.clone())?;
                 }
                 for rest in &list.rests {
-                    let rest = self.taken("sum", rest, "Real");
-                    sum = self.binary(Binary::Add, sum, S::Num(rest, false))?;
+                    let fresh = !self
+                        .unknown
+                        .iter()
+                        .any(|(known, _)| *known == format!("sum {rest}"));
+                    let name = self.taken("sum", rest, "Real");
+                    // Numbers none of which is below nothing come to no less than nothing.
+                    if fresh {
+                        let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
+                        if let Some((_, of, function)) = made {
+                            if none_below(self.model, &self.given, rest, of, &function) {
+                                self.path.push(format!("(>= {name} 0)"));
+                            }
+                        }
+                    }
+                    sum = self.binary(Binary::Add, sum, S::Num(name, false))?;
                 }
                 Ok(sum)
             }
@@ -1981,6 +2074,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         assumed: assumed.to_vec(),
         related: Vec::new(),
         focus: 0,
+        solver: solver.to_string(),
     };
     // A rule the engine does not run is no rule to take as holding: each is tried alone
     // first, and one that stops the run is left out.
@@ -2631,6 +2725,7 @@ fn every(
         given: given.clone(),
         more: false,
         unknown: Vec::new(),
+        mapped: Vec::new(),
     };
     let mut taken = 0usize;
     loop {
@@ -2641,6 +2736,7 @@ fn every(
         run.depth = 0;
         run.contexts.clear();
         run.unknown.clear();
+        run.mapped.clear();
         way(&mut run, queries)?;
         taken += 1;
         // The next way: the last choice with another to make takes it.
@@ -2771,6 +2867,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         given: Given::default(),
         more: false,
         unknown: Vec::new(),
+        mapped: Vec::new(),
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -2846,6 +2943,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             assumed: assumed.clone(),
             related: related.clone(),
             focus: 0,
+            solver: solver.to_string(),
         };
         for at in related.clone() {
             let mut more = Vec::new();

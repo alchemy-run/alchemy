@@ -750,8 +750,9 @@ it.effect(
         // one purse: what every other comes to is the same before and after, and cancels.
         PurseHoldsWhatCameIn: "proved",
         PurseClosedCount: "proved",
-        // True, and it takes knowing that no amount drawn is below nothing: not proved here.
-        PurseDrawsNoMoreThanFills: "checked",
+        // What was drawn is no more than what came in, because what every other purse holds
+        // comes to no less than nothing: each is proved to hold no less, so their sum is.
+        PurseDrawsNoMoreThanFills: "proved",
       });
       // It says one thing of every state, and a command breaks it: found, and not proved.
       const split = yield* Native.check(Split, {
