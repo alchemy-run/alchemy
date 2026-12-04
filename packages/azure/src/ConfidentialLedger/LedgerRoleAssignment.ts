@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import { orUndefinedIfNotFound } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
 import { ledgerEndpointOf, overLedgerTls } from "./internal.ts";
@@ -133,8 +134,26 @@ const toAttrs = (props: LedgerRoleAssignmentProps): LedgerRoleAssignment["Attrib
   role: props.role,
 });
 
-export const LedgerRoleAssignmentProvider = () =>
-  Provider.succeed(LedgerRoleAssignment, {
+export const LedgerRoleAssignmentProvider = () => {
+  // A ledger user's roles are one list that each assignment rewrites, so
+  // assignments of the same user change it one at a time. Two concurrent
+  // removals (Reader and Contributor on one Function's identity) otherwise
+  // undo each other's writes until both give up.
+  const users = new Map<string, Semaphore.Semaphore>();
+  const oneAtATime =
+    (ledger: string, principalId: string) =>
+    <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+      Effect.suspend(() => {
+        const key = `${ledger}/${principalId.toLowerCase()}`;
+        let lock = users.get(key);
+        if (lock === undefined) {
+          lock = Semaphore.makeUnsafe(1);
+          users.set(key, lock);
+        }
+        return lock.withPermits(1)(self);
+      });
+
+  return Provider.succeed(LedgerRoleAssignment, {
     stables: ["ledgerName", "principalId", "role"],
 
     diff: Effect.fn(function* ({ news, output }) {
@@ -188,7 +207,10 @@ export const LedgerRoleAssignmentProvider = () =>
         if (roles.includes(news.role)) return true;
         yield* client.addRoles(news.principalId, [news.role]);
         return false;
-      }).pipe(Effect.repeat({ ...converge, until: (done) => done }));
+      }).pipe(
+        Effect.repeat({ ...converge, until: (done) => done }),
+        oneAtATime(news.ledger, news.principalId),
+      );
       if (!ensured) {
         return yield* new LedgerRoleAssignmentNotConverged({
           ledger: news.ledger,
@@ -213,7 +235,10 @@ export const LedgerRoleAssignmentProvider = () =>
           roles.filter((role) => role !== output.role),
         );
         return false;
-      }).pipe(Effect.repeat({ ...converge, until: (done) => done }));
+      }).pipe(
+        Effect.repeat({ ...converge, until: (done) => done }),
+        oneAtATime(output.ledgerName, output.principalId),
+      );
       if (!removed) {
         return yield* new LedgerRoleAssignmentNotConverged({
           ledger: output.ledgerName,
@@ -223,3 +248,4 @@ export const LedgerRoleAssignmentProvider = () =>
       }
     }),
   });
+};
