@@ -3721,8 +3721,9 @@ export const LiveWorkerProvider = () =>
         // this script owns (with its storage backend), the destination of a
         // transfer checks the source still hosts the class, and the former
         // host checks whether a to-be-deleted class was already transferred
-        // away. Dispatch-namespace user workers keep the legacy `migrations`
-        // flow — their namespaces don't surface on the account-level list.
+        // away. A dispatch-namespace user Worker's namespaces are on the same
+        // list, marked with their dispatch namespace, which
+        // `listDurableObjectNamespaces` filters by.
         const mayTransferIn = currentDoBindings.some(
           (binding) =>
             !oldDoClassNameByLogicalId[binding.logicalId] && binding.transferredFrom !== undefined,
@@ -4320,11 +4321,44 @@ export const LiveWorkerProvider = () =>
           expectedDurableObjectClassNames,
           dispatchNamespace,
         );
+        // Cloudflare keeps a secret binding that a script upload omits, even
+        // with an empty `keep_bindings`, so a secret dropped from `env` would
+        // stay bound. Delete the secrets an earlier deploy uploaded and this
+        // one did not; secrets set outside Alchemy (`wrangler secret put`,
+        // the dashboard) are left alone. State written before `secretNames`
+        // existed falls back to the previous `env`. Deletes run only after a
+        // full upload: each one deploys a new version at 100%, which would
+        // end a gradual rollout, so a rollout keeps owning the removed names.
+        const uploadedSecretNames = getSecretNames(metadata.bindings);
+        const previousSecretNames =
+          output?.secretNames ??
+          Object.entries(olds?.env ?? {}).flatMap(([key, value]) =>
+            secretTextFromEnvValue(value) === undefined ? [] : [key],
+          );
+        const removedSecretNames = previousSecretNames.filter(
+          (secretName) => !uploadedSecretNames.includes(secretName),
+        );
         // Workers for Platforms user workers are invoked via dynamic dispatch,
         // never routed directly — they have no workers.dev subdomain, custom
         // domains, zone routes, or cron triggers. Skip all of that
         // reconciliation.
         if (dispatchNamespace) {
+          // The same holds for a dispatch-namespace upload: delete the
+          // secrets an earlier deploy uploaded and this one did not, through
+          // the namespace's own secret endpoint.
+          const liveSecretNames = getSecretNames(settings.bindings);
+          for (const secretName of removedSecretNames) {
+            if (!liveSecretNames.includes(secretName)) continue;
+            yield* session.note(`Deleting removed secret ${secretName} ...`, { kind: "status" });
+            yield* wfp
+              .deleteDispatchNamespaceScriptSecret({
+                accountId,
+                dispatchNamespace,
+                scriptName: name,
+                secretName,
+              })
+              .pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
+          }
           return {
             workerId:
               worker.tag ??
@@ -4349,26 +4383,10 @@ export const LiveWorkerProvider = () =>
             // The settings read endpoint doesn't expose
             // `streaming_tail_consumers`; record what this deploy uploaded.
             streamingTailConsumers,
+            secretNames: uploadedSecretNames,
             hash,
           } satisfies Worker["Attributes"];
         }
-        // Cloudflare keeps a secret binding that a script upload omits, even
-        // with an empty `keep_bindings`, so a secret dropped from `env` would
-        // stay bound. Delete the secrets an earlier deploy uploaded and this
-        // one did not; secrets set outside Alchemy (`wrangler secret put`,
-        // the dashboard) are left alone. State written before `secretNames`
-        // existed falls back to the previous `env`. Deletes run only after a
-        // full upload: each one deploys a new version at 100%, which would
-        // end a gradual rollout, so a rollout keeps owning the removed names.
-        const uploadedSecretNames = getSecretNames(metadata.bindings);
-        const previousSecretNames =
-          output?.secretNames ??
-          Object.entries(olds?.env ?? {}).flatMap(([key, value]) =>
-            secretTextFromEnvValue(value) === undefined ? [] : [key],
-          );
-        const removedSecretNames = previousSecretNames.filter(
-          (secretName) => !uploadedSecretNames.includes(secretName),
-        );
         if (versionId === undefined) {
           const liveSecretNames = getSecretNames(settings.bindings);
           for (const secretName of removedSecretNames) {
@@ -5560,6 +5578,9 @@ export const LiveWorkerProvider = () =>
                 // `streaming_tail_consumers` field. Carry the last deployed
                 // value forward like other provider-managed caches.
                 streamingTailConsumers: output?.streamingTailConsumers,
+                // Which secrets Alchemy uploaded is provider-managed state: the
+                // live list also holds secrets set outside Alchemy.
+                secretNames: output?.secretNames,
                 // The bundle hash is computed locally during deployment and
                 // cannot be reconstructed from Cloudflare's read APIs.
                 hash: output?.hash,
