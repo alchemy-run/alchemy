@@ -491,7 +491,10 @@ export const host = (
           }
         }
         if (!def.paged) return yield* implementation.handle(input, undefined);
-        const size = take === undefined ? fallback : Math.min(max, Math.max(1, Math.floor(take)));
+        const size =
+          take === undefined || Number.isNaN(take)
+            ? fallback
+            : Math.min(max, Math.max(1, Math.floor(take)));
         const page = (yield* implementation.handle(input, {
           after,
           take: size,

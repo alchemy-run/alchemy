@@ -15,12 +15,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { aliasFunction, AliasFunction } from "./fixtures/alias-handler.ts";
+import CorsFunctionLive, { allowedOrigin, CorsFunction } from "./fixtures/cors-handler.ts";
 import { TestFunction, TestFunctionLive } from "./handler.ts";
 import StreamingFunctionLive, { StreamingFunction } from "./streaming-handler.ts";
 
@@ -1058,6 +1060,68 @@ test.provider(
 
       yield* stack.destroy();
       yield* assertFunctionDeleted(deployed.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
+);
+
+// `HttpRouter.cors` answers the preflight itself, and adds its headers to
+// every other response through a pre-response handler, which only a request
+// root runs (#4079).
+test.provider(
+  "HttpRouter.cors adds its headers to GET, POST, 404 and 500 Function URL responses",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { functionName, functionUrl } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* CorsFunction;
+        }).pipe(Effect.provide(CorsFunctionLive)),
+      );
+      const base = functionUrl!.replace(/\/$/, "");
+
+      // Send `request` from the allowed origin, retrying until the fresh
+      // Function URL serves `status`.
+      const send = (request: HttpClientRequest.HttpClientRequest, status: number) =>
+        HttpClient.execute(request.pipe(HttpClientRequest.setHeader("origin", allowedOrigin))).pipe(
+          Effect.flatMap((response) =>
+            response.status === status
+              ? Effect.succeed(response)
+              : Effect.fail(new Error(`Expected ${status}, got ${response.status}`)),
+          ),
+          Effect.retry({
+            schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+          }),
+        );
+
+      const preflight = yield* send(
+        HttpClientRequest.make("OPTIONS")(`${base}/echo`).pipe(
+          HttpClientRequest.setHeader("access-control-request-method", "POST"),
+        ),
+        204,
+      );
+      expect(preflight.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+
+      const get = yield* send(HttpClientRequest.get(`${base}/hello`), 200);
+      expect(yield* get.text).toBe("hello");
+      const post = yield* send(
+        HttpClientRequest.post(`${base}/echo`).pipe(HttpClientRequest.bodyText("ping")),
+        200,
+      );
+      expect(yield* post.json).toEqual({ body: "ping" });
+      const missing = yield* send(HttpClientRequest.get(`${base}/missing`), 404);
+      const failed = yield* send(HttpClientRequest.get(`${base}/boom`), 500);
+
+      for (const response of [get, post, missing, failed]) {
+        expect(response.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+        expect(response.headers["access-control-allow-credentials"]).toBe("true");
+      }
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(functionName);
     }).pipe(
       Effect.tap(() => stack.destroy()),
       Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
