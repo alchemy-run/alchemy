@@ -55,8 +55,11 @@ struct Task {
 struct Again {
     /// The saga's step, or the whole of a policy's handler.
     step: Option<Arc<str>>,
-    took: Vec<Option<(Sym, Arc<str>)>>,
+    took: Took,
 }
+
+/// Which instance took each command something sent, in order: none for one that was refused.
+type Took = Vec<Option<(Sym, Arc<str>)>>;
 
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 struct State {
@@ -159,7 +162,7 @@ struct Step<'m> {
     /// The step that was run again has ended: from here on the run is as any other.
     settled: bool,
     /// A step that ended in this one, to run again: where it began, its name, and what it took.
-    redo: Option<(usize, Arc<str>, Vec<Option<(Sym, Arc<str>)>>)>,
+    redo: Option<(usize, Arc<str>, Took)>,
 }
 
 impl Step<'_> {
@@ -1133,7 +1136,7 @@ const PART: usize = 16_384;
 /// How one step of a reaction ended.
 enum Stepped {
     /// The model it left, and the one it left where a step of a saga runs again.
-    Moved(State, Option<State>),
+    Moved(Box<State>, Option<Box<State>>),
     /// It called an external system for the first time: this many answers to try.
     Choose(usize),
     Unread(Stop),
@@ -1294,7 +1297,7 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
         }
         Err(stop) => return Stepped::Unread(stop),
     }
-    Stepped::Moved(next, other)
+    Stepped::Moved(Box::new(next), other.map(Box::new))
 }
 
 /// A model, as two numbers: two models are taken for the same when both agree. A search
@@ -1397,11 +1400,11 @@ impl Search<'_> {
                 afresh();
                 match step(model, state, index, &choices) {
                     Stepped::Moved(next, other) => {
-                        out.next.push((next, Arc::from(format!("  ↳ {name}")), false));
+                        out.next.push((*next, Arc::from(format!("  ↳ {name}")), false));
                         taken(&mut out);
                         if let Some(other) = other {
                             let label = format!("  ↳ {name}, which stops before what its step gave is kept");
-                            out.next.push((other, Arc::from(label), false));
+                            out.next.push((*other, Arc::from(label), false));
                         }
                     }
                     Stepped::Choose(of) => trying.extend((0..of as u32).map(|picked| {
