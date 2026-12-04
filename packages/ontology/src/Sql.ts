@@ -221,6 +221,32 @@ export const executorOf = (sql: SqlClient, dialect: Dialect): Executor => ({
           ),
 });
 
+/**
+ * How a setup statement is written for the database at hand. Aurora DSQL
+ * speaks Postgres and makes an index only in the background, which it has
+ * its own words for; it is known by its table of those jobs.
+ *
+ * @internal
+ */
+export const setupFor = (
+  dialect: Dialect,
+  run: (text: string) => Effect.Effect<ReadonlyArray<Row>, StoreError>,
+): Effect.Effect<(statement: string) => string, StoreError> =>
+  dialect !== "postgres"
+    ? Effect.succeed((statement) => statement)
+    : Effect.map(
+        run(
+          `SELECT 1 AS dsql FROM information_schema.tables WHERE table_schema = 'sys' AND table_name = 'jobs'`,
+        ),
+        (rows) => (statement) =>
+          rows.length === 0
+            ? statement
+            : statement.replace(
+                /^CREATE INDEX IF NOT EXISTS /,
+                "CREATE INDEX ASYNC IF NOT EXISTS ",
+              ),
+      );
+
 /** @internal */
 export const make = Effect.fn(function* (
   compiled: Compiled,
@@ -242,9 +268,14 @@ export const make = Effect.fn(function* (
     !withSetup
       ? Effect.void
       : keeping !== undefined
-        ? Effect.forEach(keeping.setup, run, { discard: true })
+        ? Effect.flatMap(setupFor(dialect, run), (written) =>
+            Effect.forEach(keeping.setup, (statement) => run(written(statement)), {
+              discard: true,
+            }),
+          )
         : Effect.gen(function* () {
-            for (const statement of statements(compiled)) yield* run(statement);
+            const written = yield* setupFor(dialect, run);
+            for (const statement of statements(compiled)) yield* run(written(statement));
             for (const table of compiled.tables) {
               const named = `'${table.name.replaceAll("'", "''")}'`;
               const present =

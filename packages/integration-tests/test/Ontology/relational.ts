@@ -1,7 +1,11 @@
 import * as Lake from "@alchemy.run/ontology/Lake";
 import * as OntologySql from "@alchemy.run/ontology/Sql";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import { SqlClient } from "effect/sql/SqlClient";
 import { storeCases } from "./storeCases.ts";
 
@@ -104,3 +108,34 @@ export const runCases: Effect.Effect<ReadonlyArray<string>, never, SqlClient> = 
     return failed;
   },
 );
+
+class NotReady extends Data.TaggedError("NotReady")<{ readonly message: string }> {}
+
+// A fresh URL takes a moment to serve.
+export const json = (url: string) =>
+  HttpClient.execute(HttpClientRequest.get(url)).pipe(
+    Effect.flatMap((response) =>
+      response.status === 200
+        ? response.json
+        : Effect.flatMap(response.text, (body) =>
+            Effect.fail(new NotReady({ message: `${response.status}: ${body.slice(0, 2000)}` })),
+          ),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "NotReady",
+      schedule: Schedule.spaced("3 seconds"),
+      times: 8,
+    }),
+  );
+
+/** Every case a deployed fixture runs under `path`, and which of them failed. */
+export const failuresOf = (url: string, path: string) =>
+  Effect.gen(function* () {
+    const { cases } = (yield* json(url)) as { readonly cases: number };
+    const failed: Array<string> = [];
+    for (let n = 0; n < cases; n++) {
+      const outcome = (yield* json(`${url}${path}/${n}`)) as unknown as Outcome;
+      if (outcome.failed !== undefined) failed.push(`${outcome.name}: ${outcome.failed}`);
+    }
+    return failed;
+  });

@@ -27,7 +27,7 @@ import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { type NamedClass, type NamedProperty, termOf } from "./Expression.ts";
 import type { FactsProjection } from "./Facts.ts";
-import { dialectOf, type Executor, executorOf, make, NotCompilable } from "./Sql.ts";
+import { dialectOf, type Executor, executorOf, make, NotCompilable, setupFor } from "./Sql.ts";
 import {
   columnType,
   compile,
@@ -758,9 +758,15 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
         options,
       );
       const setup = yield* Effect.cached(
-        Effect.forEach(createTable, (statement) => sql.unsafe(render(statement, dialect)), {
-          discard: true,
-        }).pipe(Effect.mapError(refused)),
+        Effect.flatMap(setupFor(dialect, executorOf(sql, dialect).run), (written) =>
+          Effect.forEach(
+            createTable,
+            (statement) => sql.unsafe(render(written(statement), dialect)),
+            {
+              discard: true,
+            },
+          ),
+        ).pipe(Effect.mapError(refused)),
       );
       return {
         write: Effect.fn(function* (rows: ReadonlyArray<Row>) {
