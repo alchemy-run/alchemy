@@ -47,7 +47,7 @@ import {
   runtimeClaim,
 } from "../DurableObjects.ts";
 import type { Platform, Subscription } from "../Platform.ts";
-import { type Retention, sweep } from "./internal.ts";
+import { type Retention, sweep, sweptRows } from "./internal.ts";
 
 export type { Retention } from "./internal.ts";
 
@@ -463,6 +463,7 @@ export const layerEntities = (
             // it, and its runners sweep them there. The Durable Object pool
             // has none: each instance prunes its own storage.
             if (Option.isSome(runner.database)) {
+              yield* runner.sweeps(sweptRows(options.retention));
               // Each runner sweeps on its own; a sweep that fails runs at the next interval.
               yield* Effect.forkScoped(
                 Effect.flatMap(runner.database.value, (client) =>

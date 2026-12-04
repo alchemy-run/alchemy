@@ -26,6 +26,37 @@ export const VERSION_KEY = "~version";
 /** Rows an instance reads when it starts: an object this small is then all in memory. */
 const PRELOAD_ROWS = 128;
 
+/**
+ * How long an instance answers from memory without asking the database
+ * whether the object is still at its version. Well inside the time a
+ * runner's shard locks last, so an instance that still answers from memory
+ * is one no other runner has taken over.
+ */
+const CONFIRM_MILLIS = 5_000;
+
+/**
+ * Rows something other than the instance deletes from the database: those
+ * under `prefix`, once they are `afterMillis` old. An instance reads such a
+ * row again past that age, and not from memory.
+ */
+export interface Swept {
+  readonly prefix: string;
+  readonly afterMillis: number;
+}
+
+/** Options for {@link objectStorage}. */
+export interface ObjectStorageOptions {
+  /** The rows a sweep deletes behind the instance, read when one is looked at. */
+  readonly swept?: () => ReadonlyArray<Swept>;
+}
+
+interface Row {
+  readonly key: string;
+  readonly value: string;
+  /** When it was last written; `null` for a row from before rows kept it. */
+  readonly at: string | number | null;
+}
+
 /** What an instance keeps in memory at most, in characters of keys and values. */
 const CACHE_CHARACTERS = 4 * 1024 * 1024;
 
@@ -227,18 +258,48 @@ const makeCache = () => {
  * too. So every commit also moves the object's version on from the one the
  * instance last saw, and writes nothing when another instance moved it
  * first: it fails with {@link ObjectFenced}, and the instance reads the
- * object again.
+ * object again. An instance that has not committed for
+ * `CONFIRM_MILLIS` asks the database for the version before it answers
+ * anything, so one that was overtaken while it stalled answers nothing
+ * from what it had in memory.
  */
 export const objectStorage = (
   sql: SqlClient,
   object: string,
   gate: InputGateShape,
+  options: ObjectStorageOptions = {},
 ): ObjectStorage => {
   const table = sql(TABLE);
   const cache = makeCache();
   /** The object's version as this instance last saw it; `undefined` before its first commit. */
   let version: string | undefined;
   let started = false;
+  /** When the database last said the object was at `version`, and the time now. */
+  let confirmed = 0;
+  let now = 0;
+  /** When each row a sweep may delete was written. */
+  const ages = new Map<string, number>();
+  const sweptAfter = (key: string) => {
+    for (const { prefix, afterMillis } of options.swept?.() ?? []) {
+      if (key.startsWith(prefix)) return afterMillis;
+    }
+    return undefined;
+  };
+  const keep = (key: string, value: string, at: number) => {
+    cache.set(key, value);
+    if (sweptAfter(key) !== undefined) ages.set(key, at);
+  };
+  const drop = (key: string) => {
+    cache.remove(key);
+    ages.delete(key);
+  };
+  /** Whether a sweep may have deleted the row at `key` since the instance read it. */
+  const maybeSwept = (key: string) => {
+    const at = ages.get(key);
+    const afterMillis = at === undefined ? undefined : sweptAfter(key);
+    return afterMillis !== undefined && now - at! >= afterMillis;
+  };
+  const writtenAt = (row: Row) => (row.at === null ? now : Number(row.at));
   /** What the open transaction wrote: a value, or `null` for a delete. */
   let writing: Map<string, string | null> | undefined;
   // One operation at a time: fibers of one call share the gate.
@@ -248,41 +309,61 @@ export const objectStorage = (
 
   const forget = () => {
     cache.clear();
+    ages.clear();
     version = undefined;
     started = false;
   };
+  const fenced = Effect.suspend(() => {
+    forget();
+    return Effect.die(
+      new ObjectFenced({
+        message: `Another instance of ${object} committed since this one read it.`,
+      }),
+    );
+  });
 
-  /** Read the object's version and its last rows. */
-  const start = Effect.suspend(() =>
-    started
-      ? Effect.void
-      : sql<{ key: string; value: string }>`SELECT key, value FROM ${table}
-          WHERE object = ${object} AND key = ${VERSION_KEY}
-          UNION ALL
-          (SELECT key, value FROM ${table}
-            WHERE object = ${object} AND key <> ${VERSION_KEY}
-            ORDER BY key DESC LIMIT ${PRELOAD_ROWS})`.pipe(
-          Effect.map((rows) => {
-            cache.clear();
-            version = undefined;
-            const read: Array<[string, string]> = [];
-            for (const row of rows) {
-              if (row.key === VERSION_KEY) version = row.value;
-              else read.push([row.key, row.value]);
-            }
-            cache.read(
-              { from: read.length < PRELOAD_ROWS ? "" : read[read.length - 1]![0], to: undefined },
-              read,
-            );
-            started = true;
-          }),
-        ),
-  );
+  /**
+   * Read the object's version and its last rows; or, on an instance that
+   * has them, make sure the version is one the database confirmed lately.
+   */
+  const start = Effect.gen(function* () {
+    now = yield* Clock.currentTimeMillis;
+    if (started) {
+      if (now - confirmed <= CONFIRM_MILLIS && now >= confirmed) return;
+      const [row] = yield* sql<{ value: string }>`SELECT value FROM ${table}
+        WHERE object = ${object} AND key = ${VERSION_KEY}`;
+      if (row?.value !== version) return yield* fenced;
+      confirmed = now;
+      return;
+    }
+    const rows = yield* sql<Row>`SELECT key, value, at FROM ${table}
+      WHERE object = ${object} AND key = ${VERSION_KEY}
+      UNION ALL
+      (SELECT key, value, at FROM ${table}
+        WHERE object = ${object} AND key <> ${VERSION_KEY}
+        ORDER BY key DESC LIMIT ${PRELOAD_ROWS})`;
+    cache.clear();
+    ages.clear();
+    version = undefined;
+    const read: Array<[string, string]> = [];
+    for (const row of rows) {
+      if (row.key === VERSION_KEY) version = row.value;
+      else read.push([row.key, row.value]);
+    }
+    cache.read(
+      { from: read.length < PRELOAD_ROWS ? "" : read[read.length - 1]![0], to: undefined },
+      read,
+    );
+    for (const row of rows) if (row.key !== VERSION_KEY) keep(row.key, row.value, writtenAt(row));
+    started = true;
+    confirmed = now;
+  });
 
   /** The row at `key` as the open transaction left it, then as the instance knows it. */
   const known = (key: string) => {
     const written = writing?.get(key);
-    return written !== undefined ? written : cache.get(key);
+    if (written !== undefined) return written;
+    return maybeSwept(key) ? undefined : cache.get(key);
   };
 
   /** Read the rows at `keys` that aren't known. */
@@ -290,14 +371,14 @@ export const objectStorage = (
     Effect.suspend(() => {
       const unknown = keys.filter((key) => known(key) === undefined);
       if (unknown.length === 0) return Effect.void;
-      return sql<{ key: string; value: string }>`SELECT key, value FROM ${table}
+      return sql<Row>`SELECT key, value, at FROM ${table}
         WHERE object = ${object} AND ${sql.in("key", unknown)}`.pipe(
         Effect.map((rows) => {
-          const found = new Map(rows.map((row) => [row.key, row.value]));
+          const found = new Map(rows.map((row) => [row.key, row]));
           for (const key of unknown) {
-            const value = found.get(key);
-            if (value === undefined) cache.remove(key);
-            else cache.set(key, value);
+            const row = found.get(key);
+            if (row === undefined) drop(key);
+            else keep(key, row.value, writtenAt(row));
           }
         }),
       );
@@ -341,18 +422,12 @@ export const objectStorage = (
         // The statement may have committed: what is in memory can't be trusted.
         Effect.tapCause(() => Effect.sync(forget)),
       );
-      if (fence?.held !== 1) {
-        forget();
-        return yield* Effect.die(
-          new ObjectFenced({
-            message: `Another instance of ${object} committed since this one read it.`,
-          }),
-        );
-      }
+      if (fence?.held !== 1) return yield* fenced;
       version = next;
+      confirmed = at;
       for (const [key, value] of writes) {
-        if (value === null) cache.remove(key);
-        else cache.set(key, value);
+        if (value === null) drop(key);
+        else keep(key, value, at);
       }
       cache.trim();
     });
@@ -365,11 +440,11 @@ export const objectStorage = (
       return Effect.void;
     });
 
-  const list = (options: ListOptions) =>
+  const list = (query: ListOptions) =>
     Effect.gen(function* () {
       yield* start;
-      const limit = options.limit === undefined ? undefined : Math.max(0, options.limit | 0);
-      const range = rangeOf(options);
+      const limit = query.limit === undefined ? undefined : Math.max(0, query.limit | 0);
+      const range = rangeOf(query);
       if (limit === 0 || (range !== undefined && isEmpty(range))) return [];
       // What the open transaction wrote in the range: over the rows read, and not instead.
       const written =
@@ -377,45 +452,49 @@ export const objectStorage = (
           ? []
           : [...writing].filter(([key]) =>
               range === undefined
-                ? (!options.prefix || key.startsWith(options.prefix)) &&
-                  (options.start === undefined || compare(key, options.start) >= 0) &&
-                  (options.startAfter === undefined || compare(key, options.startAfter) > 0) &&
-                  (options.end === undefined || compare(key, options.end) < 0)
+                ? (!query.prefix || key.startsWith(query.prefix)) &&
+                  (query.start === undefined || compare(key, query.start) >= 0) &&
+                  (query.startAfter === undefined || compare(key, query.startAfter) > 0) &&
+                  (query.end === undefined || compare(key, query.end) < 0)
                 : within(key, range),
             );
-      let rows: Array<[string, string]>;
+      let rows: Array<[string, string]> | undefined;
       if (range !== undefined && cache.covers(range)) {
         rows = cache.list(
           range,
           limit === undefined || written.length > 0
             ? undefined
-            : { limit, reverse: options.reverse === true },
+            : { limit, reverse: query.reverse === true },
         );
-      } else {
+        // A row a sweep may have deleted: the database says which are left.
+        if (rows.some(([key]) => maybeSwept(key))) rows = undefined;
+      }
+      if (rows === undefined) {
         // Each key written may hide one row read: read that many more.
         const take = limit === undefined ? undefined : limit + written.length;
-        const read = yield* sql<{ key: string; value: string }>`SELECT key, value FROM ${table}
+        const read = yield* sql<Row>`SELECT key, value, at FROM ${table}
           WHERE object = ${object} AND key <> ${VERSION_KEY}
-          ${options.prefix ? sql`AND starts_with(key, ${options.prefix})` : sql``}
-          ${options.start !== undefined ? sql`AND key >= ${options.start}` : sql``}
-          ${options.startAfter !== undefined ? sql`AND key > ${options.startAfter}` : sql``}
-          ${options.end !== undefined ? sql`AND key < ${options.end}` : sql``}
-          ${options.reverse ? sql`ORDER BY key DESC` : sql`ORDER BY key`}
+          ${query.prefix ? sql`AND starts_with(key, ${query.prefix})` : sql``}
+          ${query.start !== undefined ? sql`AND key >= ${query.start}` : sql``}
+          ${query.startAfter !== undefined ? sql`AND key > ${query.startAfter}` : sql``}
+          ${query.end !== undefined ? sql`AND key < ${query.end}` : sql``}
+          ${query.reverse ? sql`ORDER BY key DESC` : sql`ORDER BY key`}
           ${take !== undefined ? sql`LIMIT ${take}` : sql``}`;
         rows = read.map((row) => [row.key, row.value]);
         if (range === undefined) {
-          for (const [key, value] of rows) cache.set(key, value);
+          // Nothing to say of the keys between them.
         } else if (take === undefined || rows.length < take) {
           cache.read(range, rows);
         } else {
           // Cut short: whole only as far as the last row read.
           const last = rows[rows.length - 1]![0];
           cache.read(
-            options.reverse ? { from: last, to: range.to } : { from: range.from, to: after(last) },
+            query.reverse ? { from: last, to: range.to } : { from: range.from, to: after(last) },
             rows,
           );
         }
-        if (options.reverse) rows.reverse();
+        for (const row of read) keep(row.key, row.value, writtenAt(row));
+        if (query.reverse) rows.reverse();
       }
       if (written.length > 0) {
         const merged = new Map(rows);
@@ -425,7 +504,7 @@ export const objectStorage = (
         }
         rows = [...merged].sort(([a], [b]) => compare(a, b));
       }
-      if (options.reverse) rows.reverse();
+      if (query.reverse) rows.reverse();
       cache.trim();
       return limit === undefined ? rows : rows.slice(0, limit);
     });
@@ -461,10 +540,10 @@ export const objectStorage = (
           return typeof keyOrKeys === "string" ? there.length > 0 : there.length;
         }),
       )) as ObjectStorage["delete"],
-    list: <T>(options: ListOptions = {}) =>
+    list: <T>(query: ListOptions = {}) =>
       run(
         Effect.map(
-          list(options),
+          list(query),
           (rows) => new Map(rows.map(([key, value]) => [key, decode<T>(value)])),
         ),
       ),

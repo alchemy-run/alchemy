@@ -59,7 +59,7 @@ import {
   RunnerHost,
   SOCKET_HEADER,
 } from "./Host.ts";
-import { migrate, objectStorage } from "./internal/ObjectStorage.ts";
+import { migrate, objectStorage, type Swept } from "./internal/ObjectStorage.ts";
 import type { PoolLayer } from "./Pool.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -67,6 +67,8 @@ export {
   migrate,
   ObjectFenced,
   objectStorage,
+  type ObjectStorageOptions,
+  type Swept,
   TABLE,
   VERSION_KEY,
 } from "./internal/ObjectStorage.ts";
@@ -265,6 +267,12 @@ export class ClusterObjects extends Context.Service<
            * each instance keeps its rows in its own storage.
            */
           readonly database: Option.Option<Effect.Effect<SqlClient>>;
+          /**
+           * Say which of the objects' rows a sweep deletes from the
+           * database, and how old: an instance keeps its rows in memory,
+           * and reads these again once they are that old.
+           */
+          readonly sweeps: (rows: ReadonlyArray<Swept>) => Effect.Effect<void>;
         }
       | undefined;
   }
@@ -331,6 +339,8 @@ export const layerObjectHost = <PoolReq>(
           .CLUSTER_SHARD_GROUPS ?? "default";
       const objects = entity(name).annotate(ClusterSchema.ShardGroup, shardGroup);
       const classes = new Map<string, ObjectImpl>();
+      /** The rows something sweeps from the database behind the instances. */
+      const swept: Array<Swept> = [];
       // The runner's own client to the cluster's database, once it has
       // joined. Storage commits one statement at a time, so it never holds
       // a connection the cluster's own work waits for.
@@ -385,7 +395,7 @@ export const layerObjectHost = <PoolReq>(
           : yield* Effect.map(sql, (client) => {
               const object = `${name}/${id}`;
               return [
-                objectStorage(client, object, gate),
+                objectStorage(client, object, gate, { swept: () => swept }),
                 { kind: "postgres", sql: client, object } as const,
               ] as const;
             });
@@ -686,6 +696,7 @@ export const layerObjectHost = <PoolReq>(
             joined: Deferred.await(joined),
             onJoin: (effect) => Effect.sync(() => void joining.push(effect)),
             database: Option.map(database, () => sql),
+            sweeps: (rows) => Effect.sync(() => void swept.push(...rows)),
           },
         );
       }

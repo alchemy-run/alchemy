@@ -394,6 +394,59 @@ describe.sequential(
     );
 
     test(
+      "an instance that has not committed for a while asks before it answers from memory",
+      Effect.gen(function* () {
+        const object = fresh("idle");
+        const first = yield* storageOf(object);
+        yield* first.put({ count: 1, "outbox:1": "staged" });
+        // Answered from memory while the database confirmed its version lately.
+        expect(yield* statements(first.get("count"))).toBe(0);
+        // It stalls past its shard lock; the object's next runner commits.
+        const second = yield* storageOf(object);
+        yield* second.put({ count: 2, "outbox:2": "staged by the next runner" });
+        yield* Effect.sleep("6 seconds");
+        // Resumed, it reads nothing from what it had: the call fails,
+        const read = yield* Effect.exit(first.list({ prefix: "outbox:" }));
+        expect(Exit.isFailure(read) && Predicate.isTagged(Cause.squash(read.cause), FENCED)).toBe(
+          true,
+        );
+        // and run again, reads what the other committed.
+        expect([...(yield* first.list({ prefix: "outbox:" })).keys()]).toEqual([
+          "outbox:1",
+          "outbox:2",
+        ]);
+        expect(yield* first.get("count")).toBe(2);
+        // An instance nothing overtook asks once, in one statement, and goes on.
+        yield* Effect.sleep("6 seconds");
+        expect(yield* statements(Effect.andThen(first.get("count"), first.get("outbox:1")))).toBe(
+          1,
+        );
+      }).pipe(Effect.provide(Database)),
+      { timeout: 60_000 },
+    );
+
+    test(
+      "an instance reads a row again once a sweep may have deleted it",
+      Effect.gen(function* () {
+        const object = fresh("swept");
+        const sql = yield* SqlClient;
+        const storage = objectStorage(sql, object, yield* makeInputGate, {
+          swept: () => [{ prefix: "receipt:", afterMillis: 1_000 }],
+        });
+        yield* storage.put({ "receipt:c-1": "accepted", "receipt:c-2": "accepted", state: 1 });
+        expect(yield* statements(storage.get("receipt:c-1"))).toBe(0);
+        yield* Effect.sleep("1500 millis");
+        // The sweep, on another runner.
+        yield* sql`DELETE FROM ${sql(TABLE)} WHERE object = ${object} AND key = 'receipt:c-1'`;
+        expect(yield* storage.get("receipt:c-1")).toBeUndefined();
+        expect([...(yield* storage.list({ prefix: "receipt:" })).keys()]).toEqual(["receipt:c-2"]);
+        // Rows no sweep deletes are still answered from memory.
+        expect(yield* statements(storage.get("state"))).toBe(0);
+      }).pipe(Effect.provide(Database)),
+      { timeout: 60_000 },
+    );
+
+    test(
       "an instance lists what a new one reads from the database, whatever it has in memory",
       Effect.gen(function* () {
         const object = fresh("lists");
