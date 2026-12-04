@@ -49,7 +49,9 @@ const Stack = Alchemy.Stack(
 // free read, a free Job Router write, or an unanswered call) + a Flex
 // Consumption app; ~5 min deploy.
 const stack = beforeAll(deploy(Stack), { timeout: 900_000 });
-afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
+// Destroying the Function and its Communication resources runs past the
+// default two-minute hook timeout.
+afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 900_000 });
 
 /** Azure credentials and environment for out-of-band checks as the deployer. */
 const azure = Layer.mergeAll(Azure.environmentFromAuthProvider(), Azure.fromAuthProvider()).pipe(

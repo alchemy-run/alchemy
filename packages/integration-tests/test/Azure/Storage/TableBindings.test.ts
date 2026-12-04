@@ -537,7 +537,8 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       })
       .pipe(
         Effect.map((page) => page.value.length),
-        Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (n) => n === 0, times: 12 }),
+        // The role-assignment list trails deletes by minutes.
+        Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (n) => n === 0, times: 60 }),
       );
     expect(remaining).toEqual(0);
     expect(new Set(customRoles).size).toEqual(8);
