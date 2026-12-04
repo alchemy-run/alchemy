@@ -5,7 +5,9 @@
  * is all that a case reads.
  *
  * Told `Refuse.`, the model fails with an error that is not tried again;
- * told `Overloaded.`, with one that is, every time.
+ * told `Overloaded.`, with one that is, every time. Told `Cut short.` it
+ * runs out of the tokens an answer may have, and told `Decline.` it will
+ * not answer.
  *
  * - `GET /send/:key?text=&id=` gives the session a message, without waiting
  * - `GET /state/:key` reads where it stands and its transcript, from outside its object
@@ -15,6 +17,7 @@
  * - `GET /tail/:key` serves only its last two items first
  * - `GET /guarded/:key` serves it to pages of one origin
  * - `GET /pack/:key` serves a session of a model whose context is nearly full
+ * - `GET /packed/:key` reads where that session stands
  */
 import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
@@ -46,6 +49,15 @@ const failure = (description: string) =>
     method: "streamText",
     reason: AiError.UnknownError.make({ description }),
   });
+
+/** One answer, ended as the model says it ended. */
+const said = (text: string, reason: Response.FinishReason) =>
+  parts(
+    { type: "text-start", id: "said" },
+    { type: "text-delta", id: "said", delta: text },
+    { type: "text-end", id: "said" },
+    { type: "finish", reason, usage },
+  );
 
 const parts = (...parts: Array<Response.StreamPartEncoded>) => Stream.fromIterable(parts);
 const pause = Stream.fromEffectDrain(Effect.sleep(PAUSE));
@@ -93,6 +105,9 @@ const SlowLive = Slow.layer(
         const asked = JSON.stringify(messages.at(-1));
         if (asked.includes("Refuse.")) return Stream.fail(failure("The model refused."));
         if (asked.includes("Overloaded.")) return Stream.fail(failure("overloaded"));
+        // The model stops short, or will not answer: it says so as it finishes.
+        if (asked.includes("Cut short.")) return said("It took", "length");
+        if (asked.includes("Decline.")) return said("", "content-filter");
         // The last message is the tool's result once the tool ran.
         return messages.at(-1)?.role === "tool"
           ? parts(
@@ -154,18 +169,23 @@ const FullLive = Full.layer(
           { type: "text", text: "Noted." },
           { type: "finish", reason: "stop", usage: nearlyFull },
         ]),
-      // The same for an answer and for a summary: text, after a pause.
-      streamText: () =>
-        pause.pipe(
-          Stream.concat(
-            parts(
-              { type: "text-start", id: "noted" },
-              { type: "text-delta", id: "noted", delta: "Noted." },
-              { type: "text-end", id: "noted" },
-              { type: "finish", reason: "stop", usage: nearlyFull },
+      // The same for an answer and for a summary: text, after a pause. What
+      // it is asked to summarize may say it cannot be: an answer's request
+      // carries the process's prose, a summary's does not.
+      streamText: (options) =>
+        JSON.stringify(options.prompt).includes("Unsummarizable") &&
+        !JSON.stringify(options.prompt).includes("Reply with only the word noted")
+          ? Stream.fail(failure("It cannot be summarized."))
+          : pause.pipe(
+              Stream.concat(
+                parts(
+                  { type: "text-start", id: "noted" },
+                  { type: "text-delta", id: "noted", delta: "Noted." },
+                  { type: "text-end", id: "noted" },
+                  { type: "finish", reason: "stop", usage: nearlyFull },
+                ),
+              ),
             ),
-          ),
-        ),
     }),
   ),
 );
@@ -218,6 +238,8 @@ export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
         const [, action, key = ""] = new URL(request.url, "http://live").pathname.split("/");
         // `/pack/:key` serves a session whose context fills up.
         if (action === "pack") return yield* packer.get(key).serve(request, { allow: ["send"] });
+        if (action === "packed")
+          return yield* HttpServerResponse.json(yield* packer.get(key).status);
         const session = looker.get(key);
         switch (action) {
           case "ready":

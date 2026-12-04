@@ -54,6 +54,15 @@ export const PauseLive = Pause.make(
   }),
 );
 
+/** A session that writes for a while, so a reader can find half an answer. */
+export class Writer extends AI.Process<Writer>()("Writer", {}) {}
+
+export const WriterLive = Writer.toLayer({
+  description: "Write what it is asked to.",
+})`
+  Write exactly what you are asked for, at the length you are asked for.
+`;
+
 /** A session that is found in the middle of a tool call. */
 export class Waiter extends AI.Process<Waiter>()("Waiter", {}) {}
 
@@ -133,6 +142,7 @@ export const ProcessesLive = OperatorLive.pipe(
   Layer.provideMerge(AdderLive),
   Layer.provideMerge(TellerLive),
   Layer.provideMerge(WaiterLive),
+  Layer.provideMerge(WriterLive),
   Layer.provide(Layer.mergeAll(AddLive, PauseLive, AI.DefaultModel(Fast))),
   Layer.provide(Layer.mergeAll(FastLlama, MeteredLlama)),
 );

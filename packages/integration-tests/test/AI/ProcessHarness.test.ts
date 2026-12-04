@@ -197,7 +197,7 @@ for (const harness of ["pi", "opencode"] as const) {
           yield* call(`${harness}/Adder/total-5/wait`);
 
           const status = yield* call(`${harness}/Adder/total-5/status`);
-          expect(JSON.parse(status.messages!)).toEqual({
+          expect(JSON.parse(status.messages!)).toMatchObject({
             type: "status",
             status: "idle",
             queued: [],
@@ -306,7 +306,7 @@ for (const harness of ["pi", "opencode"] as const) {
             return { page, first: Option.getOrUndefined(first) };
           }).pipe(Effect.provide(live));
           expect(again.page.items[0]?.seq).toBe(last);
-          expect(again.first).toEqual({
+          expect(again.first).toMatchObject({
             type: "status",
             status: "idle",
             queued: [],
@@ -348,6 +348,51 @@ for (const harness of ["pi", "opencode"] as const) {
           expect(JSON.stringify(items)).toContain("1009");
         }),
         { timeout: 240_000 },
+      );
+
+      test(
+        "where a session stands has the answer as it is written, and how full its context is",
+        Effect.gen(function* () {
+          const state = Effect.map(
+            call(`${harness}/Writer/essay-1/state`),
+            ({ messages }) => JSON.parse(messages!) as AI.SessionState,
+          );
+          yield* call(`${harness}/Writer/essay-1/send`, {
+            text: "Write four hundred words about the sea.",
+            requestId: "a",
+          });
+          // Asked again and again while it writes: some of the answer is there before all of it.
+          const reads: Array<AI.SessionState> = [];
+          yield* state.pipe(
+            Effect.tap((read) => Effect.sync(() => void reads.push(read))),
+            Effect.repeat({
+              schedule: Schedule.spaced("100 millis"),
+              until: (read) => read.status === "idle" && read.stopReason !== undefined,
+              times: 400,
+            }),
+          );
+          const drafts = reads.flatMap((read) =>
+            read.status === "working" && read.live !== undefined && read.live.text !== ""
+              ? [read.live.text]
+              : [],
+          );
+          expect(drafts.length).toBeGreaterThan(0);
+          const { messages } = yield* call(`${harness}/Writer/essay-1/messages`);
+          const answer = (JSON.parse(messages!) as ReadonlyArray<AI.SessionEntry>)
+            .flatMap(({ item }) => (item.type === "assistant" ? [item.text] : []))
+            .join("");
+          // Each was the start of the answer, and none of them all of it.
+          expect(drafts.every((draft) => answer.startsWith(draft.trimEnd()))).toBe(true);
+          expect(drafts.some((draft) => draft.length < answer.length)).toBe(true);
+
+          const settled = reads.at(-1)!;
+          expect(settled.stopReason).toBe("end_turn");
+          expect(settled.live).toBeUndefined();
+          // The model said how much of its window the conversation takes.
+          expect(settled.usage?.used).toBeGreaterThan(0);
+          expect(settled.usage?.size).toBeGreaterThan(settled.usage!.used);
+        }),
+        { timeout: 180_000 },
       );
 
       test(

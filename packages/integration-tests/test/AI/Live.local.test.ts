@@ -82,7 +82,7 @@ const ANSWERED: SessionEvent = {
 const expectTurn = (events: ReadonlyArray<SessionEvent>) => {
   // The status comes first, and the turn ends idle.
   expect(events[0]?.type).toBe("status");
-  expect(events.at(-1)).toEqual(ANSWERED);
+  expect(events.at(-1)).toMatchObject(ANSWERED);
 
   const live = events.flatMap((event) => (event.type === "live" ? [event] : []));
   // The answer was shown before it was whole, and the tool while it ran.
@@ -143,7 +143,7 @@ test(
     expect(running!.items.some(({ item }) => item.type === "tool")).toBe(false);
 
     const settled = reads.at(-1)!;
-    expect(settled.state).toEqual({ status: "idle", queued: [], stopReason: "end_turn" });
+    expect(settled.state).toMatchObject({ status: "idle", queued: [], stopReason: "end_turn" });
     expect(texts(settled.items)).toEqual(["Looking it up.", "It took a while."]);
   }),
   { tags, timeout: 120_000 },
@@ -268,7 +268,7 @@ test(
     // The second turn ran in an instance built after the first one's: the object slept.
     expect(builtOf(second)).toBeGreaterThan(builtOf(first));
     // The socket outlived it, and was pushed the whole second turn.
-    expect(second.at(-1)).toEqual(ANSWERED);
+    expect(second.at(-1)).toMatchObject(ANSWERED);
     expect(second.flatMap((event) => (event.type === "item" ? [event.item.type] : []))).toEqual([
       "user",
       "assistant",
@@ -363,7 +363,7 @@ test(
         times: 80,
       }),
     );
-    expect(answered.state).toEqual({ status: "idle", queued: [], stopReason: "end_turn" });
+    expect(answered.state).toMatchObject({ status: "idle", queued: [], stopReason: "end_turn" });
   }),
   { tags, timeout: 120_000 },
 );
@@ -637,7 +637,88 @@ test(
     expect(live.some((event) => event.compaction?.status === "in_progress")).toBe(true);
     // Once the summary is stored nothing is in flight, and the turn answers.
     expect(live.at(-1)).toEqual({ type: "live", text: "", tools: [] });
-    expect(events.at(-1)).toEqual(ANSWERED);
+    expect(events.at(-1)).toMatchObject(ANSWERED);
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
+  "a turn says when its model ran out of room for the answer, or would not answer",
+  Effect.gen(function* () {
+    yield* ready;
+    const ended = (key: string, text: string) =>
+      Effect.gen(function* () {
+        yield* get(`/send/${key}?text=${encodeURIComponent(text)}`);
+        return yield* get<Read>(`/state/${key}`).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("250 millis"),
+            until: (read) => read.state.status === "idle" && read.state.stopReason !== undefined,
+            times: 80,
+          }),
+        );
+      });
+    const short = yield* ended("short", "Cut short.");
+    expect(short.state.stopReason).toBe("max_tokens");
+    // What it wrote before it ran out is stored.
+    expect(texts(short.items)).toEqual(["It took"]);
+    expect((yield* ended("declined", "Decline.")).state.stopReason).toBe("refusal");
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
+  "a session says how full its context is, once its model has said",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    expect((yield* get<SessionState>("/packed/usage")).usage).toBeUndefined();
+    const events = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const chat = yield* SessionClient.connect(`${url}/pack/usage`);
+        const reading = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Note that the build is green.", { requestId: "first" });
+        return yield* Fiber.join(reading);
+      }),
+    );
+    // The model's window is the default, and it said nearly all of it is used.
+    const usage = { used: 120_001, size: 128_000 };
+    expect(events.at(-1)).toEqual({ ...ANSWERED, usage });
+    // It is said with the status from then on: a reader that comes later has it.
+    expect((yield* get<SessionState>("/packed/usage")).usage).toEqual(usage);
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
+  "a turn whose context cannot be summarized ends in error, and says the compaction failed",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const events = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const chat = yield* SessionClient.connect(`${url}/pack/stuck`);
+        const first = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Note this: Unsummarizable.", { requestId: "first" });
+        yield* Fiber.join(first);
+        const second = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send(`Note this log. ${"line ".repeat(20_000)}`, { requestId: "second" });
+        return yield* Fiber.join(second);
+      }),
+    );
+    const compactions = events.flatMap((event) =>
+      event.type === "live" && event.compaction !== undefined ? [event.compaction] : [],
+    );
+    expect(compactions.map((compaction) => compaction.status)).toEqual(["in_progress", "failed"]);
+    expect(compactions[1]!.error).toContain("It cannot be summarized.");
+    // Nothing is in flight once the turn has ended, and it ended in error.
+    expect(events.findLast((event) => event.type === "live")).toEqual({
+      type: "live",
+      text: "",
+      tools: [],
+    });
+    const last = events.at(-1);
+    expect(last?.type === "status" ? last.stopReason : undefined).toBe("error");
+    expect(last?.type === "status" ? last.error : undefined).toContain("Compaction failed");
   }),
   { tags, timeout: 120_000 },
 );

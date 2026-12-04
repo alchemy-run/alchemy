@@ -20,6 +20,7 @@ import {
   rounds,
   Teller,
   Waiter,
+  Writer,
 } from "./Processes.ts";
 
 /** What a test asks of a session. */
@@ -39,6 +40,7 @@ const sessions = Effect.gen(function* () {
     Operator: yield* Operator,
     Teller: yield* Teller,
     Waiter: yield* Waiter,
+    Writer: yield* Writer,
   };
   const state = yield* Cloudflare.DurableObjectState;
 
