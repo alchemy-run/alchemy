@@ -14,7 +14,7 @@ import { UserFacingError } from "alchemy/UserFacingError";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   DopplerAuth,
   type DopplerAuthConfig,
@@ -110,7 +110,7 @@ const downloadSecrets = Effect.fn("downloadDopplerSecrets")(function* (
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(secrets)) {
-    if (value !== undefined) env[key] = value;
+    if (value !== undefined) env[key] = typeof value === "string" ? value : Redacted.value(value);
   }
   return env;
 });
