@@ -284,3 +284,219 @@ impl Reading<'_> {
         }
     }
 }
+
+/// What a rule of the model says of each instance's state, where that is all it says:
+/// `(m) => m.Account.every((account) => p(account.state))`. It gives the aggregate, and a
+/// function of one state that is the rule's own function given an instance with that state.
+///
+/// The rule's function may read its instance only through `.state`, and the model not at
+/// all: what it is given here has nothing else, and nothing else may make a difference.
+pub fn of_each(names: &Names, rule: &Value, aggregates: &[Sym]) -> Option<(Sym, Value)> {
+    let Value::Fn(closure) = rule else { return None };
+    let [Pattern::Name(model)] = closure.function.params.as_slice() else {
+        return None;
+    };
+    let body = match &closure.function.body {
+        Body::Expr(expr) => expr,
+        Body::Block(statements) => match statements.as_slice() {
+            [Stmt::Return(Some(expr))] => expr,
+            _ => return None,
+        },
+    };
+    let Expr::Call(callee, args, line) = body else {
+        return None;
+    };
+    let Expr::Member(list, method) = &**callee else {
+        return None;
+    };
+    if names.text(*method) != "every" {
+        return None;
+    }
+    let Expr::Member(of, aggregate) = &**list else {
+        return None;
+    };
+    if !matches!(&**of, Expr::Var(name, _) if name == model) || !aggregates.contains(aggregate) {
+        return None;
+    }
+    let [Expr::Function(each)] = args.as_slice() else {
+        return None;
+    };
+    let [Pattern::Name(instance)] = each.params.as_slice() else {
+        return None;
+    };
+    let state = names.find("state")?;
+    let mut through = Through {
+        instance: *instance,
+        model: *model,
+        state,
+        only: true,
+    };
+    match &each.body {
+        Body::Expr(expr) => through.expr(expr),
+        Body::Block(statements) => through.block(statements),
+    }
+    if !through.only || each.generator {
+        return None;
+    }
+    // `(state) => each({ state })`, closed over what the rule closed over.
+    let given = names.met("a state");
+    let of_state = Function {
+        params: vec![Pattern::Name(given)],
+        body: Body::Expr(Expr::Call(
+            Box::new(Expr::Function(each.clone())),
+            vec![Expr::Object(vec![Field::One(state, Expr::Var(given, *line))])],
+            *line,
+        )),
+        generator: false,
+    };
+    Some((
+        *aggregate,
+        Value::Fn(std::sync::Arc::new(Closure {
+            function: std::sync::Arc::new(of_state),
+            env: closure.env.clone(),
+        })),
+    ))
+}
+
+/// Whether a function reads its instance only through `.state`, and the model not at all.
+struct Through {
+    instance: Sym,
+    model: Sym,
+    state: Sym,
+    only: bool,
+}
+
+impl Through {
+    fn pattern(&mut self, pattern: &Pattern) {
+        match pattern {
+            Pattern::Name(_) | Pattern::Ignore => {}
+            Pattern::Object(fields, rest) => {
+                for (key, inner) in fields {
+                    if let Key::Computed(expr) = key {
+                        self.expr(expr);
+                    }
+                    self.pattern(inner);
+                }
+                if let Some(rest) = rest {
+                    self.pattern(rest);
+                }
+            }
+            Pattern::Array(items, rest) => {
+                for inner in items {
+                    self.pattern(inner);
+                }
+                if let Some(rest) = rest {
+                    self.pattern(rest);
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, statements: &[Stmt]) {
+        for statement in statements {
+            match statement {
+                Stmt::Let(pattern, expr) => {
+                    self.pattern(pattern);
+                    self.expr(expr);
+                }
+                Stmt::Expr(expr) => self.expr(expr),
+                Stmt::Return(expr) => {
+                    if let Some(expr) = expr {
+                        self.expr(expr);
+                    }
+                }
+                Stmt::If(test, then, otherwise) => {
+                    self.expr(test);
+                    self.block(then);
+                    self.block(otherwise);
+                }
+                Stmt::Switch(on, cases) => {
+                    self.expr(on);
+                    for (test, body) in cases {
+                        if let Some(test) = test {
+                            self.expr(test);
+                        }
+                        self.block(body);
+                    }
+                }
+                Stmt::Break => {}
+            }
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Lit(_) | Expr::Unread(..) => {}
+            // The instance whole, or the model: more than its state could be read.
+            Expr::Var(name, _) => {
+                if *name == self.instance || *name == self.model {
+                    self.only = false;
+                }
+            }
+            Expr::Member(object, key) => match &**object {
+                Expr::Var(name, _) if *name == self.instance && *key == self.state => {}
+                _ => self.expr(object),
+            },
+            Expr::Index(object, index) => {
+                self.expr(object);
+                self.expr(index);
+            }
+            Expr::Call(callee, args, _) => {
+                self.expr(callee);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            Expr::Function(function) => {
+                for pattern in &function.params {
+                    self.pattern(pattern);
+                }
+                match &function.body {
+                    Body::Expr(expr) => self.expr(expr),
+                    Body::Block(statements) => self.block(statements),
+                }
+            }
+            Expr::Array(items) => {
+                for item in items {
+                    match item {
+                        Item::One(expr) | Item::Spread(expr) => self.expr(expr),
+                    }
+                }
+            }
+            Expr::Object(fields) => {
+                for field in fields {
+                    match field {
+                        Field::One(_, expr) | Field::Spread(expr) => self.expr(expr),
+                        Field::Computed(key, expr) => {
+                            self.expr(key);
+                            self.expr(expr);
+                        }
+                    }
+                }
+            }
+            Expr::New(_, args) => {
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            Expr::Cond(test, then, otherwise) => {
+                self.expr(test);
+                self.expr(then);
+                self.expr(otherwise);
+            }
+            Expr::Binary(_, left, right)
+            | Expr::And(left, right)
+            | Expr::Or(left, right)
+            | Expr::Coalesce(left, right) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => self.expr(inner),
+            Expr::Template(_, values) => {
+                for value in values {
+                    self.expr(value);
+                }
+            }
+        }
+    }
+}

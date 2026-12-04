@@ -39,6 +39,8 @@ it.effect(
         apis: [KittyApi],
         depth: 3,
         scope,
+        // What the search finds, by itself.
+        proofs: false,
       });
       expect(report.complete).toBe(true);
       expect(report.unread ?? []).toEqual([]);
@@ -63,6 +65,7 @@ it.effect(
         apis: [RushApi],
         depth: 3,
         scope,
+        proofs: false,
         // Every event handled once, so that the shortest way to each rule is the one below.
         faults: { redeliver: false },
       });
@@ -124,6 +127,7 @@ it.effect(
         apis: [SplitApi],
         depth: 2,
         scope,
+        proofs: false,
       });
       const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
       // The purse is declared in another file: its commands ran.
@@ -713,6 +717,46 @@ it.effect(
         scope,
       });
       expect(standings(one)["Card.ACardKeepsItsAuthor"]).toBe("checked");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rule of the model that says one thing of every instance's state is proved as the aggregate's own",
+  () =>
+    Effect.gen(function* () {
+      const kitty = yield* Native.check(Kitty, {
+        source: new URL("./fixtures/Kitty.model.ts", import.meta.url),
+        apis: [KittyApi],
+        depth: 1,
+        scope,
+      });
+      expect(standings(kitty)).toEqual({
+        // `m.Purse.every((each) => ...each.state...)`: every command keeps it from any state.
+        PurseNeverOverdrawn: "proved",
+        PurseClosedEmpty: "proved",
+        // Sums over every instance and what each recorded: not something one state says.
+        PurseHoldsWhatCameIn: "checked",
+        PurseClosedCount: "checked",
+        PurseDrawsNoMoreThanFills: "checked",
+      });
+      // It says one thing of every state, and a command breaks it: found, and not proved.
+      const split = yield* Native.check(Split, {
+        source: new URL("./fixtures/Split.model.ts", import.meta.url),
+        apis: [SplitApi],
+        depth: 2,
+        scope,
+      });
+      expect(standings(split).NoPurseHoldsTwo).toBe("broken");
+      expect(standings(split).PurseNeverOverdrawn).toBe("proved");
+      // One and sixty are the amounts tried: no purse comes to hold two, and none is proved not to.
+      const unseen = yield* Native.check(Split, {
+        source: new URL("./fixtures/Split.model.ts", import.meta.url),
+        apis: [SplitApi],
+        depth: 1,
+        scope: { ids: ["a"], numbers: [1, 60] },
+      });
+      expect(standings(unseen).NoPurseHoldsTwo).toBe("checked");
     }),
   60_000,
 );

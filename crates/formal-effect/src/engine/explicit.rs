@@ -924,7 +924,7 @@ fn apply_decision(
                 _ => false,
             });
             for (at, check) in model.checks.iter().enumerate() {
-                if check.of != *aggregate || (check.transition && !wrote) {
+                if check.of != *aggregate || check.lifted.is_some() || (check.transition && !wrote) {
                     continue;
                 }
                 let given = if check.transition {
@@ -1139,7 +1139,7 @@ fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, 
         .checks
         .iter()
         .enumerate()
-        .filter(|(_, check)| check.of == of)
+        .filter(|(_, check)| check.of == of && check.lifted.is_none())
     {
         let given = if check.transition {
             object(vec![
@@ -1520,6 +1520,7 @@ impl<'m> Search<'m> {
                     .checks
                     .iter()
                     .zip(strayed)
+                    .filter(|(check, _)| check.lifted.is_none())
                     .map(|(check, at)| RuleReport {
                         name: check.name.clone(),
                         kind: if check.transition {

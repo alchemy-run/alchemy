@@ -38,9 +38,14 @@ fn main() {
     // What a proof settles is settled for every model, not only the ones reached.
     if request.proofs {
         let solver = request.solver.clone().unwrap_or_else(|| "z3".to_string());
-        let first = report.rules.len() - model.checks.len();
+        let declared = model.checks.iter().filter(|check| check.lifted.is_none()).count();
+        let first = report.rules.len() - declared;
         for (at, proved) in prove::prove(&model, &solver).into_iter().enumerate() {
-            let rule = &mut report.rules[first + at];
+            // A rule of the model proved of each instance is the model's rule, proved.
+            let rule = &mut report.rules[match model.checks[at].lifted {
+                Some(of) => of,
+                None => first + at,
+            }];
             if proved && rule.standing == "checked" {
                 rule.standing = "proved";
             }

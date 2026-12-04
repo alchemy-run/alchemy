@@ -17,6 +17,10 @@ const tally = {
   "breaks a proved rule": 0,
   "finds what the search to a depth missed": 0,
   "misses what a real run broke": 0,
+  // What the native engine proves, and how the verifier and the real runs see each.
+  "proves natively": 0,
+  "proves natively what the verifier left open": 0,
+  "proves natively what a real run broke": 0,
   unread: 0,
 };
 for (let seed = first; seed <= last; seed++) {
@@ -47,12 +51,20 @@ for (let seed = first; seed <= last; seed++) {
   for (const rule of report.rules) {
     const before = was?.rules.find((each: any) => each.name === rule.name);
     if (!before) continue;
+    if (rule.standing === "proved") {
+      tally["proves natively"]++;
+      if (before.standing !== "proved") tally["proves natively what the verifier left open"]++;
+      if (before.run || before.standing === "wrong" || before.standing === "broken") {
+        tally["proves natively what a real run broke"]++;
+        notes.push(`NATIVE PROOF OF A BROKEN RULE ${rule.name}`);
+      }
+    }
     if (rule.standing === "broken" && before.standing === "proved") {
       tally["breaks a proved rule"]++;
       notes.push(`PROVED BUT BREAKS ${rule.name}: ${(rule.trace ?? []).join(" ; ").slice(0, 260)}`);
     } else if (rule.standing === "broken" && before.standing === "checked")
       tally["finds what the search to a depth missed"]++;
-    else if (rule.standing === "checked" && before.run) {
+    else if (rule.standing !== "broken" && before.run) {
       tally["misses what a real run broke"]++;
       notes.push(`missed ${rule.name}: ${before.run.slice(0, 6).join(" ; ").slice(0, 200)}`);
     } else tally.agrees++;

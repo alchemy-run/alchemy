@@ -226,6 +226,9 @@ pub struct Check {
     /// It is given what the instance held before and after, and the command: not one state.
     pub transition: bool,
     pub rule: Value,
+    /// It is no rule the aggregate declares: it is what one of the model's rules says of
+    /// each of its instances, by that rule's place. Only a proof looks at it.
+    pub lifted: Option<usize>,
 }
 
 pub struct Relation {
@@ -666,6 +669,7 @@ impl Model {
                             of: program.names.find(&requested.name).unwrap(),
                             transition,
                             rule: rule.clone(),
+                            lifted: None,
                         });
                     }
                 }
@@ -754,6 +758,7 @@ impl Model {
                         of: sym(&requested.name)?,
                         transition: true,
                         rule: rule.clone(),
+                        lifted: None,
                     });
                 }
             }
@@ -966,7 +971,7 @@ impl Model {
                 fields: Vec::new(),
             }),
         };
-        let rules = invariants
+        let rules: Vec<(String, Value)> = invariants
             .fields
             .iter()
             .map(|(name, rule)| (program.names.text(*name).to_string(), rule.clone()))
@@ -1007,6 +1012,20 @@ impl Model {
             (true, false) => request.times.clone(),
             _ => vec![0.0],
         };
+        // A rule of the model that says one thing of every instance's state holds wherever that
+        // thing holds of each state: it is proved as what the aggregate would declare of itself.
+        for (at, (name, rule)) in rules.iter().enumerate() {
+            let known: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();
+            if let Some((aggregate, of_state)) = crate::reads::of_each(&program.names, rule, &known) {
+                checks.push(Check {
+                    name: name.clone(),
+                    of: aggregate,
+                    transition: false,
+                    rule: of_state,
+                    lifted: Some(at),
+                });
+            }
+        }
         // An instance keeps what it recorded only where a rule can read it, or a projection
         // is given it: a model that keeps every history never runs out of new ones.
         let named: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();
