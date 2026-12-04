@@ -596,6 +596,8 @@ interface Entry {
   readonly emitted: Array<{ readonly view: ViewImpl; readonly tags: ReadonlyArray<string> }>;
   /** Sent by a policy handling an event again, or by a saga running a step again. */
   readonly again: boolean;
+  /** It ran in a sequence where a caller's command landed before what reacted to an earlier one. */
+  readonly behind?: boolean;
   /** The saga step that sent it. */
   readonly step: string | undefined;
   /** The commands still scheduled when it ran: when each was scheduled, and its delay. */
@@ -1872,6 +1874,8 @@ const searchWith = Effect.fn(function* (
           waiting: string | undefined;
           /** It stopped after a step so that something else may run before the next. */
           paused?: boolean;
+          /** What it sends can land where a caller's command does: see `meets`. */
+          readonly meets: boolean;
         }
       | undefined;
     /**
@@ -1880,6 +1884,24 @@ const searchWith = Effect.fn(function* (
      * after which everything has to have run for the rules to be looked at.
      */
     let holding = false;
+    /**
+     * Whether a reaction that writes these aggregates can write an instance a
+     * caller's command also lands on. One that cannot gives the same whether
+     * it runs before the caller's next command or after, so only the others
+     * are left to wait.
+     */
+    const reaches = (writes: ReadonlySet<unknown> | undefined): boolean =>
+      writes === undefined ||
+      (focus
+        ? writes.has(focus.cls)
+        : externals.some(({ agg }) => writes.has(agg.cls)) ||
+          decided.some((decision) =>
+            Object.values(decision.aggs).some((agg) => writes.has(agg.cls)),
+          ));
+    const meets = (item: Trigger | Resume): boolean =>
+      "resume" in item
+        ? reaches(sequence.sagas[item.resume]?.saga.writes)
+        : reaches(item.policy.writes);
     let stopped: Value.Stop | undefined;
     /** The instance whose event a policy is reacting to: its aggregate, and its id as text. */
     let origin: { readonly agg: unknown; readonly id: string | undefined } | undefined;
@@ -3177,7 +3199,7 @@ const searchWith = Effect.fn(function* (
               frame.journal.set(name.value, { _tag: "Success", value: result.success });
               // A saga's next step runs some time after this one: the run stops here, and
               // goes on from what it kept when its turn comes.
-              if (holding) {
+              if (holding && frame.meets) {
                 frame.paused = true;
                 return yield* new Value.Rejected({ rejection: SUSPENDED });
               }
@@ -3286,6 +3308,7 @@ const searchWith = Effect.fn(function* (
         finalizers: [],
         flagged: new Set(),
         waiting: undefined,
+        meets: reaches(saga.writes),
       };
       working = frame;
       reacting = saga.name;
@@ -3368,7 +3391,7 @@ const searchWith = Effect.fn(function* (
       let reactions = 0;
       while (sequence.queue.length > 0) {
         // What is left to react may wait for the caller's next command.
-        if (holding && interpreter.current.run.choose(2) === 1) return;
+        if (holding && meets(sequence.queue[0]!) && interpreter.current.run.choose(2) === 1) return;
         const next = sequence.queue.shift()!;
         if (++reactions > MAX_REACTIONS) {
           sequence.unsettled = true;
@@ -3684,12 +3707,14 @@ const searchWith = Effect.fn(function* (
           asked: after(at),
           again: entry.again,
           step: entry.step,
-          late: entry.pending.some((waiting) => {
-            const since = model.get(waiting.since);
-            return (
-              typeof since === "number" && since + waiting.millis <= DateTime.toEpochMillis(now)
-            );
-          }),
+          late:
+            entry.behind === true ||
+            entry.pending.some((waiting) => {
+              const since = model.get(waiting.since);
+              return (
+                typeof since === "number" && since + waiting.millis <= DateTime.toEpochMillis(now)
+              );
+            }),
         };
         if (ran._tag === "Rejected") {
           story.push({
@@ -4247,7 +4272,18 @@ const searchWith = Effect.fn(function* (
       });
     };
 
-    const world = (played: Sequence): V =>
+    const world = (played: Sequence): V => {
+      /** The instances that have recorded something. */
+      const there = new Set<number>();
+      for (const entry of played.trail) {
+        if (entry.decided)
+          for (const part of entry.decided.parts)
+            if (part.events.length > 0) there.add(part.instance);
+        if (entry.applied._tag === "Changed") there.add(entry.instance);
+      }
+      return worldOf(played, there);
+    };
+    const worldOf = (played: Sequence, there: ReadonlySet<number>): V =>
       Value.obj({
         ...Object.fromEntries(
           located.views.map((view) => [
@@ -4275,7 +4311,9 @@ const searchWith = Effect.fn(function* (
             {
               _tag: "Arr",
               items: played.instances.flatMap((instance, index) =>
-                instance.agg === agg
+                // An instance whose every command was refused has recorded nothing: there is
+                // no such instance yet.
+                instance.agg === agg && (instance.any || there.has(index))
                   ? [
                       Value.obj(
                         Object.defineProperty(
@@ -4322,10 +4360,14 @@ const searchWith = Effect.fn(function* (
     };
     const left = (next: Open): string | undefined => {
       const run = next.run;
-      // A function the prover does not read is one symbol every use of it shares.
-      if (run.applications.size > 0 || run.tests.size > 0) return undefined;
-      for (const declaration of run.declarations.values())
-        if (!declaration.startsWith("(declare-const ")) return undefined;
+      // A function the prover does not read is one symbol every use of it shares: it keeps
+      // its name, and what it was applied to is part of what was left.
+      const functions = new Set<string>();
+      for (const [name, declaration] of run.declarations) {
+        if (declaration.startsWith("(declare-const ")) continue;
+        if (!declaration.startsWith("(declare-fun ")) return undefined;
+        functions.add(name);
+      }
 
       // Two inputs a condition says are equal are one input: the later gives way to the earlier.
       const order = new Map<string, number>();
@@ -4358,6 +4400,11 @@ const searchWith = Effect.fn(function* (
         const [early, late] = order.get(a)! < order.get(b)! ? [a, b] : [b, a];
         alias.set(late, early);
       }
+      // What an opaque function was applied to, and what was read of what it gave: each is
+      // kept with the conditions, where it bears on an input the state holds.
+      for (const text of run.applications.keys()) rest.push(`(applied ${text})`);
+      for (const [key, test] of run.tests)
+        rest.push(`(tested ${JSON.stringify(key)} ${test.term.text})`);
       // A formula with each input that gave way written as the one it gave way to. Text in quotes is a string.
       const rewrite = (formula: string): string =>
         alias.size === 0
@@ -4434,7 +4481,10 @@ const searchWith = Effect.fn(function* (
           receipts: next.receipts,
           armed: next.armed,
           decisions: next.decisions,
-          sagas: next.sagas,
+          // A run that has ended is never read again: what its steps gave makes no difference.
+          sagas: next.sagas.map((saga) =>
+            saga.done ? { saga: saga.saga.name, key: saga.key, done: true } : saga,
+          ),
           timers: next.timers,
           // What has not reacted yet, by what it is: the place it was queued from is left out.
           held: (next.held ?? []).map((item) =>
@@ -4459,7 +4509,9 @@ const searchWith = Effect.fn(function* (
       }
 
       const symbols = (formula: string): ReadonlyArray<string> =>
-        (formula.match(/"(?:[^"]|"")*"|\|[^|]+\|/g) ?? []).filter((token) => token.startsWith("|"));
+        (formula.match(/"(?:[^"]|"")*"|\|[^|]+\|/g) ?? []).filter(
+          (token) => token.startsWith("|") && !functions.has(token),
+        );
       const held = new Set(symbols(state));
       let conditions = [...new Set(rest.map(rewrite))];
       // An input the state does not hold, that the path only puts between others, is
@@ -4553,7 +4605,7 @@ const searchWith = Effect.fn(function* (
       const TOKEN = /"(?:[^"]|"")*"|\|[^|]+\|/g;
       const rename = (text: string): string =>
         text.replace(TOKEN, (token) => {
-          if (token.startsWith('"')) return token;
+          if (token.startsWith('"') || functions.has(token)) return token;
           let name = names.get(token);
           if (name === undefined) {
             name = `|$${names.size}|`;
@@ -4567,7 +4619,7 @@ const searchWith = Effect.fn(function* (
         (condition) =>
           [
             condition.replace(TOKEN, (token) =>
-              token.startsWith('"') ? token : (names.get(token) ?? "|?|"),
+              token.startsWith('"') || functions.has(token) ? token : (names.get(token) ?? "|?|"),
             ),
             condition,
           ] as const,
@@ -4636,7 +4688,12 @@ const searchWith = Effect.fn(function* (
         strayed = undefined;
         // Every key of a view is one the sequence knows nothing of.
         if (focus) anyModel = [];
-        holding = options.faults.reorder && !ending && !pick && from.length + 1 < options.depth;
+        // One instance among any is searched for a proof: there it is never left out.
+        holding =
+          (focus !== undefined || options.faults.reorder) &&
+          !ending &&
+          !pick &&
+          from.length + 1 < options.depth;
         const ran = yield* Effect.suspend(() => move(run)).pipe(
           Effect.flatMap(() => drain()),
           Effect.result,
@@ -4663,6 +4720,11 @@ const searchWith = Effect.fn(function* (
         }
         const played = sequence;
         holding = false;
+        // A story sends each command once everything before it has reacted: a sequence
+        // where one landed sooner is not one it can run.
+        if ((from.held?.length ?? 0) > 0 || from.trail.some((entry) => entry.behind))
+          for (let at = from.trail.length; at < played.trail.length; at++)
+            played.trail[at] = { ...played.trail[at]!, behind: true };
         // Reactions left for after the next command: nothing is looked at until they have run.
         const waits = played.queue.length > 0;
         if (focus) {

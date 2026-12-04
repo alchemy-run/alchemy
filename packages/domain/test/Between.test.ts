@@ -1,10 +1,10 @@
+import { loose, probe, Story } from "@alchemy.run/domain/Story";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Api from "../src/Api.ts";
 import type * as Model from "../src/Model.ts";
-import { loose, probe, Story } from "../src/Story.ts";
 import {
   AskOrder,
   FinishOrder,

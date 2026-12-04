@@ -1211,7 +1211,7 @@ export const render = (report: Report | AggregateReport): string => {
     out.push(Explore.describe(rule.story, "    "), "");
     if (Script.redelivers(rule.story))
       out.push(
-        "    It needs an event delivered twice, a step run twice or a schedule that runs late: a platform does each, and a story does not.",
+        "    It needs an event delivered twice, a step run twice, a schedule that runs late or a command that lands before the last one was reacted to: a platform does each, and a story does not.",
         "",
       );
     else
@@ -1238,7 +1238,7 @@ export const render = (report: Report | AggregateReport): string => {
         report.walked > 0 ? ` and ${count(report.walked)} walks of commands picked at random` : ""
       }, as stories${
         report.unrun > 0
-          ? ` (${count(report.unrun)} more need an event delivered twice, a step run twice or a schedule that runs late, which a story does not do)`
+          ? ` (${count(report.unrun)} more need an event delivered twice, a step run twice, a schedule that runs late or a command that lands before the last one was reacted to, which a story does not do)`
           : ""
       }`,
       failed.length === 0
