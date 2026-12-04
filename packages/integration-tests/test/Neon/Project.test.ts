@@ -220,7 +220,7 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const name = "alchemy-neon-quota-adoption";
+      const name = `alchemy-neon-quota-adoption-${stack.stage}`;
       const foreign = yield* createProject({
         project: {
           name,
