@@ -11,11 +11,11 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 
-/** Modal ends an idle sandbox and keeps nothing of it: the next one is empty. */
+/** Modal ends an idle sandbox and keeps nothing of it: the next one is empty. The image has git. */
 const Sandboxes = AIModal.Sandboxes(
   Effect.gen(function* () {
     const app = yield* Modal.App("AIWorkspaceModalApp", {});
-    return yield* Modal.Image("AIWorkspaceModalBase", { app, image: "debian:bookworm-slim" });
+    return yield* Modal.Image("AIWorkspaceModalBase", { app, image: "node:22-bookworm" });
   }),
   { idleTimeout: "2 minutes" },
 );

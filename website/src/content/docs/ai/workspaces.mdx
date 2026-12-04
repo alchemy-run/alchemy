@@ -36,9 +36,11 @@ What a command changed in the directory is copied to the store as the command en
 
 The copy runs `find`, `stat`, `tar` and `split` from the image, so nothing is installed. Each command waits for one listing of the directory, which takes longer the more files it has.
 
-## Leave directories out
+## What is left out
 
-Directories named in `exclude` stay on the sandbox's disk and are lost with it. The default leaves out `node_modules`:
+What git ignores is not copied: in every repository under the directory, the copy takes the files git tracks or would add, and the repository's `.git`. Build output and a `.env` named in `.gitignore` stay on the sandbox's disk and are lost with it. This needs `git` in the image; without it, or with `gitignore: false`, every file is copied.
+
+Directories named in `exclude` are left out as well, in a repository or not. The default leaves out `node_modules`:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
 export const Sandbox =

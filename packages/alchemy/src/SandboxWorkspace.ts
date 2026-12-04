@@ -292,34 +292,67 @@ export const makeTarReader = (
 
 type Listed = { ctime: number; size: number; path: string };
 
-/** What the sandbox holds under `root`, apart from the excluded directories. */
+/** What a copy takes from the sandbox's directory. */
+export interface WorkspaceSelection {
+  /** Directory names left out, wherever they are under the directory. */
+  readonly exclude: ReadonlyArray<string>;
+  /**
+   * Leave out what git ignores, in every repository under the directory.
+   * Needs `git` in the image; without it every file is taken.
+   */
+  readonly gitignore: boolean;
+}
+
+const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * The command that lists the directory: the sandbox's clock, then a line of
+ * `type|change time|size|path` for each file and link.
+ *
+ * With `gitignore`, files outside any repository are listed by `find`, which
+ * stops at each repository. A repository's files are the ones git tracks or
+ * would add, and everything under its `.git`. A repository git cannot read
+ * is listed whole, so nothing in it is ever taken for removed.
+ */
+const listing = (root: string, { exclude, gitignore }: WorkspaceSelection) => {
+  const prune =
+    exclude.length === 0
+      ? ""
+      : `\\( ${exclude.map((name) => `-name ${quote(name)}`).join(" -o ")} \\) -prune -o`;
+  const files = `\\( -type f -o -type l \\) -exec stat -c "$F" {} +`;
+  const all = `find . ${prune} ${files}`;
+  return [
+    `mkdir -p ${quote(root)} && cd ${quote(root)} && date +%s || exit 1`,
+    `F='%F|%Z|%s|%n'`,
+    ...(gitignore
+      ? [
+          `if command -v git >/dev/null 2>&1; then`,
+          `  find . ${prune} -type d -exec test -e '{}/.git' ';' -prune -o ${files}`,
+          `  find . ${prune} -name .git -print -prune | while IFS= read -r g; do`,
+          `    d=\${g%/.git}`,
+          `    if git -c safe.directory='*' -C "$d" rev-parse --git-dir >/dev/null 2>&1; then`,
+          `      { git -c safe.directory='*' -C "$d" ls-files -z -co --exclude-standard | tr '\\0' '\\n' | awk -v p="$d/" '{ print p $0 }'; find "$g" \\( -type f -o -type l \\); } | tr '\\n' '\\0' | xargs -0 stat -c "$F" 2>/dev/null`,
+          `    else`,
+          `      find "$d" ${prune} ${files}`,
+          `    fi`,
+          `  done`,
+          `  true`,
+          `else`,
+          `  ${all}`,
+          `fi`,
+        ]
+      : [all]),
+  ].join("\n");
+};
+
+/** What the sandbox holds under `root` that the selection takes. */
 const manifest = <E, R>(
   transport: WorkspaceTransport<E, R>,
   root: string,
-  exclude: ReadonlyArray<string>,
+  selection: WorkspaceSelection,
 ) =>
   Effect.gen(function* () {
-    const prune = exclude.flatMap((name, index) => [...(index === 0 ? [] : ["-o"]), "-name", name]);
-    const output = yield* transport.run([
-      "sh",
-      "-c",
-      'mkdir -p "$0" && cd "$0" && date +%s && find . "$@"',
-      root,
-      ...(prune.length === 0 ? [] : ["(", ...prune, ")", "-prune", "-o"]),
-      "(",
-      "-type",
-      "f",
-      "-o",
-      "-type",
-      "l",
-      ")",
-      "-exec",
-      "stat",
-      "-c",
-      "%Z|%s|%n",
-      "{}",
-      "+",
-    ]);
+    const output = yield* transport.run(["sh", "-c", listing(root, selection)]);
     if (output.exitCode !== 0) {
       return yield* Effect.fail(
         transport.fail(
@@ -327,22 +360,30 @@ const manifest = <E, R>(
         ),
       );
     }
-    const listed: Array<Listed> = [];
+    const listed = new Map<string, Listed>();
+    const excluded = new Set(selection.exclude);
     const [clock, ...lines] = output.stdout.split("\n");
     // A change time has whole seconds, so a file changed in the second it was
     // listed in could change again unseen. It is recorded as unknown, and the
     // next listing copies it again.
     const now = Number(clock);
     for (const line of lines) {
-      const [ctime, size, ...name] = line.split("|");
-      if (ctime === undefined || size === undefined || name.length === 0) continue;
-      listed.push({
+      const [type, ctime, size, ...name] = line.split("|");
+      if (type === undefined || ctime === undefined || size === undefined || name.length === 0) {
+        continue;
+      }
+      // git names a repository inside another by its directory.
+      if (type === "directory") continue;
+      const path = name.join("|").replace(/^(\.\/)+/, "");
+      // git lists a repository's files itself, excluded directories included.
+      if (excluded.size > 0 && path.split("/").some((part) => excluded.has(part))) continue;
+      listed.set(path, {
         ctime: Number(ctime) >= now ? -1 : Number(ctime),
         size: Number(size),
-        path: name.join("|").replace(/^\.\//, ""),
+        path,
       });
     }
-    return listed;
+    return [...listed.values()];
   });
 
 /** Copy what changed in the sandbox into the store. */
@@ -350,10 +391,10 @@ export const pullWorkspace = <E, R>(
   transport: WorkspaceTransport<E, R>,
   store: WorkspaceStore,
   root: string,
-  exclude: ReadonlyArray<string>,
+  selection: WorkspaceSelection,
 ): Effect.Effect<void, E, R> =>
   Effect.gen(function* () {
-    const listed = yield* manifest(transport, root, exclude);
+    const listed = yield* manifest(transport, root, selection);
     const stored = new Map((yield* store.list).map((file) => [file.path, file]));
     const present = new Set<string>();
     const changed: Array<Listed> = [];
@@ -382,7 +423,7 @@ export const pushWorkspace = <E, R>(
   transport: WorkspaceTransport<E, R>,
   store: WorkspaceStore,
   root: string,
-  exclude: ReadonlyArray<string>,
+  selection: WorkspaceSelection,
 ): Effect.Effect<void, E, R> =>
   Effect.gen(function* () {
     const removed = yield* store.tombstones;
@@ -398,6 +439,6 @@ export const pushWorkspace = <E, R>(
     }
     if ((yield* store.list).length > 0) yield* transport.extract(root, tarOf(store));
     // Record what the sandbox now has, so the next pull copies only what changes after.
-    const listed = yield* manifest(transport, root, exclude);
+    const listed = yield* manifest(transport, root, selection);
     yield* store.settled(new Map(listed.map((file) => [file.path, file.ctime])));
   });

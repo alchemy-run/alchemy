@@ -48,6 +48,13 @@ export interface WorkspaceOptions {
    * @default ["node_modules"]
    */
   readonly exclude?: ReadonlyArray<string>;
+  /**
+   * Leave out what git ignores, in every repository under the directory.
+   * Those files stay on the sandbox's disk, and are lost with it. It needs
+   * `git` in the image; without it every file is kept.
+   * @default true
+   */
+  readonly gitignore?: boolean;
 }
 
 /**
@@ -174,7 +181,8 @@ interface State {
  *
  * The copy uses `find`, `stat`, `tar` and `split` from the image, so
  * nothing is installed. Each command waits for one listing of the
- * directory. A file over 32 MiB stays in the sandbox. A command a harness
+ * directory. What git ignores, `node_modules`, and a file over 32 MiB stay
+ * in the sandbox. A command a harness
  * runs through a channel of its own (Pi's daemon) is not seen: its changes
  * are copied when the next command through the sandbox ends, or on
  * `suspend`.
@@ -212,7 +220,10 @@ export const Workspace = (
       const stores = yield* WorkspaceStore;
       const root = directory.replace(/\/+$/, "");
       const marker = markerOf(root);
-      const exclude = options.exclude ?? ["node_modules"];
+      const selection = {
+        exclude: options.exclude ?? ["node_modules"],
+        gitignore: options.gitignore ?? true,
+      };
       const states = new Map<string, State>();
       const stateOf = (key: string) => {
         let state = states.get(key);
@@ -239,7 +250,7 @@ export const Workspace = (
       const restore = Effect.fnUntraced(function* (handle: SandboxHandle, key: string) {
         const storage = yield* stores.open(key);
         const transport = transportOf(handle);
-        yield* pushWorkspace(transport, storage.files, root, exclude);
+        yield* pushWorkspace(transport, storage.files, root, selection);
         const written = yield* transport.run([
           "sh",
           "-c",
@@ -298,7 +309,7 @@ export const Workspace = (
                 { ...transport, run: (cmd) => transport.run(marked(cmd, generation)) },
                 storage.files,
                 root,
-                exclude,
+                selection,
               ).pipe(Effect.tapError(() => Effect.sync(() => void (state.active = false))));
               state.synced = upTo;
             }),

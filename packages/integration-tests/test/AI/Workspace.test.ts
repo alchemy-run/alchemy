@@ -107,6 +107,43 @@ test(
 );
 
 test(
+  "leaves what git ignores in the sandbox, and keeps the repository",
+  Effect.gen(function* () {
+    const key = keyOf("ignored");
+    yield* Effect.gen(function* () {
+      const made = yield* exec(
+        key,
+        [
+          "mkdir -p /workspace/app/src /workspace/app/dist && cd /workspace/app",
+          "git init -q . && printf 'dist/\\n.env\\n' > .gitignore",
+          "echo source > src/index.ts && echo built > dist/index.js && echo secret > .env",
+          "git add -A && git -c user.name=alchemy -c user.email=alchemy@example.com commit -qm first",
+          "echo untracked > notes.md",
+        ].join(" && "),
+      );
+      expect(made).toMatchObject({ exitCode: 0 });
+
+      yield* call(key, "lose");
+
+      const found = yield* exec(
+        key,
+        [
+          "cd /workspace/app",
+          "cat src/index.ts notes.md",
+          "ls dist .env 2>&1 | grep -c 'No such file'",
+          "git log --format=%s",
+          "git status --short",
+        ].join("; "),
+      );
+      // Tracked and untracked files came back with the repository's history.
+      // What `.gitignore` names went with the sandbox.
+      expect(found.stdout).toBe("source\nuntracked\n2\nfirst\n?? notes.md\n");
+    }).pipe(Effect.ensuring(Effect.ignore(call(key, "remove"))));
+  }),
+  { tags, timeout: 300_000 },
+);
+
+test(
   "reads and writes a workspace's files in the store, and gives a sandbox what was written there",
   Effect.gen(function* () {
     const key = keyOf("stored");
