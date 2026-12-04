@@ -6,6 +6,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
 /** Which of Cloudflare's hosted models answers, and with what parameters. */
@@ -59,8 +60,8 @@ import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
  * @provides AI.Model
  * @peer @alchemy.run/cloudflare
  */
-export const Model = <Self, E = never, R = never>(
-  model: ModelClass<Self, string>,
+export const Model = <Self, E = never, R = never, const Ms extends List = List>(
+  model: ModelClass<Self, string, Ms>,
   { gateway, contextWindow, maxTokens, images, ...options }: ModelOptions<E, R>,
 ) => {
   const harness: HarnessOptions = { contextWindow, maxTokens, images };

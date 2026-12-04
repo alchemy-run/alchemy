@@ -76,7 +76,7 @@ import {
 } from "./DomainClass.ts";
 import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
-import { DeployVersion, migrationWorkflowClass } from "./Version.ts";
+import { DeployVersion, migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 
 export type { Retention } from "../DurableObjects.ts";
 
@@ -470,6 +470,8 @@ const cloudflareHost = (
           Effect.gen(function* () {
             const backfill = yield* Workflow(
               named(modelName, "DomainBackfill"),
+              // Its steps' outputs name keys, in the errors a run reports.
+              { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
               Effect.succeed(
                 (params: {
                   readonly targets: ReadonlyArray<string>;
@@ -834,8 +836,8 @@ export interface DurableObjectsOptions {
    * layout handles their ids, so it runs and stores its instances in the
    * jurisdiction too (`"fedramp"` for `"fedramp-high"`, which Cloudflare
    * Workflows don't have). A Worker has one per jurisdiction its models are
-   * in. The backfill Workflow carries the names of views, no ids or event
-   * data, and has no jurisdiction.
+   * in. The model's backfill Workflow, whose progress can name keys in the
+   * errors it reports, is in the jurisdiction too.
    *
    * Like a D1 database, R2 bucket or Queue declared with a jurisdiction, it is
    * enforced when deployed and not emulated in `alchemy dev`: local workerd
