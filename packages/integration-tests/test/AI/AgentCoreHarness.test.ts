@@ -108,6 +108,20 @@ describe.skipIf(!!process.env.FAST).sequential(
     );
 
     test(
+      "a host tool's AI.Sandbox is the microVM the harness's shell works in",
+      Effect.gen(function* () {
+        yield* call("Worker/prompt", {
+          text: "Run this command: printf 'a\\nb\\nc\\n' > /tmp/lines.txt && echo written",
+        });
+        const reply = (yield* call("Worker/prompt", {
+          text: "Count the lines of /tmp/lines.txt.",
+        })) as AI.Reply;
+        expect(reply.text).toContain("host-counted-3");
+      }),
+      { timeout: 300_000 },
+    );
+
+    test(
       "a later message continues the same session of the harness",
       Effect.gen(function* () {
         const reply = (yield* call("Worker/prompt", {

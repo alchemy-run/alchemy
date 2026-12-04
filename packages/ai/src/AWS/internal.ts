@@ -36,6 +36,7 @@ const commandOf = (
   line: string | ReadonlyArray<string>,
   options: RunOptions | undefined,
   before: ReadonlyArray<string> = [],
+  home: string = WORKING_DIRECTORY,
 ) =>
   // The outer shell's own stderr is dropped, so killing the script does not
   // add the shell's "Terminated" to what the script printed.
@@ -45,7 +46,7 @@ const commandOf = (
       ...Object.entries(options?.env ?? {}).map(([key, value]) => `export ${key}=${quote(value)}`),
       // Where the service starts Claude's own tools, so a relative path
       // names the same file for both.
-      `cd ${quote(options?.cwd ?? WORKING_DIRECTORY)}`,
+      `cd ${quote(options?.cwd ?? home)}`,
       typeof line === "string" ? line : line.map(quote).join(" "),
     ].join("\n"),
   )} | base64 -d | sh 2>&3"`;
@@ -61,12 +62,17 @@ let started = 0;
  * followed over one request, so it lasts as long as the runtime lets one
  * command run.
  */
-export const containerOf = (command: RunCommand, id: string): SandboxHandle => ({
+export const containerOf = (
+  command: RunCommand,
+  id: string,
+  /** Where a command starts when it names no directory. */
+  home: string = WORKING_DIRECTORY,
+): SandboxHandle => ({
   exec: (line, options?: RunOptions) =>
     Effect.gen(function* () {
       const response = yield* command({
         runtimeSessionId: id,
-        body: { command: commandOf(line, options), ...timeoutOf(options) },
+        body: { command: commandOf(line, options, [], home), ...timeoutOf(options) },
       });
       let stdout = "";
       let stderr = "";
@@ -87,7 +93,7 @@ export const containerOf = (command: RunCommand, id: string): SandboxHandle => (
       const response = yield* command({
         runtimeSessionId: id,
         body: {
-          command: commandOf(line, options, [`echo $$ >${pid}`]),
+          command: commandOf(line, options, [`echo $$ >${pid}`], home),
           ...timeoutOf(options),
         },
       });

@@ -264,6 +264,6 @@ export const Live = EngineerLive.pipe(
 );
 ```
 
-`AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write` are the harness's own `shell`, `read`, `edit` and `write`, in the session's microVM. When the model calls a tool of yours, the harness stops and hands the call to your program, which answers it and lets the turn go on.
+`AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write` are the harness's own `shell`, `read`, `edit` and `write`, in the session's microVM. When the model calls a tool of yours, the harness stops and hands the call to your program, which answers it and lets the turn go on. A tool's `AI.Sandbox` is that session's microVM, so it sees the files the harness's shell wrote.
 
 The harness keeps each session's conversation, and the Layer keeps its transcript: in memory, or in the table you give `AIAWS.TableStorage`. The harness's role needs `bedrock:InvokeModel` on the models and the `bedrock-agentcore` actions on its memory.

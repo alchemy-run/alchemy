@@ -4,6 +4,7 @@
  * @module
  */
 import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
+import { CurrentCaller } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -18,6 +19,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  grantsOf,
   HarnessError,
   makeHarness,
   type Engine,
@@ -29,13 +31,17 @@ import {
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
-import { Sandbox, SandboxError } from "../Sandbox.ts";
+import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
+import { containerOf, type RunCommand } from "./internal.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
 const ENGINE = "agentcore";
+
+/** Where a command starts when it names no directory: where the service starts it. */
+const HOME = ".";
 
 const native = <Self>(tag: ToolTagClass<Self, string>, tool: string): Layer.Layer<Self> =>
   tag.native(ENGINE, tool);
@@ -130,7 +136,7 @@ interface Pending {
   readonly done: Deferred.Deferred<string, HarnessError>;
 }
 
-const engine = (invoke: Invoke, options: EngineOptions) =>
+const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
   Effect.gen(function* () {
     const captured = yield* Effect.context<never>();
     // Where each session's messages are worked through, and where MCP
@@ -177,24 +183,27 @@ const engine = (invoke: Invoke, options: EngineOptions) =>
     const failed = (cause: unknown) =>
       new HarnessError({ message: `AgentCore harness: ${messageOf(cause)}`, cause });
 
-    const noSandbox = (operation: string) =>
-      Effect.fail(
-        new SandboxError({
-          operation,
-          code: "unsupported",
-          message:
-            "A tool on AIAWS.AgentCoreHarness has no AI.Sandbox: the session's microVM is the harness's own.",
-        }),
+    /**
+     * The session's microVM as a tool's `AI.Sandbox`: the one the harness's
+     * own shell works in. It is the harness's to give, as every harness's
+     * sandbox is, so a tool that asks for it is not held to having bound it.
+     */
+    const services = (name: string, conversationId: string, callId: string) => {
+      const box = granting(
+        sandboxOf(containerOf(command, conversationId, HOME)),
+        grantsOf(options.grants, name),
       );
-    const services = (conversationId: string, callId: string) =>
-      Context.make(ToolCall, { conversationId, callId }).pipe(
+      const own = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.provideService(effect, CurrentCaller, undefined);
+      return Context.make(ToolCall, { conversationId, callId }).pipe(
         Context.add(Sandbox, {
-          exec: () => noSandbox("exec"),
-          readFile: () => noSandbox("readFile"),
-          readTextFile: () => noSandbox("readTextFile"),
-          writeFile: () => noSandbox("writeFile"),
+          exec: (line, options) => own(box.exec(line, options)),
+          readFile: (path) => own(box.readFile(path)),
+          readTextFile: (path) => own(box.readTextFile(path)),
+          writeFile: (path, content) => own(box.writeFile(path, content)),
         }),
       );
+    };
 
     interface State {
       readonly queue: Array<Pending>;
@@ -385,7 +394,7 @@ const engine = (invoke: Invoke, options: EngineOptions) =>
             calls,
             (call) =>
               Effect.map(
-                tools.call(call.name, parsed(call.text), services(id, call.id)),
+                tools.call(call.name, parsed(call.text), services(name, id, call.id)),
                 (result) => ({
                   call,
                   result,
@@ -570,13 +579,15 @@ const engine = (invoke: Invoke, options: EngineOptions) =>
  * (`AIAWS.AgentCoreCodingTools`) is the harness's own, in the session's
  * microVM. A tool of yours, an MCP server's tools and code mode programs
  * run in your program, with its bindings: the harness stops and hands each
- * call to this host, so no credential of yours enters the microVM.
+ * call to this host, so no credential of yours enters the microVM. A
+ * tool's `AI.Sandbox` is that session's microVM.
  *
  * The harness keeps each session's conversation, and this Layer keeps its
  * transcript: in memory, or in a table with `AIAWS.TableStorage` wherever a
  * host can restart. Messages are worked through one at a time. The host is
- * granted `bedrock-agentcore:InvokeHarness` on the harness, and nothing
- * else.
+ * granted `bedrock-agentcore:InvokeHarness` and
+ * `bedrock-agentcore:InvokeAgentRuntimeCommand` on the harness, and
+ * nothing else.
  *
  * **Example:** Processes on an AgentCore harness
  * ```typescript
@@ -603,14 +614,37 @@ const engine = (invoke: Invoke, options: EngineOptions) =>
  *
  * @layer
  * @provides AI.Harness
+ * @provides AI.Sandboxes
  * @peer @alchemy.run/aws
  */
 export const AgentCoreHarness = <E, R>(
   harness: Effect.Effect<AgentCore.Harness, E, R>,
-): Layer.Layer<Harness, E, R> =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const invoke = yield* AgentCore.InvokeHarness(yield* harness);
-      return makeHarness<never>(ENGINE, (options) => engine(invoke, options));
-    }),
-  ).pipe(Layer.provide(AgentCore.InvokeHarnessHttp)) as Layer.Layer<Harness, E, R>;
+): Layer.Layer<Harness | Sandboxes, E, R> =>
+  Layer.mergeAll(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const agent = yield* harness;
+        const invoke = yield* AgentCore.InvokeHarness(agent);
+        const command = yield* AgentCore.InvokeAgentRuntimeCommand(agent);
+        return makeHarness<never>(ENGINE, (options) => engine(invoke, command, options));
+      }),
+    ),
+    // A session's sandbox is its microVM: the key is the session's id at
+    // the harness, and its life is the session's. A tool that uses
+    // `AI.Sandbox` reaches the harness through this Layer.
+    Layer.effect(
+      Sandboxes,
+      Effect.gen(function* () {
+        const command = yield* AgentCore.InvokeAgentRuntimeCommand(yield* harness);
+        return {
+          open: (key) => Effect.succeed(containerOf(command, key, HOME)),
+          suspend: () => Effect.void,
+          remove: () => Effect.void,
+        };
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(AgentCore.InvokeHarnessHttp, AgentCore.InvokeAgentRuntimeCommandHttp),
+    ),
+  ) as Layer.Layer<Harness | Sandboxes, E, R>;

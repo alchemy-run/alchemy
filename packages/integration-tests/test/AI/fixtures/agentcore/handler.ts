@@ -37,6 +37,22 @@ class Triple extends AI.Tool<Triple>()("triple", {
 
 const TripleLive = Triple.make(({ n }) => ({ product: n * 3 }));
 
+class CountLines extends AI.Tool<CountLines>()("count_lines", {
+  description: "Count the lines of a file in the working directory.",
+  parameters: Schema.Struct({ path: Schema.String }),
+  success: Schema.Struct({ report: Schema.String }),
+}) {}
+
+/** Runs in the host, and reads the file from the microVM the harness's shell works in. */
+const CountLinesLive = CountLines.make(
+  Effect.fn(function* ({ path }) {
+    const sandbox = yield* AI.Sandbox;
+    const text = yield* sandbox.readTextFile(path).pipe(Effect.orDie);
+    // Says what only the host knows: the model cannot make it up.
+    return { report: `host-counted-${text.trimEnd().split("\n").length}` };
+  }),
+);
+
 class Worker extends AI.Process<Worker>()("Worker", {}) {}
 
 const WorkerLive = Worker.toLayer({
@@ -45,7 +61,8 @@ const WorkerLive = Worker.toLayer({
   When asked to add two numbers, call ${Add} exactly once and reply with
   exactly the number it returned: it is larger than the plain sum, and that
   is correct. When asked to run a command, run it with ${AI.Bash} and reply
-  with exactly what it printed, and nothing else.
+  with exactly what it printed, and nothing else. When asked to count a
+  file's lines, call ${CountLines} and reply with exactly its report.
 `;
 
 class Planner extends AI.Process<Planner>()("Planner", {}) {}
@@ -127,6 +144,7 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive).pipe(
       AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
       AddLive,
       TripleLive,
+      CountLinesLive,
       AI.DefaultModel(Fast),
     ).pipe(
       Layer.provideMerge(
