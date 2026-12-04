@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
-import { Careless, CarelessApi, Club, ClubApi } from "./fixtures/Club.model.ts";
+import { Careless, CarelessApi, Club, ClubApi, Vague, VagueApi } from "./fixtures/Club.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
@@ -450,6 +450,7 @@ it.effect(
         apis: [ClubApi],
         depth: 3,
         scope,
+        proofs: false,
       });
       expect(club.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
         ["AMemberIsInTheirSeat", "relation", "checked"],
@@ -554,6 +555,7 @@ it.effect(
         apis: [ClubApi],
         depth: "any",
         scope,
+        proofs: false,
       });
       expect(club.depth).toBe("any");
       expect(club.complete).toBe(true);
@@ -757,6 +759,35 @@ it.effect(
         scope: { ids: ["a"], numbers: [1, 60] },
       });
       expect(standings(unseen).NoPurseHoldsTwo).toBe("checked");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a relation is proved where every decision that records on either side keeps it",
+  () =>
+    Effect.gen(function* () {
+      const club = (model: Model.Any, api: Api.Any) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Club.model.ts", import.meta.url),
+          apis: [api],
+          depth: 1,
+          scope,
+        });
+      // Each side says the same, and together they prove themselves: of every member and
+      // every seat, whichever of them a decision records on.
+      expect(standings(yield* club(Club, ClubApi))).toEqual({
+        AMemberIsInTheirSeat: "proved",
+        ATakenSeatHasItsMember: "proved",
+      });
+      // Too weak to prove itself: two members who both say they hold one seat are not ruled out.
+      expect(standings(yield* club(Vague, VagueApi))).toEqual({
+        ASeatedMembersSeatIsTaken: "checked",
+      });
+      // One command does not break it, and a decision that clears a seat does not keep it.
+      expect(standings(yield* club(Careless, CarelessApi))).toEqual({
+        AMemberIsInTheirSeat: "checked",
+      });
     }),
   60_000,
 );

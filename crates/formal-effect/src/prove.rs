@@ -128,6 +128,29 @@ struct Run<'m> {
     depth: u32,
     /// The request contexts read on this way through: each is one value however often it is read.
     contexts: Vec<(Sym, S)>,
+    /// What a proof of the aggregates' rules is given: none of it, for a rule of one step.
+    given: Given,
+    /// There is a pair of instances past the one in focus.
+    more: bool,
+}
+
+/// What is taken as holding while the rules of every aggregate are proved together.
+#[derive(Clone, Default)]
+struct Given {
+    /// Which aggregates a proof is being had of, by their place among the model's.
+    provable: Vec<bool>,
+    /// The rules taken as holding of any state, by their place among the model's checks.
+    assumed: Vec<usize>,
+    /// The relations taken as holding of any two instances, by their place among the model's.
+    related: Vec<usize>,
+    /// Which pair of instances a relation is asked of this time through. Each pair brings an
+    /// instance of its own to choose, so all of them at once would be more ways than are followed.
+    focus: usize,
+}
+
+/// The place of a relation among what the solver is asked.
+fn relation_of(at: usize) -> usize {
+    usize::MAX / 2 + at
 }
 
 fn text(value: &str) -> String {
@@ -799,6 +822,12 @@ impl<'m> Run<'m> {
 
     /// What the solver is asked, for a rule that came to this on the way taken so far.
     fn ask(&self, check: usize, held: Truth, queries: &mut Vec<Query>) {
+        // Past the first pair in focus, only relations are asked: the rest was, the first time.
+        if self.given.focus > 0
+            && !(usize::MAX / 2..usize::MAX / 2 + self.model.relations.len()).contains(&check)
+        {
+            return;
+        }
         let goal = match held {
             Truth::Known(true) => return,
             // It is false here: proved only where nothing gets here.
@@ -1051,6 +1080,224 @@ impl<'m> Run<'m> {
             let held = self.truth(&held);
             self.ask(at, held, queries);
         }
+        if self.given.related.iter().any(|at| {
+            self.model.relations[*at]
+                .over
+                .iter()
+                .any(|(_, of)| *of == aggregate.name)
+        }) {
+            let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent.clone()], 0)?;
+            self.relate(&[(aggregate.name, id, before, after)], queries)?;
+        }
+        Ok(())
+    }
+
+    /// One instance as a relation is given it.
+    fn instance(&self, id: &S, state: &S) -> S {
+        S::Obj(Arc::new(SObj {
+            class: None,
+            fields: vec![
+                (self.program.id, id.clone()),
+                (self.program.names.met("state"), state.clone()),
+            ],
+        }))
+    }
+
+    /// Any other instance of an aggregate: one no step at hand records on. `None` where the
+    /// aggregate's rules allow no such state on this way through.
+    fn other(&mut self, aggregate: Sym, apart: &[S]) -> P<Option<S>> {
+        let model = self.model;
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate)
+            .ok_or(No::Unproved)?;
+        let defined = &model.aggregates[place];
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "other", trusted)?;
+        if trusted {
+            for at in self.given.assumed.clone() {
+                if model.checks[at].of != aggregate {
+                    continue;
+                }
+                let held = self.call(&S::Val(model.checks[at].rule.clone()), vec![state.clone()], 0)?;
+                match self.truth(&held) {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Ok(None),
+                    Truth::Term(term) => self.path.push(term),
+                }
+            }
+        }
+        let id = self.name("other.id");
+        self.declared.push(format!("(declare-const {id} String)"));
+        // It is another instance: its id is none of theirs.
+        for taken in apart {
+            match taken {
+                S::Str(term) => self.path.push(format!("(not (= {id} {term}))")),
+                S::Val(Value::Str(known)) => self.path.push(format!("(not (= {id} {}))", text(known))),
+                _ => return Err(No::Unproved),
+            }
+        }
+        Ok(Some(self.instance(&S::Str(id), &state)))
+    }
+
+    /// Ask of each relation taken as holding whether it still holds once these instances are
+    /// as a step left them: of each pair of them, and of each with any other instance.
+    /// Each is an aggregate, an id, and the state before and after.
+    fn relate(&mut self, written: &[(Sym, S, S, S)], queries: &mut Vec<Query>) -> P<()> {
+        let model = self.model;
+        // Every relation taken as holding held, before the step, of each two of the
+        // instances it wrote: what it left one may rest on what the other was.
+        for assumed in self.given.related.clone() {
+            let taken = &model.relations[assumed];
+            let [(name_first, of_first), (name_second, of_second)] = taken.over.as_slice() else {
+                continue;
+            };
+            for (left, one) in written.iter().enumerate() {
+                for (right, two) in written.iter().enumerate() {
+                    if left == right || one.0 != *of_first || two.0 != *of_second {
+                        continue;
+                    }
+                    let before = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (*name_first, self.instance(&one.1, &one.2)),
+                            (*name_second, self.instance(&two.1, &two.2)),
+                        ],
+                    }));
+                    let held = self.call(&S::Val(taken.holds.clone()), vec![before], 0)?;
+                    match self.truth(&held) {
+                        Truth::Known(true) => {}
+                        // No two instances are like this: there is nothing to ask of this way.
+                        Truth::Known(false) => return Ok(()),
+                        Truth::Term(term) => self.path.push(term),
+                    }
+                }
+            }
+        }
+        let mut pairs = 0usize;
+        for at in self.given.related.clone() {
+            let relation = &model.relations[at];
+            let [(first, first_of), (second, second_of)] = relation.over.as_slice() else {
+                return Err(No::Unproved);
+            };
+            let sides = |of: Sym| -> Vec<Option<usize>> {
+                (0..written.len())
+                    .filter(|at| written[*at].0 == of)
+                    .map(Some)
+                    .chain([None])
+                    .collect()
+            };
+            for left in sides(*first_of) {
+                for right in sides(*second_of) {
+                    if (left.is_none() && right.is_none()) || (left.is_some() && left == right) {
+                        continue;
+                    }
+                    pairs += 1;
+                    if pairs - 1 != self.given.focus {
+                        self.more |= pairs - 1 > self.given.focus;
+                        continue;
+                    }
+                    // Before and after, for each side: one written, or any other, which no step changed.
+                    let mut pair: Vec<(S, S)> = Vec::with_capacity(2);
+                    for (side, of) in [(left, *first_of), (right, *second_of)] {
+                        match side {
+                            Some(at) => {
+                                let (_, id, before, after) = &written[at];
+                                pair.push((self.instance(id, before), self.instance(id, after)));
+                            }
+                            None => {
+                                let apart: Vec<S> = written
+                                    .iter()
+                                    .filter(|one| one.0 == of)
+                                    .map(|one| one.1.clone())
+                                    .collect();
+                                match self.other(of, &apart)? {
+                                    Some(other) => pair.push((other.clone(), other)),
+                                    None => break,
+                                }
+                            }
+                        }
+                    }
+                    let [(before_first, after_first), (before_second, after_second)] = pair.as_slice() else {
+                        continue;
+                    };
+                    // Every relation taken as holding held of the two before the step.
+                    let mut reached = true;
+                    for assumed in self.given.related.clone() {
+                        let taken = &model.relations[assumed];
+                        let [(name_first, of_first), (name_second, of_second)] = taken.over.as_slice() else {
+                            continue;
+                        };
+                        if (of_first, of_second) != (first_of, second_of) {
+                            continue;
+                        }
+                        let before = S::Obj(Arc::new(SObj {
+                            class: None,
+                            fields: vec![
+                                (*name_first, before_first.clone()),
+                                (*name_second, before_second.clone()),
+                            ],
+                        }));
+                        let held = self.call(&S::Val(taken.holds.clone()), vec![before], 0)?;
+                        match self.truth(&held) {
+                            Truth::Known(true) => {}
+                            Truth::Known(false) => {
+                                reached = false;
+                                break;
+                            }
+                            Truth::Term(term) => self.path.push(term),
+                        }
+                    }
+                    if !reached {
+                        continue;
+                    }
+                    let after = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![(*first, after_first.clone()), (*second, after_second.clone())],
+                    }));
+                    let held = self.call(&S::Val(relation.holds.clone()), vec![after], 0)?;
+                    let held = self.truth(&held);
+                    self.ask(relation_of(at), held, queries);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A relation holds of two instances that have recorded nothing. What is proved is that
+    /// it holds of every two ids, each as it is or as it starts: one that has recorded
+    /// nothing is at its start, so the first step either takes finds the relation holding.
+    fn based(&mut self, at: usize, queries: &mut Vec<Query>) -> P<()> {
+        let model = self.model;
+        let relation = &model.relations[at];
+        let [(first, first_of), (second, second_of)] = relation.over.as_slice() else {
+            return Err(No::Unproved);
+        };
+        let mut sides: Vec<S> = Vec::with_capacity(2);
+        let mut taken: Option<String> = None;
+        for of in [*first_of, *second_of] {
+            let defined = model
+                .aggregates
+                .iter()
+                .find(|one| one.name == of)
+                .ok_or(No::Unproved)?;
+            let id = self.name("new.id");
+            self.declared.push(format!("(declare-const {id} String)"));
+            // Two names of one aggregate stand for two instances.
+            if let (Some(other), true) = (&taken, first_of == second_of) {
+                self.path.push(format!("(not (= {id} {other}))"));
+            }
+            taken = Some(id.clone());
+            sides.push(self.instance(&S::Str(id), &S::Val(defined.initial.clone())));
+        }
+        let pair = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: vec![(*first, sides[0].clone()), (*second, sides[1].clone())],
+        }));
+        let held = self.call(&S::Val(relation.holds.clone()), vec![pair], 0)?;
+        let held = self.truth(&held);
+        self.ask(relation_of(at), held, queries);
         Ok(())
     }
 }
@@ -1226,6 +1473,16 @@ impl Run<'_> {
                 }
             }
         }
+        if writer.is_some() && !self.given.related.is_empty() {
+            let mut written = Vec::new();
+            for (slot, defined) in aggregates.iter().enumerate() {
+                if wrote[slot] {
+                    let id = self.member(&keys, decision.reads[slot].0)?;
+                    written.push((defined.name, id, before[slot].1.clone(), after[slot].1.clone()));
+                }
+            }
+            self.relate(&written, queries)?;
+        }
         let record = |fields: &[(Sym, S)]| {
             S::Obj(Arc::new(SObj {
                 class: None,
@@ -1252,9 +1509,31 @@ impl Run<'_> {
 /// Every way through something, each in turn: what the solver is asked on all of them.
 fn ways(
     model: &Model,
+    given: &Given,
     queries: &mut Vec<Query>,
     mut way: impl FnMut(&mut Run, &mut Vec<Query>) -> P<()>,
 ) -> P<()> {
+    // Once for each pair of instances a relation is asked of: the first time asks the rest too.
+    let mut focus = 0;
+    loop {
+        let given = Given {
+            focus,
+            ..given.clone()
+        };
+        if !every(model, &given, queries, &mut way)? {
+            return Ok(());
+        }
+        focus += 1;
+    }
+}
+
+/// Every way through something with one pair in focus: whether there is a pair past it.
+fn every(
+    model: &Model,
+    given: &Given,
+    queries: &mut Vec<Query>,
+    way: &mut impl FnMut(&mut Run, &mut Vec<Query>) -> P<()>,
+) -> P<bool> {
     let mut run = Run {
         model,
         program: &model.program,
@@ -1265,6 +1544,8 @@ fn ways(
         fresh: 0,
         depth: 0,
         contexts: Vec::new(),
+        given: given.clone(),
+        more: false,
     };
     let mut taken = 0usize;
     loop {
@@ -1282,7 +1563,7 @@ fn ways(
         }
         match run.decisions.last_mut() {
             Some(last) => last.0 += 1,
-            None => return Ok(()),
+            None => return Ok(run.more),
         }
         if taken >= PATHS {
             return Err(No::Unproved);
@@ -1291,10 +1572,10 @@ fn ways(
 }
 
 /// Every way through every command of an aggregate: what the solver is asked.
-fn questions(model: &Model, aggregate: &Aggregate, assumed: &[usize]) -> P<Vec<Query>> {
+fn questions(model: &Model, aggregate: &Aggregate, given: &Given, assumed: &[usize]) -> P<Vec<Query>> {
     let mut queries = Vec::new();
     for command in &aggregate.commands {
-        ways(model, &mut queries, |run, queries| {
+        ways(model, given, &mut queries, |run, queries| {
             run.way(aggregate, command, assumed, queries)
         })?;
     }
@@ -1312,7 +1593,7 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         return Ok(asked);
     }
     let mut queries = Vec::new();
-    ways(model, &mut queries, |run, queries| {
+    ways(model, &Given::default(), &mut queries, |run, queries| {
         run.decided(decision, &asked, None, queries)
     })?;
     let answered = answers(solver, &queries).ok_or(No::Unproved)?;
@@ -1358,6 +1639,13 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
     Some(lines.iter().map(|line| line.trim() == "unsat").collect())
 }
 
+/// For whoever is finding out why a rule is not proved: said only where asked for.
+fn note(what: &str) {
+    if std::env::var_os("FORMAL_EFFECT_PROOFS").is_some() {
+        eprintln!("; {what}");
+    }
+}
+
 /// The place of the question every proof of an aggregate rests on: that whatever records
 /// on it leaves a state its schema allows.
 fn schema_of(model: &Model, aggregate: Sym) -> usize {
@@ -1378,7 +1666,7 @@ fn schema_of(model: &Model, aggregate: Sym) -> usize {
 /// while every rule assumed with it is kept, so what is left proves itself. An aggregate
 /// a writer cannot be run for, or is not shown to leave in a state its schema allows, has
 /// nothing proved of it.
-fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
+fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
     let program = &model.program;
     let blank = Run {
         model,
@@ -1390,6 +1678,8 @@ fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
         fresh: 0,
         depth: 0,
         contexts: Vec::new(),
+        given: Given::default(),
+        more: false,
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -1414,9 +1704,40 @@ fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
                 )
         })
         .collect();
+    // A relation is over two instances, each of an aggregate a proof is being had of: a
+    // writer that is not run could leave either anything.
+    let mut related: Vec<usize> = (0..model.relations.len())
+        .filter(|at| {
+            let over = &model.relations[*at].over;
+            over.len() == 2
+                && over
+                    .iter()
+                    .all(|(_, of)| place(*of).is_some_and(|at| provable[at]))
+        })
+        .collect();
     loop {
         let mut queries = Vec::new();
         let mut changed = false;
+        let given = Given {
+            provable: provable.clone(),
+            assumed: assumed.clone(),
+            related: related.clone(),
+            focus: 0,
+        };
+        for at in related.clone() {
+            let mut more = Vec::new();
+            match ways(model, &given, &mut more, |run, queries| run.based(at, queries)) {
+                Ok(()) => queries.extend(more),
+                Err(_) => {
+                    note(&format!(
+                        "{} is not run where an instance is new",
+                        model.relations[at].name
+                    ));
+                    related.retain(|one| *one != at);
+                    changed = true;
+                }
+            }
+        }
         for (at, aggregate) in model.aggregates.iter().enumerate() {
             if !provable[at] {
                 continue;
@@ -1426,9 +1747,13 @@ fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
                 .copied()
                 .filter(|rule| model.checks[*rule].of == aggregate.name)
                 .collect();
-            match questions(model, aggregate, &mine) {
+            match questions(model, aggregate, &given, &mine) {
                 Ok(more) => queries.extend(more),
                 Err(_) => {
+                    note(&format!(
+                        "a command of {} is not run",
+                        model.program.names.text(aggregate.name)
+                    ));
                     provable[at] = false;
                     changed = true;
                 }
@@ -1444,13 +1769,14 @@ fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
                 continue;
             }
             let mut more = Vec::new();
-            let ran = ways(model, &mut more, |run, queries| {
+            let ran = ways(model, &given, &mut more, |run, queries| {
                 run.decided(decision, &[], Some((&provable, &assumed)), queries)
             });
             match ran {
                 Ok(()) => queries.extend(more),
                 // A writer that is not run could leave anything.
                 Err(_) => {
+                    note(&format!("{} is not run", model.program.names.text(decision.name)));
                     for at in reads {
                         changed |= provable[at];
                         provable[at] = false;
@@ -1460,7 +1786,7 @@ fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
         }
         if !changed {
             let Some(answered) = answers(solver, &queries) else {
-                return Vec::new();
+                return (Vec::new(), Vec::new());
             };
             let kept = |at: usize| {
                 queries
@@ -1468,33 +1794,47 @@ fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
                     .zip(&answered)
                     .all(|(query, no)| query.check != at || *no)
             };
+            for (query, no) in queries.iter().zip(&answered) {
+                if !*no {
+                    note(&format!("not kept: {}\n{}", query.check, query.text));
+                }
+            }
             for (at, aggregate) in model.aggregates.iter().enumerate() {
                 if provable[at] && !kept(schema_of(model, aggregate.name)) {
                     provable[at] = false;
                     changed = true;
                 }
             }
-            let before = assumed.len();
+            let before = assumed.len() + related.len();
             assumed.retain(|at| kept(*at));
-            changed |= assumed.len() != before;
+            related.retain(|at| kept(relation_of(*at)));
+            changed |= assumed.len() + related.len() != before;
             if !changed {
                 let mut proved = assumed;
                 proved.extend((0..model.checks.len()).filter(|at| {
                     let check = &model.checks[*at];
                     check.transition && place(check.of).is_some_and(|at| provable[at]) && kept(*at)
                 }));
-                return proved;
+                return (proved, related);
             }
         }
         assumed.retain(|at| place(model.checks[*at].of).is_some_and(|at| provable[at]));
+        related.retain(|at| {
+            model.relations[*at]
+                .over
+                .iter()
+                .all(|(_, of)| place(*of).is_some_and(|at| provable[at]))
+        });
     }
 }
 
-/// Which of the model's aggregate and decision rules hold of every state and every command:
-/// one for each of `model.checks`, in order. `solver` is the solver's program.
-pub fn prove(model: &Model, solver: &str) -> Vec<bool> {
+/// Which of the model's aggregate and decision rules hold of every state and every command,
+/// one for each of `model.checks` in order, and which of its relations hold of every two
+/// instances, by their place among the model's. `solver` is the solver's program.
+pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>) {
     let mut proved = vec![false; model.checks.len()];
-    for at in proved_of(model, solver) {
+    let (held, related) = proved_of(model, solver);
+    for at in held {
         proved[at] = true;
     }
     for decision in &model.decisions {
@@ -1504,5 +1844,5 @@ pub fn prove(model: &Model, solver: &str) -> Vec<bool> {
             }
         }
     }
-    proved
+    (proved, related)
 }

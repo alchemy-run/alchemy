@@ -40,7 +40,16 @@ fn main() {
         let solver = request.solver.clone().unwrap_or_else(|| "z3".to_string());
         let declared = model.checks.iter().filter(|check| check.lifted.is_none()).count();
         let first = report.rules.len() - declared;
-        for (at, proved) in prove::prove(&model, &solver).into_iter().enumerate() {
+        let (checks, relations) = prove::prove(&model, &solver);
+        // The model's relations come after its other rules, in the order it declares them.
+        let before = model.rules.len() + model.eventually.len() + model.sometimes.len();
+        for at in relations {
+            let rule = &mut report.rules[before + at];
+            if rule.standing == "checked" {
+                rule.standing = "proved";
+            }
+        }
+        for (at, proved) in checks.into_iter().enumerate() {
             // A rule of the model proved of each instance is the model's rule, proved.
             let rule = &mut report.rules[match model.checks[at].lifted {
                 Some(of) => of,

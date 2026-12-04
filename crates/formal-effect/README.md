@@ -63,6 +63,7 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 - A decision's `transitions` are proved across the instances it records on. They speak of one step, so nothing is taken of the states it finds but their kind.
 - A handler written as an effect is run: a rejection it yields records nothing, and a request context it reads is any value the context's schema allows, where the request says what that is.
 - A rule of the model that says one thing of every instance's state, `m.Account.every((account) => p(account.state))`, is proved as what the aggregate would declare of itself. On forty generated models that is 71 rules, each one the TypeScript verifier proves too, and none one a real run breaks.
+- A relation over two instances is proved where every writer of either side keeps it: of each pair a step records on, and of each one it records on with any other instance. What is shown is that it holds of every two ids, each as it is or as it starts.
 - A decision is a writer of each aggregate it records on: it is run as a command is, and what the aggregate declares of its states and its changes is asked of what the decision leaves.
 - Nothing is proved of an aggregate a rewrite or a compaction records on, or whose handlers it does not run on names for values: the clock's day, division, list methods, a library function given one.
 - With no `z3` on the path, or one that does not answer, nothing is proved.
