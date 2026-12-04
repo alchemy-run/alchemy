@@ -243,6 +243,14 @@ export default class MySandbox extends Archil.Sandbox<MySandbox>()(
 
 The gateway's host is added to the allowed destinations for you.
 
+A Cloudflare Container that `AICloudflare.Sandboxes` starts with no internet is locked the same way. It reaches its Worker's gateway and no other host:
+
+```typescript
+AICloudflare.Sandboxes(Base, { enableInternet: false })
+```
+
+Its commands still carry the token for each binding they were granted. See [Lock a sandbox to its gateway](/ai/cloudflare-containers#lock-a-sandbox-to-its-gateway).
+
 ## Sandboxes a host creates at run time
 
 A Worker that starts sandboxes from a plain image has no sandbox program to
@@ -292,7 +300,7 @@ command. Give the Layer that hosts the process's sessions the gateway the
 same way:
 
 ```typescript
-const EngineerSessions = AICloudflare.ProcessSessions(EngineerLive.pipe(Layer.provide(Harness)));
+const EngineerSessions = AICloudflare.DurableObjectSessions(EngineerLive.pipe(Layer.provide(Harness)));
 
 export const Live = EngineerSessions.pipe(
   Layer.provide(GitHub.PushRepositoryHttp),

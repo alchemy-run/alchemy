@@ -162,6 +162,20 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
     }).pipe(Effect.provide(Client)),
   );
 
+  it.live("reports an id sent again with another input as Reused, a final failure", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Counter.Increment.make({ input: { counterId: target, amount: 1 }, commandId: "page:r" })
+          .effect,
+      );
+      const failure = yield* run(
+        Counter.Increment.make({ input: { counterId: target, amount: 5 }, commandId: "page:r" })
+          .effect,
+      ).pipe(Effect.flip);
+      expect(failure).toEqual({ _tag: "Reused", commandId: "page:r" });
+    }).pipe(Effect.provide(Client)),
+  );
+
   it.live("classifies a middleware refusal as Denied", () =>
     Effect.gen(function* () {
       const exit = yield* run(

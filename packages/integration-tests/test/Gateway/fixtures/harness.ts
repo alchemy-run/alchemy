@@ -142,7 +142,7 @@ const Harness = Layer.mergeAll(
 );
 
 /** A Durable Object for each session of each process. */
-const Sessions = AICloudflare.ProcessSessions(
+const Sessions = AICloudflare.DurableObjectSessions(
   Layer.mergeAll(PusherLive, EngineerLive).pipe(Layer.provide(Harness)),
 );
 

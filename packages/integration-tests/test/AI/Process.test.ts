@@ -696,7 +696,7 @@ describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"]
           database.close();
           return JSON.stringify(rows);
         });
-        expectDeleted(yield* deleting(Pi.SqliteFile(file), read));
+        expectDeleted(yield* deleting(Pi.SqliteFileStorage(file), read));
         // Pi's own tables, which the harness made and read back through the same connection.
         expect(yield* read).toContain("pi_conversations");
       }).pipe(Effect.scoped, Effect.provide(PlatformServices)),

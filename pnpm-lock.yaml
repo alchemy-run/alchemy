@@ -173,8 +173,8 @@ catalogs:
       version: 2.0.0-rc.1
   default:
     '@1password/sdk':
-      specifier: 0.5.0
-      version: 0.5.0
+      specifier: 0.6.0
+      version: 0.6.0
     '@alchemy.run/sigil':
       specifier: 0.1.0-alpha.5
       version: 0.1.0-alpha.5
@@ -2496,12 +2496,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(vitest@5.0.4)
-      '@foldkit/vite-plugin':
-        specifier: 'catalog:'
-        version: 0.29.0(effect@4.2.0)(foldkit@0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))(redis@6.2.1(@opentelemetry/api@1.10.0))(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
-      foldkit:
-        specifier: 'catalog:'
-        version: 0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -2532,9 +2526,6 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
-      foldkit:
-        specifier: 'catalog:'
-        version: 0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
     devDependencies:
       '@alchemy.run/frontend-frameworks':
         specifier: workspace:*
@@ -2545,9 +2536,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(vitest@5.0.4)
-      '@foldkit/vite-plugin':
-        specifier: 'catalog:'
-        version: 0.29.0(effect@4.2.0)(foldkit@0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))(redis@6.2.1(@opentelemetry/api@1.10.0))(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
@@ -2643,16 +2631,10 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
-      foldkit:
-        specifier: 'catalog:'
-        version: 0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
     devDependencies:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(vitest@5.0.4)
-      '@foldkit/vite-plugin':
-        specifier: 'catalog:'
-        version: 0.29.0(effect@4.2.0)(foldkit@0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))(redis@6.2.1(@opentelemetry/api@1.10.0))(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -9212,7 +9194,7 @@ importers:
     dependencies:
       '@1password/sdk':
         specifier: 'catalog:'
-        version: 0.5.0
+        version: 0.6.0
     devDependencies:
       '@types/bun':
         specifier: 'catalog:'
@@ -11255,7 +11237,7 @@ importers:
     devDependencies:
       '@1password/sdk':
         specifier: 'catalog:'
-        version: 0.5.0
+        version: 0.6.0
       '@alchemy.run/1password':
         specifier: workspace:*
         version: link:../1password
@@ -14885,11 +14867,11 @@ importers:
 
 packages:
 
-  '@1password/sdk-core@0.5.0':
-    resolution: {integrity: sha512-9g7LWOKRKdePZ85evVgE9xEom3DAg3hRIyQdOwLPvpL/F7KpDXmUHMi72rsqJxKaDbWApXmrYjDExMSPqUg7xw==}
+  '@1password/sdk-core@0.6.0':
+    resolution: {integrity: sha512-2I+0iM+J3vbYeFMWnErO6nNImDt5lf+4vzpSIzmvYNb6zMgW+PcKUoUgqy5aDkM905aHgDKEp0DWG3kSBnGJ6g==}
 
-  '@1password/sdk@0.5.0':
-    resolution: {integrity: sha512-k6kov3pcA7PRg2tev9CgTfEf/3JSyAp11BPQNCEsqAD32QbqM032OXC1rfjyC8Ba0sfH+NHYZxcifUZToyGyYA==}
+  '@1password/sdk@0.6.0':
+    resolution: {integrity: sha512-DepkV5h/qW0WtZIDrLJkBvbHnu+Fow80k0Ap3OJil+8C72EF7nRtHDmTgv8+HtQgohUf81k7D6MTw7mx9bR8qA==}
 
   '@ai-sdk/anthropic@3.0.118':
     resolution: {integrity: sha512-5j8Cc9owORxhhZxFtpznXPTdLxeWm6bPCVbndM0e+NdvGVxe9GDgNqQq1V0KqOV54hZ6hyQVEXHkgTRPyXzcQg==}
@@ -32572,11 +32554,11 @@ packages:
 
 snapshots:
 
-  '@1password/sdk-core@0.5.0': {}
+  '@1password/sdk-core@0.6.0': {}
 
-  '@1password/sdk@0.5.0':
+  '@1password/sdk@0.6.0':
     dependencies:
-      '@1password/sdk-core': 0.5.0
+      '@1password/sdk-core': 0.6.0
 
   '@ai-sdk/anthropic@3.0.118(zod@4.5.4)':
     dependencies:

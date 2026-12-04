@@ -14,6 +14,17 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
+/**
+ * The lineage graph has no delete API, so every run posts the same job and
+ * datasets and the suite owns one standing set of nodes.
+ */
+export const LINEAGE_NAMESPACE = "alchemy-glue-bindings";
+export const LINEAGE_JOB = "lineage-fixture";
+export const LINEAGE_INPUT = "fixture_input";
+export const LINEAGE_OUTPUT = "fixture_output";
+/** A fixed OpenLineage run id (a UUID), reused by every run. */
+const LINEAGE_RUN_ID = "0193a8f0-5c1e-7000-8000-a1c4e3b00001";
+
 export class GlueTestFunction extends Lambda.Function<Lambda.Function>()("GlueTestFunction") {}
 
 export default GlueTestFunction.make(
@@ -77,6 +88,21 @@ export default GlueTestFunction.make(
       },
     });
 
+    // GLUE_SESSIONS belongs to this fixture; SystemTable.test.ts owns
+    // GLUE_JOB_RUNS, so the two suites never toggle the same setting.
+    const sessions = yield* Glue.SystemTable("BindingsSessions", { type: "GLUE_SESSIONS" });
+    // A catalog asset for SearchAssets to find.
+    yield* Glue.Asset("BindingsGuide", {
+      type: "amazon::ReferenceLink",
+      name: "Alchemy bindings guide",
+      description: "How the Glue bindings fixture reads its events table.",
+      forms: {
+        "amazon::ReferenceLink": {
+          uri: Output.interpolate`s3://${bucket.bucketName}/guides/bindings.md`,
+        },
+      },
+    });
+
     // Event sources: the deploys prove the EventBridge rule + invoke
     // permission wiring for both Glue detail types.
     yield* Glue.consumeJobEvents({ states: ["FAILED", "TIMEOUT"] }, (events) =>
@@ -114,6 +140,13 @@ export default GlueTestFunction.make(
     const deletePartition = yield* Glue.DeletePartition(table);
     const batchDeletePartition = yield* Glue.BatchDeletePartition(table);
 
+    // Account-level lineage bindings and the system table read.
+    const postLineageEvent = yield* Glue.PostLineageEvent();
+    const getLineageNode = yield* Glue.GetLineageNode();
+    const getSystemTable = yield* Glue.GetSystemTable(sessions);
+    const updateSystemTable = yield* Glue.UpdateSystemTable(sessions);
+    const getCatalogDiscovery = yield* Glue.GetCatalogDiscovery();
+    const putCatalogDiscovery = yield* Glue.PutCatalogDiscovery();
     // Glossary bindings. One term is declared; the others are made at runtime.
     const glossary = yield* Glue.Glossary("BindingsGlossary", {
       description: "What the bindings fixture's words mean.",
@@ -127,6 +160,9 @@ export default GlueTestFunction.make(
     const getGlossaryTerm = yield* Glue.GetGlossaryTerm(glossary);
     const updateGlossaryTerm = yield* Glue.UpdateGlossaryTerm(glossary);
     const deleteGlossaryTerm = yield* Glue.DeleteGlossaryTerm(glossary);
+
+    // Catalog-wide bindings.
+    const searchAssets = yield* Glue.SearchAssets();
 
     const bound = {
       getGlossary,
@@ -156,6 +192,13 @@ export default GlueTestFunction.make(
       batchUpdatePartition,
       deletePartition,
       batchDeletePartition,
+      postLineageEvent,
+      getLineageNode,
+      getSystemTable,
+      updateSystemTable,
+      getCatalogDiscovery,
+      putCatalogDiscovery,
+      searchAssets,
     };
 
     return {
@@ -206,6 +249,17 @@ export default GlueTestFunction.make(
             state: JobRun?.JobRunState,
             stopSubmitted: (stopped.SuccessfulSubmissions ?? []).length,
             stopErrors: (stopped.Errors ?? []).length,
+          });
+        }
+
+        // SearchAssets finds the fixture's own asset by its name.
+        if (request.method === "GET" && pathname === "/search-assets") {
+          const { Items } = yield* searchAssets({ SearchText: "Alchemy bindings guide" });
+          const found = (Items ?? []).find((item) => item.Name === "Alchemy bindings guide");
+          return yield* HttpServerResponse.json({
+            found: found !== undefined,
+            name: found?.Name,
+            type: found?.AssetTypeId,
           });
         }
 
@@ -327,6 +381,89 @@ export default GlueTestFunction.make(
           });
         }
 
+        // Post a START and a COMPLETE run event, then a malformed one for the
+        // typed InvalidInputException: proves PostLineageEvent.
+        if (request.method === "POST" && pathname === "/lineage") {
+          const eventTime = yield* Effect.sync(() => new Date().toISOString());
+          const event = (eventType: string) =>
+            JSON.stringify({
+              eventType,
+              eventTime,
+              run: { runId: LINEAGE_RUN_ID },
+              job: { namespace: LINEAGE_NAMESPACE, name: LINEAGE_JOB },
+              inputs: [{ namespace: LINEAGE_NAMESPACE, name: LINEAGE_INPUT }],
+              outputs: [{ namespace: LINEAGE_NAMESPACE, name: LINEAGE_OUTPUT }],
+              producer: "https://alchemy.run",
+              schemaURL: "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent",
+            });
+          yield* postLineageEvent({ Event: event("START") });
+          yield* postLineageEvent({ Event: event("COMPLETE") });
+          const malformed = yield* postLineageEvent({ Event: "{}" }).pipe(
+            Effect.map(() => "accepted" as const),
+            Effect.catchTag("InvalidInputException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ eventTime, malformed });
+        }
+
+        // Read one lineage node by source identifier. Glue builds the graph
+        // in the background, so a node that isn't there yet is the typed
+        // EntityNotFoundException: proves GetLineageNode.
+        if (request.method === "GET" && pathname === "/lineage-node") {
+          const node = yield* getLineageNode({
+            Identifier: url.searchParams.get("identifier") ?? "",
+          }).pipe(
+            Effect.map((r) => ({
+              tag: "Ok" as const,
+              id: r.Id,
+              typeName: r.TypeName,
+              sourceIdentifier: r.SourceIdentifier,
+              eventTimestamp: r.EventTimestamp?.toISOString(),
+              upstream: (r.UpstreamNodes ?? []).map((n) => n.Id),
+              downstream: (r.DownstreamNodes ?? []).map((n) => n.Id),
+            })),
+            Effect.catchTag("EntityNotFoundException", (e) => Effect.succeed({ tag: e._tag })),
+          );
+          return yield* HttpServerResponse.json(node);
+        }
+
+        // GetSystemTable reads the bound system table's status (injected
+        // type): proves the op and its grant.
+        if (request.method === "GET" && pathname === "/system-table") {
+          const table = yield* getSystemTable();
+          return yield* HttpServerResponse.json({
+            type: table.SystemTableType,
+            status: table.Status,
+            tableArn: table.TableArn,
+          });
+        }
+
+        // UpdateSystemTable turns the bound table on again (it already is,
+        // so nothing changes) and sends an unknown action for the typed
+        // InvalidInputException: proves the op, its grant and the injected
+        // type.
+        if (request.method === "POST" && pathname === "/system-table") {
+          yield* updateSystemTable({ Action: "ENABLE" });
+          const unknown = yield* updateSystemTable({ Action: "PAUSE" }).pipe(
+            Effect.map(() => "accepted" as const),
+            Effect.catchTag("InvalidInputException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ unknown });
+        }
+
+        // GetCatalogDiscovery reads the account's mode, and
+        // PutCatalogDiscovery puts the same mode back, which Glue treats as
+        // no change: proves both ops and their grants without flipping the
+        // account setting.
+        if (request.method === "POST" && pathname === "/catalog-discovery") {
+          const before = yield* getCatalogDiscovery();
+          const put = yield* putCatalogDiscovery({ Mode: before.Mode ?? "OPTED_OUT" });
+          return yield* HttpServerResponse.json({
+            before: before.Mode ?? "OPTED_OUT",
+            after: put.Mode,
+            errors: (put.Errors ?? []).length,
+          });
+        }
+
         if (request.method === "GET" && pathname === "/glossary") {
           const glossary = yield* getGlossary();
           const declared = yield* getGlossaryTerm({ Identifier: yield* declaredTermId });
@@ -414,6 +551,13 @@ export default GlueTestFunction.make(
         Glue.BatchUpdatePartitionHttp,
         Glue.DeletePartitionHttp,
         Glue.BatchDeletePartitionHttp,
+        Glue.PostLineageEventHttp,
+        Glue.GetLineageNodeHttp,
+        Glue.GetSystemTableHttp,
+        Glue.UpdateSystemTableHttp,
+        Glue.GetCatalogDiscoveryHttp,
+        Glue.PutCatalogDiscoveryHttp,
+        Glue.SearchAssetsHttp,
       ),
     ),
   ),

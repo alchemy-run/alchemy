@@ -308,13 +308,13 @@ import { AddLive } from "./Add.tool.ts";
 export const HarnessLive = Layer.mergeAll(
   FastLive,
   AddLive,
-  Pi.SqliteFile("/data/pi.sqlite"),
+  Pi.SqliteFileStorage("/data/pi.sqlite"),
   Pi.CodingTools.pipe(Layer.provideMerge(Pi.LocalEnv({ cwd: "/workspace" }))),
   AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
 );
 ```
 
-Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. `Pi.SqliteFile` opens the file with the SQLite built into its runtime: `bun:sqlite` on Bun, `node:sqlite` on Node.js.
+Pi allows one owner per storage, so the file must belong to one process. A machine is not evicted while it has work, so there is no alarm: the harness resumes unfinished runs once, when the process starts. Every conversation works in the same file system under `Pi.LocalEnv`, so give each its own `cwd`. `Pi.SqliteFileStorage` opens the file with the SQLite built into its runtime: `bun:sqlite` on Bun, `node:sqlite` on Node.js.
 
 On an [Effect Cluster](/ai/effect-cluster) entity, `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) keeps conversations in Pi's tables beside the entity, in the cluster's Postgres or, on a `DurableObjectPool`, in the entity's Durable Object's SQLite, so they follow it to whichever runner holds its shard. On a Durable Object of your own, `PiCloudflare.DurableObjectStorage` is the one to use.
 

@@ -277,7 +277,7 @@ interface Remote {
 
 /**
  * How a host runs a process with each session in an instance of its own
- * (`AI.layerInMemory`, `AICloudflare.ProcessSessions`). `serve` is one
+ * (`AI.MemorySessions`, `AICloudflare.DurableObjectSessions`). `serve` is one
  * session's methods inside its instance, and `client` what everything else
  * holds.
  *
@@ -1190,7 +1190,7 @@ const hostedAs = (name: string): Hosted => {
  *
  * Yielded like this, a session lives wherever the process's Layer was
  * built. To give each session an instance of its own, hand the Layer to a
- * host: `AI.layerInMemory`, or `AICloudflare.ProcessSessions` for a
+ * host: `AI.MemorySessions`, or `AICloudflare.DurableObjectSessions` for a
  * Durable Object per session.
  */
 export const Process = (() =>

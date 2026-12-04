@@ -143,8 +143,9 @@ export const FlociFunctionProvider = () =>
           const props = ctx.news;
           if (isFunctionImageProps(props)) {
             // Image functions are converged by the delegated live provider.
-            // There is no ZIP module graph to watch or hot-swap.
-            return;
+            // There is no ZIP module graph to watch or hot-swap. Park instead
+            // of returning: a watch loop that ends counts as dead.
+            return yield* Effect.never;
           }
           const functionName = ctx.attrs.functionName;
           const bundler = yield* makeFunctionBundler;
