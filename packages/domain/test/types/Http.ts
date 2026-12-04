@@ -7,6 +7,7 @@ import * as Domain from "@alchemy.run/domain";
 import { toHttpApi } from "@alchemy.run/domain/Http";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
@@ -56,10 +57,24 @@ class Largest extends Domain.Query("Largest", {
   rejects: [Hidden],
 }) {}
 
+/** A query with no input, that waits for a view. */
+class Count extends Domain.Query("Count", { success: Schema.Int, waitsFor: [Total] }) {}
+
+class Noted extends Domain.Event("Noted", { amount: Schema.Int }) {}
+class Notes extends Domain.Stream("Notes", { key: Counter, entries: [Noted] }) {}
+class NotesWriter extends Domain.Projection("NotesWriter", {
+  from: [Counter],
+  key: Counter,
+  on: [Added],
+  writes: [Notes],
+}) {}
+
 class Model extends Domain.Model("Counters", {
   aggregates: [Counter],
   views: [Total],
-  queries: [Largest],
+  streams: [Notes],
+  projections: [NotesWriter],
+  queries: [Largest, Count],
 }) {}
 class Api extends Domain.Api("CounterApi", { model: Model }) {}
 
@@ -67,10 +82,25 @@ class Api extends Domain.Api("CounterApi", { model: Model }) {}
 type Own = Effect.Success<typeof Api.clientInProcess>;
 
 const http = toHttpApi(Api, {
-  expose: ["Add", "Reset", "Largest", "Total.get", "Total.watch"],
+  expose: [
+    "Add",
+    "Reset",
+    "Largest",
+    "Count",
+    "Total.get",
+    "Total.snapshot",
+    "Total.list",
+    "Total.watch",
+    "Total.events",
+    "Notes.peek",
+    "Notes.list",
+    "Notes.watch",
+    "Notes.events",
+  ],
 });
 
-Effect.gen(function* () {
+// A call requires nothing of its own: only the HttpClient the client is made with.
+export const calls: Effect.Effect<void, unknown, HttpClient.HttpClient> = Effect.gen(function* () {
   const client = yield* HttpApiClient.make(http.api);
 
   // A command takes its input in a JSON body, and answers with its receipt.
@@ -90,15 +120,64 @@ Effect.gen(function* () {
   const page = yield* client.CounterApi.Largest({ payload: { input: { min: 1 }, take: 10 } });
   assertType<Equals<typeof page, Effect.Success<ReturnType<Own["Largest"]>>>>(true);
 
-  // A view's `get` takes the key as a path parameter.
+  // A query without input takes an empty one; one that waits can time out.
+  const count = yield* client.CounterApi.Count({ payload: { input: {} } });
+  assertType<Equals<typeof count, number>>(true);
+  const late = yield* Effect.flip(client.CounterApi.Count({ payload: { input: {} } }));
+  assertType<
+    Equals<Extract<typeof late, { readonly _tag: "ConsistencyTimeout" }>, Domain.ConsistencyTimeout>
+  >(true);
+
+  // A view's reads take the key as a path parameter, and what they wait for as the query.
   const total = yield* client.CounterApi["Total.get"]({ params: { key: "a" }, query: {} });
   assertType<Equals<typeof total, Effect.Success<ReturnType<Own["Total"]["get"]>>>>(true);
+  const snapshot = yield* client.CounterApi["Total.snapshot"]({
+    params: { key: "a" },
+    query: { stream: added.stream, version: added.version },
+  });
+  assertType<Equals<typeof snapshot, Effect.Success<ReturnType<Own["Total"]["snapshot"]>>>>(true);
+  // Its rejections are the endpoint's typed failures.
+  const hidden = yield* Effect.flip(
+    client.CounterApi["Total.get"]({ params: { key: "a" }, query: {} }),
+  );
+  assertType<Equals<Extract<typeof hidden, { readonly _tag: "Hidden" }>, typeof Hidden.Type>>(true);
+
+  // `list` pages with its query.
+  const listed = yield* client.CounterApi["Total.list"]({
+    params: { key: "a" },
+    query: { order: "desc", take: 10, after: 3 },
+  });
+  assertType<Equals<(typeof listed)["cursor"], number | null>>(true);
+  assertType<
+    Equals<(typeof listed)["entries"][number]["state"], { readonly total: number } | null>
+  >(true);
+  assertType<Equals<(typeof listed)["entries"][number]["event"], Added>>(true);
 
   // A live read answers with a Stream of the frames the Api's own `watch` streams.
   const frames = yield* client.CounterApi["Total.watch"]({ params: { key: "a" } });
   assertType<
     Equals<Stream.Success<typeof frames>, Stream.Success<ReturnType<Own["Total"]["watch"]>>>
   >(true);
+  // `events` resumes after a cursor.
+  const events = yield* client.CounterApi["Total.events"]({
+    params: { key: "a" },
+    query: { after: 3 },
+  });
+  type ViewEvent = Exclude<Stream.Success<typeof events>, Domain.Read.CaughtUp>;
+  assertType<Equals<ViewEvent["event"], Added>>(true);
+
+  // A stream's reads: `peek` is its latest entry.
+  const latest = yield* client.CounterApi["Notes.peek"]({ params: { key: "a" }, query: {} });
+  assertType<Equals<NonNullable<typeof latest>["event"], typeof Noted.Type>>(true);
+  const notes = yield* client.CounterApi["Notes.list"]({ params: { key: "a" }, query: {} });
+  assertType<Equals<(typeof notes)["entries"][number]["event"], typeof Noted.Type>>(true);
+  const watched = yield* client.CounterApi["Notes.watch"]({ params: { key: "a" } });
+  assertType<
+    Equals<NonNullable<Stream.Success<typeof watched>["state"]>["event"], typeof Noted.Type>
+  >(true);
+  const appended = yield* client.CounterApi["Notes.events"]({ params: { key: "a" }, query: {} });
+  type StreamEvent = Exclude<Stream.Success<typeof appended>, Domain.Read.CaughtUp>;
+  assertType<Equals<StreamEvent["event"], typeof Noted.Type>>(true);
 });
 
 // Only the exposed calls are endpoints.

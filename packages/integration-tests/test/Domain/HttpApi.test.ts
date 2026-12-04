@@ -539,6 +539,49 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
       // A query takes its input and page in the body.
       const page = yield* client.WalletApi.Rates({ payload: { input: { base: "USD" }, take: 2 } });
       expect(page).toEqual({ entries: rates.slice(0, 2), cursor: "GBP" });
+
+      // `snapshot` and `list` answer as the Api's own client does.
+      const snapshot = yield* client.WalletApi["Balance.snapshot"]({
+        params: { key: walletId },
+        query: {},
+      });
+      expect(snapshot.state).toEqual({ owner: "lee", balance: 30 });
+      expect(snapshot.position).toEqual({ stream: "Wallet/w-client", seq: 1 });
+      const listed = yield* client.WalletApi["Balance.list"]({
+        params: { key: walletId },
+        query: { order: "desc", take: 1 },
+      });
+      expect(listed.entries.map((entry) => entry.state?.balance)).toEqual([30]);
+
+      // A live read is a Stream of its frames: the state, then every change.
+      const watch = yield* client.WalletApi["Balance.watch"]({ params: { key: walletId } });
+      const frames = yield* watch.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+        Effect.forkChild,
+      );
+      // `events` resumes after a cursor: history, a CaughtUp frame, then live events.
+      const events = yield* client.WalletApi["Balance.events"]({
+        params: { key: walletId },
+        query: { after: 0 },
+      });
+      const entries = yield* events.pipe(
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+        Effect.forkChild,
+      );
+      yield* Effect.sleep("100 millis");
+      yield* client.WalletApi.Deposit({
+        payload: { input: { walletId, amount: 5, at: DateTime.makeUnsafe(at) } },
+      });
+      expect((yield* Fiber.join(frames)).map((frame) => frame.state?.balance)).toEqual([30, 35]);
+      expect(
+        (yield* Fiber.join(entries)).map((entry) =>
+          "state" in entry ? entry.state?.balance : entry._tag,
+        ),
+      ).toEqual([30, "CaughtUp", 35]);
     }).pipe(Effect.provide(Served)),
   );
 
