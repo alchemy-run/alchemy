@@ -1,4 +1,9 @@
-import { fromApiKey, getProjectBySlug, listSecretsV4 } from "@distilled.cloud/infisical";
+import {
+  fromApiKey,
+  getProjectBySlug,
+  getSecretByNameV4,
+  listSecretsV4,
+} from "@distilled.cloud/infisical";
 import * as Retry from "@distilled.cloud/infisical/Retry";
 import { refreshHint } from "alchemy/Auth/AuthProvider";
 import { SuppressMissingProviderConfig } from "alchemy/Auth/Profile";
@@ -9,6 +14,7 @@ import {
   resolveSecretsOption,
   type SecretsLayer,
   type SecretsOption,
+  type SecretsServices,
 } from "alchemy/Secrets/Provider";
 import { UserFacingError } from "alchemy/UserFacingError";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -22,7 +28,7 @@ import {
   type InfisicalResolvedCredentials,
 } from "./AuthProvider.ts";
 
-export interface InfisicalOptions {
+interface InfisicalSelection {
   /**
    * Project slug, or the project's UUID. Infisical only resolves slugs for
    * machine identities, so a user token must pass the UUID.
@@ -30,6 +36,9 @@ export interface InfisicalOptions {
   project: string;
   /** Environment slug, e.g. `dev` or `prod`. */
   environment: string;
+}
+
+export interface InfisicalOptions extends InfisicalSelection {
   /**
    * Folder to read from.
    * @default "/"
@@ -46,6 +55,21 @@ export interface InfisicalOptions {
    * @default true
    */
   includeImports?: boolean;
+}
+
+export interface InfisicalSecretReferencesOptions extends InfisicalSelection {
+  /** Map Effect Config keys to shared Infisical secrets. */
+  references: Readonly<
+    Record<
+      string,
+      {
+        /** Secret name in Infisical. */
+        readonly name: string;
+        /** Folder containing the secret. Defaults to `/`. */
+        readonly path?: string;
+      }
+    >
+  >;
 }
 
 interface InfisicalCredentials extends InfisicalResolvedCredentials {
@@ -108,6 +132,12 @@ const resolveCredentials = Effect.gen(function* () {
 
 const isUUID = Schema.is(Schema.String.check(Schema.isUUID()));
 
+// The v4 secrets API only accepts project IDs, so resolve slugs first.
+const resolveProjectId = (project: string) =>
+  isUUID(project)
+    ? Effect.succeed(project)
+    : getProjectBySlug({ slug: project }).pipe(Effect.map(({ id }) => id));
+
 const text = (value: string | Redacted.Redacted<string>) =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
@@ -118,10 +148,7 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
 ) {
   const includeImports = options.includeImports ?? true;
   const response = yield* Effect.gen(function* () {
-    // The v4 secrets API only accepts project ids, so resolve slugs first.
-    const projectId = isUUID(options.project)
-      ? options.project
-      : (yield* getProjectBySlug({ slug: options.project })).id;
+    const projectId = yield* resolveProjectId(options.project);
     return yield* listSecretsV4({
       projectId,
       environment: options.environment,
@@ -162,10 +189,92 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
   return env;
 });
 
-/** A `secrets` entry that loads an Infisical environment. */
+/** Infisical could not resolve a project or read a configured secret reference. */
+export class InfisicalSecretReferenceError extends Data.TaggedError(
+  "InfisicalSecretReferenceError",
+)<{
+  readonly message: string;
+}> {
+  readonly [UserFacingError] = true;
+}
+
+const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(function* (
+  options: InfisicalSecretReferencesOptions,
+) {
+  const references = Object.entries(options.references);
+  if (references.length === 0) return {};
+
+  const credentials = yield* resolveCredentials;
+  return yield* Effect.gen(function* () {
+    const projectId = yield* resolveProjectId(options.project).pipe(
+      Effect.timeout("30 seconds"),
+      Effect.mapError(
+        () =>
+          new InfisicalSecretReferenceError({
+            message: `Infisical could not resolve project '${options.project}'. Check its slug and that the machine identity has access to it.`,
+          }),
+      ),
+    );
+    const entries = yield* Effect.forEach(references, ([key, { name, path = "/" }]) =>
+      Effect.gen(function* () {
+        const { secret } = yield* getSecretByNameV4({
+          secretName: name,
+          projectId,
+          environment: options.environment,
+          secretPath: path,
+          type: "shared",
+          viewSecretValue: true,
+          expandSecretReferences: true,
+          includeImports: true,
+        }).pipe(
+          Effect.timeout("30 seconds"),
+          Effect.mapError(
+            () =>
+              new InfisicalSecretReferenceError({
+                message: `Infisical could not read the secret for config key '${key}'. Check the reference and the identity's read access.`,
+              }),
+          ),
+        );
+        if (secret.secretValueHidden) {
+          return yield* new InfisicalSecretReferenceError({
+            message: `Infisical withheld the value for config key '${key}'. Check that the identity can read the secret value.`,
+          });
+        }
+        return [key, text(secret.secretValue)] as const;
+      }),
+    );
+    return Object.fromEntries(entries);
+  }).pipe(
+    Retry.none,
+    Effect.provide(
+      fromApiKey({
+        apiKey: credentials.token,
+        apiBaseUrl: credentials.apiBaseUrl,
+      }),
+    ),
+  );
+});
+
+/** A `secrets` entry that loads an Infisical folder or selected secrets. */
 export class InfisicalSecretsProvider extends Data.TaggedClass(
   "alchemy/SecretProvider::Infisical",
 )<{ readonly layer: SecretsLayer }> {}
+
+const provider = <E, R extends SecretsServices>(
+  load: Effect.Effect<{ label: string; env: Record<string, string> }, E, R>,
+) =>
+  new InfisicalSecretsProvider({
+    layer: ConfigProvider.layerAdd(
+      Effect.gen(function* () {
+        // Auth-provider discovery must work offline, even with broken credentials.
+        if (yield* SuppressMissingProviderConfig) return ConfigProvider.fromEnv({ env: {} });
+        const { label, env } = yield* load;
+        yield* logLoadedKeys(label, Object.keys(env));
+        return ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
+      }),
+      { asPrimary: true },
+    ),
+  });
 
 /**
  * Load Infisical secrets into Effect Config without touching `process.env`.
@@ -186,21 +295,37 @@ export class InfisicalSecretsProvider extends Data.TaggedClass(
  * ```
  */
 export const Secrets = (options: SecretsOption<InfisicalOptions>) =>
-  new InfisicalSecretsProvider({
-    layer: ConfigProvider.layerAdd(
-      Effect.gen(function* () {
-        // Auth-provider discovery builds stack layers just to find out which
-        // providers are used. It must work offline and with broken
-        // credentials, so the user can configure the very identity this
-        // layer needs.
-        if (yield* SuppressMissingProviderConfig) return ConfigProvider.fromEnv({ env: {} });
+  provider(
+    Effect.gen(function* () {
+      const resolved = yield* resolveSecretsOption(options);
+      const credentials = yield* resolveCredentials;
+      const env = yield* downloadSecrets(resolved, credentials);
+      return { label: `Infisical (${describeSelection(resolved)})`, env };
+    }),
+  );
 
-        const resolved = yield* resolveSecretsOption(options);
-        const credentials = yield* resolveCredentials;
-        const env = yield* downloadSecrets(resolved, credentials);
-        yield* logLoadedKeys(`Infisical (${describeSelection(resolved)})`, Object.keys(env));
-        return ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
-      }),
-      { asPrimary: true },
-    ),
-  });
+/**
+ * Read selected shared Infisical secrets into Effect Config under the keys you choose.
+ * Use the same auth profile or environment credentials as {@link Secrets}.
+ *
+ * ```ts
+ * secrets: [
+ *   Infisical.SecretReferences(({ stage }) => ({
+ *     project: "my-app",
+ *     environment: stage === "prod" ? "prod" : "dev",
+ *     references: {
+ *       DATABASE_URL: { name: "PRIMARY_URL", path: "/database" },
+ *       API_KEY: { name: "SERVICE_TOKEN" },
+ *     },
+ *   })),
+ * ]
+ * ```
+ */
+export const SecretReferences = (options: SecretsOption<InfisicalSecretReferencesOptions>) =>
+  provider(
+    Effect.gen(function* () {
+      const resolved = yield* resolveSecretsOption(options);
+      const env = yield* downloadReferences(resolved);
+      return { label: `Infisical references (${describeSelection(resolved)})`, env };
+    }),
+  );
