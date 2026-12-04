@@ -61,6 +61,7 @@ export * as ControlTower from "./ControlTower/index.ts";
 export * as CostAndUsageReport from "./CostAndUsageReport/index.ts";
 export * as CostExplorer from "./CostExplorer/index.ts";
 export * as CredentialBroker from "./CredentialBroker/index.ts";
+export * as CustomerProfiles from "./CustomerProfiles/index.ts";
 export * as DataBrew from "./DataBrew/index.ts";
 export * as DataExchange from "./DataExchange/index.ts";
 export * as DataSync from "./DataSync/index.ts";

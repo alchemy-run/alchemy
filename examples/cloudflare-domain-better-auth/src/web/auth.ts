@@ -1,4 +1,4 @@
-import { createAuthClient } from "better-auth/client";
+import * as BetterAuthClient from "@alchemy.run/better-auth/Client";
 
-/** better-auth's browser client, on the app's own origin. */
-export const auth = createAuthClient();
+/** better-auth's browser client, on the app's own origin, with every call as an Effect. */
+export const auth = BetterAuthClient.make();
