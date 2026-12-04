@@ -13,7 +13,6 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  type CloudAuth,
   completeBuild,
   createBuild,
   deleteBuild,
@@ -107,6 +106,10 @@ export interface RunnerPool extends Resource<
  * booted from a Docker image of the node program. Each deploy whose program
  * or environment changed builds the image with the local `docker` CLI,
  * uploads it as a build, and rolls the pool out to it.
+ *
+ * Authenticated Cloud API requests read the cached credentials before each
+ * attempt, allowing browser sign-in sessions to refresh during long builds,
+ * rollouts and deletion. Non-expiring cluster tokens remain cached.
  *
  * `RivetCloud.Pool` declares one for its Durable Objects; declare this
  * directly only to run a node program of your own.
@@ -268,16 +271,15 @@ export const RunnerPoolProvider = () =>
         digest: string,
         note: (message: string) => Effect.Effect<void>,
       ) {
-        const auth = yield* credentials;
         const image = `${imageRepository(props.cluster, nameOf(props))}:${digest.slice(0, 12)}`;
         // A deploy that failed after uploading left this image's build behind.
-        const existing = (yield* listBuilds(auth, props.cluster)).find(
+        const existing = (yield* listBuilds(yield* credentials, props.cluster)).find(
           (build) =>
             build.image === image && ["completing", "preparing", "ready"].includes(build.status),
         );
         const buildId = existing?.build_id ?? (yield* upload(props.cluster, image, files, note));
         yield* note(`Preparing build ${buildId}, which usually takes about 3 minutes...`);
-        yield* waitForBuild(auth, props.cluster, buildId);
+        yield* waitForBuild(props.cluster, buildId);
         return buildId;
       });
 
@@ -288,7 +290,6 @@ export const RunnerPoolProvider = () =>
         files: Record<string, string | Uint8Array>,
         note: (message: string) => Effect.Effect<void>,
       ) {
-        const auth = yield* credentials;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "rivet-cloud-build-" });
         for (const [name, content] of Object.entries(files)) {
           const file = path.join(dir, name);
@@ -302,7 +303,7 @@ export const RunnerPoolProvider = () =>
         yield* docker(["image", "save", image, "-o", tarPath]);
         const tarball = yield* fs.readFile(tarPath);
         const md5 = yield* Effect.sync(() => createHash("md5").update(tarball).digest("base64"));
-        const build = yield* createBuild(auth, cluster, {
+        const build = yield* createBuild(yield* credentials, cluster, {
           image,
           content_length: tarball.byteLength,
           content_md5: md5,
@@ -311,13 +312,14 @@ export const RunnerPoolProvider = () =>
           `Uploading build ${build.build_id} (${Math.round(tarball.byteLength / 1e6)} MB)...`,
         );
         yield* uploadBuild(build.upload_url, tarball, md5);
-        yield* completeBuild(auth, cluster, build.build_id);
+        yield* completeBuild(yield* credentials, cluster, build.build_id);
         return build.build_id;
       }, Effect.scoped);
 
       /** Wait until Rivet has verified and prepared a build. */
-      const waitForBuild = (auth: CloudAuth, cluster: string, buildId: string) =>
-        getBuild(auth, cluster, buildId).pipe(
+      const waitForBuild = (cluster: string, buildId: string) =>
+        credentials.pipe(
+          Effect.flatMap((auth) => getBuild(auth, cluster, buildId)),
           Effect.flatMap((info): Effect.Effect<void, Pending | RunnerBuildFailed> => {
             if (info.status === "ready") return Effect.void;
             if (["failed", "expired", "deleting"].includes(info.status)) {
@@ -447,7 +449,6 @@ export const RunnerPoolProvider = () =>
             ? pool.build_id!
             : yield* uploadImage(news, files, digest, note);
           // Sync the pool to the build, machine type and node count.
-          const auth = yield* credentials;
           if (
             pool === undefined ||
             pool.build_id !== buildId ||
@@ -455,7 +456,7 @@ export const RunnerPoolProvider = () =>
             pool.node_count !== nodeCountOf(news)
           ) {
             yield* note(`Rolling out runner pool ${name} to build ${buildId}...`);
-            yield* putRunnerPool(auth, news.cluster, region, name, {
+            yield* putRunnerPool(yield* credentials, news.cluster, region, name, {
               build_id: buildId,
               // The upsert replaces the allowlist, so an existing pool's is sent back.
               cidr_allowlist: pool?.cidr_allowlist ?? [],
@@ -463,7 +464,8 @@ export const RunnerPoolProvider = () =>
               node_count: nodeCountOf(news),
             });
           }
-          yield* getRunnerPool(auth, news.cluster, region, name).pipe(
+          yield* credentials.pipe(
+            Effect.flatMap((auth) => getRunnerPool(auth, news.cluster, region, name)),
             Effect.flatMap((current) => rolledOut(current, buildId)),
             Effect.retry({
               while: (e) => e._tag === "RivetCloud.Pending" || e._tag === "RivetCloud.NotFound",
@@ -474,15 +476,20 @@ export const RunnerPoolProvider = () =>
           // The build the pool ran before is no longer needed.
           const previous = pool?.build_id;
           if (previous && previous !== buildId) {
-            yield* deleteBuild(auth, news.cluster, previous).pipe(Effect.ignore);
+            yield* credentials.pipe(
+              Effect.flatMap((auth) => deleteBuild(auth, news.cluster, previous)),
+              Effect.ignore,
+            );
           }
           return { name, cluster: news.cluster, region, buildId, digest };
         }),
         delete: Effect.fn(function* ({ output }) {
-          const auth = yield* credentials;
-          yield* deleteRunnerPool(auth, output.cluster, output.region, output.name).pipe(
-            Effect.catchTag("RivetCloud.NotFound", () => Effect.void),
-          );
+          yield* deleteRunnerPool(
+            yield* credentials,
+            output.cluster,
+            output.region,
+            output.name,
+          ).pipe(Effect.catchTag("RivetCloud.NotFound", () => Effect.void));
           // A build is refused deletion while its pool still runs it.
           yield* observe(output.cluster, output.region, output.name).pipe(
             Effect.flatMap((pool): Effect.Effect<void, Pending> =>
@@ -499,13 +506,14 @@ export const RunnerPoolProvider = () =>
           // Rivet keeps a pool's recent builds for rollbacks, and refuses to
           // delete one until a couple of minutes after its pool is gone.
           const repository = `${imageRepository(output.cluster, output.name)}:`;
-          const builds = (yield* listBuilds(auth, output.cluster)).filter(
+          const builds = (yield* listBuilds(yield* credentials, output.cluster)).filter(
             (build) => build.image.startsWith(repository) && build.status !== "deleting",
           );
           yield* Effect.forEach(
             builds,
             (build) =>
-              deleteBuild(auth, output.cluster, build.build_id).pipe(
+              credentials.pipe(
+                Effect.flatMap((auth) => deleteBuild(auth, output.cluster, build.build_id)),
                 Effect.retry({
                   while: (e) => e._tag === "RivetCloud.Conflict",
                   schedule: Schedule.spaced("10 seconds"),
