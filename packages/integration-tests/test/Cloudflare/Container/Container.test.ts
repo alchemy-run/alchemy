@@ -1,17 +1,22 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Docker, DockerLive } from "@alchemy.run/docker";
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { destroy as destroyStack } from "alchemy/Destroy";
 import * as Plan from "alchemy/Plan";
 import { Stage } from "alchemy/Stage";
 import { State, inMemoryState } from "alchemy/State";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { authenticatedRegistry } from "../../Docker/Runtime.ts";
 import makeAsyncContainerStack from "./fixtures/async/stack.ts";
 import AttachmentStack, {
   attachmentStack,
@@ -20,6 +25,7 @@ import AttachmentStack, {
 import EffectfulStack from "./fixtures/effectful/stack.ts";
 import makeExternalStack from "./fixtures/external/stack.ts";
 import makeInferredClassStack from "./fixtures/inferred/stack.ts";
+import PrivateImageWorker from "./fixtures/private/worker.ts";
 import { DEMO_PLAIN, DEMO_SECRET } from "./fixtures/remote/object.ts";
 import makeRemoteStack from "./fixtures/remote/stack.ts";
 
@@ -355,6 +361,63 @@ describe.concurrent.each([
         { tags: [...(dev ? ["local"] : ["live"])], timeout },
       );
     });
+    /**
+     * A private remote `image` pulls with the Container's `registry`
+     * credentials: on deploy before the push to Cloudflare's registry, and
+     * under `alchemy dev` before the local runtime runs it. The registry is
+     * an htpasswd-protected `registry:2` on a free port that no `docker login`
+     * on this machine knows, and the pushed tag is removed locally so neither
+     * path can fall back to a local copy.
+     */
+    describe("private container (image + registry)", () => {
+      const { test } = make();
+
+      test.provider(
+        "pulls the private image with the registry credentials",
+        (stack) =>
+          Effect.gen(function* () {
+            const docker = yield* Docker;
+            const registry = yield* authenticatedRegistry();
+            const image = `${registry.host}/echo:1`;
+            yield* Effect.addFinalizer(() => docker.image.remove(image, true).pipe(Effect.ignore));
+            yield* docker.image.pull("mendhak/http-https-echo:latest", "linux/amd64");
+            yield* docker.image.tag("mendhak/http-https-echo:latest", image);
+            yield* docker.image.push(image, registry.credentials, "linux/amd64");
+            yield* docker.image.remove(image, true);
+
+            const config = ConfigProvider.orElse(
+              ConfigProvider.fromUnknown({
+                PRIVATE_CONTAINER_IMAGE: image,
+                PRIVATE_CONTAINER_REGISTRY: registry.host,
+                PRIVATE_CONTAINER_PASSWORD: "alchemy-test-password",
+              }),
+              yield* ConfigProvider.ConfigProvider,
+            );
+
+            yield* Effect.gen(function* () {
+              yield* stack.destroy();
+              const { worker } = yield* stack.deploy(
+                Effect.gen(function* () {
+                  return { worker: yield* PrivateImageWorker };
+                }),
+              );
+              const hello = yield* fetchReady(new URL("/hello", worker.url!), "method");
+              expect(hello).toContain("method");
+              yield* stack.destroy();
+            }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
+          }).pipe(
+            Effect.provide(
+              Layer.provideMerge(
+                DockerLive,
+                Layer.merge(NodeServices.layer, FetchHttpClient.layer),
+              ),
+            ),
+            logLevel,
+          ),
+        { tags: [...(dev ? ["local"] : ["live"])], timeout: HOOK_TIMEOUT },
+      );
+    });
+
     /**
      * Container bound directly on a plain async Worker's `env` (issue #953),
      * with the Container's logical id EQUAL to the env key
