@@ -161,8 +161,9 @@ export interface StateService {
   }): Effect.Effect<DeploymentRun | undefined, StateStoreError, never>;
   /**
    * Persist the record of a deploy of `(stack, stage)`, apart from the stack
-   * output. `apply` calls it after each full successful deploy, and
-   * `deleteStack` removes the record with the rest of the stage.
+   * output. `apply` calls it after each full successful deploy outside
+   * `alchemy dev`, and logs a failure as a warning instead of failing the
+   * deploy. `deleteStack` removes the record with the rest of the stage.
    */
   setDeploymentRun?(request: {
     stack: string;

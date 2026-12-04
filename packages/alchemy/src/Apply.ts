@@ -431,11 +431,25 @@ export const apply = <P extends Plan>(
     }
 
     // The record of this deploy is kept apart from the output, so a stack
-    // that returns no output has one too.
-    if (state.setDeploymentRun) {
-      const entrypoint = Option.getOrUndefined(alchemy)?.entrypoint;
-      const value = yield* deriveDeploymentRun(yield* currentRunEnvironment(entrypoint));
-      yield* state.setDeploymentRun({ stack: stackName, stage, value });
+    // that returns no output has one too. `alchemy dev` writes none, and
+    // neither does a deploy that leaves nothing in the stage.
+    const context = Option.getOrUndefined(alchemy);
+    const leavesNothing =
+      !plan.output &&
+      Object.keys(plan.resources).length === 0 &&
+      Object.keys(plan.actions).length === 0;
+    if (state.setDeploymentRun && !context?.dev && !leavesNothing) {
+      const value = yield* deriveDeploymentRun(yield* currentRunEnvironment(context?.entrypoint));
+      // The resources have converged, so a record that cannot be written fails no deploy.
+      yield* state
+        .setDeploymentRun({ stack: stackName, stage, value })
+        .pipe(
+          Effect.catchTag("StateStoreError", (error) =>
+            Effect.logWarning(
+              `The deployment run of ${stackName}/${stage} was not recorded: ${error.message}`,
+            ),
+          ),
+        );
     }
 
     return resolved;
