@@ -1,3 +1,4 @@
+import { migrationsInputOf, type MigrationsInput } from "@alchemy.run/sql/Migrations";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -12,6 +13,16 @@ export interface DatabaseProps {
    * @default a name from the stack, stage and logical id
    */
   name?: string;
+  /**
+   * SQL migrations to apply on deploy: a directory of `.sql` files (flat,
+   * drizzle-kit or Prisma layouts), `{ dir, table }`, or a `Drizzle.Schema`.
+   *
+   * The pool that serves the database applies them once its nodes are
+   * rolled out, through the pool's admin Worker, and keeps their history in
+   * the database's `__alchemy_migrations` table. A file that was applied
+   * can't be edited or removed.
+   */
+  migrations?: MigrationsInput;
 }
 
 export interface Database extends Resource<
@@ -20,6 +31,8 @@ export interface Database extends Resource<
   {
     /** The database's name, as every Worker that binds it names it. */
     databaseName: string;
+    /** The migrations the database declared, for the pool that serves it. */
+    migrations: { dir: string; table?: string | undefined } | undefined;
   },
   never,
   Providers
@@ -87,7 +100,16 @@ export const DatabaseProvider = () =>
       ),
     reconcile: ({ id, news, output }) =>
       resolveName({ id, given: news.name, current: output?.databaseName }).pipe(
-        Effect.map((databaseName) => ({ databaseName })),
+        Effect.map((databaseName) => {
+          const migrations = migrationsInputOf(news);
+          return {
+            databaseName,
+            migrations:
+              migrations === undefined
+                ? undefined
+                : { dir: migrations.dir, table: migrations.table },
+          };
+        }),
       ),
     delete: () => Effect.void,
   });

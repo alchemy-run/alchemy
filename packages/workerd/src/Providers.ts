@@ -2,6 +2,7 @@ import * as Provider from "alchemy/Provider";
 import { Random, RandomProvider } from "alchemy/Random";
 import * as Layer from "effect/Layer";
 import { Database, DatabaseProvider } from "./D1/Database.ts";
+import { DatabaseMigrations, DatabaseMigrationsProvider } from "./D1/Migrations.ts";
 import { Namespace, NamespaceProvider } from "./KV/Namespace.ts";
 import { Pool, PoolProvider } from "./Pool.ts";
 import { Queue, QueueProvider } from "./Queues/Queue.ts";
@@ -30,12 +31,22 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 export const providers = () =>
   Layer.effect(
     Providers,
-    Provider.collection([Bucket, Database, Namespace, Pool, Queue, Random, Worker]),
+    Provider.collection([
+      Bucket,
+      Database,
+      DatabaseMigrations,
+      Namespace,
+      Pool,
+      Queue,
+      Random,
+      Worker,
+    ]),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
         BucketProvider(),
         DatabaseProvider(),
+        DatabaseMigrationsProvider(),
         NamespaceProvider(),
         PoolProvider(),
         QueueProvider(),

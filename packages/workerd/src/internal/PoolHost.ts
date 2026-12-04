@@ -22,11 +22,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import { DatabaseMigrations, type DatabaseMigrationsTarget } from "../D1/Migrations.ts";
 import { ClusterBucket, PoolHost, type ClusterBucketShape } from "../Host.ts";
 import { Pool } from "../Pool.ts";
 import type { Providers } from "../Providers.ts";
 import type { Worker, WorkerDescription, WorkerdRuntimeContext } from "../Worker.ts";
+import { DEFAULT_COMPATIBILITY_DATE } from "../Worker.ts";
+import type { WorkerBinding } from "../WorkerBinding.ts";
 import { WorkerTypeId } from "../WorkerRuntime.ts";
+import {
+  ADMIN_DATABASES_BINDING,
+  ADMIN_MODULE,
+  ADMIN_TOKEN_BINDING,
+  ADMIN_WORKER,
+} from "./Admin.ts";
 import { LAUNCHER } from "./Launcher.ts";
 import { CLUSTER_PORT, portOf, stackDnsLabel } from "./Naming.ts";
 import {
@@ -131,7 +140,11 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
     ingress: Ingress,
     socket: Omit<PoolSocket, "route">,
   ) => Effect.Effect<PoolRoute, never, Req>;
-  readonly nodes: (nodes: PoolNodes<Ingress>) => Effect.Effect<void, never, Req>;
+  /**
+   * Declares the service that runs the nodes, and returns one of its
+   * attributes: what runs once the nodes are rolled out depends on it.
+   */
+  readonly nodes: (nodes: PoolNodes<Ingress>) => Effect.Effect<Input<unknown>, never, Req>;
 }): Layer.Layer<PoolHost, never, Stack | Providers | ClusterBucket | Req> =>
   Layer.effect(
     PoolHost,
@@ -174,6 +187,17 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
           const key = yield* Random(`${options.id}ClusterKey`, {
             bytes: 32,
           }) as unknown as Effect.Effect<Random, never, Providers>;
+          // The Worker a deploy reaches the cluster's databases through.
+          const admin = { name: ADMIN_WORKER, port: yield* portOf(`${name}-${ADMIN_WORKER}`) };
+          const adminRoute = yield* options.url(ingress, admin);
+          const adminToken = yield* Random(`${options.id}AdminToken`, {
+            bytes: 32,
+          }) as unknown as Effect.Effect<Random, never, Providers>;
+          const adminRouting = Output.all(
+            ...Object.entries(adminRoute.route ?? {}).map(([field, value]) =>
+              output(value).pipe(Output.map((resolved) => [field, resolved] as const)),
+            ),
+          ).pipe(Output.map((entries) => Object.fromEntries(entries)));
           const stack = yield* Stack;
           // A bucket's environment may hold its credentials: those go with
           // the nodes' secrets, the rest with their plain environment.
@@ -182,26 +206,28 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
               output(value).pipe(Output.map((resolved) => [variable, resolved] as const)),
             ),
           );
-          yield* options.nodes({
+          const nodes = yield* options.nodes({
             ingress,
             bucket,
             pool,
             name,
             clusterPort: CLUSTER_PORT,
             stopGracePeriod: stopTimeout + 12,
-            sockets: pool.workers.pipe(
-              Output.map((workers) =>
-                workers.map((each): PoolSocket => ({
+            sockets: Output.all(pool.workers, adminRouting).pipe(
+              Output.map(([workers, route]) => [
+                ...workers.map((each): PoolSocket => ({
                   name: each.name,
                   port: each.port,
                   route: each.route,
                 })),
-              ),
+                { name: admin.name, port: admin.port, route },
+              ]),
             ),
             program: yield* bundleProgram(
               options.id,
               pool,
               options.settings.version ?? DEFAULT_WORKERD_VERSION,
+              admin,
             ),
             environment: Output.all(output(bucket.url), bucketEnv).pipe(
               Output.map(([url, entries]) => ({
@@ -218,8 +244,9 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
                 WORKERD_CLUSTER_STOP_TIMEOUT_MS: String(stopTimeout * 1000),
               })),
             ),
-            secrets: Output.all(key.text, bucketEnv, pool.workers).pipe(
-              Output.map(([text, entries, workers]) => ({
+            secrets: Output.all(key.text, bucketEnv, pool.workers, adminToken.text).pipe(
+              Output.map(([text, entries, workers, token]) => ({
+                [secretVariable(ADMIN_WORKER, ADMIN_TOKEN_BINDING)]: token,
                 ...Object.fromEntries(
                   entries.filter((entry): entry is readonly [string, Redacted.Redacted<string>] =>
                     Redacted.isRedacted(entry[1]),
@@ -238,6 +265,15 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
               })),
             ),
           });
+          // After the nodes: a database exists once a node serves it.
+          yield* DatabaseMigrations(`${options.id}Migrations`, {
+            url: adminRoute.url as string,
+            token: adminToken.text as unknown as Redacted.Redacted<string>,
+            nodes,
+            databases: pool.workers.pipe(
+              Output.map(migratedDatabases),
+            ) as unknown as DatabaseMigrationsTarget[],
+          });
           // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the file system and path services are the Stack's own, which `context` carries
         }).pipe(Effect.provide(context), Effect.orDie) as Effect.Effect<void>;
 
@@ -254,6 +290,21 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
       return { id: options.id, host: deploy } satisfies PoolHost["Service"];
     }),
   );
+
+/** The databases of a pool's Workers that declared migrations, once each, by name. */
+const migratedDatabases = (
+  workers: ReadonlyArray<WorkerDescription>,
+): DatabaseMigrationsTarget[] => {
+  const targets = new Map<string, DatabaseMigrationsTarget>();
+  for (const worker of workers) {
+    for (const binding of worker.bindings) {
+      if (binding.type === "d1" && binding.migrations != null) {
+        targets.set(binding.database, { database: binding.database, ...binding.migrations });
+      }
+    }
+  }
+  return [...targets.values()].sort((a, b) => a.database.localeCompare(b.database));
+};
 
 const exportClass = (name: string, base: string, local: string) =>
   /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)
@@ -363,7 +414,12 @@ ENTRYPOINT ["node", "/app/launch.mjs"]
  * context into a directory of its own, once the pool knows its Workers,
  * and resolve to the directory.
  */
-const bundleProgram = Effect.fn(function* (id: string, pool: Pool, version: string) {
+const bundleProgram = Effect.fn(function* (
+  id: string,
+  pool: Pool,
+  version: string,
+  admin: { readonly name: string; readonly port: number },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const stack = yield* Stack;
@@ -434,6 +490,35 @@ const bundleProgram = Effect.fn(function* (id: string, pool: Pool, version: stri
           assets,
         });
       }
+      // The admin Worker binds the databases that declared migrations.
+      const migrated = migratedDatabases(workers);
+      yield* fs.makeDirectory(path.join(dir, "admin"), { recursive: true });
+      yield* fs.writeFileString(path.join(dir, "admin", "admin.mjs"), ADMIN_MODULE);
+      hashes.push(ADMIN_MODULE);
+      specs.push({
+        name: admin.name,
+        port: admin.port,
+        compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
+        compatibilityFlags: ["nodejs_compat"],
+        modules: [{ name: "admin.mjs", type: "esModule", path: "admin/admin.mjs" }],
+        bindings: [
+          ...migrated.map((each, index): WorkerBinding => ({
+            type: "d1",
+            name: `DB_${index}`,
+            database: each.database,
+          })),
+          {
+            type: "json",
+            name: ADMIN_DATABASES_BINDING,
+            json: Object.fromEntries(migrated.map((each, index) => [each.database, `DB_${index}`])),
+          },
+          { type: "secret_text", name: ADMIN_TOKEN_BINDING },
+        ],
+        durableObjects: [],
+        crons: [],
+        queueConsumers: [],
+        workflows: [],
+      });
       for (const duplicate of duplicateConsumers(specs)) {
         return yield* Effect.die(
           new Error(

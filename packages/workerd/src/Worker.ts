@@ -376,7 +376,12 @@ export const Worker: {
   <const Env extends WorkerEnv>(
     id: string,
     props: InputProps<Omit<WorkerProps, "env">> & { env: Env },
-  ): Effect.Effect<Worker & { readonly "~alchemy/WorkerEnv": Env }, never, Providers>;
+  ): Effect.Effect<Worker & { readonly "~alchemy/WorkerEnv": Env }, never, Providers | PoolHost>;
+  /**
+   * A Worker with no Effect of its own: a plain module, or only assets. Its
+   * declaration requires the pool, since it has no Effect to give one to.
+   */
+  (id: string, props: InputProps<WorkerProps>): Effect.Effect<Worker, never, Providers | PoolHost>;
 } & Platform<Worker, WorkerServices, WorkerShape, WorkerdRuntimeContext> &
   Effect.Effect<Worker & WorkerdRuntimeContext & RuntimeContext, never, Worker> & {
     <Self, Shape extends WorkerShape, Deps = never>(): {
@@ -477,7 +482,7 @@ const descriptionOf = Effect.fn(function* (input: {
     } else if (typeof value === "string") {
       add({ type: "plain_text", name, text: value });
     } else {
-      add({ type: "json", name, json: value as never });
+      add({ type: "json", name, json: value });
     }
   }
   for (const binding of bound) add(binding);

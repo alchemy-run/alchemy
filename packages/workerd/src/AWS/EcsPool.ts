@@ -303,5 +303,6 @@ export const EcsPool = (
             ],
           });
         }
+        return service.serviceArn;
       }),
   });

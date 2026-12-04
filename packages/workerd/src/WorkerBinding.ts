@@ -34,7 +34,8 @@ export declare namespace WorkerBinding {
   interface Json {
     type: "json";
     name: string;
-    json: Json;
+    /** Any value JSON can hold. */
+    json: unknown;
   }
   interface DurableObjectNamespace {
     type: "durable_object_namespace";
@@ -59,6 +60,8 @@ export declare namespace WorkerBinding {
     type: "d1";
     name: string;
     database: string;
+    /** The migrations the database declared, applied by the pool that serves it. */
+    migrations?: { dir: string; table?: string | undefined } | undefined;
   }
   interface Queue {
     type: "queue";

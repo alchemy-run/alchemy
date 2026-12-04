@@ -119,7 +119,7 @@ export const SwarmPool = (
           skipPush: true,
           ...(imageContext === undefined ? {} : { context: imageContext }),
         });
-        yield* Docker.Service(`${id}Pool`, {
+        const service = yield* Docker.Service(`${id}Pool`, {
           name,
           image: image.imageRef,
           replicas: options.replicas ?? 1,
@@ -147,6 +147,7 @@ export const SwarmPool = (
             })),
           ) as unknown as Record<string, string>,
         });
+        return service.id;
       }),
   });
 };

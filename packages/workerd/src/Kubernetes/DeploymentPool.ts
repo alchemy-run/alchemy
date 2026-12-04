@@ -125,7 +125,7 @@ export const DeploymentPool = (
       Effect.gen(function* () {
         const target = yield* cluster;
         const labels = { "app.kubernetes.io/name": name };
-        yield* Kubernetes.Deployment(`${id}Pool`, {
+        const deployment = yield* Kubernetes.Deployment(`${id}Pool`, {
           cluster: target,
           name,
           namespace,
@@ -191,6 +191,7 @@ export const DeploymentPool = (
             },
           } as never,
         });
+        return deployment.deploymentName;
       }),
   });
 };

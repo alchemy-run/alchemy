@@ -96,7 +96,12 @@ const bindingOf = (worker: Worker, name: string, value: unknown) => {
     return Effect.succeed({ type: "r2_bucket", name, bucket: value.bucketName });
   }
   if (is<Database>("Workerd.D1.Database", value)) {
-    return Effect.succeed({ type: "d1", name, database: value.databaseName });
+    return Effect.succeed({
+      type: "d1",
+      name,
+      database: value.databaseName,
+      migrations: value.migrations,
+    });
   }
   if (is<Queue>("Workerd.Queues.Queue", value)) {
     return Effect.succeed({ type: "queue", name, queue: value.queueName });

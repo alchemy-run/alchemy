@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import type { PoolHost } from "./Host.ts";
+import { ADMIN_WORKER } from "./internal/Admin.ts";
 import type { Providers } from "./Providers.ts";
 import type { WorkerDescription } from "./Worker.ts";
 
@@ -62,6 +63,14 @@ export const PoolProvider = () =>
           for (const worker of data.workers ?? []) workers.set(worker.id, worker);
         }
         const all = [...workers.values()].sort((a, b) => a.name.localeCompare(b.name));
+        const reserved = all.find((worker) => worker.name === ADMIN_WORKER);
+        if (reserved !== undefined) {
+          return yield* new PoolWorkerConflict({
+            message:
+              `Worker '${reserved.id}' of pool '${id}' is named '${ADMIN_WORKER}', the name of ` +
+              `the pool's own admin Worker. Give it another \`name\`.`,
+          });
+        }
         for (const key of ["name", "port"] as const) {
           const seen = new Map<string | number, WorkerDescription>();
           for (const worker of all) {

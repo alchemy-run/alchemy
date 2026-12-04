@@ -14,6 +14,7 @@ export const QueryDatabaseBinding = Layer.effect(
         type: "d1",
         name: database.LogicalId,
         database: database.databaseName,
+        migrations: database.migrations,
       }),
       makeClient: makeD1Client,
     }),
