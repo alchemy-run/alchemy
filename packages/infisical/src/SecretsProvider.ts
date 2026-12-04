@@ -20,6 +20,7 @@ import { UserFacingError } from "alchemy/UserFacingError";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
@@ -214,32 +215,33 @@ export class InfisicalSecretReferenceError extends Data.TaggedError(
   readonly [UserFacingError] = true;
 }
 
-const readReferenceRequest = <A, E extends { readonly _tag: string }, R>(
+const referenceFailure = (cause: unknown, action: string, hint: string) => {
+  if (Predicate.isTagged(cause, "TooManyRequests")) {
+    return new InfisicalSecretReferenceError({
+      reason: "RateLimited",
+      message: `Infisical rate limit exceeded while attempting to ${action}. Wait for the rate limit window to reset before running the command again.`,
+    });
+  }
+  if (Predicate.isTagged(cause, "TimeoutError")) {
+    return new InfisicalSecretReferenceError({
+      reason: "TimedOut",
+      message: `Infisical timed out while attempting to ${action}. Check that the Infisical API is reachable.`,
+    });
+  }
+  return new InfisicalSecretReferenceError({
+    reason: "Unavailable",
+    message: `Infisical could not ${action}. ${hint}`,
+  });
+};
+
+const readReferenceRequest = <A, E, R>(
   request: Effect.Effect<A, E, R>,
   action: string,
   hint: string,
 ) =>
   request.pipe(
     Effect.timeout("30 seconds"),
-    Effect.mapError((cause) => {
-      switch (cause._tag) {
-        case "TooManyRequests":
-          return new InfisicalSecretReferenceError({
-            reason: "RateLimited",
-            message: `Infisical rate limit exceeded while attempting to ${action}. Wait for the rate limit window to reset before running the command again.`,
-          });
-        case "TimeoutError":
-          return new InfisicalSecretReferenceError({
-            reason: "TimedOut",
-            message: `Infisical timed out while attempting to ${action}. Check that the Infisical API is reachable.`,
-          });
-        default:
-          return new InfisicalSecretReferenceError({
-            reason: "Unavailable",
-            message: `Infisical could not ${action}. ${hint}`,
-          });
-      }
-    }),
+    Effect.mapError((cause) => referenceFailure(cause, action, hint)),
   );
 
 const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(function* (
@@ -248,7 +250,15 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
   const references = Object.entries(options.references);
   if (references.length === 0) return {};
 
-  const credentials = yield* resolveCredentials;
+  const credentials = yield* resolveCredentials.pipe(
+    Effect.mapError((error) =>
+      referenceFailure(
+        error._tag === "AuthError" ? error.cause : error,
+        `authenticate for project '${options.project}'`,
+        "Check your Infisical profile or the credentials in the environment.",
+      ),
+    ),
+  );
   return yield* Effect.gen(function* () {
     const projectId = yield* readReferenceRequest(
       resolveProjectId(options.project),
@@ -257,8 +267,18 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
     );
     const values = new Map<string, string>();
     const entries: Array<readonly [string, string]> = [];
-    for (const [key, { name, path = "/" }] of references) {
-      const reference = JSON.stringify([path, name]);
+    for (const [key, selected] of references) {
+      // Use the same name and path normalization as the Infisical v4 route.
+      const name = selected.name.trim();
+      const path = selected.path?.trim() ?? "/";
+      const folder = path === "/" ? path : path.replace(/\/$/, "");
+      if (name.length === 0) {
+        return yield* new InfisicalSecretReferenceError({
+          reason: "Unavailable",
+          message: `Infisical needs a secret name for config key '${key}'.`,
+        });
+      }
+      const reference = JSON.stringify([folder, name]);
       let value = values.get(reference);
       if (value === undefined) {
         const response = yield* readReferenceRequest(
@@ -266,7 +286,7 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
             secretName: name,
             projectId,
             environment: options.environment,
-            secretPath: path,
+            secretPath: folder,
             type: "shared",
             viewSecretValue: true,
             expandSecretReferences: true,
@@ -282,9 +302,15 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
             message: `Infisical withheld the value for config key '${key}'. Check that the identity can read the secret value.`,
           });
         }
+        const secretKey = secret?.secretKey;
+        const returnedName = Redacted.isRedacted(secretKey) ? Redacted.value(secretKey) : secretKey;
         const secretValue = secret?.secretValue;
         value = Redacted.isRedacted(secretValue) ? Redacted.value(secretValue) : secretValue;
-        if (secret?.secretValueHidden !== false || typeof value !== "string") {
+        if (
+          secret?.secretValueHidden !== false ||
+          returnedName !== name ||
+          typeof value !== "string"
+        ) {
           return yield* new InfisicalSecretReferenceError({
             reason: "Unavailable",
             message: `Infisical did not return a readable secret value for config key '${key}'.`,

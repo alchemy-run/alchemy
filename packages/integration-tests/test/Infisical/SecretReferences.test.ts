@@ -85,8 +85,10 @@ const providerError = (error: unknown) =>
 
 // Bootstrap credentials are read from the process environment. Each of these
 // tests holds the runner's exclusive lock and restores the shell after use.
-const withCredentials = <A, E, R>(apiUrl: string | undefined, effect: Effect.Effect<A, E, R>) => {
-  const env = { INFISICAL_TOKEN: token, INFISICAL_API_URL: apiUrl };
+const withEnv = <A, E, R>(
+  env: Record<string, string | undefined>,
+  effect: Effect.Effect<A, E, R>,
+) => {
   const setEnv = (values: Record<string, string | undefined>) => {
     for (const [key, value] of Object.entries(values)) {
       if (value === undefined) delete process.env[key];
@@ -102,6 +104,9 @@ const withCredentials = <A, E, R>(apiUrl: string | undefined, effect: Effect.Eff
     (previous) => Effect.sync(() => setEnv(previous)),
   ).pipe(Effect.andThen(effect), Effect.scoped);
 };
+
+const withCredentials = <A, E, R>(apiUrl: string | undefined, effect: Effect.Effect<A, E, R>) =>
+  withEnv({ INFISICAL_TOKEN: token, INFISICAL_API_URL: apiUrl }, effect);
 
 describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
   for (const [host, apiUrl, projectSelector] of [
@@ -231,7 +236,9 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
       const { client, seen } = requests((url) => {
         const path = url.searchParams.get("secretPath") ?? "";
         const value = path === "/" ? `root-${++rootReads}` : "";
-        return Response.json(secret("SERVICE_TOKEN", value, path));
+        return Response.json(
+          secret("SERVICE_TOKEN", value, path === "/" ? path : "/import-source"),
+        );
       });
       const references = Infisical.SecretReferences({
         project: projectId,
@@ -240,7 +247,7 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
           ROOT_TOKEN: { name: "SERVICE_TOKEN" },
           ROOT_ALIAS: { name: "SERVICE_TOKEN", path: "/" },
           FOLDER_TOKEN: { name: "SERVICE_TOKEN", path: "/api" },
-          FOLDER_ALIAS: { name: "SERVICE_TOKEN", path: "/api" },
+          FOLDER_ALIAS: { name: " SERVICE_TOKEN ", path: " /api/ " },
         },
       });
       return withCredentials(
@@ -294,6 +301,11 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
       ["omits the value", { secret: { secretValueHidden: false } }],
       ["returns a nonstring value", { secret: { secretValueHidden: false, secretValue: 42 } }],
       ["omits the value visibility", { secret: { secretValue: "fixture-private-error" } }],
+      [
+        "omits the name",
+        { secret: { secretValueHidden: false, secretValue: "fixture-private-error" } },
+      ],
+      ["returns a different name", secret("WRONG", "fixture-private-error", "/")],
     ].map(
       ([failure, payload]) =>
         [
@@ -350,6 +362,41 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
       { exclusive: true, retry: 0 },
     );
   }
+
+  it.effect(
+    "reports an OIDC login rate limit without retaining response details",
+    () => {
+      const { client, seen } = requests(() =>
+        Response.json({ message: "fixture-private-error" }, { status: 429 }),
+      );
+      return withEnv(
+        {
+          INFISICAL_API_URL: selfHosted,
+          INFISICAL_TOKEN: undefined,
+          INFISICAL_IDENTITY_ID: "fixture-identity",
+          INFISICAL_OIDC_TOKEN: "fixture-oidc-token",
+        },
+        Effect.gen(function* () {
+          const error = yield* runStack(
+            Infisical.SecretReferences({
+              project: projectSlug,
+              environment: "prod",
+              references: { SERVICE_KEY: { name: "SERVICE_TOKEN" } },
+            }),
+            client,
+          ).pipe(Effect.flip);
+          expect(String(error)).toContain(`authenticate for project '${projectSlug}'`);
+          expect(String(error)).not.toContain("fixture-private-error");
+          expect(String(error)).not.toContain("fixture-oidc-token");
+          expect(providerError(error)).toMatchObject({ reason: "RateLimited" });
+          expect(seen.map(({ method, url }) => [method, url.pathname])).toEqual([
+            ["POST", "/api/v1/auth/oidc-auth/login"],
+          ]);
+        }),
+      );
+    },
+    { exclusive: true, retry: 0 },
+  );
 
   it.effect(
     "stops when a project slug lookup returns no ID",
