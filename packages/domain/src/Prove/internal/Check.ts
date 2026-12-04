@@ -428,10 +428,12 @@ const judged = (
   run: Run,
   condition: string,
   replay: (model: Solve.Model) => Effect.Effect<Verdict, Verdict>,
+  /** Terms to read back with the inputs, for the replay. */
+  reads: ReadonlyArray<Smt.Term> = [],
 ): Effect.Effect<Verdict, Smt.SolverError> =>
   condition === "true"
     ? Effect.succeed<Verdict>({ _tag: "Proved" })
-    : Solve.solve(solver, run, condition).pipe(
+    : Solve.solve(solver, run, condition, reads).pipe(
         Effect.flatMap((answer): Effect.Effect<Verdict> =>
           answer._tag === "Unsat"
             ? Effect.succeed({ _tag: "Proved" })
@@ -721,6 +723,9 @@ export const agreeDecision = Effect.fn(function* (
     for (const part of read.parts) Solve.computed(part.state, outputs, run.lists);
     for (const event of read.events) Solve.computed(event, outputs, run.lists);
   }
+  // An id `keyOf` builds from the command is computed too: the real `keyOf` reads the
+  // stream it names, so the states the solver picked have to be put there.
+  for (const slot of step.slots) Solve.computed(slot.id, outputs, run.lists);
   const answer = yield* Solve.solve(
     solver,
     run,
@@ -849,7 +854,16 @@ export const checkDecision = (
   run: Run,
   step: DecisionStep,
   condition: string,
-): Effect.Effect<Verdict, Smt.SolverError> =>
-  judged(solver, run, condition, (model) =>
-    replayDecision(decision, aggregates, kept, run, step, model),
+): Effect.Effect<Verdict, Smt.SolverError> => {
+  // An id `keyOf` builds from the command is a term of its own, not an input: it is read
+  // back with the inputs, so that the replay names the stream the real `keyOf` reads.
+  const ids = new Map<string, Smt.Term>();
+  for (const slot of step.slots) Solve.computed(slot.id, ids, run.lists);
+  return judged(
+    solver,
+    run,
+    condition,
+    (model) => replayDecision(decision, aggregates, kept, run, step, model),
+    [...ids.values()].filter((term) => !run.declarations.has(term.text)),
   );
+};
