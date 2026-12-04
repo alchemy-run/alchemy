@@ -1,8 +1,6 @@
 import {
   ClusterObjects,
-  CONNECT_METHOD,
-  LIVE_METHOD,
-  type LiveFrame,
+  connectObject,
   ObjectClassNotHosted,
 } from "@alchemy.run/effect-cluster/ObjectHost";
 /**
@@ -26,16 +24,12 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Socket from "effect/socket/Socket";
-import * as Stream from "effect/Stream";
 import { type Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import {
   type Attachment,
@@ -57,60 +51,7 @@ export type { Retention } from "./internal.ts";
  * a `Live` call, and each frame it sends is written to the socket.
  */
 const connectTo = (namespace: Namespace, key: string, subscription: Subscription): HttpEffect =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest;
-    const stub = namespace.getByName(key) as unknown as {
-      readonly [LIVE_METHOD]: (attachment: string) => Stream.Stream<LiveFrame, unknown>;
-      readonly [CONNECT_METHOD]: (
-        request: Request,
-        attachment: string,
-      ) => Effect.Effect<Response | undefined, unknown>;
-    };
-    const attachment = JSON.stringify({ key, subscription } satisfies Attachment);
-    // Where the instance has an object of its own (a Durable Object), the
-    // object holds the socket, hibernating in between commits.
-    const upgrade = new Request(new URL(request.url, "http://instance/"), {
-      headers: request.headers as Record<string, string>,
-    });
-    const forwarded = yield* stub[CONNECT_METHOD](upgrade, attachment).pipe(
-      Effect.filterOrFail(
-        (response) => response === undefined || response.status === 101,
-        (response) => new Error(`Live read upgrade answered ${response?.status}`),
-      ),
-      // An object still running the previous deploy's code cannot upgrade.
-      Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 5 }),
-    );
-    if (forwarded !== undefined) {
-      const webSocket = (forwarded as unknown as { readonly webSocket: unknown }).webSocket;
-      return HttpServerResponse.raw(
-        new Response(null, { status: 101, webSocket } as ResponseInit),
-        {
-          status: 101,
-        },
-      );
-    }
-    const frames = stub[LIVE_METHOD](attachment);
-    const socket = yield* request.upgrade;
-    const writer = yield* socket.writer;
-    // The client closed: stop the read.
-    const closed = Effect.scoped(
-      Effect.flatMap(socket.reader, ({ pull }) => Effect.forever(pull)),
-    ).pipe(Effect.ignore);
-    yield* Effect.raceFirst(
-      frames.pipe(
-        Stream.runForEach((frame) =>
-          writer.write(
-            frame._tag === "Frame" ? frame.text : new Socket.CloseEvent(frame.code, frame.reason),
-          ),
-        ),
-        Effect.catchCause(() =>
-          writer.write(new Socket.CloseEvent(1011, "The live read failed")).pipe(Effect.ignore),
-        ),
-      ),
-      closed,
-    );
-    return HttpServerResponse.empty({ status: 101 });
-  }).pipe(Effect.scoped, Effect.orDie) as HttpEffect;
+  connectObject(namespace, key, JSON.stringify({ key, subscription } satisfies Attachment));
 
 /** Built for one entity id: an object's methods. */
 type InstanceBuild = ObjectImpl;
