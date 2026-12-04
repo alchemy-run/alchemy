@@ -30,6 +30,12 @@ export interface ToolRunnerProps {
    */
   packages?: string[];
   /**
+   * Commands run as root while the image is built, after `packages` are
+   * installed: `["npm install -g @anthropic-ai/claude-code"]`. Like
+   * `packages`, they run in the arm64 image.
+   */
+  setup?: string[];
+  /**
    * Seconds a session's container stays after its last use before the
    * runtime replaces it. Files in the container go with it.
    * @default 900
@@ -164,6 +170,14 @@ const accountOutput = <A>(
 export const ToolRunner = (id: string, props: ToolRunnerProps = {}) =>
   Effect.gen(function* () {
     const packages = props.packages ?? [];
+    const setup = [
+      ...(packages.length === 0
+        ? []
+        : [
+            `apt-get update && apt-get install -y --no-install-recommends ${packages.join(" ")} && rm -rf /var/lib/apt/lists/*`,
+          ]),
+      ...(props.setup ?? []),
+    ];
     const image = yield* Image(`${id}Image`, {
       // AgentCore runs Linux arm64 containers only.
       platform: "linux/arm64",
@@ -176,11 +190,7 @@ RUN unzip -q /bundle.zip -d /bundle \\
 FROM --platform=linux/arm64 public.ecr.aws/docker/library/debian:bookworm-slim
 # The tool runner's connection to the service is TLS, and the slim image has no CA bundle.
 COPY --from=public.ecr.aws/amazonlinux/amazonlinux:2023 /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/certs/ca-certificates.crt
-${
-  packages.length === 0
-    ? ""
-    : `RUN apt-get update && apt-get install -y --no-install-recommends ${packages.join(" ")} && rm -rf /var/lib/apt/lists/*`
-}
+${setup.map((command) => `RUN ${command}`).join("\n")}
 COPY --from=bundle --chown=65534:65534 /bundle/tool-runner/bin/cma-tool-runner-linux-arm64 /opt/cma/bin/cma-tool-runner
 COPY --from=bundle /bundle/tool-runner/LICENSE /bundle/tool-runner/NOTICE /bundle/tool-runner/THIRD-PARTY-NOTICES /opt/cma/
 # The working directory of a session that names none.

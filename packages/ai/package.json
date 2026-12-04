@@ -33,6 +33,7 @@
     "./Archil": "./src/Archil/index.ts",
     "./AWS": "./src/AWS/index.ts",
     "./Boat": "./src/Boat/index.ts",
+    "./ClaudeCode": "./src/ClaudeCode/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
     "./Daytona": "./src/Daytona/index.ts",
     "./E2B": "./src/E2B/index.ts",
@@ -74,6 +75,12 @@
         "bun": "./src/Boat/index.ts",
         "worker": "./src/Boat/index.ts",
         "default": "./lib/Boat/index.js"
+      },
+      "./ClaudeCode": {
+        "types": "./lib/ClaudeCode/index.d.ts",
+        "bun": "./src/ClaudeCode/index.ts",
+        "worker": "./src/ClaudeCode/index.ts",
+        "default": "./lib/ClaudeCode/index.js"
       },
       "./Cloudflare": {
         "types": "./lib/Cloudflare/index.d.ts",

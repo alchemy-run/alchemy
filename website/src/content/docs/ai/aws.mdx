@@ -1,6 +1,6 @@
 ---
 title: AWS
-description: Run processes on Claude Managed Agents for Amazon Bedrock with AIAWS.ClaudeHarness, back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with the host's IAM role.
+description: Run processes on Claude Managed Agents for Amazon Bedrock with AIAWS.ClaudeHarness or on Claude Code in an AgentCore sandbox, back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with an IAM role.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -151,4 +151,65 @@ const Base = AWS.Bedrock.ToolRunner("MyBase", {
 export const Sandbox = AIAWS.Sandboxes(Base);
 ```
 
-A session has no pause. The runtime ends one left idle, and its files go with it unless the runtime mounts storage. The next `open` of that key starts an empty one. A started command's output is followed over one request and takes no input.
+A sandbox's files live in its container. The runtime ends one left idle, and the next `open` of that key starts an empty one. A started command's output is followed over one request and takes no input.
+
+## Keep a sandbox's files
+
+Mount session storage on the runtime's working directory, and say the sandboxes are persistent:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["git", "curl", "nodejs", "npm"],
++  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
+});
+
+-export const Sandbox = AIAWS.Sandboxes(Base);
++export const Sandbox = AIAWS.Sandboxes(Base, { persistent: true });
+```
+
+`suspend` then stops the session, which stops paying for it, and its files are there when it is opened again. `remove` empties the directory before it stops the session.
+
+## Run Claude Code in the sandbox
+
+`ClaudeCode.Harness` runs the Claude Code CLI itself, headless, in each session's sandbox. Install it in the image, and let the sandbox's role call Claude on Bedrock, so no key enters the sandbox:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
+import * as AWS from "@alchemy.run/aws";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["nodejs", "npm", "git"],
+  setup: ["npm install -g @anthropic-ai/claude-code"],
+  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
+  policyStatements: [
+    {
+      Effect: "Allow",
+      Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      Resource: [
+        "arn:aws:bedrock:*:*:inference-profile/*.anthropic.*",
+        "arn:aws:bedrock:*::foundation-model/anthropic.*",
+      ],
+    },
+  ],
+});
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(AIAWS.Sandboxes(Base, { persistent: true }), SmartLive),
+      ),
+    ),
+  ),
+);
+```
+
+A session is one Claude Code session in a sandbox of its own, and its transcript is Claude Code's own session file in the working directory. A process on this harness may mention the coding tools and nothing else: tools of yours, MCP servers and code mode run in your program, which Claude Code in the sandbox can't call yet. Use `AIAWS.ClaudeHarness` for those.

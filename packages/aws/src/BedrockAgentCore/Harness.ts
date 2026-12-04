@@ -239,6 +239,22 @@ export const HarnessProvider = () =>
         status: harness.status as string,
       });
 
+      /** Delete a harness, and wait until it is gone. */
+      const remove = Effect.fn(function* (harnessId: string) {
+        yield* control.deleteHarness({ harnessId }).pipe(
+          retryWhileConflict,
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+        );
+        yield* getOrUndefined(harnessId).pipe(
+          Effect.repeat({
+            schedule: Schedule.fixed("5 seconds"),
+            until: (harness) => harness === undefined,
+            // A harness takes its runtime and its memory with it: minutes.
+            times: 72,
+          }),
+        );
+      });
+
       /** What a create and an update are both given. */
       const settings = (props: HarnessProps) => ({
         executionRoleArn: props.executionRoleArn,
@@ -302,39 +318,52 @@ export const HarnessProvider = () =>
           const desiredTags = { ...props.tags, ...(yield* createInternalTags(id)) };
 
           // 1. OBSERVE
-          let harness = output?.harnessId ? yield* getOrUndefined(output.harnessId) : undefined;
-          if (harness === undefined) harness = yield* findByName(name);
+          const observed = output?.harnessId ? yield* getOrUndefined(output.harnessId) : undefined;
 
-          // 2. ENSURE — a role made a moment ago is not yet assumable by the
-          // service, and a name taken a moment ago is a race.
-          if (harness === undefined) {
-            const created = yield* control
-              .createHarness({
-                harnessName: name,
-                ...settings(props),
-                memory: props.memory,
-                tags: desiredTags,
-              })
-              .pipe(
-                retryWhileValidation,
-                Effect.catchTag("ConflictException", () => Effect.undefined),
-              );
-            harness =
-              created === undefined
-                ? yield* findByName(name)
-                : yield* getOrUndefined(created.harness.harnessId);
-          }
-          if (harness === undefined) {
-            return yield* new AgentCoreProvisioningFailed({
-              message: `harness '${name}' was neither created nor found`,
-            });
-          }
-          harness = (yield* waitForSettled(harness.harnessId)) ?? harness;
-          if (harness.status === "CREATE_FAILED") {
-            return yield* new AgentCoreProvisioningFailed({
-              message: `harness '${name}' failed: ${harness.failureReason ?? "unknown"}`,
-            });
-          }
+          // 2. ENSURE — a name taken a moment ago is a race. A role made a
+          // moment ago is not yet assumable by the service, which accepts
+          // the harness and then fails it: a harness that failed to be
+          // created is removed and made again, a few times.
+          const ensure = Effect.gen(function* () {
+            let harness = observed ?? (yield* findByName(name));
+            if (harness === undefined) {
+              const created = yield* control
+                .createHarness({
+                  harnessName: name,
+                  ...settings(props),
+                  memory: props.memory,
+                  tags: desiredTags,
+                })
+                .pipe(
+                  retryWhileValidation,
+                  Effect.catchTag("ConflictException", () => Effect.undefined),
+                );
+              harness =
+                created === undefined
+                  ? yield* findByName(name)
+                  : yield* getOrUndefined(created.harness.harnessId);
+            }
+            if (harness === undefined) {
+              return yield* new AgentCoreProvisioningFailed({
+                message: `harness '${name}' was neither created nor found`,
+              });
+            }
+            harness = (yield* waitForSettled(harness.harnessId)) ?? harness;
+            if (harness.status === "CREATE_FAILED") {
+              yield* remove(harness.harnessId);
+              return yield* new AgentCoreProvisioningFailed({
+                message: `harness '${name}' failed: ${harness.failureReason ?? "unknown"}`,
+              });
+            }
+            return harness;
+          });
+          let harness = yield* ensure.pipe(
+            Effect.retry({
+              while: (error) => error._tag === "AgentCoreProvisioningFailed",
+              schedule: Schedule.spaced("10 seconds"),
+              times: 3,
+            }),
+          );
 
           // 3. SYNC — converge what was declared from OBSERVED state. What
           // was left out is the service's to choose, and is not compared.
@@ -376,18 +405,7 @@ export const HarnessProvider = () =>
         }),
 
         delete: Effect.fn(function* ({ output }) {
-          yield* control.deleteHarness({ harnessId: output.harnessId }).pipe(
-            retryWhileConflict,
-            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
-          );
-          yield* getOrUndefined(output.harnessId).pipe(
-            Effect.repeat({
-              schedule: Schedule.fixed("5 seconds"),
-              until: (harness) => harness === undefined,
-              // A harness takes its runtime and its memory with it: minutes.
-              times: 72,
-            }),
-          );
+          yield* remove(output.harnessId);
         }),
       };
     }),
