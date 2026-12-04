@@ -28,7 +28,7 @@ export interface AtLeast {
    * The Api's signature of this write, when it signs receipts (`Domain.ReceiptKey`).
    * A caller `validate` refuses waits only for writes with a valid signature.
    */
-  readonly sig?: string;
+  readonly sig?: string | undefined;
 }
 
 /** A receipt on the wire. */
