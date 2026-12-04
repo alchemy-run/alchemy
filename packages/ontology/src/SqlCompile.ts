@@ -297,7 +297,9 @@ export const render = (sql: string, dialect: Dialect, schema?: string): string =
       const start = i + 1;
       i++;
       while (i < sql.length && (sql[i] !== '"' || sql[i + 1] === '"')) i += sql[i] === '"' ? 2 : 1;
-      code += `\`${sql.slice(start, i).replaceAll('""', '"')}\``;
+      const name = sql.slice(start, i).replaceAll('""', '"');
+      // No name of Spanner starts with an underscore: the store's own column ends with it.
+      code += `\`${dialect === "spanner" && name.startsWith("_") ? `${name.slice(1)}_` : name}\``;
     } else {
       code += c;
     }
@@ -457,27 +459,44 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     return text(JSON.stringify(value) ?? "null");
   };
 
+  // Spanner reads a view's columns only by the name of what they are of, so
+  // there every column is written with its table's alias. The other engines
+  // get the statements they always did.
+  const strict = dialect === "spanner";
+  /** A column of the relation aliased `of`. */
+  const col = (of: string, name: string) => (strict ? `${of}.${name}` : name);
+  /** A table, aliased where its columns are named by the alias. */
+  const from = (table: string, of: string) => (strict ? `${table} ${of}` : table);
+  /** No pairs, and no individuals: a relation with no rows. */
+  const noPairs = strict
+    ? `SELECT n.subject AS subject, n.value AS value FROM (SELECT CAST(NULL AS STRING) AS subject, CAST(NULL AS STRING) AS value) n WHERE ${never}`
+    : `SELECT NULL AS subject, NULL AS value WHERE ${never}`;
+
   /** A named property's stated pairs. */
   const stated = (property: NamedProperty): string => {
     const pairs = pairTables.get(property.name);
-    if (pairs) return `SELECT subject, value FROM ${quoted(pairs.table)}`;
+    if (pairs) {
+      return `SELECT ${col("t", "subject")}, ${col("t", "value")} FROM ${from(quoted(pairs.table), "t")}`;
+    }
     for (const kind of kinds.values()) {
       const column = kind.columns.get(property.name);
       if (column) {
-        const name = quoted(column.name);
-        return `SELECT "id" AS subject, ${name} AS value FROM ${quoted(kind.table)} WHERE ${name} IS NOT NULL`;
+        const name = col("t", quoted(column.name));
+        return `SELECT ${col("t", `"id"`)} AS subject, ${name} AS value FROM ${from(quoted(kind.table), "t")} WHERE ${name} IS NOT NULL`;
       }
     }
-    return `SELECT NULL AS subject, NULL AS value WHERE ${never}`;
+    return noPairs;
   };
 
-  const swapped = (context: Context, pairs: string): string =>
-    `SELECT value AS subject, subject AS value FROM (${pairs}) ${alias(context, "s")}`;
+  const swapped = (context: Context, pairs: string): string => {
+    const s = alias(context, "s");
+    return `SELECT ${col(s, "value")} AS subject, ${col(s, "subject")} AS value FROM (${pairs}) ${s}`;
+  };
 
   /** A named property's pairs: the stated ones, and what its axioms add. */
   const extension = (context: Context, name: string, busy: ReadonlySet<string>): string => {
     const property = ontology.properties.get(name);
-    if (property === undefined) return `SELECT NULL AS subject, NULL AS value WHERE ${never}`;
+    if (property === undefined) return noPairs;
     if (busy.has(name)) return stated(property);
     const within = new Set(busy).add(name);
     const parts = [stated(property)];
@@ -495,7 +514,10 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     }
     const union = (selects: ReadonlyArray<string>) =>
       selects
-        .map((select) => `SELECT subject, value FROM (${select}) ${alias(context, "u")}`)
+        .map((select) => {
+          const u = alias(context, "u");
+          return `SELECT ${col(u, "subject")}, ${col(u, "value")} FROM (${select}) ${u}`;
+        })
         .join(" UNION ");
     let pairs = parts.length === 1 ? parts[0]! : union(parts);
     if (property.characteristics.includes("Symmetric")) {
@@ -736,12 +758,17 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     }
   };
 
-  const nothing = `SELECT NULL AS id WHERE ${never}`;
+  const nothing = strict
+    ? `SELECT n.id AS id FROM (SELECT CAST(NULL AS STRING) AS id) n WHERE ${never}`
+    : `SELECT NULL AS id WHERE ${never}`;
   const unionOfIds = (context: Context, selects: ReadonlyArray<string>): string =>
     selects.length === 0
       ? nothing
       : selects
-          .map((select) => `SELECT id FROM (${select}) ${alias(context, "l")}`)
+          .map((select) => {
+            const l = alias(context, "l");
+            return `SELECT ${col(l, "id")} FROM (${select}) ${l}`;
+          })
           .join(" UNION ");
 
   /** The individuals of a named class, as rows of `id`. */
@@ -750,9 +777,15 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     const within = new Set(busy).add(name);
     const parts: Array<string> = [];
     const kind = kindOf(name);
-    if (kind) parts.push(`SELECT "id" AS id FROM ${quoted(kind.table)} WHERE ${present(kind, "")}`);
+    if (kind) {
+      parts.push(
+        `SELECT ${col("t", `"id"`)} AS id FROM ${from(quoted(kind.table), "t")} WHERE ${present(kind, strict ? "t." : "")}`,
+      );
+    }
     const said = declared.get(name);
-    if (said) parts.push(`SELECT "id" AS id FROM ${quoted(said.table)}`);
+    if (said) {
+      parts.push(`SELECT ${col("t", `"id"`)} AS id FROM ${from(quoted(said.table), "t")}`);
+    }
     for (const definition of classOf(name)?.equivalentTo ?? []) {
       const listed = listOf(context, definition, within);
       if (listed !== undefined) parts.push(listed);
@@ -768,8 +801,14 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
       const range = isNamed(name)(property.range);
       if (!domain && !range) continue;
       const pairs = extension(context, property.name, new Set());
-      if (domain) parts.push(`SELECT subject AS id FROM (${pairs}) ${alias(context, "p")}`);
-      if (range) parts.push(`SELECT value AS id FROM (${pairs}) ${alias(context, "p")}`);
+      for (const [is, column] of [
+        [domain, "subject"],
+        [range, "value"],
+      ] as const) {
+        if (!is) continue;
+        const p = alias(context, "p");
+        parts.push(`SELECT ${col(p, column)} AS id FROM (${pairs}) ${p}`);
+      }
     }
     return unionOfIds(context, parts);
   };
@@ -946,10 +985,15 @@ export const statements = (compiled: Compiled): ReadonlyArray<string> => {
       ),
       ...table.columns.map((column) =>
         column.name === "_declared"
-          ? `"_declared" INTEGER NOT NULL DEFAULT 0`
+          ? dialect === "spanner"
+            ? `"_declared" INT64 NOT NULL DEFAULT (0)`
+            : `"_declared" INTEGER NOT NULL DEFAULT 0`
           : `${quoted(column.name)} ${columnType(column.type, dialect, table.indexed.includes(column.name))}`,
       ),
-      `PRIMARY KEY (${table.key.map((column) => quoted(column.name)).join(", ")})`,
+      // Spanner names a table's key after its columns, not among them.
+      ...(dialect === "spanner"
+        ? []
+        : [`PRIMARY KEY (${table.key.map((column) => quoted(column.name)).join(", ")})`]),
       // MySQL has no CREATE INDEX IF NOT EXISTS: its indexes are made with the table.
       ...(dialect === "mysql"
         ? table.indexed.map(
@@ -957,7 +1001,12 @@ export const statements = (compiled: Compiled): ReadonlyArray<string> => {
           )
         : []),
     ];
-    out.push(`CREATE TABLE IF NOT EXISTS ${quoted(table.name)} (${columns.join(", ")})`);
+    out.push(
+      `CREATE TABLE IF NOT EXISTS ${quoted(table.name)} (${columns.join(", ")})` +
+        (dialect === "spanner"
+          ? ` PRIMARY KEY (${table.key.map((column) => quoted(column.name)).join(", ")})`
+          : ""),
+    );
     for (const column of dialect === "mysql" ? [] : table.indexed) {
       out.push(
         `CREATE INDEX IF NOT EXISTS ${quoted(`${table.name}_${column}`)} ON ${quoted(table.name)} (${quoted(column)})`,
@@ -965,7 +1014,12 @@ export const statements = (compiled: Compiled): ReadonlyArray<string> => {
     }
   }
   for (const view of compiled.views) {
-    if (dialect !== "sqlite") {
+    if (dialect === "spanner") {
+      // A view of Spanner says whose rights it reads with.
+      out.push(
+        `CREATE OR REPLACE VIEW ${quoted(view.name)} SQL SECURITY INVOKER AS ${view.select}`,
+      );
+    } else if (dialect !== "sqlite") {
       out.push(`CREATE OR REPLACE VIEW ${quoted(view.name)} AS ${view.select}`);
     } else {
       out.push(`DROP VIEW IF EXISTS ${quoted(view.name)}`);

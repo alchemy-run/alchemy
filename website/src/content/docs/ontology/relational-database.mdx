@@ -1,6 +1,6 @@
 ---
 title: Relational database
-description: Keep an ontology's facts in Postgres, MySQL or SQLite. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
+description: Keep an ontology's facts in Postgres, MySQL, SQLite or Cloud Spanner. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
 ---
 
 import Records from "../../../components/diagrams/Records.astro";
@@ -126,6 +126,29 @@ export class Tenant extends Cloudflare.DurableObject<Tenant>()(
 ) {}
 ```
 
+## Keep the facts in Cloud Spanner
+
+Spanner is reached through bindings, not a `SqlClient`, so it has a Layer of its own. The layout is the same: tables, columns and views.
+
+```typescript title="src/BankStore.ts"
+import * as OntologyGCP from "@alchemy.run/ontology/GCP";
+
+const instance = yield* GCP.Spanner.Instance("Bank", { processingUnits: 100 });
+const database = yield* GCP.Spanner.Database("BankFacts", { instance: instance.name });
+
+export const BankStore = OntologyGCP.SpannerStore(BankOntology, database).pipe(
+  Layer.provide([
+    GCP.Spanner.ExecuteSqlHttp,
+    GCP.Spanner.ExecuteDmlHttp,
+    GCP.Spanner.UpdateDdlHttp,
+  ]),
+);
+```
+
+The three Layers are the three ways Spanner is spoken to: a query, a write in a transaction, and a schema change. The Function is granted `roles/spanner.databaseUser` for the first two and `roles/spanner.databaseAdmin` for the third.
+
+On first use the store makes every table, index and view in one schema change. No name of Spanner starts with an underscore, so the store's own column `_declared` is `declared_` there.
+
 ## Know how the ontology is laid out
 
 Each kind of thing is a table with a row per individual. A functional property is a column of it, and a property with many values is a table of pairs. A defined class is a view.
@@ -190,4 +213,4 @@ A schema check with no SQL form fails the read with a `StoreError` that names th
 
 A `SqlClient` that speaks none of Postgres, MySQL and SQLite fails the Layer with `NotCompilable`.
 
-Cloud Spanner speaks its own SQL and changes its schema apart from its queries, so it is kept the way a [data warehouse](/ontology/data-warehouse#cloud-spanner) is.
+Spanner has no recursive query, so there an ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) fails the Layer with `NotCompilable`, which names the property.

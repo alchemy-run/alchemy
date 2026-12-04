@@ -46,13 +46,23 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     const bigquery = Lake.ddl(Bank, "bigquery").join("\n");
     expect(bigquery).toContain("CREATE OR REPLACE VIEW `overdrawn`");
     expect(bigquery).not.toMatch(/UNION (?!DISTINCT|ALL)/);
-    // Spanner's table has a key of its own, and its views say whose rights they read with.
-    const spanner = Lake.ddl(Bank, "spanner");
-    expect(spanner[0]).toContain("`id` STRING(36) DEFAULT (GENERATE_UUID())");
-    expect(spanner[0]).toContain("PRIMARY KEY (`id`)");
-    expect(spanner).toContainEqual(
-      expect.stringContaining("CREATE OR REPLACE VIEW `overdrawn` SQL SECURITY INVOKER AS"),
+  });
+
+  it("lays an ontology out as Spanner's tables and views", () => {
+    const statements = OntologySql.ddl(Bank, "spanner");
+    // The key is named after the columns, and no name starts with an underscore.
+    expect(statements).toContain(
+      "CREATE TABLE IF NOT EXISTS `account` (`id` STRING(MAX) NOT NULL, `declared_` INT64 NOT NULL DEFAULT (0), " +
+        "`balance` INT64, `held_by` STRING(MAX)) PRIMARY KEY (`id`)",
     );
+    // A view says whose rights it reads with, and names each column by its table.
+    expect(statements).toContainEqual(
+      expect.stringContaining(
+        "CREATE OR REPLACE VIEW `overdrawn` SQL SECURITY INVOKER AS SELECT l",
+      ),
+    );
+    // Its lake would be views over views, which pass what Spanner joins in one query.
+    expect(Lake.layout(Bank, "spanner").problems.join()).toContain("SpannerStore");
   });
 
   it.effect("a computed class is a view anyone can query", () =>

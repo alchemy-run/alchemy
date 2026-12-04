@@ -185,6 +185,12 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
   const table = options.table ?? "facts";
   const facts = options.from ?? quoted(table);
   const problems = [...compiled.problems];
+  if (dialect === "spanner") {
+    // A lake's views read views, which pass the joins Spanner allows one query.
+    problems.push(
+      "a lake's views, which Spanner cannot answer: keep it in tables, with SpannerStore",
+    );
+  }
   for (const taken of [...compiled.tables, ...compiled.views]) {
     if (taken.name === table) {
       problems.push(`a term and the table of statements would both be ${table}`);
@@ -290,7 +296,9 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     if (!isKind) {
       // A view's column needs a type, which a bare NULL does not have everywhere.
       return cls === undefined
-        ? `SELECT CAST(NULL AS ${casts[id]}) AS id WHERE 1 = 0`
+        ? dialect === "spanner"
+          ? `SELECT n.id AS id FROM (SELECT CAST(NULL AS ${casts[id]}) AS id) n WHERE 1 = 0`
+          : `SELECT CAST(NULL AS ${casts[id]}) AS id WHERE 1 = 0`
         : said(cls.name, id);
     }
     const columns = columnsOf.get(laid.name) ?? [];

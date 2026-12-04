@@ -32,8 +32,10 @@ import * as Layer from "effect/Layer";
 import { termOf } from "./Expression.ts";
 import * as Lake from "./Lake.ts";
 import { describe } from "./Manchester.ts";
+import { make, NotCompilable } from "./Sql.ts";
+import { compile, render } from "./SqlCompile.ts";
 import { StoreError } from "./Store.ts";
-import type { Terms } from "./Vocabulary.ts";
+import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
 
 /**
  * The columns of a lake's table, as a BigQuery table's schema: one per
@@ -256,20 +258,21 @@ export const BigQuery = (options: {
   );
 
 /**
- * A `Lake.Engine` on Cloud Spanner: every statement is a row of one table of
- * the database, and the tables and class views are views Spanner answers
- * over it, with the consistency of the database they are in.
+ * An ontology's store in Cloud Spanner, laid out as a relational database
+ * lays it out: each kind of thing is a table, each single-valued property a
+ * column, and each defined class a view, all in one database with Spanner's
+ * consistency.
  *
+ * On first use it makes the tables, indexes and views in one schema change.
  * Spanner has no recursive query, so an ontology with a transitive property
- * is refused when its store is built.
+ * fails the Layer with `NotCompilable`.
  *
  * **Example:** Keep the bank's facts in Spanner
  * ```typescript
  * const instance = yield* GCP.Spanner.Instance("Bank", { processingUnits: 100 });
  * const database = yield* GCP.Spanner.Database("BankFacts", { instance: instance.name });
  *
- * export const BankStore = Lake.EngineStore(BankOntology).pipe(
- *   Layer.provide(OntologyGCP.Spanner(database)),
+ * export const BankStore = OntologyGCP.SpannerStore(BankOntology, database).pipe(
  *   Layer.provide([
  *     GCP.Spanner.ExecuteSqlHttp,
  *     GCP.Spanner.ExecuteDmlHttp,
@@ -279,59 +282,74 @@ export const BigQuery = (options: {
  * ```
  *
  * @layer
- * @provides Lake.Engine
+ * @provides Ontology.Store
  * @peer @alchemy.run/gcp
  * @product Spanner
  */
-export const Spanner = (
+export const SpannerStore = <Name extends string>(
+  ontology: Ontology<Name, any>,
   database: Database,
-): Layer.Layer<Lake.Engine, never, ExecuteSql | ExecuteDml | UpdateDdl> =>
+  options: {
+    /**
+     * Make missing tables, columns, indexes and views on first use.
+     * @default true
+     */
+    readonly setup?: boolean;
+  } = {},
+): Layer.Layer<StoreKey<Name>, NotCompilable, ExecuteSql | ExecuteDml | UpdateDdl> =>
   Layer.effect(
-    Lake.Engine,
+    ontology.Store,
     Effect.gen(function* () {
       const executeSql = yield* ExecuteSql(database);
       const executeDml = yield* ExecuteDml(database);
       const updateDdl = yield* UpdateDdl(database);
+      const compiled = compile(ontology, "spanner");
+      if (compiled.problems.length > 0) {
+        return yield* new NotCompilable({
+          message: `The ontology ${termOf(ontology).name} cannot be laid out in tables: ${compiled.problems.join("; ")}.`,
+        });
+      }
       const refused = (sql: string) => (cause: { readonly message?: unknown }) =>
         new StoreError({
           message: `Spanner refused${typeof cause.message === "string" && cause.message ? ` (${cause.message})` : ""}: ${sql}`,
           cause,
         });
-      return {
-        dialect: "spanner" as const,
-        // A schema change is one operation, however many statements it has.
-        setup: (statements: ReadonlyArray<string>) =>
-          updateDdl(statements).pipe(
-            Effect.mapError(refused(statements.join("; "))),
-            Effect.provide(RuntimeContext.phantom),
+      // Spanner changes its schema, writes and reads by three different calls.
+      const run = Effect.fn(function* (text: string) {
+        const sql = render(text, "spanner");
+        if (/^\s*(CREATE|DROP|ALTER)\b/i.test(sql)) {
+          yield* updateDdl([sql]).pipe(Effect.mapError(refused(sql)));
+          return [];
+        }
+        if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+          yield* executeDml([sql]).pipe(Effect.mapError(refused(sql)));
+          return [];
+        }
+        const result = yield* executeSql({ sql }).pipe(Effect.mapError(refused(sql)));
+        const fields = (result.metadata?.rowType?.fields ?? []).map((field) => field.name ?? "");
+        return (result.rows ?? []).map((row) =>
+          Object.fromEntries(
+            fields.map((name, i) => [name, (row as ReadonlyArray<unknown>)[i] ?? null]),
           ),
-        query: Effect.fn(function* (sql: string) {
-          // Spanner changes its schema, writes and reads by three different calls.
-          if (/^\s*(CREATE|DROP|ALTER)\b/i.test(sql)) {
-            yield* updateDdl([sql]).pipe(Effect.mapError(refused(sql)));
-            return [];
-          }
-          if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) {
-            yield* executeDml([sql]).pipe(Effect.mapError(refused(sql)));
-            return [];
-          }
-          const result = yield* executeSql({ sql }).pipe(Effect.mapError(refused(sql)));
-          const fields = result.metadata?.rowType?.fields ?? [];
-          return (result.rows ?? []).map((row) =>
-            Object.fromEntries(
-              fields.map((field, i) => {
-                const value = (row as ReadonlyArray<unknown>)[i] ?? null;
-                // Spanner gives an INT64 as text.
-                return [
-                  field.name ?? "",
-                  field.type?.code === "INT64" && typeof value === "string" ? Number(value) : value,
-                ];
-              }),
-            ),
-          );
-          // A store's reads are asked where the store runs.
-        }, Effect.provide(RuntimeContext.phantom)),
-      };
+        );
+        // A store's statements run where the store does.
+      }, Effect.provide(RuntimeContext.phantom));
+      return yield* make(
+        compiled,
+        {
+          run,
+          // The one write of two statements gives the new value first.
+          transaction: (effect) => effect,
+          setup: (texts) => {
+            const statements = texts.map((text) => render(text, "spanner"));
+            return updateDdl(statements).pipe(
+              Effect.mapError(refused(statements.join("; "))),
+              Effect.provide(RuntimeContext.phantom),
+            );
+          },
+        },
+        options.setup ?? true,
+      );
     }),
   );
 

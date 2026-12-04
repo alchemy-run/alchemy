@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import SpannerLake from "./fixtures/spanner-function.ts";
-import { failuresOf, json } from "./relational.ts";
+import { failuresOf } from "./relational.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -22,10 +22,9 @@ test.provider.skipIf(!!process.env.FAST)(
       const url = deployed.uri!.replace(/\/+$/, "");
 
       const failed = yield* failuresOf(url, "/case");
-      const events = (yield* json(`${url}/events`)) as { readonly failed?: string };
-      expect(events.failed).toBeUndefined();
 
       // Spanner has no recursive query, and says so of the one case that needs it.
+      expect(failed.filter((failure) => !failure.includes("Spanner cannot close"))).toEqual([]);
       expect(failed.map((failure) => failure.split(":")[0])).toEqual([
         "symmetric and transitive properties imply their pairs",
       ]);

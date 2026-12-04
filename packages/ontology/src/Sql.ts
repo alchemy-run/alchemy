@@ -277,40 +277,62 @@ export const make = Effect.fn(function* (
                   discard: true,
                 }),
           )
-        : Effect.gen(function* () {
-            const written = yield* setupFor(dialect, run);
-            for (const statement of statements(compiled)) yield* run(written(statement));
-            for (const table of compiled.tables) {
-              const named = `'${table.name.replaceAll("'", "''")}'`;
-              const present =
-                dialect === "sqlite"
-                  ? new Set(
-                      (yield* run(`SELECT name FROM pragma_table_info(${named})`)).map((row) =>
-                        String(row.name),
-                      ),
-                    )
-                  : dialect === "mysql"
+        : dialect === "spanner"
+          ? Effect.suspend(() => {
+              // Spanner changes its schema as one operation: the tables, the columns
+              // added since, then the indexes and views that read them.
+              const all = statements(compiled);
+              const isTable = (statement: string) => statement.startsWith("CREATE TABLE");
+              const batch = [
+                ...all.filter(isTable),
+                ...compiled.tables.flatMap((table) =>
+                  table.columns
+                    .filter((column) => column.name !== "_declared")
+                    .map(
+                      (column) =>
+                        `ALTER TABLE ${quoted(table.name)} ADD COLUMN IF NOT EXISTS ${quoted(column.name)} ${columnType(column.type, dialect)}`,
+                    ),
+                ),
+                ...all.filter((statement) => !isTable(statement)),
+              ];
+              return sql.setup !== undefined
+                ? sql.setup(batch)
+                : Effect.forEach(batch, run, { discard: true });
+            })
+          : Effect.gen(function* () {
+              const written = yield* setupFor(dialect, run);
+              for (const statement of statements(compiled)) yield* run(written(statement));
+              for (const table of compiled.tables) {
+                const named = `'${table.name.replaceAll("'", "''")}'`;
+                const present =
+                  dialect === "sqlite"
                     ? new Set(
-                        (yield* run(
-                          `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ${named}`,
-                        )).map((row) => String(row.name)),
+                        (yield* run(`SELECT name FROM pragma_table_info(${named})`)).map((row) =>
+                          String(row.name),
+                        ),
                       )
-                    : undefined;
-              for (const column of table.columns) {
-                if (column.name === "_declared" || present?.has(column.name)) continue;
-                const indexed = table.indexed.includes(column.name);
-                yield* run(
-                  `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect, indexed)}`,
-                );
-                // MySQL's indexes are made with the table, which this column came after.
-                if (dialect === "mysql" && indexed) {
+                    : dialect === "mysql"
+                      ? new Set(
+                          (yield* run(
+                            `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ${named}`,
+                          )).map((row) => String(row.name)),
+                        )
+                      : undefined;
+                for (const column of table.columns) {
+                  if (column.name === "_declared" || present?.has(column.name)) continue;
+                  const indexed = table.indexed.includes(column.name);
                   yield* run(
-                    `CREATE INDEX ${quoted(`${table.name}_${column.name}`)} ON ${quoted(table.name)} (${quoted(column.name)})`,
+                    `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect, indexed)}`,
                   );
+                  // MySQL's indexes are made with the table, which this column came after.
+                  if (dialect === "mysql" && indexed) {
+                    yield* run(
+                      `CREATE INDEX ${quoted(`${table.name}_${column.name}`)} ON ${quoted(table.name)} (${quoted(column.name)})`,
+                    );
+                  }
                 }
               }
-            }
-          }),
+            }),
   );
   const ready = <A, E>(effect: Effect.Effect<A, E>) => Effect.andThen(setup, effect);
 
@@ -323,14 +345,21 @@ export const make = Effect.fn(function* (
     });
 
   // MySQL has no ON CONFLICT: a row whose key is taken is updated, or left as it is.
+  // Spanner says it before the table: INSERT OR UPDATE, INSERT OR IGNORE.
+  const insertInto = (taken: "UPDATE" | "IGNORE") =>
+    dialect === "spanner" ? `INSERT OR ${taken} INTO` : "INSERT INTO";
   const orUpdate = (key: string, column: string, to?: string) =>
-    dialect === "mysql"
-      ? `ON DUPLICATE KEY UPDATE ${column} = ${to ?? `VALUES(${column})`}`
-      : `ON CONFLICT (${key}) DO UPDATE SET ${column} = ${to ?? `excluded.${column}`}`;
+    dialect === "spanner"
+      ? ""
+      : dialect === "mysql"
+        ? `ON DUPLICATE KEY UPDATE ${column} = ${to ?? `VALUES(${column})`}`
+        : `ON CONFLICT (${key}) DO UPDATE SET ${column} = ${to ?? `excluded.${column}`}`;
   const orNothing = (key: string, column: string) =>
-    dialect === "mysql"
-      ? `ON DUPLICATE KEY UPDATE ${column} = ${column}`
-      : `ON CONFLICT (${key}) DO NOTHING`;
+    dialect === "spanner"
+      ? ""
+      : dialect === "mysql"
+        ? `ON DUPLICATE KEY UPDATE ${column} = ${column}`
+        : `ON CONFLICT (${key}) DO NOTHING`;
 
   const assert = Effect.fn(function* (property: NamedProperty, subject: unknown, value: unknown) {
     const storage = compiled.storageOf(property);
@@ -339,7 +368,7 @@ export const make = Effect.fn(function* (
       const id = yield* literal(subject, storage.id);
       const v = yield* literal(value, storage.column.type);
       yield* run(
-        `INSERT INTO ${quoted(storage.table)} ("id", ${column}) VALUES (${id}, ${v}) ${orUpdate(`"id"`, column)}`,
+        `${insertInto("UPDATE")} ${quoted(storage.table)} ("id", ${column}) VALUES (${id}, ${v}) ${orUpdate(`"id"`, column)}`,
       );
       return;
     }
@@ -347,7 +376,7 @@ export const make = Effect.fn(function* (
     const s = yield* literal(subject, storage.table.subject);
     const v = yield* literal(value, storage.table.value);
     const insert = run(
-      `INSERT INTO ${table} (subject, value) VALUES (${s}, ${v}) ${orNothing("subject, value", "subject")}`,
+      `${insertInto("IGNORE")} ${table} (subject, value) VALUES (${s}, ${v}) ${orNothing("subject, value", "subject")}`,
     );
     // A functional property kept as pairs has one value: the new one replaces the rest.
     // It is written first, so where the two statements are not one, a value is never missing.
@@ -390,13 +419,13 @@ export const make = Effect.fn(function* (
       if (where._tag === "Kind") {
         yield* run(
           said
-            ? `INSERT INTO ${table} ("id", "_declared") VALUES (${id}, 1) ${orUpdate(`"id"`, `"_declared"`, "1")}`
+            ? `${insertInto("UPDATE")} ${table} ("id", "_declared") VALUES (${id}, 1) ${orUpdate(`"id"`, `"_declared"`, "1")}`
             : `UPDATE ${table} SET "_declared" = 0 WHERE "id" = ${id}`,
         );
       } else {
         yield* run(
           said
-            ? `INSERT INTO ${table} ("id") VALUES (${id}) ${orNothing(`"id"`, `"id"`)}`
+            ? `${insertInto("IGNORE")} ${table} ("id") VALUES (${id}) ${orNothing(`"id"`, `"id"`)}`
             : `DELETE FROM ${table} WHERE "id" = ${id}`,
         );
       }
