@@ -116,6 +116,43 @@ describe(
     );
 
     test.provider(
+      "a model's backfill Workflow is in the model's jurisdiction (#3321)",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          /** The jurisdiction each backfill Workflow the plan creates is created in. */
+          const backfills = (worker: typeof Worker | typeof EuWorker | typeof MixedWorker) =>
+            Effect.map(
+              stack.plan(
+                Effect.gen(function* () {
+                  return { worker: yield* worker };
+                }),
+              ),
+              (plan) =>
+                Object.fromEntries(
+                  Object.values(plan.resources).flatMap((node) =>
+                    node.action === "create" &&
+                    node.resource.Type === "Cloudflare.Workflow" &&
+                    node.resource.LogicalId.includes(".DomainBackfill") &&
+                    !node.resource.LogicalId.endsWith("Run")
+                      ? [[node.resource.LogicalId, node.props.jurisdiction ?? "none"]]
+                      : [],
+                  ),
+                ),
+            );
+          expect(yield* backfills(Worker)).toEqual({ "Counters.DomainBackfill": "none" });
+          expect(yield* backfills(EuWorker)).toEqual({ "Counters.DomainBackfill": "eu" });
+          // Each model's backfill follows its own platform's jurisdiction.
+          expect(yield* backfills(MixedWorker)).toEqual({
+            "Billing.DomainBackfill": "eu",
+            "Audit.DomainBackfill": "none",
+          });
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
       "a Worker yielded twice still exports its models' classes (#3856)",
       (stack) =>
         Effect.gen(function* () {
