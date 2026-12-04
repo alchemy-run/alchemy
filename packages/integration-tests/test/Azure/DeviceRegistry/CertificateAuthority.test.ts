@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deviceregistry from "@distilled.cloud/azure/deviceregistry";
 import * as Effect from "effect/Effect";
-import { logLevel, registryLocation as location, subscription, tags, waitGone } from "./util.ts";
+import { location, logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 

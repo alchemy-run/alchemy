@@ -15,8 +15,10 @@ export const tags = ["provider:azure", "provider:azure:deviceregistry", "live"];
 export const location = "eastus";
 
 /**
- * Region for registry devices and certificate authorities, which ARM
- * serves only in australiaeast, uksouth, centralus, and japaneast.
+ * Region for registry devices, which ARM serves only in australiaeast,
+ * uksouth, centralus, and japaneast. Certificate authorities use
+ * {@link location}: a root CA in centralus ends `Failed` after ~2.5
+ * minutes with no error (Dec 2026), while eastus provisions in seconds.
  */
 export const registryLocation = "centralus";
 
