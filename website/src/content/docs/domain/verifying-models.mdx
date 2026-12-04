@@ -766,6 +766,14 @@ Searched natively: every order of up to 4 commands and what reacts to them, on t
 
 A rule it breaks fails the verification, with the commands that break it. A rule it keeps is checked, not proved: it held in every model reached, in as many commands as `depth` allows.
 
+A rule an aggregate declares of itself is proved where the engine can: it runs `decide` and `evolve` on any state and any command and asks z3 whether the rule can be false after. The report marks it:
+
+```text
+  ✓ Coffer.NeverOverdrawn: proved, of every state and every command
+```
+
+It needs `z3` on the path, and proves nothing of an aggregate that a decision, a rewrite or a compaction records on. `proofs: false` turns it off.
+
 A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the scope's values:
 
 ```typescript

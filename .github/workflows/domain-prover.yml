@@ -75,6 +75,11 @@ jobs:
         working-directory: crates
         run: cargo build --release --locked
 
+      # The native engine's proofs ask a solver: without one it proves nothing.
+      - name: Install z3
+        if: matrix.part == 1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
+
       - name: Run the Domain prover's tests
         if: matrix.part == 1
         working-directory: packages/domain

@@ -1359,7 +1359,11 @@ export const render = (report: Report | AggregateReport): string => {
       ...native.rules.map(
         (rule) =>
           `  ${rule.standing === "broken" ? "✗" : rule.standing === "unreached" ? "–" : "✓"} ${nativeName(report.model, rule)}${
-            rule.standing === "unreached" ? ": not reached in this many commands" : ""
+            rule.standing === "unreached"
+              ? ": not reached in this many commands"
+              : rule.standing === "proved"
+                ? ": proved, of every state and every command"
+                : ""
           }`,
       ),
       ...((native.unread ?? []).length > 0

@@ -391,7 +391,7 @@ impl Host for Step<'_> {
                 Value::Obj(obj) => obj.fields.clone(),
                 _ => Vec::new(),
             };
-            fields.push((names.find("key").unwrap(), Value::Str(key.clone())));
+            fields.push((names.met("key"), Value::Str(key.clone())));
             let by = self.model.policies.len()
                 + self
                     .model
@@ -426,7 +426,7 @@ fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc
 /// `{ now }` and `{ at }`: the time a command is handled at. One, so that a model that reads it runs.
 fn clock(model: &Model, state: &State, key: &str) -> Value {
     object(vec![(
-        model.program.names.find(key).unwrap(),
+        model.program.names.met(key),
         Value::Num(time(model, state)),
     )])
 }
@@ -470,12 +470,12 @@ fn react(model: &Model, state: &mut State, from: Sym, source: &Value, event: &Va
             continue;
         }
         let mut fields = vec![
-            (names.find("source").unwrap(), source.clone()),
-            (names.find("key").unwrap(), source.clone()),
-            (names.find("event").unwrap(), event.clone()),
+            (names.met("source"), source.clone()),
+            (names.met("key"), source.clone()),
+            (names.met("event"), event.clone()),
         ];
         if let Some(held) = held {
-            fields.push((names.find("state").unwrap(), held.clone()));
+            fields.push((names.met("state"), held.clone()));
         }
         state.tasks.push(Task {
             by: by as u32,
@@ -547,10 +547,7 @@ fn reference(model: &Model, aggregate: Option<Sym>, id: &Arc<str>) -> Value {
     let names = &model.program.names;
     match aggregate {
         Some(aggregate) => object(vec![
-            (
-                names.find("aggregate").unwrap(),
-                Value::str(names.text(aggregate)),
-            ),
+            (names.met("aggregate"), Value::str(names.text(aggregate))),
             (model.program.id, Value::Str(id.clone())),
         ]),
         None => Value::Str(id.clone()),
@@ -652,14 +649,14 @@ fn deliver(
             program.id,
             id_of(model, source).map(Value::Str).unwrap_or(Value::Undef),
         ),
-        (names.find("at").unwrap(), at.clone()),
+        (names.met("at"), at.clone()),
     ]);
     let (key_name, source_name, state_name, envelope_name, event_name) = (
-        names.find("key").unwrap(),
-        names.find("source").unwrap(),
-        names.find("state").unwrap(),
-        names.find("envelope").unwrap(),
-        names.find("event").unwrap(),
+        names.met("key"),
+        names.met("source"),
+        names.met("state"),
+        names.met("envelope"),
+        names.met("event"),
     );
     let routing = object(vec![
         (event_name, event.clone()),
@@ -706,7 +703,7 @@ fn deliver(
                     (source_name, source.clone()),
                     (state_name, held.clone()),
                     (envelope_name, envelope.clone()),
-                    (names.find("at").unwrap(), at.clone()),
+                    (names.met("at"), at.clone()),
                 ];
                 fields.extend(more);
                 object(fields)
@@ -750,8 +747,8 @@ fn deliver(
                 (None, _) => evolve.map(|_| event.clone()).into_iter().collect(),
                 (Some(_), Some(emit)) => {
                     let given = context(vec![
-                        (names.find("before").unwrap(), before),
-                        (names.find("after").unwrap(), now.clone()),
+                        (names.met("before"), before),
+                        (names.met("after"), now.clone()),
                     ]);
                     match program.call(emit, vec![event.clone(), given], 0, &mut None)? {
                         Value::Arr(several) => several.to_vec(),
@@ -877,11 +874,8 @@ fn apply_decision(
             *name,
             object(vec![
                 (program.id, Value::Str(id.clone())),
-                (names.find("state").unwrap(), held),
-                (
-                    names.find("record").unwrap(),
-                    Value::Lib(Arc::new(Lib::Slot(slot as u32))),
-                ),
+                (names.met("state"), held),
+                (names.met("record"), Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
             ]),
         ));
         ids.push(id.clone());
@@ -953,9 +947,9 @@ fn world(model: &Model, state: &State) -> Value {
     let names = &model.program.names;
     let (id, held, events, event) = (
         model.program.id,
-        names.find("state").unwrap(),
-        names.find("events").unwrap(),
-        names.find("event").unwrap(),
+        names.met("state"),
+        names.met("events"),
+        names.met("event"),
     );
     let mut fields: Vec<(Sym, Value)> = Vec::new();
     for aggregate in &model.aggregates {
@@ -1094,7 +1088,7 @@ fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
 /// The key a saga's run is under: what it was started for.
 fn key_of(model: &Model, task: &Task) -> Option<Arc<str>> {
     match &task.argument {
-        Value::Obj(obj) => match obj.get(model.program.names.find("key").unwrap()) {
+        Value::Obj(obj) => match obj.get(model.program.names.met("key")) {
             Some(Value::Str(key)) => Some(key.clone()),
             _ => None,
         },
@@ -1134,9 +1128,9 @@ fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, 
     {
         let given = if check.transition {
             object(vec![
-                (names.find("before").unwrap(), before.clone()),
-                (names.find("after").unwrap(), after.clone()),
-                (names.find("command").unwrap(), command.clone()),
+                (names.met("before"), before.clone()),
+                (names.met("after"), after.clone()),
+                (names.met("command"), command.clone()),
             ])
         } else {
             after.clone()
@@ -1247,17 +1241,17 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
         let exit = match &ran {
             Ok(value) => object(vec![
                 (program.tag, Value::str("Success")),
-                (names.find("value").unwrap(), value.clone()),
+                (names.met("value"), value.clone()),
             ]),
             Err(Stop::Reject(error)) => object(vec![
                 (program.tag, Value::str("Failure")),
                 (
-                    names.find("cause").unwrap(),
+                    names.met("cause"),
                     object(vec![(
-                        names.find("reasons").unwrap(),
+                        names.met("reasons"),
                         Value::Arr(Arc::new(vec![object(vec![
                             (program.tag, Value::str("Fail")),
-                            (names.find("error").unwrap(), error.clone()),
+                            (names.met("error"), error.clone()),
                         ])])),
                     )]),
                 ),
@@ -1266,10 +1260,7 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
         };
         let failed = ran.is_err();
         let cause = match &exit {
-            Value::Obj(obj) => obj
-                .get(names.find("cause").unwrap())
-                .cloned()
-                .unwrap_or(Value::Undef),
+            Value::Obj(obj) => obj.get(names.met("cause")).cloned().unwrap_or(Value::Undef),
             _ => Value::Undef,
         };
         let finalizers = std::mem::take(&mut host.finalizers);
@@ -1397,7 +1388,7 @@ pub(super) enum Rule<'m> {
 /// instance chosen twice.
 fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> Res<bool> {
     let names = &model.program.names;
-    let held = names.find("state").unwrap();
+    let held = names.met("state");
     let mut chosen: Vec<usize> = Vec::with_capacity(over.len());
     fn choose(
         model: &Model,

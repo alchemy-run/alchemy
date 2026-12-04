@@ -14,6 +14,7 @@ TypeScript starts it once, with one request on standard input, and reads one rep
 | `ir.rs` | What every engine is given: values, expressions, effects. No engine sees the source. |
 | `eval.rs` | Runs lowered code. An effect asks its `Host`, the engine, what a command or a saga does. |
 | `model.rs` | The request, the model built from it, and the report. |
+| `prove.rs` | Proves what an aggregate declares of itself: runs `decide` and `evolve` on names for any state and any command, and asks z3. |
 | `reads.rs` | Which aggregates' recorded events the model's code reads: only those are kept. |
 | `engine/` | The engines, behind one trait. |
 
@@ -53,9 +54,18 @@ Delivery goes wrong the two ways the kernel lets it. An event comes to a policy 
 | An aggregate's `invariants` | Wherever one of its instances records, by a command or a decision. |
 | An aggregate's or a decision's `transitions` | The same, with the state before, the state after, and the command. |
 
+## What it proves
+
+A rule under an aggregate's `invariants` or `transitions` stands `proved` where every command keeps it from any state. `prove.rs` takes a state and a command that stand for any value their schemas allow, runs `decide` and `evolve` on them, and asks z3 whether the rule can be false after.
+
+- A rule is taken as holding of the state a command finds only while it is itself kept: the rules assumed are the largest set that every command keeps together.
+- That a command leaves a state the schema allows is asked too, since every proof starts from one.
+- Nothing is proved of an aggregate a decision, a rewrite or a compaction records on, or whose handlers it does not run on names for values: effects, request contexts, the clock's day, division, list methods.
+- With no `z3` on the path, or one that does not answer, nothing is proved.
+
 ## What it does not do yet
 
 - Rewrites, compactions and `Domain.Vault`: a saga that uses one is left out, and the report says so.
 - An instance keeps the events it recorded wherever the code can read them, and `reads.rs` says "everywhere" where it cannot tell: such a model never runs out of new states.
-- It proves nothing: a rule it reports as `checked` held in every model it reached, in as many commands as it was asked to search.
+- It proves only the rules an aggregate declares of itself, and only where nothing but the aggregate's own commands records on it. Every other rule it reports as `checked`: it held in every model reached, in as many commands as it was asked to search.
 - Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.

@@ -195,6 +195,11 @@ impl Program {
         }
     }
 
+    /// What a name the library or the model gives stands for.
+    pub fn global(&self, name: Sym) -> Option<&Value> {
+        self.globals.get(&name)
+    }
+
     pub fn kind(&self, class: Sym) -> Kind {
         self.module
             .classes
@@ -811,10 +816,7 @@ impl Program {
                 // `Account.ref(id)`: one instance, addressed.
                 Lib::Class(class) if name == "ref" => {
                     let mut fields = vec![
-                        (
-                            self.names.find("aggregate").unwrap(),
-                            Value::str(self.names.text(*class)),
-                        ),
+                        (self.names.met("aggregate"), Value::str(self.names.text(*class))),
                         (self.id, args.first().cloned().unwrap_or(Value::Undef)),
                     ];
                     fields.sort_by_key(|(name, _)| *name);
@@ -1000,7 +1002,7 @@ impl Program {
         Value::Obj(Arc::new(Obj { class: None, fields }))
     }
 
-    fn make(&self, class: Sym, given: Option<&Value>) -> Value {
+    pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {
         let mut fields: Vec<(Sym, Value)> = match given {
             Some(Value::Obj(obj)) => obj.fields.clone(),
             _ => Vec::new(),
@@ -1488,7 +1490,7 @@ impl Program {
     }
 }
 
-fn binary(operator: Binary, left: &Value, right: &Value) -> Value {
+pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Value {
     match (operator, left, right) {
         (Binary::Eq, a, b) => Value::Bool(a == b),
         (Binary::Ne, a, b) => Value::Bool(a != b),

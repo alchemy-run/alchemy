@@ -13,6 +13,7 @@ import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
+import { Levers, LeversApi } from "./fixtures/Lever.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
@@ -20,6 +21,7 @@ import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
 import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
 import { Theatre, TheatreApi } from "./fixtures/Usher.model.ts";
+import { Vault, VaultApi } from "./fixtures/Vault.model.ts";
 
 // The engine in `crates/formal-effect`: it reads the model's file itself, and is started
 // once with what only the loaded model knows.
@@ -473,7 +475,7 @@ it.effect(
       // The shelf is declared with a definition spread in from a constant.
       expect(kiosk.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
         ["SomethingIsSold", "sometimes", "reached"],
-        ["Shelf.NeverBelowZero", "aggregate", "checked"],
+        ["Shelf.NeverBelowZero", "aggregate", "proved"],
       ]);
       expect(steps(kiosk, "SomethingIsSold")).toEqual(["Stock", "Sell"]);
       // One command is too few to stock a shelf and sell from it.
@@ -563,6 +565,92 @@ it.effect(
       });
       expect(jar.complete).toBe(false);
       expect(standings(jar)["Jar.NeverOverThree"]).toBe("broken");
+    }),
+  60_000,
+);
+
+// Proofs: a rule an aggregate declares of itself is held against every state and every
+// command by a solver, not only against the models a search reaches. They need `z3`.
+
+it.effect(
+  "a rule every command keeps from any state is proved, not only checked",
+  () =>
+    Effect.gen(function* () {
+      const vault = yield* Native.check(Vault, {
+        source: new URL("./fixtures/Vault.model.ts", import.meta.url),
+        apis: [VaultApi],
+        depth: 1,
+        scope,
+      });
+      const standing = standings(vault);
+      expect(standing["Coffer.NeverOverdrawn"]).toBe("proved");
+      expect(standing["Coffer.CountsItsDeposits"]).toBe("proved");
+      // With no solver nothing is proved: each rule stands as the search left it.
+      const without = yield* Native.check(Vault, {
+        source: new URL("./fixtures/Vault.model.ts", import.meta.url),
+        apis: [VaultApi],
+        depth: 1,
+        scope,
+        solver: "/no/such/solver",
+      });
+      expect(standings(without)["Coffer.NeverOverdrawn"]).toBe("checked");
+      const off = yield* Native.check(Vault, {
+        source: new URL("./fixtures/Vault.model.ts", import.meta.url),
+        apis: [VaultApi],
+        depth: 1,
+        scope,
+        proofs: false,
+      });
+      expect(standings(off)["Coffer.NeverOverdrawn"]).toBe("checked");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rule that holds on the values searched and not on every value is not proved",
+  () =>
+    Effect.gen(function* () {
+      // Filled by one or two, a jar never goes below nothing, and the search says so. An
+      // amount is any number: filled by less than nothing it does, and no proof is had.
+      const report = yield* Native.check(Pantry, {
+        source: new URL("./fixtures/Jar.model.ts", import.meta.url),
+        apis: [PantryApi],
+        depth: 2,
+        scope: { ids: ["a"], numbers: [1, 2] },
+      });
+      const standing = standings(report);
+      expect(standing["Jar.NeverBelowNothing"]).toBe("checked");
+      expect(standing["Jar.NeverLosesAny"]).toBe("checked");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rule is not proved from another that is not kept",
+  () =>
+    Effect.gen(function* () {
+      // One command breaks neither: it takes a trip and then a pull to go below nothing.
+      const report = yield* Native.check(Levers, {
+        source: new URL("./fixtures/Lever.model.ts", import.meta.url),
+        apis: [LeversApi],
+        depth: 1,
+        scope: { ids: ["a"], numbers: [1] },
+      });
+      expect(standings(report)).toEqual({
+        "Lever.NeverTripped": "broken",
+        // Every command keeps it from a state where the catch is not tripped. The catch
+        // can be tripped, so that is no state to start a proof from.
+        "Lever.NeverBelowNothing": "checked",
+        "Lever.NeverRaisedByLessThanNothing": "proved",
+        "Lever.WhatWasRaisedStays": "proved",
+      });
+      const further = yield* Native.check(Levers, {
+        source: new URL("./fixtures/Lever.model.ts", import.meta.url),
+        apis: [LeversApi],
+        depth: 2,
+        scope: { ids: ["a"], numbers: [1] },
+      });
+      expect(standings(further)["Lever.NeverBelowNothing"]).toBe("broken");
     }),
   60_000,
 );

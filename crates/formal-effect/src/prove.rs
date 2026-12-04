@@ -1,0 +1,1109 @@
+//! Proofs of the rules an aggregate declares of itself.
+//!
+//! A search holds a rule against the models it reaches. A proof holds it
+//! against every one: it takes any state the aggregate's rules allow and any
+//! command, runs `decide` and `evolve` on them, and asks a solver whether the
+//! rule can be false after. The state and the command are not values but
+//! names for any value, so running the code builds what the solver is asked.
+//!
+//! Only what is certain is called proved. Code this does not run, a writer it
+//! does not know of, a solver that is not there or does not answer: each
+//! leaves the rule as the search left it.
+
+use crate::eval::{binary, Program};
+use crate::ir::*;
+use crate::lower::Kind;
+use crate::model::{Aggregate, Model, Type};
+use std::io::Write;
+use std::process::{Command as Process, Stdio};
+use std::sync::Arc;
+
+/// Why something is not proved: said to nobody, since unproved is where every rule starts.
+struct Unproved;
+type P<T> = Result<T, Unproved>;
+
+/// A value while code is run on names for values.
+#[derive(Clone)]
+enum S {
+    /// A value that is known whole.
+    Val(Value),
+    /// What the solver knows as a truth, a number or a text: its term, and for a number
+    /// whether it is whole.
+    Bool(String),
+    Num(String, bool),
+    Str(String),
+    Obj(Arc<SObj>),
+    Arr(Arc<Vec<S>>),
+    Fn(Arc<Function>, Scope),
+}
+
+struct SObj {
+    class: Option<Sym>,
+    fields: Vec<(Sym, S)>,
+}
+
+impl SObj {
+    fn get(&self, key: Sym) -> Option<&S> {
+        self.fields
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+    }
+}
+
+/// The variables in scope: the ones bound while running, over the ones a function closed over.
+#[derive(Clone, Default)]
+struct Scope {
+    local: Option<Arc<Local>>,
+    base: Env,
+}
+
+struct Local {
+    name: Sym,
+    value: S,
+    parent: Option<Arc<Local>>,
+}
+
+impl Scope {
+    fn with(&self, name: Sym, value: S) -> Scope {
+        Scope {
+            local: Some(Arc::new(Local {
+                name,
+                value,
+                parent: self.local.clone(),
+            })),
+            base: self.base.clone(),
+        }
+    }
+    fn get(&self, name: Sym) -> Option<S> {
+        let mut at = &self.local;
+        while let Some(local) = at {
+            if local.name == name {
+                return Some(local.value.clone());
+            }
+            at = &local.parent;
+        }
+        self.base.get(name).map(|value| S::Val(value.clone()))
+    }
+}
+
+/// Whether a value counts as true: known, or a term the solver decides.
+enum Truth {
+    Known(bool),
+    Term(String),
+}
+
+enum Flow {
+    Next,
+    Break,
+    Return(S),
+}
+
+/// One thing the solver is asked: can this rule be false here?
+struct Query {
+    check: usize,
+    text: String,
+}
+
+/// The most ways through one command that are followed before giving up on its aggregate.
+const PATHS: usize = 4_096;
+/// The deepest calls go: code that calls itself for ever is not followed for ever.
+const DEPTH: u32 = 200;
+
+struct Run<'m> {
+    model: &'m Model,
+    program: &'m Program,
+    /// Each choice made so far on this way through, and how many there were to choose from.
+    decisions: Vec<(u32, u32)>,
+    at: usize,
+    declared: Vec<String>,
+    path: Vec<String>,
+    fresh: u32,
+    depth: u32,
+}
+
+fn text(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+/// A number as the solver reads it, and whether it is whole.
+fn number(value: f64) -> Option<(String, bool)> {
+    if !value.is_finite() {
+        return None;
+    }
+    let whole = value.fract() == 0.0 && value.abs() < 9e15;
+    let written = if whole {
+        format!("{}", value.abs() as i64)
+    } else {
+        format!("{}", value.abs())
+    };
+    Some((
+        if value < 0.0 {
+            format!("(- {written})")
+        } else {
+            written
+        },
+        whole,
+    ))
+}
+
+fn real(term: &str, whole: bool) -> String {
+    if whole {
+        format!("(to_real {term})")
+    } else {
+        term.to_string()
+    }
+}
+
+impl<'m> Run<'m> {
+    fn choose(&mut self, of: u32) -> u32 {
+        if self.at == self.decisions.len() {
+            self.decisions.push((0, of));
+        }
+        self.at += 1;
+        self.decisions[self.at - 1].0
+    }
+
+    /// Go one way or the other on something the solver decides: both are followed in turn.
+    fn branch(&mut self, term: String) -> bool {
+        let taken = self.choose(2) == 0;
+        self.path.push(if taken { term } else { format!("(not {term})") });
+        taken
+    }
+
+    fn name(&mut self, hint: &str) -> String {
+        self.fresh += 1;
+        format!("{hint}!{}", self.fresh)
+    }
+
+    /// A name for any value of a type. A union is one of its members, each in turn.
+    /// `checked` says the value was held against its schema, so what the schema says of a
+    /// number is known of it: a state is what `evolve` gave, which nothing held against one.
+    fn any(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
+        Ok(match ty {
+            Type::String => {
+                let name = self.name(hint);
+                self.declared.push(format!("(declare-const {name} String)"));
+                S::Str(name)
+            }
+            Type::Bool => {
+                let name = self.name(hint);
+                self.declared.push(format!("(declare-const {name} Bool)"));
+                S::Bool(name)
+            }
+            Type::Null => S::Val(Value::Null),
+            Type::Undef => S::Val(Value::Undef),
+            Type::Lit { value } => S::Val(match value {
+                serde_json::Value::String(text) => Value::str(text),
+                serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or(Unproved)?),
+                serde_json::Value::Bool(value) => Value::Bool(*value),
+                serde_json::Value::Null => Value::Null,
+                _ => return Err(Unproved),
+            }),
+            Type::Num {
+                int,
+                min,
+                max,
+                xmin,
+                xmax,
+            } => {
+                let name = self.name(hint);
+                let whole = *int && checked;
+                self.declared.push(format!(
+                    "(declare-const {name} {})",
+                    if whole { "Int" } else { "Real" }
+                ));
+                if checked {
+                    for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
+                        if let Some((written, _)) = bound.and_then(number) {
+                            self.path.push(format!("({operator} {name} {written})"));
+                        }
+                    }
+                }
+                S::Num(name, whole)
+            }
+            Type::Struct { fields } => {
+                let mut made = Vec::with_capacity(fields.len());
+                for (key, inner) in fields {
+                    let value = self.any(inner, &format!("{hint}.{key}"), checked)?;
+                    made.push((self.program.names.met(key), value));
+                }
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: made,
+                }))
+            }
+            Type::Union { of } => {
+                if of.is_empty() {
+                    return Err(Unproved);
+                }
+                let picked = self.choose(of.len() as u32) as usize;
+                self.any(&of[picked], hint, checked)?
+            }
+            Type::Any => return Err(Unproved),
+        })
+    }
+
+    /// The value whole, where nothing in it is a name for one.
+    fn whole(&self, value: &S) -> Option<Value> {
+        match value {
+            S::Val(value) => Some(value.clone()),
+            S::Obj(obj) => {
+                let mut fields = Vec::with_capacity(obj.fields.len());
+                for (key, inner) in &obj.fields {
+                    fields.push((*key, self.whole(inner)?));
+                }
+                fields.sort_by_key(|(name, _)| *name);
+                Some(Value::Obj(Arc::new(Obj {
+                    class: obj.class,
+                    fields,
+                })))
+            }
+            S::Arr(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(self.whole(item)?);
+                }
+                Some(Value::Arr(Arc::new(out)))
+            }
+            _ => None,
+        }
+    }
+
+    fn truth(&self, value: &S) -> Truth {
+        match value {
+            S::Val(value) => Truth::Known(value.truthy()),
+            S::Bool(term) => Truth::Term(term.clone()),
+            S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
+            S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
+            S::Obj(_) | S::Arr(_) | S::Fn(..) => Truth::Known(true),
+        }
+    }
+
+    fn test(&mut self, value: &S) -> bool {
+        match self.truth(value) {
+            Truth::Known(known) => known,
+            Truth::Term(term) => self.branch(term),
+        }
+    }
+
+    fn numeric(&self, value: &S) -> Option<(String, bool)> {
+        match value {
+            S::Num(term, whole) => Some((term.clone(), *whole)),
+            S::Val(Value::Num(value)) => number(*value),
+            _ => None,
+        }
+    }
+
+    /// Two numbers as terms of one kind.
+    fn numbers(&self, left: &S, right: &S) -> P<(String, String, bool)> {
+        let (a, whole_a) = self.numeric(left).ok_or(Unproved)?;
+        let (b, whole_b) = self.numeric(right).ok_or(Unproved)?;
+        Ok(if whole_a && whole_b {
+            (a, b, true)
+        } else {
+            (real(&a, whole_a), real(&b, whole_b), false)
+        })
+    }
+
+    /// `left === right`, where one of them is a name for a value.
+    fn equal(&self, left: &S, right: &S) -> P<S> {
+        Ok(match (left, right) {
+            (S::Obj(_) | S::Arr(_) | S::Fn(..), _) | (_, S::Obj(_) | S::Arr(_) | S::Fn(..)) => {
+                return Err(Unproved)
+            }
+            (S::Num(..), S::Num(..))
+            | (S::Num(..), S::Val(Value::Num(_)))
+            | (S::Val(Value::Num(_)), S::Num(..)) => {
+                let (a, b, _) = self.numbers(left, right)?;
+                S::Bool(format!("(= {a} {b})"))
+            }
+            (S::Str(a), S::Str(b)) => S::Bool(format!("(= {a} {b})")),
+            (S::Str(a), S::Val(Value::Str(b))) | (S::Val(Value::Str(b)), S::Str(a)) => {
+                S::Bool(format!("(= {a} {})", text(b)))
+            }
+            (S::Bool(a), S::Bool(b)) => S::Bool(format!("(= {a} {b})")),
+            (S::Bool(a), S::Val(Value::Bool(b))) | (S::Val(Value::Bool(b)), S::Bool(a)) => {
+                S::Bool(if *b { a.clone() } else { format!("(not {a})") })
+            }
+            // A text is never a number, and neither is ever nothing: `===` asks for the same kind.
+            _ => S::Val(Value::Bool(false)),
+        })
+    }
+
+    fn binary(&mut self, operator: Binary, left: S, right: S) -> P<S> {
+        if let (S::Val(a), S::Val(b)) = (&left, &right) {
+            return Ok(S::Val(binary(operator, a, b)));
+        }
+        match operator {
+            Binary::Eq => self.equal(&left, &right),
+            Binary::Ne => Ok(match self.equal(&left, &right)? {
+                S::Bool(term) => S::Bool(format!("(not {term})")),
+                S::Val(Value::Bool(known)) => S::Val(Value::Bool(!known)),
+                other => other,
+            }),
+            Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
+                let (a, b, _) = self.numbers(&left, &right)?;
+                let written = match operator {
+                    Binary::Lt => "<",
+                    Binary::Le => "<=",
+                    Binary::Gt => ">",
+                    _ => ">=",
+                };
+                Ok(S::Bool(format!("({written} {a} {b})")))
+            }
+            Binary::Add | Binary::Sub | Binary::Mul => {
+                let (a, b, whole) = self.numbers(&left, &right)?;
+                let written = match operator {
+                    Binary::Add => "+",
+                    Binary::Sub => "-",
+                    _ => "*",
+                };
+                Ok(S::Num(format!("({written} {a} {b})"), whole))
+            }
+            // Dividing by nothing is a number to JavaScript and anything to the solver.
+            Binary::Div | Binary::Rem => Err(Unproved),
+        }
+    }
+
+    fn member(&self, object: &S, key: Sym) -> P<S> {
+        match object {
+            S::Obj(obj) => Ok(obj.get(key).cloned().unwrap_or(S::Val(Value::Undef))),
+            S::Val(value) => self
+                .program
+                .eval(
+                    &Expr::Member(Box::new(Expr::Lit(value.clone())), key),
+                    &Env::default(),
+                    &mut None,
+                )
+                .map(S::Val)
+                .map_err(|_| Unproved),
+            S::Arr(items) if self.program.names.text(key) == "length" => {
+                Ok(S::Val(Value::Num(items.len() as f64)))
+            }
+            _ => Err(Unproved),
+        }
+    }
+
+    fn bind(&mut self, pattern: &Pattern, value: S, scope: Scope) -> P<Scope> {
+        match pattern {
+            Pattern::Name(name) => Ok(scope.with(*name, value)),
+            Pattern::Ignore => Ok(scope),
+            Pattern::Object(fields, rest) => {
+                if rest.is_some() {
+                    return Err(Unproved);
+                }
+                let mut scope = scope;
+                for (key, inner) in fields {
+                    let Key::Named(key) = key else {
+                        return Err(Unproved);
+                    };
+                    let field = self.member(&value, *key)?;
+                    scope = self.bind(inner, field, scope)?;
+                }
+                Ok(scope)
+            }
+            Pattern::Array(patterns, rest) => {
+                if rest.is_some() {
+                    return Err(Unproved);
+                }
+                let items: Vec<S> = match &value {
+                    S::Arr(items) => items.to_vec(),
+                    S::Val(Value::Arr(items)) => items.iter().cloned().map(S::Val).collect(),
+                    _ => return Err(Unproved),
+                };
+                let mut scope = scope;
+                for (at, inner) in patterns.iter().enumerate() {
+                    scope = self.bind(
+                        inner,
+                        items.get(at).cloned().unwrap_or(S::Val(Value::Undef)),
+                        scope,
+                    )?;
+                }
+                Ok(scope)
+            }
+        }
+    }
+
+    fn apply(&mut self, function: &Function, scope: &Scope, args: Vec<S>) -> P<S> {
+        if function.generator || self.depth >= DEPTH {
+            return Err(Unproved);
+        }
+        self.depth += 1;
+        let mut scope = scope.clone();
+        let mut args = args.into_iter();
+        for pattern in &function.params {
+            scope = self.bind(pattern, args.next().unwrap_or(S::Val(Value::Undef)), scope)?;
+        }
+        let made = match &function.body {
+            Body::Expr(expr) => self.expr(expr, &scope),
+            Body::Block(statements) => self.block(statements, &mut scope).map(|flow| match flow {
+                Flow::Return(value) => value,
+                _ => S::Val(Value::Undef),
+            }),
+        };
+        self.depth -= 1;
+        made
+    }
+
+    /// `new Class(fields)`: the fields, with the tag its class gives it.
+    fn construct(&self, class: Sym, given: Option<S>) -> P<S> {
+        let Value::Obj(base) = self.program.make(class, None) else {
+            return Err(Unproved);
+        };
+        match given {
+            None => Ok(S::Val(Value::Obj(base))),
+            Some(S::Val(value)) => Ok(S::Val(self.program.make(class, Some(&value)))),
+            Some(S::Obj(obj)) => {
+                let mut fields: Vec<(Sym, S)> = obj
+                    .fields
+                    .iter()
+                    .filter(|(key, _)| *key != self.program.tag)
+                    .cloned()
+                    .collect();
+                fields.extend(
+                    base.fields
+                        .iter()
+                        .map(|(key, value)| (*key, S::Val(value.clone()))),
+                );
+                Ok(S::Obj(Arc::new(SObj {
+                    class: Some(class),
+                    fields,
+                })))
+            }
+            Some(_) => Err(Unproved),
+        }
+    }
+
+    fn call(&mut self, callee: &S, args: Vec<S>, line: u32) -> P<S> {
+        match callee {
+            S::Fn(function, scope) => self.apply(&function.clone(), &scope.clone(), args),
+            S::Val(value) => {
+                // Called on values known whole, it does what it does when the model runs.
+                let whole: Option<Vec<Value>> = args.iter().map(|arg| self.whole(arg)).collect();
+                if let Some(whole) = whole {
+                    return self
+                        .program
+                        .call(value, whole, line, &mut None)
+                        .map(S::Val)
+                        .map_err(|_| Unproved);
+                }
+                match value {
+                    Value::Fn(closure) => {
+                        let scope = Scope {
+                            local: None,
+                            base: closure.env.clone(),
+                        };
+                        self.apply(&closure.function, &scope, args)
+                    }
+                    Value::Lib(inner) => match &**inner {
+                        Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
+                            match &**of {
+                                Lib::Class(class) => self.construct(*class, args.into_iter().next()),
+                                _ => Err(Unproved),
+                            }
+                        }
+                        _ => Err(Unproved),
+                    },
+                    _ => Err(Unproved),
+                }
+            }
+            _ => Err(Unproved),
+        }
+    }
+
+    fn block(&mut self, statements: &[Stmt], scope: &mut Scope) -> P<Flow> {
+        for statement in statements {
+            match statement {
+                Stmt::Let(pattern, expr) => {
+                    let value = self.expr(expr, scope)?;
+                    *scope = self.bind(pattern, value, scope.clone())?;
+                }
+                Stmt::Expr(expr) => {
+                    self.expr(expr, scope)?;
+                }
+                Stmt::Return(expr) => {
+                    return Ok(Flow::Return(match expr {
+                        Some(expr) => self.expr(expr, scope)?,
+                        None => S::Val(Value::Undef),
+                    }))
+                }
+                Stmt::If(test, then, otherwise) => {
+                    let tested = self.expr(test, scope)?;
+                    let taken = if self.test(&tested) { then } else { otherwise };
+                    match self.block(taken, &mut scope.clone())? {
+                        Flow::Next => {}
+                        flow => return Ok(flow),
+                    }
+                }
+                Stmt::Switch(on, cases) => {
+                    let on = self.expr(on, scope)?;
+                    let mut from = None;
+                    for (at, (test, _)) in cases.iter().enumerate() {
+                        let Some(test) = test else { continue };
+                        let tested = self.expr(test, scope)?;
+                        let same = self.binary(Binary::Eq, on.clone(), tested)?;
+                        if self.test(&same) {
+                            from = Some(at);
+                            break;
+                        }
+                    }
+                    let from = from.or_else(|| cases.iter().position(|(test, _)| test.is_none()));
+                    if let Some(from) = from {
+                        let mut inner = scope.clone();
+                        for (_, body) in &cases[from..] {
+                            match self.block(body, &mut inner)? {
+                                Flow::Next => {}
+                                Flow::Break => break,
+                                flow => return Ok(flow),
+                            }
+                        }
+                    }
+                }
+                Stmt::Break => return Ok(Flow::Break),
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn expr(&mut self, expr: &Expr, scope: &Scope) -> P<S> {
+        match expr {
+            Expr::Lit(value) => Ok(S::Val(value.clone())),
+            Expr::Var(name, _) => match scope.get(*name) {
+                Some(value) => Ok(value),
+                None => self
+                    .program
+                    .global(*name)
+                    .map(|value| S::Val(value.clone()))
+                    .ok_or(Unproved),
+            },
+            Expr::Function(function) => Ok(S::Fn(function.clone(), scope.clone())),
+            Expr::Member(object, key) => {
+                let object = self.expr(object, scope)?;
+                self.member(&object, *key)
+            }
+            Expr::Object(fields) => {
+                let mut out: Vec<(Sym, S)> = Vec::with_capacity(fields.len());
+                let set = |out: &mut Vec<(Sym, S)>, key: Sym, value: S| match out
+                    .iter_mut()
+                    .find(|(name, _)| *name == key)
+                {
+                    Some(slot) => slot.1 = value,
+                    None => out.push((key, value)),
+                };
+                for field in fields {
+                    match field {
+                        Field::One(key, expr) => {
+                            let value = self.expr(expr, scope)?;
+                            set(&mut out, *key, value);
+                        }
+                        Field::Spread(expr) => match self.expr(expr, scope)? {
+                            S::Obj(obj) => {
+                                for (key, value) in &obj.fields {
+                                    set(&mut out, *key, value.clone());
+                                }
+                            }
+                            S::Val(Value::Obj(obj)) => {
+                                for (key, value) in &obj.fields {
+                                    set(&mut out, *key, S::Val(value.clone()));
+                                }
+                            }
+                            S::Val(Value::Undef | Value::Null) => {}
+                            _ => return Err(Unproved),
+                        },
+                        Field::Computed(..) => return Err(Unproved),
+                    }
+                }
+                let made = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: out,
+                }));
+                Ok(self.whole(&made).map(S::Val).unwrap_or(made))
+            }
+            Expr::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Item::One(expr) => out.push(self.expr(expr, scope)?),
+                        Item::Spread(expr) => match self.expr(expr, scope)? {
+                            S::Arr(items) => out.extend(items.iter().cloned()),
+                            S::Val(Value::Arr(items)) => out.extend(items.iter().cloned().map(S::Val)),
+                            _ => return Err(Unproved),
+                        },
+                    }
+                }
+                let made = S::Arr(Arc::new(out));
+                Ok(self.whole(&made).map(S::Val).unwrap_or(made))
+            }
+            Expr::Call(callee, args, line) => {
+                let callee = self.expr(callee, scope)?;
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(self.expr(arg, scope)?);
+                }
+                self.call(&callee, values, *line)
+            }
+            Expr::New(class, args) => {
+                let given = match args.first() {
+                    Some(arg) => Some(self.expr(arg, scope)?),
+                    None => None,
+                };
+                self.construct(*class, given)
+            }
+            Expr::Cond(test, then, otherwise) => {
+                let tested = self.expr(test, scope)?;
+                if self.test(&tested) {
+                    self.expr(then, scope)
+                } else {
+                    self.expr(otherwise, scope)
+                }
+            }
+            Expr::And(left, right) => {
+                let left = self.expr(left, scope)?;
+                if self.test(&left) {
+                    self.expr(right, scope)
+                } else {
+                    // What is false of a truth is `false`: of anything else, the path says which.
+                    Ok(match left {
+                        S::Bool(_) => S::Val(Value::Bool(false)),
+                        other => other,
+                    })
+                }
+            }
+            Expr::Or(left, right) => {
+                let left = self.expr(left, scope)?;
+                if self.test(&left) {
+                    Ok(match left {
+                        S::Bool(_) => S::Val(Value::Bool(true)),
+                        other => other,
+                    })
+                } else {
+                    self.expr(right, scope)
+                }
+            }
+            Expr::Coalesce(left, right) => match self.expr(left, scope)? {
+                S::Val(Value::Undef | Value::Null) => self.expr(right, scope),
+                value => Ok(value),
+            },
+            Expr::Not(inner) => {
+                let inner = self.expr(inner, scope)?;
+                Ok(match self.truth(&inner) {
+                    Truth::Known(known) => S::Val(Value::Bool(!known)),
+                    Truth::Term(term) => S::Bool(format!("(not {term})")),
+                })
+            }
+            Expr::Neg(inner) => match self.expr(inner, scope)? {
+                S::Val(Value::Num(value)) => Ok(S::Val(Value::Num(-value))),
+                S::Num(term, whole) => Ok(S::Num(format!("(- {term})"), whole)),
+                _ => Err(Unproved),
+            },
+            Expr::Binary(operator, left, right) => {
+                let left = self.expr(left, scope)?;
+                let right = self.expr(right, scope)?;
+                self.binary(*operator, left, right)
+            }
+            Expr::Index(..) | Expr::Template(..) => {
+                // Run as the model runs it, where nothing in it is a name for a value.
+                let _ = scope;
+                Err(Unproved)
+            }
+            Expr::Yield(_) | Expr::Unread(..) => Err(Unproved),
+        }
+    }
+
+    /// What the solver is asked, for a rule that came to this on the way taken so far.
+    fn ask(&self, check: usize, held: Truth, queries: &mut Vec<Query>) {
+        let goal = match held {
+            Truth::Known(true) => return,
+            // It is false here: proved only where nothing gets here.
+            Truth::Known(false) => "false".to_string(),
+            Truth::Term(term) => term,
+        };
+        let mut text = String::new();
+        for line in &self.declared {
+            text.push_str(line);
+            text.push('\n');
+        }
+        for assumed in &self.path {
+            text.push_str(&format!("(assert {assumed})\n"));
+        }
+        text.push_str(&format!("(assert (not {goal}))\n"));
+        queries.push(Query { check, text });
+    }
+
+    /// Whether a value is one a type allows: what the solver must agree to for it to be, or
+    /// `None` where it is not, whatever the solver says.
+    fn fits(&self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
+        let no = Ok(None);
+        let yes = Ok(Some(Vec::new()));
+        match ty {
+            Type::Any => Err(Unproved),
+            Type::String => match value {
+                S::Str(_) | S::Val(Value::Str(_)) => yes,
+                _ => no,
+            },
+            Type::Bool => match value {
+                S::Bool(_) | S::Val(Value::Bool(_)) => yes,
+                _ => no,
+            },
+            Type::Null => match value {
+                S::Val(Value::Null) => yes,
+                _ => no,
+            },
+            Type::Undef => match value {
+                S::Val(Value::Undef) => yes,
+                _ => no,
+            },
+            Type::Lit { value: wanted } => match (value, wanted) {
+                (S::Val(Value::Str(held)), serde_json::Value::String(wanted)) => {
+                    if **held == **wanted {
+                        yes
+                    } else {
+                        no
+                    }
+                }
+                (S::Val(Value::Num(held)), serde_json::Value::Number(wanted)) => {
+                    if Some(*held) == wanted.as_f64() {
+                        yes
+                    } else {
+                        no
+                    }
+                }
+                (S::Val(Value::Bool(held)), serde_json::Value::Bool(wanted)) => {
+                    if held == wanted {
+                        yes
+                    } else {
+                        no
+                    }
+                }
+                (S::Val(Value::Null), serde_json::Value::Null) => yes,
+                (S::Str(term), serde_json::Value::String(wanted)) => {
+                    Ok(Some(vec![format!("(= {term} {})", text(wanted))]))
+                }
+                (S::Bool(term), serde_json::Value::Bool(wanted)) => Ok(Some(vec![if *wanted {
+                    term.clone()
+                } else {
+                    format!("(not {term})")
+                }])),
+                (S::Num(..), serde_json::Value::Number(wanted)) => {
+                    let wanted = S::Val(Value::Num(wanted.as_f64().ok_or(Unproved)?));
+                    let (a, b, _) = self.numbers(value, &wanted)?;
+                    Ok(Some(vec![format!("(= {a} {b})")]))
+                }
+                _ => no,
+            },
+            Type::Num {
+                int,
+                min,
+                max,
+                xmin,
+                xmax,
+            } => {
+                let Some((term, whole)) = self.numeric(value) else {
+                    return match value {
+                        // A number that is no number to the solver: not one to say anything of.
+                        S::Val(Value::Num(_)) => Err(Unproved),
+                        _ => no,
+                    };
+                };
+                let mut goals = Vec::new();
+                if *int && !whole {
+                    goals.push(format!("(is_int {term})"));
+                }
+                for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
+                    if let Some(bound) = bound {
+                        let (a, b, _) = self.numbers(value, &S::Val(Value::Num(*bound)))?;
+                        goals.push(format!("({operator} {a} {b})"));
+                    }
+                }
+                Ok(Some(goals))
+            }
+            Type::Struct { fields } => {
+                if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+                    return no;
+                }
+                let mut goals = Vec::new();
+                for (key, inner) in fields {
+                    let field = self.member(value, self.program.names.met(key))?;
+                    match self.fits(&field, inner)? {
+                        Some(more) => goals.extend(more),
+                        None => return no,
+                    }
+                }
+                Ok(Some(goals))
+            }
+            Type::Union { of } => {
+                let mut ways: Vec<Vec<String>> = Vec::new();
+                for inner in of {
+                    match self.fits(value, inner)? {
+                        // It is one of these whatever the solver says.
+                        Some(goals) if goals.is_empty() => return yes,
+                        Some(goals) => ways.push(goals),
+                        None => {}
+                    }
+                }
+                match ways.len() {
+                    0 => no,
+                    1 => Ok(Some(ways.remove(0))),
+                    _ => Ok(Some(vec![format!(
+                        "(or {})",
+                        ways.iter()
+                            .map(|goals| format!("(and {})", goals.join(" ")))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    )])),
+                }
+            }
+        }
+    }
+
+    /// One way through one command: what the solver is asked of each of the aggregate's rules.
+    /// `assumed` are the rules taken as holding of the state the command finds.
+    fn way(
+        &mut self,
+        aggregate: &Aggregate,
+        command: &crate::model::Command,
+        assumed: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let names = &program.names;
+        let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
+            return Err(Unproved);
+        };
+        // Any state its schema allows: that every command leaves one is asked below.
+        let before = self.any(state_type, "state", true)?;
+        for at in assumed {
+            let check = &self.model.checks[*at];
+            let held = self.call(&S::Val(check.rule.clone()), vec![before.clone()], 0)?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(command.class, Some(given))?;
+        let Some(decide) = aggregate.decide.get(command.tag) else {
+            return Ok(());
+        };
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        let decided = self.call(
+            &S::Val(decide.clone()),
+            vec![before.clone(), sent.clone(), clock("now")],
+            0,
+        )?;
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let events: Vec<S> = match &decided {
+            S::Arr(events) => events.to_vec(),
+            S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+            // A rejection records nothing: the state stays as it was.
+            S::Obj(obj) if rejects(obj.class) => return Ok(()),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+            _ => return Err(Unproved),
+        };
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut after = before.clone();
+        for event in &events {
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(Unproved)?,
+                _ => return Err(Unproved),
+            };
+            if let Some(evolve) = aggregate.evolve.get(tag) {
+                after = self.call(
+                    &S::Val(evolve.clone()),
+                    vec![after, event.clone(), clock("at")],
+                    0,
+                )?;
+            }
+        }
+        // The state it leaves is one the schema allows: every proof here starts from one.
+        let fitted = match self.fits(&after, state_type)? {
+            Some(goals) if goals.is_empty() => Truth::Known(true),
+            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
+            None => Truth::Known(false),
+        };
+        self.ask(SCHEMA, fitted, queries);
+        let asked: Vec<usize> = (0..self.model.checks.len())
+            .filter(|at| {
+                let check = &self.model.checks[*at];
+                check.of == aggregate.name && (check.transition || assumed.contains(at))
+            })
+            .collect();
+        for at in asked {
+            let check = &self.model.checks[at];
+            let given = if check.transition {
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (names.met("before"), before.clone()),
+                        (names.met("after"), after.clone()),
+                        (names.met("command"), sent.clone()),
+                    ],
+                }))
+            } else {
+                after.clone()
+            };
+            let held = self.call(&S::Val(check.rule.clone()), vec![given], 0)?;
+            let held = self.truth(&held);
+            self.ask(at, held, queries);
+        }
+        Ok(())
+    }
+}
+
+/// The place of the question every proof rests on: that a command leaves a state its schema allows.
+const SCHEMA: usize = usize::MAX;
+
+/// Every way through every command of an aggregate: what the solver is asked.
+fn questions(model: &Model, aggregate: &Aggregate, assumed: &[usize]) -> P<Vec<Query>> {
+    let mut queries = Vec::new();
+    for command in &aggregate.commands {
+        let mut run = Run {
+            model,
+            program: &model.program,
+            decisions: Vec::new(),
+            at: 0,
+            declared: Vec::new(),
+            path: Vec::new(),
+            fresh: 0,
+            depth: 0,
+        };
+        let mut ways = 0usize;
+        loop {
+            run.at = 0;
+            run.declared.clear();
+            run.path.clear();
+            run.fresh = 0;
+            run.depth = 0;
+            run.way(aggregate, command, assumed, &mut queries)?;
+            ways += 1;
+            // The next way: the last choice with another to make takes it.
+            while run.decisions.last().is_some_and(|(taken, of)| taken + 1 == *of) {
+                run.decisions.pop();
+            }
+            match run.decisions.last_mut() {
+                Some(last) => last.0 += 1,
+                None => break,
+            }
+            if ways >= PATHS {
+                return Err(Unproved);
+            }
+        }
+    }
+    Ok(queries)
+}
+
+/// Ask the solver every question at once: which could be answered no, in order.
+fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
+    if queries.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut script = String::from("(set-option :timeout 5000)\n");
+    for query in queries {
+        script.push_str("(push)\n");
+        script.push_str(&query.text);
+        script.push_str("(check-sat)\n(pop)\n");
+    }
+    let mut child = Process::new(solver)
+        .arg("-in")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    // Written from another thread: the solver answers as it reads, and a pipe holds only so much.
+    let writer = std::thread::spawn(move || stdin.write_all(script.as_bytes()));
+    let output = child.wait_with_output().ok()?;
+    writer.join().ok()?.ok()?;
+    let lines: Vec<&str> = std::str::from_utf8(&output.stdout).ok()?.lines().collect();
+    // One answer for each question, or the solver said something this does not read.
+    if lines.len() != queries.len() {
+        return None;
+    }
+    Some(lines.iter().map(|line| line.trim() == "unsat").collect())
+}
+
+/// The rules of one aggregate that are proved, each by its place among the model's.
+fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>> {
+    let program = &model.program;
+    let state_type = aggregate.state.as_ref().ok_or(Unproved)?;
+    let run = Run {
+        model,
+        program,
+        decisions: Vec::new(),
+        at: 0,
+        declared: Vec::new(),
+        path: Vec::new(),
+        fresh: 0,
+        depth: 0,
+    };
+    // Every instance starts in a state the schema allows, or no proof has a place to start.
+    if run.fits(&S::Val(aggregate.initial.clone()), state_type)? != Some(Vec::new()) {
+        return Err(Unproved);
+    }
+    // The rules taken as holding of any state: the ones that hold of where an instance
+    // starts, less each one some command is not shown to keep. A rule is assumed only
+    // while every rule assumed with it is kept, so what is left proves itself.
+    let mut assumed: Vec<usize> = (0..model.checks.len())
+        .filter(|at| {
+            let check = &model.checks[*at];
+            check.of == aggregate.name
+                && !check.transition
+                && matches!(
+                    program.call(&check.rule, vec![aggregate.initial.clone()], 0, &mut None),
+                    Ok(held) if held.truthy()
+                )
+        })
+        .collect();
+    loop {
+        let queries = questions(model, aggregate, &assumed)?;
+        let answered = answers(solver, &queries).ok_or(Unproved)?;
+        let kept = |at: usize| {
+            queries
+                .iter()
+                .zip(&answered)
+                .all(|(query, no)| query.check != at || *no)
+        };
+        if !kept(SCHEMA) {
+            return Err(Unproved);
+        }
+        let before = assumed.len();
+        assumed.retain(|at| kept(*at));
+        if assumed.len() == before {
+            let mut proved = assumed;
+            proved.extend((0..model.checks.len()).filter(|at| {
+                model.checks[*at].of == aggregate.name && model.checks[*at].transition && kept(*at)
+            }));
+            return Ok(proved);
+        }
+    }
+}
+
+/// Which of the model's aggregate rules hold of every state and every command: one for each
+/// of `model.checks`, in order. `solver` is the solver's program.
+pub fn prove(model: &Model, solver: &str) -> Vec<bool> {
+    let mut proved = vec![false; model.checks.len()];
+    for aggregate in &model.aggregates {
+        // Something else writes its state: a decision, a rewrite, a compaction.
+        if !aggregate.closed {
+            continue;
+        }
+        if let Ok(held) = proved_of(model, aggregate, solver) {
+            for at in held {
+                proved[at] = true;
+            }
+        }
+    }
+    proved
+}

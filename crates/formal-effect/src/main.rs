@@ -8,6 +8,7 @@ mod eval;
 mod ir;
 mod lower;
 mod model;
+mod prove;
 mod reads;
 
 use std::io::Read;
@@ -33,7 +34,18 @@ fn main() {
         Ok(model) => model,
         Err(error) => fail(&error),
     };
-    let report = engine.check(&model);
+    let mut report = engine.check(&model);
+    // What a proof settles is settled for every model, not only the ones reached.
+    if request.proofs {
+        let solver = request.solver.clone().unwrap_or_else(|| "z3".to_string());
+        let first = report.rules.len() - model.checks.len();
+        for (at, proved) in prove::prove(&model, &solver).into_iter().enumerate() {
+            let rule = &mut report.rules[first + at];
+            if proved && rule.standing == "checked" {
+                rule.standing = "proved";
+            }
+        }
+    }
     println!("{}", serde_json::to_string(&report).unwrap());
 }
 

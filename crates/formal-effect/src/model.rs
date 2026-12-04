@@ -58,6 +58,40 @@ pub struct Request {
     pub times: Vec<f64>,
     /// Which engine to run: the fastest that can run the model, left out.
     pub engine: Option<String>,
+    /// Whether to prove what can be proved: the rules an aggregate declares of itself.
+    #[serde(default = "yes")]
+    pub proofs: bool,
+    /// The solver's program: `z3` on the path, left out.
+    pub solver: Option<String>,
+}
+
+/// What a schema says a value is, as far as a proof reads it.
+#[derive(Deserialize, Clone)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Type {
+    String,
+    Bool,
+    Null,
+    Undef,
+    Lit {
+        value: serde_json::Value,
+    },
+    Num {
+        #[serde(default)]
+        int: bool,
+        min: Option<f64>,
+        max: Option<f64>,
+        xmin: Option<f64>,
+        xmax: Option<f64>,
+    },
+    Struct {
+        fields: BTreeMap<String, Type>,
+    },
+    Union {
+        of: Vec<Type>,
+    },
+    /// Something a proof does not read: nothing is proved of an aggregate that holds one.
+    Any,
 }
 
 fn two() -> u32 {
@@ -150,6 +184,11 @@ pub struct AnswersRequest {
 pub struct AggregateRequest {
     pub name: String,
     pub commands: Vec<CommandRequest>,
+    /// What its state's schema says a state is.
+    pub state: Option<Type>,
+    /// Nothing but its own commands records on it: no decision, rewrite or compaction.
+    #[serde(default)]
+    pub closed: bool,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +200,8 @@ pub struct CommandRequest {
     /// The values to try for each field of its input.
     #[serde(default)]
     pub fields: BTreeMap<String, Vec<serde_json::Value>>,
+    /// What its schema says its input is.
+    pub input: Option<Type>,
 }
 
 #[derive(Deserialize)]
@@ -197,11 +238,14 @@ pub struct Aggregate {
     pub decide: Arc<Obj>,
     pub evolve: Arc<Obj>,
     pub commands: Vec<Command>,
+    pub state: Option<Type>,
+    pub closed: bool,
 }
 
 pub struct Command {
     pub class: Sym,
     pub tag: Sym,
+    pub input: Option<Type>,
     pub caller: bool,
     pub fields: Vec<(Sym, Vec<Value>)>,
 }
@@ -350,6 +394,7 @@ fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Resu
     Ok(Command {
         class,
         tag: declared.tag,
+        input: command.input.clone(),
         caller: command.caller,
         fields: command
             .fields
@@ -626,6 +671,8 @@ impl Model {
                 decide,
                 evolve,
                 commands,
+                state: requested.state.clone(),
+                closed: requested.closed,
             });
         }
 

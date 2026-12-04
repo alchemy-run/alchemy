@@ -119,6 +119,19 @@ export interface Options {
      */
     readonly rerun?: boolean;
   };
+  /**
+   * Prove what the engine can prove: a rule an aggregate declares of itself,
+   * where nothing but the aggregate's own commands records on it. A rule it
+   * proves stands `proved`, and holds of every state and every command.
+   * @default true
+   */
+  readonly proofs?: boolean;
+  /**
+   * The solver's program. Where it is not found nothing is proved, and every
+   * rule stands as the search left it.
+   * @default "z3", on the path
+   */
+  readonly solver?: string;
   /** The engine's program: the one built in this repository, left out. */
   readonly binary?: string;
 }
@@ -136,11 +149,13 @@ export interface Rule {
    */
   readonly kind: "invariant" | "eventually" | "sometimes" | "relation" | "aggregate" | "transition";
   /**
-   * `broken`, with a sequence that breaks it, or `checked`. A `sometimes`
+   * `broken`, with a sequence that breaks it, or `checked`: it held in every
+   * model reached. `proved` is more: it holds of every state the aggregate's
+   * rules allow and every command, with no most to how many. A `sometimes`
    * rule is `reached`, with a sequence that makes it true, or `unreached` in
    * as many commands as were searched.
    */
-  readonly standing: "broken" | "checked" | "reached" | "unreached";
+  readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached";
   readonly trace?: ReadonlyArray<string>;
 }
 
@@ -172,6 +187,132 @@ interface Source {
   readonly viewName?: string;
   readonly definition?: { readonly key?: Keyed };
 }
+
+/** A rewrite or a compaction: something besides its commands that records on an aggregate. */
+interface Writer {
+  readonly definition: { readonly of: { readonly aggregateName: string } };
+}
+
+/** What a schema says a value is, as far as the engine's proofs read it. */
+type Type =
+  | { readonly t: "string" | "bool" | "null" | "undef" | "any" }
+  | { readonly t: "lit"; readonly value: string | number | boolean | null }
+  | {
+      readonly t: "num";
+      readonly int: boolean;
+      readonly min?: number;
+      readonly max?: number;
+      readonly xmin?: number;
+      readonly xmax?: number;
+    }
+  | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
+  | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
+
+/** A check on a number, as the schema keeps it. */
+interface Check {
+  readonly annotations?: {
+    readonly representation?: {
+      readonly id?: string;
+      readonly payload?: {
+        readonly minimum?: number;
+        readonly maximum?: number;
+        readonly exclusiveMinimum?: number;
+        readonly exclusiveMaximum?: number;
+      } | null;
+    };
+  };
+}
+
+/**
+ * What a schema says of its values. A check it does not know is left out: a
+ * proof then holds of more values than the schema allows, which is still a
+ * proof. A shape it does not know is `any`, and nothing is proved through it.
+ */
+const typeOf = (ast: unknown): Type => {
+  const node = ast as
+    | {
+        readonly _tag: string;
+        readonly literal?: string | number | boolean | null;
+        readonly types?: ReadonlyArray<unknown>;
+        readonly checks?: ReadonlyArray<Check>;
+        readonly indexSignatures?: ReadonlyArray<unknown>;
+        readonly propertySignatures?: ReadonlyArray<{
+          readonly name: PropertyKey;
+          readonly type: { readonly context?: { readonly isOptional?: boolean } };
+        }>;
+      }
+    | undefined;
+  switch (node?._tag) {
+    case "String":
+      return { t: "string" };
+    case "Boolean":
+      return { t: "bool" };
+    case "Null":
+      return { t: "null" };
+    case "Undefined":
+      return { t: "undef" };
+    case "Literal":
+      return node.literal === undefined || typeof node.literal === "bigint"
+        ? { t: "any" }
+        : { t: "lit", value: node.literal };
+    case "Number": {
+      let type: Extract<Type, { readonly t: "num" }> = { t: "num", int: false };
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (id === "effect/schema/isInt") type = { ...type, int: true };
+        const most = (a: number | undefined, b: number | undefined, pick: typeof Math.max) =>
+          a === undefined ? b : b === undefined ? a : pick(a, b);
+        if (
+          id === "effect/schema/isBetween" ||
+          id === "effect/schema/isGreaterThan" ||
+          id === "effect/schema/isGreaterThanOrEqualTo" ||
+          id === "effect/schema/isLessThan" ||
+          id === "effect/schema/isLessThanOrEqualTo"
+        ) {
+          const min = most(type.min, payload?.minimum, Math.max);
+          const max = most(type.max, payload?.maximum, Math.min);
+          const xmin = most(type.xmin, payload?.exclusiveMinimum, Math.max);
+          const xmax = most(type.xmax, payload?.exclusiveMaximum, Math.min);
+          type = {
+            t: "num",
+            int: type.int,
+            ...(min === undefined ? {} : { min }),
+            ...(max === undefined ? {} : { max }),
+            ...(xmin === undefined ? {} : { xmin }),
+            ...(xmax === undefined ? {} : { xmax }),
+          };
+        }
+      }
+      return type;
+    }
+    case "Union":
+      return { t: "union", of: (node.types ?? []).map(typeOf) };
+    case "Objects":
+      if ((node.indexSignatures ?? []).length > 0) return { t: "any" };
+      return {
+        t: "struct",
+        fields: Object.fromEntries(
+          (node.propertySignatures ?? []).flatMap((property) =>
+            typeof property.name === "string"
+              ? [
+                  [
+                    property.name,
+                    property.type.context?.isOptional === true
+                      ? {
+                          t: "union" as const,
+                          of: [{ t: "undef" as const }, typeOf(property.type)],
+                        }
+                      : typeOf(property.type),
+                  ],
+                ]
+              : [],
+          ),
+        ),
+      };
+    default:
+      return { t: "any" };
+  }
+};
 
 /** What keys a view or a projection: an aggregate, or a schema of values. */
 interface Keyed {
@@ -297,6 +438,8 @@ export const request = (model: Model.Any, options: Options) => {
           readonly events?: ReadonlyArray<{ readonly tag: string }>;
         };
       }>;
+      readonly rewrites?: ReadonlyArray<Writer>;
+      readonly compactions?: ReadonlyArray<Writer>;
       readonly projections: ReadonlyArray<{
         readonly projectionName: string;
         readonly definition: {
@@ -308,7 +451,10 @@ export const request = (model: Model.Any, options: Options) => {
     };
     readonly aggregates: ReadonlyArray<{
       readonly aggregateName: string;
-      readonly definition: { readonly commands: ReadonlyArray<Named> };
+      readonly definition: {
+        readonly commands: ReadonlyArray<Named>;
+        readonly state?: { readonly ast?: unknown };
+      };
     }>;
     readonly sagas?: ReadonlyArray<{ readonly sagaName: string }>;
     readonly modelName: string;
@@ -324,9 +470,28 @@ export const request = (model: Model.Any, options: Options) => {
           (source.viewName === undefined ? source : source.definition?.key) === reader.key,
       )
       .map(sourceName);
+  const written = new Set([
+    ...definitions.definitions.decisions.flatMap((decision) =>
+      Object.values(decision.definition.reads).map((aggregate) => aggregate.aggregateName),
+    ),
+    ...(definitions.definitions.rewrites ?? []).map(
+      (rewrite) => rewrite.definition.of.aggregateName,
+    ),
+    ...(definitions.definitions.compactions ?? []).map(
+      (compaction) => compaction.definition.of.aggregateName,
+    ),
+  ]);
   const commandOf = (command: Named) => ({
     name: command.name,
     caller: callers.has(command.tag),
+    input: {
+      t: "struct" as const,
+      fields: Object.fromEntries(
+        Object.entries(command.fields)
+          .filter(([key]) => key !== "_tag")
+          .map(([key, schema]) => [key, typeOf((schema as { readonly ast?: unknown }).ast)]),
+      ),
+    },
     fields: Object.fromEntries(
       Object.entries(command.fields)
         .filter(([key]) => key !== "_tag")
@@ -347,7 +512,13 @@ export const request = (model: Model.Any, options: Options) => {
     aggregates: definitions.aggregates.map((aggregate) => ({
       name: aggregate.aggregateName,
       commands: aggregate.definition.commands.map(commandOf),
+      state: typeOf(aggregate.definition.state?.ast),
+      // A proof of one of its rules speaks for every writer: it is tried only where the
+      // aggregate's own commands are all there are.
+      closed: !written.has(aggregate.aggregateName),
     })),
+    ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
+    ...(options.solver === undefined ? {} : { solver: options.solver }),
     decisions: definitions.definitions.decisions.map((decision) => ({
       name: decision.name,
       command: commandOf(decision.command),
