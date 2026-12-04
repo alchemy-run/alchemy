@@ -56,10 +56,16 @@ export interface PlatformProps {
    *
    * When the resource also has an implementation, it still declares the
    * bindings and hosted classes, but `main` must export the entrypoint and
-   * every hosted class itself, through the platform's bridge factories (for a
-   * Cloudflare Worker, `makeWorkerBridge` and `makeDurableObjectBridge` from
-   * `@alchemy.run/cloudflare/Bridge`). Use that when the entry must export
-   * something a generated entry can't, such as a third-party class.
+   * every hosted class itself, through the platform's runtime bridge or
+   * bootstrap. Use that when the entry must export something a generated
+   * entry can't, such as a third-party class.
+   *
+   * On a Cloudflare Worker, the bridges come from
+   * `@alchemy.run/cloudflare/Bridge`: `makeWorkerBridge`,
+   * `makeDurableObjectBridge` and `makeWorkflowBridge`. Read the stack name and
+   * stage from the `ALCHEMY_STACK_NAME` and `ALCHEMY_STAGE` bindings rather
+   * than hardcoding them. A Durable Object's SQL migrations don't run from a
+   * hand-written entry.
    *
    * Set automatically on a resource declared without an implementation.
    *
@@ -67,10 +73,13 @@ export interface PlatformProps {
    * ```ts
    * // main.ts
    * import { makeDurableObjectBridge, makeWorkerBridge } from "@alchemy.run/cloudflare/Bridge";
-   * import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+   * import { env, DurableObject, WorkerEntrypoint } from "cloudflare:workers";
    * import App from "./worker.ts";
    *
-   * const meta = { entrypoint: App, stack: { name: "app", stage: "prod" } };
+   * const meta = {
+   *   entrypoint: App,
+   *   stack: { name: env.ALCHEMY_STACK_NAME, stage: env.ALCHEMY_STAGE },
+   * };
    * export default makeWorkerBridge(WorkerEntrypoint, meta);
    * export class Room extends makeDurableObjectBridge(DurableObject, meta)("Room") {}
    * export { SdkObject } from "some-sdk";
