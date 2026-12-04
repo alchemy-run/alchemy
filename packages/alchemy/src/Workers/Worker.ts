@@ -224,6 +224,15 @@ export const getWorkerExport = <Export = any, Runtime = WorkerRuntimeContextLike
       .then((context) =>
         Effect.runPromise(
           Effect.all([exported, runtimeContext]).pipe(
+            Effect.tap(([exp]) =>
+              exp === undefined
+                ? Effect.die(
+                    new Error(
+                      `'${exportName}' was not declared when its Worker started. A Layer that declares a class (a Durable Object, a Workflow) must be provided to the Worker: provided only inside another class, it declares its own too late.`,
+                    ),
+                  )
+                : Effect.void,
+            ),
             Effect.map(([exp, rc]): WorkerBuild<Export, Runtime> => ({
               context,
               runtimeContext: rc as Runtime,

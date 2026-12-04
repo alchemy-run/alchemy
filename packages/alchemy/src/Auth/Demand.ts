@@ -34,6 +34,7 @@
  * state-store init and live providers drive the pre-existing lazy
  * credential-resolution flow unchanged.
  */
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -99,32 +100,29 @@ export class CredentialsRequired extends Data.TaggedError("CredentialsRequired")
  * Live providers resolve credentials lazily, on their first cloud call. A
  * failed resolution fails (or, for alchemy services typed as never failing,
  * dies) with {@link CredentialsUnavailable}. Applied around every provider
- * lifecycle call, this fails the operation with {@link CredentialsRequired}
- * naming the resource instead.
+ * lifecycle call, this turns each such reason into a typed
+ * {@link CredentialsRequired} naming the resource, preserving the other
+ * reasons and their order and annotations.
  */
 export const failCredentialsRequired = (fqn: string) =>
   Effect.fn(function* <A, E, R>(self: Effect.Effect<A, E, R>) {
-    const isUnavailable = Schema.is(CredentialsUnavailable);
-    // Annotated: the catch handler returns this or a re-fail of E, and a
-    // union of Effects does not unify on its own.
-    const required = (
-      unavailable: CredentialsUnavailable,
-    ): Effect.Effect<never, E | CredentialsRequired> =>
-      Effect.fail(
-        new CredentialsRequired({
-          provider: unavailable.provider,
-          resources: [fqn],
-          reason: "runs against the real cloud",
-          message: unavailable.message,
-        }),
-      );
-    return yield* self.pipe(
-      // oxlint-disable-next-line effecttsgo/catch-conditional-refail-to-catch-if -- catchIf cannot narrow a generic E
-      Effect.catch((error) => (isUnavailable(error) ? required(error) : Effect.fail(error))),
-      Effect.catchDefect((defect) =>
-        isUnavailable(defect) ? required(defect) : Effect.die(defect),
-      ),
-    );
+    return yield* Effect.catchCause(self, (cause) => {
+      const isUnavailable = Schema.is(CredentialsUnavailable);
+      const reasons = cause.reasons.map((reason): Cause.Reason<E | CredentialsRequired> => {
+        if (Cause.isInterruptReason(reason)) return reason;
+        const error = Cause.isFailReason(reason) ? reason.error : reason.defect;
+        if (!isUnavailable(error)) return reason;
+        return Cause.makeFailReason(
+          new CredentialsRequired({
+            provider: error.provider,
+            resources: [fqn],
+            reason: "runs against the real cloud",
+            message: error.message,
+          }),
+        ).annotate(Cause.reasonAnnotations(reason));
+      });
+      return Effect.failCause(Cause.fromReasons(reasons));
+    });
   });
 
 const describeReason = (reason: CredentialDemandReason): string => {

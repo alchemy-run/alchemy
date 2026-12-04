@@ -1,6 +1,6 @@
 ---
 title: Sandboxes
-description: AI.Sandboxes maps each conversation to a sandbox on Boat, E2B, Daytona, Modal or Archil, and AI.Sandbox gives a tool that conversation's files and shell.
+description: AI.Sandboxes maps each conversation to a sandbox on Boat, E2B, Daytona, Modal, Archil or Cloudflare Containers, and AI.Sandbox gives a tool that conversation's files and shell.
 ---
 
 import Tree from "../../../components/diagrams/Tree.astro";
@@ -103,7 +103,7 @@ Every platform's Layer has the same shape, so changing platform changes the impo
 +export const Sandbox = AIE2B.Sandboxes(Base);
 ```
 
-Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal) and [Archil](/ai/archil). For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
+Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal), [Archil](/ai/archil) and [Cloudflare Containers](/ai/cloudflare-containers). For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
 
 ## Build the image from another resource
 
