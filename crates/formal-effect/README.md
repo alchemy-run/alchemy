@@ -14,6 +14,7 @@ TypeScript starts it once, with one request on standard input, and reads one rep
 | `ir.rs` | What every engine is given: values, expressions, effects. No engine sees the source. |
 | `eval.rs` | Runs lowered code. An effect asks its `Host`, the engine, what a command or a saga does. |
 | `model.rs` | The request, the model built from it, and the report. |
+| `reads.rs` | Which aggregates' recorded events the model's code reads: only those are kept. |
 | `engine/` | The engines, behind one trait. |
 
 ## Engines
@@ -55,6 +56,6 @@ Delivery goes wrong the two ways the kernel lets it. An event comes to a policy 
 ## What it does not do yet
 
 - Rewrites, compactions and `Domain.Vault`: a saga that uses one is left out, and the report says so.
-- A state holds every event each instance recorded, so states multiply with the values a scope gives each field.
+- An instance keeps the events it recorded wherever the code can read them, and `reads.rs` says "everywhere" where it cannot tell: such a model never runs out of new states.
 - It proves nothing: a rule it reports as `checked` held in every model it reached, in as many commands as it was asked to search.
 - Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.

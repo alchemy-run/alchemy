@@ -1352,7 +1352,9 @@ export const render = (report: Report | AggregateReport): string => {
   const native = report.native;
   if (native)
     out.push(
-      `Searched natively: every order of up to ${count(native.depth)} commands and what reacts to them, on the values the scope gives`,
+      `Searched natively: every order of ${
+        native.depth === "any" ? "any number of" : `up to ${count(native.depth)}`
+      } commands and what reacts to them, on the values the scope gives`,
       `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
       ...native.rules.map(
         (rule) =>

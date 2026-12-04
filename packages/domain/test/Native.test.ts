@@ -534,3 +534,35 @@ it.effect(
     }),
   60_000,
 );
+
+it.effect(
+  "with no most, it goes on until nothing new is reached, or says that it did not",
+  () =>
+    Effect.gen(function* () {
+      // Two members and two seats run out of new models: the relations hold however many
+      // commands callers send.
+      const club = yield* Native.check(Club, {
+        source: new URL("./fixtures/Club.model.ts", import.meta.url),
+        apis: [ClubApi],
+        depth: "any",
+        scope,
+      });
+      expect(club.depth).toBe("any");
+      expect(club.complete).toBe(true);
+      expect(standings(club)).toEqual({
+        AMemberIsInTheirSeat: "checked",
+        ATakenSeatHasItsMember: "checked",
+      });
+      // A jar that is filled for ever never runs out: the search stops at the most it holds.
+      const jar = yield* Native.check(Pantry, {
+        source: new URL("./fixtures/Jar.model.ts", import.meta.url),
+        apis: [PantryApi],
+        depth: "any",
+        scope: { ids: ["a"], numbers: [1] },
+        limit: 200,
+      });
+      expect(jar.complete).toBe(false);
+      expect(standings(jar)["Jar.NeverOverThree"]).toBe("broken");
+    }),
+  60_000,
+);

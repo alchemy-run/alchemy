@@ -285,6 +285,9 @@ pub struct Model {
     pub faults: Faults,
     pub walks: usize,
     pub seed: u64,
+    /// The aggregates whose instances keep the events they recorded: the ones whose
+    /// history some code of the model can read.
+    pub histories: Vec<Sym>,
     /// The times a command can be handled at: one where nothing in the model reads the time.
     pub times: Vec<f64>,
 }
@@ -951,7 +954,23 @@ impl Model {
             (true, false) => request.times.clone(),
             _ => vec![0.0],
         };
+        // An instance keeps what it recorded only where a rule can read it, or a projection
+        // is given it: a model that keeps every history never runs out of new ones.
+        let named: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();
+        let read = crate::reads::histories(&program.module, &named, &program.names);
+        let histories: Vec<Sym> = named
+            .iter()
+            .copied()
+            .filter(|name| {
+                read.all
+                    || read.read.contains(name)
+                    || projections
+                        .iter()
+                        .any(|one: &Projection| one.plain && one.from.contains(name))
+            })
+            .collect();
         Ok(Model {
+            histories,
             times,
             walks: request.walks,
             seed: request.seed,

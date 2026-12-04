@@ -8,6 +8,7 @@ mod eval;
 mod ir;
 mod lower;
 mod model;
+mod reads;
 
 use std::io::Read;
 

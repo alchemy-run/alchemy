@@ -56,7 +56,10 @@ fn walk(search: &Search, model: &Model, seed: u64) -> Found {
     let mut trace: Trace = Vec::new();
     let mut used = 0u32;
     // A reaction that never stops reacting ends the walk, not the engine.
-    let most = (model.depth as usize + 1) * 64;
+    let most = (model.depth as usize)
+        .saturating_add(1)
+        .saturating_mul(64)
+        .min(1_000_000);
     while found.steps < most {
         let skip: Vec<bool> = found.broken.iter().map(Option::is_some).collect();
         let mut out = search.expand(&state, used, &skip);

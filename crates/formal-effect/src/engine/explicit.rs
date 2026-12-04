@@ -530,7 +530,9 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
     }
     let instance = &mut state.instances[at];
     instance.state = next;
-    Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
+    if model.histories.contains(&aggregate) {
+        Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
+    }
 
     let source = reference(model, Some(aggregate), id);
     for event in events {

@@ -53,10 +53,13 @@ export interface Options {
   /** The Apis callers reach the model through. */
   readonly apis: ReadonlyArray<Api.Any>;
   /**
-   * The most commands callers send in a sequence.
+   * The most commands callers send in a sequence. `"any"` goes on until no
+   * sequence leaves a model that was not reached before: what it reports then
+   * holds for any number of commands, on the scope's values. A model that
+   * counts or adds never runs out of new ones, and stops at `limit`.
    * @default 2
    */
-  readonly depth?: number;
+  readonly depth?: number | "any";
   readonly scope?: Scope;
   /**
    * The request contexts a caller's command is sent with, each by the name of
@@ -143,14 +146,17 @@ export interface Rule {
 
 export interface Report {
   readonly engine: string;
-  readonly depth: number;
+  readonly depth: number | "any";
   readonly millis: number;
   /** The models reached, each counted once. */
   readonly states: number;
   /** The ones with nothing left to react: where the rules were looked at. */
   readonly settled: number;
   readonly transitions: number;
-  /** Every model within the depth was reached. */
+  /**
+   * Every model within the depth was reached. With a depth of `"any"`, no
+   * sequence of any length leaves a model that was not reached.
+   */
   readonly complete: boolean;
   readonly rules: ReadonlyArray<Rule>;
   /** Code the engine did not run: the report says nothing of it. */
@@ -330,7 +336,7 @@ export const request = (model: Model.Any, options: Options) => {
   return {
     source: typeof options.source === "string" ? options.source : fileURLToPath(options.source),
     model: definitions.modelName,
-    depth: options.depth ?? 2,
+    depth: options.depth === "any" ? ANY : (options.depth ?? 2),
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
     ...(options.faults === undefined ? {} : { faults: options.faults }),
@@ -398,6 +404,9 @@ export const request = (model: Model.Any, options: Options) => {
   };
 };
 
+/** How the engine is told to go on for any number of commands: the most it counts to. */
+const ANY = 4_294_967_295;
+
 /** Check a model natively: one request in, one report out. */
 export const check = (model: Model.Any, options: Options): Effect.Effect<Report, NativeError> =>
   Effect.callback<Report, NativeError>((resume) => {
@@ -424,7 +433,7 @@ export const check = (model: Model.Any, options: Options): Effect.Effect<Report,
       resume(
         "failed" in parsed
           ? Effect.fail(new NativeError({ reason: parsed.failed }))
-          : Effect.succeed(parsed),
+          : Effect.succeed(parsed.depth === ANY ? { ...parsed, depth: "any" as const } : parsed),
       );
     });
     child.stdin.end(JSON.stringify(request(model, options)));

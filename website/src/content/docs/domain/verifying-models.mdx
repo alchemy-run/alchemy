@@ -728,7 +728,7 @@ Verify.model(Bank, {
 });
 ```
 
-A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are 97,849 models, in about a second.
+A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are 74,553 models, in about a second.
 
 `scope` says which values a command's fields take. `ids` and `numbers` are tried for every text and number field, and `fields` names the values for one field. Every value multiplies the commands a caller can send, so give a field that names a transfer one id where an account needs two.
 
@@ -756,7 +756,7 @@ The report lists each rule the engine looked at, and what it left out:
 
 ```text
 Searched natively: every order of up to 4 commands and what reacts to them, on the values the scope gives
-97,849 models, in 1.0s
+74,553 models, in 0.8s
   ✓ Bank.TransfersLoseNoMoney
   ✓ Bank.AnAccountHoldsMoney
   ✓ Account.NeverOverdrawn
@@ -765,6 +765,32 @@ Searched natively: every order of up to 4 commands and what reacts to them, on t
 ```
 
 A rule it breaks fails the verification, with the commands that break it. A rule it keeps is checked, not proved: it held in every model reached, in as many commands as `depth` allows.
+
+A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the scope's values:
+
+```typescript
+Verify.model(Switches, {
+  apis: [SwitchesApi],
+  native: { depth: "any" },
+});
+```
+
+```text
+Searched natively: every order of any number of commands and what reacts to them, on the values the scope gives
+```
+
+A model that counts or adds never runs out of new models, and the search stops at `limit`. The report then says it stopped at the most it holds.
+
+The `walk` engine goes far past where there is room to reach every model. It keeps nothing: it follows one thing that can happen after another for `depth` commands, many times over, from a seed that picks the same sequences again.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { engine: "walk", depth: 30, walks: { count: 20_000, seed: 7 } },
+});
+```
+
+What a walk finds broken is broken, by the sequence it shows. What it does not find, these walks did not come across.
 
 The engine is built from `crates/formal-effect` with `cargo build --release`. `Native.check` runs it on its own:
 
