@@ -109,7 +109,9 @@ if (manifest.clustered) {
   if (env.WORKERD_CLUSTER_BUCKET_CREATE === "1") await createBucket();
   const address = await advertise();
   const host = address.includes(":") ? "[" + address + "]" : address;
-  args.push("--cluster-addr", "0.0.0.0:" + manifest.clusterPort, "--cluster-advertise", host + ":" + manifest.clusterPort);
+  // An IPv6 private network (Fly, Railway) is listened on as IPv6.
+  const any = address.includes(":") ? "[::]" : "0.0.0.0";
+  args.push("--cluster-addr", any + ":" + manifest.clusterPort, "--cluster-advertise", host + ":" + manifest.clusterPort);
   log("joining the cluster as " + host + ":" + manifest.clusterPort);
 }
 args.push(new URL("./config.capnp", import.meta.url).pathname);

@@ -18,6 +18,11 @@
     { "path": "../sql/tsconfig.json" },
     { "path": "../docker/tsconfig.json" },
     { "path": "../aws/tsconfig.json" },
-    { "path": "../kubernetes/tsconfig.json" }
+    { "path": "../kubernetes/tsconfig.json" },
+    { "path": "../cloudflare/tsconfig.json" },
+    { "path": "../fly/tsconfig.json" },
+    { "path": "../gcp/tsconfig.json" },
+    { "path": "../hetzner/tsconfig.json" },
+    { "path": "../railway/tsconfig.json" }
   ]
 }

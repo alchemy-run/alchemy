@@ -30,8 +30,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./AWS": "./src/AWS/index.ts",
+    "./Cloudflare": "./src/Cloudflare/index.ts",
     "./D1": "./src/D1/index.ts",
     "./Docker": "./src/Docker/index.ts",
+    "./Fly": "./src/Fly/index.ts",
     "./Kubernetes": "./src/Kubernetes/index.ts",
     "./KV": "./src/KV/index.ts",
     "./Queues": "./src/Queues/index.ts",
@@ -54,6 +56,12 @@
         "worker": "./src/AWS/index.ts",
         "default": "./lib/AWS/index.js"
       },
+      "./Cloudflare": {
+        "types": "./lib/Cloudflare/index.d.ts",
+        "bun": "./src/Cloudflare/index.ts",
+        "worker": "./src/Cloudflare/index.ts",
+        "default": "./lib/Cloudflare/index.js"
+      },
       "./D1": {
         "types": "./lib/D1/index.d.ts",
         "bun": "./src/D1/index.ts",
@@ -65,6 +73,12 @@
         "bun": "./src/Docker/index.ts",
         "worker": "./src/Docker/index.ts",
         "default": "./lib/Docker/index.js"
+      },
+      "./Fly": {
+        "types": "./lib/Fly/index.d.ts",
+        "bun": "./src/Fly/index.ts",
+        "worker": "./src/Fly/index.ts",
+        "default": "./lib/Fly/index.js"
       },
       "./Kubernetes": {
         "types": "./lib/Kubernetes/index.d.ts",
@@ -119,8 +133,13 @@
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/fly": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
+    "@alchemy.run/hetzner": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
+    "@alchemy.run/railway": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
@@ -128,12 +147,32 @@
   },
   "peerDependencies": {
     "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/fly": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
+    "@alchemy.run/hetzner": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
+    "@alchemy.run/railway": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@alchemy.run/railway": {
+      "optional": true
+    },
+    "@alchemy.run/hetzner": {
+      "optional": true
+    },
+    "@alchemy.run/gcp": {
+      "optional": true
+    },
+    "@alchemy.run/fly": {
+      "optional": true
+    },
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
     "@alchemy.run/aws": {
       "optional": true
     },
