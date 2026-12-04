@@ -1466,6 +1466,11 @@ fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, functio
     settled
 }
 
+/// An instance a step is on, as a rule of the model sees it: its aggregate, its id, the state
+/// it is in where it has recorded anything, whether it had before the step, and what the
+/// step added.
+type InHand = (Sym, S, Option<S>, bool, Vec<S>);
+
 /// The place of a rule of the model among what the solver is asked.
 fn whole_of(at: usize) -> usize {
     usize::MAX / 8 + at
@@ -1874,21 +1879,24 @@ impl Run<'_> {
         }
     }
 
-    /// The model as a rule is given it, around one instance: every other instance of each
-    /// aggregate is a part that is not known. The one in hand is left out where it has
-    /// recorded nothing yet: `existed` says what it had recorded before the step, and
-    /// `recorded` what the step added.
-    fn world(&mut self, of: Sym, id: &S, state: Option<&S>, existed: bool, recorded: &[S]) -> S {
+    /// The model as a rule is given it, around the instances a step is on: every other
+    /// instance of each aggregate is a part that is not known. Each one in hand is an
+    /// aggregate, an id, the state it is in, whether it had recorded anything before the
+    /// step, and what the step added. One with no state is left out: it has recorded nothing.
+    fn world(&mut self, hand: &[InHand]) -> S {
         let model = self.model;
         let names = &self.program.names;
         let mut fields = Vec::with_capacity(model.aggregates.len());
         for aggregate in &model.aggregates {
             let name = names.text(aggregate.name).to_string();
             let mut items = Vec::new();
-            if let (true, Some(state)) = (aggregate.name == of, state) {
+            for (of, id, state, existed, recorded) in hand {
+                let (true, Some(state)) = (*of == aggregate.name, state) else {
+                    continue;
+                };
                 let events = S::List(Arc::new(SList {
-                    items: recorded.to_vec(),
-                    rests: if existed {
+                    items: recorded.clone(),
+                    rests: if *existed {
                         vec![format!("{name} events")]
                     } else {
                         Vec::new()
@@ -1912,6 +1920,176 @@ impl Run<'_> {
             ));
         }
         S::Obj(Arc::new(SObj { class: None, fields }))
+    }
+
+    /// One way through a decision, as a rule of the model sees it. `existed` says of each
+    /// instance it reads whether that one had recorded anything, a bit for each.
+    fn stepped_by(
+        &mut self,
+        decision: &crate::model::Decision,
+        existed: u32,
+        rules: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let input = decision.command.input.as_ref().ok_or(No::Unproved)?;
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(decision.command.class, Some(given))?;
+        let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
+        let mut aggregates: Vec<&Aggregate> = Vec::new();
+        let mut before: Vec<S> = Vec::new();
+        let mut ids: Vec<S> = Vec::new();
+        let mut read: Vec<(Sym, S)> = Vec::new();
+        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
+            let place = model
+                .aggregates
+                .iter()
+                .position(|one| one.name == *aggregate)
+                .ok_or(No::Unproved)?;
+            let defined = &model.aggregates[place];
+            // Two names of one aggregate could be one instance: that is not followed.
+            if aggregates.iter().any(|one| one.name == defined.name) {
+                return Err(No::Unproved);
+            }
+            let state = if existed & (1 << slot) != 0 {
+                let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+                let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", trusted)?;
+                if trusted {
+                    for at in self.given.assumed.clone() {
+                        if model.checks[at].of != defined.name {
+                            continue;
+                        }
+                        let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
+                        match self.truth(&held) {
+                            Truth::Known(true) => {}
+                            Truth::Known(false) => return Ok(()),
+                            Truth::Term(term) => self.path.push(term),
+                        }
+                    }
+                }
+                state
+            } else {
+                S::Val(defined.initial.clone())
+            };
+            let id = self.member(&keys, *name)?;
+            read.push((
+                *name,
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (program.id, id.clone()),
+                        (names.met("state"), state.clone()),
+                        (
+                            names.met("record"),
+                            S::Val(Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
+                        ),
+                    ],
+                })),
+            ));
+            ids.push(id);
+            before.push(state);
+            aggregates.push(defined);
+        }
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        let reads = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: read,
+        }));
+        let made = self.call(
+            &S::Val(decision.decide.clone()),
+            vec![reads, sent, clock("now")],
+            0,
+        )?;
+        let made = match made {
+            effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
+                Err(No::Rejected) => return Ok(()),
+                made => made?,
+            },
+            value => value,
+        };
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let recorded: Vec<S> = match &made {
+            S::Arr(recorded) => recorded.to_vec(),
+            S::Val(Value::Arr(recorded)) => recorded.iter().cloned().map(S::Val).collect(),
+            S::Obj(obj) if rejects(obj.class) => return Ok(()),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+            _ => return Err(No::Unproved),
+        };
+        if recorded.is_empty() {
+            return Ok(());
+        }
+        let mut after = before.clone();
+        let mut added: Vec<Vec<S>> = vec![Vec::new(); before.len()];
+        for one in &recorded {
+            let pair: Vec<S> = match one {
+                S::Arr(pair) => pair.to_vec(),
+                S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
+                _ => return Err(No::Unproved),
+            };
+            let (Some(S::Val(Value::Num(slot))), Some(event)) = (pair.first(), pair.get(1)) else {
+                return Err(No::Unproved);
+            };
+            let slot = *slot as usize;
+            let defined = aggregates.get(slot).ok_or(No::Unproved)?;
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = defined.evolve.get(tag) {
+                let held = after[slot].clone();
+                after[slot] =
+                    self.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+            }
+            added[slot].push(event.clone());
+        }
+        // Before the step each instance is there if it had recorded anything. After it, one
+        // is there if it had, or the step recorded on it.
+        let mut was = Vec::new();
+        let mut is = Vec::new();
+        for slot in 0..aggregates.len() {
+            let had = existed & (1 << slot) != 0;
+            let name = aggregates[slot].name;
+            was.push((
+                name,
+                ids[slot].clone(),
+                had.then(|| before[slot].clone()),
+                had,
+                Vec::new(),
+            ));
+            let there = had || !added[slot].is_empty();
+            is.push((
+                name,
+                ids[slot].clone(),
+                there.then(|| after[slot].clone()),
+                had,
+                added[slot].clone(),
+            ));
+        }
+        let was = self.world(&was);
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        let is = self.world(&is);
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
+            let held = self.truth(&held);
+            self.ask(whole_of(*at), held, queries);
+        }
+        Ok(())
     }
 
     /// One way through one command, as a rule of the model sees it: the rules taken as
@@ -2008,7 +2186,13 @@ impl Run<'_> {
         }
         let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
         // Before the step: every rule taken as holding held of the model as it was.
-        let was = self.world(aggregate.name, &id, existed.then_some(&before), existed, &[]);
+        let was = self.world(&[(
+            aggregate.name,
+            id.clone(),
+            existed.then(|| before.clone()),
+            existed,
+            Vec::new(),
+        )]);
         for at in rules {
             let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
             match self.truth(&held) {
@@ -2017,7 +2201,7 @@ impl Run<'_> {
                 Truth::Term(term) => self.path.push(term),
             }
         }
-        let is = self.world(aggregate.name, &id, Some(&after), existed, &events);
+        let is = self.world(&[(aggregate.name, id, Some(after), existed, events)]);
         for at in rules {
             let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
             let held = self.truth(&held);
@@ -2037,9 +2221,8 @@ impl Run<'_> {
 /// both sides. The rules assumed are the ones that are all kept together.
 fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str) -> Vec<usize> {
     let program = &model.program;
-    // A decision, a rewrite and a compaction change instances too, and are not run here.
-    if !model.decisions.is_empty()
-        || !model.rewrites.is_empty()
+    // A rewrite and a compaction change what instances recorded, and are not run here.
+    if !model.rewrites.is_empty()
         || !model.unread_rewrites.is_empty()
         || !model.compactions.is_empty()
         || model.aggregates.iter().any(|aggregate| !aggregate.closed)
@@ -2090,6 +2273,14 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                     .is_ok()
                 })
             })
+        }) && model.decisions.iter().all(|decision| {
+            (0..1u32 << decision.reads.len()).all(|existed| {
+                let mut queries = Vec::new();
+                ways(model, &given, &mut queries, |run, queries| {
+                    run.stepped_by(decision, existed, &[*at], queries)
+                })
+                .is_ok()
+            })
         })
     });
     loop {
@@ -2110,6 +2301,20 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                         ));
                         return Vec::new();
                     }
+                }
+            }
+        }
+        for decision in &model.decisions {
+            for existed in 0..1u32 << decision.reads.len() {
+                let ran = ways(model, &given, &mut queries, |run, queries| {
+                    run.stepped_by(decision, existed, &rules, queries)
+                });
+                if ran.is_err() {
+                    note(&format!(
+                        "{} is not run for the model's rules",
+                        program.names.text(decision.name)
+                    ));
+                    return Vec::new();
                 }
             }
         }

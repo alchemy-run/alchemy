@@ -690,11 +690,16 @@ it.effect(
       });
       expect(light.unread ?? []).toEqual([]);
       expect(standings(light)).toEqual({
+        // A sum over two aggregates one decision records on together.
+        ThePansHoldWhatWasLoaded: "proved",
+        TheRightPansHoldNothing: "checked",
         "Loading.TheWholeWeightGoesOn": "proved",
         "Loading.TheRightPanIsLeftAlone": "checked",
       });
       const heavy = yield* Native.check(Scale, { ...scale, scope: { ids: ["a"], numbers: [60] } });
       expect(standings(heavy)).toEqual({
+        ThePansHoldWhatWasLoaded: "proved",
+        TheRightPansHoldNothing: "broken",
         "Loading.TheWholeWeightGoesOn": "proved",
         "Loading.TheRightPanIsLeftAlone": "broken",
       });

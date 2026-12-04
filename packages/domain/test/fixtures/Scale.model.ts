@@ -53,9 +53,21 @@ export class Loading extends Domain.Decision(Load, {
   },
 }) {}
 
+const total = (weights: ReadonlyArray<number>) => weights.reduce((sum, weight) => sum + weight, 0);
+
 export class Scale extends Domain.Model("Scale", {
   aggregates: [Pan, Pan2],
   decisions: [Loading],
+  invariants: {
+    /** True: a decision loads two pans at once, and what both hold is what was loaded. */
+    ThePansHoldWhatWasLoaded: (scale) =>
+      total(scale.Pan.map((pan) => pan.state.holds)) +
+        total(scale.Pan2.map((pan) => pan.state.holds)) ===
+      total(scale.Pan.flatMap((pan) => pan.events.map((event) => event.weight))) +
+        total(scale.Pan2.flatMap((pan) => pan.events.map((event) => event.weight))),
+    /** False of a weight over fifty. */
+    TheRightPansHoldNothing: (scale) => total(scale.Pan2.map((pan) => pan.state.holds)) === 0,
+  },
 }) {}
 
 export class ScaleApi extends Domain.Api("ScaleApi", {
