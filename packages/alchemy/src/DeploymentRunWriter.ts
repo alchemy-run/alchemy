@@ -74,7 +74,7 @@ const GITHUB_REMOTE_URL =
 
 const GITHUB_SERVER_URL = "https://github.com";
 
-/** What the record of a run leaves out, each with why, for the one warning of the run. */
+/** What the record of a run leaves out, each with why, for the one debug line of the run. */
 type Gaps = Array<string>;
 
 /** Notes that `what` is not known because of `why`, and gives undefined for it. */
@@ -290,7 +290,7 @@ const fromCheckout = (where: RunEnvironment, gaps: Gaps) =>
  * The record of this run: from the GitHub Actions variables and the event
  * payload when GITHUB_ACTIONS is `true`, else from git in `cwd`. No request
  * leaves the machine, so a checkout gives a repository without ids. A value
- * that cannot be found is left out, and one warning names each such value
+ * that cannot be found is left out, and one debug line names each such value
  * and why; nothing is guessed, and nothing here fails a deploy. With nothing
  * found the record still holds `recordedAt` and `ci`.
  */
@@ -303,7 +303,8 @@ export const deriveDeploymentRun = (where: RunEnvironment): Effect.Effect<Deploy
         : yield* fromCheckout(where, gaps);
     const ci = ciOf(gaps, where.env);
     if (gaps.length > 0) {
-      yield* Effect.logWarning(
+      // Debug level: a deploy outside git, or from another host than github.com, is no fault.
+      yield* Effect.logDebug(
         `The deployment run record leaves out what this run cannot find: ${gaps.join("; ")}.`,
       );
     }

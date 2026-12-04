@@ -77,8 +77,8 @@ Anywhere else they come from git in the working directory: `HEAD`, the
 branch it points to, and the `origin` remote when it is on github.com.
 No request leaves the machine, so such a record has no repository ids.
 
-A value the run cannot find is left out. The deploy logs one warning
-that names each missing value and why, and then carries on: the record
+A value the run cannot find is left out. At the debug log level the
+deploy names each missing value and why, and then carries on: the record
 never fails a deploy.
 
 ## Fields

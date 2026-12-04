@@ -7,6 +7,7 @@ import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { MinimumLogLevel } from "effect/References";
 import * as TestClock from "effect/testing/TestClock";
 import {
   currentRunEnvironment,
@@ -55,15 +56,16 @@ const commit = (root: string) =>
     return yield* git(root, "rev-parse", "HEAD");
   });
 
-/** The record of a run in `where`, and the warnings the writer logged for it. */
+/** The record of a run in `where`, and what the writer logged for it at the debug level. */
 const derive = (where: RunEnvironment) => {
-  const warnings: string[] = [];
+  const notes: string[] = [];
   const capture = Logger.make(({ logLevel, message }) => {
-    if (logLevel === "Warn") warnings.push(String(message));
+    if (logLevel === "Debug") notes.push(String(message));
   });
   return deriveDeploymentRun(where).pipe(
     Effect.provide(Logger.layer([capture])),
-    Effect.map((run) => ({ run, warnings })),
+    Effect.provideService(MinimumLogLevel, "Debug"),
+    Effect.map((run) => ({ run, notes })),
   );
 };
 
@@ -92,7 +94,7 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
           }),
         );
 
-        const { run, warnings } = yield* derive({
+        const { run, notes } = yield* derive({
           cwd: app,
           stackFile: "alchemy.run.ts",
           env: {
@@ -131,7 +133,7 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
             url: "https://github.com/acme/web/actions/runs/7001/attempts/2",
           },
         });
-        expect(warnings).toEqual([]);
+        expect(notes).toEqual([]);
       }),
     { tags: ["unit", "local"] },
   );
@@ -144,7 +146,7 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
         const root = yield* checkout("main", "git@github.com:acme/web.git");
         const checkedOut = yield* commit(root);
 
-        const { run, warnings } = yield* derive({ cwd: root, env: {} });
+        const { run, notes } = yield* derive({ cwd: root, env: {} });
 
         expect(run).toEqual({
           version: 1,
@@ -154,20 +156,20 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
           ref: "refs/heads/main",
           ci: null,
         });
-        expect(warnings).toEqual([]);
+        expect(notes).toEqual([]);
       }),
     { tags: ["unit", "local"] },
   );
 
   it.effect(
-    "what a run cannot find is left out, with one warning that names it and no remote URL",
+    "what a run cannot find is left out, with one debug line that names it and no remote URL",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse(recordedAt));
         // No commit yet, a stack file that is not there, and a remote on another host.
         const root = yield* checkout("main", "https://deploy:s3cr3t@git.example/acme/web.git");
 
-        const { run, warnings } = yield* derive({
+        const { run, notes } = yield* derive({
           cwd: root,
           stackFile: "alchemy.run.ts",
           env: { CI: "1" },
@@ -179,11 +181,11 @@ layer(NodeServices.layer)("the deployment run a deploy records", (it) => {
           ref: "refs/heads/main",
           ci: { system: "unknown" },
         });
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain("the stack file (alchemy.run.ts is gone)");
-        expect(warnings[0]).toContain("the repository (the origin remote is not on github.com)");
-        expect(warnings[0]).toContain("the commit (git rev-parse HEAD failed");
-        expect(warnings[0]).not.toContain("s3cr3t");
+        expect(notes).toHaveLength(1);
+        expect(notes[0]).toContain("the stack file (alchemy.run.ts is gone)");
+        expect(notes[0]).toContain("the repository (the origin remote is not on github.com)");
+        expect(notes[0]).toContain("the commit (git rev-parse HEAD failed");
+        expect(notes[0]).not.toContain("s3cr3t");
       }),
     { tags: ["unit", "local"] },
   );
