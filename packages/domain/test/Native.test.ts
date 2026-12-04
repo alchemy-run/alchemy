@@ -17,6 +17,7 @@ import { Levers, LeversApi } from "./fixtures/Lever.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
+import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
 import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
@@ -651,6 +652,35 @@ it.effect(
         scope: { ids: ["a"], numbers: [1] },
       });
       expect(standings(further)["Lever.NeverBelowNothing"]).toBe("broken");
+    }),
+  60_000,
+);
+
+it.effect(
+  "what a decision declares of each change it makes is proved, across the instances it records on",
+  () =>
+    Effect.gen(function* () {
+      const scale = {
+        source: new URL("./fixtures/Scale.model.ts", import.meta.url),
+        apis: [ScaleApi],
+        depth: 2,
+      };
+      // On weights of one and two the right pan is never loaded, and the search says so.
+      // A weight is any whole number above nothing: over fifty it is, and no proof is had.
+      const light = yield* Native.check(Scale, {
+        ...scale,
+        scope: { ids: ["a"], numbers: [1, 2] },
+      });
+      expect(light.unread ?? []).toEqual([]);
+      expect(standings(light)).toEqual({
+        "Loading.TheWholeWeightGoesOn": "proved",
+        "Loading.TheRightPanIsLeftAlone": "checked",
+      });
+      const heavy = yield* Native.check(Scale, { ...scale, scope: { ids: ["a"], numbers: [60] } });
+      expect(standings(heavy)).toEqual({
+        "Loading.TheWholeWeightGoesOn": "proved",
+        "Loading.TheRightPanIsLeftAlone": "broken",
+      });
     }),
   60_000,
 );

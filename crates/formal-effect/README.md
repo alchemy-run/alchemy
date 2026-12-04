@@ -60,6 +60,7 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 
 - A rule is taken as holding of the state a command finds only while it is itself kept: the rules assumed are the largest set that every command keeps together.
 - That a command leaves a state the schema allows is asked too, since every proof starts from one.
+- A decision's `transitions` are proved across the instances it records on. They speak of one step, so nothing is taken of the states it finds but their kind.
 - A handler written as an effect is run: a rejection it yields records nothing, and a request context it reads is any value the context's schema allows, where the request says what that is.
 - Nothing is proved of an aggregate a decision, a rewrite or a compaction records on, or whose handlers it does not run on names for values: the clock's day, division, list methods, a library function given one.
 - With no `z3` on the path, or one that does not answer, nothing is proved.

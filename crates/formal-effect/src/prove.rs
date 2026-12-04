@@ -535,6 +535,11 @@ impl<'m> Run<'m> {
                                 _ => Err(No::Unproved),
                             }
                         }
+                        // `slot.record(event)` in a decision: the event, with the instance it is recorded on.
+                        Lib::Slot(slot) => Ok(S::Arr(Arc::new(vec![
+                            S::Val(Value::Num(*slot as f64)),
+                            args.into_iter().next().unwrap_or(S::Val(Value::Undef)),
+                        ]))),
                         _ => Err(No::Unproved),
                     },
                     _ => Err(No::Unproved),
@@ -1050,48 +1055,212 @@ impl<'m> Run<'m> {
     }
 }
 
+impl Run<'_> {
+    /// One way through a decision: what the solver is asked of each rule it declares.
+    fn decided(
+        &mut self,
+        decision: &crate::model::Decision,
+        asked: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let input = decision.command.input.as_ref().ok_or(No::Unproved)?;
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(decision.command.class, Some(given))?;
+        let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
+        let mut aggregates: Vec<&Aggregate> = Vec::new();
+        let mut before: Vec<(Sym, S)> = Vec::new();
+        let mut read: Vec<(Sym, S)> = Vec::new();
+        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
+            let defined = model
+                .aggregates
+                .iter()
+                .find(|one| one.name == *aggregate)
+                .ok_or(No::Unproved)?;
+            // Two names of one aggregate could be one instance: that is not followed.
+            if aggregates.iter().any(|one| one.name == defined.name) {
+                return Err(No::Unproved);
+            }
+            let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", false)?;
+            let id = self.member(&keys, *name)?;
+            read.push((
+                *name,
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (program.id, id),
+                        (names.met("state"), state.clone()),
+                        (
+                            names.met("record"),
+                            S::Val(Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
+                        ),
+                    ],
+                })),
+            ));
+            before.push((*name, state));
+            aggregates.push(defined);
+        }
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        let reads = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: read,
+        }));
+        let made = self.call(
+            &S::Val(decision.decide.clone()),
+            vec![reads, sent.clone(), clock("now")],
+            0,
+        )?;
+        let made = match made {
+            effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
+                Err(No::Rejected) => return Ok(()),
+                made => made?,
+            },
+            value => value,
+        };
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let recorded: Vec<S> = match &made {
+            S::Arr(recorded) => recorded.to_vec(),
+            S::Val(Value::Arr(recorded)) => recorded.iter().cloned().map(S::Val).collect(),
+            S::Obj(obj) if rejects(obj.class) => return Ok(()),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+            _ => return Err(No::Unproved),
+        };
+        if recorded.is_empty() {
+            return Ok(());
+        }
+        let mut after = before.clone();
+        for one in &recorded {
+            let pair: Vec<S> = match one {
+                S::Arr(pair) => pair.to_vec(),
+                S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
+                _ => return Err(No::Unproved),
+            };
+            let (Some(S::Val(Value::Num(slot))), Some(event)) = (pair.first(), pair.get(1)) else {
+                return Err(No::Unproved);
+            };
+            let slot = *slot as usize;
+            let defined = aggregates.get(slot).ok_or(No::Unproved)?;
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = defined.evolve.get(tag) {
+                let held = after[slot].1.clone();
+                after[slot].1 =
+                    self.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+            }
+        }
+        let record = |fields: &[(Sym, S)]| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: fields.to_vec(),
+            }))
+        };
+        for at in asked {
+            let given = S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![
+                    (names.met("before"), record(&before)),
+                    (names.met("after"), record(&after)),
+                    (names.met("command"), sent.clone()),
+                ],
+            }));
+            let held = self.call(&S::Val(model.checks[*at].rule.clone()), vec![given], 0)?;
+            let held = self.truth(&held);
+            self.ask(*at, held, queries);
+        }
+        Ok(())
+    }
+}
+
 /// The place of the question every proof rests on: that a command leaves a state its schema allows.
 const SCHEMA: usize = usize::MAX;
+
+/// Every way through something, each in turn: what the solver is asked on all of them.
+fn ways(
+    model: &Model,
+    queries: &mut Vec<Query>,
+    mut way: impl FnMut(&mut Run, &mut Vec<Query>) -> P<()>,
+) -> P<()> {
+    let mut run = Run {
+        model,
+        program: &model.program,
+        decisions: Vec::new(),
+        at: 0,
+        declared: Vec::new(),
+        path: Vec::new(),
+        fresh: 0,
+        depth: 0,
+        contexts: Vec::new(),
+    };
+    let mut taken = 0usize;
+    loop {
+        run.at = 0;
+        run.declared.clear();
+        run.path.clear();
+        run.fresh = 0;
+        run.depth = 0;
+        run.contexts.clear();
+        way(&mut run, queries)?;
+        taken += 1;
+        // The next way: the last choice with another to make takes it.
+        while run.decisions.last().is_some_and(|(taken, of)| taken + 1 == *of) {
+            run.decisions.pop();
+        }
+        match run.decisions.last_mut() {
+            Some(last) => last.0 += 1,
+            None => return Ok(()),
+        }
+        if taken >= PATHS {
+            return Err(No::Unproved);
+        }
+    }
+}
 
 /// Every way through every command of an aggregate: what the solver is asked.
 fn questions(model: &Model, aggregate: &Aggregate, assumed: &[usize]) -> P<Vec<Query>> {
     let mut queries = Vec::new();
     for command in &aggregate.commands {
-        let mut run = Run {
-            model,
-            program: &model.program,
-            decisions: Vec::new(),
-            at: 0,
-            declared: Vec::new(),
-            path: Vec::new(),
-            fresh: 0,
-            depth: 0,
-            contexts: Vec::new(),
-        };
-        let mut ways = 0usize;
-        loop {
-            run.at = 0;
-            run.declared.clear();
-            run.path.clear();
-            run.fresh = 0;
-            run.depth = 0;
-            run.contexts.clear();
-            run.way(aggregate, command, assumed, &mut queries)?;
-            ways += 1;
-            // The next way: the last choice with another to make takes it.
-            while run.decisions.last().is_some_and(|(taken, of)| taken + 1 == *of) {
-                run.decisions.pop();
-            }
-            match run.decisions.last_mut() {
-                Some(last) => last.0 += 1,
-                None => break,
-            }
-            if ways >= PATHS {
-                return Err(No::Unproved);
-            }
-        }
+        ways(model, &mut queries, |run, queries| {
+            run.way(aggregate, command, assumed, queries)
+        })?;
     }
     Ok(queries)
+}
+
+/// What a decision declares of each change it makes, proved: each by its place among the model's.
+/// A decision's rule speaks of one step, so nothing is taken of the states it finds but
+/// what their kind is: no rule of theirs, and nothing a schema says of a number.
+fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> P<Vec<usize>> {
+    let asked: Vec<usize> = (0..model.checks.len())
+        .filter(|at| model.checks[*at].of == decision.name)
+        .collect();
+    if asked.is_empty() {
+        return Ok(asked);
+    }
+    let mut queries = Vec::new();
+    ways(model, &mut queries, |run, queries| {
+        run.decided(decision, &asked, queries)
+    })?;
+    let answered = answers(solver, &queries).ok_or(No::Unproved)?;
+    Ok(asked
+        .into_iter()
+        .filter(|at| {
+            queries
+                .iter()
+                .zip(&answered)
+                .all(|(query, no)| query.check != *at || *no)
+        })
+        .collect())
 }
 
 /// Ask the solver every question at once: which could be answered no, in order.
@@ -1192,6 +1361,13 @@ pub fn prove(model: &Model, solver: &str) -> Vec<bool> {
             continue;
         }
         if let Ok(held) = proved_of(model, aggregate, solver) {
+            for at in held {
+                proved[at] = true;
+            }
+        }
+    }
+    for decision in &model.decisions {
+        if let Ok(held) = proved_by(model, decision, solver) {
             for at in held {
                 proved[at] = true;
             }

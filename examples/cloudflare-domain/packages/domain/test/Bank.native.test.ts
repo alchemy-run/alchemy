@@ -72,8 +72,8 @@ it.effect(
         ["Account.AClosedAccountStaysClosed", "transition", "checked"],
         ["Account.MoneyLeavesOnlyByWithdrawalOrTransfer", "transition", "checked"],
         ["Account.OnlyAnAgentChangesTheOwner", "transition", "checked"],
-        ["Registration.TheNameGoesToWhoRegistered", "transition", "checked"],
-        ["Registration.OnlyAFreeNameIsClaimed", "transition", "checked"],
+        ["Registration.TheNameGoesToWhoRegistered", "transition", "proved"],
+        ["Registration.OnlyAFreeNameIsClaimed", "transition", "proved"],
       ]);
       // Every view and projection is folded, routed ones and those that read a view too. What
       // it does not run it says: the saga that rewrites what the customer recorded.
