@@ -329,8 +329,11 @@ describe.skipIf(!!process.env.FAST)(
         expect(response.status).toBe(200);
         // The request never left the pool: the outbound Worker answered it.
         expect(yield* response.text).toBe("egress saw example.invalid");
-        // The Tail Worker is handed the invocation once it ends.
-        const logged = yield* getJson<{ value: string | null }>(`${baseUrl}/kv-get/tail-last`).pipe(
+        // The Tail Worker is handed each invocation once it ends. An event
+        // can be dropped while the nodes are still joining, so each look
+        // follows another invocation.
+        const logged = yield* HttpClient.get(tracedUrl).pipe(
+          Effect.andThen(getJson<{ value: string | null }>(`${baseUrl}/kv-get/tail-last`)),
           Effect.repeat({
             schedule: Schedule.spaced("1 second"),
             until: (entry) => entry.value !== null,

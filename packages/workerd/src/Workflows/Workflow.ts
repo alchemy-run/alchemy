@@ -90,7 +90,7 @@ export class WorkflowScope extends Context.Service<WorkflowScope, WorkflowHandle
 ) {}
 
 export interface WorkflowClass extends Effect.Effect<WorkflowHandle, never, WorkflowHandle> {
-  <Self>(): {
+  <_Self>(): {
     <Input, Result, E = never, InitReq = never>(
       name: string,
       impl: Effect.Effect<WorkflowImpl<Input, Result, E>, never, InitReq>,

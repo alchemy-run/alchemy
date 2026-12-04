@@ -1,4 +1,3 @@
-import type * as runtime from "@cloudflare/workers-types";
 import * as workflows from "@distilled.cloud/cloudflare/workflows";
 import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { havePropsChanged, isResolved } from "alchemy/Diff";
@@ -15,7 +14,6 @@ import {
   wrapWorkflowInstance as wrapInstance,
   type WorkflowEvent,
   type WorkflowHandle as SharedWorkflowHandle,
-  type WorkflowInstance,
   type WorkflowInstanceCreateOptions,
   type WorkflowBatchDeleteResult,
   type WorkflowStep,
