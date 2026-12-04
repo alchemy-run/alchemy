@@ -41,7 +41,7 @@ export interface BuildOptions extends ConfigOptions {
   readonly adopt?: boolean;
   /** Upgrade an out-of-date state store without prompting. */
   readonly updateStateStore?: boolean;
-  /** How the run may use the state store. @default "read-write" */
+  /** How the run may use the state store. Defaults to the {@link StateAccess} provided around the build. */
   readonly stateAccess?: StateAccessMode;
 }
 
@@ -83,7 +83,7 @@ const buildServices = Effect.fn("Alchemist.buildServices")(function* (options: B
         Context.make(AdoptPolicy, options.adopt ?? false).pipe(
           Context.add(ArtifactStore, createArtifactStore()),
           Context.add(Stage, options.stage),
-          Context.add(StateAccess, options.stateAccess ?? "read-write"),
+          Context.add(StateAccess, options.stateAccess ?? (yield* StateAccess)),
         ),
       ),
       yield* configServices(options),

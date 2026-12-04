@@ -153,7 +153,7 @@ const runStack = Effect.fn(function* (options: StackCommandOptions) {
   yield* validateSelectionOptions(options);
   const cli = yield* Cli;
   const display = { detailed: options.detailed, stage: options.stage };
-  const buildOptions = {
+  const buildOptions: Alchemist.BuildOptions = {
     stage: options.stage,
     profile: options.profile,
     envFile: Option.getOrUndefined(options.envFile),
@@ -161,7 +161,7 @@ const runStack = Effect.fn(function* (options: StackCommandOptions) {
     updateStateStore: options.yes,
     // A dry run never writes state, so it reads without the stage's lease.
     stateAccess: options.dryRun ? "read-only" : "read-write",
-  } as const;
+  };
   const stack = Alchemist.importStack(options.main);
 
   const operation = options.destroy ? "Destroy" : options.dryRun ? "Plan" : "Deploy";

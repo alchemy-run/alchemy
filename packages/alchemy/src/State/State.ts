@@ -64,14 +64,15 @@ export class StateStoreError extends Data.TaggedError("StateStoreError")<{
 export type StateAccessMode = "read-write" | "read-only";
 
 /**
- * The {@link StateAccessMode} of the run. The stack build provides it from the
- * command's options; stores read it when they are built.
+ * The {@link StateAccessMode} of the run. Stores read it when they are built.
+ * A stack build takes it from its `stateAccess` option, or else from the one
+ * provided around it.
  */
 export const StateAccess = Context.Reference<StateAccessMode>("alchemy/StateAccess", {
   defaultValue: () => "read-write",
 });
 
-/** Run as a read-only run (see {@link StateAccessMode}). */
+/** Provide around a stack build or a store to make it read-only (see {@link StateAccessMode}). */
 export const ReadOnlyStateAccess = Layer.succeed(StateAccess, "read-only");
 
 /** The error a store fails a write with in a read-only run. */
