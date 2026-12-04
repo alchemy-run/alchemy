@@ -11,7 +11,7 @@ import { isDotSegment } from "./StateStore.ts";
  * The rows that one request reads. Cloudflare allows a Worker request 32 calls to service bindings,
  * and a stage request makes at most 3 more: the store's version, its list of rows and its output.
  */
-export const MAX_ROWS_PER_REQUEST = 20;
+const MAX_ROWS_PER_REQUEST = 20;
 
 /** The rows of a stage that a request reads at once. */
 const ROW_CONCURRENCY = 8;

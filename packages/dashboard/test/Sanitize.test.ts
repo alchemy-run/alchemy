@@ -189,6 +189,26 @@ describe("GET /api/stage", () => {
     ]);
   });
 
+  it("gives an action as a row of its action type, settled when it ran, without its input or output", async () => {
+    const text = await stageText("tools/nightly", "dev");
+    for (const secret of FIXTURE_SECRETS) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).not.toMatch(/"(input|inputHash|output)"/);
+    const payload = await payloadOf("tools/nightly", "dev");
+    expect(payload.resources.find((resource) => resource.fqn === "Migrate")).toMatchObject({
+      type: "Migration",
+      typeName: "Migration",
+      status: "ran",
+      downstream: ["Nightly"],
+      boxes: ["Nightly"],
+    });
+    const nightly = payload.diagram.boxes.find((box) => box.id === "Nightly");
+    expect(nightly?.parts.find((part) => part.label === "Migration")?.items).toEqual([
+      { name: "Migrate", note: null, href: null, fqn: "Migrate", status: null },
+    ]);
+  });
+
   it("summarizes each row from its allowlisted fields", async () => {
     const payload = await payloadOf("acme/platform/api", "pr-12");
     const queue = payload.resources.find((resource) => resource.fqn === "Jobs/Queue 50%");

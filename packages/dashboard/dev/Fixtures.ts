@@ -15,6 +15,8 @@ export const FIXTURE_SECRETS = [
   "alerts@fixture-secret.example",
   "fixture-alert-query-text",
   "fixture-url-path-token",
+  "fixture-action-input",
+  "fixture-action-output",
 ] as const;
 
 const [
@@ -30,6 +32,8 @@ const [
   alertEmail,
   alertQuery,
   pathToken,
+  actionInput,
+  actionOutput,
 ] = FIXTURE_SECRETS;
 
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
@@ -77,6 +81,29 @@ const row = ({
     ...(rest.bindings === undefined ? [] : [{ sid: "env", data: { bindings: rest.bindings } }]),
     ...(env === undefined ? [] : [{ sid: "keys", data: { env } }]),
   ],
+});
+
+/** An action's row, as in `alchemy/State/ActionState`: `ran` has an output, `running` has none. */
+export const action = ({
+  fqn,
+  actionType,
+  status,
+  downstream,
+}: {
+  fqn: string;
+  actionType: string;
+  status: "running" | "ran";
+  downstream: readonly string[];
+}) => ({
+  kind: "action",
+  actionType,
+  fqn,
+  logicalId: fqn,
+  status,
+  downstream,
+  inputHash: "0123abcd",
+  input: { token: actionInput },
+  ...(status === "ran" ? { output: { receipt: actionOutput } } : {}),
 });
 
 const worker = (name: string, extra: Record<string, unknown> = {}) => ({
@@ -816,6 +843,7 @@ export const FIXTURE_STACKS: Readonly<Record<string, Readonly<Record<string, Fix
           resourceType: "Cloudflare.Worker",
           attr: worker("acme-nightly", { crons: ["0 3 * * *"], url: undefined, urls: [] }),
         }),
+        action({ fqn: "Migrate", actionType: "Migration", status: "ran", downstream: ["Nightly"] }),
       ],
     },
   },

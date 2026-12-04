@@ -19,19 +19,20 @@ import {
  * UI state is in memory, for one fixed person, until the server stops.
  */
 function mockApi(): Plugin {
-  const state = storeClient(
-    mockStateStore({
-      ...FIXTURE_STACKS,
-      "acme/replay": { deploy: replayStage() },
-      // With acme/platform/api, a group of the second level.
-      "acme/platform/docs": FIXTURE_STACKS["acme/web"] ?? {},
-    }),
-  );
-  const gate = openGate("/");
-  const uiState = memoryUiState();
   return {
     name: "alchemy-dashboard-mock-api",
+    apply: "serve",
     configureServer(server) {
+      const state = storeClient(
+        mockStateStore({
+          ...FIXTURE_STACKS,
+          "acme/replay": { deploy: replayStage() },
+          // With acme/platform/api, a group of the second level.
+          "acme/platform/docs": FIXTURE_STACKS["acme/web"] ?? {},
+        }),
+      );
+      const gate = openGate("/");
+      const uiState = memoryUiState();
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith("/api/")) {
           next();
@@ -80,6 +81,7 @@ function thirdPartyNotices(): Plugin {
     name: "alchemy-dashboard-third-party-notices",
     apply: "build",
     generateBundle() {
+      const own = realpathSync(PACKAGE_DIR);
       const packages = new Set<string>();
       for (const id of this.getModuleIds()) {
         const file = id.split("?")[0] ?? "";
@@ -90,7 +92,7 @@ function thirdPartyNotices(): Plugin {
         while (!existsSync(path.join(dir, "package.json")) && path.dirname(dir) !== dir) {
           dir = path.dirname(dir);
         }
-        if (dir !== PACKAGE_DIR && existsSync(path.join(dir, "package.json"))) {
+        if (dir !== own && existsSync(path.join(dir, "package.json"))) {
           packages.add(dir);
         }
       }

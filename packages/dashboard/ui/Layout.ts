@@ -6,7 +6,7 @@ import type { BoxChange } from "../src/internal/UiStateSchema.ts";
 
 type Diagram = StagePayload["diagram"];
 
-export const BOX_WIDTH = 280;
+const BOX_WIDTH = 280;
 
 /** The own rows of a box, then the rows that belong to it. */
 export const boxResources = ({ resources }: StagePayload, box: DiagramBoxPayload) => {
@@ -132,19 +132,21 @@ export function layoutDiagram({ boxes, lines: diagramLines }: Diagram) {
   // A label is 11px monospace text, about 6.7px for each character.
   graph.setGraph({ rankdir: "LR", nodesep: 32, ranksep: Math.max(72, longest * 6.7 + 48) });
   const byId = new Map(boxes.map((box) => [box.id, box]));
+  // dagre fails on a node with the name of a method of `Object`, such as `constructor`.
+  const nodeOf = (id: string) => `box:${id}`;
   for (const box of boxes) {
-    graph.setNode(box.id, { width: BOX_WIDTH, height: boxHeight(box) });
+    graph.setNode(nodeOf(box.id), { width: BOX_WIDTH, height: boxHeight(box) });
     if (box.namespace.length > 0) {
       const frame = `namespace:${box.namespace.join("/")}`;
       graph.setNode(frame, { width: 0, height: 0 });
-      graph.setParent(box.id, frame);
+      graph.setParent(nodeOf(box.id), frame);
     }
   }
   const hasUrl = (id: string) => (byId.get(id)?.urls.length ?? 0) > 0;
   const edges = diagramLines.map(({ from, to, labels }, index) => {
     const reversed = hasUrl(to) && !hasUrl(from);
     const [source, target] = reversed ? [to, from] : [from, to];
-    graph.setEdge(source, target, {});
+    graph.setEdge(nodeOf(source), nodeOf(target), {});
     return {
       id: `line-${index}`,
       source,
@@ -162,14 +164,14 @@ export function layoutDiagram({ boxes, lines: diagramLines }: Diagram) {
       entries.find((other) => other.namespace.join("/") === box.namespace.join("/")) ??
       entries.at(0);
     if (entry) {
-      graph.setEdge(entry.id, box.id, {});
+      graph.setEdge(nodeOf(entry.id), nodeOf(box.id), {});
     }
   }
   layout(graph);
 
   // dagre sets `x` and `y`, the centre, of every node in `layout`.
   const placed = boxes.map((box) => {
-    const { x = 0, y = 0, width, height } = graph.node(box.id);
+    const { x = 0, y = 0, width, height } = graph.node(nodeOf(box.id));
     return { box, x: x - width / 2, y: y - height / 2, width, height, sized: false };
   });
   const { x, y } = boundsOf([...placed, ...framesOf(placed)]);
@@ -294,6 +296,16 @@ const drawn = (placed: ReadonlyArray<Placed>, lines: ReadonlyArray<Line>) => {
 export type DiagramLayout = ReturnType<typeof drawn>;
 
 /**
+ * The value of `record` at `key`, an own key only: a box can have the name of a method of `Object`,
+ * such as `constructor`.
+ */
+export const ownValue = <T>(
+  record: Readonly<Record<string, T>> | null | undefined,
+  key: string,
+): T | undefined =>
+  record !== null && record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
+
+/**
  * `layout` with the boxes moved and sized by `changes`, by box id. The bounds may start below 0, so
  * that nothing else moves while a box is dragged.
  */
@@ -303,7 +315,7 @@ export function arrangeDiagram(
 ): DiagramLayout {
   return drawn(
     layout.placed.map((node) => {
-      const change = changes[node.box.id];
+      const change = ownValue(changes, node.box.id);
       return change === undefined
         ? node
         : {

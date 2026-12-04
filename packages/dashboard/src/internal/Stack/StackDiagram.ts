@@ -33,19 +33,41 @@ export interface StateRow {
   readonly state: unknown;
 }
 
-/**
- * The fields of an Alchemy state row that every row has, as in `alchemy/State/ResourceState`.
- * `downstream` lists the fqns of the rows that depend on this row. `attr`, `props`, `bindings` and
- * `namespace` are read field by field, because their shape depends on the resource type.
- */
-const isStateRow = Schema.is(
+const isResourceHead = Schema.is(
   Schema.Struct({
     logicalId: Schema.String,
     resourceType: Schema.String,
     status: Schema.String,
-    downstream: Schema.Array(Schema.String),
   }),
 );
+
+const isActionHead = Schema.is(
+  Schema.Struct({
+    kind: Schema.Literal("action"),
+    logicalId: Schema.String,
+    actionType: Schema.String,
+    status: Schema.String,
+  }),
+);
+
+/**
+ * The fields of an Alchemy state row that every row has, or null for a row without them. A
+ * resource's row is as in `alchemy/State/ResourceState`. An action's row, as in
+ * `alchemy/State/ActionState`, has `kind: "action"` and its type in `actionType`, which reads as
+ * its `resourceType` here.
+ */
+export function rowHead(state: unknown) {
+  if (isResourceHead(state)) {
+    return { logicalId: state.logicalId, resourceType: state.resourceType, status: state.status };
+  }
+  if (isActionHead(state)) {
+    return { logicalId: state.logicalId, resourceType: state.actionType, status: state.status };
+  }
+  return null;
+}
+
+/** `downstream` lists the fqns of the rows that depend on a row. */
+const hasDownstream = Schema.is(Schema.Struct({ downstream: Schema.Array(Schema.String) }));
 
 /** Categories of the resources that get a box. Each other row belongs to the boxes it connects to. */
 const BOX_CATEGORIES = new Set<ResourceCategory>([
@@ -61,9 +83,12 @@ const BOX_CATEGORIES = new Set<ResourceCategory>([
 /** What Alchemy does with a resource when its stack is destroyed: `alchemy/RemovalPolicy`. */
 const REMOVAL_POLICIES = ["retain", "destroy", "protect"] as const;
 
-const SETTLED = new Set(["created", "updated"]);
+const SETTLED = new Set(["created", "updated", "ran"]);
 
-/** Whether `status` is one that Alchemy writes to a row after its last apply finished. */
+/**
+ * Whether `status` is one that Alchemy writes to a row after its last apply finished: `ran` is that
+ * of an action.
+ */
 export const isSettled = (status: string) => SETTLED.has(status);
 
 /**
@@ -81,13 +106,17 @@ export function namespaceOf(node: unknown): string[] {
 /**
  * What the diagram shows of a row. Alchemy state holds secrets in clear text, such as the value of
  * an `Alchemy.Random` or a plain text binding, so a row keeps only these fields and never its whole
- * `attr` or `props`. Null for a row without the fields of `isStateRow`, which no diagram shows.
+ * `attr` or `props`, nor the input or output of an action. `attr`, `props`, `bindings` and
+ * `namespace` are read field by field, because their shape depends on the resource type. Null for a
+ * row without the fields of `rowHead` and a `downstream`, which no diagram shows.
  */
 export function readStateRow({ fqn, state }: StateRow) {
-  if (!isStateRow(state)) {
+  const head = rowHead(state);
+  if (head === null || !hasDownstream(state)) {
     return null;
   }
-  const { logicalId, resourceType, status, downstream } = state;
+  const { logicalId, resourceType, status } = head;
+  const { downstream } = state;
   const record = asRecord(state);
   const attr = asRecord(record["attr"]);
   const props = asRecord(record["props"]);
@@ -169,7 +198,7 @@ export interface BoxBinding extends Omit<WorkerBinding, "match"> {
 }
 
 /** `from` uses or depends on `to`. */
-export interface DiagramLine {
+interface DiagramLine {
   from: DiagramBox;
   to: DiagramBox;
   labels: string[];
@@ -295,53 +324,6 @@ export function stageDiagramFromRows(rows: readonly DiagramRow[]) {
 }
 
 export type StageDiagram = ReturnType<typeof stageDiagramFromRows>;
-
-/** What a box says under its name: its type name, its qualifier, then what starts it, in words. */
-export const boxSubtitle = (box: DiagramBox) =>
-  [box.typeName, box.qualifier, ...box.schedules].filter((part) => part !== null).join(", ");
-
-export interface StageTreeNode {
-  box: DiagramBox;
-  /** The labels of the line from the box above, such as the binding name `PRICES`. */
-  labels: string[];
-  /** The boxes that this box uses. A repeated node has none. */
-  children: StageTreeNode[];
-  /** The box shows earlier in the tree, with its children there. */
-  repeated: boolean;
-}
-
-/**
- * The boxes of a stage as a tree: each box under the box that uses it, from the boxes that no box
- * uses, in box order. A box that more than one box uses shows in full once, then by name. A box in
- * a loop of lines that no other box uses starts a tree of its own.
- */
-export function stageTree({ boxes, lines }: StageDiagram) {
-  const used = new Set(lines.map((line) => line.to));
-  const shown = new Set<DiagramBox>();
-  const node = (box: DiagramBox, labels: string[]): StageTreeNode => {
-    if (shown.has(box)) {
-      return { box, labels, children: [], repeated: true };
-    }
-    shown.add(box);
-    return {
-      box,
-      labels,
-      children: lines.filter((line) => line.from === box).map((line) => node(line.to, line.labels)),
-      repeated: false,
-    };
-  };
-  const roots = boxes.filter((box) => !used.has(box)).map((box) => node(box, []));
-  for (const box of boxes) {
-    if (!shown.has(box)) {
-      roots.push(node(box, []));
-    }
-  }
-  return roots;
-}
-
-/** A tree node's name with the labels of its line, such as `Prices (PRICES)`. */
-export const nodeTitle = ({ box, labels }: StageTreeNode) =>
-  labels.length === 0 ? box.name : `${box.name} (${labels.join(", ")})`;
 
 /** The rows as groups that are one box each, in row order: rows of one type with the same identity. */
 function boxGroups(rows: readonly DiagramRow[]) {

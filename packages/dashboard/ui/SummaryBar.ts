@@ -10,11 +10,11 @@ import { DashboardApi } from "./DashboardApi.ts";
 import { Icon } from "./Icon.ts";
 import { GetStage } from "./Queries.ts";
 
-export const SummaryBarMessage = UiSchema.TaggedEnum({
+const SummaryBarMessage = UiSchema.TaggedEnum({
   ClickedStacks: {},
 });
 
-export const SummaryBarEvents = UiSchema.TaggedEnum({
+const SummaryBarEvents = UiSchema.TaggedEnum({
   RequestedStacks: {},
 });
 

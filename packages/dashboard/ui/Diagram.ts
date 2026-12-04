@@ -32,6 +32,7 @@ import {
   boxTypeText,
   curveBetween,
   layoutDiagram,
+  ownValue,
   schedulesText,
   type DiagramLayout,
 } from "./Layout.ts";
@@ -39,8 +40,8 @@ import { GetStage } from "./Queries.ts";
 
 /**
  * The statuses that Alchemy writes to a row while a deploy works on it, before the one it writes
- * when it is done: those of `alchemy/State/ResourceState`. `replaced` waits for the old resource to
- * be deleted.
+ * when it is done: those of `alchemy/State/ResourceState`, and `running` of an action. `replaced`
+ * waits for the old resource to be deleted.
  */
 export const IN_PROGRESS = new Set([
   "creating",
@@ -678,7 +679,7 @@ const DiagramContent = DiagramDef.fragment(
           ? []
           : [
               h.div
-                .key(`box:${box.id}:${shown[box.id] ?? ""}`)
+                .key(`box:${box.id}:${ownValue(shown, box.id) ?? ""}`)
                 .attr("data-box", "")
                 .class(
                   "absolute transition-opacity",
@@ -840,7 +841,7 @@ export const DiagramNoDeps = DiagramDef.make({
           pointerId,
           x,
           y,
-          start: changes?.[box] ?? { dx: 0, dy: 0, width: null, height: null },
+          start: ownValue(changes, box) ?? { dx: 0, dy: 0, width: null, height: null },
           size: { width: node.width, height: node.height },
           change: null,
         },
@@ -865,7 +866,7 @@ export const DiagramNoDeps = DiagramDef.make({
               width: within(BOX_WIDTHS, size.width + dx),
               height: within(BOX_HEIGHTS, size.height + dy),
             };
-      const known = drag.change ?? $.props.boxChanges?.[drag.box];
+      const known = drag.change ?? ownValue($.props.boxChanges, drag.box);
       if (
         known !== undefined &&
         known.dx === change.dx &&

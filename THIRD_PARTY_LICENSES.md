@@ -124,7 +124,7 @@ been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>
 
 The icon drawings in
 `packages/dashboard/src/internal/ResourceType/Icons.generated.ts` are copied
-from `lucide-react` 0.577.0.
+from `lucide` 0.577.0.
 
 Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part
 of Feather (MIT). All other copyright (c) for Lucide are held by Lucide

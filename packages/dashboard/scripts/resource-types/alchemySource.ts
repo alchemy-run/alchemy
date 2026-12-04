@@ -1,57 +1,43 @@
 import { posix } from "node:path";
-import { gunzipSync } from "node:zlib";
-import ts from "typescript";
-
-const decoder = new TextDecoder();
-
-function tarField(header: Uint8Array, start: number, length: number) {
-  const text = decoder.decode(header.subarray(start, start + length));
-  const end = text.indexOf("\0");
-  return end === -1 ? text : text.slice(0, end);
-}
-
-/**
- * The text of each file of alchemy-run/alchemy at the git `ref` whose path, without the archive's
- * top folder, `keep` accepts. GitHub serves the ref as one tar.gz, read here in memory.
- */
-export async function readAlchemySource(ref: string, keep: (path: string) => boolean) {
-  const response = await fetch(`https://codeload.github.com/alchemy-run/alchemy/tar.gz/${ref}`);
-  if (!response.ok) {
-    throw new Error(`GitHub answered ${response.status} for alchemy-run/alchemy at ${ref}`);
-  }
-  const tar = gunzipSync(new Uint8Array(await response.arrayBuffer()));
-  const files = new Map<string, string>();
-  let paxPath: string | undefined;
-  for (let offset = 0; offset + 512 <= tar.length;) {
-    const header = tar.subarray(offset, offset + 512);
-    if (header.every((byte) => byte === 0)) break;
-    const size = Number.parseInt(tarField(header, 124, 12), 8);
-    const type = tarField(header, 156, 1);
-    const body = tar.subarray(offset + 512, offset + 512 + size);
-    offset += 512 + Math.ceil(size / 512) * 512;
-    if (type === "x") {
-      paxPath = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(decoder.decode(body))?.[1];
-      continue;
-    }
-    const prefix = tarField(header, 345, 155);
-    const name = tarField(header, 0, 100);
-    const path = paxPath ?? (prefix === "" ? name : `${prefix}/${name}`);
-    paxPath = undefined;
-    if (type !== "0" && type !== "") continue;
-    const inner = path.slice(path.indexOf("/") + 1);
-    if (keep(inner)) files.set(inner, decoder.decode(body));
-  }
-  return files;
-}
+import {
+  type Argument,
+  type ArrayExpressionElement,
+  type ImportDeclaration,
+  type ImportSpecifier,
+  type ParamPattern,
+  parseSync,
+  type Program,
+  Visitor,
+} from "oxc-parser";
 
 /** TypeScript files of the provider packages, where every resource type is declared. */
 export const isPackageSource = (path: string) =>
   /^packages\/[^/]+\/src\/.+\.ts$/.test(path) && !path.endsWith(".d.ts");
 
+/** A parsed TypeScript file. */
+interface Source {
+  path: string;
+  text: string;
+  program: Program;
+}
+
+/** The named imports of a file, each with the module it comes from. */
+function* namedImports(source: Source): Generator<[ImportDeclaration, ImportSpecifier]> {
+  for (const statement of source.program.body) {
+    if (statement.type !== "ImportDeclaration") continue;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportSpecifier") yield [statement, specifier];
+    }
+  }
+}
+
+const importedName = ({ imported }: ImportSpecifier) =>
+  imported.type === "Identifier" ? imported.name : imported.value;
+
 /** Parsed TypeScript files by path, parsed on first use. */
 export class SourceFiles {
   readonly #texts: ReadonlyMap<string, string>;
-  readonly #parsed = new Map<string, ts.SourceFile>();
+  readonly #parsed = new Map<string, Source>();
 
   constructor(texts: ReadonlyMap<string, string>) {
     this.#texts = texts;
@@ -70,7 +56,10 @@ export class SourceFiles {
     if (cached !== undefined) return cached;
     const text = this.#texts.get(path);
     if (text === undefined) return undefined;
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    const parsed = parseSync(path, text);
+    const [error] = parsed.errors;
+    if (error !== undefined) throw new Error(`${path} does not parse: ${error.message}`);
+    const source = { path, text, program: parsed.program };
     this.#parsed.set(path, source);
     return source;
   }
@@ -79,50 +68,41 @@ export class SourceFiles {
    * The string an expression always has: a string literal, or a `const` of this file or one
    * imported from a relative path, followed through `as const`. Undefined for anything else.
    */
-  stringValue(expression: ts.Expression, source: ts.SourceFile): string | undefined {
-    if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
-      return expression.text;
+  stringValue(expression: Argument, source: Source): string | undefined {
+    if (expression.type === "Literal") {
+      return typeof expression.value === "string" ? expression.value : undefined;
     }
-    if (ts.isAsExpression(expression) || ts.isParenthesizedExpression(expression)) {
+    if (expression.type === "TemplateLiteral") {
+      return expression.expressions.length === 0
+        ? (expression.quasis[0]?.value.cooked ?? undefined)
+        : undefined;
+    }
+    if (expression.type === "TSAsExpression" || expression.type === "ParenthesizedExpression") {
       return this.stringValue(expression.expression, source);
     }
-    if (!ts.isIdentifier(expression)) return undefined;
-    return this.#constantValue(expression.text, source, new Set());
+    if (expression.type !== "Identifier") return undefined;
+    return this.#constantValue(expression.name, source, new Set());
   }
 
-  #constantValue(name: string, source: ts.SourceFile, seen: Set<string>): string | undefined {
-    const key = `${source.fileName}#${name}`;
+  #constantValue(name: string, source: Source, seen: Set<string>): string | undefined {
+    const key = `${source.path}#${name}`;
     if (seen.has(key)) return undefined;
     seen.add(key);
-    for (const statement of source.statements) {
-      if (ts.isVariableStatement(statement)) {
-        if (!(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
-        for (const declaration of statement.declarationList.declarations) {
-          if (
-            ts.isIdentifier(declaration.name) &&
-            declaration.name.text === name &&
-            declaration.initializer !== undefined
-          ) {
-            return this.stringValue(declaration.initializer, source);
-          }
+    for (const statement of source.program.body) {
+      const declaration =
+        statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+      if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue;
+      for (const { id, init } of declaration.declarations) {
+        if (id.type === "Identifier" && id.name === name && init !== null) {
+          return this.stringValue(init, source);
         }
       }
-      if (
-        ts.isImportDeclaration(statement) &&
-        ts.isStringLiteral(statement.moduleSpecifier) &&
-        statement.moduleSpecifier.text.startsWith(".") &&
-        statement.importClause?.namedBindings !== undefined &&
-        ts.isNamedImports(statement.importClause.namedBindings)
-      ) {
-        for (const element of statement.importClause.namedBindings.elements) {
-          if (element.name.text !== name) continue;
-          const target = this.get(
-            posix.join(posix.dirname(source.fileName), statement.moduleSpecifier.text),
-          );
-          if (target === undefined) return undefined;
-          return this.#constantValue(element.propertyName?.text ?? name, target, seen);
-        }
-      }
+    }
+    for (const [statement, specifier] of namedImports(source)) {
+      if (specifier.local.name !== name || !statement.source.value.startsWith(".")) continue;
+      const target = this.get(posix.join(posix.dirname(source.path), statement.source.value));
+      if (target === undefined) return undefined;
+      return this.#constantValue(importedName(specifier), target, seen);
     }
     return undefined;
   }
@@ -135,24 +115,17 @@ const constructorModules =
  * Local names this file gives to Alchemy's `Resource` and `Platform`, the two functions that
  * declare a resource type. Bindings, actions and policies have their own constructors.
  */
-function resourceConstructors(source: ts.SourceFile) {
+function resourceConstructors(source: Source) {
   const names = new Set<string>();
-  for (const statement of source.statements) {
+  for (const [statement, specifier] of namedImports(source)) {
+    const imported = importedName(specifier);
     if (
-      !ts.isImportDeclaration(statement) ||
-      !ts.isStringLiteral(statement.moduleSpecifier) ||
-      !constructorModules.test(statement.moduleSpecifier.text) ||
-      statement.importClause?.isTypeOnly ||
-      statement.importClause?.namedBindings === undefined ||
-      !ts.isNamedImports(statement.importClause.namedBindings)
+      constructorModules.test(statement.source.value) &&
+      statement.importKind !== "type" &&
+      specifier.importKind !== "type" &&
+      (imported === "Resource" || imported === "Platform")
     ) {
-      continue;
-    }
-    for (const element of statement.importClause.namedBindings.elements) {
-      const imported = element.propertyName?.text ?? element.name.text;
-      if (!element.isTypeOnly && (imported === "Resource" || imported === "Platform")) {
-        names.add(element.name.text);
-      }
+      names.add(specifier.local.name);
     }
   }
   return names;
@@ -168,52 +141,60 @@ interface Factory {
   index: number;
 }
 
+/** A function around a call: its parameters, and its name when a top-level variable holds it. */
+interface Enclosing {
+  params: ReadonlyArray<ParamPattern>;
+  name: string | undefined;
+}
+
+/** The names of the top-level variables of a file by the function each one holds. */
+function topLevelFunctions(program: Program) {
+  const names = new Map<object, string>();
+  for (const statement of program.body) {
+    const declaration =
+      statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+    if (declaration?.type !== "VariableDeclaration") continue;
+    for (const { id, init } of declaration.declarations) {
+      if (id.type === "Identifier" && init !== null) names.set(init, id.name);
+    }
+  }
+  return names;
+}
+
 /** The factory a type argument is a parameter of, when that argument is one. */
-function factoryOf(argument: ts.Expression, path: string): Factory | undefined {
-  if (!ts.isIdentifier(argument)) return undefined;
-  for (let node: ts.Node = argument; !ts.isSourceFile(node); node = node.parent) {
-    if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) continue;
-    const index = node.parameters.findIndex(
-      (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === argument.text,
+function factoryOf(
+  argument: Argument,
+  path: string,
+  enclosing: ReadonlyArray<Enclosing>,
+): Factory | undefined {
+  if (argument.type !== "Identifier") return undefined;
+  for (const { params, name } of enclosing.toReversed()) {
+    const index = params.findIndex(
+      (parameter) => parameter.type === "Identifier" && parameter.name === argument.name,
     );
     if (index === -1) continue;
-    const declaration = node.parent;
-    if (
-      ts.isVariableDeclaration(declaration) &&
-      ts.isIdentifier(declaration.name) &&
-      ts.isSourceFile(declaration.parent.parent.parent)
-    ) {
-      return { path, name: declaration.name.text, index };
-    }
-    return undefined;
+    return name === undefined ? undefined : { path, name, index };
   }
   return undefined;
 }
 
 /** Local names of `factory` in `source`: its own name, or a named import of its file. */
-function factoryNames(factory: Factory, source: ts.SourceFile) {
+function factoryNames(factory: Factory, source: Source) {
   const names = new Set<string>();
-  if (source.fileName === factory.path) names.add(factory.name);
-  for (const statement of source.statements) {
+  if (source.path === factory.path) names.add(factory.name);
+  for (const [statement, specifier] of namedImports(source)) {
     if (
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      posix.join(posix.dirname(source.fileName), statement.moduleSpecifier.text) === factory.path &&
-      statement.importClause?.namedBindings !== undefined &&
-      ts.isNamedImports(statement.importClause.namedBindings)
+      posix.join(posix.dirname(source.path), statement.source.value) === factory.path &&
+      importedName(specifier) === factory.name
     ) {
-      for (const element of statement.importClause.namedBindings.elements) {
-        if ((element.propertyName?.text ?? element.name.text) === factory.name) {
-          names.add(element.name.text);
-        }
-      }
+      names.add(specifier.local.name);
     }
   }
   return names;
 }
 
 /** A `Resource(...)` or `Platform(...)` call whose type is not a constant string. */
-export interface UnresolvedDeclaration {
+interface UnresolvedDeclaration {
   path: string;
   text: string;
 }
@@ -228,11 +209,7 @@ export function declaredResourceTypes(files: SourceFiles) {
   const unresolved: UnresolvedDeclaration[] = [];
   const factories: Factory[] = [];
   const paths = [...files.paths()].sort();
-  const scan = (
-    pattern: RegExp,
-    constructors: (source: ts.SourceFile) => Set<string>,
-    index: number,
-  ) => {
+  const scan = (pattern: RegExp, constructors: (source: Source) => Set<string>, index: number) => {
     for (const path of paths) {
       const text = files.text(path);
       if (text === undefined || !pattern.test(text)) continue;
@@ -240,41 +217,62 @@ export function declaredResourceTypes(files: SourceFiles) {
       if (source === undefined) continue;
       const names = constructors(source);
       if (names.size === 0) continue;
-      const add = (expression: ts.Expression) => {
+      const functionNames = topLevelFunctions(source.program);
+      // A method is no function expression of the language, so no factory.
+      const methods = new Set<object>();
+      const enclosing: Enclosing[] = [];
+      const enter = (node: { params: ReadonlyArray<ParamPattern> }) => {
+        if (!methods.has(node)) {
+          enclosing.push({ params: node.params, name: functionNames.get(node) });
+        }
+      };
+      const exit = (node: object) => {
+        if (!methods.has(node)) enclosing.pop();
+      };
+      const add = (expression: Argument | ArrayExpressionElement) => {
+        if (expression === null) return;
         const tag = files.stringValue(expression, source);
         if (tag !== undefined) {
           if (!tags.has(tag)) tags.set(tag, path);
           return;
         }
-        const factory = factoryOf(expression, path);
-        if (factory === undefined) unresolved.push({ path, text: expression.getText() });
-        else factories.push(factory);
+        const factory = factoryOf(expression, path, enclosing);
+        if (factory === undefined) {
+          unresolved.push({ path, text: text.slice(expression.start, expression.end) });
+        } else {
+          factories.push(factory);
+        }
       };
-      const visit = (node: ts.Node) => {
-        if (
-          ts.isCallExpression(node) &&
-          ts.isIdentifier(node.expression) &&
-          names.has(node.expression.text)
-        ) {
+      new Visitor({
+        MethodDefinition: (node) => methods.add(node.value),
+        Property: (node) => {
+          if (node.method || node.kind !== "init") methods.add(node.value);
+        },
+        ArrowFunctionExpression: enter,
+        "ArrowFunctionExpression:exit": exit,
+        FunctionExpression: enter,
+        "FunctionExpression:exit": exit,
+        CallExpression: (node) => {
+          if (node.callee.type !== "Identifier" || !names.has(node.callee.name)) return;
           const type = node.arguments[index];
           const options = node.arguments[index + 1];
           if (type !== undefined) add(type);
-          if (options !== undefined && ts.isObjectLiteralExpression(options)) {
-            for (const property of options.properties) {
-              if (
-                ts.isPropertyAssignment(property) &&
-                ts.isIdentifier(property.name) &&
-                property.name.text === "aliases" &&
-                ts.isArrayLiteralExpression(property.initializer)
-              ) {
-                property.initializer.elements.forEach(add);
-              }
+          if (options?.type !== "ObjectExpression") return;
+          for (const property of options.properties) {
+            if (
+              property.type === "Property" &&
+              !property.computed &&
+              !property.method &&
+              !property.shorthand &&
+              property.key.type === "Identifier" &&
+              property.key.name === "aliases" &&
+              property.value.type === "ArrayExpression"
+            ) {
+              property.value.elements.forEach(add);
             }
           }
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(source);
+        },
+      }).visit(source.program);
     }
   };
   scan(/\b(Resource|Platform)\b/, resourceConstructors, 0);

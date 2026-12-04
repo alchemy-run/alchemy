@@ -256,7 +256,7 @@ const readWait = ({ failures, quiet }: { failures: number; quiet: number }) =>
   failures > 0 ? Math.min(2000 * 2 ** failures, 30_000) : quiet < QUIET_READS ? 2000 : 10_000;
 
 /** The width of the layout: the carousel's scroll position tells a pane only with it. */
-export const TrackWidth = Mount.makeStream("TrackWidth", {}, (node: HTMLDivElement) =>
+const TrackWidth = Mount.makeStream("TrackWidth", {}, (node: HTMLDivElement) =>
   Stream.callback<number>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {

@@ -242,7 +242,7 @@ const TreeItem = StackListDef.fragment(
   },
 );
 
-export const StackListNoDeps = StackListDef.make({
+const StackListNoDeps = StackListDef.make({
   init: () => ({
     opening: null,
     started: false,

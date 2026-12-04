@@ -14,12 +14,12 @@ import { boxResources, boxTypeText } from "./Layout.ts";
 import { GetStage } from "./Queries.ts";
 import { boxHref } from "./Routes.ts";
 
-export const InspectorMessage = UiSchema.TaggedEnum({
+const InspectorMessage = UiSchema.TaggedEnum({
   ClickedClose: {},
   PressedEscape: {},
 });
 
-export const InspectorEvents = UiSchema.TaggedEnum({
+const InspectorEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
 });
 

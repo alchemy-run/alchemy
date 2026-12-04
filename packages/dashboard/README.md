@@ -202,15 +202,15 @@ holds, so a stack that installs it builds nothing.
 ## Resource types
 
 `src/internal/ResourceType/ResourceTypes.generated.ts` gives each resource type its name, a
-[Lucide](https://lucide.dev) icon, a colour and a category. A type with no entry shows with the
-segments of its tag after the provider as its name, and the `box` icon.
+[Lucide](https://lucide.dev) icon and a category. A type with no entry shows with the segments of
+its tag after the provider as its name, and the `box` icon.
 
 `pnpm resource-types:check` lists each type that a `Resource(...)` or `Platform(...)` call in
 `packages/*/src` declares and that has no entry. It is no part of the tests.
 
 For each such type, add an entry to `scripts/resource-types/resourceTypes.input.ts`: a name, a
-Lucide icon, a colour and a category, one entry per line, or its tag in `defaultResourceTypes` to
-use the default. Then run `pnpm resource-types:generate`, which also reads from GitHub the entries
-of [pull request #1441](https://github.com/alchemy-run/alchemy/pull/1441) by David J. Felix, where
-the map started. `scripts/resource-types/resourceTypes.haiku.input.ts` holds the entries that Claude
-Haiku picked.
+Lucide icon and a category, one entry per line, or its tag in `defaultResourceTypes` to use the
+default. Then run `pnpm resource-types:generate`, which writes the generated file from that list
+and the icon drawings from the `lucide` package.
+
+The first entries are based on the data of pull request #1441 by David J. Felix.

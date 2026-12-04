@@ -17,14 +17,17 @@ export const MOCK_TOKEN = "mock-state-store-token";
 type Handler = (request: Request) => Promise<Response>;
 
 /** The client of the store that `handler` serves, with the mock token. A thrown error fails a request. */
-export const storeClient = (handler: Handler) =>
+export const storeClient = (
+  handler: Handler,
+  token: Effect.Effect<Redacted.Redacted<string>> = Effect.succeed(Redacted.make(MOCK_TOKEN)),
+) =>
   stateStoreClient({
     fetch: (request) =>
       HttpClientRequest.toWeb(request).pipe(
         Effect.flatMap((web) => Effect.tryPromise(() => handler(web))),
         Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
       ),
-    token: Effect.succeed(Redacted.make(MOCK_TOKEN)),
+    token,
   });
 
 /** A gate that lets everyone in as `person`, with the sign-out address `signOut`. */

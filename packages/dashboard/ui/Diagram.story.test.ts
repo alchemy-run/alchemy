@@ -17,7 +17,7 @@ import {
 import type { StackBoxChanges } from "../src/internal/UiStateSchema.ts";
 import { DiagramEvents, DiagramMessage, DiagramNoDeps, TrackCanvas } from "./Diagram.ts";
 import { InspectorNoDeps } from "./Inspector.ts";
-import { layoutDiagram } from "./Layout.ts";
+import { arrangeDiagram, layoutDiagram } from "./Layout.ts";
 import { SummaryBarNoDeps } from "./SummaryBar.ts";
 
 const stageOf = (rows: ReadonlyArray<{ fqn: string }>) =>
@@ -76,6 +76,23 @@ describe("what a stage shows", () => {
         { labels: ["CONVEX_SITE_URL"], arrow: "end", back: true },
         { labels: ["MAIL_WORKER_URL"], arrow: "end", back: false },
       ],
+    );
+  });
+
+  it("moves a box named constructor only by a change of its own", () => {
+    const row = {
+      fqn: "constructor",
+      logicalId: "constructor",
+      resourceType: "Cloudflare.Worker",
+      status: "created",
+      downstream: [],
+    };
+    const layout = layoutDiagram(stageOf([row]).diagram);
+    assert.deepStrictEqual(arrangeDiagram(layout, {}).placed, layout.placed);
+    const change = { dx: 10, dy: 0, width: null, height: null };
+    assert.deepStrictEqual(
+      arrangeDiagram(layout, { constructor: change }).placed.map(({ x }) => x),
+      layout.placed.map(({ x }) => x + 10),
     );
   });
 

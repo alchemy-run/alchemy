@@ -41,7 +41,7 @@ async function withApi<A, E>(
   return { exit, paths };
 }
 
-const failureOf = async (answer: () => Promise<Response>) => {
+const failureOf = async (answer: (request: Request) => Promise<Response>) => {
   const { exit } = await withApi(answer, (api) => Effect.flip(api.stacks));
   return exit._tag === "Success" ? exit.value.message : "succeeded";
 };
@@ -71,6 +71,15 @@ describe("the UI's API client", () => {
         async () => new Response(refused.body, { status: 502, headers: refused.headers }),
       ),
     ).toMatch(/refused the dashboard's token \(401\)/);
+  });
+
+  it("gives the router's message without a number when the store gave no status", async () => {
+    const down = storeClient(async () => {
+      throw new TypeError("down");
+    });
+    expect(await failureOf((request) => serveDashboard(request, down))).toBe(
+      "The state store request failed",
+    );
   });
 
   it("reads a large stage in batches through the router, then again with 304s until a row changes", async () => {

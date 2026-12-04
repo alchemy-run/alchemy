@@ -25,7 +25,11 @@ export class ApiError extends Schema.TaggedError<ApiError>()("ApiError", {
   message: Schema.String,
 }) {}
 
-const ErrorBody = Schema.Struct({ error: Schema.String, status: Schema.optional(Schema.Number) });
+/** The router's `status` is the store's, and null when the store gave none. */
+const ErrorBody = Schema.Struct({
+  error: Schema.String,
+  status: Schema.Number.pipe(Schema.NullOr, Schema.optional),
+});
 const readErrorBody = Schema.decodeUnknownOption(ErrorBody);
 
 /** The text of a failed answer: the router's `error`, and the store's status when it gave one. */
@@ -38,7 +42,7 @@ function failure(status: number, body: Option.Option<unknown>) {
   if (upstream === 401) {
     return "The state store refused the dashboard's token (401). Check the token secret's name.";
   }
-  return `${error.value.error}${upstream === undefined ? "" : ` (${upstream})`}`;
+  return `${error.value.error}${upstream === undefined || upstream === null ? "" : ` (${upstream})`}`;
 }
 
 /** A decoded answer, with its `ETag` when it has one. */

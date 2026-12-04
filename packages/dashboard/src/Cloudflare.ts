@@ -12,6 +12,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { accessTokenGate } from "./internal/AccessJwt.ts";
 import { stateStoreClient } from "./internal/StateStore.ts";
@@ -48,7 +49,14 @@ export const CloudflareStateStore = (
       // The bindings read the Worker's env, which a request has; RuntimeContext only marks that.
       return stateStoreClient({
         fetch: (request) => fetch(request).pipe(Effect.provide(RuntimeContext.phantom)),
-        token: token.get().pipe(Effect.provide(RuntimeContext.phantom)),
+        // A Secrets Store read fails now and then. The retry is that of the store's own Worker,
+        // `retrySecretRead` in `StateStore/Store.ts`, a module that this Worker cannot import.
+        token: token.get().pipe(
+          Effect.retry({
+            schedule: Schedule.max([Schedule.exponential("100 millis"), Schedule.recurs(3)]),
+          }),
+          Effect.provide(RuntimeContext.phantom),
+        ),
       });
     }),
   ).pipe(
@@ -59,18 +67,20 @@ export const CloudflareStateStore = (
 
 /**
  * A `Gate` that lets in only a request with a valid Cloudflare Access token of the Worker's own Access
- * application, the one of its `access` prop. Every other request is refused, also in the first seconds
- * after a deploy, before the application is in front of the Worker.
+ * application, the one of its `access` prop. In the seconds after a first deploy, before the
+ * application is in front of the Worker, `/api/*` answers 403 and no data; the static page itself
+ * answers 200.
  *
  * The Worker checks the token itself: Cloudflare does not give `ctx.access` to a Worker with static
- * assets. Alchemy names the application of the `access` prop `<Worker>/Access`; its audience is bound
- * to the Worker as `CLOUDFLARE_ACCESS_AUD`. Its sign-out is the Access logout on the Worker's own host.
+ * assets. Alchemy declares the application of the `access` prop as `Access` in the Worker's own
+ * namespace, so its full name is the Worker's with `/Access`; its audience is bound to the Worker as
+ * `CLOUDFLARE_ACCESS_AUD`. Its sign-out is the Access logout on the Worker's own host.
  */
 export const AccessGate = Layer.effect(
   Gate,
   Effect.gen(function* () {
     const worker = yield* Cloudflare.Worker;
-    const application = yield* Cloudflare.Access.Application.ref(`${worker.LogicalId}/Access`);
+    const application = yield* Cloudflare.Access.Application.ref(`${worker.FQN}/Access`);
     return accessTokenGate(yield* Output.named(application.aud, "CLOUDFLARE_ACCESS_AUD"));
   }),
 );

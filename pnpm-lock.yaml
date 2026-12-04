@@ -9947,15 +9947,12 @@ importers:
       lucide:
         specifier: 0.577.0
         version: 0.577.0
-      lucide-react:
-        specifier: 0.577.0
-        version: 0.577.0(react@19.3.1)
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.3
-      typescript:
-        specifier: catalog:typescript-classic
-        version: 6.0.3
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -28173,11 +28170,6 @@ packages:
 
   lucide-react@0.555.0:
     resolution: {integrity: sha512-D8FvHUGbxWBRQM90NZeIyhAvkFfsh3u9ekrMvJ30Z6gnpBHS6HC6ldLg7tL45hwiIz/u66eKDtdA23gwwGsAHA==}
-    peerDependencies:
-      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
-
-  lucide-react@0.577.0:
-    resolution: {integrity: sha512-4LjoFv2eEPwYDPg/CUdBJQSDfPyzXCRrVW1X7jrx/trgxnxkHFjnVZINbzvzxjN70dxychOfg+FTYwBiS3pQ5A==}
     peerDependencies:
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
@@ -50100,10 +50092,6 @@ snapshots:
   lru_map@0.4.1: {}
 
   lucide-react@0.555.0(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-
-  lucide-react@0.577.0(react@19.3.1):
     dependencies:
       react: 19.3.1
 

@@ -7,13 +7,7 @@ import {
   libraryStage,
   mailStage,
 } from "../dev/Fixtures.ts";
-import {
-  boxSubtitle,
-  stageDiagram,
-  stageTree,
-  type StageDiagram,
-  type StageTreeNode,
-} from "../src/internal/Stack/StackDiagram.ts";
+import { stageDiagram, type StageDiagram } from "../src/internal/Stack/StackDiagram.ts";
 
 const diagramOf = (rows: readonly { fqn: string }[]) =>
   stageDiagram(rows.map((row) => ({ fqn: row.fqn, state: row })));
@@ -21,7 +15,7 @@ const diagramOf = (rows: readonly { fqn: string }[]) =>
 /** A diagram as text: each box with its lines in the order it shows them, then each line. */
 const textOf = ({ boxes, lines }: StageDiagram) => [
   ...boxes.flatMap((box) => [
-    `[${box.name}] ${boxSubtitle(box)}`,
+    `[${box.name}] ${[box.typeName, box.qualifier, ...box.schedules].filter(Boolean).join(", ")}`,
     ...box.addresses.map(({ text, href }) => `  at ${text}${href === null ? " (no link)" : ""}`),
     ...box.providerNames.map((name) => `  named ${name}`),
     ...box.parts.map(({ label, items }) =>
@@ -102,28 +96,6 @@ it("draws a line for a binding, with its name unless the box says it, and none f
     "Reader -> SitePages (SITE)",
     "Ingest -> FetchState",
     "Ingest -> RawPages",
-  ]);
-  const names = (nodes: StageTreeNode[]): unknown[] =>
-    nodes.map((node) => [node.box.name, node.labels, node.repeated, names(node.children)]);
-  expect(names(stageTree(diagram))).toEqual([
-    [
-      "Ingest",
-      [],
-      false,
-      [
-        [
-          "Reader",
-          ["SITE NewPages"],
-          false,
-          [
-            ["Search", ["SEARCH"], false, []],
-            ["SitePages", ["SITE"], false, []],
-          ],
-        ],
-        ["FetchState", [], false, []],
-        ["RawPages", [], false, []],
-      ],
-    ],
   ]);
 });
 

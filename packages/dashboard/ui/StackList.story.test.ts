@@ -58,7 +58,7 @@ describe("StackList", () => {
         .loadFailed(
           "stages",
           { stack: "acme/fleet" },
-          new ApiError({ message: "The state store request failed" }),
+          ApiError.make({ message: "The state store request failed" }),
         )
         .send(StackListMessage.ClickedGroup({ group: "acme" }))
         .emitted(

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIXTURE_SECRETS, fleetStage } from "../dev/Fixtures.ts";
@@ -73,6 +74,28 @@ describe("alchemyDashboard", () => {
       });
     }
     expect(paths).toEqual(["/version", "/version"]);
+  });
+
+  it("reads the store's token once for a request, and again for the next request", async () => {
+    let reads = 0;
+    const sent: Request[] = [];
+    const state = storeClient(
+      async (toStore) => {
+        sent.push(toStore);
+        return mockStateStore()(toStore);
+      },
+      Effect.sync(() => {
+        reads++;
+        return Redacted.make(MOCK_TOKEN);
+      }),
+    );
+    const stage = "/api/stage?stack=acme%2Fplatform%2Fapi&stage=prod";
+    expect((await serveDashboard(request(stage), state)).status).toBe(200);
+    // The list of rows, the output and seven rows.
+    expect(sent.filter((toStore) => toStore.headers.has("authorization"))).toHaveLength(9);
+    expect(reads).toBe(1);
+    await serveDashboard(request(stage), state);
+    expect(reads).toBe(2);
   });
 
   it("reads at most 8 rows at once, in the order of the fqns", async () => {

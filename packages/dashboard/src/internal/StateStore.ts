@@ -8,13 +8,15 @@
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { AlchemyState, StateStoreError } from "../Services.ts";
 import { parseWithoutSecretValues } from "./Sanitize.ts";
 
 /** How the client sends a request: `fetch` of the service binding, or a stand-in in tests. */
-export type StateStoreFetch = (
+type StateStoreFetch = (
   request: HttpClientRequest.HttpClientRequest,
 ) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>;
 
@@ -76,10 +78,26 @@ export function stateStoreClient({
   const failed = (operation: string, status: number | null = null) =>
     new StateStoreError({ operation, status });
 
+  /**
+   * `token`, read once for each request that the dashboard serves: the store calls of a request
+   * find the read by the request in their context. Nothing keeps a token for a later request.
+   */
+  const tokens = new WeakMap<HttpServerRequest.HttpServerRequest, typeof token>();
+  const requestToken = Effect.gen(function* () {
+    const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
+    if (Option.isNone(request)) {
+      return yield* token;
+    }
+    const once = yield* Effect.cached(token);
+    const shared = tokens.get(request.value) ?? once;
+    tokens.set(request.value, shared);
+    return yield* shared;
+  });
+
   const read = Effect.fn(function* (operation: string, path: string, authorized = true) {
     let request = HttpClientRequest.get(`${ORIGIN}${path}`).pipe(HttpClientRequest.acceptJson);
     if (authorized) {
-      const bearer = yield* token.pipe(Effect.mapError(() => failed(operation)));
+      const bearer = yield* requestToken.pipe(Effect.mapError(() => failed(operation)));
       request = HttpClientRequest.bearerToken(request, bearer);
     }
     const response = yield* fetch(request).pipe(Effect.mapError(() => failed(operation)));

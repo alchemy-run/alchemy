@@ -12,7 +12,6 @@ export type IconNode = ReadonlyArray<
 export interface ResourceTypeUI {
   name: string;
   icon: IconNode;
-  color: string | undefined;
   category: ResourceCategory;
 }
 
@@ -26,8 +25,8 @@ const derivedName = (type: string) => type.split(".").slice(1).join(" ") || type
 export function resourceTypeUI(type: string): ResourceTypeUI {
   const entry = resourceTypes.get(type);
   if (entry === undefined || entry === "default") {
-    return { name: derivedName(type), icon: icons.box, color: undefined, category: "other" };
+    return { name: derivedName(type), icon: icons.box, category: "other" };
   }
-  const [name, icon, color, category] = entry;
-  return { name, icon: icons[icon], color, category };
+  const [name, icon, category] = entry;
+  return { name, icon: icons[icon], category };
 }

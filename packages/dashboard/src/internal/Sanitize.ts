@@ -9,6 +9,7 @@ import { isSecretValue, REDACTED, safeUrl, strings } from "./Stack/Json.ts";
 import {
   namespaceOf,
   readStateRow,
+  rowHead,
   stageDiagramFromRows,
   type DiagramBox,
   type DiagramPart,
@@ -59,15 +60,6 @@ export function stageOutput(output: unknown) {
   return { outputUrls: [...origins].sort((a, b) => a.localeCompare(b)) };
 }
 
-/** The fields that every summary reads from a state row itself. */
-const isRowHead = Schema.is(
-  Schema.Struct({
-    logicalId: Schema.String,
-    resourceType: Schema.String,
-    status: Schema.String,
-  }),
-);
-
 /** `parts` with each link that `safeUrl` keeps. */
 const safeParts = (parts: readonly DiagramPart[]) =>
   parts.map(({ label, items }) => ({
@@ -79,7 +71,7 @@ const safeParts = (parts: readonly DiagramPart[]) =>
 export function rowRecord(row: StateRow): RowRecord {
   const { fqn, state } = row;
   const record = isRecord(state) ? state : {};
-  const head = isRowHead(state) ? state : null;
+  const head = rowHead(state);
   const read = readStateRow(row);
   const dashboardHref = safeUrl(read?.dashboard?.href);
   return {

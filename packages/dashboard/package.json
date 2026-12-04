@@ -75,9 +75,8 @@
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "lucide": "0.577.0",
-    "lucide-react": "0.577.0",
+    "oxc-parser": "catalog:",
     "tailwindcss": "catalog:",
-    "typescript": "catalog:typescript-classic",
     "vite": "catalog:",
     "vitest": "catalog:"
   },
