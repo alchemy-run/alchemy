@@ -20,7 +20,7 @@ More: [Run processes on Pi](https://alchemy.run/ai/harnesses#run-processes-on-pi
 
 ## Host the model, then the process
 
-Host the model as any model is. Then give `AICloudflare.ProcessSessions` the prose of each process, provided with what a session runs on and the models it mentions. It gives back the same process, with one Durable Object for each session, named after its key. Do not write the object.
+Host the model as any model is. Then give `AICloudflare.DurableObjectSessions` the prose of each process, provided with what a session runs on and the models it mentions. It gives back the same process, with one Durable Object for each session, named after its key. Do not write the object.
 
 ```typescript
 // src/Worker.ts
@@ -34,7 +34,7 @@ const BoardLive = Board.layer(IssueWorkLive).pipe(
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
-const TriageSessions = AICloudflare.ProcessSessions(
+const TriageSessions = AICloudflare.DurableObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 
@@ -47,11 +47,11 @@ More: [Cloudflare](https://alchemy.run/ai/cloudflare#host-the-process), [One obj
 
 ## Host it on Rivet
 
-The process's Layer does not change. `AIRivet.ProcessSessions` (`@alchemy.run/ai/Rivet`) takes the class that holds the sessions, this file and the pool. Export it as default: the pool's nodes load it, and a caller imports it and provides it.
+The process's Layer does not change. `AIRivet.DurableObjectSessions` (`@alchemy.run/ai/Rivet`) takes the class that holds the sessions, this file and the pool. Export it as default: the pool's nodes load it, and a caller imports it and provides it.
 
 ```typescript
 // src/Sessions.ts
-export default AIRivet.ProcessSessions(
+export default AIRivet.DurableObjectSessions(
   "Sessions",
   { main: import.meta.url, pool: Default },
   TriageLive.pipe(Layer.provide(Harness)),
@@ -64,7 +64,7 @@ With a model, both share one host, written once below them:
 // src/Live.ts
 const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainRivet.layerDurableObjects()));
 
-const TriageSessions = AI.layerObjects(
+const TriageSessions = AI.ObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 
@@ -80,18 +80,18 @@ More: [Rivet](https://alchemy.run/ai/rivet).
 
 ## Host it on Effect Cluster
 
-The same two files with `AICluster.ProcessSessions` (`@alchemy.run/ai/EffectCluster`), and with a model, `DomainCluster.layerEntities()` on `Cluster.layerObjectHost`.
+The same two files with `AICluster.EntitySessions` (`@alchemy.run/ai/EffectCluster`), and with a model, `DomainCluster.layerEntities()` on `Cluster.layerObjectHost`.
 
 ```typescript
 // src/Sessions.ts
-export default AICluster.ProcessSessions(
+export default AICluster.EntitySessions(
   "Sessions",
   { main: import.meta.url, pool: Default },
   TriageLive.pipe(Layer.provide(Harness)),
 );
 ```
 
-Each session is an entity id on whichever runner holds its shard. Pi and OpenCode have no storage Layer for an entity: provide a harness of your own.
+Each session is an entity id on whichever runner holds its shard. On Pi, provide `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) to the harness: conversations live in Pi's tables in the cluster's Postgres (the Durable Object's SQLite on a `DurableObjectPool`) and follow its shard. OpenCode has no storage Layer for an entity: provide a harness of your own.
 
 More: [Effect Cluster](https://alchemy.run/ai/effect-cluster).
 
@@ -110,7 +110,7 @@ More: [Reach a session](https://alchemy.run/ai/hosting#reach-a-session).
 
 ## Run it in memory
 
-`Domain.InMemory` hosts the model in one process and `AI.layerInMemory` hosts the process beside it. `AI.scripted` plays a process in place of a model: it stores each message, runs your function as the turn, and stores its answer.
+`Domain.InMemory` hosts the model in one process and `AI.MemorySessions` hosts the process beside it. `AI.scripted` plays a process in place of a model: it stores each message, runs your function as the turn, and stores its answer.
 
 ```typescript
 const TriagePlayed = AI.scripted(
@@ -126,7 +126,7 @@ const TriagePlayed = AI.scripted(
 
 const BoardInMemory = Board.layer(IssueWorkLive).pipe(Layer.provide(Domain.InMemory));
 
-const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
 
 const Live = BoardInMemory.pipe(Layer.provideMerge(TriageInMemory));
 ```

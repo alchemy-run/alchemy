@@ -130,9 +130,11 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
   let again = false;
   const pass = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const jobs = yield* storage.list<CallbackJob>({ prefix: JOB_PREFIX });
+    // Due jobs run in order of when they are due, then by key, as Cloudflare's run.
+    const jobs = [...(yield* storage.list<CallbackJob>({ prefix: JOB_PREFIX })).entries()]
+      .filter(([, job]) => job.due <= now)
+      .sort(([a, x], [b, y]) => x.due - y.due || (a < b ? -1 : a > b ? 1 : 0));
     for (const [key, job] of jobs) {
-      if (job.due > now) continue;
       const handler = handlers.get(jobName(key));
       // Not registered by this code: keep it for code that registers it.
       if (handler === undefined) continue;

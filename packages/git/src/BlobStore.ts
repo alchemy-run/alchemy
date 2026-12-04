@@ -78,9 +78,11 @@ export interface BlobMultipart {
   readonly uploadPart: (
     partNumber: number,
     part: Uint8Array,
-  ) => Effect.Effect<UploadedPart, BlobStoreError>;
-  readonly complete: (parts: ReadonlyArray<UploadedPart>) => Effect.Effect<void, BlobStoreError>;
-  readonly abort: Effect.Effect<void, BlobStoreError>;
+  ) => Effect.Effect<UploadedPart, BlobStoreError, RuntimeContext>;
+  readonly complete: (
+    parts: ReadonlyArray<UploadedPart>,
+  ) => Effect.Effect<void, BlobStoreError, RuntimeContext>;
+  readonly abort: Effect.Effect<void, BlobStoreError, RuntimeContext>;
 }
 
 /** Sorts parts by number: stores validate the uniform-part rule against the list as given. */
