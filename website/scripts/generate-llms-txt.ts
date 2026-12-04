@@ -732,6 +732,7 @@ const SECTIONS: Section[] = [
         "ai/daytona",
         "ai/modal",
         "ai/archil",
+        "ai/cloudflare-containers",
         "ai/sandbox-gateway",
         "ai/custom-sandboxes",
         "ai/domain",
