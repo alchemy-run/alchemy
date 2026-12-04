@@ -32,6 +32,7 @@ import {
   type Dialect,
   type Query,
   quoted,
+  render,
   statements,
   type ValueType,
 } from "./SqlCompile.ts";
@@ -61,7 +62,7 @@ export class NotCompilable extends Data.TaggedError("NotCompilable")<{
  * ```
  */
 export const ddl = (ontology: Terms, dialect: Dialect): ReadonlyArray<string> =>
-  statements(compile(ontology, dialect));
+  statements(compile(ontology, dialect)).map((statement) => render(statement, dialect));
 
 /**
  * The query that lists a class's individuals, as rows of one column, `id`.
@@ -78,7 +79,7 @@ export const select = (
   dialect: Dialect,
 ): string | undefined => {
   const query = compile(ontology, dialect).members(toClass(expression));
-  return query === undefined || query.problems.length > 0 ? undefined : query.sql;
+  return query === undefined || query.problems.length > 0 ? undefined : render(query.sql, dialect);
 };
 
 /** A value as it comes back from a column, as the value that was stated. */
@@ -144,7 +145,7 @@ export const Store = <Name extends string>(
       const dialect = dialectOf(sql);
       if (dialect === undefined) {
         return yield* new NotCompilable({
-          message: `The ontology ${termOf(ontology).name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
+          message: `The ontology ${termOf(ontology).name} has a compiler for Postgres, MySQL and SQLite, and the SqlClient speaks none of them.`,
         });
       }
       const compiled = compile(ontology, dialect);
@@ -153,7 +154,7 @@ export const Store = <Name extends string>(
           message: `The ontology ${termOf(ontology).name} cannot be laid out in tables: ${compiled.problems.join("; ")}.`,
         });
       }
-      return yield* make(compiled, executorOf(sql), options.setup ?? true);
+      return yield* make(compiled, executorOf(sql, dialect), options.setup ?? true);
     }),
   );
 
@@ -184,6 +185,7 @@ export interface Keeping {
 export const dialectOf = (sql: SqlClient): Dialect | undefined =>
   sql.onDialectOrElse({
     pg: (): Dialect | undefined => "postgres",
+    mysql: (): Dialect | undefined => "mysql",
     sqlite: (): Dialect | undefined => "sqlite",
     orElse: (): Dialect | undefined => undefined,
   });
@@ -201,9 +203,11 @@ export interface Executor {
 }
 
 /** @internal */
-export const executorOf = (sql: SqlClient): Executor => ({
+export const executorOf = (sql: SqlClient, dialect: Dialect): Executor => ({
   run: (text) =>
-    sql.unsafe<Row>(text).pipe(Effect.mapError(failed(`The database refused: ${text}`))),
+    sql
+      .unsafe<Row>(render(text, dialect))
+      .pipe(Effect.mapError(failed(`The database refused: ${text}`))),
   transaction: (effect) =>
     sql
       .withTransaction(effect)
@@ -239,19 +243,33 @@ export const make = Effect.fn(function* (
         : Effect.gen(function* () {
             for (const statement of statements(compiled)) yield* run(statement);
             for (const table of compiled.tables) {
+              const named = `'${table.name.replaceAll("'", "''")}'`;
               const present =
                 dialect === "sqlite"
                   ? new Set(
-                      (yield* run(
-                        `SELECT name FROM pragma_table_info(${`'${table.name.replaceAll("'", "''")}'`})`,
-                      )).map((row) => String(row.name)),
+                      (yield* run(`SELECT name FROM pragma_table_info(${named})`)).map((row) =>
+                        String(row.name),
+                      ),
                     )
-                  : undefined;
+                  : dialect === "mysql"
+                    ? new Set(
+                        (yield* run(
+                          `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ${named}`,
+                        )).map((row) => String(row.name)),
+                      )
+                    : undefined;
               for (const column of table.columns) {
                 if (column.name === "_declared" || present?.has(column.name)) continue;
+                const indexed = table.indexed.includes(column.name);
                 yield* run(
-                  `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect)}`,
+                  `ALTER TABLE ${quoted(table.name)} ADD COLUMN ${dialect === "postgres" ? "IF NOT EXISTS " : ""}${quoted(column.name)} ${columnType(column.type, dialect, indexed)}`,
                 );
+                // MySQL's indexes are made with the table, which this column came after.
+                if (dialect === "mysql" && indexed) {
+                  yield* run(
+                    `CREATE INDEX ${quoted(`${table.name}_${column.name}`)} ON ${quoted(table.name)} (${quoted(column.name)})`,
+                  );
+                }
               }
             }
           }),
@@ -266,6 +284,16 @@ export const make = Effect.fn(function* (
         : Effect.succeed(made.sql);
     });
 
+  // MySQL has no ON CONFLICT: a row whose key is taken is updated, or left as it is.
+  const orUpdate = (key: string, column: string, to?: string) =>
+    dialect === "mysql"
+      ? `ON DUPLICATE KEY UPDATE ${column} = ${to ?? `VALUES(${column})`}`
+      : `ON CONFLICT (${key}) DO UPDATE SET ${column} = ${to ?? `excluded.${column}`}`;
+  const orNothing = (key: string, column: string) =>
+    dialect === "mysql"
+      ? `ON DUPLICATE KEY UPDATE ${column} = ${column}`
+      : `ON CONFLICT (${key}) DO NOTHING`;
+
   const assert = Effect.fn(function* (property: NamedProperty, subject: unknown, value: unknown) {
     const storage = compiled.storageOf(property);
     if (storage._tag === "Column") {
@@ -273,7 +301,7 @@ export const make = Effect.fn(function* (
       const id = yield* literal(subject, storage.id);
       const v = yield* literal(value, storage.column.type);
       yield* run(
-        `INSERT INTO ${quoted(storage.table)} ("id", ${column}) VALUES (${id}, ${v}) ON CONFLICT ("id") DO UPDATE SET ${column} = excluded.${column}`,
+        `INSERT INTO ${quoted(storage.table)} ("id", ${column}) VALUES (${id}, ${v}) ${orUpdate(`"id"`, column)}`,
       );
       return;
     }
@@ -281,7 +309,7 @@ export const make = Effect.fn(function* (
     const s = yield* literal(subject, storage.table.subject);
     const v = yield* literal(value, storage.table.value);
     const insert = run(
-      `INSERT INTO ${table} (subject, value) VALUES (${s}, ${v}) ON CONFLICT (subject, value) DO NOTHING`,
+      `INSERT INTO ${table} (subject, value) VALUES (${s}, ${v}) ${orNothing("subject, value", "subject")}`,
     );
     // A functional property kept as pairs has one value: the new one replaces the rest.
     yield* property.characteristics.includes("Functional")
@@ -323,13 +351,13 @@ export const make = Effect.fn(function* (
       if (where._tag === "Kind") {
         yield* run(
           said
-            ? `INSERT INTO ${table} ("id", "_declared") VALUES (${id}, 1) ON CONFLICT ("id") DO UPDATE SET "_declared" = 1`
+            ? `INSERT INTO ${table} ("id", "_declared") VALUES (${id}, 1) ${orUpdate(`"id"`, `"_declared"`, "1")}`
             : `UPDATE ${table} SET "_declared" = 0 WHERE "id" = ${id}`,
         );
       } else {
         yield* run(
           said
-            ? `INSERT INTO ${table} ("id") VALUES (${id}) ON CONFLICT ("id") DO NOTHING`
+            ? `INSERT INTO ${table} ("id") VALUES (${id}) ${orNothing(`"id"`, `"id"`)}`
             : `DELETE FROM ${table} WHERE "id" = ${id}`,
         );
       }

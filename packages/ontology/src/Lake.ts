@@ -197,11 +197,22 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     boolean: columnType("boolean", dialect),
     text: columnType("string", dialect),
   };
+  // What a value is cast to, which MySQL names apart from a column's type.
+  const casts: Record<ValueType, string> =
+    dialect === "mysql"
+      ? { integer: "SIGNED", decimal: "DOUBLE", boolean: "SIGNED", string: "CHAR", json: "CHAR" }
+      : {
+          integer: types.integer,
+          decimal: types.decimal,
+          boolean: types.boolean,
+          string: types.text,
+          json: types.text,
+        };
 
   /** A row's subject, as the kind's id. */
   const subject = (alias: string, id: ValueType) =>
     id === "integer" || id === "decimal"
-      ? `CAST(${alias}."subject" AS ${types[id]})`
+      ? `CAST(${alias}."subject" AS ${casts[id]})`
       : `${alias}."subject"`;
   /** A row's value, as the property's range. */
   const value = (alias: string, type: ValueType) => `${alias}.${quoted(columnOf(type))}`;
@@ -271,7 +282,7 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     if (!isKind) {
       // A view's column needs a type, which a bare NULL does not have everywhere.
       return cls === undefined
-        ? `SELECT CAST(NULL AS ${columnType(id, dialect)}) AS id WHERE 1 = 0`
+        ? `SELECT CAST(NULL AS ${casts[id]}) AS id WHERE 1 = 0`
         : said(cls.name, id);
     }
     const columns = columnsOf.get(laid.name) ?? [];
@@ -303,6 +314,16 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
     const cast = (scalar: string) =>
       type === "string" || type === "json" ? scalar : `CAST(${scalar} AS ${types[type]})`;
     switch (dialect) {
+      case "mysql": {
+        const found = `JSON_EXTRACT(${json}, '$."${key.replaceAll('"', '\\"')}"')`;
+        return type === "json"
+          ? `CAST(${found} AS CHAR)`
+          : type === "boolean"
+            ? `CASE JSON_UNQUOTE(${found}) WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE END`
+            : type === "string"
+              ? `JSON_UNQUOTE(${found})`
+              : `CAST(JSON_UNQUOTE(${found}) AS ${casts[type]})`;
+      }
       case "sqlite":
         return `json_extract(${json}, '$.${key}')`;
       case "postgres":
@@ -414,19 +435,27 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
                 `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL)`,
               `CREATE INDEX IF NOT EXISTS ${quoted(`${table}_term_subject`)} ON ${facts} ("term", "subject", "seq")`,
             ]
-          : dialect === "clickhouse"
+          : dialect === "mysql"
             ? [
-                // A column of ClickHouse holds no null unless it says so.
-                `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
-                  `"text" Nullable(${types.text}), "integer" Nullable(${types.integer}), "decimal" Nullable(${types.decimal}), ` +
-                  `"boolean" Nullable(${types.boolean}), "seq" ${types.integer}, "at" ${types.integer}) ` +
-                  `ENGINE = MergeTree ORDER BY ("term", "subject", "seq")`,
-              ]
-            : [
-                `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${columnType("string", dialect, true)} NOT NULL, ` +
+                  `"subject" ${columnType("string", dialect, true)} NOT NULL, "op" ${columnType("string", dialect, true)} NOT NULL, ` +
                   `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
-                  `"seq" ${types.integer}, "at" ${types.integer})`,
-              ],
+                  `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL, ` +
+                  `INDEX ${quoted(`${table}_term_subject`)} ("term", "subject", "seq"))`,
+              ]
+            : dialect === "clickhouse"
+              ? [
+                  // A column of ClickHouse holds no null unless it says so.
+                  `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                    `"text" Nullable(${types.text}), "integer" Nullable(${types.integer}), "decimal" Nullable(${types.decimal}), ` +
+                    `"boolean" Nullable(${types.boolean}), "seq" ${types.integer}, "at" ${types.integer}) ` +
+                    `ENGINE = MergeTree ORDER BY ("term", "subject", "seq")`,
+                ]
+              : [
+                  `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                    `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
+                    `"seq" ${types.integer}, "at" ${types.integer})`,
+                ],
     views,
     createViews:
       dialect === "postgres" || dialect === "sqlite"
@@ -714,7 +743,7 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
       if (dialect === undefined) {
         return yield* new NotCompilable({
           message:
-            "A lake's table is made for Postgres and SQLite, and the SqlClient speaks neither.",
+            "A lake's table is made for Postgres, MySQL and SQLite, and the SqlClient speaks none of them.",
         });
       }
       const table = options.table ?? "facts";
@@ -729,16 +758,21 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
         options,
       );
       const setup = yield* Effect.cached(
-        Effect.forEach(createTable, (statement) => sql.unsafe(statement), { discard: true }).pipe(
-          Effect.mapError(refused),
-        ),
+        Effect.forEach(createTable, (statement) => sql.unsafe(render(statement, dialect)), {
+          discard: true,
+        }).pipe(Effect.mapError(refused)),
       );
       return {
         write: Effect.fn(function* (rows: ReadonlyArray<Row>) {
           yield* setup;
           for (const row of rows) {
             yield* sql
-              .unsafe(insert(options.from ?? quoted(table), dialect, row, String(row.seq)))
+              .unsafe(
+                render(
+                  insert(options.from ?? quoted(table), dialect, row, String(row.seq)),
+                  dialect,
+                ),
+              )
               .pipe(Effect.mapError(refused));
           }
         }),
@@ -749,7 +783,7 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
 /**
  * An ontology's store over a lake's layout in a SQL database: every write
  * appends a row, and every read is a query over the views. Its reads are
- * how an engine that speaks Postgres or SQLite reads a lake; its writes
+ * how an engine that speaks Postgres, MySQL or SQLite reads a lake; its writes
  * are for one writer at a time, as in a test.
  *
  * **Example:** The bank's statements, kept as they were made
@@ -777,10 +811,10 @@ export const Store = <Name extends string>(
       const dialect = dialectOf(sql);
       if (dialect === undefined) {
         return yield* new NotCompilable({
-          message: `The ontology ${termOf(ontology).name} has a compiler for Postgres and SQLite, and the SqlClient speaks neither.`,
+          message: `The ontology ${termOf(ontology).name} has a compiler for Postgres, MySQL and SQLite, and the SqlClient speaks none of them.`,
         });
       }
-      return yield* over(ontology, dialect, executorOf(sql), options);
+      return yield* over(ontology, dialect, executorOf(sql, dialect), options);
     }),
   );
 

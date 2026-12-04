@@ -5,6 +5,7 @@ import * as OntologySql from "@alchemy.run/ontology/Sql";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { LibsqlClient } from "@effect/sql-libsql";
+import { MysqlClient } from "@effect/sql-mysql2";
 import { PgClient } from "@effect/sql-pg";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -182,5 +183,95 @@ describe("Ontology in Postgres", { tags: ["provider:docker", "local"] }, () => {
         yield* stack.destroy();
       }),
     { timeout: 240_000 },
+  );
+});
+
+describe("Ontology in MySQL", { tags: ["provider:docker", "local"] }, () => {
+  it("writes names and text as MySQL reads them", () => {
+    const statements = OntologySql.ddl(Bank, "mysql");
+    expect(statements).toContain(
+      "CREATE TABLE IF NOT EXISTS `account` (`id` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL, " +
+        "`_declared` INTEGER NOT NULL DEFAULT 0, `balance` BIGINT, " +
+        "`held_by` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin, PRIMARY KEY (`id`), " +
+        "INDEX `account_held_by` (`held_by`))",
+    );
+    expect(statements.some((s) => s.startsWith("CREATE INDEX"))).toBe(false);
+  });
+
+  test.provider(
+    "answers every store case as the in-memory store does",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const db = yield* stack.deploy(
+          Docker.Container("MySQL", {
+            image: "mysql:8.4",
+            environment: { MYSQL_ROOT_PASSWORD: PASSWORD, MYSQL_DATABASE: "ontology" },
+            ports: [{ external: 0, internal: 3306 }],
+            start: true,
+          }),
+        );
+        const MySQL = MysqlClient.layer({
+          url: Redacted.make(`mysql://root:${PASSWORD}@127.0.0.1:${db.ports["3306/tcp"]}/ontology`),
+          maxConnections: 2,
+        });
+        // The image restarts the server once while it initializes the database.
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient;
+          yield* sql`SELECT 1`;
+        }).pipe(
+          Effect.provide(MySQL),
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 90 }),
+        );
+        // Each case starts with no facts: an empty database.
+        const reset = Effect.gen(function* () {
+          const sql = yield* SqlClient;
+          yield* sql.unsafe("DROP DATABASE ontology");
+          yield* sql.unsafe("CREATE DATABASE ontology");
+        }).pipe(Effect.provide(MySQL));
+        const failed: Array<string> = [];
+        for (const [name, run] of Object.entries(storeCases)) {
+          yield* reset;
+          const exit = yield* Effect.exit(
+            run((ontology) => OntologySql.Store(ontology).pipe(Layer.provide(MySQL))),
+          );
+          if (exit._tag === "Failure") failed.push(`${name}: ${String(exit.cause)}`);
+        }
+        // And with every statement kept as a row, the tables being views over them.
+        for (const [name, run] of Object.entries(storeCases)) {
+          yield* reset;
+          const exit = yield* Effect.exit(
+            run((ontology) => Lake.Store(ontology).pipe(Layer.provide(MySQL))),
+          );
+          if (exit._tag === "Failure") failed.push(`lake, ${name}: ${String(exit.cause)}`);
+        }
+        expect(failed).toEqual([]);
+
+        // A view, queried with nothing of the ontology. Text keeps its case and its backslashes.
+        yield* reset;
+        yield* Effect.gen(function* () {
+          const store = yield* Bank.Store;
+          const sql = yield* SqlClient;
+          yield* store.assert(Balance, account("a-1"), -20);
+          yield* store.assert(Balance, account("A-1"), 5);
+          yield* store.assert(Balance, account("a\\1"), -1);
+          expect(
+            sorted(
+              (yield* sql.unsafe<{ id: string }>("SELECT id FROM `overdrawn`")).map((r) => r.id),
+            ),
+          ).toEqual(["a-1", "a\\1"]);
+          expect(sorted(yield* store.members(Overdrawn))).toEqual(["a-1", "a\\1"]);
+          expect(yield* store.values(Balance, account("A-1"))).toEqual([5]);
+        }).pipe(Effect.provide(OntologySql.Store(Bank).pipe(Layer.provideMerge(MySQL))));
+
+        // An event kept in the lake is a view with a column per field.
+        yield* reset;
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient;
+          yield* eventCase("mysql", (statement) => sql.unsafe<Record<string, unknown>>(statement));
+        }).pipe(Effect.provide(MySQL));
+        yield* stack.destroy();
+      }),
+    { timeout: 300_000 },
   );
 });

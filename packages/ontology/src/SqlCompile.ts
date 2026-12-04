@@ -24,14 +24,15 @@ import {
 import type { Terms } from "./Vocabulary.ts";
 
 /**
- * The SQL dialects an ontology compiles to. `postgres` and `sqlite` keep
- * tables that are updated in place. The rest read a table that is only
+ * The SQL dialects an ontology compiles to. `postgres`, `mysql` and `sqlite`
+ * keep tables that are updated in place. The rest read a table that is only
  * appended to: `trino` is what Athena, Trino and Presto speak, and
  * `clickhouse`, `bigquery`, `redshift` and `snowflake` are those
  * warehouses' own.
  */
 export type Dialect =
   | "postgres"
+  | "mysql"
   | "sqlite"
   | "trino"
   | "clickhouse"
@@ -146,11 +147,13 @@ export const sqlName = (name: string): string =>
 export const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
 /** Whether a dialect follows a property to a fixpoint (`WITH RECURSIVE`). */
-const recurses = (dialect: Dialect): boolean => dialect === "postgres" || dialect === "sqlite";
+const recurses = (dialect: Dialect): boolean =>
+  dialect === "postgres" || dialect === "sqlite" || dialect === "mysql";
 
 /** A dialect's name, as its engine is called. */
 const nameOf: Record<Dialect, string> = {
   postgres: "Postgres",
+  mysql: "MySQL",
   sqlite: "SQLite",
   trino: "Trino",
   clickhouse: "ClickHouse",
@@ -159,9 +162,21 @@ const nameOf: Record<Dialect, string> = {
   snowflake: "Snowflake",
 };
 
-/** The SQL type of a column, per dialect. */
-export const columnType = (type: ValueType, dialect: Dialect): string => {
+/**
+ * The SQL type of a column, per dialect. `keyed` is a column of a key or an
+ * index, which MySQL makes only of a text with a longest length.
+ */
+export const columnType = (type: ValueType, dialect: Dialect, keyed = false): string => {
   switch (dialect) {
+    case "mysql":
+      // MySQL compares text without regard to case unless told to compare its bytes.
+      return type === "integer"
+        ? "BIGINT"
+        : type === "decimal"
+          ? "DOUBLE"
+          : type === "boolean"
+            ? "BOOLEAN"
+            : `${keyed ? "VARCHAR(255)" : "LONGTEXT"} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`;
     case "sqlite":
       return type === "integer" || type === "boolean"
         ? "INTEGER"
@@ -222,18 +237,21 @@ export const columnType = (type: ValueType, dialect: Dialect): string => {
 
 /**
  * A statement as a dialect writes it. The compiler quotes every name with
- * double quotes; BigQuery reads those as text, and quotes names with
- * backticks. `schema` is the dataset its tables and views are in.
+ * double quotes; BigQuery and MySQL read those as text, and quote names with
+ * backticks. `schema` is the dataset a BigQuery table or view is in.
  */
 export const render = (sql: string, dialect: Dialect, schema?: string): string => {
-  if (dialect !== "bigquery") return sql;
+  if (dialect !== "bigquery" && dialect !== "mysql") return sql;
+  const big = dialect === "bigquery";
   // A BigQuery view names the dataset of every table and view it reads.
   const within = schema === undefined ? undefined : `\`${schema.replaceAll("`", "")}\`.`;
   let out = "";
   let code = "";
   // BigQuery has no bare UNION: the kind that drops repeats is named.
   const flush = () => {
-    const united = code.replaceAll(/\bUNION\b(?!\s+(?:ALL|DISTINCT)\b)/g, "UNION DISTINCT");
+    const united = big
+      ? code.replaceAll(/\bUNION\b(?!\s+(?:ALL|DISTINCT)\b)/g, "UNION DISTINCT")
+      : code;
     out +=
       within === undefined
         ? united
@@ -251,6 +269,11 @@ export const render = (sql: string, dialect: Dialect, schema?: string): string =
       i++;
       while (i < sql.length && (sql[i] !== "'" || sql[i + 1] === "'")) i += sql[i] === "'" ? 2 : 1;
       flush();
+      if (!big) {
+        // MySQL reads a backslash in a text as an escape.
+        out += `'${sql.slice(start + 1, i).replaceAll("\\", "\\\\")}'`;
+        continue;
+      }
       // BigQuery escapes with a backslash, and takes no doubled quote or bare line break.
       out += `'${sql
         .slice(start + 1, i)
@@ -508,6 +531,9 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     }
   };
 
+  // MySQL's LENGTH counts bytes.
+  const lengthOf = dialect === "mysql" ? "CHAR_LENGTH" : "LENGTH";
+
   const dataCondition = (context: Context, schema: Schema.Top, of: string): string => {
     const range = dataRangeOf(schema);
     const type = typeOfSchema(schema);
@@ -533,9 +559,9 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
         case "maxExclusive":
           return `${of} < ${v}`;
         case "minLength":
-          return `LENGTH(${of}) >= ${v}`;
+          return `${lengthOf}(${of}) >= ${v}`;
         case "maxLength":
-          return `LENGTH(${of}) <= ${v}`;
+          return `${lengthOf}(${of}) <= ${v}`;
         case "pattern":
           context.problems.push(`the pattern ${value}`);
           return never;
@@ -905,17 +931,23 @@ export const statements = (compiled: Compiled): ReadonlyArray<string> => {
   for (const table of compiled.tables) {
     const columns = [
       ...table.key.map(
-        (column) => `${quoted(column.name)} ${columnType(column.type, dialect)} NOT NULL`,
+        (column) => `${quoted(column.name)} ${columnType(column.type, dialect, true)} NOT NULL`,
       ),
       ...table.columns.map((column) =>
         column.name === "_declared"
           ? `"_declared" INTEGER NOT NULL DEFAULT 0`
-          : `${quoted(column.name)} ${columnType(column.type, dialect)}`,
+          : `${quoted(column.name)} ${columnType(column.type, dialect, table.indexed.includes(column.name))}`,
       ),
       `PRIMARY KEY (${table.key.map((column) => quoted(column.name)).join(", ")})`,
+      // MySQL has no CREATE INDEX IF NOT EXISTS: its indexes are made with the table.
+      ...(dialect === "mysql"
+        ? table.indexed.map(
+            (column) => `INDEX ${quoted(`${table.name}_${column}`)} (${quoted(column)})`,
+          )
+        : []),
     ];
     out.push(`CREATE TABLE IF NOT EXISTS ${quoted(table.name)} (${columns.join(", ")})`);
-    for (const column of table.indexed) {
+    for (const column of dialect === "mysql" ? [] : table.indexed) {
       out.push(
         `CREATE INDEX IF NOT EXISTS ${quoted(`${table.name}_${column}`)} ON ${quoted(table.name)} (${quoted(column)})`,
       );
