@@ -13,6 +13,7 @@ import {
   type SessionState,
 } from "@alchemy.run/ai/Harness";
 import type { AnyModel } from "@alchemy.run/ai/Model";
+import { storedAs } from "@alchemy.run/ai/Process";
 import type {
   ConversationView,
   EntryId,
@@ -140,201 +141,207 @@ const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status
 export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<Storage>(
   "pi",
   (options) =>
-    Effect.map(
-      Effect.all([
-        Harness({
-          models: options.models as ReadonlyArray<AnyModel>,
-          tools: options.tools as ReadonlyArray<Listed>,
-          grants: options.grants,
-        }),
-        Effect.flatMap(Storage, (storage) => storage.instance),
-      ]),
-      ([harness, storage]): Engine => ({
-        values: storage.values ?? memoryValues(),
-        toolName: (tool) => (tool as { readonly toolName: string }).toolName,
-        session: (name, session): EngineSession => {
-          const found = harness.conversationByName(name).pipe(
-            Effect.map((conversation): Conversation | undefined => conversation),
-            Effect.catchTag("ConversationNotFound", () => Effect.succeed(undefined)),
-            Effect.mapError(failed),
-          );
-          const settings = {
-            tools: session.tools as ReadonlyArray<Enabled>,
-            instructions: session.instructions,
-          };
-          /** The conversation, made on its first message and kept in step with the process's prose. */
-          const conversationFor = (sent: SendOptions | undefined) =>
-            Effect.flatMap(found, (conversation) =>
-              conversation === undefined
-                ? harness
-                    .createConversation({
-                      name,
-                      ...settings,
-                      model: sent?.model ?? session.model,
+    Effect.flatMap(
+      Effect.flatMap(Storage, (storage) => storage.instance),
+      (storage) => {
+        const values = storage.values ?? memoryValues();
+        return Effect.map(
+          Harness({
+            models: options.models as ReadonlyArray<AnyModel>,
+            tools: options.tools as ReadonlyArray<Listed>,
+            // A model's middleware is answered with what each round's session acts as.
+            acting: (conversationId) => storedAs(values, conversationId),
+            grants: options.grants,
+          }),
+          (harness): Engine => ({
+            values,
+            toolName: (tool) => (tool as { readonly toolName: string }).toolName,
+            session: (name, session): EngineSession => {
+              const found = harness.conversationByName(name).pipe(
+                Effect.map((conversation): Conversation | undefined => conversation),
+                Effect.catchTag("ConversationNotFound", () => Effect.succeed(undefined)),
+                Effect.mapError(failed),
+              );
+              const settings = {
+                tools: session.tools as ReadonlyArray<Enabled>,
+                instructions: session.instructions,
+              };
+              /** The conversation, made on its first message and kept in step with the process's prose. */
+              const conversationFor = (sent: SendOptions | undefined) =>
+                Effect.flatMap(found, (conversation) =>
+                  conversation === undefined
+                    ? harness
+                        .createConversation({
+                          name,
+                          ...settings,
+                          model: sent?.model ?? session.model,
+                        })
+                        .pipe(Effect.mapError(failed))
+                    : conversation
+                        .configure({
+                          ...settings,
+                          ...(sent?.model === undefined ? {} : { model: sent.model }),
+                        })
+                        .pipe(Effect.mapError(failed), Effect.as(conversation)),
+                );
+              const submit = (
+                text: string,
+                sent: SendOptions | undefined,
+                whenBusy: "followUp" | "steer" = "followUp",
+              ) =>
+                Effect.flatMap(conversationFor(sent), (conversation) =>
+                  conversation
+                    .submit({
+                      type: "input",
+                      content: text,
+                      whenBusy,
+                      ...(sent?.requestId === undefined ? {} : { requestId: sent.requestId }),
                     })
-                    .pipe(Effect.mapError(failed))
-                : conversation
-                    .configure({
-                      ...settings,
-                      ...(sent?.model === undefined ? {} : { model: sent.model }),
-                    })
-                    .pipe(Effect.mapError(failed), Effect.as(conversation)),
-            );
-          const submit = (
-            text: string,
-            sent: SendOptions | undefined,
-            whenBusy: "followUp" | "steer" = "followUp",
-          ) =>
-            Effect.flatMap(conversationFor(sent), (conversation) =>
-              conversation
-                .submit({
-                  type: "input",
-                  content: text,
-                  whenBusy,
-                  ...(sent?.requestId === undefined ? {} : { requestId: sent.requestId }),
-                })
-                .pipe(
-                  Effect.mapError(failed),
-                  Effect.map((submission) => ({ conversation, submission })),
-                ),
-            );
-          const whenStarted = <A>(
-            use: (conversation: Conversation) => Effect.Effect<A, PiError, any>,
-            otherwise: A,
-          ) =>
-            Effect.flatMap(found, (conversation) =>
-              conversation === undefined
-                ? Effect.succeed(otherwise)
-                : Effect.mapError(use(conversation), failed),
-            );
-          return {
-            exists: Effect.map(found, (conversation) => conversation !== undefined),
-            // A tool call carries the conversation's id.
-            open: (opened) =>
-              Effect.map(conversationFor(opened), (conversation) => String(conversation.id)),
-            send: (text, sent) => Effect.asVoid(submit(text, sent)),
-            steer: (text, sent) => Effect.asVoid(submit(text, sent, "steer")),
-            withdraw: (id) =>
-              whenStarted(
-                (conversation) => conversation.withdraw(Number(id) as SubmissionId),
-                undefined,
-              ),
-            prompt: (text, sent) =>
-              Effect.gen(function* () {
-                const { conversation, submission } = yield* submit(text, sent);
-                yield* Effect.mapError(submission.wait, failed);
-                const { messages } = yield* Effect.mapError(conversation.context, failed);
-                const answer = messages.findLast((message) => message.role === "assistant");
-                return {
-                  text:
-                    answer?.role === "assistant"
-                      ? answer.content
-                          .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                          .join("")
-                      : "",
-                };
-              }),
-            // Pi's abort also withdraws what is queued.
-            interrupt: whenStarted((conversation) => conversation.abort(), undefined),
-            events: (options) =>
-              Stream.unwrap(
-                Effect.map(found, (conversation) => {
-                  if (conversation === undefined) {
-                    return Stream.make<[SessionEvent, SessionEvent]>(
-                      { type: "status", status: "idle", queued: [] },
-                      { type: "live", ...NOTHING },
-                    );
-                  }
-                  let seen = options?.after ?? 0;
-                  let last = "";
-                  // The first one is reported even when nothing is in flight.
-                  let lastLive = "";
-                  return conversation.watch({ from: (seen + 1) as EntryId }).pipe(
-                    Stream.mapEffect((view) =>
-                      Effect.gen(function* () {
-                        const events: Array<SessionEvent> = [];
-                        const status = statusOf(view);
-                        const key = JSON.stringify(status);
-                        // The first event is the status. After that a change of status
-                        // follows the items stored with it, so `idle` comes after the answer.
-                        const changed = key !== last;
-                        const first = last === "";
-                        if (first) events.push(status);
-                        last = key;
-                        // A window that starts past what the reader has is filled from storage.
-                        while (view.before !== undefined && view.before > seen) {
-                          const page = yield* conversation.entries({
-                            after: seen as EntryId,
-                            before: (view.before + 1) as EntryId,
-                            limit: 100,
-                          });
-                          if (page.length === 0) break;
-                          for (const entry of page) {
-                            for (const item of itemsOf(entry))
-                              events.push({ type: "item", ...item });
-                            seen = entry.id;
-                          }
-                        }
-                        for (const entry of view.entries) {
-                          if (entry.id <= seen) continue;
-                          for (const item of itemsOf(entry)) events.push({ type: "item", ...item });
-                          seen = entry.id;
-                        }
-                        // What is in flight follows the items stored with it, so an
-                        // answer is never shown twice: its item, then nothing live.
-                        const live = liveOf(view);
-                        const liveKey = JSON.stringify(live);
-                        if (liveKey !== lastLive) events.push({ type: "live", ...live });
-                        lastLive = liveKey;
-                        if (changed && !first) events.push(status);
-                        return events;
-                      }),
+                    .pipe(
+                      Effect.mapError(failed),
+                      Effect.map((submission) => ({ conversation, submission })),
                     ),
-                    Stream.flatMap((events) => Stream.fromIterable(events)),
-                    Stream.mapError(failed),
-                  );
-                }),
-              ),
-            state: whenStarted(
-              (conversation): Effect.Effect<SessionState, PiError, any> =>
-                Stream.runHead(conversation.watch({ min: 1 })).pipe(
-                  Effect.map((head): SessionState => {
-                    if (head._tag === "None") return { status: "idle", queued: [] };
-                    const { type: _, ...status } = statusOf(head.value);
-                    const live = liveOf(head.value);
-                    return { ...status, ...(inFlight(live) ? { live } : {}) };
-                  }),
-                ),
-              { status: "idle", queued: [] },
-            ),
-            history: (options) =>
-              whenStarted(
-                (conversation) =>
+                );
+              const whenStarted = <A>(
+                use: (conversation: Conversation) => Effect.Effect<A, PiError, any>,
+                otherwise: A,
+              ) =>
+                Effect.flatMap(found, (conversation) =>
+                  conversation === undefined
+                    ? Effect.succeed(otherwise)
+                    : Effect.mapError(use(conversation), failed),
+                );
+              return {
+                exists: Effect.map(found, (conversation) => conversation !== undefined),
+                // A tool call carries the conversation's id.
+                open: (opened) =>
+                  Effect.map(conversationFor(opened), (conversation) => String(conversation.id)),
+                send: (text, sent) => Effect.asVoid(submit(text, sent)),
+                steer: (text, sent) => Effect.asVoid(submit(text, sent, "steer")),
+                withdraw: (id) =>
+                  whenStarted(
+                    (conversation) => conversation.withdraw(Number(id) as SubmissionId),
+                    undefined,
+                  ),
+                prompt: (text, sent) =>
                   Effect.gen(function* () {
-                    const take = options?.take ?? 50;
-                    const descending = options?.order === "desc";
-                    const entries = yield* conversation.entries({
-                      limit: take,
-                      order: descending ? "descending" : "ascending",
-                      ...(options?.after === undefined
-                        ? {}
-                        : descending
-                          ? { before: options.after as EntryId }
-                          : { after: options.after as EntryId }),
-                    });
-                    const lastEntry = entries.at(-1);
+                    const { conversation, submission } = yield* submit(text, sent);
+                    yield* Effect.mapError(submission.wait, failed);
+                    const { messages } = yield* Effect.mapError(conversation.context, failed);
+                    const answer = messages.findLast((message) => message.role === "assistant");
                     return {
-                      items: entries.flatMap(itemsOf),
-                      ...(entries.length === take && lastEntry !== undefined
-                        ? { next: lastEntry.id as number }
-                        : {}),
+                      text:
+                        answer?.role === "assistant"
+                          ? answer.content
+                              .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                              .join("")
+                          : "",
                     };
                   }),
-                { items: [] },
-              ),
-            delete: Effect.mapError(harness.deleteConversation(name), failed),
-          };
-        },
-      }),
+                // Pi's abort also withdraws what is queued.
+                interrupt: whenStarted((conversation) => conversation.abort(), undefined),
+                events: (options) =>
+                  Stream.unwrap(
+                    Effect.map(found, (conversation) => {
+                      if (conversation === undefined) {
+                        return Stream.make<[SessionEvent, SessionEvent]>(
+                          { type: "status", status: "idle", queued: [] },
+                          { type: "live", ...NOTHING },
+                        );
+                      }
+                      let seen = options?.after ?? 0;
+                      let last = "";
+                      // The first one is reported even when nothing is in flight.
+                      let lastLive = "";
+                      return conversation.watch({ from: (seen + 1) as EntryId }).pipe(
+                        Stream.mapEffect((view) =>
+                          Effect.gen(function* () {
+                            const events: Array<SessionEvent> = [];
+                            const status = statusOf(view);
+                            const key = JSON.stringify(status);
+                            // The first event is the status. After that a change of status
+                            // follows the items stored with it, so `idle` comes after the answer.
+                            const changed = key !== last;
+                            const first = last === "";
+                            if (first) events.push(status);
+                            last = key;
+                            // A window that starts past what the reader has is filled from storage.
+                            while (view.before !== undefined && view.before > seen) {
+                              const page = yield* conversation.entries({
+                                after: seen as EntryId,
+                                before: (view.before + 1) as EntryId,
+                                limit: 100,
+                              });
+                              if (page.length === 0) break;
+                              for (const entry of page) {
+                                for (const item of itemsOf(entry))
+                                  events.push({ type: "item", ...item });
+                                seen = entry.id;
+                              }
+                            }
+                            for (const entry of view.entries) {
+                              if (entry.id <= seen) continue;
+                              for (const item of itemsOf(entry))
+                                events.push({ type: "item", ...item });
+                              seen = entry.id;
+                            }
+                            // What is in flight follows the items stored with it, so an
+                            // answer is never shown twice: its item, then nothing live.
+                            const live = liveOf(view);
+                            const liveKey = JSON.stringify(live);
+                            if (liveKey !== lastLive) events.push({ type: "live", ...live });
+                            lastLive = liveKey;
+                            if (changed && !first) events.push(status);
+                            return events;
+                          }),
+                        ),
+                        Stream.flatMap((events) => Stream.fromIterable(events)),
+                        Stream.mapError(failed),
+                      );
+                    }),
+                  ),
+                state: whenStarted(
+                  (conversation): Effect.Effect<SessionState, PiError, any> =>
+                    Stream.runHead(conversation.watch({ min: 1 })).pipe(
+                      Effect.map((head): SessionState => {
+                        if (head._tag === "None") return { status: "idle", queued: [] };
+                        const { type: _, ...status } = statusOf(head.value);
+                        const live = liveOf(head.value);
+                        return { ...status, ...(inFlight(live) ? { live } : {}) };
+                      }),
+                    ),
+                  { status: "idle", queued: [] },
+                ),
+                history: (options) =>
+                  whenStarted(
+                    (conversation) =>
+                      Effect.gen(function* () {
+                        const take = options?.take ?? 50;
+                        const descending = options?.order === "desc";
+                        const entries = yield* conversation.entries({
+                          limit: take,
+                          order: descending ? "descending" : "ascending",
+                          ...(options?.after === undefined
+                            ? {}
+                            : descending
+                              ? { before: options.after as EntryId }
+                              : { after: options.after as EntryId }),
+                        });
+                        const lastEntry = entries.at(-1);
+                        return {
+                          items: entries.flatMap(itemsOf),
+                          ...(entries.length === take && lastEntry !== undefined
+                            ? { next: lastEntry.id as number }
+                            : {}),
+                        };
+                      }),
+                    { items: [] },
+                  ),
+                delete: Effect.mapError(harness.deleteConversation(name), failed),
+              };
+            },
+          }),
+        );
+      },
     ),
 );

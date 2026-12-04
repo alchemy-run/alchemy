@@ -1,6 +1,7 @@
 import { BoundTypeId, isBound } from "alchemy/Binding";
 import { calling, framed, refer } from "alchemy/CapabilityGraph";
 import type { HttpEffect } from "alchemy/HttpEffect";
+import * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrant, type SandboxGrantable } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
@@ -18,11 +19,12 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { isCodeMode, type CodeModeConvention, type CodeModeGroup } from "./CodeMode.ts";
+import { CodeMode, isCodeMode, type CodeModeConvention, type CodeModeGroup } from "./CodeMode.ts";
 import {
   Harness,
   HarnessError,
   type Engine,
+  type EngineValues,
   type HistoryOptions,
   type Reply,
   type SendOptions,
@@ -30,18 +32,31 @@ import {
   type SessionPage,
 } from "./Harness.ts";
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
-import { isModel, type AnyModel, type ModelClass } from "./Model.ts";
+import {
+  around,
+  asSession,
+  type Checks,
+  failureWith,
+  needsAs,
+  type Provides,
+} from "./Middleware.ts";
+import { isModel, type AnyModel, type ModelClass, type ModelService } from "./Model.ts";
 import type { SandboxGrantEnv, Sandboxes } from "./Sandbox.ts";
 import type { SessionAction, SessionSocket, SessionState } from "./Session.ts";
 import {
+  isTool,
   isToolGroup,
   ownTool,
   ToolCall,
+  toolKind,
   type AnyTool,
+  type AnyToolClass,
+  type ToolHandler,
+  type ToolSpec,
   type InlineTool,
   type SandboxesFor,
   type ToolClass,
-  type ToolGroup,
+  ToolGroup,
   type ToolTagClass,
 } from "./Tool.ts";
 
@@ -81,10 +96,11 @@ export interface Mentionable<R = never, As = never> {
     readonly name: string;
     readonly tools: Effect.Effect<ReadonlyArray<AnyTool>, never, R>;
     /**
-     * Where the term's tools act as someone: what a session's `as` is, in
-     * a form that can be stored. A tool reads it back as `AI.Acting`.
+     * Whether the term's tools act as someone: each call then runs with the
+     * request context its session was started with in its fiber, for the
+     * term's own middleware to read where it runs them.
      */
-    readonly as?: (context: Context.Context<never>) => Effect.Effect<Stored>;
+    readonly acts?: boolean;
   };
   /** Phantom: what a session of a process that mentions the term must be started as. */
   readonly "~as"?: As;
@@ -92,13 +108,6 @@ export interface Mentionable<R = never, As = never> {
 
 /** What a session acts as, as it is stored. */
 export type Stored = Readonly<Record<string, unknown>>;
-
-/**
- * What the session a tool call belongs to acts as, as it was stored when
- * the session started. A term that needs it reads it here; the model
- * never sees it.
- */
-export class Acting extends Context.Service<Acting, { readonly as: Stored }>()("AI.Acting") {}
 
 const isMentionable = (u: unknown): u is Mentionable<unknown> =>
   (typeof u === "object" || typeof u === "function") && u !== null && MentionTypeId in u;
@@ -385,8 +394,8 @@ type ToolRequires<T> =
           ? Service
           : T extends ToolClass<any, any, any, infer Requires>
             ? Requires
-            : T extends InlineTool<any, any, infer Uses>
-              ? SandboxesFor<Uses>
+            : T extends InlineTool<any, infer Spec, infer Uses>
+              ? SandboxesFor<Uses> | Checks<Spec["middleware"]>
               : never;
 
 /** What running a process that mentions `M` requires. */
@@ -413,9 +422,17 @@ export type Acts<M> = M extends { readonly "~acts": infer As }
   ? As
   : M extends { readonly [MentionTypeId]: unknown; readonly "~as"?: infer As }
     ? Exclude<As, undefined>
-    : M extends () => infer Mentioned
-      ? Acts<Mentioned>
-      : never;
+    : M extends ModelClass<any, any, infer Ms>
+      ? Provides<Ms>
+      : M extends ToolGroup<infer Tools>
+        ? Acts<Tools[number]>
+        : M extends CodeModeGroup<infer Inner>
+          ? Acts<Inner[number]>
+          : M extends { readonly spec: { readonly middleware?: infer Ms } }
+            ? Provides<Ms>
+            : M extends () => infer Mentioned
+              ? Acts<Mentioned>
+              : never;
 
 /** The model sessions run on when nobody chose one. */
 export interface DefaultModel {
@@ -439,13 +456,16 @@ const DefaultModelKey = Context.Service<DefaultModel, { readonly model: AnyModel
  * ```
  */
 export const DefaultModel: Context.Service<DefaultModel, { readonly model: AnyModel }> &
-  (<Service>(model: ModelClass<Service, string>) => Layer.Layer<DefaultModel, never, Service>) =
-  Object.setPrototypeOf(function DefaultModel(model: AnyModel) {
-    return Layer.effect(
-      DefaultModelKey,
-      Effect.as(Effect.service(model as Context.Key<unknown, unknown>), { model }),
-    );
-  }, DefaultModelKey);
+  (<Service>(
+    model: ModelClass<Service, string, any>,
+  ) => Layer.Layer<DefaultModel, never, Service>) = Object.setPrototypeOf(function DefaultModel(
+  model: AnyModel,
+) {
+  return Layer.effect(
+    DefaultModelKey,
+    Effect.as(Effect.service(model as Context.Key<unknown, unknown>), { model }),
+  );
+}, DefaultModelKey);
 
 /** A process whose prose is on its class. Yielding it requires what the prose mentions. */
 export interface InlineProcess<Name extends string, R, As = never> extends Effect.Effect<
@@ -486,14 +506,29 @@ export interface ProcessTag<Service, Name extends string, As = never> extends Co
    * A mention may be a thunk, `${() => Board.LabelIssue}`, read when the
    * prose is first used. Write one when the mentioned module imports this
    * one, as a Domain model whose policy holds the process does.
+   *
+   * What the prose mentions may need a session to be started as no more
+   * than the process declares with `as`: a mention behind middleware that
+   * provides something else is a type error here.
    */
   toLayer(options: {
     /** When to follow or start this process: what another process's model reads to choose it. */
     readonly description: string;
   }): <const Refs extends ReadonlyArray<unknown>>(
-    strings: TemplateStringsArray,
+    strings: [Exclude<Acts<Refs[number]>, As>] extends [never]
+      ? TemplateStringsArray
+      : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
     ...refs: Refs
   ) => Layer.Layer<Service, never, Requires<Refs[number]> | Harness | DefaultModel>;
+}
+
+/**
+ * The prose of a process declared by name mentions something its sessions
+ * would have to be started as, which the declaration's `as` leaves out.
+ */
+export interface NotDeclaredAs<Missing> {
+  readonly "~error": "The prose mentions something behind middleware that provides a request context this process does not declare in `as`";
+  readonly missing: Missing;
 }
 
 /** Any process, structurally. */
@@ -536,9 +571,10 @@ export interface ProcessConstructor {
        */
       readonly description?: Description;
       /**
-       * What a session must be started as: the request context of the
-       * commands and views its prose may mention. Prose on the class works
-       * this out from what it mentions.
+       * What a session must be started as: the request context that the
+       * middleware of what its prose mentions provides. `toLayer` takes no
+       * prose that needs more. Prose on the class works this out from what
+       * it mentions.
        */
       readonly as?: ReadonlyArray<As>;
     },
@@ -590,13 +626,27 @@ type StartWith = {
   readonly [STORED]?: Stored;
 };
 
+/**
+ * What the session with this id (`AI.ToolCall`'s `conversationId`) was
+ * started as, read from where its harness keeps it. A harness reads it to
+ * run a model round through the model's middleware.
+ *
+ * @internal
+ */
+export const storedAs = (
+  values: EngineValues,
+  conversationId: string,
+): Effect.Effect<Stored | undefined, HarnessError, RuntimeContext> =>
+  Effect.map(values.get(`as:${conversationId}`), (stored) =>
+    stored === undefined ? undefined : (JSON.parse(stored) as Stored),
+  );
+
 /** What the session of the tool call being answered acts as. */
 const actingIn = (harness: Harness["Service"]) =>
   Effect.gen(function* () {
     const call = yield* ToolCall;
     const engine = yield* harness.open;
-    const stored = yield* engine.values.get(`as:${call.conversationId}`);
-    return (stored === undefined ? {} : JSON.parse(stored)) as Stored;
+    return (yield* storedAs(engine.values, call.conversationId)) ?? {};
   }).pipe(Effect.orDie);
 
 /** Another process a session may follow or start. */
@@ -613,6 +663,8 @@ interface Known {
   readonly services: Map<Definition, ProcessService<any>>;
   readonly models: Map<string, AnyModel>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
+  /** Each tool that lists middleware, as the tool that runs it. */
+  readonly guarded: WeakMap<object, unknown>;
 }
 
 const knownBy = new WeakMap<object, Known>();
@@ -718,7 +770,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     const harness = yield* Harness;
     let known = knownBy.get(harness);
     if (known === undefined) {
-      known = { services: new Map(), models: new Map(), tools: new Map() };
+      known = { services: new Map(), models: new Map(), tools: new Map(), guarded: new WeakMap() };
       knownBy.set(harness, known);
     }
     const state = known;
@@ -737,6 +789,56 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     let service: ProcessService<any> | undefined;
     /** How each term that acts as someone stores who that is. */
     const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
+    /** How a session's `as` is stored for middleware of tools and models this process lists. */
+    const captureAs = (as: Context.Context<never>) =>
+      RequestContext.capture.pipe(Effect.provideContext(as));
+    /**
+     * A tool that lists middleware, as one whose every call runs through it
+     * as the call's session acts.
+     */
+    const guarded = (tool: unknown): Effect.Effect<unknown, never, any> =>
+      Effect.gen(function* () {
+        // A group's tools are guarded where they are listed: a program calls them too.
+        if (isCodeMode(tool) || isToolGroup(tool)) {
+          const listed = tool.tools as ReadonlyArray<unknown>;
+          const inner = yield* Effect.forEach(listed, guarded);
+          if (inner.every((each, index) => each === listed[index])) return tool;
+          const cached = state.guarded.get(tool);
+          if (cached !== undefined) return cached;
+          const group = isCodeMode(tool) ? CodeMode(...inner) : ToolGroup(...inner);
+          state.guarded.set(tool, group);
+          return group;
+        }
+        if (!isTool(tool)) return tool;
+        const spec: ToolSpec = tool.spec;
+        if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
+        if (needsAs(spec.middleware, context)) encoders.push(captureAs);
+        const cached = state.guarded.get(tool);
+        if (cached !== undefined) return cached;
+        const impl = toolKind(tool) === "class" ? (tool as AnyToolClass).impl : undefined;
+        const handler: ToolHandler<ToolSpec> =
+          toolKind(tool) === "inline"
+            ? (tool as InlineTool<string, ToolSpec>).handler
+            : impl !== undefined
+              ? ((yield* impl) as ToolHandler<ToolSpec>)
+              : (Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
+        const middleware = spec.middleware;
+        const wrapped = ownTool(
+          tool.toolName,
+          { ...spec, failure: failureWith(spec.failure, middleware) },
+          (parameters: unknown) =>
+            Effect.flatMap(
+              actingIn(harness),
+              (as) =>
+                // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a middleware's failures are part of the guarded tool's `failure` schema
+                around(middleware, context, { name: tool.toolName, payload: parameters, as })(
+                  handler(parameters),
+                ) as ReturnType<ToolHandler<ToolSpec>>,
+            ),
+        ) as AnyTool;
+        state.guarded.set(tool, wrapped);
+        return wrapped;
+      });
     /** What each mentioned binding gives the sandbox of this process's sessions. */
     const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
@@ -749,9 +851,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       return {
         ...inline,
         handler: (parameters: never) =>
-          Effect.flatMap(actingIn(harness), (as) =>
-            Effect.provideService(inline.handler(parameters), Acting, { as }),
-          ),
+          Effect.flatMap(actingIn(harness), (as) => asSession(as)(inline.handler(parameters))),
       } as AnyTool;
     };
 
@@ -785,6 +885,10 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
                 ref as unknown as Context.Key<unknown, ProcessService<any>>,
               );
               const local = client["~definition"];
+              // Its sessions act as someone: one this process starts acts as whoever it does.
+              if ((ref as { readonly "~actsAs"?: boolean })["~actsAs"] === true) {
+                encoders.push(captureAs);
+              }
               children.set(ref.processName, {
                 name: ref.processName,
                 description: local?.description ?? ref.description ?? ref.processName,
@@ -829,21 +933,31 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             names.set(ref, mention.name);
             // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- what the mention requires is a requirement of the process
             const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
-            if (mention.as === undefined) {
+            if (mention.acts !== true) {
               tools.push(...granted);
             } else {
-              encoders.push(mention.as);
+              encoders.push(captureAs);
               tools.push(...granted.map(acting));
             }
           } else {
             // A group stands for its tools: a harness is given each one.
             const each = (tool: unknown): ReadonlyArray<unknown> =>
               isToolGroup(tool) ? (tool.tools as ReadonlyArray<unknown>).flatMap(each) : [tool];
-            tools.push(...each(ref));
+            tools.push(...(yield* Effect.forEach(each(ref), guarded)));
           }
         }
       });
     yield* gather(definition);
+    // A model whose middleware has no Layer here is answered by what the session acts as.
+    for (const model of models) {
+      const service = yield* Effect.serviceOption(
+        model as unknown as Context.Key<unknown, ModelService>,
+      );
+      if (Option.isSome(service) && service.value.needsAs) {
+        encoders.push(captureAs);
+        break;
+      }
+    }
 
     for (const model of models) state.models.set(model.modelName, model);
     const followable = [...children.values()].filter((child) => child.definition !== undefined);
@@ -1397,6 +1511,7 @@ export const Process = (() =>
     name: string,
     options: {
       readonly description?: string;
+      readonly as?: ReadonlyArray<unknown>;
     },
   ) => {
     // oxlint-disable-next-line effecttsgo/service-not-as-class -- one tag per declared process, extended by the user's class
@@ -1417,6 +1532,7 @@ export const Process = (() =>
       [HostedTypeId]: hostedAs(name),
       processName: name,
       description: options.description,
+      "~actsAs": (options.as ?? []).length > 0,
       toLayer:
         (layer: { readonly description: string }) =>
         (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {

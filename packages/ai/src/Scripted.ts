@@ -51,8 +51,8 @@ export interface Turn {
  * const Live = BoardInMemory.pipe(Layer.provideMerge(TriageInMemory));
  * ```
  */
-export const scripted = <Service, R = never>(
-  process: ProcessTag<Service, string, any>,
+export const scripted = <Service, As, R = never>(
+  process: ProcessTag<Service, string, As>,
   build: Effect.Effect<(turn: Turn) => Effect.Effect<string, never, RuntimeContext>, never, R>,
 ): Layer.Layer<Service, never, R> =>
   Layer.effect(

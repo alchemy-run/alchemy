@@ -51,7 +51,6 @@ export {
   ToolCallStatus,
 } from "./Harness.ts";
 export {
-  Acting,
   DefaultModel,
   isProcess,
   NotStarted,
