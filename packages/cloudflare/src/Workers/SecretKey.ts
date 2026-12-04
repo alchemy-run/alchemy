@@ -1,5 +1,10 @@
+import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type * as Effect from "effect/Effect";
+import { isPlainData, mapPlainData } from "alchemy/Util/data";
+import { isEffectOf } from "alchemy/Util/effect";
+import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Binding from "./Binding.ts";
 import type { SecretKeyBinding } from "./SecretKeyBinding.ts";
@@ -50,6 +55,13 @@ export interface SecretKeyJwk {
   readonly [member: string]: unknown;
 }
 
+type KeyMaterial<A> = A | Redacted.Redacted<A>;
+type KeyInput<A> = Input<KeyMaterial<A>>;
+type ProtectedKey<A> = Redacted.Redacted<A> | Output.Output<Redacted.Redacted<A>>;
+type ProtectedJwk =
+  | ProtectedKey<SecretKeyJwk>
+  | { readonly kty: ProtectedKey<string>; readonly [member: string]: unknown };
+
 export type SecretKeyProps = {
   /**
    * Algorithm-specific key parameters passed to WebCrypto's `importKey`,
@@ -69,21 +81,20 @@ export type SecretKeyProps = {
       format: "raw" | "pkcs8" | "spki";
       /**
        * Base64-encoded key data (raw bytes, or DER for `pkcs8`/`spki`).
-       * Accepts a `Redacted` value — it is unwrapped when the binding is
-       * registered, since the Cloudflare API accepts only the plain value.
+       * Accepts a value or a resource Output, optionally redacted. The key
+       * stays redacted in Worker state until the binding is materialized.
        */
-      keyBase64: string | Redacted.Redacted<string>;
+      keyBase64: KeyInput<string>;
       keyJwk?: never;
     }
   | {
       /** Data format of the key material — a JSON Web Key in `keyJwk`. */
       format: "jwk";
       /**
-       * Key data in JSON Web Key format. Accepts a `Redacted` value — it is
-       * unwrapped when the binding is registered, since the Cloudflare API
-       * accepts only the plain value.
+       * A JSON Web Key. The key itself or its members can come from other
+       * resources; material stays redacted in Worker state.
        */
-      keyJwk: SecretKeyJwk | Redacted.Redacted<SecretKeyJwk>;
+      keyJwk: KeyInput<SecretKeyJwk>;
       keyBase64?: never;
     }
 );
@@ -103,17 +114,32 @@ export type SecretKeyAccessor = Effect.Effect<
   RuntimeContext
 >;
 
-/** The resolved (plain, non-Redacted) binding payload carried on a {@link SecretKeyBinding}. */
+/** The protected, possibly resource-derived payload carried on a {@link SecretKeyBinding}. */
 export interface SecretKeyPayload {
   format: SecretKeyFormat;
   algorithm: SecretKeyAlgorithm;
   usages: SecretKeyUsage[];
-  keyBase64?: string;
-  keyJwk?: SecretKeyJwk;
+  keyBase64?: ProtectedKey<string>;
+  /** A complete protected JWK, or its independently protected Input members. */
+  keyJwk?: ProtectedJwk;
 }
 
-const unwrap = <A>(value: A | Redacted.Redacted<A> | undefined): A | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+const protect = <A>(value: KeyMaterial<A>): Redacted.Redacted<A> =>
+  Redacted.isRedacted(value) ? value : Redacted.make(value);
+
+// Keep dependencies visible to the engine until it has resolved them. A
+// fully known subtree (including a complete JWK) needs only one marker.
+function protectInput(value: KeyInput<string>): ProtectedKey<string>;
+function protectInput(value: KeyInput<SecretKeyJwk>): ProtectedJwk;
+function protectInput(value: unknown, ancestors?: WeakSet<object>): unknown;
+function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknown {
+  if (Output.isOutput(value)) return Output.map(value, protect);
+  if (isEffectOf(value)) return Output.fromEffect(Effect.map(value, protect));
+  if (isPlainData(value) && !isResolved(value)) {
+    return mapPlainData(value, ancestors, (member) => protectInput(member, ancestors));
+  }
+  return protect(value);
+}
 
 /**
  * A Cloudflare Workers Secret Key binding — key material uploaded once and
@@ -160,15 +186,16 @@ const unwrap = <A>(value: A | Redacted.Redacted<A> | undefined): A | undefined =
  * );
  * ```
  *
- * **Example:** JSON Web Key format
+ * **Example:** JSON Web Key with a resource-derived member
  * ```typescript
+ * const random = yield* Alchemy.Random("KeyMaterial");
  * const jwkKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_JWK", {
  *   format: "jwk",
  *   algorithm: { name: "HMAC", hash: "SHA-256" },
  *   usages: ["sign", "verify"],
  *   keyJwk: {
  *     kty: "oct",
- *     k: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+ *     k: random.text.pipe(Output.map((text) => Base64Url.encode(Redacted.value(text)))),
  *     alg: "HS256",
  *   },
  * });
@@ -227,10 +254,9 @@ export const SecretKey = Binding.Service<SecretKey, SecretKeyPayload>({
     format: props.format,
     algorithm: props.algorithm,
     usages: [...props.usages],
-    // The wire shape is plain — Redacted key material is unwrapped at bind
-    // time (same convention as Redacted env values → `secret_text`).
-    keyBase64: unwrap(props.keyBase64),
-    keyJwk: unwrap(props.keyJwk),
+    ...(props.format === "jwk"
+      ? { keyJwk: protectInput(props.keyJwk) }
+      : { keyBase64: protectInput(props.keyBase64) }),
   }),
   toWorkerBinding: (binding) => ({
     type: "secret_key",
