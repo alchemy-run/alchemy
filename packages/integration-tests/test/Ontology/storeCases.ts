@@ -21,6 +21,7 @@ import {
   PremiumCustomer,
   SavingsAccount,
   SentBy,
+  terms,
   Transfer,
   transfer,
   TransferFrom,
@@ -106,6 +107,23 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
       yield* store.assert(HeldBy, account("a-4"), sam);
       expect(yield* store.values(HeldBy, account("a-4"))).toEqual([sam]);
     }).pipe(Effect.provide(storeOf(Bank))),
+
+  "a functional property of a computed class keeps one value": (storeOf) => {
+    // Its domain has no table of its own, so its values are kept as pairs.
+    const Limit = Ontology.Property("Limit", Overdrawn, Cents).pipe(Ontology.functional);
+    const Limits = Ontology.Graph("Limits", {
+      namespace: terms.namespace,
+      classes: terms.classes,
+      properties: [...terms.properties, Limit],
+    });
+    return Effect.gen(function* () {
+      const store = yield* Limits.Store;
+      yield* store.assert(Balance, account("a-2"), -20);
+      yield* store.assert(Limit, account("a-2"), 100);
+      yield* store.assert(Limit, account("a-2"), 250);
+      expect(yield* store.values(Limit, account("a-2"))).toEqual([250]);
+    }).pipe(Effect.provide(storeOf(Limits)));
+  },
 
   "answers not, only and max over what is known": (storeOf) =>
     Effect.gen(function* () {

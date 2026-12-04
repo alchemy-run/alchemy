@@ -209,13 +209,16 @@ export const executorOf = (sql: SqlClient, dialect: Dialect): Executor => ({
       .unsafe<Row>(render(text, dialect))
       .pipe(Effect.mapError(failed(`The database refused: ${text}`))),
   transaction: (effect) =>
-    sql
-      .withTransaction(effect)
-      .pipe(
-        Effect.mapError((cause) =>
-          cause._tag === "StoreError" ? cause : refusedTransaction(cause),
-        ),
-      ),
+    // D1 has no transaction a client can hold open: its statements run one by one.
+    "~@effect/sql-d1/D1Client" in sql
+      ? effect
+      : sql
+          .withTransaction(effect)
+          .pipe(
+            Effect.mapError((cause) =>
+              cause._tag === "StoreError" ? cause : refusedTransaction(cause),
+            ),
+          ),
 });
 
 /** @internal */
@@ -312,11 +315,12 @@ export const make = Effect.fn(function* (
       `INSERT INTO ${table} (subject, value) VALUES (${s}, ${v}) ${orNothing("subject, value", "subject")}`,
     );
     // A functional property kept as pairs has one value: the new one replaces the rest.
+    // It is written first, so where the two statements are not one, a value is never missing.
     yield* property.characteristics.includes("Functional")
       ? sql.transaction(
           Effect.andThen(
-            run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
             insert,
+            run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
           ),
         )
       : insert;

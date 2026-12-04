@@ -11469,6 +11469,9 @@ importers:
       '@effect/sql-pg':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
+      '@effect/sql-sqlite-do':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.3.15
