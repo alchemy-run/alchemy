@@ -5,10 +5,13 @@ import {
   type TrailInsightSelector,
 } from "@alchemy.run/aws/CloudTrail";
 import { AWSEnvironment } from "@alchemy.run/aws/Environment";
+import { Role } from "@alchemy.run/aws/IAM/Role";
+import { LogGroup } from "@alchemy.run/aws/Logs/LogGroup";
 import { Bucket } from "@alchemy.run/aws/S3/Bucket";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudtrail from "@distilled.cloud/aws/cloudtrail";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -43,14 +46,17 @@ test.provider(
       const bucketName = `alchemy-test-cloudtrail-logs-${accountId}`;
       const trailArn = `arn:aws:cloudtrail:${region}:${accountId}:trail/${TRAIL_NAME}`;
 
-      const make = (props: {
-        isLogging?: boolean;
-        includeGlobalServiceEvents?: boolean;
-        s3KeyPrefix?: string;
-        tags?: Record<string, string>;
-        advancedEventSelectors?: TrailAdvancedEventSelector[];
-        insightSelectors?: TrailInsightSelector[];
-      }) =>
+      const make = (
+        props: {
+          isLogging?: boolean;
+          includeGlobalServiceEvents?: boolean;
+          s3KeyPrefix?: string;
+          tags?: Record<string, string>;
+          advancedEventSelectors?: TrailAdvancedEventSelector[];
+          insightSelectors?: TrailInsightSelector[];
+        },
+        delivery?: "original" | "rotated",
+      ) =>
         Effect.gen(function* () {
           const bucket = yield* Bucket("TrailLogs", {
             bucketName,
@@ -83,12 +89,47 @@ test.provider(
               },
             ],
           });
+          const group = yield* LogGroup("AuditEvents", { retention: "1 day" });
+          const logGroupArn = Output.interpolate`${group.logGroupArn}:*`;
+          const deliveryRole = (id: string) =>
+            Role(id, {
+              assumeRolePolicyDocument: {
+                Version: "2012-10-17",
+                Statement: [
+                  {
+                    Effect: "Allow",
+                    Principal: { Service: "cloudtrail.amazonaws.com" },
+                    Action: ["sts:AssumeRole"],
+                    Condition: { StringEquals: { "aws:SourceArn": trailArn } },
+                  },
+                ],
+              },
+              inlinePolicies: {
+                deliver: {
+                  Version: "2012-10-17",
+                  Statement: [
+                    {
+                      Effect: "Allow",
+                      Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+                      Resource: [
+                        Output.interpolate`${group.logGroupArn}:log-stream:${accountId}_CloudTrail_${region}*`,
+                      ],
+                    },
+                  ],
+                },
+              },
+            });
+          const original = yield* deliveryRole("OriginalDelivery");
+          const rotated = yield* deliveryRole("RotatedDelivery");
           const trail = yield* Trail("Audit", {
             trailName: TRAIL_NAME,
             s3BucketName: bucket.bucketName,
             ...props,
+            cloudWatchLogsLogGroupArn: delivery && logGroupArn,
+            cloudWatchLogsRoleArn:
+              delivery && (delivery === "original" ? original : rotated).roleArn,
           });
-          return { trail };
+          return { trail, logGroupArn, originalArn: original.roleArn, rotatedArn: rotated.roleArn };
         });
 
       // 1. Create — logging on by default.
@@ -137,15 +178,19 @@ test.provider(
 
       // 3. Update in place — stop logging, flip settings, swap tags,
       // disable Insights (`[]`). Omitted event selectors stay untouched.
-      const { trail: updated } = yield* stack.deploy(
-        make({
-          isLogging: false,
-          includeGlobalServiceEvents: false,
-          s3KeyPrefix: "audit",
-          tags: { team: "security" },
-          insightSelectors: [],
-        }),
-      );
+      const updatedSettings = {
+        isLogging: false,
+        includeGlobalServiceEvents: false,
+        s3KeyPrefix: "audit",
+        tags: { team: "security" },
+        insightSelectors: [],
+      };
+      const {
+        trail: updated,
+        logGroupArn,
+        originalArn,
+        rotatedArn,
+      } = yield* stack.deploy(make(updatedSettings, "original"));
       expect(updated.trailArn).toBe(trail.trailArn);
       expect(updated.isLogging).toBe(false);
 
@@ -175,13 +220,31 @@ test.provider(
       const selectorsAfter = yield* cloudtrail.getEventSelectors({ TrailName: trailArn });
       expect(selectorsAfter.AdvancedEventSelectors?.[0]?.Name).toBe("Management events");
 
-      // 4. Delete — trail deletion is synchronous.
+      // Rotate only the delivery role, keeping the same group and all other settings.
+      expect(observedAfter.Trail?.CloudWatchLogsLogGroupArn).toBe(logGroupArn);
+      expect(observedAfter.Trail?.CloudWatchLogsRoleArn).toBe(originalArn);
+      expect(rotatedArn).not.toBe(originalArn);
+      yield* stack.deploy(make(updatedSettings, "rotated"));
+      const afterRotation = (yield* cloudtrail.getTrail({ Name: TRAIL_NAME })).Trail;
+      expect(afterRotation?.TrailARN).toBe(trailArn);
+      expect(afterRotation?.CloudWatchLogsLogGroupArn).toBe(logGroupArn);
+      expect(afterRotation?.CloudWatchLogsRoleArn).toBe(rotatedArn);
+      expect(afterRotation?.S3KeyPrefix).toBe("audit");
+
+      // Delete — trail deletion is synchronous.
       yield* stack.destroy();
       const gone = yield* Effect.flip(cloudtrail.getTrail({ Name: TRAIL_NAME }));
       expect(gone._tag).toBe("TrailNotFoundException");
     }),
   {
-    tags: ["provider:aws", "provider:aws:cloudtrail", "provider:aws:s3", "live"],
+    tags: [
+      "provider:aws",
+      "provider:aws:cloudtrail",
+      "provider:aws:iam",
+      "provider:aws:logs",
+      "provider:aws:s3",
+      "live",
+    ],
     timeout: 240_000,
   },
 );
