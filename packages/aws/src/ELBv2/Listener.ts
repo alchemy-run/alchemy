@@ -509,6 +509,13 @@ export const ListenerProvider = () =>
 
       const listenerArn = listener.ListenerArn!;
 
+      // The create/modify reply omits defaults AWS applies (an HTTPS
+      // listener's `MutualAuthentication: { Mode: "off" }`), so save the
+      // listener as `read` describes it.
+      listener =
+        (yield* elbv2.describeListeners({ ListenerArns: [listenerArn] })).Listeners?.[0] ??
+        listener;
+
       // Sync attributes — diff the observed values of the declared keys
       // against desired and apply only the delta.
       let attributes = yield* readListenerAttributes(listenerArn, news.attributes);
