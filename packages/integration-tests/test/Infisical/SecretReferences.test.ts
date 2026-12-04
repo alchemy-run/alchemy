@@ -5,12 +5,15 @@ import { inMemoryState, Secrets, Stack, Stage, type StackSecrets } from "alchemy
 import { SuppressMissingProviderConfig } from "alchemy/Auth/Profile";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 
 const options = { providers: Layer.empty, state: inMemoryState() };
 const projectId = "6a5fa4b9-6d1f-4de7-9230-9849e34cab57";
@@ -74,6 +77,11 @@ const runStack = (
     ),
     options,
   ).pipe(Effect.asVoid);
+
+const providerError = (error: unknown) =>
+  error instanceof Config.ConfigError && error.cause._tag === "SourceError"
+    ? error.cause.cause
+    : error;
 
 // Bootstrap credentials are read from the process environment. Each of these
 // tests holds the runner's exclusive lock and restores the shell after use.
@@ -216,11 +224,70 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
     { exclusive: true, retry: 0 },
   );
 
-  for (const [failure, response] of [
-    ["is missing", () => Response.json({ message: "fixture-private-error" }, { status: 404 })],
+  it.effect(
+    "reads each folder and name once per stack load",
+    () => {
+      let rootReads = 0;
+      const { client, seen } = requests((url) => {
+        const path = url.searchParams.get("secretPath") ?? "";
+        const value = path === "/" ? `root-${++rootReads}` : "";
+        return Response.json(secret("SERVICE_TOKEN", value, path));
+      });
+      const references = Infisical.SecretReferences({
+        project: projectId,
+        environment: "prod",
+        references: {
+          ROOT_TOKEN: { name: "SERVICE_TOKEN" },
+          ROOT_ALIAS: { name: "SERVICE_TOKEN", path: "/" },
+          FOLDER_TOKEN: { name: "SERVICE_TOKEN", path: "/api" },
+          FOLDER_ALIAS: { name: "SERVICE_TOKEN", path: "/api" },
+        },
+      });
+      return withCredentials(
+        selfHosted,
+        Effect.gen(function* () {
+          for (const root of ["root-1", "root-2"]) {
+            yield* runStack(
+              [references, Secrets.ProcessEnv({ disabled: true })],
+              client,
+              Effect.gen(function* () {
+                expect(Redacted.value(yield* Config.Redacted("ROOT_TOKEN"))).toBe(root);
+                expect(Redacted.value(yield* Config.Redacted("ROOT_ALIAS"))).toBe(root);
+                expect(Redacted.value(yield* Config.Redacted("FOLDER_TOKEN"))).toBe("");
+                expect(Redacted.value(yield* Config.Redacted("FOLDER_ALIAS"))).toBe("");
+              }),
+            );
+          }
+          expect(seen.map(({ url }) => url.searchParams.get("secretPath"))).toEqual([
+            "/",
+            "/api",
+            "/",
+            "/api",
+          ]);
+        }),
+      );
+    },
+    { exclusive: true, retry: 0 },
+  );
+
+  for (const [failure, reason, message, response] of [
+    [
+      "is missing",
+      "Unavailable",
+      "could not read",
+      () => Response.json({ message: "fixture-private-error" }, { status: 404 }),
+    ],
     [
       "has a hidden value",
+      "Hidden",
+      "withheld the value",
       () => Response.json(secret("SECOND", "fixture-private-error", "/", true)),
+    ],
+    [
+      "is rate limited",
+      "RateLimited",
+      "rate limit exceeded",
+      () => Response.json({ message: "fixture-private-error" }, { status: 429 }),
     ],
   ] as const) {
     it.effect(
@@ -256,13 +323,12 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
             if (Result.isFailure(result)) {
               const error = result.failure;
               expect(String(error)).toContain("SECOND_ALIAS");
+              expect(String(error)).toContain(message);
               expect(String(error)).not.toContain("fixture-private-error");
               expect(String(error)).not.toContain(token);
-              const cause =
-                error instanceof Config.ConfigError && error.cause._tag === "SourceError"
-                  ? error.cause.cause
-                  : error;
+              const cause = providerError(error);
               expect(cause).toBeInstanceOf(Infisical.InfisicalSecretReferenceError);
+              expect(cause).toMatchObject({ reason });
             }
           }),
         );
@@ -270,6 +336,35 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
       { exclusive: true, retry: 0 },
     );
   }
+
+  it.effect(
+    "identifies a timed-out read by its config key",
+    () =>
+      withCredentials(
+        selfHosted,
+        Effect.gen(function* () {
+          const started = yield* Latch.make();
+          const client = HttpClient.make(() => started.open.pipe(Effect.andThen(Effect.never)));
+          const fiber = yield* runStack(
+            Infisical.SecretReferences({
+              project: projectId,
+              environment: "prod",
+              references: { SERVICE_KEY: { name: "FIXTURE_SECRET_NAME" } },
+            }),
+            client,
+          ).pipe(Effect.flip, Effect.forkChild);
+
+          yield* started.await;
+          yield* TestClock.adjust("30 seconds");
+          const error = yield* Fiber.join(fiber);
+          expect(String(error)).toContain("timed out");
+          expect(String(error)).toContain("SERVICE_KEY");
+          expect(String(error)).not.toContain("FIXTURE_SECRET_NAME");
+          expect(providerError(error)).toMatchObject({ reason: "TimedOut" });
+        }),
+      ),
+    { exclusive: true, retry: 0 },
+  );
 
   it.effect("keeps auth discovery offline and skips an empty selection", () => {
     const { client, seen } = requests(({ pathname }) => {

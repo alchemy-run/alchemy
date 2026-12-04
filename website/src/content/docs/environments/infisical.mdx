@@ -57,9 +57,10 @@ secrets: [
 
 Read these values with `Config.Redacted("DATABASE_URL")` and
 `Config.Redacted("API_KEY")`. Infisical includes imported secrets and expands
-references inside the values. Alchemy makes one request per reference. If a
-value is missing or unreadable, the stack
-reports its config key and stops.
+references inside the values. Alchemy reads each distinct folder and secret name
+once per stack load. If a read fails, the stack reports its config key and stops.
+Each request has a 30-second timeout. If Infisical returns HTTP `429`, wait for
+the rate limit window to reset before you run the command again.
 
 ## Connect your account
 

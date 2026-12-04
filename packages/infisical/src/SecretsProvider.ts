@@ -193,10 +193,39 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
 export class InfisicalSecretReferenceError extends Data.TaggedError(
   "InfisicalSecretReferenceError",
 )<{
+  readonly reason: "RateLimited" | "TimedOut" | "Unavailable" | "Hidden";
   readonly message: string;
 }> {
   readonly [UserFacingError] = true;
 }
+
+const readReferenceRequest = <A, E extends { readonly _tag: string }, R>(
+  request: Effect.Effect<A, E, R>,
+  action: string,
+  hint: string,
+) =>
+  request.pipe(
+    Effect.timeout("30 seconds"),
+    Effect.mapError((cause) => {
+      switch (cause._tag) {
+        case "TooManyRequests":
+          return new InfisicalSecretReferenceError({
+            reason: "RateLimited",
+            message: `Infisical rate limit exceeded while attempting to ${action}. Wait for the rate limit window to reset before running the command again.`,
+          });
+        case "TimeoutError":
+          return new InfisicalSecretReferenceError({
+            reason: "TimedOut",
+            message: `Infisical timed out while attempting to ${action}. Check that the Infisical API is reachable.`,
+          });
+        default:
+          return new InfisicalSecretReferenceError({
+            reason: "Unavailable",
+            message: `Infisical could not ${action}. ${hint}`,
+          });
+      }
+    }),
+  );
 
 const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(function* (
   options: InfisicalSecretReferencesOptions,
@@ -206,43 +235,42 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
 
   const credentials = yield* resolveCredentials;
   return yield* Effect.gen(function* () {
-    const projectId = yield* resolveProjectId(options.project).pipe(
-      Effect.timeout("30 seconds"),
-      Effect.mapError(
-        () =>
-          new InfisicalSecretReferenceError({
-            message: `Infisical could not resolve project '${options.project}'. Check its slug and that the machine identity has access to it.`,
-          }),
-      ),
+    const projectId = yield* readReferenceRequest(
+      resolveProjectId(options.project),
+      `resolve project '${options.project}'`,
+      "Check its slug and that the machine identity has access to it.",
     );
-    const entries = yield* Effect.forEach(references, ([key, { name, path = "/" }]) =>
-      Effect.gen(function* () {
-        const { secret } = yield* getSecretByNameV4({
-          secretName: name,
-          projectId,
-          environment: options.environment,
-          secretPath: path,
-          type: "shared",
-          viewSecretValue: true,
-          expandSecretReferences: true,
-          includeImports: true,
-        }).pipe(
-          Effect.timeout("30 seconds"),
-          Effect.mapError(
-            () =>
-              new InfisicalSecretReferenceError({
-                message: `Infisical could not read the secret for config key '${key}'. Check the reference and the identity's read access.`,
-              }),
-          ),
+    const values = new Map<string, string>();
+    const entries: Array<readonly [string, string]> = [];
+    for (const [key, { name, path = "/" }] of references) {
+      const reference = JSON.stringify([path, name]);
+      let value = values.get(reference);
+      if (value === undefined) {
+        const { secret } = yield* readReferenceRequest(
+          getSecretByNameV4({
+            secretName: name,
+            projectId,
+            environment: options.environment,
+            secretPath: path,
+            type: "shared",
+            viewSecretValue: true,
+            expandSecretReferences: true,
+            includeImports: true,
+          }),
+          `read the secret for config key '${key}'`,
+          "Check the reference and the identity's read access.",
         );
         if (secret.secretValueHidden) {
           return yield* new InfisicalSecretReferenceError({
+            reason: "Hidden",
             message: `Infisical withheld the value for config key '${key}'. Check that the identity can read the secret value.`,
           });
         }
-        return [key, text(secret.secretValue)] as const;
-      }),
-    );
+        value = text(secret.secretValue);
+        values.set(reference, value);
+      }
+      entries.push([key, value]);
+    }
     return Object.fromEntries(entries);
   }).pipe(
     Retry.none,
@@ -307,6 +335,7 @@ export const Secrets = (options: SecretsOption<InfisicalOptions>) =>
 /**
  * Read selected shared Infisical secrets into Effect Config under the keys you choose.
  * Use the same auth profile or environment credentials as {@link Secrets}.
+ * Each distinct folder and secret name is fetched once per load.
  *
  * ```ts
  * secrets: [
