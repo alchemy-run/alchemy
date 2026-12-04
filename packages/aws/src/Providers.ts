@@ -997,7 +997,10 @@ export const providers = () =>
         WAFv2.WebACLAssociation,
         Website.AssetDeployment,
         WebsiteServer,
+        WorkSpaces.AccountModel,
         WorkSpaces.AgentEnforcedPolicy,
+        WorkSpaces.AgenticAccountSetup,
+        WorkSpaces.AgenticConnectorActivation,
         WorkSpaces.AgenticContext,
         WorkSpaces.AgenticPersonaConfiguration,
         WorkSpaces.WorkspaceEnforcedPolicy,
@@ -1997,7 +2000,12 @@ export const providers = () =>
           flociDual(IVSChat.LoggingConfiguration, () => IVSChat.LoggingConfigurationProvider()),
           flociDual(IVSChat.Room, () => IVSChat.RoomProvider()),
           flociDual(IVSRealtime.Stage, () => IVSRealtime.StageProvider()),
+          flociDual(WorkSpaces.AccountModel, () => WorkSpaces.AccountModelProvider()),
           flociDual(WorkSpaces.AgentEnforcedPolicy, () => WorkSpaces.AgentEnforcedPolicyProvider()),
+          flociDual(WorkSpaces.AgenticAccountSetup, () => WorkSpaces.AgenticAccountSetupProvider()),
+          flociDual(WorkSpaces.AgenticConnectorActivation, () =>
+            WorkSpaces.AgenticConnectorActivationProvider(),
+          ),
           flociDual(WorkSpaces.AgenticContext, () => WorkSpaces.AgenticContextProvider()),
           flociDual(WorkSpaces.AgenticPersonaConfiguration, () =>
             WorkSpaces.AgenticPersonaConfigurationProvider(),

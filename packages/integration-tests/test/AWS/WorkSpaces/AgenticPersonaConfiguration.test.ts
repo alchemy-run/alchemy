@@ -1,6 +1,9 @@
 import * as AWS from "@alchemy.run/aws";
 import {
+  AccountModel,
   AgentEnforcedPolicy,
+  AgenticAccountSetup,
+  AgenticConnectorActivation,
   AgenticContext,
   AgenticPersonaConfiguration,
   WorkspaceEnforcedPolicy,
@@ -46,22 +49,25 @@ describe(
   "AWS.WorkSpaces.AgenticPersonaConfiguration",
   { tags: ["provider:aws", "provider:aws:workspaces", "live"] },
   () => {
-    // A persona configuration needs a model from the account's model list.
-    // The list is empty until the account is set up for Agentic WorkSpaces,
-    // and it can never be emptied again, so this suite does not add one. It
-    // runs the lifecycle on an account that has models, and otherwise pins
-    // the typed refusal:
-    //   ValidationException: Your account doesn't have any models. Associate
-    //   models with AssociateAccountModels, and then try again.
+    // A persona configuration needs a model from the account's model list,
+    // which needs the account set up, so the stack declares all of it.
     test.provider(
-      "lifecycle with a context and both policies, or the typed refusal without account models",
+      "lifecycle with a model, a connector, a context and both policies",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
-          const accountModels = (yield* workspaces.listAccountModels({}).pipe(inRegion)).Models;
 
-          const program = (props: { modelId: string; description: string }) =>
+          const program = (props: { description: string }) =>
             Effect.gen(function* () {
+              const setup = yield* AgenticAccountSetup("Setup", { region });
+              const model = yield* AccountModel("Model", {
+                modelId: "anthropic.claude-haiku-5-5",
+                region: setup.region,
+              });
+              const connector = yield* AgenticConnectorActivation("Connector", {
+                agenticConnectorId: "wsacn-github",
+                region: setup.region,
+              });
               const steering = yield* AgenticContext("Steering", {
                 region,
                 contextType: "STEERING",
@@ -82,7 +88,8 @@ describe(
               const persona = yield* AgenticPersonaConfiguration("Persona", {
                 region,
                 description: props.description,
-                modelIds: [props.modelId],
+                modelIds: [model.modelId],
+                agenticConnectorIds: [connector.agenticConnectorId],
                 agenticContextIds: [steering.agenticContextId],
                 agentEnforcedPolicyId: agentPolicy.policyId,
                 workspaceEnforcedPolicyId: workspacePolicy.policyId,
@@ -91,6 +98,8 @@ describe(
               return {
                 personaId: persona.agenticPersonaConfigurationId,
                 name: persona.name,
+                modelId: model.modelId,
+                connectorId: connector.agenticConnectorId,
                 agentRuntimeId: persona.agentRuntimeId,
                 contextId: steering.agenticContextId,
                 agentPolicyId: agentPolicy.policyId,
@@ -98,26 +107,15 @@ describe(
               };
             });
 
-          if (accountModels.length === 0) {
-            const refused = yield* stack
-              .deploy(program({ modelId: "anthropic.claude-haiku-5-5", description: "v1" }))
-              .pipe(Effect.flip);
-            expect(JSON.stringify(refused)).toContain("ValidationException");
-            expect(JSON.stringify(refused)).toContain("doesn't have any models");
-            // The context and policies the failed deploy created are removed.
-            yield* stack.destroy();
-            return;
-          }
-
-          const modelId = accountModels[0]!.ModelId;
-          const first = program({ modelId, description: "v1" });
+          const first = program({ description: "v1" });
           const created = yield* stack.deploy(first);
 
           // Out-of-band verification via distilled.
           const observed = (yield* getPersona(created.personaId)).AgenticPersonaConfigurations[0];
           expect(observed?.Name).toEqual(created.name);
           expect(observed?.Description).toEqual("v1");
-          expect(observed?.ModelIds).toEqual([modelId]);
+          expect(observed?.ModelIds).toEqual([created.modelId]);
+          expect(observed?.AgenticConnectorIds).toEqual([created.connectorId]);
           expect(observed?.AgenticContextIds).toEqual([created.contextId]);
           expect(observed?.AgentEnforcedPolicyId).toEqual(created.agentPolicyId);
           expect(observed?.WorkspaceEnforcedPolicyId).toEqual(created.workspacePolicyId);
@@ -127,7 +125,7 @@ describe(
           expect((yield* stack.plan(first)).resources.Persona).toMatchObject({ action: "noop" });
 
           // The API has no update operation, so a new description replaces.
-          const second = program({ modelId, description: "v2" });
+          const second = program({ description: "v2" });
           expect((yield* stack.plan(second)).resources.Persona).toMatchObject({
             action: "replace",
           });
@@ -136,9 +134,15 @@ describe(
           expect(replaced.contextId).toEqual(created.contextId);
           yield* assertPersonaGone(created.personaId);
 
-          // Destroy removes the persona before the context and policies it uses.
+          // Destroy removes the persona before everything it uses.
           yield* stack.destroy();
           yield* assertPersonaGone(replaced.personaId);
+          const models = (yield* workspaces.listAccountModels({}).pipe(inRegion)).Models;
+          expect(models.map((model) => model.ModelId)).not.toContain(created.modelId);
+          const connectors = yield* workspaces
+            .batchGetAgenticConnector({ AgenticConnectorIds: [created.connectorId] })
+            .pipe(inRegion);
+          expect(connectors.Connectors[0]?.ActivationStatus).toEqual("DEACTIVATED");
         }),
       { timeout: 240_000 },
     );

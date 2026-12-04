@@ -35,15 +35,16 @@ export interface AgenticPersonaConfigurationProps {
 
   /**
    * IDs of the models the agent may use, such as
-   * `anthropic.claude-sonnet-5-5`. Each must be on the account's model list;
-   * an account with no models can't create a persona configuration. Changing
-   * the set replaces the persona configuration.
+   * `anthropic.claude-sonnet-5-5`. Each must be on the account's model list
+   * (see `AccountModel`); an account with no models can't create a persona
+   * configuration. Changing the set replaces the persona configuration.
    */
   modelIds: string[];
 
   /**
-   * IDs of the agentic connectors the agent may use. Changing the set
-   * replaces the persona configuration.
+   * IDs of the agentic connectors the agent may use, each activated for the
+   * account (see `AgenticConnectorActivation`). Changing the set replaces the
+   * persona configuration.
    */
   agenticConnectorIds?: string[];
 
@@ -110,9 +111,25 @@ export interface AgenticPersonaConfiguration extends Resource<
  * ```typescript
  * import * as WorkSpaces from "@alchemy.run/aws/WorkSpaces";
  *
+ * const sonnet = yield* WorkSpaces.AccountModel("Sonnet", {
+ *   modelId: "anthropic.claude-sonnet-5-5",
+ * });
+ *
  * const persona = yield* WorkSpaces.AgenticPersonaConfiguration("Engineer", {
  *   description: "Engineering agents",
- *   modelIds: ["anthropic.claude-sonnet-5-5"],
+ *   modelIds: [sonnet.modelId],
+ * });
+ * ```
+ *
+ * **Example:** A persona with the GitHub connector
+ * ```typescript
+ * const github = yield* WorkSpaces.AgenticConnectorActivation("GitHub", {
+ *   agenticConnectorId: "wsacn-github",
+ * });
+ *
+ * const persona = yield* WorkSpaces.AgenticPersonaConfiguration("Engineer", {
+ *   modelIds: [sonnet.modelId],
+ *   agenticConnectorIds: [github.agenticConnectorId],
  * });
  * ```
  *
