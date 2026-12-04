@@ -5,10 +5,12 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import {
   ensureRegistered,
   ignoreNotFound,
   orUndefinedIfNotFound,
+  ProvisioningTimedOut,
   stackAndStage,
   waitForProvisioned,
   waitUntilGone,
@@ -417,9 +419,34 @@ export const MoveResourceProvider = () =>
       // collection's managed identity. A failed validation (typically the
       // identity's role assignment still propagating) leaves no move
       // resource behind, so re-send the PUT until it appears.
+      // A move resource that already exists keeps answering `Succeeded`
+      // with its old settings for a few seconds after the PUT, so wait until
+      // the observed settings are the desired ones.
+      const applied = (resource: resourcemover.MoveResource) =>
+        !settingsDiffer(resource.properties?.resourceSettings, news.resourceSettings) &&
+        overridesKey(resource.properties?.dependsOnOverrides) ===
+          overridesKey(news.dependsOnOverrides);
+      const waitApplied = waitReady.pipe(
+        Effect.flatMap((resource) =>
+          applied(resource)
+            ? Effect.succeed(resource)
+            : Effect.fail(
+                new ProvisioningTimedOut({
+                  resource: `move resource ${name}`,
+                  state: resource.properties?.provisioningState,
+                  message: `move resource ${name} still reports its previous settings`,
+                }),
+              ),
+        ),
+        Effect.retry({
+          while: (e) => e._tag === "Azure.ProvisioningTimedOut",
+          schedule: Schedule.spaced("3 seconds"),
+          times: 10,
+        }),
+      );
       const fresh = needsPut
         ? yield* put.pipe(
-            Effect.andThen(waitReady),
+            Effect.andThen(waitApplied),
             Effect.retry({
               while: (e) => e._tag === "Azure.ProvisioningTimedOut",
               times: 8,

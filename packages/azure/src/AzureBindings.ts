@@ -237,17 +237,36 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
       const grants = data.roleAssignments ?? [];
       const rendered = renderLabel(label, args);
       const grantId = rendered.replace(/[^A-Za-z0-9]+/g, "");
+      // The resources the binding is on, by logical ID.
+      const bound = args
+        .map((arg) => (arg as { LogicalId?: unknown } | undefined)?.LogicalId)
+        .filter((logicalId): logicalId is string => typeof logicalId === "string");
       for (const [index, grant] of grants.entries()) {
         const { roleDefinitionId, scope } = grant as HostRoleAssignment;
-        yield* AzureRoleAssignment(`${id}${grantId}${grants.length > 1 ? index : ""}`, {
-          scope,
-          roleDefinitionId,
-          principalId: principal.objectId,
-          // Skips the directory lookup that fails while the new service
-          // principal replicates.
-          principalType: "ServicePrincipal",
-          description: `${host.LogicalId}: ${rendered}`.slice(0, 200),
-        });
+        // Azure allows one assignment of a role on a scope per principal
+        // (`RoleAssignmentExists`), and two bindings on one resource can
+        // need the same role (BlobContainerWrite and BlobContainerReadWrite
+        // both need Storage Blob Data Contributor). A built-in role on the
+        // bound resources is one declaration, keyed by role and resources,
+        // which the engine collapses into one assignment.
+        const shared = typeof roleDefinitionId === "string" && bound.length > 0;
+        yield* AzureRoleAssignment(
+          shared
+            ? `${id}${bound.join("")}Role${roleDefinitionId.replace(/[^A-Za-z0-9]+/g, "")}`
+            : `${id}${grantId}${grants.length > 1 ? index : ""}`,
+          {
+            scope,
+            roleDefinitionId,
+            principalId: principal.objectId,
+            // Skips the directory lookup that fails while the new service
+            // principal replicates.
+            principalType: "ServicePrincipal",
+            description: (shared
+              ? `${host.LogicalId}: role on ${bound.join(", ")}`
+              : `${host.LogicalId}: ${rendered}`
+            ).slice(0, 200),
+          },
+        );
       }
       const runtime = (yield* CurrentRuntimeContext)!;
       yield* runtime.set(IDENTITY_ENV.tenantId, app.tenantId);
