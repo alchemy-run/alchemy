@@ -1,37 +1,27 @@
-import * as EC2 from "@alchemy.run/aws/EC2";
 import * as ECS from "@alchemy.run/aws/ECS";
-import * as ELBv2 from "@alchemy.run/aws/ELBv2";
 import type * as AWS from "@alchemy.run/aws/Providers";
 import * as SecretsManager from "@alchemy.run/aws/SecretsManager";
-import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import type { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import type { ClusterBucket, PoolHost } from "../Host.ts";
-import { CLUSTER_PORT } from "../internal/Naming.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
-import type { S3BucketShape } from "./S3Bucket.ts";
+import {
+  bucketStatements,
+  declareIngress,
+  declareRoute,
+  isS3,
+  secretString,
+  type Ingress,
+  type PoolNetwork,
+} from "./internal/Ingress.ts";
+
+/** The VPC a pool's nodes run in. */
+export type EcsPoolNetwork = PoolNetwork;
 
 /** The VPC a pool's tasks run in. */
-export interface EcsPoolNetwork {
-  readonly vpcId: Input<string>;
-  /** The subnets the tasks run in. */
-  readonly subnetIds: ReadonlyArray<Input<string>>;
-  /**
-   * The subnets the load balancer is in, when the tasks' are private.
-   * @default the tasks' subnets
-   */
-  readonly publicSubnetIds?: ReadonlyArray<Input<string>>;
-  /**
-   * Give each task a public address, for subnets with no NAT gateway.
-   * @default true
-   */
-  readonly assignPublicIp?: boolean;
-}
-
 export interface EcsPoolOptions extends PoolSettings {
   /**
    * Number of tasks. Each is one workerd instance: it runs JavaScript on
@@ -55,7 +45,7 @@ export interface EcsPoolOptions extends PoolSettings {
    * The VPC the tasks run in.
    * @default a VPC of the pool's own, with public subnets in two zones
    */
-  network?: EcsPoolNetwork | Effect.Effect<EcsPoolNetwork, never, any>;
+  network?: EcsPoolNetwork | Effect.Effect<EcsPoolNetwork, never, AWS.Providers>;
   /**
    * Whether the load balancer has a public address, or is reachable only
    * from inside the VPC.
@@ -67,15 +57,6 @@ export interface EcsPoolOptions extends PoolSettings {
    * @default every address
    */
   ingressCidr?: string;
-}
-
-const isS3 = (bucket: unknown): bucket is S3BucketShape =>
-  typeof bucket === "object" && bucket !== null && "bucketArn" in bucket;
-
-interface Ingress {
-  readonly network: EcsPoolNetwork;
-  readonly balancer: ELBv2.LoadBalancer;
-  readonly nodes: EC2.SecurityGroup;
 }
 
 /**
@@ -131,82 +112,9 @@ export const EcsPool = (
     settings: options,
     // A load balancer's name is at most 32 characters.
     nameLength: 32,
-    ingress: () =>
-      Effect.gen(function* () {
-        const network: EcsPoolNetwork =
-          options.network === undefined
-            ? yield* Effect.map(
-                EC2.Network(`${id}Network`, { cidrBlock: "10.47.0.0/16", availabilityZones: 2 }),
-                (own) => ({
-                  vpcId: own.vpcId,
-                  subnetIds: own.publicSubnetIds,
-                  assignPublicIp: true,
-                }),
-              )
-            : Effect.isEffect(options.network)
-              ? // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a network declared in the Stack, which provides what it needs
-                yield* options.network
-              : options.network;
-        const vpcId = network.vpcId as Input<EC2.VpcId>;
-        const nodes = yield* EC2.SecurityGroup(`${id}NodesGroup`, {
-          vpcId,
-          description: "workerd pool nodes",
-          egress: [{ ipProtocol: "-1", cidrIpv4: "0.0.0.0/0" }],
-        });
-        // The nodes reach each other on the cluster port, and nothing else does.
-        yield* EC2.SecurityGroupRule(`${id}NodePeers`, {
-          groupId: nodes.groupId,
-          type: "ingress",
-          ipProtocol: "tcp",
-          fromPort: CLUSTER_PORT,
-          toPort: CLUSTER_PORT,
-          referencedGroupId: nodes.groupId,
-        });
-        // A Network Load Balancer passes each Worker's port straight
-        // through, so its clients' addresses reach the nodes' group.
-        yield* EC2.SecurityGroupRule(`${id}NodeWorkers`, {
-          groupId: nodes.groupId,
-          type: "ingress",
-          ipProtocol: "tcp",
-          fromPort: 1024,
-          toPort: 65535,
-          cidrIpv4: options.ingressCidr ?? "0.0.0.0/0",
-        });
-        const balancer = yield* ELBv2.LoadBalancer(`${id}Balancer`, {
-          type: "network",
-          scheme: options.scheme ?? "internet-facing",
-          subnets: [...(network.publicSubnetIds ?? network.subnetIds)] as Input<EC2.SubnetId>[],
-        });
-        return { network, balancer, nodes };
-      }),
+    ingress: () => declareIngress(id, options),
     // One target group and one listener for each Worker's port.
-    url: ({ network, balancer }, socket) =>
-      Effect.gen(function* () {
-        const targets = yield* ELBv2.TargetGroup(`${id}${socket.name}Targets`, {
-          vpcId: network.vpcId as string,
-          port: socket.port,
-          protocol: "TCP",
-          targetType: "ip",
-        });
-        const listener = yield* ELBv2.Listener(`${id}${socket.name}Listener`, {
-          loadBalancerArn: balancer.loadBalancerArn,
-          port: socket.port,
-          protocol: "TCP",
-          targetGroupArn: targets.targetGroupArn,
-        });
-        return {
-          url: Output.all(balancer.dnsName, listener.listenerArn).pipe(
-            Output.map(([dns]) => `http://${dns}:${socket.port}`),
-          ),
-          // Ordered after the listener: ECS refuses a target group that
-          // no load balancer uses.
-          route: {
-            targetGroupArn: Output.all(targets.targetGroupArn, listener.listenerArn).pipe(
-              Output.map(([arn]) => arn),
-            ),
-          },
-        };
-      }),
+    url: (ingress, socket) => declareRoute(id, ingress, socket, "ip"),
     nodes: ({
       ingress,
       bucket,
@@ -222,17 +130,7 @@ export const EcsPool = (
         // One secret for the node: the launcher spreads it into the
         // environment workerd reads.
         const secret = yield* SecretsManager.Secret(`${id}Secrets`, {
-          secretString: secrets.pipe(
-            Output.map((all) =>
-              Redacted.make(
-                JSON.stringify(
-                  Object.fromEntries(
-                    Object.entries(all).map(([key, value]) => [key, Redacted.value(value)]),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          secretString: secretString(secrets),
         });
         const service = yield* ECS.Service(`${id}Pool`, {
           cluster,
@@ -283,26 +181,7 @@ export const EcsPool = (
         });
         // The tasks reach the bucket as their role: no key is created.
         if (isS3(bucket)) {
-          yield* service.bind`ClusterBucket`({
-            policyStatements: [
-              {
-                Effect: "Allow",
-                Action: ["s3:ListBucket"],
-                Resource: [bucket.bucketArn as string],
-              },
-              {
-                Effect: "Allow",
-                Action: [
-                  "s3:GetObject",
-                  "s3:PutObject",
-                  "s3:DeleteObject",
-                  "s3:AbortMultipartUpload",
-                  "s3:ListMultipartUploadParts",
-                ],
-                Resource: [Output.interpolate`${bucket.bucketArn}/*` as unknown as string],
-              },
-            ],
-          });
+          yield* service.bind`ClusterBucket`({ policyStatements: bucketStatements(bucket) });
         }
         return service.serviceArn;
       }),

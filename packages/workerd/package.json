@@ -34,6 +34,7 @@
     "./D1": "./src/D1/index.ts",
     "./Docker": "./src/Docker/index.ts",
     "./Fly": "./src/Fly/index.ts",
+    "./Hetzner": "./src/Hetzner/index.ts",
     "./Kubernetes": "./src/Kubernetes/index.ts",
     "./KV": "./src/KV/index.ts",
     "./Queues": "./src/Queues/index.ts",
@@ -80,6 +81,12 @@
         "worker": "./src/Fly/index.ts",
         "default": "./lib/Fly/index.js"
       },
+      "./Hetzner": {
+        "types": "./lib/Hetzner/index.d.ts",
+        "bun": "./src/Hetzner/index.ts",
+        "worker": "./src/Hetzner/index.ts",
+        "default": "./lib/Hetzner/index.js"
+      },
       "./Kubernetes": {
         "types": "./lib/Kubernetes/index.d.ts",
         "bun": "./src/Kubernetes/index.ts",
@@ -110,6 +117,7 @@
         "worker": "./src/Workflows/index.ts",
         "default": "./lib/Workflows/index.js"
       },
+      "./AWS/internal/*": null,
       "./internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",

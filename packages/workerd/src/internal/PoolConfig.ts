@@ -34,6 +34,12 @@ export interface WorkerSpec {
   /** The Durable Object classes the Worker hosts. */
   readonly durableObjects: ReadonlyArray<{ readonly className: string; readonly sqlite: boolean }>;
   readonly crons: ReadonlyArray<string>;
+  /** Services that receive the Worker's events once an invocation ends. */
+  readonly tails?: ReadonlyArray<string> | undefined;
+  /** Services that receive the Worker's events as they happen. */
+  readonly streamingTails?: ReadonlyArray<string> | undefined;
+  /** The service the Worker's outbound requests go to, if not the internet. */
+  readonly outbound?: string | undefined;
   readonly queueConsumers: ReadonlyArray<QueueConsumer>;
   readonly workflows: ReadonlyArray<WorkflowSettings>;
   /** Static assets, in a directory beside the config. */
@@ -261,6 +267,9 @@ const servicesOf = (
               })),
         durableObjectStorage: stateful ? { localDisk: storage } : undefined,
         cacheApiOutbound: `${worker.name}-cache`,
+        globalOutbound: worker.outbound,
+        tails: worker.tails?.length ? [...worker.tails] : undefined,
+        streamingTails: worker.streamingTails?.length ? [...worker.streamingTails] : undefined,
         workflowsEngine:
           worker.workflows.length === 0
             ? undefined

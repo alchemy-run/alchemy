@@ -96,6 +96,17 @@ export interface PoolNodes<Ingress> {
   readonly ingress: Ingress;
   /** The bucket the nodes share: the one the pool was given, or the host's own. */
   readonly bucket: ClusterBucketShape;
+  /**
+   * The sockets this declaration is for, with what `url` returned for each:
+   * the Worker being placed, and the pool's admin Worker. `sockets` lists
+   * every Worker's once the pool knows them all; these are known as the
+   * Stack is declared, so a host can declare a resource for each.
+   */
+  readonly declared: ReadonlyArray<{
+    readonly name: string;
+    readonly port: number;
+    readonly route: PoolRoute;
+  }>;
   readonly pool: Pool;
   /** The pool's name, a DNS label. */
   readonly name: string;
@@ -209,6 +220,10 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
           const nodes = yield* options.nodes({
             ingress,
             bucket,
+            declared: [
+              { ...socket, route },
+              { ...admin, route: adminRoute },
+            ],
             pool,
             name,
             clusterPort: CLUSTER_PORT,
@@ -487,6 +502,9 @@ const bundleProgram = Effect.fn(function* (
           bindings: worker.bindings,
           durableObjects: worker.durableObjects,
           crons: worker.crons,
+          tails: worker.tails,
+          streamingTails: worker.streamingTails,
+          outbound: worker.outbound,
           queueConsumers: worker.queueConsumers,
           workflows: worker.workflows,
           assets,

@@ -4,3 +4,4 @@
  */
 export * from "./EcsPool.ts";
 export * from "./S3Bucket.ts";
+export * from "./Ec2Pool.ts";

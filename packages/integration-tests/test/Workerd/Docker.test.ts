@@ -13,6 +13,7 @@ import BackendLive from "./fixtures/backend-live.ts";
 import { Backend } from "./fixtures/backend.ts";
 import { Plain } from "./fixtures/plain-bindings.ts";
 import { Default } from "./fixtures/pool.ts";
+import { Egress, TailSink, Traced } from "./fixtures/traced-workers.ts";
 
 const testOptions = { providers: Layer.mergeAll(Docker.providers(), Workerd.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -23,6 +24,7 @@ let baseUrl = "";
 let backendUrl = "";
 let siteUrl = "";
 let plainUrl = "";
+let tracedUrl = "";
 
 // A Worker with no code of its own: workerd serves the files of a directory.
 const Site = Workerd.Worker("Site", { assets: `${import.meta.dirname}/fixtures/public` }).pipe(
@@ -54,7 +56,11 @@ describe.skipIf(!!process.env.FAST)(
             const backend = yield* Backend;
             const site = yield* Site;
             const plain = yield* Plain;
+            yield* TailSink;
+            yield* Egress;
+            const traced = yield* Traced;
             return {
+              tracedUrl: traced.url,
               plainUrl: plain.url,
               url: api.url,
               name: api.workerName,
@@ -71,6 +77,7 @@ describe.skipIf(!!process.env.FAST)(
         backendUrl = outputs.backendUrl;
         siteUrl = outputs.siteUrl;
         plainUrl = outputs.plainUrl;
+        tracedUrl = outputs.tracedUrl;
         // The nodes join the cluster, and the swarm starts routing to them.
         yield* getJson(`${baseUrl}/env`).pipe(
           Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 60 }),
@@ -311,6 +318,26 @@ describe.skipIf(!!process.env.FAST)(
         expect(first.note).toBe("from a plain Worker");
         const second = yield* getJson<{ note: string; tally: number }>(plainUrl);
         expect(second.tally).toBe(first.tally + 1);
+      }),
+      { timeout: 60_000 },
+    );
+
+    test(
+      "a Worker's outbound requests go to the Worker it names, and its events to its Tail Worker",
+      Effect.gen(function* () {
+        const response = yield* HttpClient.get(tracedUrl);
+        expect(response.status).toBe(200);
+        // The request never left the pool: the outbound Worker answered it.
+        expect(yield* response.text).toBe("egress saw example.invalid");
+        // The Tail Worker is handed the invocation once it ends.
+        const logged = yield* getJson<{ value: string | null }>(`${baseUrl}/kv-get/tail-last`).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (entry) => entry.value !== null,
+            times: 30,
+          }),
+        );
+        expect(logged.value).toContain("ok");
       }),
       { timeout: 60_000 },
     );

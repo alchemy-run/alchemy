@@ -133,6 +133,24 @@ export interface WorkerProps extends PlatformProps {
    * `Workerd.cron` declares one beside the code that handles it.
    */
   crons?: string[];
+  /**
+   * Workers of the same pool that receive this Worker's logs, exceptions
+   * and request outcomes in their `tail` handler, once each invocation
+   * ends: a `Workerd.Worker`, or a Worker's name.
+   */
+  tailConsumers?: (string | Worker)[];
+  /**
+   * Workers of the same pool that receive this Worker's events in their
+   * `tailStream` handler while the invocation is still running.
+   */
+  streamingTailConsumers?: (string | Worker)[];
+  /**
+   * A Worker of the same pool that every outbound `fetch` of this Worker
+   * goes to, in place of the internet: it can log, refuse or forward each
+   * request. A `Workerd.Worker`, or a Worker's name.
+   * @default the internet
+   */
+  outbound?: string | Worker;
   /** @internal The declarations of a plain Worker's `env`. */
   bindings?: WorkerBindingProps;
   /** @internal The Durable Object classes a plain Worker's module exports. */
@@ -166,6 +184,12 @@ export interface WorkerDescription {
   /** The SQL migrations its Durable Object classes captured, by capture key. */
   sqlMigrations: Record<string, SqlMigrationSnapshot>;
   crons: string[];
+  /** The names of the Workers that receive this one's events once an invocation ends. */
+  tails: string[];
+  /** The names of the Workers that receive this one's events as they happen. */
+  streamingTails: string[];
+  /** The name of the Worker this one's outbound requests go to, if not the internet. */
+  outbound: string | undefined;
   queueConsumers: QueueConsumer[];
   workflows: WorkflowSettings[];
   assets: AssetsProps | undefined;
@@ -221,6 +245,14 @@ export class WorkerHasNoPool extends Data.TaggedError("Workerd.WorkerHasNoPool")
 export class InvalidWorker extends Data.TaggedError("Workerd.InvalidWorker")<{
   readonly message: string;
 }> {}
+
+/** The names of the Workers a prop lists: each a name, or a Worker's resolved attributes. */
+const workerNames = (workers: ReadonlyArray<string | Worker> | undefined): string[] =>
+  (workers ?? []).flatMap((worker) => {
+    const name =
+      typeof worker === "string" ? worker : (worker as { workerName?: unknown }).workerName;
+    return typeof name === "string" ? [name] : [];
+  });
 
 const WORKER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -522,6 +554,9 @@ const descriptionOf = Effect.fn(function* (input: {
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
     crons: [...crons].sort(),
+    tails: workerNames(news.tailConsumers),
+    streamingTails: workerNames(news.streamingTailConsumers),
+    outbound: workerNames(news.outbound === undefined ? [] : [news.outbound])[0],
     queueConsumers: queueConsumers.sort((a, b) => a.queue.localeCompare(b.queue)),
     workflows: [...workflows.values()].sort((a, b) => a.name.localeCompare(b.name)),
     assets,

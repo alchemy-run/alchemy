@@ -45,8 +45,9 @@ const isPrivate = (address) => {
 // The address the other nodes reach this one at. A host that knows it sets
 // WORKERD_CLUSTER_ADVERTISE. Otherwise WORKERD_CLUSTER_DISCOVER names a DNS
 // record that lists every node (a Swarm service's tasks, a headless
-// Service): the one address of it this machine has is its own. Without
-// either, it is the machine's first private address.
+// Service): the one address of it this machine has is its own.
+// WORKERD_CLUSTER_NETWORK names the private network's IPv4 range instead.
+// Without any of them, it is the machine's first private address.
 const advertise = async () => {
   if (env.WORKERD_CLUSTER_ADVERTISE) return env.WORKERD_CLUSTER_ADVERTISE;
   if (env.WORKERD_CLUSTER_DISCOVER) {
@@ -58,6 +59,22 @@ const advertise = async () => {
       await sleep(1000);
     }
     throw new Error("None of this machine's addresses is listed by " + env.WORKERD_CLUSTER_DISCOVER);
+  }
+  // A host whose machines have several private addresses (a Docker bridge
+  // beside the private network) names the network's range.
+  if (env.WORKERD_CLUSTER_NETWORK) {
+    const [base, bits] = env.WORKERD_CLUSTER_NETWORK.split("/");
+    const number = (ip) => ip.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+    const size = 2 ** (32 - Number(bits));
+    const inRange = (address) =>
+      address.family === "IPv4" && Math.floor(number(address.address) / size) === Math.floor(number(base) / size);
+    // The private interface can come up after the machine does.
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const own = local().find(inRange);
+      if (own) return own.address;
+      await sleep(1000);
+    }
+    throw new Error("This machine has no address in " + env.WORKERD_CLUSTER_NETWORK);
   }
   const address = local().find(isPrivate);
   if (!address) throw new Error("This machine has no private address for the cluster to use");
