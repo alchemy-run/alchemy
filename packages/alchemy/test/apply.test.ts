@@ -1975,6 +1975,7 @@ describe("circularity via bindings", { tags: ["unit", "local"] }, () => {
 
         const plan = yield* stack.plan(program("v2"));
         expect([...plan.cycleMembers].sort()).toEqual(["A", "APeer", "B", "BPeer"]);
+        expect(plan.cycles.get("B")?.has("A")).toBe(false);
 
         let aUpdated = false;
         const bSaw: Array<{ aUpdated: boolean; string: unknown }> = [];

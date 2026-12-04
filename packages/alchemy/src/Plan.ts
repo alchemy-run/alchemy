@@ -2415,7 +2415,9 @@ const makePlan = <A>(
     // each other only by `workerName` are not a cycle, and a node that
     // still references a peer's changing attribute waits for it (#3103).
     // Each member maps to its own cycle: a node in another cycle is ordered
-    // like any DAG upstream.
+    // like any DAG upstream. That waits on its `readyStable`, so these edges
+    // must stay exactly what Apply waits on: an edge missing here between
+    // two cycles would deadlock.
     const cycles = findCycles(
       Object.fromEntries([
         ...Object.entries(resourceGraph).map(([fqn, node]): [string, string[]] => [
