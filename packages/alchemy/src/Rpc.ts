@@ -7,13 +7,13 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import type { HttpEffect } from "./Http.ts";
 import { decodeRpcArgs, encodeRpcArgs, RpcDecodeError } from "./RpcArgs.ts";
+import { bytesToBase64 } from "./Util/base64.ts";
 
 export { decodeRpcArgs, encodeRpcArgs, RpcDecodeError };
 
@@ -392,6 +392,9 @@ export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
 // streams round-trip, and a failure is appended as a trailing error marker.
 // ---------------------------------------------------------------------------
 
+/** Response header flag marking an NDJSON streamed body (vs a JSON value). */
+export const RPC_STREAM_HEADER = "x-alchemy-rpc-stream";
+
 const BytesTag = "~alchemy/rpc/bytes";
 
 type RpcBytesChunk = { _tag: typeof BytesTag; b64: string };
@@ -402,15 +405,6 @@ const isRpcBytesChunk = (value: unknown): value is RpcBytesChunk =>
   "_tag" in value &&
   value._tag === BytesTag &&
   "b64" in value;
-
-const toBase64 = (bytes: Uint8Array): string => {
-  const encode = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof encode === "function") return encode.call(bytes);
-
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
 
 const fromBase64 = (b64: string): Uint8Array => {
   const decode = (
@@ -431,6 +425,49 @@ const fromBase64 = (b64: string): Uint8Array => {
   return out;
 };
 
+// A forwarded RPC call is an Effect and a Stream at once (see
+// `asEffectOrStream`): it is a value to run, not a stream to send.
+const isStreamOnly = (value: unknown) => Stream.isStream(value) && !Effect.isEffect(value);
+
+const StreamMemberTag = "~alchemy/rpc/stream-member";
+
+const isRpcStreamMarker = (value: unknown) =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === StreamMemberTag;
+
+/**
+ * JSON that keeps bytes: a `Uint8Array` anywhere in `value` is tagged and
+ * base64-encoded, and {@link decodeRpcJson} gives it back. A call's
+ * arguments and its result go through it.
+ *
+ * A `Stream` that `take` accepts is left out, with a marker in its place:
+ * it is sent after the value (see {@link RPC_STREAM_MEMBER_HEADER}).
+ */
+export const encodeRpcJson = (value: unknown, take?: (stream: unknown) => boolean): string =>
+  JSON.stringify(value, function (this: Record<string, unknown>, key, item) {
+    // The holder's own value: a Node `Buffer` reaches `item` already turned
+    // into an array of numbers by its `toJSON`.
+    const raw = this[key];
+    if (raw instanceof Uint8Array) {
+      return { _tag: BytesTag, b64: bytesToBase64(raw) } satisfies RpcBytesChunk;
+    }
+    return take !== undefined && isStreamOnly(raw) && take(raw) ? { _tag: StreamMemberTag } : item;
+  }) ?? "null";
+
+/**
+ * Decode {@link encodeRpcJson}'s text. An empty text is `undefined`.
+ * `stream` goes where the text marks one.
+ */
+export const decodeRpcJson = (text: string, stream?: unknown): unknown =>
+  text === ""
+    ? undefined
+    : JSON.parse(text, (_key, item) =>
+        isRpcBytesChunk(item)
+          ? fromBase64(item.b64)
+          : stream !== undefined && isRpcStreamMarker(item)
+            ? stream
+            : item,
+      );
+
 /**
  * Encode a `Stream` as a lazy NDJSON byte stream for an HTTP response body.
  * No peeking, so nothing is held open across the handler→body-streaming
@@ -444,7 +481,7 @@ export const encodeRpcResponseStream = (
     stream.pipe(
       Stream.map((value) =>
         value instanceof Uint8Array
-          ? JSON.stringify({ _tag: BytesTag, b64: toBase64(value) }) + "\n"
+          ? JSON.stringify({ _tag: BytesTag, b64: bytesToBase64(value) }) + "\n"
           : JSON.stringify(value) + "\n",
       ),
     ),
@@ -458,9 +495,12 @@ export const encodeRpcResponseStream = (
 export const decodeRpcResponseStream = <E>(
   bytes: Stream.Stream<Uint8Array, E>,
 ): Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError> =>
-  bytes.pipe(
-    Stream.decodeText,
-    Stream.splitLines,
+  decodeRpcLines(bytes.pipe(Stream.decodeText, Stream.splitLines));
+
+const decodeRpcLines = <E>(
+  lines: Stream.Stream<string, E>,
+): Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError> =>
+  lines.pipe(
     Stream.filter((line) => line.length > 0),
     Stream.mapEffect((line) =>
       Effect.try({
@@ -473,6 +513,508 @@ export const decodeRpcResponseStream = <E>(
         ? Stream.fail(new RpcRemoteStreamError({ error: value.error }))
         : Stream.succeed(isRpcBytesChunk(value) ? fromBase64(value.b64) : value),
     ),
+  );
+
+// ---------------------------------------------------------------------------
+// A value with one `Stream` in it: an upload's body among a call's arguments
+// (`put({ Key, Body })`), a download's body in its result. The value goes
+// first, as one line of JSON with a marker where the stream was; the stream's
+// chunks follow as they are produced.
+// ---------------------------------------------------------------------------
+
+/** Flags a body that is a value's line, then the chunks of the `Stream` in it. */
+export const RPC_STREAM_MEMBER_HEADER = "x-alchemy-rpc-stream-member";
+
+/**
+ * What `encode` wrote, and the one `Stream` it left out: `encode` passes
+ * `take` to {@link encodeRpcJson}, which marks the first stream it meets.
+ */
+const withoutStream = (encode: (take: (stream: unknown) => boolean) => string) => {
+  let taken: unknown;
+  const head = encode((stream) => (taken ??= stream) === stream);
+  return [head, taken] as const;
+};
+
+/** `head` (one line of JSON) and then `stream`'s chunks, as NDJSON. */
+const encodeStreamMember = (head: string, stream: unknown): Stream.Stream<Uint8Array, never, any> =>
+  Stream.concat(
+    Stream.encodeText(Stream.succeed(`${head}\n`)),
+    encodeRpcResponseStream(stream as Stream.Stream<unknown, unknown, unknown>),
+  );
+
+/**
+ * The inverse of {@link encodeStreamMember}: the head's text, and the
+ * member's stream. The source stays open until that stream ends, so the
+ * member is read as its consumer pulls it.
+ */
+const decodeStreamMember = <E>(
+  bytes: Stream.Stream<Uint8Array, E>,
+): Effect.Effect<
+  readonly [head: string, member: Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError>],
+  E
+> =>
+  Effect.suspend(() => {
+    const scope = Scope.makeUnsafe();
+    return bytes.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.peel(Sink.head()),
+      Effect.provideService(Scope.Scope, scope),
+      Effect.map(
+        ([head, rest]) =>
+          [
+            Option.getOrElse(head, () => ""),
+            decodeRpcLines(rest).pipe(Stream.onExit((exit) => Scope.close(scope, exit))),
+          ] as const,
+      ),
+      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
+    );
+  });
+
+/**
+ * A call's arguments as a request body. A `Stream` among them is sent after
+ * the others, as it is produced.
+ */
+export const rpcRequestBody =
+  (args: ReadonlyArray<unknown>) =>
+  (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest => {
+    const [head, stream] = withoutStream((take) =>
+      encodeRpcArgs(args, (value) => encodeRpcJson(value, take)),
+    );
+    return stream === undefined
+      ? HttpClientRequest.bodyText(request, head, "application/json")
+      : request.pipe(
+          HttpClientRequest.setHeader(RPC_STREAM_MEMBER_HEADER, "ndjson"),
+          HttpClientRequest.bodyStream(
+            // The stream's own services were provided where the call was made.
+            encodeStreamMember(head, stream) as Stream.Stream<Uint8Array>,
+            { contentType: "application/x-ndjson" },
+          ),
+        );
+  };
+
+/** The arguments of the call a request carries: the inverse of {@link rpcRequestBody}. */
+export const decodeRpcRequest = <E>(request: {
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly text: Effect.Effect<string, E>;
+  readonly stream: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<Array<unknown>, E | RpcDecodeError> =>
+  request.headers[RPC_STREAM_MEMBER_HEADER] === undefined
+    ? Effect.flatMap(request.text, (text) => decodeRpcArgs(text, decodeRpcJson))
+    : Effect.flatMap(decodeStreamMember(request.stream), ([head, stream]) =>
+        decodeRpcArgs(head, (text) => decodeRpcJson(text, stream)),
+      );
+
+const JSON_RESPONSE = { contentType: "application/json" } as const;
+
+/**
+ * A result as a response: a JSON value, a stream (flagged with
+ * {@link RPC_STREAM_HEADER}), or a value with one member streamed after it
+ * (flagged with {@link RPC_STREAM_MEMBER_HEADER}).
+ *
+ * A stream body is fully lazy: nothing is held open between the handler
+ * returning and the body being read. Its services are the method's own,
+ * which the surrounding runtime provides.
+ */
+const rpcResponse = (result: unknown): HttpServerResponse.HttpServerResponse => {
+  if (Stream.isStream(result)) {
+    return HttpServerResponse.stream(encodeRpcResponseStream(result) as Stream.Stream<Uint8Array>, {
+      headers: { [RPC_STREAM_HEADER]: "ndjson" },
+    });
+  }
+  const [head, stream] = withoutStream((take) => encodeRpcJson(result ?? null, take));
+  return stream === undefined
+    ? HttpServerResponse.text(head, JSON_RESPONSE)
+    : HttpServerResponse.stream(encodeStreamMember(head, stream) as Stream.Stream<Uint8Array>, {
+        headers: { [RPC_STREAM_MEMBER_HEADER]: "ndjson" },
+        contentType: "application/x-ndjson",
+      });
+};
+
+/**
+ * Answer a call with what its method returned: run it if it is an Effect,
+ * and encode its result, or its typed failure as an error envelope for
+ * {@link decodeRpcResult} to fail with. A defect is left to the caller.
+ */
+export const answerRpc = (
+  invoked: unknown,
+): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+  // A *genuine* `Stream` (not an Effect) is encoded directly. A nested-RPC
+  // value built by {@link asEffectOrStream} is BOTH an Effect and a Stream —
+  // it MUST be run as an effect (below), otherwise a forwarded value method
+  // (e.g. a DO method returning `container.readObject(key)`) would be
+  // mis-served as a stream envelope and decoded by the caller as a `Stream`
+  // instead of the value.
+  if (isStreamOnly(invoked)) return Effect.sync(() => rpcResponse(invoked));
+  // The resolved value may itself be a `Stream` (a forwarded nested
+  // *streaming* RPC), or hold one: {@link rpcResponse} encodes each.
+  return Effect.match(
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
+    (Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked)) as Effect.Effect<
+      unknown,
+      unknown
+    >,
+    {
+      onSuccess: rpcResponse,
+      onFailure: (error) =>
+        HttpServerResponse.text(
+          encodeRpcJson({
+            _tag: ErrorTag,
+            error: encodeRpcError(error),
+          } satisfies RpcErrorEnvelope),
+          JSON_RESPONSE,
+        ),
+    },
+  );
+};
+
+/**
+ * What a response carries, as {@link answerRpc} wrote it. A typed failure
+ * is still its envelope: pass the value to {@link decodeRpcResult}.
+ */
+export const decodeRpcResponse = <E>(response: {
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly text: Effect.Effect<string, E>;
+  readonly stream: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<unknown, E | RpcDecodeError> => {
+  if (response.headers[RPC_STREAM_HEADER] !== undefined) {
+    return Effect.succeed(response.stream.pipe(decodeRpcResponseStream));
+  }
+  const decode = (text: string, stream?: unknown) =>
+    Effect.try({
+      try: () => decodeRpcJson(text, stream),
+      catch: (cause) => new RpcDecodeError({ cause }),
+    });
+  if (response.headers[RPC_STREAM_MEMBER_HEADER] === undefined) {
+    return Effect.flatMap(response.text, (text) => decode(text));
+  }
+  return Effect.flatMap(decodeStreamMember(response.stream), ([head, stream]) =>
+    decode(head, stream),
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Frames: how a sandbox gateway's calls and results travel. A body is a run of
+// frames, each a kind byte, a 4-byte length and its payload, so bytes cross
+// as bytes, never as base64. The first frame is the value as JSON, with a
+// marker where each `Uint8Array` was and where its one `Stream` was. A frame
+// of bytes follows for each marked `Uint8Array`, in order, and then the
+// stream's elements, one frame each, as they are produced: a chunk of bytes
+// as bytes, any other value as JSON, a failure as a trailing error marker.
+// ---------------------------------------------------------------------------
+
+const JSON_FRAME = 0;
+const BYTES_FRAME = 1;
+/** An empty frame a response opens with, so it is sent before its call runs. */
+const OPEN_FRAME = 2;
+
+const FRAMES = { contentType: "application/x-alchemy-rpc-frames" } as const;
+
+const BytesRefTag = "~alchemy/rpc/bytes-ref";
+/** A marked `Uint8Array` as the head's JSON writes it, which no string can contain. */
+const BYTES_REF = JSON.stringify({ _tag: BytesRefTag });
+
+const isBytesRef = (value: unknown) =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === BytesRefTag;
+
+const frameHeader = (kind: number, length: number) => {
+  const header = new Uint8Array(5);
+  header[0] = kind;
+  new DataView(header.buffer).setUint32(1, length);
+  return header;
+};
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+const jsonFrame = (text: string): ReadonlyArray<Uint8Array> => {
+  const payload = textEncoder.encode(text);
+  return [frameHeader(JSON_FRAME, payload.length), payload];
+};
+
+// The bytes are sent as they are, after their header: never copied.
+const bytesFrame = (bytes: Uint8Array): ReadonlyArray<Uint8Array> => [
+  frameHeader(BYTES_FRAME, bytes.length),
+  bytes,
+];
+
+/** `value`'s head (its JSON with markers), the bytes it marked, and its one `Stream`. */
+const splitValue = (value: unknown) => {
+  const bytes: Array<Uint8Array> = [];
+  let member: unknown;
+  const head =
+    JSON.stringify(value, function (this: Record<string, unknown>, key, item) {
+      // The holder's own value: a Node `Buffer` reaches `item` already turned
+      // into an array of numbers by its `toJSON`.
+      const raw = this[key];
+      if (raw instanceof Uint8Array) {
+        bytes.push(raw);
+        return { _tag: BytesRefTag };
+      }
+      return isStreamOnly(raw) && (member ??= raw) === raw ? { _tag: StreamMemberTag } : item;
+    }) ?? "null";
+  return { head, bytes, member };
+};
+
+/** A value split by {@link splitValue}, as frames. */
+const encodeFrames = ({
+  head,
+  bytes,
+  member,
+}: ReturnType<typeof splitValue>): Stream.Stream<Uint8Array> => {
+  const value = Stream.fromIterable([...jsonFrame(head), ...bytes.flatMap(bytesFrame)]);
+  if (member === undefined) return value;
+  const elements = (member as Stream.Stream<unknown, unknown>).pipe(
+    Stream.map((element) =>
+      element instanceof Uint8Array ? bytesFrame(element) : jsonFrame(encodeRpcJson(element)),
+    ),
+    Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, jsonFrame, Stream.succeed)),
+    Stream.flattenIterable,
+  );
+  return Stream.concat(value, elements);
+};
+
+interface Frame {
+  readonly kind: number;
+  readonly payload: Uint8Array;
+}
+
+/** The frames in a body, however its chunks split them. */
+const readFrames = <E>(
+  body: Stream.Stream<Uint8Array, E>,
+): Stream.Stream<Frame, E | RpcDecodeError> =>
+  Stream.suspend(() => {
+    let chunks: Array<Uint8Array> = [];
+    let buffered = 0;
+    let header: { readonly kind: number; readonly length: number } | undefined;
+    // The next `length` bytes, copied only when they span chunks.
+    const take = (length: number) => {
+      if (length === 0) return new Uint8Array(0);
+      buffered -= length;
+      const first = chunks[0]!;
+      if (first.length >= length) {
+        if (first.length === length) chunks.shift();
+        else chunks[0] = first.subarray(length);
+        return first.subarray(0, length);
+      }
+      const out = new Uint8Array(length);
+      for (let offset = 0; offset < length;) {
+        const chunk = chunks[0]!;
+        const n = Math.min(chunk.length, length - offset);
+        out.set(chunk.subarray(0, n), offset);
+        offset += n;
+        if (n === chunk.length) chunks.shift();
+        else chunks[0] = chunk.subarray(n);
+      }
+      return out;
+    };
+    const frames = (chunk: Uint8Array) => {
+      chunks.push(chunk);
+      buffered += chunk.length;
+      const out: Array<Frame> = [];
+      for (;;) {
+        if (header === undefined) {
+          if (buffered < 5) return out;
+          const bytes = take(5);
+          header = {
+            kind: bytes[0]!,
+            length: new DataView(bytes.buffer, bytes.byteOffset, 5).getUint32(1),
+          };
+        }
+        if (buffered < header.length) return out;
+        const payload = take(header.length);
+        if (header.kind !== OPEN_FRAME) out.push({ kind: header.kind, payload });
+        header = undefined;
+      }
+    };
+    return body.pipe(
+      Stream.map(frames),
+      Stream.flattenIterable,
+      Stream.concat(
+        Stream.suspend(() =>
+          header === undefined && buffered === 0
+            ? Stream.empty
+            : Stream.fail(new RpcDecodeError({ cause: "the body ended inside a frame" })),
+        ),
+      ),
+    );
+  });
+
+/** A stream's element from its frame, or its failure from a trailing marker. */
+const decodeElement = (frame: Frame) => {
+  if (frame.kind === BYTES_FRAME) return Stream.succeed(frame.payload);
+  const value = JSON.parse(textDecoder.decode(frame.payload), (_key, item) =>
+    isRpcBytesChunk(item) ? fromBase64(item.b64) : item,
+  );
+  return isRpcStreamErrorMarker(value)
+    ? Stream.fail(new RpcRemoteStreamError({ error: value.error }))
+    : Stream.succeed(value);
+};
+
+/**
+ * The inverse of {@link encodeFrames}: `revive` gets the head's text, the
+ * bytes it marked, and its member's stream. The body stays open until that
+ * stream ends, so the member is read as its consumer pulls it.
+ */
+const decodeFrames = <E, A>(
+  body: Stream.Stream<Uint8Array, E>,
+  revive: (
+    head: string,
+    bytes: ReadonlyArray<Uint8Array>,
+    member: Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError>,
+  ) => Effect.Effect<A, RpcDecodeError>,
+): Effect.Effect<A, E | RpcDecodeError> =>
+  Effect.suspend(() => {
+    const scope = Scope.makeUnsafe();
+    return readFrames(body).pipe(
+      // The head, then as many frames of bytes as it marked.
+      Stream.peel(
+        Sink.fold(
+          () => ({
+            head: undefined as string | undefined,
+            refs: 0,
+            bytes: [] as Array<Uint8Array>,
+          }),
+          (state) => state.head === undefined || state.bytes.length < state.refs,
+          (state, frame: Frame) =>
+            Effect.sync(() => {
+              if (state.head !== undefined) {
+                state.bytes.push(frame.payload);
+                return state;
+              }
+              const head = textDecoder.decode(frame.payload);
+              return { head, refs: head.split(BYTES_REF).length - 1, bytes: [] };
+            }),
+        ),
+      ),
+      Effect.provideService(Scope.Scope, scope),
+      Effect.flatMap(([state, rest]) =>
+        revive(
+          state.head ?? "",
+          state.bytes,
+          rest.pipe(
+            Stream.flatMap(decodeElement),
+            Stream.onExit((exit) => Scope.close(scope, exit)),
+          ),
+        ),
+      ),
+      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
+    );
+  });
+
+/** Parse a head, putting back the bytes it marked (in order) and its member. */
+const reviveHead = (head: string, bytes: ReadonlyArray<Uint8Array>, member: unknown): unknown => {
+  if (head === "") return undefined;
+  let next = 0;
+  return JSON.parse(head, (_key, item) =>
+    isBytesRef(item)
+      ? bytes[next++]
+      : isRpcBytesChunk(item)
+        ? fromBase64(item.b64)
+        : isRpcStreamMarker(item)
+          ? member
+          : item,
+  );
+};
+
+/** A gateway call's arguments as a request body, in frames. */
+export const framedRequestBody =
+  (args: ReadonlyArray<unknown>) =>
+  (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest => {
+    let split: ReturnType<typeof splitValue> | undefined;
+    encodeRpcArgs(args, (value) => (split = splitValue(value)).head);
+    // The stream's own services were provided where the call was made.
+    return HttpClientRequest.bodyStream(request, encodeFrames(split!), FRAMES);
+  };
+
+/** The arguments a {@link framedRequestBody} carries. */
+export const decodeFramedRequest = <E>(request: {
+  readonly stream: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<Array<unknown>, E | RpcDecodeError> =>
+  decodeFrames(request.stream, (head, bytes, member) =>
+    decodeRpcArgs(head, (text) => reviveHead(text, bytes, member)),
+  );
+
+const DefectTag = "~alchemy/rpc/defect";
+
+/** A call that died after its response began: its cause, as text. */
+export interface RpcDefect {
+  readonly _tag: typeof DefectTag;
+  readonly message: string;
+}
+
+export const isRpcDefect = (value: unknown): value is RpcDefect =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === DefectTag;
+
+/**
+ * {@link answerRpc}, in frames: `call` (reading the request's arguments,
+ * calling the method) and its result, or its typed failure as an error
+ * envelope, or a defect as an {@link RpcDefect}.
+ *
+ * With `early`, the response opens before `call` runs, and `call` runs as
+ * its body is read. A proxy that holds a large request body until the answer
+ * begins (Fly's holds what passes 10 MB) then passes the rest on at once. A
+ * proxy that stops passing a request body once the answer begins (an AWS
+ * load balancer) needs the answer after the call instead.
+ */
+export const answerFramed = (
+  call: Effect.Effect<unknown, unknown, any>,
+  options?: { readonly early?: boolean },
+): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+  // The call's services are provided where it is answered.
+  const frames = (call as Effect.Effect<unknown, unknown>).pipe(
+    // A method's result is run when it is an Effect (a forwarded call is an
+    // Effect and a Stream at once), and sent as it is otherwise.
+    Effect.flatMap((invoked) =>
+      Effect.match(
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
+        (Effect.isEffect(invoked) && !isStreamOnly(invoked)
+          ? invoked
+          : Effect.succeed(invoked)) as Effect.Effect<unknown, unknown>,
+        {
+          onSuccess: (result) => encodeFrames(splitValue(result ?? null)),
+          onFailure: (error) =>
+            encodeFrames(
+              splitValue({
+                _tag: ErrorTag,
+                error: encodeRpcError(error),
+              } satisfies RpcErrorEnvelope),
+            ),
+        },
+      ),
+    ),
+    Effect.catchCause((cause) =>
+      Effect.succeed(
+        Stream.fromIterable(
+          jsonFrame(
+            JSON.stringify({
+              _tag: DefectTag,
+              message: String(Cause.squash(cause)),
+            } satisfies RpcDefect),
+          ),
+        ),
+      ),
+    ),
+  );
+  const respond = (body: Stream.Stream<Uint8Array>) => HttpServerResponse.stream(body, FRAMES);
+  return options?.early
+    ? Stream.succeed(frameHeader(OPEN_FRAME, 0)).pipe(
+        Stream.concat(Stream.unwrap(frames)),
+        respond,
+        Effect.succeed,
+      )
+    : Effect.map(frames, respond);
+};
+
+/** What an {@link answerFramed} response carries; a typed failure is still its envelope. */
+export const decodeFramedResponse = <E>(response: {
+  readonly stream: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<unknown, E | RpcDecodeError> =>
+  decodeFrames(response.stream, (head, bytes, member) =>
+    Effect.try({
+      try: () => reviveHead(head, bytes, member),
+      catch: (cause) => new RpcDecodeError({ cause }),
+    }),
   );
 
 // ---------------------------------------------------------------------------
@@ -512,8 +1054,6 @@ export const asEffectOrStream = (
 
 /** Path prefix under which RPC methods are dispatched. */
 export const RPC_PATH_PREFIX = "/__rpc__/";
-/** Response header flag marking an NDJSON streamed body (vs a JSON value). */
-export const RPC_STREAM_HEADER = "x-alchemy-rpc-stream";
 
 /**
  * The RPC method a request addresses, or `undefined` when the request is
@@ -563,7 +1103,7 @@ export const makeFetchRpcStub = <Shape>(options: {
           Effect.gen(function* () {
             const request = HttpClientRequest.post(
               `${baseUrl}${RPC_PATH_PREFIX}${encodeURIComponent(prop)}`,
-            ).pipe(HttpClientRequest.bodyText(encodeRpcArgs(args), "application/json"));
+            ).pipe(rpcRequestBody(args));
             const response = yield* options
               .fetch(request)
               .pipe(Effect.mapError((cause) => new RpcCallError({ method: prop, cause })));
@@ -576,12 +1116,7 @@ export const makeFetchRpcStub = <Shape>(options: {
               });
             }
 
-            const headers = response.headers as Record<string, string | undefined>;
-            if (headers[RPC_STREAM_HEADER] !== undefined) {
-              return decodeRpcResponseStream(response.stream);
-            }
-
-            const value = yield* response.json.pipe(
+            const value = yield* decodeRpcResponse(response).pipe(
               Effect.mapError((cause) => new RpcCallError({ method: prop, cause })),
             );
             return yield* decodeRpcResult(value);
@@ -618,52 +1153,16 @@ export const serveRpc = <Req = never>(
       });
     }
 
-    const text = yield* request.text;
     // Keep arg-decode failures out of the handler's error channel — a
     // malformed argument payload is a client error, so answer 400.
-    const argsResult = yield* Effect.result(decodeRpcArgs(text));
-    if (Result.isFailure(argsResult)) {
-      return HttpServerResponse.text(
-        `Invalid RPC arguments for "${name}": ${argsResult.failure.message}`,
-        { status: 400 },
-      );
-    }
-    const args = argsResult.success;
-
-    const invoked = (method as (...a: unknown[]) => unknown)(...args);
-
-    // Fully-lazy NDJSON body: nothing is held open across the
-    // handler→body-streaming boundary, so the stream isn't truncated. The
-    // body's requirements are the shape method's phantom `R` (e.g.
-    // `RuntimeContext`), satisfied by the surrounding runtime; erase it for
-    // the response constructor.
-    const streamResponse = (stream: Stream.Stream<unknown, unknown, unknown>) =>
-      HttpServerResponse.stream(
-        encodeRpcResponseStream(stream) as Stream.Stream<Uint8Array, never>,
-        { headers: { [RPC_STREAM_HEADER]: "ndjson" } },
-      );
-
-    // A *genuine* `Stream` (not an Effect) is encoded directly. A nested-RPC
-    // value built by {@link asEffectOrStream} is BOTH an Effect and a Stream —
-    // it MUST be run as an effect (below), otherwise a forwarded value method
-    // (e.g. a DO method returning `container.readObject(key)`) would be
-    // mis-served as a stream envelope and decoded by the caller as a `Stream`
-    // instead of the value.
-    if (Stream.isStream(invoked) && !Effect.isEffect(invoked)) {
-      return streamResponse(invoked);
+    const args = yield* decodeRpcRequest(request).pipe(
+      Effect.catchTag("RpcDecodeError", (error) => Effect.succeed(error)),
+    );
+    if (!Array.isArray(args)) {
+      return HttpServerResponse.text(`Invalid RPC arguments for "${name}": ${args.message}`, {
+        status: 400,
+      });
     }
 
-    const result = yield* Effect.result(invoked as Effect.Effect<unknown, unknown>);
-    if (Result.isSuccess(result)) {
-      // The resolved value may itself be a `Stream` (e.g. a forwarded nested
-      // *streaming* RPC, where the inner call resolves to a `Stream`) — encode
-      // that as a stream body too.
-      return Stream.isStream(result.success)
-        ? streamResponse(result.success)
-        : yield* HttpServerResponse.json(result.success ?? null);
-    }
-    return yield* HttpServerResponse.json({
-      _tag: ErrorTag,
-      error: encodeRpcError(result.failure),
-    } satisfies RpcErrorEnvelope);
+    return yield* answerRpc((method as (...a: unknown[]) => unknown)(...args));
   });

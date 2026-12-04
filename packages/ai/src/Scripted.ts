@@ -41,7 +41,7 @@ export interface Turn {
  * const BoardInMemory = Board.layer(IssueWorkLive).pipe(Layer.provide(Domain.InMemory));
  *
  * // The board's policy holds Triage, and Triage sends the board's commands.
- * const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+ * const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
  *
  * const Live = BoardInMemory.pipe(Layer.provideMerge(TriageInMemory));
  * ```
