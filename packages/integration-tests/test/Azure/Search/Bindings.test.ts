@@ -64,7 +64,8 @@ const Stack = Alchemy.Stack(
 );
 
 // Basic search service (~$0.11 per started hour) + Flex Consumption; ~$0.12/run, ~8 min deploy.
-const stack = beforeAll(deploy(Stack), { timeout: 900_000 });
+// A Search service took 14.5 minutes to create under load (Dec 2026).
+const stack = beforeAll(deploy(Stack), { timeout: 1_800_000 });
 
 /** Deployer credentials and environment for out-of-band checks and hooks. */
 const azure = Layer.mergeAll(Azure.environmentFromAuthProvider(), Azure.fromAuthProvider()).pipe(

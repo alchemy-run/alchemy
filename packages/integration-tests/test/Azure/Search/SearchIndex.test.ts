@@ -106,5 +106,6 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
-  { tags, timeout: 900_000 },
+  // A Search service took 14.5 minutes to create under load (Dec 2026).
+  { tags, timeout: 1_800_000 },
 );
