@@ -1,3 +1,4 @@
+export * from "./ApiKeyCredentialProvider.ts";
 export * from "./BatchCreateMemoryRecords.ts";
 export * from "./BatchCreateMemoryRecordsHttp.ts";
 export * from "./BatchDeleteMemoryRecords.ts";
@@ -52,6 +53,7 @@ export * from "./ListSessionsHttp.ts";
 export * from "./Memory.ts";
 export * from "./RetrieveMemoryRecords.ts";
 export * from "./RetrieveMemoryRecordsHttp.ts";
+export * from "./OAuth2CredentialProvider.ts";
 export * from "./Runtime.ts";
 export * from "./SaveBrowserSessionProfile.ts";
 export * from "./SaveBrowserSessionProfileHttp.ts";
