@@ -8,17 +8,17 @@ import * as Redacted from "effect/Redacted";
 import { ClusterBucket, type ClusterBucketShape } from "../Host.ts";
 import type { Providers } from "../Providers.ts";
 
-/** The RustFS release a `RustfsBucket` runs. */
-export const DEFAULT_RUSTFS_IMAGE = "docker.io/rustfs/rustfs:1.0.6";
+/** The Versity S3 Gateway release a `VersityBucket` runs. */
+export const DEFAULT_VERSITY_IMAGE = "docker.io/versity/versitygw:v1.11.0";
 
-export interface RustfsBucketProps {
+export interface VersityBucketProps {
   /** The Kubernetes cluster the store runs on. */
   cluster: Kubernetes.ClusterLike | Effect.Effect<Input<Kubernetes.ClusterLike>, never, any>;
   /** @default "default" */
   namespace?: string;
   /**
-   * The RustFS image to run.
-   * @default "docker.io/rustfs/rustfs:1.0.6"
+   * The Versity S3 Gateway image to run.
+   * @default "docker.io/versity/versitygw:v1.11.0"
    */
   image?: string;
   /**
@@ -29,11 +29,11 @@ export interface RustfsBucketProps {
 }
 
 /**
- * Declares a RustFS StatefulSet with a volume claim and a Service, and
+ * Declares a Versity S3 Gateway StatefulSet with a volume claim and a Service, and
  * resolves to the bucket a pool's pods keep their cluster's state in.
  * @internal
  */
-export const declareRustfsBucket = (id: string, props: RustfsBucketProps) =>
+export const declareVersityBucket = (id: string, props: VersityBucketProps) =>
   Effect.gen(function* () {
     const cluster = (
       Effect.isEffect(props.cluster) ? yield* props.cluster : props.cluster
@@ -76,25 +76,23 @@ export const declareRustfsBucket = (id: string, props: RustfsBucketProps) =>
         template: {
           metadata: { labels },
           spec: {
-            // RustFS runs as this user, and must own its volume.
-            securityContext: { fsGroup: 10001 },
             containers: [
               {
-                name: "rustfs",
-                image: props.image ?? DEFAULT_RUSTFS_IMAGE,
+                name: "versitygw",
+                image: props.image ?? DEFAULT_VERSITY_IMAGE,
+                // Each object is a file of the volume.
+                args: ["posix", "/data"],
                 ports: [{ name: "s3", containerPort: 9000 }],
                 env: [
                   {
-                    name: "RUSTFS_ACCESS_KEY",
+                    name: "ROOT_ACCESS_KEY",
                     valueFrom: { secretKeyRef: { name, key: "accessKey" } },
                   },
                   {
-                    name: "RUSTFS_SECRET_KEY",
+                    name: "ROOT_SECRET_KEY",
                     valueFrom: { secretKeyRef: { name, key: "secretKey" } },
                   },
-                  // Serve only the S3 API, and do not look for updates.
-                  { name: "RUSTFS_CONSOLE_ENABLE", value: "false" },
-                  { name: "RUSTFS_CHECK_UPDATE", value: "false" },
+                  { name: "VGW_PORT", value: ":9000" },
                 ],
                 volumeMounts: [{ name: "data", mountPath: "/data" }],
               },
@@ -127,7 +125,7 @@ export const declareRustfsBucket = (id: string, props: RustfsBucketProps) =>
   });
 
 /**
- * A cluster bucket on the Kubernetes cluster itself: a RustFS StatefulSet
+ * A cluster bucket on the Kubernetes cluster itself: a Versity S3 Gateway StatefulSet
  * with one pod and a volume claim. Provide it to a
  * `WorkerdKubernetes.DeploymentPool`; pools given the same one share the
  * store, each under its own name.
@@ -140,7 +138,7 @@ export const declareRustfsBucket = (id: string, props: RustfsBucketProps) =>
  * ### Running a store on the cluster
  * **Example:** A pool and its store
  * ```typescript
- * const State = WorkerdKubernetes.RustfsBucket("State", { cluster: Cluster });
+ * const State = WorkerdKubernetes.VersityBucket("State", { cluster: Cluster });
  *
  * export const Default = WorkerdKubernetes.DeploymentPool("Default", { cluster: Cluster }).pipe(
  *   Layer.provide(State),
@@ -151,9 +149,9 @@ export const declareRustfsBucket = (id: string, props: RustfsBucketProps) =>
  * @provides Workerd.ClusterBucket
  * @product Kubernetes
  */
-export const RustfsBucket = (
+export const VersityBucket = (
   id: string,
-  props: RustfsBucketProps,
+  props: VersityBucketProps,
 ): Layer.Layer<ClusterBucket, never, Providers | Kubernetes.Providers> =>
   Layer.effect(
     ClusterBucket,
@@ -161,6 +159,6 @@ export const RustfsBucket = (
       if (globalThis.__ALCHEMY_RUNTIME__) {
         return { url: "", environment: {} };
       }
-      return yield* declareRustfsBucket(id, props);
+      return yield* declareVersityBucket(id, props);
     }),
   ) as Layer.Layer<ClusterBucket, never, Providers | Kubernetes.Providers>;

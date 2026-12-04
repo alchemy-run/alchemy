@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 
 export const Cluster = Kubernetes.LocalCluster("Local");
 
-export const Bucket = WorkerdKubernetes.RustfsBucket("State", { cluster: Cluster });
+export const Bucket = WorkerdKubernetes.VersityBucket("State", { cluster: Cluster });
 
 export const Default = WorkerdKubernetes.DeploymentPool("Default", {
   cluster: Cluster,
@@ -20,7 +20,7 @@ export const Default = WorkerdKubernetes.DeploymentPool("Default", {
 }).pipe(Layer.provide(Bucket));
 ```
 
-`WorkerdKubernetes.RustfsBucket` runs an S3-compatible store in the cluster as the cluster's bucket. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+`WorkerdKubernetes.VersityBucket` runs an S3-compatible store in the cluster as the cluster's bucket. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
 
 Install `@alchemy.run/kubernetes` and add its providers next to workerd's. See [Connecting to clusters](/kubernetes/clusters/connecting) for clusters other than a local one.
 
@@ -44,7 +44,7 @@ A Worker serves plain HTTP. Terminate TLS in a Gateway or an ingress in front of
 
 ## The bucket
 
-`WorkerdKubernetes.RustfsBucket` is one pod with one volume claim. That suits a local cluster. It has no redundancy, and losing its volume loses every Durable Object.
+`WorkerdKubernetes.VersityBucket` is one pod with one volume claim. That suits a local cluster. It has no redundancy, and losing its volume loses every Durable Object.
 
 On a real cluster, give the pool a bucket its pods can write through their workload identity, so no key is stored:
 

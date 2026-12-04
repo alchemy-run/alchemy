@@ -64,7 +64,7 @@ export interface ClusterBucketShape {
  * The bucket a pool's nodes share. Instances that share a bucket and a key
  * form a cluster: each Durable Object runs on one of them, and a write is
  * acknowledged once the bucket holds it. Provide a bucket Layer to the pool:
- * one its host runs (`WorkerdDocker.RustfsBucket`, `WorkerdAWS.S3Bucket`), or
+ * one its host runs (`WorkerdDocker.VersityBucket`, `WorkerdAWS.S3Bucket`), or
  * `Workerd.ExternalBucket` for one that exists already.
  */
 export class ClusterBucket extends Context.Service<ClusterBucket, ClusterBucketShape>()(

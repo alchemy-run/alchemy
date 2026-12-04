@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import type { ClusterBucket, PoolHost } from "../Host.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
-import type { RustfsBucketShape } from "./RustfsBucket.ts";
+import type { VersityBucketShape } from "./VersityBucket.ts";
 
 export interface SwarmPoolOptions extends PoolSettings {
   /**
@@ -27,7 +27,7 @@ export interface SwarmPoolOptions extends PoolSettings {
    * The overlay network the nodes reach each other on, when the pool was
    * given a bucket that is on no Docker network (R2, S3): a
    * `Docker.Network`, or `{ name }` of one. Ignored with a
-   * `WorkerdDocker.RustfsBucket`, whose network the nodes join.
+   * `WorkerdDocker.VersityBucket`, whose network the nodes join.
    * @default an overlay network of the pool's own
    */
   network?: { name: Input<string> } | Effect.Effect<{ name: Input<string> }, never, any>;
@@ -39,7 +39,7 @@ export interface SwarmPoolOptions extends PoolSettings {
   context?: Docker.Docker.EngineRef;
 }
 
-const isOnDocker = (bucket: unknown): bucket is RustfsBucketShape =>
+const isOnDocker = (bucket: unknown): bucket is VersityBucketShape =>
   typeof bucket === "object" && bucket !== null && "network" in bucket;
 
 /**
@@ -49,14 +49,14 @@ const isOnDocker = (bucket: unknown): bucket is RustfsBucketShape =>
  * overlay network. Each Worker's port is published on the swarm, so a
  * request to any swarm node reaches one of the pool's nodes.
  *
- * The pool is given its bucket as a Layer. `WorkerdDocker.RustfsBucket`
+ * The pool is given its bucket as a Layer. `WorkerdDocker.VersityBucket`
  * runs a store on the swarm, which suits one machine. On a swarm of
  * several, provide an R2 or S3 bucket with `Workerd.ExternalBucket`.
  *
  * ### Running Workers on Docker
  * **Example:** Three nodes on the local swarm
  * ```typescript
- * export const Bucket = WorkerdDocker.RustfsBucket("State");
+ * export const Bucket = WorkerdDocker.VersityBucket("State");
  *
  * export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
  *   Layer.provide(Bucket),

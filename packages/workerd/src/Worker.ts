@@ -294,7 +294,7 @@ const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
  * ### Declaring a Worker
  * **Example:** A pool, and the bucket its instances share
  * ```typescript
- * export const Bucket = WorkerdDocker.RustfsBucket("State");
+ * export const Bucket = WorkerdDocker.VersityBucket("State");
  *
  * export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
  *   Layer.provide(Bucket),

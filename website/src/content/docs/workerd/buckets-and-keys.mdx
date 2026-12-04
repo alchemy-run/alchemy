@@ -42,7 +42,7 @@ export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 }).pipe(
 );
 ```
 
-On AWS that is an S3 bucket, which the tasks reach as their task role: no access key exists. `WorkerdDocker.RustfsBucket` and `WorkerdKubernetes.RustfsBucket` run a small S3-compatible store beside the instances, which suits one machine and nothing more.
+On AWS that is an S3 bucket, which the tasks reach as their task role: no access key exists. `WorkerdDocker.VersityBucket` and `WorkerdKubernetes.VersityBucket` run a small S3-compatible store beside the instances, which suits one machine and nothing more.
 
 ## Use a bucket you already have
 

@@ -43,7 +43,7 @@ In Alchemy, the instances that serve your Workers are a **pool**: a Layer that n
 import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
 import * as Layer from "effect/Layer";
 
-export const Bucket = WorkerdDocker.RustfsBucket("State");
+export const Bucket = WorkerdDocker.VersityBucket("State");
 
 export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
   Layer.provide(Bucket),

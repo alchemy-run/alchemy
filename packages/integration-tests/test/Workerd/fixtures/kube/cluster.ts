@@ -18,8 +18,8 @@ export const Kind = Kubernetes.LocalCluster("WorkerdKind", {
   ],
 });
 
-/** A RustFS store on the cluster: the bucket the pool's pods share. */
-export const Bucket = WorkerdKubernetes.RustfsBucket("DefaultState", { cluster: Kind });
+/** A Versity S3 Gateway on the cluster: the bucket the pool's pods share. */
+export const Bucket = WorkerdKubernetes.VersityBucket("DefaultState", { cluster: Kind });
 
 /** Two pods. */
 export const Default = WorkerdKubernetes.DeploymentPool("Default", {

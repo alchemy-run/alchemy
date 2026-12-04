@@ -54,7 +54,7 @@ A Worker runs on the pool it is given. A pool is a Layer, declared with the buck
 import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
 import * as Layer from "effect/Layer";
 
-export const Bucket = WorkerdDocker.RustfsBucket("State");
+export const Bucket = WorkerdDocker.VersityBucket("State");
 
 export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 2 }).pipe(
   Layer.provide(Bucket),

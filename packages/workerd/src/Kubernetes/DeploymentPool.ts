@@ -63,7 +63,7 @@ export interface DeploymentPoolOptions extends PoolSettings {
  * on a cluster that enforces NetworkPolicy, and allow port 7000 only
  * between the pool's pods. Pod addresses must be private.
  *
- * The pool is given its bucket as a Layer. `WorkerdKubernetes.RustfsBucket`
+ * The pool is given its bucket as a Layer. `WorkerdKubernetes.VersityBucket`
  * runs a store on the cluster, which suits a local one. Give a real
  * cluster an S3, R2 or Google Cloud Storage bucket.
  *
@@ -82,7 +82,7 @@ export interface DeploymentPoolOptions extends PoolSettings {
  * **Example:** A local kind cluster, with a store on the cluster
  * ```typescript
  * const Cluster = Kubernetes.LocalCluster("Local");
- * const Bucket = WorkerdKubernetes.RustfsBucket("State", { cluster: Cluster });
+ * const Bucket = WorkerdKubernetes.VersityBucket("State", { cluster: Cluster });
  *
  * export const Default = WorkerdKubernetes.DeploymentPool("Default", { cluster: Cluster }).pipe(
  *   Layer.provide(Bucket),

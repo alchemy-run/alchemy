@@ -60,3 +60,13 @@ A call from one instance to an object on another can fail once while the object 
 The store must refuse a write whose key exists, refuse a write whose key changed since it was read, and return a write as soon as it is made, in reads and in listings. Amazon S3, Cloudflare R2 and Google Cloud Storage do. Each instance tests its bucket when it starts, and doesn't serve if the test fails.
 
 Instances also compare their clock with the bucket's, and stop if they differ by more than two seconds. Run a time service on every machine.
+
+## A known failure under write load
+
+On workerd 1.20261202.1, an object can stop accepting writes on one instance while many objects of a pool write at once. Every write to it then fails there with:
+
+```text
+commit failed: replica: capture lost: a WAL write to <id>.sqlite at 32, before 41232
+```
+
+It comes from workerd, with no bucket stall before it, and restarting the instance clears it. Clusters are experimental upstream: look for it in the instances' logs before you rely on one.
