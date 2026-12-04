@@ -68,6 +68,13 @@ export interface ObjectStateShape {
   /** Run `effect` in the background, keeping the instance alive until it ends. */
   waitUntil(effect: Effect.Effect<void>): Effect.Effect<void>;
   /**
+   * `true` on a host that runs an instance's callbacks one at a time, and
+   * refuses what a copy of the instance that is out of date writes. Work
+   * that only callbacks run then needs no lease in storage to run alone,
+   * and none is left behind for the next instance to wait out.
+   */
+  readonly drainsAlone?: boolean;
+  /**
    * Live reads pushed over WebSockets the object holds. Without it, live
    * reads are streamed responses that poll the object.
    */

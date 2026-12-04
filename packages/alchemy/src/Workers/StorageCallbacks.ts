@@ -187,5 +187,20 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       ),
     );
   });
-  return { callbacks: Layer.succeed(Callbacks, { make }), fire };
+  /**
+   * When the soonest stored job this code can run is due; `undefined` when
+   * there is none. A job no handler is registered for waits for code that
+   * registers one.
+   */
+  const next: Effect.Effect<number | undefined> = Effect.map(
+    storage.list<CallbackJob>({ prefix: JOB_PREFIX }),
+    (jobs) => {
+      let soonest = Infinity;
+      for (const [key, job] of jobs) {
+        if (handlers.has(jobName(key))) soonest = Math.min(soonest, job.due);
+      }
+      return Number.isFinite(soonest) ? soonest : undefined;
+    },
+  );
+  return { callbacks: Layer.succeed(Callbacks, { make }), fire, next };
 };

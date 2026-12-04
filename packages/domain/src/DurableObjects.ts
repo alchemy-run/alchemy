@@ -546,6 +546,45 @@ const acquireLease = (state: ObjectStateShape, lease: string) =>
   );
 
 /**
+ * A drain's lease, where the instance needs one: a host whose drains run
+ * alone (`ObjectState.drainsAlone`) takes none, and writes no row for it.
+ */
+const drainLease = (state: ObjectStateShape, lease: string) => {
+  if (state.drainsAlone) {
+    // The instance's own drains are all there are: whether one runs is known here.
+    let draining = false;
+    return {
+      acquire: Effect.sync((): number | undefined => {
+        draining = true;
+        return undefined;
+      }),
+      renew: Effect.void,
+      release: Effect.sync(() => {
+        draining = false;
+      }),
+      held: Effect.sync(() => draining),
+    };
+  }
+  return {
+    /** `undefined` once taken, or when the lease another drain holds ends. */
+    acquire: exclusively(acquireLease(state, lease)),
+    /** Keep it for another {@link LEASE_MS}. Call in the transaction of the work it covers. */
+    renew: Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      state.storage.put(lease, now + LEASE_MS),
+    ),
+    release: state.storage.delete(lease).pipe(Effect.ignore),
+    /** Whether a drain holds it now. */
+    held: Effect.gen(function* () {
+      const until = yield* state.storage.get<number>(lease);
+      return until !== undefined && until > (yield* Clock.currentTimeMillis);
+    }),
+  };
+};
+
+/** Rows a drain has processed before it deletes them, in one write. */
+const DRAINED_BATCH = 16;
+
+/**
  * How long one run of a drain's callback works before it hands the rest on to
  * a new run. Kept well inside a lease, so a lease never runs out under a live
  * drain, and short, so a run cut off by a reset loses little.
@@ -571,8 +610,8 @@ const PASS_MS = 5_000;
 const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Effect.Effect<void>) {
   const state = yield* ObjectState;
   const prefix = `${name}:`;
-  const lease = `${name}-lease`;
-  const acquire = exclusively(acquireLease(state, lease));
+  const lease = drainLease(state, `${name}-lease`);
+  const acquire = lease.acquire;
   // A callback ignores a schedule whose progress isn't past the pending
   // one's, so each staging and each hand-on counts one past both the last
   // and every row staged (schedules once carried the staged count).
@@ -596,6 +635,14 @@ const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Eff
       return;
     }
     const started = yield* Clock.currentTimeMillis;
+    // Processed rows are deleted a batch at a time, and whenever the run
+    // stops: only an instance that dies in between processes a batch again.
+    let processed: Array<string> = [];
+    const settle = Effect.suspend(() => {
+      const keys = processed;
+      processed = [];
+      return keys.length === 0 ? Effect.void : Effect.asVoid(state.storage.delete(keys));
+    });
     const more = yield* Effect.gen(function* () {
       while (true) {
         const rows = yield* state.storage.list<Row>({ prefix, limit: 128 });
@@ -603,10 +650,12 @@ const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Eff
         for (const [key, row] of rows) {
           if ((yield* Clock.currentTimeMillis) - started >= PASS_MS) return true;
           yield* process(row);
-          yield* state.storage.delete(key);
+          processed.push(key);
+          if (processed.length >= DRAINED_BATCH) yield* settle;
         }
+        yield* settle;
       }
-    }).pipe(Effect.ensuring(state.storage.delete(lease).pipe(Effect.ignore)));
+    }).pipe(Effect.ensuring(Effect.andThen(settle, lease.release)));
     // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
     if (more) {
       yield* callback
@@ -3000,8 +3049,8 @@ const projectionObject = Effect.fn(function* (
   });
   const size = kit.options.batch?.size ?? 1;
   const waitMillis = kit.options.batch?.waitMillis ?? 0;
-  const lease = "drain-lease";
-  const acquire = exclusively(acquireLease(state, lease));
+  const lease = drainLease(state, "drain-lease");
+  const acquire = lease.acquire;
   // Re-run the drain later: when a short batch has waited long enough, or after a failure.
   let wake: (at: number, progress?: number) => Effect.Effect<void> = () => Effect.void;
   // Each input's backstop advances this cursor: once an input arrives, a
@@ -3054,7 +3103,7 @@ const projectionObject = Effect.fn(function* (
                 const current = yield* upgrade(yield* readMeta);
                 // Still draining: the lease lasts from each batch, so it never
                 // runs out under a drain whose handler is slow.
-                yield* state.storage.put(lease, (yield* Clock.currentTimeMillis) + LEASE_MS);
+                yield* lease.renew;
                 const handled: Record<string, number> = {};
                 for (const { delivery } of run) {
                   handled[delivery.source] = Math.max(handled[delivery.source] ?? 0, delivery.seq);
@@ -3096,8 +3145,8 @@ const projectionObject = Effect.fn(function* (
           );
         }
       }),
-    );
-    yield* state.storage.delete(lease).pipe(Effect.ignore);
+      // Also when the run is cut off: nothing is left held for the next to wait out.
+    ).pipe(Effect.ensuring(lease.release));
     if (exit._tag === "Failure") {
       yield* Effect.logError(`projection ${kit.name} failed; retrying`, exit.cause);
       yield* wake((yield* Clock.currentTimeMillis) + PROJECTION_RETRY_MS);
@@ -3182,8 +3231,7 @@ const projectionObject = Effect.fn(function* (
       return false;
     }
     // A drain under way may be handling a waiting input: it is then left as it is.
-    const leased = yield* state.storage.get<number>(lease);
-    const idle = leased === undefined || leased <= (yield* Clock.currentTimeMillis);
+    const idle = !(yield* lease.held);
     if (idle) {
       const waiting = yield* state.storage.list<Accepted>({
         prefix: "in:",
