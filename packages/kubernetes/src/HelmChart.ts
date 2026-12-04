@@ -6,13 +6,18 @@ import { Resource } from "alchemy/Resource";
 import { isPlainObject } from "alchemy/Util/data";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import {
   connectCluster,
+  deleteObject,
   deleteObjects,
   ifClusterExists,
+  KubernetesApiError,
   readObject,
   reconcileObjects,
   resolveKindSpec,
@@ -20,17 +25,20 @@ import {
 import type { ClusterTransport } from "./ClusterAdapter.ts";
 import { toConnection, type ClusterLike, type Connection } from "./Connection.ts";
 import { hashDriftSelection } from "./internal/declared.ts";
+import { HelmError, isHelmHook, renderHelmChart, type HookPhase } from "./internal/helm.ts";
 import {
-  HelmError,
-  hasHookPhase,
-  hookPhases,
-  isHelmHook,
-  renderHelmChart,
-} from "./internal/helm.ts";
-import { runHookPhase, waitForDeletes } from "./internal/helmHooks.ts";
+  observeHookRef,
+  orderHooks,
+  prepareHook,
+  runHookPhase,
+  waitForDeletes,
+  type PreparedHook,
+} from "./internal/helmHooks.ts";
 import { connectionIdentity, connectionOfOutput, tryConnectionOf } from "./internal/workload.ts";
 import {
   kubernetesObjectKey,
+  kubernetesPhysicalObjectKey,
+  sortRefsForDelete,
   toKubernetesObjectRef,
   type KubernetesObjectDefinition,
   type KubernetesObjectRef,
@@ -340,15 +348,17 @@ const chartObjects = Effect.fn(function* (
     isUpgrade: props.hooks && isUpgrade,
   });
   const scopes = props.hooks ? declaredScopes(rendered) : undefined;
-  const hooks = yield* injectNamespace(transport, rendered.filter(isHelmHook), namespace, scopes);
-  const placed = yield* injectNamespace(
-    transport,
-    rendered.filter((object) => !isHelmHook(object)),
-    namespace,
-    scopes,
+  const [hookDeclarations, ordinary] = Arr.partition(rendered, (o) =>
+    isHelmHook(o) ? Result.succeed(o) : Result.fail(o),
   );
+  const hooks = (yield* injectNamespace(transport, hookDeclarations, namespace, scopes)).map(
+    prepareHook,
+  );
+  const placed = yield* injectNamespace(transport, ordinary, namespace, scopes);
   const objects =
-    props.createNamespace && namespace !== "default"
+    props.createNamespace &&
+    namespace !== "default" &&
+    !placed.some((o) => isNamespace(o) && o.metadata.name === namespace)
       ? [
           {
             apiVersion: "v1",
@@ -358,27 +368,79 @@ const chartObjects = Effect.fn(function* (
           ...placed,
         ]
       : placed;
-  // Served versions project the same physical object (e.g. autoscaling/v1
-  // and v2 HPAs). A hook must not acquire or delete an ordinary object.
-  const identity = ({ apiVersion, kind, metadata }: KubernetesObjectDefinition) => {
-    const slash = apiVersion.indexOf("/");
-    const group = slash < 0 ? "" : apiVersion.slice(0, slash);
-    return [group, kind, metadata.namespace ?? "_cluster", metadata.name].join("/");
-  };
-  const managed = new Set(objects.map(identity));
-  for (const phase of hookPhases) {
-    const names = new Set<string>();
-    for (const hook of hooks.filter((o) => hasHookPhase(o, phase))) {
-      const key = identity(hook);
-      if (managed.has(key) || names.has(key)) {
+  const phases = new Map<HookPhase, PreparedHook[]>();
+  const managed = new Set(
+    objects.map((object) => kubernetesPhysicalObjectKey(toKubernetesObjectRef(object))),
+  );
+  for (const hook of hooks) {
+    for (const phase of new Set(hook.phases)) {
+      const group = phases.get(phase) ?? [];
+      if (managed.has(hook.identity) || group.some((item) => item.identity === hook.identity)) {
         return yield* new HelmError({
-          message: `Helm hook ${key} has a conflicting identity in ${phase}`,
+          message: `Helm hook ${hook.identity} has a conflicting identity in ${phase}`,
         });
       }
-      names.add(key);
+      group.push(hook);
+      phases.set(phase, group);
     }
   }
-  return { objects, hooks, redactions };
+  const deletes = hooks
+    .filter((h) => h.phases.includes("pre-delete") || h.phases.includes("post-delete"))
+    .map((h) => h.declaration);
+  return { objects, phases, deletes, redactions };
+});
+
+const isNamespace = (object: Pick<KubernetesObjectRef, "apiVersion" | "kind">) =>
+  object.apiVersion === "v1" && object.kind === "Namespace";
+
+type Transition = "Install" | "Upgrade" | "Repair" | "Adopt" | "Disabled";
+
+const classifyTransition = (
+  hooks: boolean | undefined,
+  changed: boolean,
+  prior: HelmChart["Attributes"] | undefined,
+  olds: unknown,
+): Transition => {
+  if (!hooks) return "Disabled";
+  if (prior === undefined) return "Install";
+  if (olds === undefined) return "Adopt";
+  return changed ? "Upgrade" : "Repair";
+};
+
+const namespaceGuard = (
+  transport: ClusterTransport,
+  namespaces: readonly KubernetesObjectRef[],
+) => {
+  const installed = new Map(namespaces.map((ns) => [ns.name, ns]));
+  return (ref: KubernetesObjectRef) =>
+    Effect.gen(function* () {
+      const parent = installed.get(isNamespace(ref) ? ref.name : (ref.namespace ?? ""));
+      if (!parent) return true;
+      const current = yield* observeHookRef(transport, parent);
+      return (
+        current._tag === "Present" &&
+        !current.metadata.deletionTimestamp &&
+        (parent.uid === undefined || parent.uid === current.metadata.uid)
+      );
+    });
+};
+
+/** Legacy snapshots had no UID. Don't turn a late name lookup into deletion
+ * authority unless the observed declaration still matches our saved baseline. */
+const installedRef = Effect.fn(function* (transport: ClusterTransport, ref: KubernetesObjectRef) {
+  if (ref.uid) return { ...ref, uid: ref.uid };
+  const live = yield* observeHookRef(transport, ref);
+  if (live._tag === "Absent") return undefined;
+  if (
+    !ref.driftMask ||
+    !ref.baselineHash ||
+    (yield* hashDriftSelection(ref.driftMask, live.raw)) !== ref.baselineHash
+  ) {
+    return yield* new HelmError({
+      message: `Cannot establish the installed UID for ${kubernetesObjectKey(ref)}; inspect or reconcile this legacy chart first`,
+    });
+  }
+  return { ...ref, uid: live.metadata.uid };
 });
 
 export const HelmChartProvider = () =>
@@ -425,23 +487,22 @@ export const HelmChartProvider = () =>
           // The public input hash intentionally does not reveal Redacted values.
           const changed =
             hash !== output?.code.hash ||
-            (news.hooks && olds !== undefined && !deepEqual(olds.values, news.values));
-          const isUpgrade = changed
-            ? output !== undefined && olds !== undefined
-            : (output?.hookGeneration?.isUpgrade ?? false);
-          const phase =
-            news.hooks && changed
-              ? !output
-                ? "install"
-                : olds
-                  ? "upgrade"
-                  : undefined
-              : undefined;
-          const revision = (output?.hookGeneration?.revision ?? 0) + (phase ? 1 : 0);
+            (news.hooks === true && olds !== undefined && !deepEqual(olds.values, news.values));
+          const prior = output?.hookGeneration;
+          const transition = classifyTransition(news.hooks, changed, output, olds);
+          const phase = Match.value<Transition>(transition).pipe(
+            Match.when("Install", () => "install" as const),
+            Match.when("Upgrade", () => "upgrade" as const),
+            Match.orElse(() => undefined),
+          );
+          const isUpgrade =
+            phase === "upgrade" || (transition === "Repair" && prior?.isUpgrade === true);
+          const revision = (prior?.revision ?? 0) + (phase ? 1 : 0);
           const generation = `${revision}:${hash}`;
           const {
             objects: desiredObjects,
-            hooks,
+            phases,
+            deletes,
             redactions,
           } = yield* chartObjects(transport, news, releaseName, isUpgrade);
 
@@ -458,47 +519,85 @@ export const HelmChartProvider = () =>
                 object.name === namespace
               ),
           );
-          // A chart-created namespace must exist for its namespaced pre hooks.
-          const namespaces = phase
-            ? desiredObjects.filter((o) => o.apiVersion === "v1" && o.kind === "Namespace")
-            : [];
-          const bootstrapKeys = new Set(
-            namespaces.map((o) => kubernetesObjectKey(toKubernetesObjectRef(o))),
-          );
-          const deletes = hooks.filter(
-            (o) => hasHookPhase(o, "pre-delete") || hasHookPhase(o, "post-delete"),
-          );
+          // Install/upgrade hooks need managed namespaces before the normal apply.
+          const [namespaces, ordinary] = phase
+            ? Arr.partition(desiredObjects, (o) =>
+                isNamespace(o) ? Result.succeed(o) : Result.fail(o),
+              )
+            : [[], desiredObjects];
+          if (news.hooks) {
+            const priorNamespaces = previousObjects.filter(
+              (object) => isNamespace(object) && object.uid !== undefined,
+            );
+            for (const ref of priorNamespaces) {
+              const live = yield* observeHookRef(transport, ref);
+              if (
+                live._tag === "Present" &&
+                (live.metadata.uid !== ref.uid || live.metadata.deletionTimestamp)
+              ) {
+                return yield* new HelmError({
+                  message: `Managed namespace '${ref.name}' was replaced or is terminating; refusing to attach this chart to it`,
+                });
+              }
+            }
+          }
           const bootstrap = yield* reconcileObjects({
             transport,
             previousObjects: [],
             desiredObjects: namespaces,
-            recordNamespaceUids: deletes.length > 0,
+            recordUids: news.hooks,
             redactions,
           });
-          if (phase) yield* runHookPhase(transport, hooks, `pre-${phase}`, instanceId, generation);
+          const bootstrapNames = new Set(bootstrap.map((o) => o.name));
+          const guard = namespaceGuard(transport, bootstrap);
+          const run = (event: HookPhase) =>
+            runHookPhase(
+              transport,
+              orderHooks(phases.get(event) ?? []),
+              event,
+              instanceId,
+              generation,
+              (ref) =>
+                guard(ref).pipe(
+                  Effect.filterOrFail(
+                    Boolean,
+                    () =>
+                      new HelmError({
+                        message: `Managed namespace changed during Helm hook ${kubernetesObjectKey(ref)}`,
+                      }),
+                  ),
+                ),
+            );
+          if (phase) yield* run(`pre-${phase}`);
+          for (const namespace of bootstrap) {
+            if (!(yield* guard(namespace))) {
+              return yield* new HelmError({
+                message: `Managed namespace '${namespace.name}' changed during Helm chart reconciliation`,
+              });
+            }
+          }
           const objects = yield* reconcileObjects({
             transport,
-            recordNamespaceUids: deletes.length > 0,
+            recordUids: news.hooks,
             previousObjects: previousObjects.filter(
-              (o) => !bootstrapKeys.has(kubernetesObjectKey(o)),
+              (o) => !isNamespace(o) || !bootstrapNames.has(o.name),
             ),
-            desiredObjects: desiredObjects.filter(
-              (o) => !bootstrapKeys.has(kubernetesObjectKey(toKubernetesObjectRef(o))),
-            ),
+            desiredObjects: ordinary,
             redactions,
           });
-          if (phase) yield* runHookPhase(transport, hooks, `post-${phase}`, instanceId, generation);
-          // Renders can vary even on drift repair (random templates); deletion belongs
-          // to the installed generation, never a later re-read of its source directory.
-          const hookGeneration = !changed
-            ? output?.hookGeneration
-            : news.hooks || output?.hookGeneration
-              ? {
-                  revision,
-                  isUpgrade,
-                  ...(deletes.length ? { deleteHooks: Redacted.make(deletes) } : {}),
-                }
-              : undefined;
+          if (phase) yield* run(`post-${phase}`);
+          // Preserve the installed delete declaration on repair; templating can
+          // generate fresh random values even when the chart did not change.
+          const hookGeneration =
+            transition === "Repair" || !changed
+              ? prior
+              : news.hooks || prior
+                ? {
+                    revision,
+                    isUpgrade,
+                    ...(deletes.length ? { deleteHooks: Redacted.make(deletes) } : {}),
+                  }
+                : undefined;
           return {
             connection,
             releaseName,
@@ -551,40 +650,76 @@ export const HelmChartProvider = () =>
           const transport = yield* ifClusterExists(connectCluster(connection));
           if (!transport) return;
           const saved = output.hookGeneration;
-          if (!saved?.deleteHooks)
+          if (!saved && !output.objects.some((o) => o.uid))
             return yield* deleteObjects({ transport, objects: output.objects });
-          // Destroy may replay after deleting the namespace but before saving State.
-          // Its replacement is not part of this release, even if names match.
-          const namespaces = output.objects.filter(
-            (o) => o.apiVersion === "v1" && o.kind === "Namespace",
+          // A replacement namespace is not the installed one. Check again
+          // before each action; ordinary child deletion is guarded by its UID.
+          const [namespaces, ordinary] = Arr.partition(output.objects, (o) =>
+            isNamespace(o) ? Result.succeed(o) : Result.fail(o),
           );
-          const skipped = new Set<string>();
-          for (const object of namespaces) {
-            const live = yield* readObject({ transport, object }).pipe(
-              Effect.catchTag("KubernetesNotFound", () => Effect.undefined),
+          // Pin legacy Namespace UIDs before running hooks, not only before
+          // the final Namespace DELETE. A Namespace missing now is not adopted
+          // if another actor creates it after this observation.
+          const pinned = (yield* Effect.forEach(namespaces, (ref) => installedRef(transport, ref), {
+            concurrency: 8,
+          })).filter((ref) => ref !== undefined);
+          const missing = new Set(namespaces.map((ref) => ref.name));
+          for (const ref of pinned) missing.delete(ref.name);
+          const checkNamespace = namespaceGuard(transport, pinned);
+          const guard = (ref: KubernetesObjectRef) =>
+            missing.has(isNamespace(ref) ? ref.name : (ref.namespace ?? ""))
+              ? Effect.succeed(false)
+              : checkNamespace(ref);
+          const hooks = saved?.deleteHooks
+            ? orderHooks(Redacted.value(saved.deleteHooks).map(prepareHook))
+            : [];
+          const generation = `${saved?.revision ?? 0}:${output.code.hash}`;
+          const run = (phase: HookPhase) =>
+            runHookPhase(
+              transport,
+              hooks.filter((h) => h.phases.includes(phase)),
+              phase,
+              instanceId,
+              generation,
+              guard,
             );
-            const meta =
-              isPlainObject(live) && isPlainObject(live.metadata) ? live.metadata : undefined;
-            if (!meta || meta.deletionTimestamp || (object.uid && meta.uid !== object.uid))
-              skipped.add(object.name);
+          yield* run("pre-delete");
+          const deleted: KubernetesObjectRef[] = [];
+          const retainedNamespaces = new Set<string>();
+          for (const ref of sortRefsForDelete(ordinary)) {
+            if (!(yield* guard(ref))) continue;
+            const installed = yield* installedRef(transport, ref);
+            if (!installed || !(yield* guard(ref))) continue;
+            const removed = yield* deleteObject({
+              transport,
+              object: installed,
+              omitErrorBody: true,
+            }).pipe(
+              Effect.as(true),
+              Effect.catchIf(
+                (error) => error instanceof KubernetesApiError && error.statusCode === 409,
+                (error) =>
+                  Effect.gen(function* () {
+                    const live = yield* observeHookRef(transport, ref);
+                    if (live._tag === "Absent") return true;
+                    if (live.metadata.uid === installed.uid) return yield* Effect.fail(error);
+                    return false;
+                  }),
+              ),
+            );
+            if (removed) deleted.push(installed);
+            else if (ref.namespace) retainedNamespaces.add(ref.namespace);
           }
-          const hooks = Redacted.value(saved.deleteHooks).filter(
-            (hook) => !hook.metadata.namespace || !skipped.has(hook.metadata.namespace),
-          );
-          const generation = `${saved.revision}:${output.code.hash}`;
-          yield* runHookPhase(transport, hooks, "pre-delete", instanceId, generation);
-          const ordinary = output.objects.filter(
-            (o) => !namespaces.includes(o) && (!o.namespace || !skipped.has(o.namespace)),
-          );
-          yield* deleteObjects({ transport, objects: ordinary });
-          if (hooks.some((hook) => hasHookPhase(hook, "post-delete"))) {
-            yield* waitForDeletes(transport, ordinary);
-            yield* runHookPhase(transport, hooks, "post-delete", instanceId, generation);
+          if (hooks.some((hook) => hook.phases.includes("post-delete"))) {
+            const replacements = yield* waitForDeletes(transport, deleted);
+            for (const ref of replacements)
+              if (ref.namespace) retainedNamespaces.add(ref.namespace);
+            yield* run("post-delete");
           }
-          yield* deleteObjects({
-            transport,
-            objects: namespaces.filter((o) => !skipped.has(o.name)),
-          });
+          for (const ref of pinned) {
+            if (retainedNamespaces.has(ref.name) || !(yield* guard(ref))) continue;
+            yield* deleteObject({ transport, object: ref, omitErrorBody: true });
+          }
         }),
       };
     }),

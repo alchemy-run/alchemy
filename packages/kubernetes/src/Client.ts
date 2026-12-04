@@ -15,6 +15,7 @@ import { collectRedactedSecrets, redactJson } from "alchemy/Util/Redaction";
  */
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import {
   ClusterNotFoundError,
@@ -28,6 +29,7 @@ import {
   chunkByApplyRank,
   DEFAULT_APPLY_RANK,
   kubernetesObjectKey,
+  kubernetesPhysicalObjectKey,
   lookupKubernetesKindSpec,
   sortRefsForDelete,
   toKubernetesObjectRef,
@@ -41,6 +43,13 @@ export class KubernetesClientOperationFailed extends Data.TaggedError(
 )<{
   readonly message: string;
   readonly cause?: unknown;
+}> {}
+
+/** POST reached the wire, or returned without a usable commit receipt. Observe; never replay it. */
+export class KubernetesHookCreateUncertain extends Data.TaggedError(
+  "KubernetesHookCreateUncertain",
+)<{
+  readonly message: string;
 }> {}
 
 export class KubernetesApiError extends Data.TaggedError("KubernetesApiError")<{
@@ -152,9 +161,13 @@ const requestJson = Effect.fn(function* ({
         port: url.port || 443,
         path: `${url.pathname}${url.search}`,
         method,
+        // Bun may replay requests put on a stale pooled socket. Use a
+        // one-shot connection for hooks; only observation may recover a POST.
+        ...(method === "POST" ? { agent: false } : {}),
         headers: {
           ...headers,
           Accept: "application/json",
+          ...(method === "POST" ? { Connection: "close" } : {}),
           ...(prepared.payload === undefined
             ? {}
             : {
@@ -173,6 +186,14 @@ const requestJson = Effect.fn(function* ({
         ...(transport.insecureSkipTlsVerify ? { rejectUnauthorized: false } : {}),
       },
       (incoming) => {
+        const statusCode = incoming.statusCode ?? 500;
+        if (omitErrorBody && (statusCode < 200 || statusCode >= 300)) {
+          // Rejection headers are definitive even if their error body is cut
+          // off. Never read server-provided body text for protected charts.
+          incoming.resume();
+          resume(Effect.succeed({ statusCode, body: "" }));
+          return;
+        }
         const chunks: Uint8Array[] = [];
         incoming.on("data", (chunk: Uint8Array) => {
           chunks.push(chunk);
@@ -200,7 +221,6 @@ const requestJson = Effect.fn(function* ({
             );
             return;
           }
-          const statusCode = incoming.statusCode ?? 500;
           resume(
             Effect.sync(() => ({
               statusCode,
@@ -230,12 +250,18 @@ const requestJson = Effect.fn(function* ({
     });
   }).pipe(
     Effect.timeout(method === "GET" || method === "DELETE" ? requestTimeout : writeTimeout),
-    Effect.mapError(
-      (error) =>
-        new KubernetesClientOperationFailed({
-          message: `Failed Kubernetes ${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
-        }),
-    ),
+    Effect.mapError((error) => {
+      if (method === "POST") {
+        return new KubernetesHookCreateUncertain({
+          message: `Kubernetes POST ${path} did not yield a complete response`,
+        });
+      }
+      return new KubernetesClientOperationFailed({
+        message: omitErrorBody
+          ? `Failed Kubernetes ${method} ${path}`
+          : `Failed Kubernetes ${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }),
     // Transport-level failures (ECONNREFUSED/ECONNRESET/ETIMEDOUT/DNS,
     // the per-attempt deadline) are transient — a fresh managed endpoint's
     // load balancer can refuse connections for a short window after the
@@ -387,11 +413,13 @@ export const applyObject = Effect.fn(function* ({
   transport,
   object,
   redactions,
+  omitErrorBody = false,
 }: {
   transport: ClusterTransport;
   object: KubernetesObjectDefinition;
   /** Plaintext secrets already rendered into `object` (Helm values). */
   redactions?: readonly string[];
+  omitErrorBody?: boolean;
 }) {
   const basePath = yield* buildPath({
     transport,
@@ -408,6 +436,7 @@ export const applyObject = Effect.fn(function* ({
     path,
     body: object,
     redactions,
+    omitErrorBody,
   }).pipe(
     Effect.retry({
       while: (e): boolean =>
@@ -418,6 +447,18 @@ export const applyObject = Effect.fn(function* ({
           e.statusCode === 403),
       schedule: Schedule.max([Schedule.spaced("6 seconds"), Schedule.recurs(10)]),
     }),
+  );
+});
+
+/** Hook reads never emit server-provided body text. Discovery failure is not absence. */
+export const observeHookObject = Effect.fn(function* (
+  transport: ClusterTransport,
+  object: KubernetesObjectRef,
+) {
+  const path = yield* buildPath({ transport, object });
+  return yield* requestJson({ transport, method: "GET", path, omitErrorBody: true }).pipe(
+    Effect.asSome,
+    Effect.catchTag("KubernetesNotFound", () => Effect.succeed(Option.none<unknown>())),
   );
 });
 
@@ -440,27 +481,32 @@ export const deleteObject = Effect.fn(function* ({
   transport,
   object,
   uid = object.uid,
+  omitErrorBody = false,
+  propagationPolicy = "Background",
 }: {
   transport: ClusterTransport;
   object: KubernetesObjectRef;
   /** Never delete a replacement with the same name after observing a hook. */
   uid?: string;
+  omitErrorBody?: boolean;
+  propagationPolicy?: "Foreground" | "Background";
 }) {
   yield* buildPath({ transport, object }).pipe(
     Effect.flatMap((path) =>
       requestJson({
         transport,
         method: "DELETE",
+        omitErrorBody,
         // batch/v1 Jobs orphan their pods on DELETE unless a propagation
         // policy is set; Background matches kubectl's default.
-        path: `${path}?propagationPolicy=Background`,
+        path: `${path}?propagationPolicy=${propagationPolicy}`,
         ...(uid === undefined
           ? {}
           : {
               body: {
                 apiVersion: "v1",
                 kind: "DeleteOptions",
-                propagationPolicy: "Background",
+                propagationPolicy,
                 preconditions: { uid },
               },
             }),
@@ -475,26 +521,22 @@ export const reconcileObjects = Effect.fn(function* ({
   previousObjects,
   desiredObjects,
   redactions,
-  recordNamespaceUids,
+  recordUids,
 }: {
   transport: ClusterTransport;
   previousObjects: ReadonlyArray<KubernetesObjectRef>;
   desiredObjects: ReadonlyArray<KubernetesObjectDefinition>;
-  recordNamespaceUids?: boolean;
+  recordUids?: boolean;
   redactions?: readonly string[];
 }) {
   const desiredRefs = desiredObjects.map(toKubernetesObjectRef);
-  const desiredKeys = new Set(desiredRefs.map(kubernetesObjectKey));
+  const key = recordUids ? kubernetesPhysicalObjectKey : kubernetesObjectKey;
+  const desiredKeys = new Set(desiredRefs.map(key));
 
-  const removedObjects = previousObjects.filter(
-    (object) => !desiredKeys.has(kubernetesObjectKey(object)),
-  );
+  const removedObjects = previousObjects.filter((object) => !desiredKeys.has(key(object)));
 
   for (const object of sortRefsForDelete(removedObjects)) {
-    yield* deleteObject({
-      transport,
-      object,
-    });
+    yield* deleteObject({ transport, object, omitErrorBody: recordUids });
   }
 
   const baselines = new Map<string, { baselineHash: string; driftMask: unknown; uid?: string }>();
@@ -507,22 +549,28 @@ export const reconcileObjects = Effect.fn(function* ({
             transport,
             object,
             redactions,
+            omitErrorBody: recordUids || !!redactions?.length,
           });
           const ref = toKubernetesObjectRef(object);
           const witnessed = isPlainObject(applied) ? applied : undefined;
-          baselines.set(kubernetesObjectKey(ref), {
-            ...(recordNamespaceUids &&
-            ref.apiVersion === "v1" &&
-            ref.kind === "Namespace" &&
+          const uid =
             isPlainObject(witnessed?.metadata) &&
-            typeof witnessed.metadata.uid === "string"
-              ? { uid: witnessed.metadata.uid }
-              : {}),
+            typeof witnessed.metadata.uid === "string" &&
+            witnessed.metadata.uid.length > 0
+              ? witnessed.metadata.uid
+              : undefined;
+          if (recordUids && uid === undefined) {
+            return yield* new KubernetesClientOperationFailed({
+              message: `Kubernetes apply did not return a UID for ${kubernetesObjectKey(ref)}`,
+            });
+          }
+          baselines.set(kubernetesObjectKey(ref), {
+            ...(recordUids && uid !== undefined ? { uid } : {}),
             driftMask: driftMask(object, witnessed),
             baselineHash: yield* hashDriftSelection(object, witnessed ?? object),
           });
         }),
-      { concurrency: "unbounded" },
+      { concurrency: recordUids ? 8 : "unbounded" },
     );
   }
 

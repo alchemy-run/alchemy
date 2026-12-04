@@ -19,7 +19,7 @@ export type KubernetesObjectDefinition = {
 } & Record<string, unknown>;
 
 export interface KubernetesObjectRef {
-  /** Installed UID when destruction depends on this particular namespace generation. */
+  /** Installed UID when lifecycle operations must not target a replacement by name. */
   uid?: string;
   apiVersion: string;
   kind: string;
@@ -147,6 +147,19 @@ export const toKubernetesObjectRef = (object: KubernetesObjectDefinition): Kuber
 export const kubernetesObjectKey = (
   input: Pick<KubernetesObjectRef, "apiVersion" | "kind" | "name" | "namespace">,
 ) => [input.apiVersion, input.kind, input.namespace ?? "_cluster", input.name].join("/");
+
+/**
+ * Kubernetes versions of the same group/kind address the same physical object.
+ * Input must already be normalized for Kubernetes resource scope. An object's
+ * UID, unlike this key, changes if the named object is deleted and recreated.
+ */
+export const kubernetesPhysicalObjectKey = (
+  input: Pick<KubernetesObjectRef, "apiVersion" | "kind" | "name" | "namespace">,
+) => {
+  const slash = input.apiVersion.indexOf("/");
+  const group = slash < 0 ? "" : input.apiVersion.slice(0, slash);
+  return [group, input.kind, input.namespace ?? "_cluster", input.name].join("/");
+};
 
 const compareRefs = (a: KubernetesObjectRef, b: KubernetesObjectRef) =>
   kubernetesObjectKey(a).localeCompare(kubernetesObjectKey(b));

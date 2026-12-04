@@ -126,7 +126,9 @@ concrete `metadata.name` so a retry can find the same object.
 Alchemy honors `hook-succeeded`, `hook-failed`, and `before-hook-creation`.
 The last is the default only if no deletion policy is set. Retained hook
 objects are not ordinary managed objects and aren't automatically pruned;
-deletion policies never remove hook CRDs. A conflicting object owned by
+deletion policies never remove hook CRDs. If a Job or Pod is still running,
+or Alchemy cannot determine its result, Alchemy leaves it and its hook
+dependencies in place for a retry. A conflicting object owned by
 another chart or created by hand isn't adopted or deleted.
 
 **Design hooks with idempotent side effects.** A retry can reuse a surviving
@@ -136,6 +138,17 @@ first install has no completed inventory to roll back: retry it or inspect
 and clean up the partial install. Delete hooks use their installed manifests,
 not a fresh render; these manifests can contain secrets, so configure state
 encryption accordingly.
+
+With hooks enabled, Alchemy records the Kubernetes UID of each ordinary
+object and uses it when deleting that object, so a new object with the same
+name is not mistaken for the old one. If a tracked child was replaced,
+Alchemy leaves its managed Namespace intact to avoid cascading deletion.
+Previously saved chart output may
+lack these UIDs; if a matching installed declaration cannot be established,
+inspect the live resources before retrying. Alchemy checks managed Namespace
+UIDs before running hooks on destroy. Kubernetes does not support an atomic
+Namespace UID precondition on creating a namespaced object, so avoid
+recreating a managed namespace during a deploy or destroy.
 
 ## No Helm release
 

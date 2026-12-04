@@ -18,7 +18,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as String from "effect/String";
 import * as YAML from "yaml";
 import type { KubernetesObjectDefinition } from "../Objects.ts";
 
@@ -133,10 +136,10 @@ export const renderHelmChart = Effect.fn(function* (options: RenderHelmChartOpti
         Effect.scoped,
         // A spawn failure (almost always ENOENT) means the helm CLI itself is
         // missing — a machine-setup problem, not a resource error.
-        Effect.catchCause((cause) =>
+        Effect.catch((cause) =>
           Effect.die(
             new Error(
-              `Failed to run '${bin}': ${String(cause)}. Kubernetes.HelmChart renders charts with the local helm CLI; if it isn't installed, install it (https://helm.sh/docs/intro/install/) or point HELM_BIN at the binary.`,
+              `Failed to run '${bin}': ${globalThis.String(cause)}. Kubernetes.HelmChart renders charts with the local helm CLI; if it isn't installed, install it (https://helm.sh/docs/intro/install/) or point HELM_BIN at the binary.`,
             ),
           ),
         ),
@@ -144,8 +147,10 @@ export const renderHelmChart = Effect.fn(function* (options: RenderHelmChartOpti
 
       if (result.exitCode !== 0) {
         const detail =
-          `helm ${args.join(" ")} exited with code ${String(result.exitCode)}: ` +
-          result.stderr.trim();
+          `helm ${args.join(" ")} exited with code ${globalThis.String(result.exitCode)}: ` +
+          (secrets.length || options.hooks
+            ? "(stderr omitted for protected chart)"
+            : result.stderr.trim());
         return yield* Effect.failSync(
           () => new HelmError({ message: redactJson(detail, secrets) }),
         );
@@ -165,17 +170,42 @@ export const hookPhases = [
   "pre-delete",
   "post-delete",
 ] as const;
-export type HookPhase = (typeof hookPhases)[number];
+const HookPhase = Schema.Literals(hookPhases);
+export type HookPhase = typeof HookPhase.Type;
+const isSupportedPhase = Schema.is(HookPhase);
+const isHelmPhase = Schema.is(
+  Schema.Literals([...hookPhases, "pre-rollback", "post-rollback", "test", "test-success"]),
+);
+
+export const hookEvents = (value: string) =>
+  String.split(value, ",").map((event) => String.toLowerCase(String.trim(event)));
 
 export const isHelmHook = (object: KubernetesObjectDefinition): boolean =>
-  typeof object.metadata?.annotations?.["helm.sh/hook"] === "string";
+  object.metadata.annotations?.["helm.sh/hook"] !== undefined;
 
-export const hasHookPhase = (object: KubernetesObjectDefinition, phase: HookPhase) =>
-  object.metadata.annotations?.["helm.sh/hook"]?.split(",").some((v) => v.trim() === phase) ??
-  false;
+export const supportedHookPhases = (annotation: string): HookPhase[] => {
+  const events = hookEvents(annotation);
+  return events.every(isHelmPhase) ? events.filter(isSupportedPhase) : [];
+};
 
-const causeText = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
+const OpenFields = Schema.Record(Schema.String, Schema.Unknown);
+const decodeHeader = Schema.decodeUnknownResult(
+  Schema.StructWithRest(
+    Schema.Struct({ apiVersion: Schema.NonEmptyString, kind: Schema.NonEmptyString }),
+    [OpenFields],
+  ),
+);
+const decodeMetadata = Schema.decodeUnknownResult(
+  Schema.StructWithRest(
+    Schema.Struct({
+      name: Schema.optionalKey(Schema.NonEmptyString),
+      namespace: Schema.optionalKey(Schema.NonEmptyString),
+      annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+    [OpenFields],
+  ),
+);
 
 /**
  * Parse `helm template` output (multi-document YAML) into definitions.
@@ -198,7 +228,7 @@ export const parseRenderedManifests = (
         ? cause
         : new HelmError({
             message: redactJson(
-              `Failed to parse rendered manifests from chart '${chart}': ${causeText(cause)}`,
+              `Failed to parse rendered manifests from chart '${chart}'`,
               secrets,
             ),
           }),
@@ -221,39 +251,32 @@ const parseRenderedManifestsSync = (
     : rendered;
   const documents = YAML.parseAllDocuments(manifests);
   const objects: Array<KubernetesObjectDefinition> = [];
-  for (const document of documents) {
-    // parseAllDocuments records syntax errors on the document instead of
-    // throwing. toJS() can still throw (unresolved aliases, alias cycles).
+  for (const [index, document] of documents.entries()) {
+    // Never include YAML, SchemaIssue values or parser messages in diagnostics:
+    // rendered values can contain transformations of the original secrets.
+    const documentLabel = `Chart '${chart}', document ${index + 1}`;
     if (document.errors.length > 0) {
-      const detail = document.errors.map((error) => error.message).join("\n");
-      fail(`Failed to parse rendered manifests from chart '${chart}': ${detail}`);
+      fail(`Failed to parse rendered manifests from chart '${chart}' at document ${index + 1}`);
     }
     const value: unknown = document.toJS();
-    // helm renders empty documents for templates that produce no output
-    // (conditionals, whitespace) — skip them.
     if (value === null || value === undefined) continue;
-    if (typeof value !== "object" || Array.isArray(value)) {
-      fail(`Chart '${chart}' rendered a non-object YAML document: ${JSON.stringify(value)}`);
-    }
-    const object = value as Partial<KubernetesObjectDefinition>;
-    if (typeof object.apiVersion !== "string" || typeof object.kind !== "string") {
-      // Scrub the full JSON before truncating so a secret that crosses the
-      // 200-character boundary is removed entirely.
-      const snippet = redactJson(JSON.stringify(value), secrets).slice(0, 200);
-      fail(`Chart '${chart}' rendered an object without apiVersion/kind: ${snippet}`);
-    }
-    const definition = object as KubernetesObjectDefinition;
-    if (
-      isHelmHook(definition) &&
-      (!includeHooks || !hookPhases.some((p) => hasHookPhase(definition, p)))
-    )
+    if (typeof value !== "object" || Array.isArray(value))
+      fail(`${documentLabel} is a non-object YAML document`);
+    const header = decodeHeader(value);
+    if (Result.isFailure(header))
+      return fail(`${documentLabel} rendered an object without apiVersion/kind`);
+    const metadata = decodeMetadata(header.success.metadata);
+    if (Result.isFailure(metadata))
+      return fail(`${documentLabel} has invalid metadata (name, namespace, labels or annotations)`);
+    const { name, ...rest } = metadata.success;
+    const annotation = rest.annotations?.["helm.sh/hook"];
+    if (annotation !== undefined && (!includeHooks || supportedHookPhases(annotation).length === 0))
       continue;
-    if (typeof object.metadata?.name !== "string") {
-      fail(
-        `Chart '${chart}' rendered a ${object.apiVersion}/${object.kind} without metadata.name — server-side apply requires a concrete name (generateName is not supported)`,
+    if (name === undefined)
+      return fail(
+        `${documentLabel} is without metadata.name; a concrete name is required (generateName is not supported)`,
       );
-    }
-    objects.push(definition);
+    objects.push({ ...header.success, metadata: { ...rest, name } });
   }
   return objects;
 };

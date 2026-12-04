@@ -159,7 +159,7 @@ describe("renderHelmChart (local fixture)", (it) => {
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("HelmError");
           expect(result.failure.message).not.toContain(secret);
-          expect(result.failure.message).toContain("<redacted>");
+          expect(result.failure.message).not.toContain(secret.toUpperCase().slice(0, 40));
         }
         yield* expectValuesFileGone(secret);
       }),
@@ -209,6 +209,13 @@ metadata:
       }),
     { tags: ["unit", "provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
+
+  const parserTags = [
+    "unit",
+    "provider:kubernetes",
+    "provider:kubernetes:helmchart",
+    "local",
+  ] as const;
 
   it.effect(
     "excludes helm.sh/hook-annotated objects (#1312)",
@@ -264,6 +271,47 @@ metadata: { generateName: test-, annotations: { helm.sh/hook: "test,pre-rollback
   );
 
   it.effect(
+    "rejects malformed hook annotations and preserves arbitrary resource and metadata fields",
+    () =>
+      Effect.gen(function* () {
+        const manifest = "apiVersion: sample.example/v1\nkind: Arbitrary\n";
+        for (const [key, value] of [
+          ["helm.sh/hook", "7"],
+          ["helm.sh/hook-delete-policy", "7"],
+        ]) {
+          for (const includeHooks of [false, true]) {
+            const result = yield* Effect.result(
+              parseRenderedManifests(
+                "example",
+                manifest + `metadata: { name: hook, annotations: { ${key}: ${value} } }`,
+                [],
+                includeHooks,
+              ),
+            );
+            expect(Result.isFailure(result)).toBe(true);
+          }
+        }
+        const [object] = yield* parseRenderedManifests(
+          "example",
+          manifest +
+            `
+metadata: { name: open, customField: { arbitrary: [true, 2] } }
+spec: { unknown: { nested: { arbitrary: [null, false, 3] } } }
+status: { vendorExtension: foo }
+`,
+        );
+        expect(object).toEqual({
+          apiVersion: "sample.example/v1",
+          kind: "Arbitrary",
+          metadata: { name: "open", customField: { arbitrary: [true, 2] } },
+          spec: { unknown: { nested: { arbitrary: [null, false, 3] } } },
+          status: { vendorExtension: "foo" },
+        });
+      }),
+    { tags: parserTags },
+  );
+
+  it.effect(
     "rejects pull-shaped metadata for non-OCI charts",
     () =>
       Effect.gen(function* () {
@@ -310,13 +358,6 @@ Digest: sha256:0123456789abcdef
     { tags: ["unit", "provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
 
-  const parserTags = [
-    "unit",
-    "provider:kubernetes",
-    "provider:kubernetes:helmchart",
-    "local",
-  ] as const;
-
   const expectScrubbedMessage = (
     result: Result.Result<unknown, { message: string }>,
     secret: string,
@@ -325,14 +366,13 @@ Digest: sha256:0123456789abcdef
     expect(Result.isFailure(result)).toBe(true);
     if (!Result.isFailure(result)) return;
     expect(result.failure.message).toContain(includes);
-    expect(result.failure.message).toContain("<redacted>");
     expect(result.failure.message).not.toContain(secret);
   };
 
   const expectScrubbedHelmError = (failure: unknown, secret: string) => {
     expect(failure).toBeInstanceOf(HelmError);
     if (!(failure instanceof HelmError)) return;
-    expect(failure.message).toContain("<redacted>");
+    expect(failure.message).toContain("Failed to parse rendered manifests");
     expect(failure.message).not.toContain(secret);
   };
 
@@ -379,9 +419,6 @@ data:
           ),
         );
         expectScrubbedMessage(missingVersion, secret, "without apiVersion/kind");
-        if (Result.isFailure(missingVersion)) {
-          expect(missingVersion.failure.message).toContain("ConfigMap");
-        }
         expectScrubbedMessage(
           yield* Effect.result(
             parseRenderedManifests(
@@ -401,20 +438,18 @@ metadata: {}
   );
 
   it.effect(
-    "scrubs a credential that crosses the diagnostic truncation boundary",
+    "omits raw document fragments regardless of transformation or size",
     () =>
       Effect.gen(function* () {
-        // JSON is {"token":"<secret>"}; the secret starts at index 10 and
-        // continues past the 200-character snippet, so slicing first would
-        // leave a prefix that replaceAll cannot match.
+        // Helm can transform values in ways that redaction cannot reverse.
         const secret = `boundary-secret-${"Z".repeat(240)}`;
         const result = yield* Effect.result(
-          parseRenderedManifests("example", `token: ${secret}\n`, [secret]),
+          parseRenderedManifests("example", `token: ${secret.toUpperCase()}\n`, [secret]),
         );
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
           expect(result.failure.message).toContain("without apiVersion/kind");
-          expect(result.failure.message).toContain("<redacted>");
+          expect(result.failure.message).not.toContain(secret.toUpperCase().slice(0, 40));
           expect(result.failure.message).not.toContain(secret);
           expect(result.failure.message).not.toContain(secret.slice(0, 40));
           expect(result.failure.message).not.toContain(secret.slice(20, 80));
@@ -790,6 +825,55 @@ suite(
           ]);
         }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
       { timeout: 300_000 },
+    );
+
+    test.provider(
+      "destroy does not cascade a known replacement child through its managed namespace",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const namespace = "helm-foreign-child";
+          yield* Effect.gen(function* () {
+            const image = yield* fixtureImage();
+            const state = yield* stack.deploy(
+              Kubernetes.HelmChart("External", {
+                cluster: cluster.connection,
+                chart: hookDir,
+                releaseName: "external",
+                namespace,
+                hooks: true,
+                createNamespace: true,
+                values: { image, payload: "owned" },
+              }),
+            );
+            const old = state.objects.find((object) => object.name === "app")?.uid;
+            expect(old).toBeDefined();
+            yield* kubectl(cluster, ["delete", "configmap", "app", "-n", namespace]);
+            yield* kubectl(cluster, [
+              "create",
+              "configmap",
+              "app",
+              "-n",
+              namespace,
+              "--from-literal=foreign=yes",
+            ]);
+            const replacement = yield* readConfigMap("app", namespace);
+            expect(replacement?.metadata.uid).not.toBe(old);
+            yield* stack.destroy();
+            expect((yield* readConfigMap("app", namespace))?.metadata.uid).toBe(
+              replacement?.metadata.uid,
+            );
+            yield* kubectl(cluster, [
+              "delete",
+              "configmap",
+              `post-delete-${namespace}`,
+              "-n",
+              "default",
+            ]);
+          }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+          yield* kubectl(cluster, ["delete", "namespace", namespace]);
+        }),
+      { timeout: 150_000 },
     );
 
     test.provider(
