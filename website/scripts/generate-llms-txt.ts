@@ -143,6 +143,7 @@ const SECTIONS: Section[] = [
         "environments/doppler",
         "environments/infisical",
         "environments/1password",
+        "environments/bitwarden",
         "environments/local-development",
         "environments/worktrees",
         "environments/ci",

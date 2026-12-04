@@ -136,6 +136,9 @@
       "path": "./packages/1password/tsconfig.json"
     },
     {
+      "path": "./packages/bitwarden/tsconfig.json"
+    },
+    {
       "path": "./packages/turso/tsconfig.json"
     },
     {
