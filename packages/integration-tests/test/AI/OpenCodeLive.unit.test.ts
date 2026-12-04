@@ -1,5 +1,11 @@
 import type { SessionEvent } from "@alchemy.run/ai/Session";
-import { inFlight, logReader, throttled, type LogEvent } from "@alchemy.run/opencode/Live";
+import {
+  inFlight,
+  logReader,
+  throttled,
+  type Flight,
+  type LogEvent,
+} from "@alchemy.run/opencode/Live";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -95,11 +101,12 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
   const read = (
     events: ReadonlyArray<LogEvent>,
     status: "idle" | "working",
-    options: { readonly after?: number } = {},
+    options: { readonly after?: number; readonly standing?: Flight } = {},
   ) =>
     Effect.gen(function* () {
       const reader = logReader({
         after: options.after ?? 0,
+        ...(options.standing === undefined ? {} : { standing: options.standing }),
         status: Effect.succeed({ type: "status" as const, status, queued: [] }),
         // Every stored event is an item here, and may have changed the status.
         fold: (event) =>
@@ -159,6 +166,24 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
       );
       expect(events).toEqual([
         { type: "status", status: "idle", queued: [] },
+        {
+          type: "status",
+          status: "idle",
+          queued: [],
+          failure: { reason: "error", message: "No credit" },
+        },
+        { type: "live", text: "", tools: [] },
+      ]);
+    }),
+  );
+
+  test.effect("a reader given what the stored log left is told why with its first status", () =>
+    Effect.gen(function* () {
+      const failed = event("session.execution.failed", { error: { message: "No credit" } });
+      const events = yield* read([failed, event("log.synced")], "idle", {
+        standing: inFlight()(failed),
+      });
+      expect(events).toEqual([
         {
           type: "status",
           status: "idle",

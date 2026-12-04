@@ -1394,16 +1394,19 @@ export const Harness = <
      * tools that are running and why its newest turn has no answer. What the
      * model is writing is not stored, so only `events` reports it.
      */
+    /** What the session's stored log leaves in flight. */
+    const flownOf = (sessionID: string) =>
+      use(async (client) => {
+        const flight = inFlight();
+        let flown: Flight = { live: { text: "", tools: [] }, failure: undefined };
+        for await (const event of client.experimental.session.log({ sessionID })) {
+          flown = flight(event as LogEvent);
+        }
+        return flown;
+      }, "log");
     const stateOf = (sessionID: string) =>
       Effect.gen(function* () {
-        const flown = yield* use(async (client) => {
-          const flight = inFlight();
-          let flown: Flight = { live: { text: "", tools: [] }, failure: undefined };
-          for await (const event of client.experimental.session.log({ sessionID })) {
-            flown = flight(event as LogEvent);
-          }
-          return flown;
-        }, "log");
+        const flown = yield* flownOf(sessionID);
         const { type: _, ...status } = yield* statusOf(sessionID);
         return {
           ...status,
@@ -1424,7 +1427,12 @@ export const Harness = <
             ),
             () => Effect.sync(() => host.inFlight--),
           );
-          const reader = logReader({ after, fold: folder(), status: statusOf(sessionID) });
+          const reader = logReader({
+            after,
+            fold: folder(),
+            status: statusOf(sessionID),
+            standing: yield* flownOf(sessionID),
+          });
           return Stream.concat(
             Stream.fromIterableEffect(reader.first),
             Stream.fromAsyncIterable(

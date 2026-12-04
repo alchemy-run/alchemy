@@ -143,6 +143,11 @@ type Status = Extract<SessionEvent, { type: "status" }>;
  */
 export const logReader = <E, R>(options: {
   readonly after: number;
+  /**
+   * What the stored log leaves in flight, read before the log is followed:
+   * with it, the first status already says why the newest turn has no answer.
+   */
+  readonly standing?: Flight;
   readonly status: Effect.Effect<Status, E, R>;
   readonly fold: (
     event: LogEvent,
@@ -152,7 +157,7 @@ export const logReader = <E, R>(options: {
   let synced = false;
   let last = "";
   let lastLive = "";
-  let flying: Flight = { live: { text: "", tools: [] }, failure: undefined };
+  let flying: Flight = options.standing ?? { live: { text: "", tools: [] }, failure: undefined };
   const status = Effect.map(options.status, (asked): Array<SessionEvent> => {
     const next: Status =
       asked.status === "idle" && flying.failure !== undefined

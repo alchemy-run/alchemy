@@ -353,7 +353,8 @@ for (const harness of ["pi", "opencode"] as const) {
           expect(running.status).toBe("working");
           const tool = running.live!.tools.find((tool) => tool.status === "running")!;
           expect(tool.name).toContain("pause");
-          expect(tool.input).toEqual({ seconds: 8 });
+          // What the model called it with, as it wrote it.
+          expect(Number((tool.input as { seconds: unknown }).seconds)).toBe(8);
 
           yield* call(`${harness}/Waiter/paused-1/interrupt`);
           yield* call(`${harness}/Waiter/paused-1/wait`);
