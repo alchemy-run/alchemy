@@ -1,5 +1,6 @@
 import * as Railway from "@alchemy.run/railway";
 import * as Output from "alchemy/Output";
+import { retain } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -26,6 +27,20 @@ export interface DatabaseProps {
    * @default "ghcr.io/railwayapp-templates/postgres-ssl:16"
    */
   image?: string;
+  /**
+   * Name of the Postgres service, which is also its private hostname
+   * (`{name}.railway.internal`). Unique per project. Changing it renames
+   * the service in place.
+   * @default generated from the stack, stage and id
+   */
+  name?: string;
+  /**
+   * Keep the Postgres service and its volume when the database is removed
+   * from the stack or the stage is destroyed. Only the database is kept,
+   * not a project it creates for itself.
+   * @default the removal policy around the database, else `false`
+   */
+  retain?: boolean;
 }
 
 /**
@@ -62,6 +77,16 @@ const privateUrl = (uri: string) => {
  * export const Database = ClusterRailway.Database("Cluster", { project: Project });
  * ```
  *
+ * ### Keeping the database
+ * **Example:** A named database that outlives its stage
+ * ```typescript
+ * export const Database = ClusterRailway.Database("Cluster", {
+ *   project: Project,
+ *   name: "cluster-db",
+ *   retain: true,
+ * });
+ * ```
+ *
  * @primitive
  */
 export const Database = (id: string, props: DatabaseProps = {}) =>
@@ -72,17 +97,29 @@ export const Database = (id: string, props: DatabaseProps = {}) =>
         // Runners read their database from their own environment at runtime.
         return { url: Redacted.make(""), shardGroups: undefined as never };
       }
-      const project = props.project ?? (yield* Railway.Project(`${id}Project`, {}));
-      const postgres = yield* Railway.Postgres(`${id}Postgres`, {
+      // Resolved before `retain` applies, so it keeps only the database: a
+      // project or environment given as an Effect is declared here, outside it.
+      const project = Effect.isEffect(props.project)
+        ? yield* props.project
+        : (props.project ?? (yield* Railway.Project(`${id}Project`, {})));
+      const environment = Effect.isEffect(props.environment)
+        ? yield* props.environment
+        : props.environment;
+      const declared = Railway.Postgres(`${id}Postgres`, {
         project,
-        environment: props.environment,
+        environment,
         region: props.region,
         image: props.image,
+        name: props.name,
         public: false,
       });
+      // Left out, a removal policy set around the stack still applies.
+      const postgres = yield* props.retain === undefined
+        ? declared
+        : declared.pipe(retain(props.retain));
       return {
         url: postgres.connectionUri.pipe(Output.map((uri) => Redacted.make(privateUrl(uri)))),
-        network: { kind: "railway" as const, project, environment: props.environment },
+        network: { kind: "railway" as const, project, environment },
         shardGroups: yield* clusterShardGroups(id),
       };
     }),
