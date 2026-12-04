@@ -59,6 +59,12 @@ pub trait Host {
     }
     /// Run something when the saga ends, given how it ended.
     fn finalizer(&mut self, _run: Value) {}
+    /// A step of a saga begins.
+    fn enter(&mut self, _step: &Arc<str>) {}
+    /// A step of a saga ended, well or not: a host can stop the saga here, to go on later.
+    fn leave(&mut self, _step: &Arc<str>, _well: bool) -> Res<()> {
+        Ok(())
+    }
     /// A request context the code reads: who is calling. `None` where nothing gave one.
     fn context(&mut self, _context: Sym) -> Option<Value> {
         None
@@ -521,7 +527,12 @@ impl Program {
                     // An activity is its `execute`: what it sends lands as any command does.
                     ("Activity", "make") => match first(&mut args) {
                         Value::Obj(obj) => match self.names.find("execute").and_then(|key| obj.get(key)) {
-                            Some(execute) => Ok(execute.clone()),
+                            Some(execute) => match self.names.find("name").and_then(|key| obj.get(key)) {
+                                Some(Value::Str(name)) => {
+                                    Ok(lib(Lib::Effect(Effect::Activity(name.clone(), execute.clone()))))
+                                }
+                                _ => Ok(execute.clone()),
+                            },
                             None => unread(line, "an activity with no execute"),
                         },
                         _ => unread(line, "an activity made of something that is no object"),
@@ -919,6 +930,16 @@ impl Program {
                     Some(host) => host.awaited(name),
                     None => unread(line, "a wait outside a saga"),
                 },
+                Effect::Activity(name, execute) => {
+                    if let Some(host) = host.as_mut() {
+                        host.enter(name);
+                    }
+                    let made = self.perform(execute, line, host);
+                    match host.as_mut() {
+                        Some(host) => host.leave(name, made.is_ok()).and(made),
+                        None => made,
+                    }
+                }
                 Effect::Finalizer(run) => {
                     if let Some(host) = host {
                         host.finalizer(run.clone());

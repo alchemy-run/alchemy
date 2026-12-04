@@ -1,8 +1,11 @@
+import type * as Api from "@alchemy.run/domain/Api";
+import type * as Model from "@alchemy.run/domain/Model";
 import * as Native from "@alchemy.run/domain/Native";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
@@ -10,6 +13,7 @@ import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
+import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
 
 // The engine in `crates/formal-effect`: it reads the model's file itself, and is started
 // once with what only the loaded model knows.
@@ -49,6 +53,8 @@ it.effect(
         apis: [RushApi],
         depth: 3,
         scope,
+        // Every event handled once, so that the shortest way to each rule is the one below.
+        faults: { redeliver: false },
       });
       const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
       // A caller finishes the order before the policy has drawn for it.
@@ -263,7 +269,78 @@ it.effect(
         // The view says the order is big, the policy scores it, and the scorer says it is risky.
         NoOrderIsHeld: "broken",
       });
-      expect(steps(report, "NoOrderIsHeld")).toEqual(["Place", "↳ Review"]);
+      // The scorer was asked, so the event comes again, and it can say something else: only
+      // once that is handled too is nothing left to react.
+      expect(steps(report, "NoOrderIsHeld")).toEqual([
+        "Place",
+        "↳ Review",
+        "↳ Review, handling its event again",
+      ]);
+    }),
+  60_000,
+);
+
+const faulty = (model: Model.Any, api: Api.Any, file: string, faults: boolean) =>
+  Native.check(model, {
+    source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+    apis: [api],
+    externals: [Numbers],
+    depth: 1,
+    scope,
+    faults: { redeliver: faults, rerun: faults },
+  });
+
+it.effect(
+  "an event delivered twice is handled twice, and only the kernel's command ids make that safe",
+  () =>
+    Effect.gen(function* () {
+      const once = yield* faulty(Tickets, TicketsApi, "Ticket", false);
+      expect(standings(once)).toEqual({ OneTicketPerSeat: "checked" });
+      // The ticket's id comes from outside: handled again, the event asks for another
+      // number, and the second command goes to an instance that never took the first.
+      const twice = yield* faulty(Tickets, TicketsApi, "Ticket", true);
+      expect(standings(twice)).toEqual({ OneTicketPerSeat: "broken" });
+      expect(steps(twice, "OneTicketPerSeat")).toEqual([
+        "BookSeat",
+        "↳ Issue",
+        "↳ Issue, handling its event again",
+      ]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "a command an instance took is not run again when its event comes again",
+  () =>
+    Effect.gen(function* () {
+      // One number to hand out: the second ticket is the first, which took its command.
+      const report = yield* Native.check(Tickets, {
+        source: new URL("./fixtures/Ticket.model.ts", import.meta.url),
+        apis: [TicketsApi],
+        externals: [Numbers],
+        depth: 1,
+        scope: { ids: ["a"] },
+      });
+      expect(standings(report)).toEqual({ OneTicketPerSeat: "checked" });
+    }),
+  60_000,
+);
+
+it.effect(
+  "a saga that stops after a step and before its result is kept runs the step again",
+  () =>
+    Effect.gen(function* () {
+      const once = yield* faulty(Booking, BookingApi, "Booking", false);
+      expect(standings(once)).toEqual({ OneTicketPerSeat: "checked" });
+      const twice = yield* faulty(Booking, BookingApi, "Booking", true);
+      expect(standings(twice)).toEqual({ OneTicketPerSeat: "broken" });
+      expect(steps(twice, "OneTicketPerSeat")).toEqual([
+        "BookSeat",
+        "↳ StartTicketing",
+        "↳ Ticketing, which stops before what its step gave is kept",
+        "↳ Ticketing, running its step issue again",
+        "↳ Ticketing",
+      ]);
     }),
   60_000,
 );

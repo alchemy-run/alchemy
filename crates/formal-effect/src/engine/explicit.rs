@@ -44,6 +44,18 @@ struct Task {
     journal: Arc<Vec<Outcome>>,
     /// What a saga's run waits to be given, by name.
     waiting: Option<Arc<str>>,
+    /// It runs something a second time: an event delivered again, or a step run again.
+    again: Option<Arc<Again>>,
+}
+
+/// What is run a second time, and which commands were taken the first: a command's id comes
+/// from the delivery or the step and its place in it, so the instance that took one then
+/// does nothing more now.
+#[derive(PartialEq, Eq, Hash)]
+struct Again {
+    /// The saga's step, or the whole of a policy's handler.
+    step: Option<Arc<str>>,
+    took: Vec<Option<(Sym, Arc<str>)>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
@@ -62,6 +74,8 @@ struct State {
     /// What each projection was given that the instances do not show: under a key, an event
     /// and its source's state.
     fed: Vec<(Sym, Arc<str>, Value, Value)>,
+    /// A saga's step was run again: one is, in a sequence.
+    reran: bool,
 }
 
 struct Node {
@@ -125,6 +139,27 @@ struct Step<'m> {
     finalizers: Vec<Value>,
     /// The saga's run this is a step of.
     run: Option<(Sym, Arc<str>)>,
+    /// What this runs a second time, where it does.
+    again: Option<Arc<Again>>,
+    /// The saga's step being run: none in a policy's handler, which is one whole.
+    scope: Option<Arc<str>>,
+    /// Whether what is run can be run again at all: a policy's handler, or a saga's step.
+    scoped: bool,
+    /// Where in the journal the scope began.
+    began: usize,
+    /// How many commands the scope has sent.
+    ordinal: usize,
+    /// Which instance took each command the scope sent: none for one that was refused.
+    took: Vec<Option<(Sym, Arc<str>)>>,
+    /// Run again, the scope can come to something else: an external system answered, or a
+    /// command was refused.
+    differs: bool,
+    /// The scope did something in this step that it had not done before.
+    fresh: bool,
+    /// The step that was run again has ended: from here on the run is as any other.
+    settled: bool,
+    /// A step that ended in this one, to run again: where it began, its name, and what it took.
+    redo: Option<(usize, Arc<str>, Vec<Option<(Sym, Arc<str>)>>)>,
 }
 
 impl Step<'_> {
@@ -156,26 +191,85 @@ impl Host for Step<'_> {
     }
 
     fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
+        let target = if self.scoped {
+            addressed(self.model, aggregate, command)
+        } else {
+            None
+        };
+        let ordinal = self.ordinal;
+        self.ordinal += 1;
         let outcome = match self.before() {
             Some(outcome) => outcome,
+            // The instance took this command the first time: it does nothing more.
+            None if target.is_some()
+                && self
+                    .again
+                    .as_ref()
+                    .filter(|again| again.step == self.scope)
+                    .and_then(|again| again.took.get(ordinal))
+                    == Some(&target) =>
+            {
+                self.added.push(Outcome::Accepted);
+                Outcome::Accepted
+            }
             None if self.landed => return Err(Stop::Suspend),
             None => {
                 self.landed = true;
+                self.fresh = true;
                 let outcome = apply(self.model, self.state, aggregate, command, &self.given)?;
                 self.added.push(outcome.clone());
                 outcome
             }
         };
         self.at += 1;
+        match &outcome {
+            Outcome::Rejected(_) => {
+                self.differs = true;
+                self.took.push(None);
+            }
+            _ => self.took.push(target),
+        }
         match outcome {
             Outcome::Rejected(rejection) => Err(Stop::Reject(rejection)),
             _ => Ok(Value::Undef),
         }
     }
 
+    fn enter(&mut self, step: &Arc<str>) {
+        self.scope = Some(step.clone());
+        self.scoped = true;
+        self.began = self.at;
+        self.ordinal = 0;
+        self.took.clear();
+        self.differs = false;
+        self.fresh = false;
+    }
+
+    fn leave(&mut self, step: &Arc<str>, well: bool) -> Res<()> {
+        self.scope = None;
+        self.scoped = false;
+        if !(well && self.fresh) {
+            return Ok(());
+        }
+        // The step ran in this one. The saga's next step runs some time after: it stops here,
+        // and may have stopped before what the step gave was kept, which runs the step again.
+        let reran = self
+            .again
+            .as_ref()
+            .is_some_and(|again| again.step.as_ref() == Some(step));
+        self.settled = reran;
+        if self.model.faults.rerun && self.differs && !self.state.reran && !reran {
+            self.redo = Some((self.began, step.clone(), std::mem::take(&mut self.took)));
+        }
+        Err(Stop::Suspend)
+    }
+
     fn schedule(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
         if self.before().is_none() {
-            self.state.timers.push((aggregate, command.clone()));
+            // Scheduled again by what runs a second time, it stays as it is.
+            if !self.again.as_ref().is_some_and(|again| again.step == self.scope) || !self.scoped {
+                self.state.timers.push((aggregate, command.clone()));
+            }
             self.added.push(Outcome::Armed);
         }
         self.at += 1;
@@ -202,6 +296,7 @@ impl Host for Step<'_> {
             None => match self.choices.get(self.chosen) {
                 Some(picked) => {
                     self.chosen += 1;
+                    self.fresh = true;
                     self.added.push(Outcome::Answered(*picked));
                     *picked
                 }
@@ -210,6 +305,7 @@ impl Host for Step<'_> {
             },
         };
         self.at += 1;
+        self.differs = true;
         match successes.get(picked as usize) {
             Some(value) => Ok(value.clone()),
             None => match errors.get(picked as usize - successes.len()) {
@@ -281,9 +377,22 @@ impl Host for Step<'_> {
                 argument: object(fields),
                 journal: Arc::new(Vec::new()),
                 waiting: None,
+                again: None,
             });
         }
         Ok(Value::Undef)
+    }
+}
+
+/// The instance a command is sent to, where its `keyOf` says.
+fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc<str>)> {
+    let defined = model.aggregates.iter().find(|one| one.name == aggregate)?;
+    match model
+        .program
+        .call(&defined.key_of, vec![command.clone()], 0, &mut None)
+    {
+        Ok(Value::Str(id)) => Some((aggregate, id)),
+        _ => None,
     }
 }
 
@@ -338,6 +447,7 @@ fn react(model: &Model, state: &mut State, from: Sym, source: &Value, event: &Va
             argument: object(fields),
             journal: Arc::new(Vec::new()),
             waiting: None,
+            again: None,
         });
     }
 }
@@ -1022,8 +1132,8 @@ const PART: usize = 16_384;
 
 /// How one step of a reaction ended.
 enum Stepped {
-    /// The model it left.
-    Moved(State),
+    /// The model it left, and the one it left where a step of a saga runs again.
+    Moved(State, Option<State>),
     /// It called an external system for the first time: this many answers to try.
     Choose(usize),
     Unread(Stop),
@@ -1055,6 +1165,17 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
         chosen: 0,
         finalizers: Vec::new(),
         run,
+        again: task.again.clone(),
+        scope: None,
+        // A policy's handler is one whole: delivered again, it is all run again.
+        scoped: by < model.policies.len(),
+        began: 0,
+        ordinal: 0,
+        took: Vec::new(),
+        differs: false,
+        fresh: false,
+        settled: false,
+        redo: None,
     };
     let mut ran = {
         let mut held: Option<&mut dyn Host> = Some(&mut host);
@@ -1120,12 +1241,36 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
             }
         }
     }
+    let (redo, differs, took) = (host.redo.take(), host.differs, std::mem::take(&mut host.took));
+    let settled = host.settled;
     let added = host.added;
+    // The step ran, and the saga stopped before what it gave was kept: it runs again from
+    // where the step began, and every instance that took a command of it does nothing more.
+    let other = match (&ran, redo) {
+        (Err(Stop::Suspend), Some((began, step, took))) => {
+            let mut other = next.clone();
+            let mut journal = task.journal.as_ref().clone();
+            journal.extend(added.iter().cloned());
+            journal.truncate(began);
+            other.tasks[index].journal = Arc::new(journal);
+            other.tasks[index].waiting = None;
+            other.tasks[index].again = Some(Arc::new(Again {
+                step: Some(step),
+                took,
+            }));
+            other.reran = true;
+            Some(other)
+        }
+        _ => None,
+    };
     let extended = |next: &mut State, waiting: Option<Arc<str>>| {
         let mut journal = task.journal.as_ref().clone();
         journal.extend(added.iter().cloned());
         next.tasks[index].journal = Arc::new(journal);
         next.tasks[index].waiting = waiting;
+        if settled {
+            next.tasks[index].again = None;
+        }
     };
     match ran {
         Err(Stop::Suspend) => extended(&mut next, None),
@@ -1133,11 +1278,23 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
         Err(Stop::Choose(of)) => return Stepped::Choose(of),
         // It ran to its end, or failed: either way it has nothing more to do.
         Ok(_) | Err(Stop::Reject(_)) => {
-            next.tasks.remove(index);
+            let done = next.tasks.remove(index);
+            // Delivery is at least once: the event comes again. The handler sends the same
+            // commands under the same ids, and every instance that took one does nothing
+            // more. What can change is what an external system answers, and a command that
+            // was refused the first time.
+            if model.faults.redeliver && by < model.policies.len() && done.again.is_none() && differs {
+                next.tasks.push(Task {
+                    journal: Arc::new(Vec::new()),
+                    waiting: None,
+                    again: Some(Arc::new(Again { step: None, took })),
+                    ..done
+                });
+            }
         }
         Err(stop) => return Stepped::Unread(stop),
     }
-    Stepped::Moved(next)
+    Stepped::Moved(next, other)
 }
 
 /// A model, as two numbers: two models are taken for the same when both agree. A search
@@ -1225,18 +1382,27 @@ impl Search<'_> {
                 Some(policy) => policy.name,
                 None => model.sagas[by - model.policies.len()].name,
             };
+            let name = match state.tasks[index].again.as_deref() {
+                None => program.names.text(name).to_string(),
+                Some(Again { step: None, .. }) => {
+                    format!("{}, handling its event again", program.names.text(name))
+                }
+                Some(Again { step: Some(step), .. }) => {
+                    format!("{}, running its step {step} again", program.names.text(name))
+                }
+            };
             let mut trying: Vec<Vec<u32>> = vec![Vec::new()];
             while let Some(choices) = trying.pop() {
                 out.transitions += 1;
                 afresh();
                 match step(model, state, index, &choices) {
-                    Stepped::Moved(next) => {
-                        out.next.push((
-                            next,
-                            Arc::from(format!("  ↳ {}", program.names.text(name))),
-                            false,
-                        ));
+                    Stepped::Moved(next, other) => {
+                        out.next.push((next, Arc::from(format!("  ↳ {name}")), false));
                         taken(&mut out);
+                        if let Some(other) = other {
+                            let label = format!("  ↳ {name}, which stops before what its step gave is kept");
+                            out.next.push((other, Arc::from(label), false));
+                        }
                     }
                     Stepped::Choose(of) => trying.extend((0..of as u32).map(|picked| {
                         let mut longer = choices.clone();

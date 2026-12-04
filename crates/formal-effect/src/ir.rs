@@ -199,6 +199,8 @@ pub enum Effect {
     Await(Arc<str>),
     /// Something to run when the saga ends, given how it ended.
     Finalizer(Value),
+    /// A step of a saga: its name, and what it runs.
+    Activity(Arc<str>, Value),
     /// A generator function, with its arguments: its body is run when the effect is.
     Gen {
         closure: Arc<Closure>,

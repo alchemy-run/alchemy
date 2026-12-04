@@ -44,6 +44,9 @@ pub struct Request {
     /// The most states to hold before giving up.
     #[serde(default = "many")]
     pub limit: usize,
+    /// The ways delivery goes wrong that every sequence is run with.
+    #[serde(default)]
+    pub faults: Faults,
     /// Which engine to run: the fastest that can run the model, left out.
     pub engine: Option<String>,
 }
@@ -54,6 +57,25 @@ fn two() -> u32 {
 
 fn many() -> usize {
     1_000_000
+}
+
+#[derive(Deserialize, Clone, Copy)]
+pub struct Faults {
+    /// Deliver each event to each policy twice.
+    #[serde(default = "yes")]
+    pub redeliver: bool,
+    /// Run a saga's step again, as when the saga stops before what the step gave was kept.
+    #[serde(default = "yes")]
+    pub rerun: bool,
+}
+
+impl Default for Faults {
+    fn default() -> Self {
+        Faults {
+            redeliver: true,
+            rerun: true,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -231,6 +253,7 @@ pub struct Model {
     pub rules: Vec<(String, Value)>,
     pub depth: u32,
     pub limit: usize,
+    pub faults: Faults,
 }
 
 /// How one rule stands once an engine has run.
@@ -778,6 +801,7 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            faults: request.faults,
             checks,
             decisions,
             views,

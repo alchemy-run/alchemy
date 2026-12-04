@@ -72,6 +72,28 @@ export interface Options {
    * @default 1000000
    */
   readonly limit?: number;
+  /**
+   * The ways delivery goes wrong that every sequence is run with. The kernel
+   * delivers an event to a policy at least once, and a saga can stop after a
+   * step ran and before what it gave was kept, so both are on unless turned
+   * off. Reactions that wait at the same time are always run in every order.
+   */
+  readonly faults?: {
+    /**
+     * Deliver an event to a policy a second time, where that can come to
+     * something else: its handler called an external system, or a command it
+     * sent was refused. The commands it sends get ids from the event, so an
+     * instance that took one does nothing the second time.
+     * @default true
+     */
+    readonly redeliver?: boolean;
+    /**
+     * Run a saga's step again, once in a sequence, where that can come to
+     * something else. The commands a step sends get ids from the step.
+     * @default true
+     */
+    readonly rerun?: boolean;
+  };
   /** The engine's program: the one built in this repository, left out. */
   readonly binary?: string;
 }
@@ -282,6 +304,7 @@ export const request = (model: Model.Any, options: Options) => {
     depth: options.depth ?? 2,
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
+    ...(options.faults === undefined ? {} : { faults: options.faults }),
     ...(options.contexts === undefined ? {} : { contexts: options.contexts }),
     aggregates: definitions.aggregates.map((aggregate) => ({
       name: aggregate.aggregateName,
