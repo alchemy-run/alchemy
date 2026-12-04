@@ -87,8 +87,11 @@ class WorkflowEngineNotReady extends Data.TaggedError("WorkflowEngineNotReady")<
   readonly message: string;
 }> {}
 
+// A run started right after a first deploy can reach a host still serving the
+// placeholder script `precreate` uploaded, which has no Workflow class yet.
 const isEngineNotReady = (message: string | undefined) =>
   message === "Worker not found." ||
+  message === 'The RPC receiver does not implement the method "run".' ||
   (message?.startsWith("The entrypoint name ") === true &&
     message.includes(" was not found in this worker."));
 
