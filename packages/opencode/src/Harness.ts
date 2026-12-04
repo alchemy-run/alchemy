@@ -13,6 +13,7 @@ import type {
   SessionEntry,
   SessionEvent,
   SessionPage,
+  SessionState,
 } from "@alchemy.run/ai/Harness";
 import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
@@ -45,6 +46,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { NotOnHarness, OpenCodeError } from "./Errors.ts";
 import { chatResponse, complete, type ChatRequest } from "./internal/chat.ts";
+import { inFlight, logReader, says, throttled, type Flight, type LogEvent } from "./Live.ts";
 import { Storage, type Host } from "./Storage.ts";
 import {
   ENGINE,
@@ -210,6 +212,11 @@ export interface Session {
   readonly events: (options?: {
     readonly after?: number;
   }) => Stream.Stream<SessionEvent, OpenCodeError, RuntimeContext>;
+  /**
+   * Where the session stands now: whether it is working, what is queued,
+   * the tools that are running, and why its newest turn has no answer.
+   */
+  readonly state: Effect.Effect<SessionState, OpenCodeError, RuntimeContext>;
   /** A page of the transcript, numbered as `events` numbers it. */
   readonly history: (
     options?: HistoryOptions,
@@ -359,10 +366,6 @@ interface Built {
   /** How programs are written, when the harness runs them itself. */
   readonly convention?: Convention;
 }
-
-/** How often a reader is sent what is in flight, and the most events one such moment holds. */
-const LIVE_EVERY = Duration.millis(100);
-const LIVE_BATCH = 256;
 
 /** How long OpenCode stays open after its last call with nothing running. */
 const IDLE_CLOSE = Duration.seconds(30);
@@ -1271,11 +1274,6 @@ export const Harness = <
     /** One prompt at a time per session: a second waits for the first. */
     const locks = new Map<string, Semaphore.Semaphore>();
     /** One event of a session's log, as OpenCode stores it. */
-    interface LogEvent {
-      readonly type: string;
-      readonly durable?: { readonly seq: number };
-      readonly data?: { readonly [key: string]: any };
-    }
     const contentText = (content: unknown): string =>
       Array.isArray(content)
         ? content
@@ -1363,65 +1361,6 @@ export const Harness = <
         }
       };
     };
-    /**
-     * Reads a session's log into what its running turn has not stored yet:
-     * the text and reasoning the model is writing, from OpenCode's live-only
-     * delta events, and the tool calls that have no result.
-     */
-    const inFlight = () => {
-      let text = "";
-      let reasoning = "";
-      const tools = new Map<
-        string,
-        { name: string; status: "pending" | "running"; input?: unknown }
-      >();
-      return (event: LogEvent): Extract<SessionEvent, { type: "live" }> => {
-        const data = event.data ?? {};
-        switch (event.type) {
-          case "session.text.started":
-          case "session.text.ended":
-            text = "";
-            break;
-          case "session.text.delta":
-            text += String(data.delta ?? "");
-            break;
-          case "session.reasoning.started":
-          case "session.reasoning.ended":
-            reasoning = "";
-            break;
-          case "session.reasoning.delta":
-            reasoning += String(data.delta ?? "");
-            break;
-          case "session.tool.input.started":
-            tools.set(data.id, { name: data.name, status: "pending" });
-            break;
-          case "session.tool.called":
-            tools.set(data.id, {
-              name: tools.get(data.id)?.name ?? "",
-              status: "running",
-              input: data.input,
-            });
-            break;
-          case "session.tool.success":
-          case "session.tool.failed":
-            tools.delete(data.id);
-            break;
-          case "session.execution.succeeded":
-          case "session.execution.failed":
-          case "session.execution.interrupted":
-            text = "";
-            reasoning = "";
-            tools.clear();
-            break;
-        }
-        return {
-          type: "live",
-          text,
-          ...(reasoning === "" ? {} : { reasoning }),
-          tools: [...tools].map(([callId, tool]) => ({ callId, ...tool })),
-        };
-      };
-    };
     /** Whether OpenCode is working on a session, and what is in its inbox. */
     const statusOf = (sessionID: string) =>
       use(async (client): Promise<Extract<SessionEvent, { type: "status" }>> => {
@@ -1450,6 +1389,30 @@ export const Harness = <
         }
         return entries;
       }, "log");
+    /**
+     * Where the session stands, from OpenCode and the log it has stored: the
+     * tools that are running and why its newest turn has no answer. What the
+     * model is writing is not stored, so only `events` reports it.
+     */
+    const stateOf = (sessionID: string) =>
+      Effect.gen(function* () {
+        const flown = yield* use(async (client) => {
+          const flight = inFlight();
+          let flown: Flight = { live: { text: "", tools: [] }, failure: undefined };
+          for await (const event of client.experimental.session.log({ sessionID })) {
+            flown = flight(event as LogEvent);
+          }
+          return flown;
+        }, "log");
+        const { type: _, ...status } = yield* statusOf(sessionID);
+        return {
+          ...status,
+          ...(status.status === "idle" && flown.failure !== undefined
+            ? { failure: flown.failure }
+            : {}),
+          ...(status.status === "working" && says(flown.live) ? { live: flown.live } : {}),
+        } satisfies SessionState;
+      });
     const eventsOf = (sessionID: string, after: number) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -1461,75 +1424,16 @@ export const Harness = <
             ),
             () => Effect.sync(() => host.inFlight--),
           );
-          const fold = folder();
-          const flight = inFlight();
-          let live = false;
-          let last = "";
-          let lastLive = "";
-          let sentTools = "[]";
-          let flying: Extract<SessionEvent, { type: "live" }> = {
-            type: "live",
-            text: "",
-            tools: [],
-          };
-          /** What is in flight, when it is not what was last reported. */
-          const moved = (): Array<SessionEvent> => {
-            const key = JSON.stringify(flying);
-            if (key === lastLive) return [];
-            lastLive = key;
-            return [flying];
-          };
-          const status = Effect.map(statusOf(sessionID), (next): Array<SessionEvent> => {
-            const key = JSON.stringify(next);
-            if (key === last) return [];
-            last = key;
-            return [next];
-          });
+          const reader = logReader({ after, fold: folder(), status: statusOf(sessionID) });
           return Stream.concat(
-            Stream.fromIterableEffect(status),
+            Stream.fromIterableEffect(reader.first),
             Stream.fromAsyncIterable(
               client.experimental.session.log({ sessionID, follow: true }),
               (cause) => failureOf("log", cause),
             ).pipe(
-              Stream.mapEffect((event) =>
-                Effect.gen(function* () {
-                  // Everything stored has been read: what follows is live.
-                  if ((event as LogEvent).type === "log.synced") {
-                    live = true;
-                    // What the stored events left in flight: a tool that is still running.
-                    return [...(yield* status), ...moved()];
-                  }
-                  const folded = fold(event as LogEvent);
-                  const events: Array<SessionEvent> = [];
-                  if (folded?.entry !== undefined && folded.entry.seq > after) {
-                    events.push({ type: "item", ...folded.entry });
-                  }
-                  // What is in flight follows the item stored with it. The log
-                  // replays stored events first: nothing is in flight until it is live.
-                  flying = flight(event as LogEvent);
-                  if (live) events.push(...moved());
-                  if (live && folded?.status === true) events.push(...(yield* status));
-                  return events;
-                }),
-              ),
+              Stream.mapEffect((event) => reader.on(event as LogEvent)),
               Stream.flatMap((events) => Stream.fromIterable(events)),
-              // OpenCode reports every token. A reader is sent the answer
-              // so far a few times a second: of the snapshots of one moment
-              // that differ only in what is written, the last. A change to
-              // the tools is always reported, however short it lasts.
-              Stream.groupedWithin(LIVE_BATCH, LIVE_EVERY),
-              Stream.flatMap((events) => {
-                const last = events.findLastIndex((event) => event.type === "live");
-                return Stream.fromIterable(
-                  events.filter((event, index) => {
-                    if (event.type !== "live") return true;
-                    const tools = JSON.stringify(event.tools);
-                    const changed = tools !== sentTools;
-                    if (changed || index === last) sentTools = tools;
-                    return changed || index === last;
-                  }),
-                );
-              }),
+              throttled,
             ),
           );
         }),
@@ -1680,6 +1584,7 @@ export const Harness = <
               eventsOf(sessionID, eventOptions?.after ?? 0),
             ),
           ),
+        state: Effect.flatMap(sessionIdOf(sessionName), stateOf).pipe(Effect.ensuring(closeSoon)),
         history: (historyOptions = {}) =>
           Effect.gen(function* () {
             const entries = yield* stored(yield* sessionIdOf(sessionName));

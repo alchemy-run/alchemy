@@ -40,6 +40,7 @@ export {
   type SendOptions,
   SessionEntry,
   SessionEvent,
+  SessionFailure,
   SessionItem,
   SessionLive,
   SessionPage,

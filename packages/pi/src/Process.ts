@@ -10,7 +10,6 @@ import {
   type SessionEntry,
   type SessionEvent,
   type SessionItem,
-  type SessionLive,
   type SessionState,
 } from "@alchemy.run/ai/Harness";
 import type { AnyModel } from "@alchemy.run/ai/Model";
@@ -18,7 +17,6 @@ import type {
   ConversationView,
   EntryId,
   EntryRecord,
-  LiveState,
   SubmissionId,
 } from "@earendil-works/pi-durable";
 import * as Effect from "effect/Effect";
@@ -26,6 +24,7 @@ import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import { Harness, type Conversation, type Enabled, type Listed } from "./Harness.ts";
+import { failureOf, inFlight, liveOf, NOTHING } from "./Live.ts";
 import { Storage } from "./Storage.ts";
 
 const failed = (error: PiError | NotOnHarness | ConversationNotFound) =>
@@ -84,89 +83,6 @@ const itemsOf = (entry: EntryRecord): ReadonlyArray<SessionEntry> =>
     })
     .map((item) => ({ seq: entry.id, item }));
 
-/** Nothing in flight. */
-const NOTHING: SessionLive = { text: "", tools: [] };
-
-/** The text of one kind of part of a partial answer. */
-const partsOf = (content: ReadonlyArray<{ readonly type: string }>, type: string, field: string) =>
-  content
-    .flatMap((part) => {
-      const text = part.type === type ? (part as Record<string, unknown>)[field] : undefined;
-      return typeof text === "string" ? [text] : [];
-    })
-    .join("");
-
-/**
- * What a conversation has not stored yet, from Pi's `pi.live` document: the
- * partial answer Pi commits as the model writes it, the tool calls of the
- * current round, and the calls those tools made themselves.
- */
-const liveOf = (view: ConversationView): SessionLive => {
-  const live = view.docs["pi.live"] as LiveState | undefined;
-  if (live === undefined) return NOTHING;
-  // A call of the round has its arguments in the answer that made it, not in its slot.
-  const made = new Map<string, unknown>();
-  for (const entry of view.entries) {
-    for (const message of entry.model ?? []) {
-      if (message.role !== "assistant") continue;
-      for (const part of message.content) {
-        if (part.type === "toolCall") made.set(part.id, part.arguments);
-      }
-    }
-  }
-  const content = (live.generation?.message?.content ?? []) as ReadonlyArray<{
-    readonly type: string;
-    readonly id?: string;
-    readonly name?: string;
-    readonly arguments?: unknown;
-  }>;
-  const reasoning = partsOf(content, "thinking", "thinking");
-  const slots = live.tools ?? [];
-  // A call the model is still writing is not a slot yet: its round has not started.
-  const asked = content.flatMap((part): SessionLive["tools"] =>
-    part.type === "toolCall" && part.id !== undefined && part.name !== undefined
-      ? [{ callId: part.id, name: part.name, status: "pending", input: part.arguments }]
-      : [],
-  );
-  return {
-    text: partsOf(content, "text", "text"),
-    ...(reasoning === "" ? {} : { reasoning }),
-    tools: [
-      ...asked.filter((call) => !slots.some((slot) => slot.callId === call.callId)),
-      // A slot with an entry is stored: it is a `tool` item already.
-      ...slots
-        .filter((slot) => slot.entry === undefined)
-        .map((slot) => ({
-          callId: slot.callId,
-          name: slot.name,
-          status: statusOfSlot(slot.status),
-          ...(made.has(slot.callId) ? { input: made.get(slot.callId) } : {}),
-          ...(slot.output === undefined ? {} : { output: slot.output }),
-        })),
-      // A nested call is never stored: Pi keeps it until the call that made it settles.
-      ...(live.nestedTools ?? []).map((slot) => ({
-        callId: slot.callId,
-        name: slot.name,
-        status: statusOfSlot(slot.status),
-        input: slot.arguments,
-        ...(slot.output === undefined ? {} : { output: slot.output }),
-        parent: slot.parentCallId,
-        ...(slot.summary === undefined ? {} : { isError: slot.summary.isError }),
-      })),
-    ],
-  };
-};
-
-/**
- * A slot's status as a session reports it. Pi parks a call on an approval,
- * a timer or a child task under names of its own: all of them are `waiting`.
- */
-const statusOfSlot = (status: string): SessionLive["tools"][number]["status"] =>
-  status === "pending" || status === "running" || status === "done" ? status : "waiting";
-
-const inFlight = (live: SessionLive) =>
-  live.text !== "" || live.reasoning !== undefined || live.tools.length > 0;
-
 /** Whether a conversation is working, and what waits in its inbox. */
 const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status" }> => {
   const live = view.docs["pi.live"] as { readonly run?: unknown } | undefined;
@@ -179,9 +95,11 @@ const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status
         }>;
       }
     | undefined;
+  const failure = live?.run === undefined ? failureOf(view) : undefined;
   return {
     type: "status",
     status: live?.run === undefined ? "idle" : "working",
+    ...(failure === undefined ? {} : { failure }),
     queued: (inbox?.items ?? []).flatMap((item): ReadonlyArray<QueuedMessage> =>
       item.mode === "write"
         ? []
@@ -382,9 +300,9 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                 Stream.runHead(conversation.watch({ min: 1 })).pipe(
                   Effect.map((head): SessionState => {
                     if (head._tag === "None") return { status: "idle", queued: [] };
-                    const { status, queued } = statusOf(head.value);
+                    const { type: _, ...status } = statusOf(head.value);
                     const live = liveOf(head.value);
-                    return { status, queued, ...(inFlight(live) ? { live } : {}) };
+                    return { ...status, ...(inFlight(live) ? { live } : {}) };
                   }),
                 ),
               { status: "idle", queued: [] },

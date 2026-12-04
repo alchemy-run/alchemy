@@ -4,18 +4,23 @@
  * provider's credentials, so what a front end can see of a turn while it runs
  * is all that a case reads.
  *
- * - `POST /send/:key` gives the session a message, without waiting
+ * Told `Refuse.`, the model fails with an error that is not tried again;
+ * told `Overloaded.`, with one that is, every time.
+ *
+ * - `GET /send/:key?text=&id=` gives the session a message, without waiting
  * - `GET /state/:key` reads where it stands and its transcript, from outside its object
  * - `GET /events/:key` follows its events from outside its object until it is idle again
  * - `GET /socket/:key` serves it over a WebSocket that may `send`
  * - `GET /watch/:key` serves it over a WebSocket that may only read
+ * - `GET /tail/:key` serves only its last two items first
+ * - `GET /guarded/:key` serves it to pages of one origin
  */
 import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Pi from "@alchemy.run/pi";
 import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
-import { LanguageModel, Response } from "effect/ai";
+import { AiError, LanguageModel, Response } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -33,6 +38,13 @@ const usage = Response.Usage.make({
 
 /** How long the model stops in the middle of what it writes. */
 const PAUSE = "1500 millis";
+
+const failure = (description: string) =>
+  AiError.AiError.make({
+    module: "Slow",
+    method: "streamText",
+    reason: AiError.UnknownError.make({ description }),
+  });
 
 const parts = (...parts: Array<Response.StreamPartEncoded>) => Stream.fromIterable(parts);
 const pause = Stream.fromEffectDrain(Effect.sleep(PAUSE));
@@ -77,6 +89,9 @@ const SlowLive = Slow.layer(
       streamText: (options) => {
         const messages = (options.prompt as { readonly content: ReadonlyArray<{ role: string }> })
           .content;
+        const asked = JSON.stringify(messages.at(-1));
+        if (asked.includes("Refuse.")) return Stream.fail(failure("The model refused."));
+        if (asked.includes("Overloaded.")) return Stream.fail(failure("overloaded"));
         // The last message is the tool's result once the tool ran.
         return messages.at(-1)?.role === "tool"
           ? parts(
@@ -148,9 +163,13 @@ export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
         switch (action) {
           case "ready":
             return yield* HttpServerResponse.json({ ready: true });
-          case "send":
-            yield* session.send("Look it up.", { requestId: "first" });
+          case "send": {
+            const query = new URL(request.url, "http://live").searchParams;
+            yield* session.send(query.get("text") ?? "Look it up.", {
+              requestId: query.get("id") ?? "first",
+            });
             return yield* HttpServerResponse.json({ sent: true });
+          }
           case "state":
             return yield* HttpServerResponse.json({
               state: yield* session.status,
@@ -172,6 +191,13 @@ export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
             return yield* session.serve(request, { allow: ["send"] });
           case "watch":
             return yield* session.serve(request);
+          case "tail":
+            return yield* session.serve(request, { tail: 2 });
+          case "guarded":
+            return yield* session.serve(request, {
+              allow: ["send"],
+              origins: ["https://app.example.com"],
+            });
           default:
             return HttpServerResponse.text("not found", { status: 404 });
         }

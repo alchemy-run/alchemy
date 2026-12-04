@@ -289,3 +289,318 @@ test(
   }),
   { tags, timeout: 60_000 },
 );
+
+/** The types of the events a socket is sent first, up to the `live` that ends them. */
+const opening = (path: string, options?: SessionClient.ConnectOptions) =>
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    return yield* Effect.scoped(
+      Effect.flatMap(SessionClient.connect(`${url}${path}`, options), (chat) =>
+        chat.events.pipe(
+          Stream.takeUntil((event) => event.type === "live"),
+          Stream.runCollect,
+          Effect.map((events) => Array.from(events)),
+        ),
+      ),
+    );
+  });
+
+/** Give the session `key` one whole turn, and wait for it to end. */
+const worked = (key: string) =>
+  Effect.gen(function* () {
+    yield* get(`/send/${key}`);
+    yield* get<Read>(`/state/${key}`).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("250 millis"),
+        until: (read) => read.state.status === "idle" && read.items.length === 4,
+        times: 80,
+      }),
+    );
+  });
+
+test(
+  "a turn the model fails says why, to a poll and to a reader that comes later",
+  Effect.gen(function* () {
+    yield* ready;
+    yield* get("/send/refused?text=Refuse.");
+    const read = yield* get<Read>("/state/refused").pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("250 millis"),
+        until: (read) => read.state.status === "idle" && read.state.failure !== undefined,
+        times: 80,
+      }),
+    );
+    expect(read.state.failure?.reason).toBe("error");
+    expect(read.state.failure?.message).toContain("The model refused.");
+    // Its message is stored, and no answer has a word in it.
+    expect(read.items[0]?.item).toEqual({ type: "user", text: "Refuse." });
+    expect(texts(read.items).join("")).toBe("");
+
+    const late = yield* opening("/watch/refused");
+    expect(late[0]).toEqual({
+      type: "status",
+      status: "idle",
+      queued: [],
+      failure: read.state.failure,
+    });
+
+    // The next turn that answers has no failure.
+    yield* get("/send/refused?id=second");
+    const answered = yield* get<Read>("/state/refused").pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("250 millis"),
+        until: (read) =>
+          read.state.status === "idle" && texts(read.items).includes("It took a while."),
+        times: 80,
+      }),
+    );
+    expect(answered.state).toEqual({ status: "idle", queued: [] });
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
+  "a request that is tried again is reported while the session waits to try",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const events = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const chat = yield* SessionClient.connect(`${url}/socket/overloaded`);
+        const reading = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Overloaded.", { requestId: "first" });
+        return yield* Fiber.join(reading);
+      }),
+    );
+    const retries = events.flatMap((event) =>
+      event.type === "live" && event.retry !== undefined ? [event.retry] : [],
+    );
+    expect(retries.length).toBeGreaterThan(0);
+    expect(retries[0]!.error).toContain("overloaded");
+    expect(retries[0]!.at).toBeGreaterThan(0);
+    // It gave up: the turn ends idle, with why.
+    const last = events.at(-1);
+    expect(last?.type === "status" ? last.failure?.reason : undefined).toBe("error");
+    expect(events.findLast((event) => event.type === "live")).toEqual({
+      type: "live",
+      text: "",
+      tools: [],
+    });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a socket starts from the end of a long session, by the route's choice or the page's",
+  Effect.gen(function* () {
+    yield* ready;
+    yield* worked("long");
+    const types = (events: ReadonlyArray<SessionEvent>) =>
+      events.map((event) => (event.type === "item" ? event.item.type : event.type));
+
+    // The route serves the last two items first.
+    expect(types(yield* opening("/tail/long"))).toEqual(["status", "tool", "assistant", "live"]);
+    // The page asks for the last one.
+    expect(types(yield* opening("/watch/long", { tail: 1 }))).toEqual([
+      "status",
+      "assistant",
+      "live",
+    ]);
+    // More than there is: every item.
+    expect(types(yield* opening("/watch/long", { tail: 50 }))).toEqual([
+      "status",
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+      "live",
+    ]);
+    // A cursor wins over the tail: a page that comes back asks for what it missed.
+    const all = yield* opening("/watch/long");
+    const second = all.flatMap((event) => (event.type === "item" ? [event.seq] : []))[1]!;
+    expect(types(yield* opening("/tail/long", { after: second }))).toEqual([
+      "status",
+      "tool",
+      "assistant",
+      "live",
+    ]);
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
+  "a page of another origin is refused the socket",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    /** Whether a page of `origin` is given the socket, as a browser would ask for it. */
+    const upgrade = (origin: string) =>
+      Effect.callback<"served" | "refused">((resume) => {
+        const socket = new WebSocket(`${url.replace(/^http/, "ws")}/guarded/origin`, {
+          headers: { origin },
+        } as never);
+        socket.onopen = () => resume(Effect.succeed("served"));
+        socket.onclose = () => resume(Effect.succeed("refused"));
+        return Effect.sync(() => socket.close());
+      });
+    expect(yield* upgrade("https://evil.example.com")).toBe("refused");
+    expect(yield* upgrade("https://app.example.com")).toBe("served");
+    // No browser sent this one: it names no origin.
+    const first = yield* opening("/guarded/origin");
+    expect(first[0]?.type).toBe("status");
+  }),
+  { tags, timeout: 60_000 },
+);
+
+test(
+  "a front end that joins late reads the whole transcript, and the one already there is sent none of it again",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const [early, late] = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const first = yield* SessionClient.connect(`${url}/socket/shared`);
+        const seen: Array<SessionEvent> = [];
+        yield* first.events.pipe(
+          Stream.runForEach((event) => Effect.sync(() => void seen.push(event))),
+          Effect.forkScoped,
+        );
+        yield* first.send("Look it up.", { requestId: "first" });
+        yield* Effect.sync(() => seen.at(-1)).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("250 millis"),
+            until: (last) => last?.type === "status" && last.status === "idle" && seen.length > 4,
+            times: 80,
+          }),
+        );
+        const before = seen.length;
+        const late = yield* opening("/watch/shared");
+        // Long enough for anything sent again to arrive.
+        yield* Effect.sleep("1 second");
+        expect(seen.slice(before).filter((event) => event.type === "item")).toEqual([]);
+        return [seen, late] as const;
+      }),
+    );
+    const seqs = (events: ReadonlyArray<SessionEvent>) =>
+      events.flatMap((event) => (event.type === "item" ? [event.seq] : []));
+    expect(seqs(early)).toHaveLength(4);
+    expect(late[0]?.type).toBe("status");
+    expect(seqs(late)).toEqual(seqs(early));
+    expect(late.at(-1)).toEqual({ type: "live", text: "", tools: [] });
+  }),
+  { tags, timeout: 120_000 },
+);
+
+/**
+ * The Worker behind a proxy whose sockets a case can cut, as a network
+ * would: a front end's socket closes, and the session's object knows nothing.
+ */
+const cuttable = (target: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      interface Held {
+        readonly up: WebSocket;
+        readonly waiting: Array<string>;
+      }
+      const open = new Set<Bun.ServerWebSocket<Held>>();
+      const server = Bun.serve<Held>({
+        port: 0,
+        fetch: (request, server) => {
+          const { pathname, search } = new URL(request.url);
+          const up = new WebSocket(`${target.replace(/^http/, "ws")}${pathname}${search}`);
+          return server.upgrade(request, { data: { up, waiting: [] } })
+            ? undefined
+            : new Response("Expected a WebSocket", { status: 426 });
+        },
+        websocket: {
+          open: (socket) => {
+            const { up, waiting } = socket.data;
+            open.add(socket);
+            up.onopen = () => {
+              for (const message of waiting.splice(0)) up.send(message);
+            };
+            up.onmessage = (message) => void socket.send(String(message.data));
+            up.onclose = () => socket.close();
+          },
+          message: (socket, message) => {
+            const { up, waiting } = socket.data;
+            if (up.readyState === 1) up.send(String(message));
+            else waiting.push(String(message));
+          },
+          close: (socket) => {
+            open.delete(socket);
+            socket.data.up.close();
+          },
+        },
+      });
+      return {
+        url: `http://localhost:${server.port}`,
+        cut: () => {
+          for (const socket of open) socket.close(1012, "cut");
+        },
+        stop: () => server.stop(true),
+      };
+    }),
+    (proxy) => Effect.sync(() => void proxy.stop()),
+  );
+
+test(
+  "a connection that reconnects carries on from the last item, and sends over the next socket",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const events = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const proxy = yield* cuttable(url);
+        const closes: Array<number> = [];
+        const chat = yield* SessionClient.connect(`${proxy.url}/socket/cut`, {
+          reconnect: (closed) => {
+            closes.push(closed.code);
+            return "100 millis";
+          },
+        });
+        const first = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Look it up.", { requestId: "first" });
+        const before = yield* Fiber.join(first);
+
+        yield* Effect.sync(() => proxy.cut());
+        // The next socket says where the session stands: nothing was stored meanwhile.
+        const back = yield* chat.events.pipe(
+          Stream.takeUntil((event) => event.type === "live"),
+          Stream.runCollect,
+        );
+        expect(Array.from(back).map((event) => event.type)).toEqual(["status", "live"]);
+        expect(closes).toHaveLength(1);
+
+        const second = yield* Effect.forkChild(turn(chat.events));
+        yield* chat.send("Look it up again.", { requestId: "second" });
+        return [...before, ...(yield* Fiber.join(second))];
+      }),
+    );
+    const seqs = events.flatMap((event) => (event.type === "item" ? [event.seq] : []));
+    // Two turns of four items, each once and in order, over two sockets.
+    expect(seqs).toHaveLength(8);
+    expect(seqs).toEqual([...new Set(seqs)].sort((a, b) => a - b));
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
+  "a connection that does not reconnect fails when its socket is cut",
+  Effect.gen(function* () {
+    yield* ready;
+    const { url } = yield* stack;
+    const closed = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const proxy = yield* cuttable(url);
+        const chat = yield* SessionClient.connect(`${proxy.url}/watch/cut-once`);
+        const reading = yield* Effect.forkChild(Effect.flip(Stream.runDrain(chat.events)));
+        yield* Effect.sleep("500 millis");
+        yield* Effect.sync(() => proxy.cut());
+        return yield* Fiber.join(reading);
+      }),
+    );
+    expect(closed._tag).toBe("SessionSocketClosed");
+  }),
+  { tags, timeout: 60_000 },
+);

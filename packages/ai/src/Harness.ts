@@ -17,6 +17,7 @@ export {
   QueuedMessage,
   SessionEntry,
   SessionEvent,
+  SessionFailure,
   SessionItem,
   SessionLive,
   SessionPage,

@@ -40,7 +40,7 @@ import {
   type Hosted,
   type Session,
 } from "./Process.ts";
-import { SessionRequest, SessionSocket, type SessionEvent, type SessionFrame } from "./Session.ts";
+import { SessionRequest, SessionSocket, type SessionFrame } from "./Session.ts";
 
 /** A value that crosses from a session's instance to its callers. */
 type Wire = unknown;
@@ -337,8 +337,8 @@ const READS: ReadonlySet<string> = new Set(["status", "history", "exists"]);
 /**
  * What an object does for the front ends that follow its sessions: its
  * `fetch` accepts a socket `serve` forwarded, and its socket handlers carry
- * out what a front end asks. One fiber per session follows its events and
- * sends each to every socket of that session.
+ * out what a front end asks. One fiber per socket follows its session's
+ * events and sends each to it.
  *
  * A socket outlives the instance: an idle object hibernates with its sockets
  * open, and loses its fibers. So the fiber ends when its session has been
@@ -354,45 +354,31 @@ const socketsOf = (instance: Instance) =>
     const held = state.sockets;
     if (held === undefined) return {};
 
-    /** The sockets that follow the session `key`, with what each is kept with. */
-    const following = (key: string) =>
-      Effect.map(held.all(), (all) =>
-        all.flatMap((socket) => {
-          const kept = socket.deserializeAttachment<SessionSocket>();
-          return kept !== null && kept.key === key ? [{ socket, kept }] : [];
-        }),
-      );
+    /** The sockets the instance holds, with what each is kept with. */
+    const sockets = Effect.map(held.all(), (all) =>
+      all.flatMap((socket) => {
+        const kept = socket.deserializeAttachment<SessionSocket>();
+        return kept === null ? [] : [{ socket, kept }];
+      }),
+    );
 
-    /** Send one event to every socket of `key` that has not had it. Gives how many follow. */
-    const deliver = (key: string, event: SessionEvent) =>
-      Effect.gen(function* () {
-        const sockets = yield* following(key);
-        const text = frame(event);
-        for (const { socket, kept } of sockets) {
-          if (event.type === "item" && event.seq <= kept.after) continue;
-          // A socket that went away is no longer listed the next time.
-          yield* Effect.ignoreCause(socket.send(text));
-          if (event.type === "item") socket.serializeAttachment({ ...kept, after: event.seq });
-        }
-        return sockets.length;
-      });
-
-    /** The fiber that follows each session: what stops it, and when it has ended. */
+    /** The fiber that follows a session for one socket: what stops it, and when it has ended. */
     interface Following {
       readonly stop: Deferred.Deferred<void>;
       readonly ended: Deferred.Deferred<void>;
     }
+    /** By the socket's id. */
     const followers = new Map<string, Following>();
     /** How many calls each session is carrying out. */
     const acting = new Map<string, number>();
     const lock = yield* Semaphore.make(1);
 
-    /** Stop following `key`, and wait until nothing more is sent for it. */
-    const halt = (key: string) =>
+    /** Stop following for the socket `id`, and wait until nothing more is sent to it. */
+    const halt = (id: string) =>
       Effect.suspend(() => {
-        const running = followers.get(key);
+        const running = followers.get(id);
         if (running === undefined) return Effect.void;
-        followers.delete(key);
+        followers.delete(id);
         return Effect.andThen(
           Deferred.succeed(running.stop, undefined),
           Deferred.await(running.ended),
@@ -400,38 +386,44 @@ const socketsOf = (instance: Instance) =>
       });
 
     /**
-     * Follow the session `key` for its sockets, from the item the one
-     * furthest behind was last sent. Run again when a socket joins, so it
-     * is sent the status and what it missed; the others skip what they have.
+     * Follow a socket's session for it, from the last item it was sent: the
+     * status, what it missed, what is in flight, then what happens next. Each
+     * socket is followed by itself, so one that joins late and reads the
+     * whole transcript costs the others nothing.
      *
      * It stops once the session has been idle for {@link REST}, so nothing
      * of it keeps an idle object awake: {@link awake} starts it again.
      */
-    const follow = (key: string) =>
+    const follow = (socket: ObjectSocket, joined: SessionSocket) =>
       lock.withPermits(1)(
         Effect.gen(function* () {
           // The one before has sent its last frame before this one sends its first.
-          yield* halt(key);
-          const sockets = yield* following(key);
-          if (sockets.length === 0) return;
-          const after = Math.min(...sockets.map(({ kept }) => kept.after));
+          yield* halt(joined.id);
           const started = yield* Deferred.make<void>();
           const self: Following = {
             stop: yield* Deferred.make<void>(),
             ended: yield* Deferred.make<void>(),
           };
-          followers.set(key, self);
+          followers.set(joined.id, self);
+          let kept = joined;
           let sent = 0;
           let idle = false;
           // Done while the session is idle: nothing waits on a timer while it works.
           let rested = yield* Deferred.make<void>();
           const events = instance
-            .session(key)
-            .events({ after })
+            .session(kept.key)
+            .events({ after: kept.after })
             .pipe(
-              Stream.mapEffect((event) =>
+              Stream.runForEach((event) =>
                 Effect.gen(function* () {
-                  const count = yield* deliver(key, event);
+                  if (event.type !== "item" || event.seq > kept.after) {
+                    // A socket that went away is closed by its handler, which stops this.
+                    yield* Effect.ignoreCause(socket.send(frame(event)));
+                  }
+                  if (event.type === "item" && event.seq > kept.after) {
+                    kept = { ...kept, after: event.seq };
+                    socket.serializeAttachment(kept);
+                  }
                   sent++;
                   if (event.type === "status") {
                     const was = idle;
@@ -440,29 +432,17 @@ const socketsOf = (instance: Instance) =>
                     else if (was) rested = yield* Deferred.make<void>();
                   }
                   yield* Deferred.succeed(started, undefined);
-                  return count;
                 }),
               ),
-              // Nobody follows any more: stop until a socket joins.
-              Stream.takeWhile((count) => count > 0),
-              Stream.runDrain,
-              // The session can no longer be followed: its front ends reconnect.
-              Effect.catchCause(() =>
-                Effect.flatMap(following(key), (sockets) =>
-                  Effect.forEach(
-                    sockets,
-                    ({ socket }) => Effect.ignoreCause(socket.close(1011, "The session failed")),
-                    { discard: true },
-                  ),
-                ),
-              ),
+              // The session can no longer be followed: its front end reconnects.
+              Effect.catchCause(() => Effect.ignoreCause(socket.close(1011, "The session failed"))),
             );
           /** Ends once the session is idle, was sent nothing for a while, and is asked nothing. */
           const quiet: Effect.Effect<void> = Effect.suspend(() => {
             const mark = sent;
             return Effect.andThen(Deferred.await(rested), Effect.sleep(REST)).pipe(
               Effect.flatMap(() =>
-                idle && sent === mark && !acting.has(key) ? Effect.void : quiet,
+                idle && sent === mark && !acting.has(kept.key) ? Effect.void : quiet,
               ),
             );
           });
@@ -473,7 +453,7 @@ const socketsOf = (instance: Instance) =>
               Effect.raceFirst(Deferred.await(self.stop)),
               Effect.ensuring(
                 Effect.suspend(() => {
-                  if (followers.get(key) === self) followers.delete(key);
+                  if (followers.get(kept.id) === self) followers.delete(kept.id);
                   return Effect.andThen(
                     Deferred.succeed(self.ended, undefined),
                     Deferred.succeed(started, undefined),
@@ -496,7 +476,17 @@ const socketsOf = (instance: Instance) =>
     const awake = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>) =>
       Effect.acquireUseRelease(
         Effect.sync(() => void acting.set(key, (acting.get(key) ?? 0) + 1)),
-        () => Effect.andThen(followers.has(key) ? Effect.void : follow(key), effect),
+        () =>
+          Effect.andThen(
+            Effect.flatMap(sockets, (all) =>
+              Effect.forEach(
+                all.filter(({ kept }) => kept.key === key && !followers.has(kept.id)),
+                ({ socket, kept }) => follow(socket, kept),
+                { discard: true },
+              ),
+            ),
+            effect,
+          ),
         () =>
           Effect.sync(() => {
             const left = (acting.get(key) ?? 1) - 1;
@@ -506,14 +496,7 @@ const socketsOf = (instance: Instance) =>
       );
 
     // An instance that wakes with sockets open follows their sessions again.
-    for (const key of new Set(
-      (yield* held.all()).flatMap((socket) => {
-        const kept = socket.deserializeAttachment<SessionSocket>();
-        return kept === null ? [] : [kept.key];
-      }),
-    )) {
-      yield* follow(key);
-    }
+    for (const { socket, kept } of yield* sockets) yield* follow(socket, kept);
 
     /** Carry out what a front end asked, if its socket may. */
     const perform = (kept: SessionSocket, request: SessionRequest) =>
@@ -554,23 +537,18 @@ const socketsOf = (instance: Instance) =>
       }
       const [response, socket] = yield* held.accept();
       socket.serializeAttachment(kept.value);
-      yield* follow(kept.value.key);
+      yield* follow(socket, kept.value);
       return response;
     });
 
-    /** A socket closed: when it was its session's last, nothing follows the session. */
+    /** A socket closed: nothing follows its session for it. */
     const gone = (socket: ObjectSocket, code: number) =>
       Effect.gen(function* () {
         const kept = socket.deserializeAttachment<SessionSocket>();
         // Not one of the session's any more, even while the instance still lists it.
         socket.serializeAttachment(null);
+        if (kept !== null) yield* lock.withPermits(1)(halt(kept.id));
         yield* Effect.ignoreCause(socket.close(code, ""));
-        if (kept === null) return;
-        yield* lock.withPermits(1)(
-          Effect.flatMap(following(kept.key), (left) =>
-            left.length === 0 ? halt(kept.key) : Effect.void,
-          ),
-        );
       }).pipe(Effect.ignoreCause);
 
     return {

@@ -13,6 +13,7 @@ import {
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -198,12 +199,11 @@ export interface Session {
    * A front end may only read, unless `allow` lists what it may do. Decide
    * who the caller is before you call it: a browser sends its cookies with
    * an upgrade from any site, so where a cookie says who the caller is and
-   * `allow` is set, check the request's `Origin` first. Answers `501` where
-   * sessions are not hosted on objects that hold sockets.
+   * `allow` is set, list the page's `origins`. Answers `501` where sessions
+   * are not hosted on objects that hold sockets.
    *
    * A socket is first sent every item after `after`. For a long session,
-   * read the last page with `history({ order: "desc" })` and serve from its
-   * newest `seq`.
+   * give `tail`: only its last items are sent first.
    */
   readonly serve: (
     request: HttpServerRequest,
@@ -232,6 +232,23 @@ export interface ServeOptions {
    * @default the request's `after` query parameter, or 0
    */
   readonly after?: number;
+  /**
+   * Send only the last `tail` items stored so far, then what follows: where
+   * a long session's page starts. `after` wins when both are set.
+   *
+   * @default the request's `tail` query parameter, or every item
+   */
+  readonly tail?: number;
+  /**
+   * The origins a browser's page may ask from, as its `Origin` header says
+   * (`https://app.example.com`). A request from another is answered `403`.
+   * Set it where a cookie says who the caller is: a browser sends cookies
+   * with an upgrade from any site. A request with no `Origin`, which no
+   * browser sends, is served.
+   *
+   * @default every origin
+   */
+  readonly origins?: ReadonlyArray<string>;
   /**
    * What the front end may do to the session over the socket.
    *
@@ -1040,7 +1057,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           if (session.state !== undefined) return yield* session.state;
           // The first event of a session's stream is where it stands.
           const first = Option.getOrUndefined(yield* Stream.runHead(session.events()));
-          return first?.type === "status" ? { status: first.status, queued: first.queued } : IDLE;
+          if (first?.type !== "status") return IDLE;
+          const { type: _, ...state } = first;
+          return state;
         }),
         history: (options) => Effect.flatMap(sessionOf(key), (session) => session.history(options)),
         prompt: (text, options) =>
@@ -1229,6 +1248,7 @@ const hostedAs = (name: string): Hosted => {
                   type: "status",
                   status: state.status,
                   queued: state.queued,
+                  ...(state.failure === undefined ? {} : { failure: state.failure }),
                 };
                 const statusKey = JSON.stringify(status);
                 const first = lastStatus === "";
@@ -1237,14 +1257,7 @@ const hostedAs = (name: string): Hosted => {
                 // What was stored before the status changed is read before it
                 // is reported, so `idle` never comes ahead of the answer.
                 if (changed) items.push(...(yield* stored));
-                const live: SessionEvent = {
-                  type: "live",
-                  text: state.live?.text ?? "",
-                  ...(state.live?.reasoning === undefined
-                    ? {}
-                    : { reasoning: state.live.reasoning }),
-                  tools: state.live?.tools ?? [],
-                };
+                const live: SessionEvent = { type: "live", text: "", tools: [], ...state.live };
                 const liveKey = JSON.stringify(live);
                 const moved = liveKey !== lastLive;
                 lastLive = liveKey;
@@ -1267,15 +1280,42 @@ const hostedAs = (name: string): Hosted => {
                 HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } }),
               );
             }
-            const asked = Number(new URL(request.url, "http://session").searchParams.get("after"));
-            const after = options?.after ?? (Number.isFinite(asked) && asked > 0 ? asked : 0);
-            const attachment: SessionSocket = {
-              key,
-              after,
-              allow: [...(options?.allow ?? [])],
+            const origin = request.headers.origin;
+            if (
+              options?.origins !== undefined &&
+              origin !== undefined &&
+              !options.origins.includes(origin)
+            ) {
+              return Effect.succeed(
+                HttpServerResponse.text("This origin may not follow the session.", { status: 403 }),
+              );
+            }
+            const query = new URL(request.url, "http://session").searchParams;
+            const asked = (name: string) => {
+              const value = Number(query.get(name));
+              return Number.isFinite(value) && value > 0 ? value : undefined;
             };
-            return connect(key, JSON.stringify(attachment)).pipe(
-              Effect.provideService(HttpServerRequestTag, request),
+            const tail = options?.tail ?? asked("tail");
+            const given = options?.after ?? asked("after");
+            /** The item before the last `tail`: 0 when the session has no more than that. */
+            const after: Effect.Effect<number, NotStarted | HarnessError, RuntimeContext> =
+              given !== undefined || tail === undefined
+                ? Effect.succeed(given ?? 0)
+                : Effect.map(
+                    call<SessionPage>(key, "history", { order: "desc", take: tail }),
+                    (page) => (page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1),
+                  );
+            return Effect.gen(function* () {
+              const attachment: SessionSocket = {
+                id: `${yield* Random.nextInt}.${yield* Random.nextInt}`,
+                key,
+                after: yield* sure(after),
+                allow: [...(options?.allow ?? [])],
+              };
+              return yield* connect(key, JSON.stringify(attachment)).pipe(
+                Effect.provideService(HttpServerRequestTag, request),
+              );
+            }).pipe(
               Effect.mapError(
                 (cause) =>
                   new HarnessError({

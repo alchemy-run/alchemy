@@ -87,14 +87,38 @@ export const SessionLive = Schema.Struct({
   reasoning: Schema.optional(Schema.String),
   /** The calls of the current answer that have no `tool` item yet, in call order. */
   tools: Schema.Array(LiveTool),
+  /**
+   * The model's request failed and is tried again: nothing is written until
+   * then. `at` is when, in milliseconds since the epoch, where the harness says.
+   */
+  retry: Schema.optional(
+    Schema.Struct({ error: Schema.String, at: Schema.optional(Schema.Number) }),
+  ),
+  /** The session is summarizing its context to make room, and writes nothing meanwhile. */
+  compacting: Schema.optional(Schema.Boolean),
 });
 /** What a working session has not stored yet. */
 export type SessionLive = typeof SessionLive.Type;
+
+/**
+ * Why a session's newest turn ended without an answer. `error` is a failure
+ * of the model or the harness, `interrupted` a turn that was stopped, and
+ * `limit` one that ran out of the tool rounds it may take.
+ */
+export const SessionFailure = Schema.Struct({
+  reason: Schema.Literals(["error", "interrupted", "limit"]),
+  /** What the harness says about it: the model's error, what was cut off. */
+  message: Schema.optional(Schema.String),
+});
+/** Why a session's newest turn ended without an answer. */
+export type SessionFailure = typeof SessionFailure.Type;
 
 /** Where a session stands: whether it is working on a turn, and what is queued for it. */
 export const SessionState = Schema.Struct({
   status: SessionStatus,
   queued: Schema.Array(QueuedMessage),
+  /** Why the newest turn ended without an answer. Absent once a turn starts, or answers. */
+  failure: Schema.optional(SessionFailure),
   /** What the turn that is running has not stored yet. Absent when there is none of it. */
   live: Schema.optional(SessionLive),
 });
@@ -104,7 +128,8 @@ export type SessionState = typeof SessionState.Type;
 /**
  * What a session reports. `status` says whether it is working and what is
  * queued: it is the first event of every `events` stream, and is sent again
- * whenever either changes. `item` is a transcript item, stored and numbered.
+ * whenever either changes. One that goes `idle` with a `failure` says why
+ * the turn has no answer. `item` is a transcript item, stored and numbered.
  * `live` is what the running turn has not stored yet: each one replaces the
  * last, and one with no text and no tools says nothing is in flight. Every
  * stream reports one as it starts, after the items stored by then, so a
@@ -115,6 +140,7 @@ export const SessionEvent = Schema.Union([
     type: Schema.Literal("status"),
     status: SessionStatus,
     queued: Schema.Array(QueuedMessage),
+    failure: Schema.optional(SessionFailure),
   }),
   Schema.Struct({ type: Schema.Literal("item"), seq: Schema.Number, item: SessionItem }),
   Schema.Struct({ type: Schema.Literal("live"), ...SessionLive.fields }),
@@ -196,6 +222,8 @@ export type SessionFrame = typeof SessionFrame.Type;
  * @internal
  */
 export const SessionSocket = Schema.Struct({
+  /** Names the socket among its object's, across hibernation. */
+  id: Schema.String,
   key: Schema.String,
   after: Schema.Number,
   allow: Schema.Array(SessionAction),
