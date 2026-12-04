@@ -59,6 +59,20 @@ export class AccountSummary extends Domain.View("AccountSummary", {
 
 A view's `version` says it computes something different from what's stored. Bump it whenever you change a deployed view's `evolve`, `state`, `keyOf`, or the events and sources it reads, and only ever increase it.
 
+## Count in the app's test
+
+```diff lang="typescript"
+// test/Bank.app.test.ts
+const props = { customerId: CustomerId.make("c-2") };
+const summary = (owner: string | null, balance: number) => ({
+-  state: Option.some({ owner, balance }),
++  state: Option.some({ owner, balance, movements: 0 }),
+  cursor: 1,
+});
+```
+
+The app's test loads summaries of its own, and they now need `movements` to type-check.
+
 ## Deploy the change
 
 <PackageManagers run="alchemy deploy" />
@@ -137,6 +151,7 @@ export class Bank extends Domain.Model("Bank", {
 -  views: [AccountSummary, Statement],
 +  views: [AccountSummary, Statement, DailyDeposits],
   policies: [MainAccountProvisioning],
+  // ...
 }) {}
 
 export const BankHandlers = Layer.merge(MainAccountProvisioningLive, AccountSummaryLive);
@@ -170,6 +185,8 @@ The totals declare no `middleware` or `rejects`, so they need no Layer, and any 
 ```
 
 This deploy waits. A day's total doesn't know which accounts deposited that day, so it can't fetch its own history the way a summary does. Instead, the deploy walks every account the bank has recorded, reads its events, and sends each deposit to its day, then returns once every total has its whole history. It reports how far each view has got while it works, and names every view it keeps filled, so the statement shows up already complete. Deposits made meanwhile wait their turn and arrive in order after the history.
+
+An account can hand over its history only once it runs the new code. If you ran the script just before deploying, its account is still on the old code, as in [Read during the rollout](#read-during-the-rollout), and the deploy waits for it to go idle and move: about five minutes, instead of seconds.
 
 ## Read today's total
 
@@ -236,7 +253,7 @@ The totals now count deposits too, so their version goes up, the same as for the
 · Backfilled view:DailyDeposits#1, view:Statement
 ```
 
-This deploy waits again. `#1` is the totals' new version. The totals can't rebuild where they are, for the same reason they couldn't fill themselves, so they move to fresh storage and the deploy fills it from every account's events. The old totals are deleted with this deploy, so until it returns, reads see the new totals filling in. A view built on another view is rebuilt whenever the one it reads is, by whichever path that view takes.
+This deploy waits again, for minutes if you just ran the script. `#1` is the totals' new version. The totals can't rebuild where they are, for the same reason they couldn't fill themselves, so they move to fresh storage and the deploy fills it from every account's events. The old totals are deleted with this deploy, so until it returns, reads see the new totals filling in. A view built on another view is rebuilt whenever the one it reads is, by whichever path that view takes.
 
 :::note
 Both ways a view is rebuilt, and how to fill a new view keyed by its account without making the deploy wait, are in [Change a view: bump its version](/domain/model#change-a-view-bump-its-version). How long a backfill takes as the bank grows is in [History at scale](/domain/backfill).

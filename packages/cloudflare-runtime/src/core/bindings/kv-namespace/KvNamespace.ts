@@ -90,9 +90,9 @@ export const KvNamespaceLive = Layer.effect(
               }),
           },
           defer: Effect.gen(function* () {
-            // A candidate storage owner hosts the simulator even unbound, so
-            // it can serve other runtimes' namespaces (see `SharedStorage`).
-            if (!used && !(yield* SharedStorage.hosting)) return {};
+            // The storage host serves every runtime's namespaces (see
+            // `SharedStorage`).
+            if (!(yield* SharedStorage.hosts(used))) return {};
             const storageService = yield* makeStorageService;
             const kvService: WorkerdConfig.Service = {
               name: SERVICE_KV,

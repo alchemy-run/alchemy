@@ -793,6 +793,13 @@ Every engine passes one shared conformance suite, [`test/Workflows/conformance/`
 
 Each engine gets a docs page at `website/src/content/docs/{cloud}/compute/effect-workflows.mdx` with the same headings as the AWS and Cloudflare pages (define a workflow, implement its steps, run it on the engine, start and read a run, sleep durably, wait for a signal, undo a step, use bindings in a step), and an `examples/{cloud}-effect-workflows` example.
 
+### Domain platforms
+
+`@alchemy.run/domain` runs one model on several platforms (in memory, Cloudflare Durable Objects, Effect Cluster, Rivet, AWS), and each platform's store reads, pages and serializes on its own terms: a Durable Object turns a cursor into a zero-padded storage key and hands `take` to storage as a `limit`, while the in-memory store compares numbers. A test against the in-memory platform cannot see those differences.
+
+- **Test read, write and paging behaviour in the conformance suite.** Add the case to [`test/Domain/conformance/`](./packages/integration-tests/test/Domain/conformance/) (`model.ts`, `app.ts`, `conformance.ts`) so every platform runs it, and run at least `test/Cloudflare/Domain/Conformance.local.test.ts` before proposing a merge. A suite like `test/Domain/LiveReads.test.ts` covers the transports (in process, HTTP, WebSockets) on the in-memory platform. It is not a substitute.
+- **Every number a client sends is untrusted.** Cursors (`after`, a live read's resume `cursor`), page sizes (`take`) and versions arrive as `Schema.Number`, and the JSON codecs decode `NaN` and `±Infinity`. Normalize them in shared code before any store sees one, never in a platform store, and give the read the same outcome as a valid input: a refused caller is refused, never left hanging. Over a WebSocket, a non-finite number in a frame becomes `null` and the frame no longer decodes. Cover negative, fractional, `NaN` and `±Infinity` values in conformance ([#4039](https://github.com/alchemy-run/alchemy/issues/4039)).
+
 :::tip
 If you need to know what AWS region or account ID the resource is being created/updated in, you can use this inside any of the lifecycle operations.
 

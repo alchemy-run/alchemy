@@ -875,6 +875,7 @@ export default defineConfig({
               label: "Networking & edge",
               items: [
                 { label: "VPC & networking", link: "/aws/networking" },
+                { label: "EC2 at the edge", link: "/aws/networking/edge" },
                 {
                   label: "Custom domains",
                   link: "/aws/networking/custom-domains",
@@ -2102,8 +2103,9 @@ export default defineConfig({
             {
               label: "Frontends",
               items: [
-                { label: "Integrate with foldkit", link: "/domain/foldkit" },
-                { label: "Integrate with Effect UI", link: "/domain/effect-ui" },
+                { label: "Frontends", link: "/domain/frontends" },
+                { label: "Effect UI", link: "/domain/effect-ui" },
+                { label: "Foldkit", link: "/domain/foldkit" },
                 { label: "Optimistic updates", link: "/domain/optimistic-updates" },
                 { label: "Offline and local first", link: "/domain/local-first" },
               ],
@@ -2480,6 +2482,7 @@ export default defineConfig({
                 { label: "Kubernetes", link: "/cluster/kubernetes" },
                 { label: "Fly", link: "/cluster/fly" },
                 { label: "Hetzner", link: "/cluster/hetzner" },
+                { label: "Railway", link: "/cluster/railway" },
                 { label: "Cloudflare", link: "/cluster/cloudflare" },
               ],
             },
@@ -2576,6 +2579,7 @@ export default defineConfig({
                 { label: "Daytona", link: "/ai/daytona" },
                 { label: "Modal", link: "/ai/modal" },
                 { label: "Archil", link: "/ai/archil" },
+                { label: "Cloudflare Containers", link: "/ai/cloudflare-containers" },
                 { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
