@@ -246,10 +246,22 @@ export class StateGroup extends HttpApiGroup.make("state")
   .add(DeleteStack)
   .add(GetStackOutput)
   .add(SetStackOutput)
-  .add(GetDeploymentRun)
-  .add(SetDeploymentRun)
   .middleware(StateAuth) {}
 
 export class VersionGroup extends HttpApiGroup.make("version").add(GetVersion) {}
 
 export class StateApi extends HttpApi.make("alchemy-state").add(StateGroup).add(VersionGroup) {}
+
+export class DeploymentRunGroup extends HttpApiGroup.make("deploymentRun")
+  .add(GetDeploymentRun)
+  .add(SetDeploymentRun)
+  .middleware(StateAuth) {}
+
+/**
+ * The deployment run routes, apart from {@link StateApi} so that a server
+ * built on `StateApi` need not handle them. A server may serve this API next
+ * to it; the client reads one that does not as a store without a record.
+ */
+export class DeploymentRunApi extends HttpApi.make("alchemy-deployment-run").add(
+  DeploymentRunGroup,
+) {}

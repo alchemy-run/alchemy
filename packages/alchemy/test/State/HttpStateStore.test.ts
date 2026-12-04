@@ -314,20 +314,22 @@ describe("makeHttpStateStore deployment run", { tags: ["unit", "local"] }, () =>
     }).pipe(Effect.provide(stubHttpClient(stub)));
   });
 
-  it.effect("a server without the route holds no record, and fails no deploy", () => {
-    let calls = 0;
-    const stub: FetchStub = async () => {
-      calls++;
-      return new Response("Not Found", { status: 404 });
-    };
-    return Effect.gen(function* () {
-      const { getDeploymentRun, setDeploymentRun } = runMethods(yield* makeStore);
-      yield* setDeploymentRun({ ...request, value: pullRequestRun });
-      expect(yield* getDeploymentRun(request)).toBeUndefined();
-      // No retry: a missing route does not appear by waiting.
-      expect(calls).toBe(2);
-    }).pipe(Effect.provide(stubHttpClient(stub)));
-  });
+  for (const status of [404, 405, 501]) {
+    it.effect(`a server that answers ${status} on the route holds no record`, () => {
+      let calls = 0;
+      const stub: FetchStub = async () => {
+        calls++;
+        return new Response(null, { status });
+      };
+      return Effect.gen(function* () {
+        const { getDeploymentRun, setDeploymentRun } = runMethods(yield* makeStore);
+        yield* setDeploymentRun({ ...request, value: pullRequestRun });
+        expect(yield* getDeploymentRun(request)).toBeUndefined();
+        // No retry: a missing route does not appear by waiting.
+        expect(calls).toBe(2);
+      }).pipe(Effect.provide(stubHttpClient(stub)));
+    });
+  }
 });
 
 describe("makeHttpStateStore with StateEncryption", { tags: ["unit", "local"] }, () => {

@@ -4,6 +4,7 @@ import { RpcCallError } from "alchemy/Rpc";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import {
   BearerTokenValidator,
+  DeploymentRunApi,
   StateApi,
   StateAuthLive,
   StateStoreFailure,
@@ -49,9 +50,7 @@ export const STATE_STORE_SCRIPT_NAME = DEFAULT_STATE_STORE_NAME;
 // v10: Store calls ride out the Durable Object internal errors that follow a
 // store's first deploy, and an entry under a lost key reads as absent instead
 // of failing the request (#1399).
-// v11: each stage holds the record of its last full deploy, read and written
-// at `/state/stacks/:stack/stages/:stage/run`. A v10 Worker has no such route.
-export const STATE_STORE_VERSION = 11 as const;
+export const STATE_STORE_VERSION = 10 as const;
 
 /**
  * The stack older Alchemy versions deployed the store itself with. Those
@@ -387,6 +386,33 @@ export default Worker(
             }),
           ),
         )
+        .handle("deleteStack", ({ params, query }) =>
+          Effect.suspend(() =>
+            store
+              .getByName(params.stack)
+              .deleteStack(query.stage === undefined ? {} : { stage: query.stage }),
+          ).pipe(
+            Effect.flatMap(() =>
+              query.stage === undefined
+                ? store.getByName(Store.ROOT_DO_NAME).unregisterStack({ stack: params.stack })
+                : Effect.void,
+            ),
+            Effect.asVoid,
+            failed("deleteStack"),
+            Effect.withSpan("state_store.deleteStack", {
+              attributes: {
+                "alchemy.state_store.op": "deleteStack",
+                "alchemy.state_store.stack": params.stack,
+                "alchemy.state_store.stage": query.stage ?? "",
+                "alchemy.state_store.scope": query.stage === undefined ? "stack" : "stage",
+              },
+            }),
+          ),
+        ),
+    );
+
+    const deploymentRunApi = HttpApiBuilder.group(DeploymentRunApi, "deploymentRun", (handlers) =>
+      handlers
         .handle("getDeploymentRun", ({ params }) =>
           Effect.suspend(() =>
             store.getByName(params.stack).getDeploymentRun({ stage: params.stage }),
@@ -417,36 +443,18 @@ export default Worker(
               },
             }),
           ),
-        )
-        .handle("deleteStack", ({ params, query }) =>
-          Effect.suspend(() =>
-            store
-              .getByName(params.stack)
-              .deleteStack(query.stage === undefined ? {} : { stage: query.stage }),
-          ).pipe(
-            Effect.flatMap(() =>
-              query.stage === undefined
-                ? store.getByName(Store.ROOT_DO_NAME).unregisterStack({ stack: params.stack })
-                : Effect.void,
-            ),
-            Effect.asVoid,
-            failed("deleteStack"),
-            Effect.withSpan("state_store.deleteStack", {
-              attributes: {
-                "alchemy.state_store.op": "deleteStack",
-                "alchemy.state_store.stack": params.stack,
-                "alchemy.state_store.stage": query.stage ?? "",
-                "alchemy.state_store.scope": query.stage === undefined ? "stack" : "stage",
-              },
-            }),
-          ),
         ),
     );
 
     return {
-      fetch: HttpApiBuilder.layer(StateApi).pipe(
+      // Both APIs register their routes on the one router of this handler.
+      fetch: Layer.mergeAll(
+        HttpApiBuilder.layer(StateApi),
+        HttpApiBuilder.layer(DeploymentRunApi),
+      ).pipe(
         Layer.provide(stateApi),
         Layer.provide(versionApi),
+        Layer.provide(deploymentRunApi),
         Layer.provide(StateAuthLive),
         Layer.provide(bearerTokenValidator),
         // The state-store worker never serves files, so HttpPlatform's

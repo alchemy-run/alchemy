@@ -9,7 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { profileCommandHint } from "../Util/interactive.ts";
 import { decodeDeploymentRun } from "./DeploymentRun.ts";
-import { StateApi, StateStoreFailure } from "./HttpStateApi.ts";
+import { DeploymentRunApi, StateApi, StateStoreFailure } from "./HttpStateApi.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
 import {
   markStoredInOldForm,
@@ -89,13 +89,15 @@ export const checkHttpStateStoreAuth = (
 
 export const makeHttpStateStore = ({ url, authToken, transformClient, id }: HttpStateStoreProps) =>
   Effect.gen(function* () {
-    const apiClient = yield* HttpApiClient.make(StateApi, {
+    const clientOptions = {
       baseUrl: url,
       transformClient: HttpClient.mapRequest((req) =>
         req.pipe(HttpClientRequest.bearerToken(authToken), transformClient ?? identity),
       ),
-    });
+    };
+    const apiClient = yield* HttpApiClient.make(StateApi, clientOptions);
     const state = apiClient.state;
+    const runs = (yield* HttpApiClient.make(DeploymentRunApi, clientOptions)).deploymentRun;
     // Secrets are encrypted in place when a StateEncryption is provided.
     const codec = yield* stateCodec;
 
@@ -216,11 +218,11 @@ export const makeHttpStateStore = ({ url, authToken, transformClient, id }: Http
           Effect.map(() => request.value),
         ),
       getDeploymentRun: (request) =>
-        state
+        runs
           .getDeploymentRun({ params: { stack: request.stack, stage: request.stage } })
           .pipe(withoutRunRoute, mapStateStoreError, Effect.map(decodeDeploymentRun)),
       setDeploymentRun: (request) =>
-        state
+        runs
           .setDeploymentRun({
             params: { stack: request.stack, stage: request.stage },
             payload: request.value,
@@ -230,15 +232,18 @@ export const makeHttpStateStore = ({ url, authToken, transformClient, id }: Http
     return service;
   });
 
+/** What a server answers on a route it does not serve: not found, method not allowed, not implemented. */
+const NO_ROUTE_STATUSES: ReadonlyArray<number | undefined> = [404, 405, 501];
+
 /**
- * A server from before the deployment run record has no route for it, and
- * answers 404. That reads as a store that holds no record, not as a failure
+ * A server that does not serve the deployment run routes, such as one from
+ * before the record, reads as a store that holds no record, not as a failure
  * to retry: the deploy that writes the record has already used the server.
  */
 const withoutRunRoute = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
   eff.pipe(
     Effect.catchIf(
-      (e) => HttpClientError.isHttpClientError(e) && e.response?.status === 404,
+      (e) => HttpClientError.isHttpClientError(e) && NO_ROUTE_STATUSES.includes(e.response?.status),
       () => Effect.undefined,
     ),
   );
