@@ -9,7 +9,7 @@ const { test } = Test.make({ providers: AWS.providers() });
 const tags = ["provider:aws", "provider:aws:bedrockagentcore", "live"];
 
 // A lookup of a resource that doesn't exist fails the deploy with
-// LookupNotFoundError (browser custom, code interpreter, gateway, memory, runtime).
+// LookupNotFoundError (browser custom, code interpreter, gateway, memory, payment manager, runtime).
 // The testing account can't use BedrockAgentCore; an entitled account sets the gate.
 test.provider.skipIf(!process.env.AWS_TEST_AGENTCORE)(
   "a lookup of a missing resource fails the deploy",
@@ -28,6 +28,10 @@ test.provider.skipIf(!process.env.AWS_TEST_AGENTCORE)(
         }).codeInterpreterId,
         "missing-gateway": AWS.BedrockAgentCore.Gateway.lookup({ gatewayId: name }).gatewayId,
         "missing-memory": AWS.BedrockAgentCore.Memory.lookup({ memoryId: name }).memoryId,
+        "missing-payment-manager": AWS.BedrockAgentCore.PaymentManager.lookup({
+          // payment manager ids are lowercase letters, digits and hyphens
+          paymentManagerId: toolId.replaceAll("_", "").toLowerCase(),
+        }).paymentManagerId,
         "missing-runtime": AWS.BedrockAgentCore.Runtime.lookup({ agentRuntimeId: name })
           .agentRuntimeId,
       });

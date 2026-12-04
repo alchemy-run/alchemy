@@ -1,0 +1,277 @@
+---
+title: "Part 6: Act for a maintainer"
+description: Delegate to sessions. Guard labeling with Effect RPC middleware, run the triage sessions as the board's bot, let a signed-in maintainer ask a session that acts as them, and refuse anyone who is no longer a maintainer, on every call.
+sidebar:
+  order: 6
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+So far anyone's session may label any issue: nothing says whom a session works for. This part makes labeling something only a maintainer may do. A session gets that authority by [delegation](/ai/delegation): it is started as a maintainer, and every label it sends is checked against who that is.
+
+## Declare who a call is for
+
+A request context is a service with a schema, so a session can keep it. Here it is the name of a maintainer:
+
+```typescript title="src/Board/Maintainer.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+
+export class Maintainer extends Domain.RequestContext<Maintainer>()(
+  "Board/Maintainer",
+  Schema.String,
+) {}
+```
+
+## Say who is calling
+
+An Effect RPC middleware provides the request context to what it guards:
+
+```diff lang="typescript" title="src/Board/Maintainer.ts"
+import * as Domain from "@alchemy.run/domain";
++import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schema from "effect/Schema";
+
+export class Maintainer extends Domain.RequestContext<Maintainer>()(
+  "Board/Maintainer",
+  Schema.String,
+) {}
++
++export class Unauthenticated extends Domain.Rejection("Unauthenticated") {}
++
++export class Session extends RpcMiddleware.Service<Session, { provides: Maintainer }>()(
++  "Board/Session",
++  { error: Unauthenticated },
++) {}
+```
+
+A session needs no implementation of `Session`: what the session was started as answers it.
+
+## Refuse anyone who is not a maintainer
+
+A middleware that provides nothing checks something. `Membership` needs the maintainer `Session` provides:
+
+```diff lang="typescript" title="src/Board/Maintainer.ts"
+export class Session extends RpcMiddleware.Service<Session, { provides: Maintainer }>()(
+  "Board/Session",
+  { error: Unauthenticated },
+) {}
++
++export class NotAMaintainer extends Domain.Rejection("NotAMaintainer", {
++  maintainer: Schema.String,
++}) {}
++
++export class Membership extends RpcMiddleware.Service<Membership, { requires: Maintainer }>()(
++  "Board/Membership",
++  { error: NotAMaintainer },
++) {}
+```
+
+## Guard labeling
+
+`LabelIssue` lists both. Middleware runs in list order, so `Session` says who is calling before `Membership` checks them:
+
+```diff lang="typescript" title="src/Board/LabelIssue.command.ts"
+import { IssueId } from "./Issue.id.ts";
++import { Membership, Session } from "./Maintainer.ts";
+import { NotReported } from "./NotReported.rejection.ts";
+
+    input: { issueId: IssueId, label: Label },
++    middleware: [Session, Membership],
+    events: [IssueLabeled],
+```
+
+`Triage` mentions `LabelIssue`, so a Triage session must now be started as a maintainer, and the board's sessions need a Layer for `Membership`.
+
+## Say what a session acts as
+
+`Triage` is a name whose prose lives in a Layer, so its declaration says what its sessions act as:
+
+```diff lang="typescript" title="src/Triage.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Answering } from "./Answering.process.ts";
+import { Board } from "./Board/Board.model.ts";
++import { Maintainer } from "./Board/Maintainer.ts";
+
+-export class Triage extends AI.Process<Triage>()("Triage", {}) {}
++export class Triage extends AI.Process<Triage>()("Triage", { as: [Maintainer] }) {}
+```
+
+From here on, `triage.start(key)` does not compile without `as`. Leave `as` out of the declaration and `TriageLive` does not compile instead: its prose mentions `LabelIssue`, which needs a `Maintainer`.
+
+## List the maintainers
+
+The maintainers come from a secret, `MAINTAINERS`: `name:token` pairs separated by commas. A name with no token is a maintainer that can't sign in, like the triage bot:
+
+```typescript title="src/Maintainers.ts"
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+
+const listed = Config.Redacted("MAINTAINERS").pipe(
+  Config.withDefault(Redacted.make("triage-bot:")),
+);
+
+export const Maintainers = Effect.map(listed, (secret) => {
+  const tokens = new Map(
+    Redacted.value(secret)
+      .split(",")
+      .filter((pair) => pair.trim().length > 0)
+      .map((pair) => {
+        const [name = "", token = ""] = pair.split(":");
+        return [name.trim(), token.trim()] as const;
+      }),
+  );
+  return {
+    has: (name: string) => tokens.has(name),
+    signedIn: (authorization: string | undefined) =>
+      Option.fromNullishOr(
+        [...tokens].find(
+          ([, token]) => token.length > 0 && authorization === `Bearer ${token}`,
+        )?.[0],
+      ),
+  };
+});
+```
+
+`Maintainers` reads the secret where it is yielded, so the Worker and the session objects that yield it are given it at deploy.
+
+## Check membership where sessions run
+
+`Membership` lets a call through only while whoever it is for is still listed:
+
+```diff lang="typescript" title="src/Maintainers.ts"
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
++import { Maintainer, Membership, NotAMaintainer } from "./Board/Maintainer.ts";
+
+        )?.[0],
+      ),
+  };
+});
++
++export const MembershipLive = Layer.effect(
++  Membership,
++  Effect.gen(function* () {
++    const maintainers = yield* Maintainers;
++    return (call) =>
++      Effect.flatMap(Effect.service(Maintainer), (maintainer) =>
++        maintainers.has(maintainer) ? call : Effect.fail(new NotAMaintainer({ maintainer })),
++      );
++  }),
++);
+```
+
+Give it to the sessions, beside their tools:
+
+```diff lang="typescript" title="src/Sessions.ts"
++import { MembershipLive } from "./Maintainers.ts";
+import { Smart, SmartLlama } from "./Models.ts";
+
+const Harness = Layer.mergeAll(
+  HarnessLive,
+  AI.DefaultModel(Smart),
+  SearchIssuesLive,
+  PostAnswerLive,
++  MembershipLive,
+).pipe(
+```
+
+Don't give the sessions a Layer for `Session`. One would look for a signed-in person on a session's call and refuse it.
+
+## Start a reported issue's session as the bot
+
+Nobody asked for the work a policy hands out, so its sessions act as the board's bot. Start the session as `triage-bot` before telling it about the issue:
+
+```diff lang="typescript" title="src/Board/IssueWork.policy.ts"
+import { Issue } from "./Issue.aggregate.ts";
++import { Maintainer } from "./Maintainer.ts";
+
+export const IssueWorkLive = IssueWork.toLayer(
+  Effect.gen(function* () {
+    const triage = yield* Triage;
++    const bot = Maintainer.context("triage-bot");
+    return ({ source, event }) =>
+      Match.valueTags(event, {
+        IssueReported: () =>
+-          triage.get(source.id).send(`The issue is ${source.id}.`, { requestId: "start" }),
++          Effect.andThen(
++            triage.start(source.id, { as: bot }),
++            triage.get(source.id).send(`The issue is ${source.id}.`, { requestId: "start" }),
++          ),
+```
+
+Starting a key that already started does nothing, so a report GitHub delivers twice still starts one session.
+
+## Ask as a signed-in maintainer
+
+A maintainer asks about an issue with their token. The Worker signs them in and starts a session of their own, acting as them:
+
+```diff lang="typescript" title="src/Worker.ts"
+import { IssueDetail } from "./Board/IssueDetail.view.ts";
++import { Maintainer } from "./Board/Maintainer.ts";
+import { GitHubIssues } from "./GitHubIssues.ts";
++import { Maintainers } from "./Maintainers.ts";
+import { Live as BoardLive } from "./Sessions.ts";
++import { Triage } from "./Triage.process.ts";
+
+  Effect.gen(function* () {
+    const details = yield* IssueDetail;
++    const triage = yield* Triage;
++    const maintainers = yield* Maintainers;
+    yield* GitHubIssues;
+
+        const [, area, number] = new URL(request.url, "http://board").pathname.split("/");
++        if (area === "ask" && number !== undefined && request.method === "POST") {
++          const maintainer = maintainers.signedIn(request.headers.authorization);
++          if (Option.isNone(maintainer)) return HttpServerResponse.text("sign in", { status: 401 });
++          const key = `${number}-${maintainer.value}`;
++          yield* triage.start(key, { as: Maintainer.context(maintainer.value) });
++          const reply = yield* triage
++            .get(key)
++            .prompt(`The issue is ${number}. ${yield* request.text}`);
++          return HttpServerResponse.text(reply.text);
++        }
+        if (area !== "issues" || number === undefined) {
+```
+
+A label this session sends is checked as the maintainer who asked, on every call.
+
+## Set the maintainers
+
+Give yourself a token in `.env`, beside the triage bot:
+
+```sh title=".env"
+MAINTAINERS=ada:a-long-random-token,triage-bot:
+```
+
+Deploy again:
+
+<PackageManagers run="alchemy deploy" />
+
+## Try it
+
+Ask a session to look at an issue, as `ada`:
+
+```sh
+curl -X POST "$URL/ask/1" \
+  -H "Authorization: Bearer a-long-random-token" \
+  -d "Is this a bug? Label it."
+```
+
+Without the token, the Worker answers `401 sign in`.
+
+Now take `ada` out of `MAINTAINERS` and deploy. Her token no longer signs her in, and her session is refused too: the next label it sends fails with `NotAMaintainer`, which the model reads as the tool's error. The same happens to the triage bot's sessions if you take `triage-bot` out.
+
+## What you have
+
+- Labeling that only a maintainer may do, checked on every call, whoever sends it.
+- Sessions the board starts, acting as its bot.
+- A session a maintainer asks, acting as them.
+- Access you take away stops every session at its next call, including ones already running.
+
+See [Delegation](/ai/delegation) for scoping a tool to the user's data, metering each user's model rounds, and telling the agent apart from the person.

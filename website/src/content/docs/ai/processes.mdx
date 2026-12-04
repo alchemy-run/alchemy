@@ -131,7 +131,9 @@ yield* session.events().pipe(
   Stream.runForEach((event) =>
     event.type === "status"
       ? Effect.log(event.status, event.queued.length)
-      : Effect.log(event.seq, event.item.type),
+      : event.type === "item"
+        ? Effect.log(event.seq, event.item.type)
+        : Effect.log(event.text, event.tools.length),
   ),
 );
 ```
@@ -144,17 +146,44 @@ Each item has a `seq`. A client that reconnects passes the last one it saw and m
 session.events({ after: lastSeq });
 ```
 
-A [hosted session](/ai/hosting) keeps its events in its own object, where `events` is read. From outside it, ask instead: see [Read a session from outside](/ai/hosting#read-a-session-from-outside). To read it in a browser, see [Connect a front end](/ai/front-end).
+## Show an answer as it is written
+
+A `live` event is what the running turn has not stored yet: the answer so far, and the tool calls that have no result yet.
+
+```typescript
+if (event.type === "live") {
+  draft = event.text;
+  running = event.tools.filter((tool) => tool.status === "in_progress").map((tool) => tool.name);
+}
+```
+
+Each `live` event replaces the last one, so a reader keeps only the newest. It is never stored: the finished answer arrives as an item, and a `live` event with no text and no tools follows it. A harness sends one a few times a second rather than for every token.
+
+A [hosted session](/ai/hosting) runs in an object of its own. From outside it, `events` asks that object again every second. To have events pushed to a browser instead, see [Connect a front end](/ai/front-end#push-a-session-over-a-socket).
 
 ## Ask where a session stands
 
-`status` answers once, without a stream: whether the session is working, and what is queued. A session nobody sent anything is idle.
+`status` answers once, without a stream: whether the session is working, what is queued, and `live`, the same snapshot a `live` event carries. A session nobody sent anything is idle.
 
 ```typescript
-const { status, queued } = yield* session.status;
+const { status, queued, live } = yield* session.status;
 ```
 
 It works from anywhere the client does, a hosted session's included.
+
+An idle session says how its newest turn ended, until the next one starts:
+
+```typescript
+const { stopReason, error } = yield* session.status;
+if (stopReason === "error") yield* Effect.log(error);
+```
+
+`usage` says how full the session's context is, once its model has answered: the tokens in it, and how many the model takes.
+
+```typescript
+const { usage } = yield* session.status;
+if (usage !== undefined) yield* Effect.log(`${usage.used} of ${usage.size} tokens`);
+```
 
 ## Read the transcript
 
@@ -208,6 +237,19 @@ export const TriageLive = Triage.toLayer({
 ```
 
 Code that yields `Triage` depends on the name alone: it never sees the prose, the tools or the models. `TriageLive` requires what its own prose mentions, and a second Layer with other words and other tools can replace it without touching that code.
+
+## Say what a named process acts as
+
+A tool, command or model behind middleware that provides a request context needs a session [started as someone](/ai/delegation). Prose on the class works this out from its mentions. A process declared by name lists it, since its prose is in a Layer:
+
+```typescript title="src/Triage.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Maintainer } from "./Maintainer.ts";
+
+export class Triage extends AI.Process<Triage>()("Triage", { as: [Maintainer] }) {}
+```
+
+`start` then takes `as: Maintainer.context(...)`, and `toLayer` rejects prose that mentions something behind middleware providing anything else.
 
 The name is also what a [Domain model](/ai/domain)'s policies use. Prose that mentions such a model's commands and views writes each mention as a thunk, `${() => Board.LabelIssue}`, because the model's files import the name: see [Break the cycle with thunks](/ai/domain#break-the-cycle-with-thunks).
 

@@ -111,6 +111,28 @@ export const FastLive = AIOpenAI.Model(Fast, { model: "gpt-5.4-mini" });
 
 More: [Back it with an LLM](https://alchemy.run/ai/models#back-it-with-an-llm), [Use Anthropic](https://alchemy.run/ai/models#use-anthropic), [Use OpenAI](https://alchemy.run/ai/models#use-openai), [Set the default model](https://alchemy.run/ai/models#set-the-default-model).
 
+## Delegation
+
+A tool or a model may list Effect RPC middleware. A session of a process that mentions it is started `as` what the middleware provides, and every call runs through the middleware as that person:
+
+```typescript
+export class Refund extends AI.Tool<Refund>()("refund", {
+  description: "Refund one of the customer's orders.",
+  parameters: Schema.Struct({ orderId: Schema.String }),
+  success: Schema.Struct({ refunded: Schema.String }),
+  middleware: [Session], // provides Customer, a RequestContext
+}) {}
+
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+yield* support.start("ada-1", { as: Customer.context("ada"), model: Smart });
+```
+
+- A handler reads `yield* Customer` only when its tool lists a middleware that provides it.
+- A middleware that only says who is calling needs no Layer; one that checks something (`requires: Customer`) needs one where the process runs.
+
+More: [Delegation](https://alchemy.run/ai/delegation).
+
 ## An MCP server
 
 ```typescript
