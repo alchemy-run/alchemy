@@ -1,4 +1,6 @@
 import * as Native from "@alchemy.run/domain/Native";
+import * as Verify from "@alchemy.run/domain/Verify";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
@@ -116,4 +118,36 @@ it.effect(
       ]);
     }),
   60_000,
+);
+
+it.effect(
+  "a verification asks the native engine too, and fails on a rule it breaks further on",
+  () =>
+    Effect.gen(function* () {
+      // Two commands do not break it, so the search of two reports it as checked. Three do:
+      // the depot is opened, the order asked, and hurried before the policy finishes it.
+      const options = {
+        source: new URL("./fixtures/Rush.model.ts", import.meta.url),
+        apis: [RushApi],
+        depth: 1,
+        walks: { count: 0 },
+      };
+      const shallow = yield* Verify.report(Rush, { ...options, native: { depth: 2, scope } });
+      expect(shallow.undone.filter((reason) => reason.includes("NoOrderDoneInAHurry"))).toEqual([]);
+      const report = yield* Verify.report(Rush, { ...options, native: { depth: 3, scope } });
+      expect(report.native?.complete).toBe(true);
+      expect(Verify.verified(report)).toBe(false);
+      const [broke] = report.undone.filter((reason) => reason.includes("NoOrderDoneInAHurry"));
+      // Asked, then hurried while the policy has still to finish it.
+      expect(broke).toMatch(
+        /^the native search breaks Rush\.NoOrderDoneInAHurry: .*AskOrder .*, then .*HurryOrder .*↳ OrderTaker$/,
+      );
+      const text = Verify.render(report);
+      expect(text).toContain(
+        "Searched natively: every order of up to 3 commands and what reacts to them, on the values the scope gives",
+      );
+      expect(text).toContain("  ✗ Rush.NoOrderDoneInAHurry");
+      expect(text).toContain("  ✓ Rush.DepotNeverOverdrawn");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );

@@ -32,6 +32,7 @@ import type * as ModelSearch from "./Explore/internal/ModelSearch.ts";
 import * as Script from "./Explore/internal/Script.ts";
 import * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
+import * as Native from "./Native.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
@@ -103,6 +104,20 @@ export interface Options extends Prove.Reading {
    * calls, or a URL. See `AggregateOptions.lock`.
    */
   readonly lock?: URL | string;
+  /**
+   * Search the model with the native engine too: every order of far more
+   * commands than the search above runs, on the values `scope` gives each
+   * field. A rule it breaks fails the verification.
+   *
+   * **Example:** Six commands, on two accounts
+   * ```typescript
+   * Verify.model(Bank, {
+   *   apis: [CustomerApi],
+   *   native: { depth: 6, scope: { fields: { accountId: ["a", "b"] } } },
+   * });
+   * ```
+   */
+  readonly native?: Omit<Native.Options, "source" | "apis">;
 }
 
 /** The rules a pass has to do more than check. */
@@ -377,6 +392,8 @@ export interface Report {
   readonly relocked: ReadonlyArray<string>;
   /** What the verification takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
+  /** What the native engine found, where `native` asked for it. */
+  readonly native?: Native.Report;
 }
 
 type Requirements = FileSystem.FileSystem | Path.Path;
@@ -782,7 +799,16 @@ export const report = (
             model: model.modelName,
             reading,
           });
+    // The native engine reads the same file, and searches it its own way.
+    const native = options.native
+      ? yield* Native.check(model, { ...options.native, source, apis: options.apis }).pipe(
+          Effect.mapError(
+            (error) => new VerifyError({ message: `the native engine: ${error.reason}` }),
+          ),
+        )
+      : undefined;
     const made: Report = {
+      ...(native ? { native } : {}),
       model: model.modelName,
       rules,
       changes,
@@ -793,6 +819,15 @@ export const report = (
       walked,
       unrun,
       undone: [
+        ...(native?.rules ?? []).flatMap((rule) =>
+          rule.standing === "broken"
+            ? [
+                `the native search breaks ${model.modelName}.${rule.name}: ${(rule.trace ?? [])
+                  .map((step) => step.trim())
+                  .join(", then ")}`,
+              ]
+            : [],
+        ),
         ...Explore.undone(explored, options.allow ?? {}),
         ...required(rules, options.require),
         ...unlocked.reasons,
@@ -1310,6 +1345,19 @@ export const render = (report: Report | AggregateReport): string => {
     out.push("Not done", ...report.undone.map((reason) => `  ✗ ${reason}`), "");
   out.push(...relockedLines(report.relocked));
 
+  const native = report.native;
+  if (native)
+    out.push(
+      `Searched natively: every order of up to ${count(native.depth)} commands and what reacts to them, on the values the scope gives`,
+      `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
+      ...native.rules.map(
+        (rule) => `  ${rule.standing === "broken" ? "✗" : "✓"} ${report.model}.${rule.name}`,
+      ),
+      ...((native.unread ?? []).length > 0
+        ? ["  It did not run:", ...(native.unread ?? []).map((what) => `    - ${what}`)]
+        : []),
+      "",
+    );
   if (explored.disagreements.length > 0)
     out.push(
       "The real code does something else than was read",
