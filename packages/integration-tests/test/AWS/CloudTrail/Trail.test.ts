@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as AWS from "@alchemy.run/aws";
 import {
   Trail,
@@ -67,7 +68,18 @@ const trailLogsBucket = (bucketName: string, accountId: string, trailArn: string
     ],
   });
 
-const TRAIL_NAME = "alchemy-test-cloudtrail-trail";
+// Trail and bucket names must be known before deploy (the bucket policy
+// references the trail ARN), so derive them from the stage: two users or
+// worktrees never share a trail or bucket.
+const trailNames = (stage: string, suffix: string, accountId: string) =>
+  Effect.sync(() => {
+    const hash = crypto.createHash("sha256").update(`${stage}:${suffix}`).digest("hex").slice(0, 8);
+    return {
+      // Trail names allow no adjacent `_`/`-`, so collapse the stage's separators.
+      trailName: `alchemy-test-${suffix}-${stage.replace(/[^A-Za-z0-9]+/g, "-")}`.slice(0, 128),
+      bucketName: `alchemy-test-${suffix}-${accountId}-${hash}`,
+    };
+  });
 
 test.provider(
   "create trail with S3 bucket + policy, update settings and logging, delete",
@@ -76,11 +88,10 @@ test.provider(
       yield* stack.destroy();
 
       const { accountId, region } = yield* AWSEnvironment.current;
-      // Bucket names are globally unique — key ours to the account. The
-      // trail ARN is deterministic, so the bucket policy can reference it
-      // before the trail exists (no circular dependency).
-      const bucketName = `alchemy-test-cloudtrail-logs-${accountId}`;
-      const trailArn = `arn:aws:cloudtrail:${region}:${accountId}:trail/${TRAIL_NAME}`;
+      // The trail ARN is deterministic, so the bucket policy can reference
+      // it before the trail exists (no circular dependency).
+      const { trailName, bucketName } = yield* trailNames(stack.stage, "ct-logs", accountId);
+      const trailArn = `arn:aws:cloudtrail:${region}:${accountId}:trail/${trailName}`;
 
       const make = (props: {
         isLogging?: boolean;
@@ -93,7 +104,7 @@ test.provider(
         Effect.gen(function* () {
           const bucket = yield* trailLogsBucket(bucketName, accountId, trailArn);
           const trail = yield* Trail("Audit", {
-            trailName: TRAIL_NAME,
+            trailName,
             s3BucketName: bucket.bucketName,
             ...props,
           });
@@ -102,14 +113,14 @@ test.provider(
 
       // 1. Create — logging on by default.
       const { trail } = yield* stack.deploy(make({ tags: { fixture: "cloudtrail-trail" } }));
-      expect(trail.trailName).toBe(TRAIL_NAME);
+      expect(trail.trailName).toBe(trailName);
       expect(trail.trailArn).toBe(trailArn);
       expect(trail.homeRegion).toBe(region);
       expect(trail.s3BucketName).toBe(bucketName);
       expect(trail.isLogging).toBe(true);
 
       // Out-of-band verification via distilled.
-      const observed = yield* cloudtrail.getTrail({ Name: TRAIL_NAME });
+      const observed = yield* cloudtrail.getTrail({ Name: trailName });
       expect(observed.Trail?.TrailARN).toBe(trailArn);
       expect(observed.Trail?.S3BucketName).toBe(bucketName);
       expect(observed.Trail?.IncludeGlobalServiceEvents).toBe(true);
@@ -158,7 +169,7 @@ test.provider(
       expect(updated.trailArn).toBe(trail.trailArn);
       expect(updated.isLogging).toBe(false);
 
-      const observedAfter = yield* cloudtrail.getTrail({ Name: TRAIL_NAME });
+      const observedAfter = yield* cloudtrail.getTrail({ Name: trailName });
       expect(observedAfter.Trail?.IncludeGlobalServiceEvents).toBe(false);
       expect(observedAfter.Trail?.S3KeyPrefix).toBe("audit");
       const statusAfter = yield* cloudtrail.getTrailStatus({ Name: trailArn });
@@ -186,7 +197,7 @@ test.provider(
 
       // 4. Delete — trail deletion is synchronous.
       yield* stack.destroy();
-      const gone = yield* Effect.flip(cloudtrail.getTrail({ Name: TRAIL_NAME }));
+      const gone = yield* Effect.flip(cloudtrail.getTrail({ Name: trailName }));
       expect(gone._tag).toBe("TrailNotFoundException");
     }),
   {
@@ -202,8 +213,7 @@ test.provider(
       yield* stack.destroy();
 
       const { accountId, region } = yield* AWSEnvironment.current;
-      const trailName = "alchemy-test-cloudtrail-role-rotation";
-      const bucketName = `alchemy-test-cloudtrail-rotation-${accountId}`;
+      const { trailName, bucketName } = yield* trailNames(stack.stage, "ct-rotation", accountId);
       const trailArn = `arn:aws:cloudtrail:${region}:${accountId}:trail/${trailName}`;
 
       const make = (delivery: "original" | "rotated") =>
