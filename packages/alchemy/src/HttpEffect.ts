@@ -7,6 +7,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as ErrorReporter from "effect/ErrorReporter";
+import * as Exit from "effect/Exit";
 import type { HttpBodyError } from "effect/http/HttpBody";
 import * as EffectHttp from "effect/http/HttpEffect";
 import { causeResponse, type HttpServerError } from "effect/http/HttpServerError";
@@ -112,14 +113,22 @@ export const serveAsRequestRoot = <E, R>(
   Effect.gen(function* () {
     const scope = yield* Effect.serviceOption(Scope.Scope);
     const sent = yield* Deferred.make<HttpServerResponse.HttpServerResponse>();
+    const failed = yield* Deferred.make<never, E>();
     // `toHandled` hands the final response, after the pre-response handlers,
-    // to this callback rather than returning it.
-    yield* EffectHttp.toHandled(
+    // to this callback rather than returning it. On a failure it answers
+    // with the failure's response and fails with the cause plus that
+    // response, so keep the handler's own cause to fail with.
+    const exit = yield* EffectHttp.toHandled(
       Effect.interruptible(
         Option.isSome(scope) ? Effect.provideService(handler, Scope.Scope, scope.value) : handler,
-      ),
+      ).pipe(Effect.tapCause((cause) => Deferred.failCause(failed, cause))),
       (_, response) => Deferred.succeed(sent, response),
-    );
+    ).pipe(Effect.exit);
+    if (Exit.isFailure(exit)) {
+      return yield* (yield* Deferred.isDone(failed))
+        ? Deferred.await(failed)
+        : Effect.failCause(exit.cause);
+    }
     return yield* Deferred.await(sent);
   }) as Effect.Effect<
     HttpServerResponse.HttpServerResponse,
