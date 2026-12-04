@@ -238,6 +238,28 @@ impl Host for Step<'_> {
         }
     }
 
+    fn read(&mut self, view: Sym, key: &Value) -> Res<Option<Value>> {
+        let names = &self.model.program.names;
+        if !self.model.views.iter().any(|one| one.name == view) {
+            return Err(no(format!(
+                "{}, a view the engine left out, read",
+                names.text(view)
+            )));
+        }
+        let Some(key) = id_of(self.model, key) else {
+            return Err(no(format!(
+                "{} read under a key that is no text",
+                names.text(view)
+            )));
+        };
+        Ok(self
+            .state
+            .views
+            .iter()
+            .find(|(of, under, _)| *of == view && *under == key)
+            .map(|(.., held)| held.clone()))
+    }
+
     fn enter(&mut self, step: &Arc<str>) {
         self.scope = Some(step.clone());
         self.scoped = true;

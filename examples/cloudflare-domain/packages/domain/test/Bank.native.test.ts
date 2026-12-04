@@ -70,7 +70,7 @@ it.effect(
       // Every view and projection is folded, routed ones and those that read a view too. What
       // it does not run it says: the saga that rewrites what the customer recorded.
       expect(report.unread).toEqual([
-        "EraseCustomer is left out: yield* CustomerDashboard, which is no aggregate or saga",
+        "EraseCustomer is left out: yield* Domain.Vault, which the engine has no model for",
       ]);
     }),
   120_000,

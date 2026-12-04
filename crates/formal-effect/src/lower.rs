@@ -263,6 +263,20 @@ impl Lowering<'_> {
                 }
                 Pattern::Object(fields, rest)
             }
+            Some("ArrayPattern") => {
+                let mut items = Vec::new();
+                let mut rest = None;
+                for element in node["elements"].as_array().into_iter().flatten() {
+                    if element.is_null() {
+                        items.push(Pattern::Ignore);
+                    } else if element["type"] == "RestElement" {
+                        rest = Some(Box::new(self.pattern(&element["argument"])));
+                    } else {
+                        items.push(self.pattern(element));
+                    }
+                }
+                Pattern::Array(items, rest)
+            }
             // A parameter with a type and nothing else is its name.
             Some("TSParameterProperty") => self.pattern(&node["parameter"]),
             _ => {

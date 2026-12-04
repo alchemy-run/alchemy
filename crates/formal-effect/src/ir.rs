@@ -158,6 +158,11 @@ pub enum Lib {
     System(Sym),
     /// `runs.get(target)`: one run of a saga, which can be signalled.
     Handle(Sym, Value),
+    /// What `yield* View` gives: the way to read it.
+    Reads(Sym),
+    /// A stream of these values, and a step of one: `Stream.filter(f)` or `Stream.map(f)`.
+    Stream(Arc<Vec<Value>>),
+    StreamOp(bool, Value),
     /// `slot.record` in a decision: which of the instances it reads.
     Slot(u32),
     /// What `DurableDeferred.make(name)` gives: something a saga waits for, by name.
@@ -201,6 +206,14 @@ pub enum Effect {
     Finalizer(Value),
     /// A step of a saga: its name, and what it runs.
     Activity(Arc<str>, Value),
+    /// What a view holds under a key, read where the effect runs.
+    Read(Sym, Value),
+    /// `Effect.all`: each of these, one after another, and what each gave.
+    All(Value),
+    /// `Effect.forEach(items, f)`: what `f` makes of each item, one after another.
+    Each(Arc<Vec<Value>>, Value),
+    /// `Effect.sync(f)`: what `f` gives when the effect runs.
+    Sync(Value),
     /// A generator function, with its arguments: its body is run when the effect is.
     Gen {
         closure: Arc<Closure>,
@@ -233,6 +246,14 @@ pub enum Op {
     Ignore,
     CatchTag(Vec<Sym>, Value),
     CatchAll(Value),
+    /// `Effect.result`: how it ended, as a value.
+    Result,
+    /// `Effect.tap(f)`: run what `f` makes of the value, and keep the value.
+    Tap(Value),
+    /// `Effect.filterOrFail(keep, orFail)`.
+    FilterOrFail(Value, Value),
+    /// `Effect.orElseSucceed(f)`.
+    OrElseSucceed(Value),
 }
 
 pub struct Function {
@@ -250,6 +271,8 @@ pub enum Pattern {
     Name(Sym),
     /// Each field it takes, and what takes the fields left over.
     Object(Vec<(Key, Pattern)>, Option<Box<Pattern>>),
+    /// Each item it takes, in order, and what takes the items left over.
+    Array(Vec<Pattern>, Option<Box<Pattern>>),
     Ignore,
 }
 

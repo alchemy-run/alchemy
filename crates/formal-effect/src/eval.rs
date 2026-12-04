@@ -59,6 +59,10 @@ pub trait Host {
     }
     /// Run something when the saga ends, given how it ended.
     fn finalizer(&mut self, _run: Value) {}
+    /// What a view holds under a key: nothing where it holds none.
+    fn read(&mut self, _view: Sym, _key: &Value) -> Res<Option<Value>> {
+        unread(0, "a view read where nothing can be")
+    }
     /// A step of a saga begins.
     fn enter(&mut self, _step: &Arc<str>) {}
     /// A step of a saga ended, well or not: a host can stop the saga here, to go on later.
@@ -116,6 +120,9 @@ impl Program {
             "Cause",
             "Math",
             "Object",
+            "Result",
+            "Array",
+            "Stream",
         ] {
             let sym = names.of(name);
             globals.insert(sym, lib(Lib::Module(sym)));
@@ -218,6 +225,21 @@ impl Program {
         match pattern {
             Pattern::Name(name) => Ok(env.with(*name, value)),
             Pattern::Ignore => Ok(env),
+            Pattern::Array(patterns, rest) => {
+                let items: &[Value] = match &value {
+                    Value::Arr(items) => items,
+                    _ => &[],
+                };
+                let mut env = env;
+                for (at, inner) in patterns.iter().enumerate() {
+                    env = self.bind(inner, items.get(at).cloned().unwrap_or(Value::Undef), env)?;
+                }
+                if let Some(rest) = rest {
+                    let left = items.get(patterns.len()..).unwrap_or(&[]).to_vec();
+                    env = self.bind(rest, Value::Arr(Arc::new(left)), env)?;
+                }
+                Ok(env)
+            }
             Pattern::Object(fields, rest) => {
                 let mut env = env;
                 let mut taken: Vec<Sym> = Vec::with_capacity(fields.len());
@@ -364,6 +386,7 @@ impl Program {
                 Lib::Op(_) => return Ok(inner.clone()),
                 Lib::Member(_, member) => match self.names.text(*member) {
                     "asVoid" => return Ok(Arc::new(Lib::Op(Op::AsVoid))),
+                    "result" => return Ok(Arc::new(Lib::Op(Op::Result))),
                     "orDie" => return Ok(Arc::new(Lib::Op(Op::Same))),
                     "ignore" => return Ok(Arc::new(Lib::Op(Op::Ignore))),
                     _ => {}
@@ -388,11 +411,132 @@ impl Program {
                 args.remove(0)
             }
         };
+        // A function of an effect and something more, called with the effect first.
+        if let (Lib::Member(module, member), Some(Value::Lib(base))) = (&**callee, args.first()) {
+            let dual = matches!(
+                self.names.text(*member),
+                "map"
+                    | "flatMap"
+                    | "andThen"
+                    | "tap"
+                    | "as"
+                    | "asVoid"
+                    | "catchTag"
+                    | "catch"
+                    | "catchAll"
+                    | "orElse"
+                    | "result"
+                    | "filterOrFail"
+                    | "orElseSucceed"
+                    | "orDie"
+                    | "ignore"
+            );
+            let effect = matches!(&**base, Lib::Effect(_))
+                || matches!(&**base, Lib::Member(of, void)
+                    if self.names.text(*of) == "Effect" && self.names.text(*void) == "void");
+            if dual && effect && self.names.text(*module) == "Effect" {
+                let base = args.remove(0);
+                let op = match self.names.text(*member) {
+                    "asVoid" | "result" | "orDie" | "ignore" => {
+                        self.op_of(&Value::Lib(callee.clone()), line)?
+                    }
+                    _ => {
+                        let made = self.call_lib(callee, args, line, host)?;
+                        self.op_of(&made, line)?
+                    }
+                };
+                return Ok(lib(Lib::Effect(Effect::Piped { base, ops: vec![op] })));
+            }
+        }
         match &**callee {
             Lib::Member(module, member) => {
                 let module = self.names.text(*module);
                 let member = self.names.text(*member);
                 match (module, member) {
+                    ("Effect", "all") => Ok(lib(Lib::Effect(Effect::All(first(&mut args))))),
+                    ("Effect", "forEach") => match first(&mut args) {
+                        Value::Arr(items) => Ok(lib(Lib::Effect(Effect::Each(items, first(&mut args))))),
+                        _ => unread(line, "Effect.forEach of something that is no list"),
+                    },
+                    ("Effect", "sync") => Ok(lib(Lib::Effect(Effect::Sync(first(&mut args))))),
+                    ("Effect", "tap") => Ok(lib(Lib::Op(Op::Tap(first(&mut args))))),
+                    ("Effect", "filterOrFail") => {
+                        let keep = first(&mut args);
+                        Ok(lib(Lib::Op(Op::FilterOrFail(keep, first(&mut args)))))
+                    }
+                    ("Effect", "orElseSucceed") => Ok(lib(Lib::Op(Op::OrElseSucceed(first(&mut args))))),
+                    ("Result", "isSuccess" | "isFailure") => {
+                        Ok(Value::Bool(self.tag_of(&first(&mut args)).is_some_and(|tag| {
+                            (&*tag == "Success") == (member == "isSuccess")
+                        })))
+                    }
+                    ("Result", "succeed") => Ok(self.tagged("Success", "success", first(&mut args))),
+                    ("Result", "fail") => Ok(self.tagged("Failure", "failure", first(&mut args))),
+                    ("Option", "some") => Ok(self.tagged("Some", "value", first(&mut args))),
+                    ("Option", "none") => Ok(self.tagged("None", "value", Value::Undef)),
+                    ("Option", "fromNullable" | "fromNullishOr" | "fromNullOr" | "fromUndefinedOr") => {
+                        Ok(match first(&mut args) {
+                            Value::Null | Value::Undef => self.tagged("None", "value", Value::Undef),
+                            value => self.tagged("Some", "value", value),
+                        })
+                    }
+                    ("Option", "isSome" | "isNone") => Ok(Value::Bool(
+                        self.tag_of(&first(&mut args))
+                            .is_some_and(|tag| (&*tag == "Some") == (member == "isSome")),
+                    )),
+                    ("Option", "getOrUndefined" | "getOrNull" | "getOrElse") => {
+                        let held = match first(&mut args) {
+                            Value::Obj(option) => {
+                                self.names.find("value").and_then(|key| option.get(key).cloned())
+                            }
+                            _ => None,
+                        };
+                        match (held, member) {
+                            (Some(value), _) if !matches!(value, Value::Undef) => Ok(value),
+                            (_, "getOrNull") => Ok(Value::Null),
+                            (_, "getOrElse") => self.call(&first(&mut args), Vec::new(), line, host),
+                            _ => Ok(Value::Undef),
+                        }
+                    }
+                    ("Array", "fromOption") => Ok(Value::Arr(Arc::new(match first(&mut args) {
+                        Value::Obj(option) => self
+                            .names
+                            .find("value")
+                            .and_then(|key| option.get(key).cloned())
+                            .filter(|value| !matches!(value, Value::Undef))
+                            .into_iter()
+                            .collect(),
+                        _ => Vec::new(),
+                    }))),
+                    ("Array", "isArray") => Ok(Value::Bool(matches!(first(&mut args), Value::Arr(_)))),
+                    ("Array", "of" | "make") => Ok(Value::Arr(Arc::new(args))),
+                    ("Array", "empty") => Ok(Value::Arr(Arc::new(Vec::new()))),
+                    ("Array", "head" | "last") => Ok(match first(&mut args) {
+                        Value::Arr(items) => {
+                            match if member == "head" {
+                                items.first()
+                            } else {
+                                items.last()
+                            } {
+                                Some(value) => self.tagged("Some", "value", value.clone()),
+                                None => self.tagged("None", "value", Value::Undef),
+                            }
+                        }
+                        _ => self.tagged("None", "value", Value::Undef),
+                    }),
+                    // A function of a list, called with the list first, is the list's own.
+                    ("Array", _) if matches!(args.first(), Some(Value::Arr(_))) => {
+                        let list = args.remove(0);
+                        self.method(&list, self.names.met(member), args, line, host)
+                    }
+                    ("Stream", "make") => Ok(lib(Lib::Stream(Arc::new(args)))),
+                    ("Stream", "fromIterable") => match first(&mut args) {
+                        Value::Arr(items) => Ok(lib(Lib::Stream(items))),
+                        _ => unread(line, "a stream of something that is no list"),
+                    },
+                    ("Stream", "filter" | "map") => {
+                        Ok(lib(Lib::StreamOp(member == "filter", first(&mut args))))
+                    }
                     // Both give what the generator function gives when called: the effect of its body.
                     ("Effect", "gen") => self.call(&first(&mut args), Vec::new(), line, host),
                     ("Effect", "fn" | "fnUntraced") => Ok(first(&mut args)),
@@ -499,9 +643,7 @@ impl Program {
                     ("DateTime", "toEpochMillis") => Ok(first(&mut args)),
                     ("Effect", "fail") => Ok(lib(Lib::Effect(Effect::Fail(first(&mut args))))),
                     ("Effect", "map") => Ok(lib(Lib::Op(Op::Map(first(&mut args))))),
-                    ("Effect", "flatMap" | "andThen" | "tap") if member != "tap" => {
-                        Ok(lib(Lib::Op(Op::FlatMap(first(&mut args)))))
-                    }
+                    ("Effect", "flatMap" | "andThen") => Ok(lib(Lib::Op(Op::FlatMap(first(&mut args))))),
                     ("Effect", "as") => Ok(lib(Lib::Op(Op::As(first(&mut args))))),
                     ("Effect", "catchTag") => {
                         let tags = match first(&mut args) {
@@ -615,6 +757,10 @@ impl Program {
                         operation,
                     })));
                 }
+                Lib::Reads(view) if name == "get" => {
+                    let key = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(lib(Lib::Effect(Effect::Read(*view, key))));
+                }
                 Lib::Client(aggregate) if name == "schedule" => {
                     let command = args.first().cloned().unwrap_or(Value::Undef);
                     return Ok(lib(Lib::Effect(Effect::Schedule {
@@ -695,6 +841,46 @@ impl Program {
                     };
                 }
                 _ => {}
+            }
+        }
+        // A stream is the values it gives: each step takes them, and running it is an effect.
+        if let (Value::Lib(inner), "pipe") = (receiver, name) {
+            if let Lib::Stream(items) = &**inner {
+                let mut items = items.as_ref().clone();
+                for arg in &args {
+                    let Value::Lib(step) = arg else {
+                        return unread(line, "a step of a stream the engine has no model for");
+                    };
+                    match &**step {
+                        Lib::StreamOp(filter, function) => {
+                            let mut out = Vec::with_capacity(items.len());
+                            for item in items {
+                                let made = self.call(function, vec![item.clone()], line, host)?;
+                                if !*filter {
+                                    out.push(made);
+                                } else if made.truthy() {
+                                    out.push(item);
+                                }
+                            }
+                            items = out;
+                        }
+                        Lib::Member(_, run) => {
+                            return match self.names.text(*run) {
+                                "runHead" => Ok(lib(Lib::Effect(Effect::Succeed(match items.first() {
+                                    Some(value) => self.tagged("Some", "value", value.clone()),
+                                    None => self.tagged("None", "value", Value::Undef),
+                                })))),
+                                "runCollect" => {
+                                    Ok(lib(Lib::Effect(Effect::Succeed(Value::Arr(Arc::new(items))))))
+                                }
+                                "runDrain" => Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef)))),
+                                _ => unread(line, "a way to run a stream the engine has no model for"),
+                            };
+                        }
+                        _ => return unread(line, "a step of a stream the engine has no model for"),
+                    }
+                }
+                return Ok(lib(Lib::Stream(Arc::new(items))));
             }
         }
         if name == "pipe" {
@@ -796,6 +982,16 @@ impl Program {
     }
 
     /// An instance of a class of the model: its fields, and the tag it was declared with.
+    /// `{ _tag, [key]: value }`: how the library writes an option and a result.
+    fn tagged(&self, tag: &str, key: &str, value: Value) -> Value {
+        let mut fields = vec![(self.tag, Value::str(tag))];
+        if !matches!(value, Value::Undef) {
+            fields.push((self.names.met(key), value));
+        }
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    }
+
     fn make(&self, class: Sym, given: Option<&Value>) -> Value {
         let mut fields: Vec<(Sym, Value)> = match given {
             Some(Value::Obj(obj)) => obj.fields.clone(),
@@ -878,6 +1074,7 @@ impl Program {
                 Kind::Aggregate => Ok(lib(Lib::Client(*class))),
                 Kind::Saga => Ok(lib(Lib::Runs(*class))),
                 Kind::External => Ok(lib(Lib::System(*class))),
+                Kind::View => Ok(lib(Lib::Reads(*class))),
                 Kind::Context => match host.as_mut().and_then(|host| host.context(*class)) {
                     Some(value) => Ok(value),
                     None => unread(
@@ -940,6 +1137,43 @@ impl Program {
                         None => made,
                     }
                 }
+                Effect::Read(view, key) => match host {
+                    Some(host) => Ok(match host.read(*view, key)? {
+                        Some(held) => self.tagged("Some", "value", held),
+                        None => self.tagged("None", "value", Value::Undef),
+                    }),
+                    None => unread(line, "a view read where nothing can be"),
+                },
+                Effect::All(of) => match of {
+                    Value::Arr(effects) => {
+                        let mut out = Vec::with_capacity(effects.len());
+                        for effect in effects.iter() {
+                            out.push(self.perform(effect, line, host)?);
+                        }
+                        Ok(Value::Arr(Arc::new(out)))
+                    }
+                    Value::Obj(effects) => {
+                        let mut fields = Vec::with_capacity(effects.fields.len());
+                        for (key, effect) in &effects.fields {
+                            fields.push((*key, self.perform(effect, line, host)?));
+                        }
+                        Ok(Value::Obj(Arc::new(Obj { class: None, fields })))
+                    }
+                    _ => unread(
+                        line,
+                        "Effect.all of something that is no list and no record of effects",
+                    ),
+                },
+                Effect::Each(items, function) => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for (at, item) in items.iter().enumerate() {
+                        let made =
+                            self.call(function, vec![item.clone(), Value::Num(at as f64)], line, host)?;
+                        out.push(self.perform(&made, line, host)?);
+                    }
+                    Ok(Value::Arr(Arc::new(out)))
+                }
+                Effect::Sync(function) => self.call(function, Vec::new(), line, host),
                 Effect::Finalizer(run) => {
                     if let Some(host) = host {
                         host.finalizer(run.clone());
@@ -993,6 +1227,30 @@ impl Program {
                                 }
                                 Ok(value)
                             }
+                            (Op::Result, Ok(value)) => Ok(self.tagged("Success", "success", value)),
+                            (Op::Result, Err(Stop::Reject(error))) => {
+                                Ok(self.tagged("Failure", "failure", error))
+                            }
+                            (Op::Tap(function), Ok(value)) => {
+                                let made = match function {
+                                    Value::Fn(_) => self.call(function, vec![value.clone()], line, host)?,
+                                    effect => effect.clone(),
+                                };
+                                match &made {
+                                    Value::Lib(_) => self.perform(&made, line, host).map(|_| value),
+                                    _ => Ok(value),
+                                }
+                            }
+                            (Op::FilterOrFail(keep, or_fail), Ok(value)) => {
+                                if self.call(keep, vec![value.clone()], line, host)?.truthy() {
+                                    Ok(value)
+                                } else {
+                                    Err(Stop::Reject(self.call(or_fail, vec![value], line, host)?))
+                                }
+                            }
+                            (Op::OrElseSucceed(function), Err(Stop::Reject(_))) => {
+                                self.call(function, Vec::new(), line, host)
+                            }
                             (Op::As(value), Ok(_)) => Ok(value.clone()),
                             (Op::Ignore, _) => Ok(Value::Undef),
                             (Op::CatchTag(tags, handler), Err(Stop::Reject(rejection))) => {
@@ -1014,6 +1272,14 @@ impl Program {
                     result
                 }
             },
+            Lib::Member(module, member) => unread(
+                line,
+                format!(
+                    "yield* {}.{}, which the engine has no model for",
+                    self.names.text(*module),
+                    self.names.text(*member)
+                ),
+            ),
             _ => unread(line, "yield* of something of the library that is no effect"),
         }
     }
@@ -1095,7 +1361,7 @@ impl Program {
                             lib(Lib::Send(*aggregate))
                         }
                         Lib::Runs(saga) if self.names.text(*key) == "start" => lib(Lib::Start(*saga)),
-                        Lib::Effect(_) | Lib::Member(..) if *key == self.pipe => {
+                        Lib::Effect(_) | Lib::Member(..) | Lib::Stream(_) if *key == self.pipe => {
                             lib(Lib::Method(object.clone(), *key))
                         }
                         Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
@@ -1104,7 +1370,9 @@ impl Program {
                         Lib::Class(_) | Lib::Optic(_) | Lib::System(_) | Lib::Handle(..) => {
                             lib(Lib::Method(object.clone(), *key))
                         }
-                        Lib::Client(_) | Lib::Runs(_) => lib(Lib::Method(object.clone(), *key)),
+                        Lib::Client(_) | Lib::Runs(_) | Lib::Reads(_) => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
                         _ => Value::Undef,
                     },
                     _ => Value::Undef,

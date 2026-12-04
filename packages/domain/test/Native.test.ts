@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
+import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
@@ -14,6 +15,7 @@ import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
 import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
+import { Theatre, TheatreApi } from "./fixtures/Usher.model.ts";
 
 // The engine in `crates/formal-effect`: it reads the model's file itself, and is started
 // once with what only the loaded model knows.
@@ -340,6 +342,55 @@ it.effect(
         "↳ Ticketing, which stops before what its step gave is kept",
         "↳ Ticketing, running its step issue again",
         "↳ Ticketing",
+      ]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "a saga's step written with the library's functions is searched as the plain one is",
+  () =>
+    Effect.gen(function* () {
+      // `Effect.all`, `Effect.forEach`, `Effect.result`, `filterOrFail`, `catch`, options,
+      // results, a list taken apart, and a stream run to its head.
+      const once = yield* faulty(Booth, BoothApi, "Booth", false);
+      expect(once.unread ?? []).toEqual([]);
+      expect(standings(once)).toEqual({ OneTicketPerSeat: "checked" });
+      const twice = yield* faulty(Booth, BoothApi, "Booth", true);
+      expect(standings(twice)).toEqual({ OneTicketPerSeat: "broken" });
+      expect(steps(twice, "OneTicketPerSeat")).toEqual([
+        "BookSeat",
+        "↳ StartStamping",
+        "↳ Stamping, which stops before what its step gave is kept",
+        "↳ Stamping, running its step issue again",
+        "↳ Stamping",
+      ]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "a policy reads a view, and what it read can be behind what two callers did",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Theatre, {
+        source: new URL("./fixtures/Usher.model.ts", import.meta.url),
+        apis: [TheatreApi],
+        depth: 2,
+        scope: { ids: ["a", "b"], fields: { hall: ["h"] } },
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({
+        NoGuestIsLeftWaiting: "checked",
+        NoHallSeatsTwo: "checked",
+        AHallThatHadGuestsSeatedOne: "broken",
+      });
+      // Both guests are counted before either is ushered: the usher reads two, twice.
+      expect(steps(report, "AHallThatHadGuestsSeatedOne")).toEqual([
+        "Arrive",
+        "Arrive",
+        "↳ Usher",
+        "↳ Usher",
       ]);
     }),
   60_000,
