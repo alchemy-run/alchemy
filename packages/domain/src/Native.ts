@@ -67,6 +67,15 @@ export interface Options {
    */
   readonly contexts?: Readonly<Record<string, ReadonlyArray<unknown>>>;
   /**
+   * The request contexts the model's handlers read, each as its class. A
+   * proof of a handler that reads one takes it as any value its schema
+   * allows. Left out, nothing is proved of an aggregate whose handlers read one.
+   */
+  readonly requestContexts?: ReadonlyArray<{
+    readonly name: string;
+    readonly schema: { readonly ast: unknown };
+  }>;
+  /**
    * The external systems the model calls, each as its class. Every answer an
    * operation's schemas allow, made of the scope's values, is tried.
    */
@@ -517,6 +526,13 @@ export const request = (model: Model.Any, options: Options) => {
       // aggregate's own commands are all there are.
       closed: !written.has(aggregate.aggregateName),
     })),
+    ...(options.requestContexts === undefined
+      ? {}
+      : {
+          contextTypes: Object.fromEntries(
+            options.requestContexts.map((context) => [context.name, typeOf(context.schema.ast)]),
+          ),
+        }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.solver === undefined ? {} : { solver: options.solver }),
     decisions: definitions.definitions.decisions.map((decision) => ({

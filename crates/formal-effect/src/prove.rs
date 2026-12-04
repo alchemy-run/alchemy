@@ -18,9 +18,13 @@ use std::io::Write;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 
-/// Why something is not proved: said to nobody, since unproved is where every rule starts.
-struct Unproved;
-type P<T> = Result<T, Unproved>;
+/// Why running stopped. `Unproved` is said to nobody, since unproved is where every rule
+/// starts. `Rejected` is a handler that failed with a rejection: it recorded nothing.
+enum No {
+    Unproved,
+    Rejected,
+}
+type P<T> = Result<T, No>;
 
 /// A value while code is run on names for values.
 #[derive(Clone)]
@@ -35,6 +39,8 @@ enum S {
     Obj(Arc<SObj>),
     Arr(Arc<Vec<S>>),
     Fn(Arc<Function>, Scope),
+    /// A generator function called and not yet run: `yield*` runs it.
+    Effect(Arc<Function>, Scope, Vec<S>),
 }
 
 struct SObj {
@@ -120,6 +126,8 @@ struct Run<'m> {
     path: Vec<String>,
     fresh: u32,
     depth: u32,
+    /// The request contexts read on this way through: each is one value however often it is read.
+    contexts: Vec<(Sym, S)>,
 }
 
 fn text(value: &str) -> String {
@@ -195,10 +203,10 @@ impl<'m> Run<'m> {
             Type::Undef => S::Val(Value::Undef),
             Type::Lit { value } => S::Val(match value {
                 serde_json::Value::String(text) => Value::str(text),
-                serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or(Unproved)?),
+                serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or(No::Unproved)?),
                 serde_json::Value::Bool(value) => Value::Bool(*value),
                 serde_json::Value::Null => Value::Null,
-                _ => return Err(Unproved),
+                _ => return Err(No::Unproved),
             }),
             Type::Num {
                 int,
@@ -235,12 +243,12 @@ impl<'m> Run<'m> {
             }
             Type::Union { of } => {
                 if of.is_empty() {
-                    return Err(Unproved);
+                    return Err(No::Unproved);
                 }
                 let picked = self.choose(of.len() as u32) as usize;
                 self.any(&of[picked], hint, checked)?
             }
-            Type::Any => return Err(Unproved),
+            Type::Any => return Err(No::Unproved),
         })
     }
 
@@ -276,7 +284,7 @@ impl<'m> Run<'m> {
             S::Bool(term) => Truth::Term(term.clone()),
             S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
-            S::Obj(_) | S::Arr(_) | S::Fn(..) => Truth::Known(true),
+            S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) => Truth::Known(true),
         }
     }
 
@@ -297,8 +305,8 @@ impl<'m> Run<'m> {
 
     /// Two numbers as terms of one kind.
     fn numbers(&self, left: &S, right: &S) -> P<(String, String, bool)> {
-        let (a, whole_a) = self.numeric(left).ok_or(Unproved)?;
-        let (b, whole_b) = self.numeric(right).ok_or(Unproved)?;
+        let (a, whole_a) = self.numeric(left).ok_or(No::Unproved)?;
+        let (b, whole_b) = self.numeric(right).ok_or(No::Unproved)?;
         Ok(if whole_a && whole_b {
             (a, b, true)
         } else {
@@ -309,8 +317,25 @@ impl<'m> Run<'m> {
     /// `left === right`, where one of them is a name for a value.
     fn equal(&self, left: &S, right: &S) -> P<S> {
         Ok(match (left, right) {
-            (S::Obj(_) | S::Arr(_) | S::Fn(..), _) | (_, S::Obj(_) | S::Arr(_) | S::Fn(..)) => {
-                return Err(Unproved)
+            // Something made is never nothing, a text, a number or a truth. Whether it is another
+            // thing made is whether they are one and the same, which is not followed.
+            (
+                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..),
+                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+                | S::Bool(_)
+                | S::Num(..)
+                | S::Str(_),
+            )
+            | (
+                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+                | S::Bool(_)
+                | S::Num(..)
+                | S::Str(_),
+                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..),
+            ) => S::Val(Value::Bool(false)),
+            (S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..), _)
+            | (_, S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..)) => {
+                return Err(No::Unproved);
             }
             (S::Num(..), S::Num(..))
             | (S::Num(..), S::Val(Value::Num(_)))
@@ -362,7 +387,7 @@ impl<'m> Run<'m> {
                 Ok(S::Num(format!("({written} {a} {b})"), whole))
             }
             // Dividing by nothing is a number to JavaScript and anything to the solver.
-            Binary::Div | Binary::Rem => Err(Unproved),
+            Binary::Div | Binary::Rem => Err(No::Unproved),
         }
     }
 
@@ -377,11 +402,11 @@ impl<'m> Run<'m> {
                     &mut None,
                 )
                 .map(S::Val)
-                .map_err(|_| Unproved),
+                .map_err(|_| No::Unproved),
             S::Arr(items) if self.program.names.text(key) == "length" => {
                 Ok(S::Val(Value::Num(items.len() as f64)))
             }
-            _ => Err(Unproved),
+            _ => Err(No::Unproved),
         }
     }
 
@@ -391,12 +416,12 @@ impl<'m> Run<'m> {
             Pattern::Ignore => Ok(scope),
             Pattern::Object(fields, rest) => {
                 if rest.is_some() {
-                    return Err(Unproved);
+                    return Err(No::Unproved);
                 }
                 let mut scope = scope;
                 for (key, inner) in fields {
                     let Key::Named(key) = key else {
-                        return Err(Unproved);
+                        return Err(No::Unproved);
                     };
                     let field = self.member(&value, *key)?;
                     scope = self.bind(inner, field, scope)?;
@@ -405,12 +430,12 @@ impl<'m> Run<'m> {
             }
             Pattern::Array(patterns, rest) => {
                 if rest.is_some() {
-                    return Err(Unproved);
+                    return Err(No::Unproved);
                 }
                 let items: Vec<S> = match &value {
                     S::Arr(items) => items.to_vec(),
                     S::Val(Value::Arr(items)) => items.iter().cloned().map(S::Val).collect(),
-                    _ => return Err(Unproved),
+                    _ => return Err(No::Unproved),
                 };
                 let mut scope = scope;
                 for (at, inner) in patterns.iter().enumerate() {
@@ -426,8 +451,8 @@ impl<'m> Run<'m> {
     }
 
     fn apply(&mut self, function: &Function, scope: &Scope, args: Vec<S>) -> P<S> {
-        if function.generator || self.depth >= DEPTH {
-            return Err(Unproved);
+        if self.depth >= DEPTH {
+            return Err(No::Unproved);
         }
         self.depth += 1;
         let mut scope = scope.clone();
@@ -449,7 +474,7 @@ impl<'m> Run<'m> {
     /// `new Class(fields)`: the fields, with the tag its class gives it.
     fn construct(&self, class: Sym, given: Option<S>) -> P<S> {
         let Value::Obj(base) = self.program.make(class, None) else {
-            return Err(Unproved);
+            return Err(No::Unproved);
         };
         match given {
             None => Ok(S::Val(Value::Obj(base))),
@@ -471,12 +496,16 @@ impl<'m> Run<'m> {
                     fields,
                 })))
             }
-            Some(_) => Err(Unproved),
+            Some(_) => Err(No::Unproved),
         }
     }
 
     fn call(&mut self, callee: &S, args: Vec<S>, line: u32) -> P<S> {
         match callee {
+            // A generator function called is an effect: nothing of it runs until it is yielded.
+            S::Fn(function, scope) if function.generator => {
+                Ok(S::Effect(function.clone(), scope.clone(), args))
+            }
             S::Fn(function, scope) => self.apply(&function.clone(), &scope.clone(), args),
             S::Val(value) => {
                 // Called on values known whole, it does what it does when the model runs.
@@ -486,7 +515,7 @@ impl<'m> Run<'m> {
                         .program
                         .call(value, whole, line, &mut None)
                         .map(S::Val)
-                        .map_err(|_| Unproved);
+                        .map_err(|_| No::Unproved);
                 }
                 match value {
                     Value::Fn(closure) => {
@@ -494,21 +523,69 @@ impl<'m> Run<'m> {
                             local: None,
                             base: closure.env.clone(),
                         };
+                        if closure.function.generator {
+                            return Ok(S::Effect(closure.function.clone(), scope, args));
+                        }
                         self.apply(&closure.function, &scope, args)
                     }
                     Value::Lib(inner) => match &**inner {
                         Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
                             match &**of {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
-                                _ => Err(Unproved),
+                                _ => Err(No::Unproved),
                             }
                         }
-                        _ => Err(Unproved),
+                        _ => Err(No::Unproved),
                     },
-                    _ => Err(Unproved),
+                    _ => Err(No::Unproved),
                 }
             }
-            _ => Err(Unproved),
+            _ => Err(No::Unproved),
+        }
+    }
+
+    /// Run an effect: what `yield*` gives. A rejection yielded, or an effect that fails,
+    /// ends the handler with nothing recorded.
+    fn perform(&mut self, effect: S) -> P<S> {
+        let program = self.program;
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        match effect {
+            S::Effect(function, scope, args) => self.apply(&function, &scope, args),
+            S::Obj(obj) if rejects(obj.class) => Err(No::Rejected),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => Err(No::Rejected),
+            S::Val(Value::Lib(inner)) => match &*inner {
+                // Who is calling: any value its schema allows, and the same one each time it is read.
+                Lib::Class(class) if program.kind(*class) == Kind::Context => {
+                    if let Some((_, read)) = self.contexts.iter().find(|(of, _)| of == class) {
+                        return Ok(read.clone());
+                    }
+                    let model = self.model;
+                    let ty = model
+                        .context_types
+                        .iter()
+                        .find(|(of, _)| of == class)
+                        .map(|(_, ty)| ty)
+                        .ok_or(No::Unproved)?;
+                    let read = self.any(ty, "context", true)?;
+                    self.contexts.push((*class, read.clone()));
+                    Ok(read)
+                }
+                Lib::Effect(Effect::Succeed(value)) => Ok(S::Val(value.clone())),
+                Lib::Effect(Effect::Fail(_)) => Err(No::Rejected),
+                Lib::Effect(Effect::Gen { closure, args }) => {
+                    let scope = Scope {
+                        local: None,
+                        base: closure.env.clone(),
+                    };
+                    self.apply(
+                        &closure.function,
+                        &scope,
+                        args.iter().cloned().map(S::Val).collect(),
+                    )
+                }
+                _ => Err(No::Unproved),
+            },
+            _ => Err(No::Unproved),
         }
     }
 
@@ -575,7 +652,7 @@ impl<'m> Run<'m> {
                     .program
                     .global(*name)
                     .map(|value| S::Val(value.clone()))
-                    .ok_or(Unproved),
+                    .ok_or(No::Unproved),
             },
             Expr::Function(function) => Ok(S::Fn(function.clone(), scope.clone())),
             Expr::Member(object, key) => {
@@ -609,9 +686,9 @@ impl<'m> Run<'m> {
                                 }
                             }
                             S::Val(Value::Undef | Value::Null) => {}
-                            _ => return Err(Unproved),
+                            _ => return Err(No::Unproved),
                         },
-                        Field::Computed(..) => return Err(Unproved),
+                        Field::Computed(..) => return Err(No::Unproved),
                     }
                 }
                 let made = S::Obj(Arc::new(SObj {
@@ -628,7 +705,7 @@ impl<'m> Run<'m> {
                         Item::Spread(expr) => match self.expr(expr, scope)? {
                             S::Arr(items) => out.extend(items.iter().cloned()),
                             S::Val(Value::Arr(items)) => out.extend(items.iter().cloned().map(S::Val)),
-                            _ => return Err(Unproved),
+                            _ => return Err(No::Unproved),
                         },
                     }
                 }
@@ -695,7 +772,7 @@ impl<'m> Run<'m> {
             Expr::Neg(inner) => match self.expr(inner, scope)? {
                 S::Val(Value::Num(value)) => Ok(S::Val(Value::Num(-value))),
                 S::Num(term, whole) => Ok(S::Num(format!("(- {term})"), whole)),
-                _ => Err(Unproved),
+                _ => Err(No::Unproved),
             },
             Expr::Binary(operator, left, right) => {
                 let left = self.expr(left, scope)?;
@@ -705,9 +782,13 @@ impl<'m> Run<'m> {
             Expr::Index(..) | Expr::Template(..) => {
                 // Run as the model runs it, where nothing in it is a name for a value.
                 let _ = scope;
-                Err(Unproved)
+                Err(No::Unproved)
             }
-            Expr::Yield(_) | Expr::Unread(..) => Err(Unproved),
+            Expr::Yield(inner) => {
+                let effect = self.expr(inner, scope)?;
+                self.perform(effect)
+            }
+            Expr::Unread(..) => Err(No::Unproved),
         }
     }
 
@@ -737,7 +818,7 @@ impl<'m> Run<'m> {
         let no = Ok(None);
         let yes = Ok(Some(Vec::new()));
         match ty {
-            Type::Any => Err(Unproved),
+            Type::Any => Err(No::Unproved),
             Type::String => match value {
                 S::Str(_) | S::Val(Value::Str(_)) => yes,
                 _ => no,
@@ -786,7 +867,7 @@ impl<'m> Run<'m> {
                     format!("(not {term})")
                 }])),
                 (S::Num(..), serde_json::Value::Number(wanted)) => {
-                    let wanted = S::Val(Value::Num(wanted.as_f64().ok_or(Unproved)?));
+                    let wanted = S::Val(Value::Num(wanted.as_f64().ok_or(No::Unproved)?));
                     let (a, b, _) = self.numbers(value, &wanted)?;
                     Ok(Some(vec![format!("(= {a} {b})")]))
                 }
@@ -802,7 +883,7 @@ impl<'m> Run<'m> {
                 let Some((term, whole)) = self.numeric(value) else {
                     return match value {
                         // A number that is no number to the solver: not one to say anything of.
-                        S::Val(Value::Num(_)) => Err(Unproved),
+                        S::Val(Value::Num(_)) => Err(No::Unproved),
                         _ => no,
                     };
                 };
@@ -869,7 +950,7 @@ impl<'m> Run<'m> {
         let program = self.program;
         let names = &program.names;
         let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
-            return Err(Unproved);
+            return Err(No::Unproved);
         };
         // Any state its schema allows: that every command leaves one is asked below.
         let before = self.any(state_type, "state", true)?;
@@ -900,6 +981,14 @@ impl<'m> Run<'m> {
             vec![before.clone(), sent.clone(), clock("now")],
             0,
         )?;
+        // A handler written as an effect is run: one that fails with a rejection records nothing.
+        let decided = match decided {
+            effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
+                Err(No::Rejected) => return Ok(()),
+                made => made?,
+            },
+            value => value,
+        };
         let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
         let events: Vec<S> = match &decided {
             S::Arr(events) => events.to_vec(),
@@ -907,7 +996,7 @@ impl<'m> Run<'m> {
             // A rejection records nothing: the state stays as it was.
             S::Obj(obj) if rejects(obj.class) => return Ok(()),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-            _ => return Err(Unproved),
+            _ => return Err(No::Unproved),
         };
         if events.is_empty() {
             return Ok(());
@@ -915,8 +1004,8 @@ impl<'m> Run<'m> {
         let mut after = before.clone();
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(Unproved)?,
-                _ => return Err(Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 after = self.call(
@@ -977,6 +1066,7 @@ fn questions(model: &Model, aggregate: &Aggregate, assumed: &[usize]) -> P<Vec<Q
             path: Vec::new(),
             fresh: 0,
             depth: 0,
+            contexts: Vec::new(),
         };
         let mut ways = 0usize;
         loop {
@@ -985,6 +1075,7 @@ fn questions(model: &Model, aggregate: &Aggregate, assumed: &[usize]) -> P<Vec<Q
             run.path.clear();
             run.fresh = 0;
             run.depth = 0;
+            run.contexts.clear();
             run.way(aggregate, command, assumed, &mut queries)?;
             ways += 1;
             // The next way: the last choice with another to make takes it.
@@ -996,7 +1087,7 @@ fn questions(model: &Model, aggregate: &Aggregate, assumed: &[usize]) -> P<Vec<Q
                 None => break,
             }
             if ways >= PATHS {
-                return Err(Unproved);
+                return Err(No::Unproved);
             }
         }
     }
@@ -1037,7 +1128,7 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
 /// The rules of one aggregate that are proved, each by its place among the model's.
 fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>> {
     let program = &model.program;
-    let state_type = aggregate.state.as_ref().ok_or(Unproved)?;
+    let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
     let run = Run {
         model,
         program,
@@ -1047,10 +1138,11 @@ fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>
         path: Vec::new(),
         fresh: 0,
         depth: 0,
+        contexts: Vec::new(),
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     if run.fits(&S::Val(aggregate.initial.clone()), state_type)? != Some(Vec::new()) {
-        return Err(Unproved);
+        return Err(No::Unproved);
     }
     // The rules taken as holding of any state: the ones that hold of where an instance
     // starts, less each one some command is not shown to keep. A rule is assumed only
@@ -1068,7 +1160,7 @@ fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>
         .collect();
     loop {
         let queries = questions(model, aggregate, &assumed)?;
-        let answered = answers(solver, &queries).ok_or(Unproved)?;
+        let answered = answers(solver, &queries).ok_or(No::Unproved)?;
         let kept = |at: usize| {
             queries
                 .iter()
@@ -1076,7 +1168,7 @@ fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>
                 .all(|(query, no)| query.check != at || *no)
         };
         if !kept(SCHEMA) {
-            return Err(Unproved);
+            return Err(No::Unproved);
         }
         let before = assumed.len();
         assumed.retain(|at| kept(*at));

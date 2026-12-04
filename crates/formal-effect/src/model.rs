@@ -58,6 +58,10 @@ pub struct Request {
     pub times: Vec<f64>,
     /// Which engine to run: the fastest that can run the model, left out.
     pub engine: Option<String>,
+    /// What each request context's schema says it is, by its class's name: a proof reads one
+    /// as any value of it.
+    #[serde(default, rename = "contextTypes")]
+    pub context_types: BTreeMap<String, Type>,
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
@@ -329,6 +333,8 @@ pub struct Model {
     pub faults: Faults,
     pub walks: usize,
     pub seed: u64,
+    /// What each request context is, for a proof.
+    pub context_types: Vec<(Sym, Type)>,
     /// The aggregates whose instances keep the events they recorded: the ones whose
     /// history some code of the model can read.
     pub histories: Vec<Sym>,
@@ -1017,6 +1023,11 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            context_types: request
+                .context_types
+                .iter()
+                .filter_map(|(name, ty)| program.names.find(name).map(|sym| (sym, ty.clone())))
+                .collect(),
             histories,
             times,
             walks: request.walks,

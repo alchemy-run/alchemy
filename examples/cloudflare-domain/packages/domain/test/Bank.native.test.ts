@@ -2,6 +2,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Bank } from "../src/Bank.model.ts";
+import { CurrentActor } from "../src/CurrentActor.context.ts";
 import { CustomerApi } from "../src/CustomerApi.api.ts";
 import { FraudCheck } from "../src/Fraud/FraudCheck.external.ts";
 import { Payments } from "../src/Settlement/Payments.external.ts";
@@ -45,6 +46,7 @@ it.effect(
         source: new URL("../src/Bank.model.ts", import.meta.url),
         apis: [CustomerApi, SupportApi],
         externals: [FraudCheck, Payments],
+        requestContexts: [CurrentActor],
         depth: 4,
         scope,
         contexts,
@@ -62,7 +64,9 @@ it.effect(
         ["ARegisteredCustomerHoldsTheirName", "relation", "checked"],
         // What each aggregate and decision declares of itself, wherever one records.
         ["UsernameClaim.AClaimedNameStaysWithItsHolder", "transition", "checked"],
-        ["ContactDetails.AnAddressIsSealedForItsCustomer", "transition", "checked"],
+        // Proved, of every state, every command and every caller: nothing but its own
+        // command records on ContactDetails, and its handler is run on any of each.
+        ["ContactDetails.AnAddressIsSealedForItsCustomer", "transition", "proved"],
         ["Account.NeverOverdrawn", "aggregate", "checked"],
         ["Account.WithinDailyLimit", "aggregate", "checked"],
         ["Account.AClosedAccountStaysClosed", "transition", "checked"],
