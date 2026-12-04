@@ -46,8 +46,9 @@ const program = (props: { groupId: "blob" | "table"; requestMessage: string }) =
 
 // Basic search service (~$0.11/hour, billed per started hour) + storage
 // account: ~$0.11 per run, ~6 minutes (each link takes 1-2 minutes to
-// provision).
-test.provider(
+// provision). Under load the Basic service alone took 14.6 minutes to
+// create, so the test gets 30 minutes and skips with --fast.
+test.provider.skipIf(!!process.env.FAST)(
   "create, update, replace, and delete a shared private link",
   (stack) =>
     Effect.gen(function* () {
@@ -88,5 +89,5 @@ test.provider(
       yield* stack.destroy();
       expect(yield* waitGone(get(replaced.link.sharedPrivateLinkResourceName))).toEqual("gone");
     }).pipe(logLevel),
-  { tags, timeout: 900_000 },
+  { tags, timeout: 1_800_000 },
 );
