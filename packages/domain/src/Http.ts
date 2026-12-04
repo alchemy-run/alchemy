@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import type * as Sse from "effect/encoding/Sse";
 import * as Exit from "effect/Exit";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -11,6 +12,7 @@ import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import type * as Rpc from "effect/rpc/Rpc";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import type * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as RpcSchema from "effect/rpc/RpcSchema";
@@ -21,8 +23,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type { Annotations } from "./Annotations.ts";
 import type { Servable } from "./Api.ts";
+import type * as Command from "./Command.ts";
 import { DefinitionError, MissingGroup } from "./DefinitionError.ts";
 import { sendPayload } from "./internal.ts";
+import type * as Middleware from "./Middleware.ts";
+import type * as Query from "./Query.ts";
 import {
   type CallName,
   type ClientOf,
@@ -62,22 +67,150 @@ export type Requirements<A extends Publishable> = Exclude<
 export type Exposable<A extends Publishable> = CallName<ClientOf<A>>;
 
 /** What {@link toHttpApi} publishes. */
-export interface HttpApiOptions<A extends Publishable> {
+export interface HttpApiOptions<
+  A extends Publishable,
+  Expose extends ReadonlyArray<Exposable<A>> = ReadonlyArray<Exposable<A>>,
+> {
   /**
    * The calls to publish, by name. Nothing is published unless it is listed,
    * so a call the Api later adds, or a field a reply later gains, is never
    * public by accident: list each call on purpose.
    * @default []
    */
-  readonly expose?: ReadonlyArray<Exposable<A>>;
+  readonly expose?: Expose;
 }
 
+/** An endpoint's typed failures: `never` when it declares none. */
+type FailureSchema<E> = [E] extends [never] ? never : Schema.Codec<E, unknown>;
+
+/** `T[K]`, or `never` when `T` has no `K`. */
+type Member<T, K extends string> = T extends { readonly [P in K]: infer V } ? V : never;
+
+/** A command's endpoint: its RPC's payload as a JSON body, its receipt as the answer. */
+type CommandEndpoint<C extends Command.Any> =
+  C["rpc"] extends Rpc.Rpc<
+    infer Tag,
+    infer Payload,
+    infer Success,
+    infer Error,
+    infer RpcMiddlewares,
+    infer _Requires
+  >
+    ? HttpApiEndpoint.HttpApiEndpoint<
+        Tag,
+        "POST",
+        `/${Tag}`,
+        never,
+        never,
+        Payload,
+        never,
+        Success,
+        FailureSchema<Error["Type"] | RpcMiddlewares["error"]["Type"]>
+      >
+    : never;
+
+/** A query's endpoint: its input and options as a JSON body, its result as the answer. */
+type QueryEndpoint<Q extends Query.Any> = HttpApiEndpoint.HttpApiEndpoint<
+  Q["queryName"],
+  "QUERY",
+  `/${Q["queryName"]}`,
+  never,
+  never,
+  Schema.Codec<
+    {
+      readonly input: Query.InputOf<Q>;
+      readonly atLeast?: (typeof Query.AtLeastJson)["Type"] | undefined;
+    } & (NonNullable<Q["definition"]["paged"]> extends true
+      ? { readonly after?: string | undefined; readonly take?: number | undefined }
+      : {}),
+    unknown
+  >,
+  never,
+  Schema.Codec<Query.ResultOf<Q>, unknown>,
+  FailureSchema<Query.FailureOf<Q> | Middleware.Errors<Q["middleware"]>>
+>;
+
+/** The query string of a read: what it waits for, or how it pages. */
+type ReadQuery<Op extends string> = Op extends "get" | "peek" | "snapshot"
+  ? typeof AtLeastQuery
+  : Op extends "list"
+    ? Schema.Codec<
+        {
+          readonly order?: "asc" | "desc" | undefined;
+          readonly take?: number | undefined;
+          readonly after?: number | undefined;
+        },
+        unknown
+      >
+    : Op extends "events"
+      ? Schema.Codec<{ readonly after?: number | undefined }, unknown>
+      : never;
+
+/**
+ * A read's endpoint, from the Api's own client method for it: the key as a
+ * path parameter, and what the method answers, as JSON or, for a live read,
+ * as Server-Sent Events.
+ */
+type ReadEndpoint<Call extends string, Op extends string, Method> = Method extends (
+  key: infer Key,
+  ...rest: never
+) => infer Result
+  ? Result extends Stream.Stream<infer A, infer E, infer _R>
+    ? HttpApiEndpoint.HttpApiEndpoint<
+        Call,
+        "GET",
+        string,
+        Schema.Codec<{ readonly key: Key }, unknown>,
+        ReadQuery<Op>,
+        never,
+        never,
+        HttpApiSchema.StreamSse<
+          Sse.EventCodec,
+          Schema.Codec<Exclude<E, RpcClientError.RpcClientError>, unknown>,
+          A
+        >,
+        FailureSchema<Exclude<E, RpcClientError.RpcClientError>>
+      >
+    : Result extends Effect.Effect<infer A, infer E, infer _R>
+      ? HttpApiEndpoint.HttpApiEndpoint<
+          Call,
+          "GET",
+          string,
+          Schema.Codec<{ readonly key: Key }, unknown>,
+          ReadQuery<Op>,
+          never,
+          never,
+          Schema.Codec<A, unknown>,
+          FailureSchema<Exclude<E, RpcClientError.RpcClientError>>
+        >
+      : never
+  : never;
+
+/** The endpoint {@link toHttpApi} publishes for the call named `Call`. */
+export type EndpointOf<A extends Publishable, Call> = Call extends `${infer Name}.${infer Op}`
+  ? ReadEndpoint<Call, Op, Member<Member<ClientOf<A>, Name>, Op>>
+  : Call extends string
+    ? [Extract<A["serves"][number], { readonly kind: "Command"; readonly tag: Call }>] extends [
+        infer C extends Command.Any,
+      ]
+      ? [C] extends [never]
+        ? QueryEndpoint<
+            Extract<A["serves"][number], { readonly kind: "Query"; readonly queryName: Call }>
+          >
+        : CommandEndpoint<C>
+      : never
+    : never;
+
 /** The group, an HttpApi holding only it, and the Layers that serve it. */
-export interface HttpApiSurface<Name extends string, R> {
+export interface HttpApiSurface<
+  Name extends string,
+  R,
+  Endpoints extends HttpApiEndpoint.Constraint = HttpApiEndpoint.Top,
+> {
   /** One endpoint per published call. Add it to your own `HttpApi` to serve it with other groups. */
-  readonly group: HttpApiGroup.HttpApiGroup<Name, HttpApiEndpoint.Top>;
+  readonly group: HttpApiGroup.HttpApiGroup<Name, Endpoints>;
   /** An `HttpApi` with only {@link group}, for `HttpApiBuilder.layer` and `OpenApi.fromApi`. */
-  readonly api: HttpApi.HttpApi<Name, HttpApiGroup.HttpApiGroup<Name, HttpApiEndpoint.Top>>;
+  readonly api: HttpApi.HttpApi<Name, HttpApiGroup.HttpApiGroup<Name, Endpoints>>;
   /** The handlers of {@link group} in {@link api}. */
   readonly layer: Layer.Layer<HttpApiGroup.Service<Name, Name>, never, R>;
   /**
@@ -399,6 +532,16 @@ const endpointOf = (
  * const spec = OpenApi.fromApi(BankHttp.api);
  * ```
  *
+ * **Example:** Call it with a typed client
+ * ```typescript
+ * import * as HttpApiClient from "effect/http-api/HttpApiClient";
+ *
+ * const client = yield* HttpApiClient.make(BankHttp.api, { baseUrl });
+ * // Each exposed call is an endpoint with the request and response types of the Api's own client.
+ * const receipt = yield* client.CustomerApi.DepositMoney({ payload: { input: { accountId, amount: 10 } } });
+ * const summary = yield* client.CustomerApi["AccountSummary.get"]({ params: { key: accountId }, query: {} });
+ * ```
+ *
  * **Example:** Watch a view from a browser
  * ```typescript
  * // in the browser: one event per change, each `{ state, cursor, position }`
@@ -406,10 +549,13 @@ const endpointOf = (
  * source.onmessage = (event) => render(JSON.parse(event.data).state);
  * ```
  */
-export const toHttpApi = <A extends Publishable>(
+export const toHttpApi = <
+  A extends Publishable,
+  const Expose extends ReadonlyArray<Exposable<A>> = readonly [],
+>(
   api: A,
-  options: HttpApiOptions<A> = {},
-): HttpApiSurface<A["apiName"], Requirements<A>> => {
+  options: HttpApiOptions<A, Expose> = {},
+): HttpApiSurface<A["apiName"], Requirements<A>, EndpointOf<A, Expose[number]>> => {
   const name = api.apiName;
   const calls = exposedOf(operationsOf(api.serves), options.expose);
   // A failure without a status of its own is a refused request, not a server fault.
@@ -473,5 +619,5 @@ export const toHttpApi = <A extends Publishable>(
     api: httpApi,
     layer: layerFor(httpApi as never),
     layerFor,
-  } as unknown as HttpApiSurface<A["apiName"], Requirements<A>>;
+  } as unknown as HttpApiSurface<A["apiName"], Requirements<A>, EndpointOf<A, Expose[number]>>;
 };
