@@ -1812,6 +1812,13 @@ export const LiveContainerProvider = () =>
               };
             });
 
+          // A Durable Object Container records no application: its Durable
+          // Object class owns it, and reads it as its own resource. There is
+          // nothing of this Container's to look up.
+          if (output?.schedulingPolicy === "durable_object" && output.applicationId === "") {
+            return output;
+          }
+
           let attrs: ContainerApplication["Attributes"] | undefined;
           // A `dev:` applicationId never exists on Cloudflare — look the
           // application up by its (deterministic) name instead of hitting the

@@ -257,6 +257,7 @@ function markdownContentOverride(): StarlightPlugin {
 export default defineConfig({
   site: "https://alchemy.run",
   redirects: {
+    "/infrastructure-as-effects/sandbox-gateway": "/ai/sandbox-gateway",
     "/infrastructure-as-effects": "/what-is-alchemy",
     "/cli/login": "/cli/profile",
     "/drizzle": "/sql",
@@ -874,6 +875,7 @@ export default defineConfig({
               label: "Networking & edge",
               items: [
                 { label: "VPC & networking", link: "/aws/networking" },
+                { label: "EC2 at the edge", link: "/aws/networking/edge" },
                 {
                   label: "Custom domains",
                   link: "/aws/networking/custom-domains",
@@ -882,7 +884,20 @@ export default defineConfig({
             },
             {
               label: "Observability",
-              items: [{ label: "CloudWatch", link: "/aws/observability/cloudwatch" }],
+              items: [
+                { label: "Overview", link: "/aws/observability/overview" },
+                { label: "CloudWatch", link: "/aws/observability/cloudwatch" },
+                { label: "Logs", link: "/aws/observability/logs" },
+                { label: "OpenTelemetry", link: "/aws/observability/opentelemetry" },
+                { label: "Traces", link: "/aws/observability/traces" },
+                { label: "SLOs", link: "/aws/observability/slos" },
+                { label: "CloudWatch Omni", link: "/aws/observability/omni" },
+                {
+                  label: "Canaries & real-user monitoring",
+                  link: "/aws/observability/canaries-and-rum",
+                },
+                { label: "Prometheus & Grafana", link: "/aws/observability/prometheus-grafana" },
+              ],
             },
             {
               label: "Frontend",
@@ -2088,8 +2103,9 @@ export default defineConfig({
             {
               label: "Frontends",
               items: [
-                { label: "Integrate with foldkit", link: "/domain/foldkit" },
-                { label: "Integrate with Effect UI", link: "/domain/effect-ui" },
+                { label: "Frontends", link: "/domain/frontends" },
+                { label: "Effect UI", link: "/domain/effect-ui" },
+                { label: "Foldkit", link: "/domain/foldkit" },
                 { label: "Optimistic updates", link: "/domain/optimistic-updates" },
                 { label: "Offline and local first", link: "/domain/local-first" },
               ],
@@ -2557,7 +2573,12 @@ export default defineConfig({
             {
               label: "Sandboxes",
               items: [
-                { label: "Sandbox platforms", link: "/ai/sandbox-platforms" },
+                { label: "Boat", link: "/ai/boat" },
+                { label: "E2B", link: "/ai/e2b" },
+                { label: "Daytona", link: "/ai/daytona" },
+                { label: "Modal", link: "/ai/modal" },
+                { label: "Archil", link: "/ai/archil" },
+                { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
             },
