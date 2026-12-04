@@ -231,11 +231,13 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
     );
     const url = yield* Effect.raceFirst(
       Deferred.await(stdout.address),
+      // `exitCode` fails when a signal killed the child, so map both outcomes.
       handle.exitCode.pipe(
+        Effect.exit,
         Effect.flatMap(
-          (code) =>
+          (exit) =>
             new RpcServerExitedBeforeReady({
-              message: `RPC server "${serverEntryUrl}" exited with code ${code} before reporting its address.`,
+              message: `RPC server "${serverEntryUrl}" ${Exit.isSuccess(exit) ? `exited with code ${exit.value}` : "was killed"} before reporting its address.`,
             }),
         ),
       ),

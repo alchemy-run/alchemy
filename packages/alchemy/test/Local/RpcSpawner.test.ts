@@ -273,6 +273,21 @@ describe(
     );
 
     it.live(
+      "reports when a signal kills a sidecar before it announces its address",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const entry = yield* fs.makeTempFileScoped({ suffix: ".ts" });
+          yield* fs.writeFileString(entry, 'process.kill(process.pid, "SIGKILL");');
+          const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
+          const response = yield* postRaw(url, samplePayload(pathToFileURL(entry).href));
+          expect(response.status).toBe(500);
+          expect(response.body).toContain("was killed before reporting its address");
+        }).pipe(Effect.provide(services)),
+      { timeout: 10_000 },
+    );
+
+    it.live(
       "url returned for a crash-on-boot fixture is not a usable RPC endpoint",
       () =>
         Effect.gen(function* () {
