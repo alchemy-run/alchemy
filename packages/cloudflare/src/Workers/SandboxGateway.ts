@@ -2,7 +2,7 @@ import * as Gateway from "alchemy/Gateway";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
-import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import { packEnvValueKeepRedacted, RuntimeContext } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
+import { fromCloudflareFetcher, type Fetcher } from "../Fetcher.ts";
 import { isWorker, Worker, WorkerEnvironment } from "./Worker.ts";
 
 /** The service binding a Worker sandbox reaches its gateway through. */
@@ -32,6 +33,26 @@ const serviceClient = Effect.gen(function* () {
       ),
     ),
   );
+});
+
+/**
+ * The gateway of the Worker this runs in, as somewhere to route what leaves
+ * a container it starts: the gateway's host, and the service binding that
+ * reaches it. `undefined` in a Worker with no gateway.
+ *
+ * Pass both to the container's `interceptOutboundHttps`, and a container
+ * with no internet reaches its gateway and nothing else.
+ */
+export const sandboxGatewayRoute: Effect.Effect<
+  { readonly host: string; readonly fetcher: Fetcher } | undefined,
+  never,
+  RuntimeContext
+> = Effect.gen(function* () {
+  const env = yield* Effect.serviceOption(WorkerEnvironment);
+  const service = Option.getOrUndefined(env)?.[SERVICE] as globalThis.Fetcher | undefined;
+  const url = yield* (yield* RuntimeContext).get<string>(Gateway.SANDBOX_URL_KEY);
+  if (service === undefined || url === undefined || !URL.canParse(url)) return undefined;
+  return { host: new URL(url).host, fetcher: fromCloudflareFetcher(service) };
 });
 
 const entry = new URL(

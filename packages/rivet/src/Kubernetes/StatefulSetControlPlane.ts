@@ -98,12 +98,31 @@ export interface StatefulSetControlPlaneProps {
    * @default ${stack}-${stage}-${id}
    */
   name?: string;
+  /**
+   * Further engine configuration, as the engine's environment variables:
+   * `RIVET__` and the config path in upper case, `__` between levels
+   * (`RIVET__STORAGE__BALANCING__ENABLED: "false"`). An entry replaces the
+   * control plane's own variable of the same name.
+   */
+  env?: Record<string, string>;
 }
 
 /** The control plane's load balancer never got an address. */
 export class LoadBalancerNotReady extends Data.TaggedError("RivetKubernetes.LoadBalancerNotReady")<{
   readonly message: string;
 }> {}
+
+/** The engine's variables with `env`'s entries replacing or added to them. */
+const withEngineEnv = <V extends { readonly name: string }>(
+  env: Record<string, string> | undefined,
+  base: ReadonlyArray<V>,
+): Array<V | { name: string; value: string }> => {
+  if (env === undefined) return [...base];
+  return [
+    ...base.filter((variable) => !(variable.name in env)),
+    ...Object.entries(env).map(([name, value]) => ({ name, value })),
+  ];
+};
 
 /** Object storage settings that are credentials, kept in a Secret. */
 const SECRET_SETTINGS = /__(SECRET_ACCESS_KEY|SERVICE_ACCOUNT_KEY)$/;
@@ -271,7 +290,7 @@ export const StatefulSetControlPlane = (id: string, props: StatefulSetControlPla
                       { name: "api", containerPort: API_PORT },
                       { name: "peer", containerPort: PEER_PORT },
                     ],
-                    env: [
+                    env: withEngineEnv(props.env, [
                       { name: "POD_IP", valueFrom: { fieldRef: { fieldPath: "status.podIP" } } },
                       {
                         name: "RIVET__AUTH__ADMIN_TOKEN",
@@ -286,7 +305,7 @@ export const StatefulSetControlPlane = (id: string, props: StatefulSetControlPla
                       },
                       { name: "RIVET__TELEMETRY__ENABLED", value: "false" },
                       ...storage.env,
-                    ],
+                    ]),
                     volumeMounts: [{ name: "data", mountPath: DATA_PATH }],
                     readinessProbe: {
                       httpGet: { path: "/health", port: API_PORT },

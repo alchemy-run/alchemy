@@ -81,6 +81,14 @@ export interface ContainerSnapshotsOptions {
    */
   readonly start?: PersistentContainerStartOptions;
   /**
+   * Runs before each start of the container. Register its outbound
+   * intercepts here: they last until the container stops, and an HTTPS
+   * intercept registered before the start puts Cloudflare's CA file in the
+   * container.
+   * @default undefined (nothing runs)
+   */
+  readonly beforeStart?: Effect.Effect<void, ContainerError, RuntimeContext>;
+  /**
    * How long the container keeps running after the Durable Object goes idle.
    * @default "10 minutes"
    */
@@ -214,6 +222,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
     const restored =
       saved !== undefined &&
       saved.image === (yield* Effect.orElseSucceed(client.image, () => undefined));
+    if (options.beforeStart !== undefined) yield* options.beforeStart;
     yield* client.start({
       ...startOptions,
       ...(restored ? { containerSnapshot: { id: saved.snapshot.id } } : {}),
