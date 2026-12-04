@@ -32,11 +32,11 @@ export default NeptuneClusterFunction.make(
     const network = yield* Network("GraphNet", { cidrBlock: "10.52.0.0/16" });
     const functionSecurityGroup = yield* SecurityGroup("GraphFunctionSecurityGroup", {
       vpcId: network.vpcId,
-      description: "The Lambda that asks the ontology's Neptune cluster",
+      description: "Lambda that asks the ontology Neptune cluster",
     });
     const clusterSecurityGroup = yield* SecurityGroup("GraphClusterSecurityGroup", {
       vpcId: network.vpcId,
-      description: "The ontology's Neptune cluster (openCypher from the Lambda)",
+      description: "Ontology Neptune cluster (openCypher from the Lambda)",
       ingress: [
         {
           ipProtocol: "tcp",
