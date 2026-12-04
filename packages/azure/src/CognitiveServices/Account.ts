@@ -677,6 +677,15 @@ export const AccountProvider = () =>
 
       // Ensure. Creation is a long-running PUT.
       if (observed === undefined) {
+        // A delete that outlived its wait leaves this name soft-deleted in
+        // this resource group, and a create then fails ("has been
+        // soft-deleted ... specify 'restore'"). The record is this
+        // resource's own; purge it so the name is free.
+        const deletedHere = getDeletedAccount(subscriptionId, location, resourceGroup, name);
+        if ((yield* deletedHere) !== undefined) {
+          yield* ignoreNotFound(cognitiveservices.PurgeDeletedAccount({ ...where, location }));
+          yield* waitUntilGone(`deleted ${label}`, deletedHere, ACCOUNT_BUDGET);
+        }
         yield* cognitiveservices.CreateAccount({
           ...where,
           location,
