@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import type { ProcessService, ProcessTag, Session } from "./Process.ts";
+import { notServed, type ProcessService, type ProcessTag, type Session } from "./Process.ts";
 import type { SessionEntry, SessionEvent, SessionItem, SessionState } from "./Session.ts";
 
 /** One message a scripted session is answering. */
@@ -13,6 +13,11 @@ export interface Turn {
   readonly key: string;
   /** What it was sent. */
   readonly text: string;
+  /**
+   * Show `text` as the answer so far, before the answer is stored: what a
+   * model does as it writes. It is a session's `live`.
+   */
+  readonly say: (text: string) => Effect.Effect<void>;
 }
 
 /**
@@ -59,16 +64,20 @@ export const scripted = <Service, As, R = never>(
         const items: Array<SessionEntry> = [];
         const seen = new Set<string>();
         let working = 0;
+        /** The answer so far of the turn that is running. */
+        let said = "";
         /** Everyone following the session now. */
         const followers = new Set<(event: SessionEvent) => void>();
         const publish = (event: SessionEvent) =>
           Effect.sync(() => {
             for (const follower of followers) follower(event);
           });
-        const status = (): SessionEvent => ({
+        // A scripted answer always ends its turn.
+        const status = (): Extract<SessionEvent, { type: "status" }> => ({
           type: "status",
           status: working > 0 ? "working" : "idle",
           queued: [],
+          ...(working === 0 && items.length > 0 ? { stopReason: "end_turn" as const } : {}),
         });
         const store = (item: SessionItem) =>
           Effect.suspend(() => {
@@ -84,8 +93,14 @@ export const scripted = <Service, As, R = never>(
             working++;
             yield* publish(status());
             yield* store({ type: "user", text });
-            const reply = yield* answer({ key, text });
+            const say = (text: string) =>
+              Effect.suspend(() => {
+                said = text;
+                return publish({ type: "live", text, tools: [] });
+              });
+            const reply = yield* answer({ key, text, say });
             yield* store({ type: "assistant", text: reply, toolCalls: [] });
+            if (said !== "") yield* say("");
             working--;
             yield* publish(status());
             return reply;
@@ -107,6 +122,7 @@ export const scripted = <Service, As, R = never>(
                   Queue.offerAllUnsafe(queue, [
                     status(),
                     ...stored.map((entry) => ({ type: "item" as const, ...entry })),
+                    { type: "live" as const, text: said, tools: [] },
                   ]);
                   const follower = (event: SessionEvent) => {
                     if (event.type !== "item" || event.seq > last) Queue.offerUnsafe(queue, event);
@@ -117,10 +133,10 @@ export const scripted = <Service, As, R = never>(
                 (follower) => Effect.sync(() => void followers.delete(follower)),
               ),
             ),
-          status: Effect.sync((): SessionState => ({
-            status: working > 0 ? "working" : "idle",
-            queued: [],
-          })),
+          status: Effect.sync((): SessionState => {
+            const { type: _, ...state } = status();
+            return { ...state, ...(said === "" ? {} : { live: { text: said, tools: [] } }) };
+          }),
           history: (options) =>
             Effect.sync(() => {
               const after = options?.after ?? 0;
@@ -131,6 +147,7 @@ export const scripted = <Service, As, R = never>(
                 ? { items: page, next }
                 : { items: page };
             }),
+          serve: notServed,
         };
       };
       /** The session as it is stored now: made on its first use, and again after a delete. */
@@ -153,6 +170,7 @@ export const scripted = <Service, As, R = never>(
             events: (options) => Stream.suspend(() => stored(key).events(options)),
             status: Effect.suspend(() => stored(key).status),
             history: (options) => Effect.suspend(() => stored(key).history(options)),
+            serve: notServed,
           };
         },
         delete: (key: string) => Effect.sync(() => void sessions.delete(key)),

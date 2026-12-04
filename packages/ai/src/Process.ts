@@ -1,14 +1,23 @@
 import { BoundTypeId, isBound } from "alchemy/Binding";
 import { calling, framed, refer } from "alchemy/CapabilityGraph";
+import type { HttpEffect } from "alchemy/HttpEffect";
 import * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrant, type SandboxGrantable } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import {
+  HttpServerRequest as HttpServerRequestTag,
+  type HttpServerRequest,
+} from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { CodeMode, isCodeMode, type CodeModeConvention, type CodeModeGroup } from "./CodeMode.ts";
 import {
@@ -33,7 +42,7 @@ import {
 } from "./Middleware.ts";
 import { isModel, type AnyModel, type ModelClass, type ModelService } from "./Model.ts";
 import type { SandboxGrantEnv, Sandboxes } from "./Sandbox.ts";
-import type { SessionState } from "./Session.ts";
+import type { SessionAction, SessionSocket, SessionState } from "./Session.ts";
 import {
   isTool,
   isToolGroup,
@@ -171,18 +180,48 @@ export interface Session {
   /**
    * What the session is doing, live. The first event is its `status`:
    * whether it is working, and what is queued. Then every stored item after
-   * `after`, then each new item and each change of status as it happens.
+   * `after`, then each new item and each change of status as it happens. A
+   * `live` event carries what the running turn has not stored yet: the
+   * answer so far, and the tool calls that are running.
+   *
    * Reading a session nobody sent anything opens it, idle, so its first
    * message is reported too. One that acts as someone must be started first.
+   * From outside a hosted session's instance, the stream asks the instance
+   * again every second: to have events pushed, `serve` the session.
    */
   readonly events: (options?: {
     readonly after?: number;
   }) => Stream.Stream<SessionEvent, HarnessError, RuntimeContext>;
   /**
-   * Where the session stands now: whether it is working, and what is
-   * queued. A session nobody sent anything is idle.
+   * Where the session stands now: whether it is working, what is queued,
+   * and `live`, what the running turn has not stored yet. A session nobody
+   * sent anything is idle.
    */
   readonly status: Effect.Effect<SessionState, HarnessError, RuntimeContext>;
+  /**
+   * Serve the session to a front end over a WebSocket: answer `request`,
+   * an upgrade, with a socket the session's object holds. The object pushes
+   * every event to it as JSON text (`SessionFrame`), starting after the
+   * item `after`, and can hibernate while the session is idle. Read it with
+   * `@alchemy.run/ai/SessionClient`.
+   *
+   * A front end may only read, unless `allow` lists what it may do. Decide
+   * who the caller is before you call it: a browser sends its cookies with
+   * an upgrade from any site, so where a cookie says who the caller is and
+   * `allow` is set, list the page's `origins`. Answers `501` where sessions
+   * are not hosted on objects that hold sockets.
+   *
+   * A socket is first sent every item after `after`. For a long session,
+   * give `tail`: only its last items are sent first.
+   */
+  readonly serve: (
+    request: HttpServerRequest,
+    options?: ServeOptions,
+  ) => Effect.Effect<
+    HttpServerResponse.HttpServerResponse,
+    HarnessError,
+    RuntimeContext | Scope.Scope
+  >;
   /** A page of the transcript: the items the session has stored. */
   readonly history: (
     options?: HistoryOptions,
@@ -192,6 +231,39 @@ export interface Session {
     text: string,
     options?: SendOptions,
   ) => Effect.Effect<Reply, NotStarted | HarnessError, RuntimeContext>;
+}
+
+/** How `serve` serves a session to a front end. */
+export interface ServeOptions {
+  /**
+   * Send only the items after this `seq`.
+   *
+   * @default the request's `after` query parameter, or 0
+   */
+  readonly after?: number;
+  /**
+   * Send only the last `tail` items stored so far, then what follows: where
+   * a long session's page starts. `after` wins when both are set.
+   *
+   * @default the request's `tail` query parameter, or every item
+   */
+  readonly tail?: number;
+  /**
+   * The origins a browser's page may ask from, as its `Origin` header says
+   * (`https://app.example.com`). A request from another is answered `403`.
+   * Set it where a cookie says who the caller is: a browser sends cookies
+   * with an upgrade from any site. A request with no `Origin`, which no
+   * browser sends, is served.
+   *
+   * @default every origin
+   */
+  readonly origins?: ReadonlyArray<string>;
+  /**
+   * What the front end may do to the session over the socket.
+   *
+   * @default [] (it may only read)
+   */
+  readonly allow?: ReadonlyArray<SessionAction>;
 }
 
 /** What starting a session takes. */
@@ -282,6 +354,12 @@ interface Remote {
     method: string,
     ...args: ReadonlyArray<Wire>
   ) => Effect.Effect<Wire, never, RuntimeContext>;
+  /**
+   * Forward the current request's WebSocket upgrade to the instance of the
+   * session `key`, with what its socket is kept with. Absent where
+   * instances hold no sockets.
+   */
+  readonly connect?: (key: string, attachment: string) => HttpEffect;
 }
 
 /**
@@ -300,6 +378,8 @@ export interface Hosted {
   ) => Readonly<
     Record<string, (...args: ReadonlyArray<any>) => Effect.Effect<Wire, never, RuntimeContext>>
   >;
+  /** One session inside its instance, as itself: what its socket follows and acts on. */
+  readonly session: (service: unknown, key: string) => Session;
   readonly client: (remote: Remote, local: () => unknown) => unknown;
 }
 
@@ -1088,13 +1168,17 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         status: Effect.gen(function* () {
           const session = yield* sessionOf(key);
           if (!(yield* session.exists)) return IDLE;
+          if (session.state !== undefined) return yield* session.state;
           // The first event of a session's stream is where it stands.
           const first = Option.getOrUndefined(yield* Stream.runHead(session.events()));
-          return first?.type === "status" ? { status: first.status, queued: first.queued } : IDLE;
+          if (first?.type !== "status") return IDLE;
+          const { type: _, ...state } = first;
+          return state;
         }),
         history: (options) => Effect.flatMap(sessionOf(key), (session) => session.history(options)),
         prompt: (text, options) =>
           Effect.flatMap(started(key), (session) => session.prompt(text, options)),
+        serve: notServed,
       }),
     };
     state.services.set(definition, service);
@@ -1103,6 +1187,23 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
 
 /** Where a session nobody sent anything stands. */
 const IDLE: SessionState = { status: "idle", queued: [] };
+
+/**
+ * `serve` where nothing can hold a socket for the session: in the instance
+ * that runs it, and on a host without objects.
+ *
+ * @internal
+ */
+export const notServed: Session["serve"] = () =>
+  Effect.succeed(
+    HttpServerResponse.text(
+      "This session is not hosted on objects that hold sockets. Read its `status` and `history`, or follow its `events`.",
+      { status: 501 },
+    ),
+  );
+
+/** How often a session's events are read from outside its instance. */
+const POLL = Schedule.spaced("1 second");
 
 /** What a call to a session's object answers: its value, or the error it failed with. */
 type Answer =
@@ -1142,6 +1243,7 @@ const hostedAs = (name: string): Hosted => {
     );
   return {
     name,
+    session: (given, key) => (given as ProcessService<any>).get(key),
     serve: (given, key) => {
       const service = given as ProcessService<any>;
       const session = service.get(key);
@@ -1234,13 +1336,110 @@ const hostedAs = (name: string): Hosted => {
           interrupt: sure(call(key, "interrupt")),
           status: sure(call(key, "status")),
           history: (options) => sure(call(key, "history", options ?? {})),
-          // A session's live events stay in its instance.
-          events: () =>
-            Stream.die(
-              new HarnessError({
-                message: `A session of ${name} lives in an instance of its own, where its live events stay. From outside it, read \`status\` and \`history({ after })\`.`,
-              }),
-            ),
+          // A session's events are pushed only inside its instance: from here, ask it.
+          events: (options) =>
+            Stream.suspend(() => {
+              let after = options?.after ?? 0;
+              let lastStatus = "";
+              // The first one is reported even when nothing is in flight.
+              let lastLive = "";
+              /** Every item stored after the last one read. */
+              const stored = Effect.gen(function* () {
+                const items: Array<SessionEvent> = [];
+                while (true) {
+                  const page = yield* sure(call<SessionPage>(key, "history", { after, take: 100 }));
+                  for (const entry of page.items) {
+                    items.push({ type: "item", ...entry });
+                    after = entry.seq;
+                  }
+                  if (page.next === undefined || page.items.length === 0) return items;
+                }
+              });
+              const read = Effect.gen(function* () {
+                const items = yield* stored;
+                const state = yield* sure(call<SessionState>(key, "status"));
+                const status: SessionEvent = {
+                  type: "status",
+                  status: state.status,
+                  queued: state.queued,
+                  ...(state.stopReason === undefined ? {} : { stopReason: state.stopReason }),
+                  ...(state.error === undefined ? {} : { error: state.error }),
+                };
+                const statusKey = JSON.stringify(status);
+                const first = lastStatus === "";
+                const changed = statusKey !== lastStatus;
+                lastStatus = statusKey;
+                // What was stored before the status changed is read before it
+                // is reported, so `idle` never comes ahead of the answer.
+                if (changed) items.push(...(yield* stored));
+                const live: SessionEvent = { type: "live", text: "", tools: [], ...state.live };
+                const liveKey = JSON.stringify(live);
+                const moved = liveKey !== lastLive;
+                lastLive = liveKey;
+                return [
+                  ...(first ? [status] : []),
+                  ...items,
+                  ...(moved ? [live] : []),
+                  ...(changed && !first ? [status] : []),
+                ];
+              });
+              return Stream.fromEffectSchedule(read, POLL).pipe(
+                Stream.flatMap((events) => Stream.fromIterable(events)),
+              );
+            }),
+          serve: (request, options) => {
+            const connect = remote.connect;
+            if (connect === undefined) return notServed(request, options);
+            if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+              return Effect.succeed(
+                HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } }),
+              );
+            }
+            const origin = request.headers.origin;
+            if (
+              options?.origins !== undefined &&
+              origin !== undefined &&
+              !options.origins.includes(origin)
+            ) {
+              return Effect.succeed(
+                HttpServerResponse.text("This origin may not follow the session.", { status: 403 }),
+              );
+            }
+            const query = new URL(request.url, "http://session").searchParams;
+            const asked = (name: string) => {
+              const value = Number(query.get(name));
+              return Number.isFinite(value) && value > 0 ? value : undefined;
+            };
+            const tail = options?.tail ?? asked("tail");
+            const given = options?.after ?? asked("after");
+            /** The item before the last `tail`: 0 when the session has no more than that. */
+            const after: Effect.Effect<number, NotStarted | HarnessError, RuntimeContext> =
+              given !== undefined || tail === undefined
+                ? Effect.succeed(given ?? 0)
+                : Effect.map(
+                    call<SessionPage>(key, "history", { order: "desc", take: tail }),
+                    (page) => (page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1),
+                  );
+            return Effect.gen(function* () {
+              const attachment: SessionSocket = {
+                id: `${yield* Random.nextInt}.${yield* Random.nextInt}`,
+                key,
+                after: yield* sure(after),
+                allow: [...(options?.allow ?? [])],
+              };
+              return yield* connect(key, JSON.stringify(attachment)).pipe(
+                Effect.provideService(HttpServerRequestTag, request),
+              );
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new HarnessError({
+                    message: `The session ${name}/${key} could not be served`,
+                    cause,
+                  }),
+              ),
+            );
+          },
         }),
       };
     },
