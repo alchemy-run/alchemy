@@ -196,9 +196,8 @@ export const crash = ({ test, url, stack }: CrashOptions) => {
           ),
         ).toEqual({ total: sent, increments: sent });
         // The policy started one saga run, and its step committed once.
-        expect(
-          yield* eventually<{ total: number }>(`/echo/${id}`, (echo) => echo.total > 0),
-        ).toEqual({ total: 1 });
+        const echo = yield* eventually<{ total: number }>(`/echo/${id}`, (echo) => echo.total > 0);
+        expect({ id, echo }).toEqual({ id, echo: { total: 1 } });
       }
       yield* bothRunning(stack, killed);
     }),

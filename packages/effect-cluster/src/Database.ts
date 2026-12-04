@@ -65,6 +65,14 @@ export type ClusterNetwork =
       readonly tag: string;
     }
   | {
+      /** A Railway project's private network; runners run as a Service in it. */
+      readonly kind: "railway";
+      /** The Railway Project (a `Railway.Project`). */
+      readonly project: unknown;
+      /** Its environment (a `Railway.Environment`), when not the primary one. */
+      readonly environment?: unknown;
+    }
+  | {
       /** A Kubernetes cluster; runners run as a Deployment in its namespace. */
       readonly kind: "kubernetes";
       /** The cluster, as `@alchemy.run/kubernetes` takes it. */

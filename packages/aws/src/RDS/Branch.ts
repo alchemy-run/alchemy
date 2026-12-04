@@ -37,7 +37,7 @@ export class RDSBranchNotReady extends Data.TaggedError("RDSBranchNotReady")<{
   readonly status: string | undefined;
 }> {}
 
-/** `ttl` and `parentBranch` were both set, or a value is out of range. */
+/** `name` is malformed, `ttl` and `parentBranch` were both set, or a value is out of range. */
 export class RDSBranchInvalidProps extends Data.TaggedError("RDSBranchInvalidProps")<{
   readonly message: string;
 }> {}
@@ -325,6 +325,68 @@ export interface BranchLookup {
 export const Branch = Resource<Branch>("AWS.RDS.Branch");
 
 const DEFAULT_TTL: Duration.Input = "90 days";
+const BRANCH_NAME_REGEX = /^[A-Za-z][A-Za-z0-9-]{0,62}$/;
+const MIN_TTL_SECONDS = 3_600;
+const MAX_TTL_SECONDS = 7_776_000;
+const MIN_MAX_CAPACITY = 1;
+const MAX_MAX_CAPACITY = 64;
+const MIN_AUTO_PAUSE_SECONDS = 300;
+const MAX_AUTO_PAUSE_SECONDS = 86_400;
+
+/**
+ * Validate `BranchProps` against Aurora PostgreSQL branching limits before
+ * making any AWS API calls.
+ */
+const validateBranchProps = (
+  news: Pick<BranchProps, "name" | "parentBranch" | "ttl" | "maxCapacity" | "autoPause">,
+): RDSBranchInvalidProps | undefined => {
+  if (news.name !== undefined && !BRANCH_NAME_REGEX.test(news.name)) {
+    return new RDSBranchInvalidProps({
+      message: `\`name\` must be 1–63 letters, digits, or hyphens starting with a letter (got ${JSON.stringify(news.name)})`,
+    });
+  }
+  const parentBranch = branchNameOf(news.parentBranch);
+  if (parentBranch !== undefined && news.ttl !== undefined) {
+    return new RDSBranchInvalidProps({
+      message:
+        "`ttl` can't be set with `parentBranch`: a branch of a branch expires with its parent",
+    });
+  }
+  if (parentBranch === undefined && news.ttl !== undefined) {
+    const ttlSeconds = toWireSeconds(news.ttl);
+    if (ttlSeconds === undefined || ttlSeconds < MIN_TTL_SECONDS || ttlSeconds > MAX_TTL_SECONDS) {
+      return new RDSBranchInvalidProps({
+        message: `\`ttl\` must be between 1 hour (${MIN_TTL_SECONDS}s) and 90 days (${MAX_TTL_SECONDS}s), got ${ttlSeconds}s`,
+      });
+    }
+  }
+  if (news.maxCapacity !== undefined) {
+    const isHalfStep = Math.round(news.maxCapacity * 2) === news.maxCapacity * 2;
+    if (
+      !Number.isFinite(news.maxCapacity) ||
+      news.maxCapacity < MIN_MAX_CAPACITY ||
+      news.maxCapacity > MAX_MAX_CAPACITY ||
+      !isHalfStep
+    ) {
+      return new RDSBranchInvalidProps({
+        message: `\`maxCapacity\` must be between ${MIN_MAX_CAPACITY} and ${MAX_MAX_CAPACITY} ACUs in 0.5 increments, got ${news.maxCapacity}`,
+      });
+    }
+  }
+  if (news.autoPause !== undefined) {
+    const autoPauseSeconds = toWireSeconds(news.autoPause);
+    if (
+      autoPauseSeconds === undefined ||
+      autoPauseSeconds < MIN_AUTO_PAUSE_SECONDS ||
+      autoPauseSeconds > MAX_AUTO_PAUSE_SECONDS
+    ) {
+      return new RDSBranchInvalidProps({
+        message: `\`autoPause\` must be between 5 minutes (${MIN_AUTO_PAUSE_SECONDS}s) and 24 hours (${MAX_AUTO_PAUSE_SECONDS}s), got ${autoPauseSeconds}s`,
+      });
+    }
+  }
+  return undefined;
+};
 
 const toTagRecord = (
   tags: Array<{ Key?: string; Value?: string }> | undefined,
@@ -534,6 +596,12 @@ export const BranchProvider = () =>
             : undefined;
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          // Planning a create reads with the desired props: reject invalid
+          // ones before they reach RDS, which refuses a malformed name.
+          const invalid = output === undefined && olds ? validateBranchProps(olds) : undefined;
+          if (invalid) {
+            return yield* invalid;
+          }
           const dbClusterIdentifier =
             output?.dbClusterIdentifier ?? clusterIdentifierOf(olds?.cluster);
           if (!dbClusterIdentifier) return undefined;
@@ -560,13 +628,11 @@ export const BranchProvider = () =>
               message: "`cluster` must be a DBCluster, or a DB cluster identifier or ARN",
             });
           }
-          const parentBranch = branchNameOf(news.parentBranch);
-          if (parentBranch !== undefined && news.ttl !== undefined) {
-            return yield* new RDSBranchInvalidProps({
-              message:
-                "`ttl` can't be set with `parentBranch`: a branch of a branch expires with its parent",
-            });
+          const invalid = validateBranchProps(news);
+          if (invalid) {
+            return yield* invalid;
           }
+          const parentBranch = branchNameOf(news.parentBranch);
           const branchName = output?.branchName ?? (yield* toName(id, news.name));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
