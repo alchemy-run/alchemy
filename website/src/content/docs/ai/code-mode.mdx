@@ -167,6 +167,16 @@ A default export that is a function is called. A model that sends the body of an
 
 The program is parsed before it runs. One with a syntax error fails with the line and column of the error, which the model reads and corrects.
 
+A program that throws fails with the error's message and where in the program it happened, by the line and column the model wrote:
+
+```
+Cannot read properties of undefined (reading 'name')
+    at read (program.js:2:29)
+    at program.js:4:16
+```
+
+A tool's failure that nothing catches is reported at the call that made it. Every `AI.Eval` and both forms report failures this way.
+
 ## Effect programs
 
 Under `AI.CodeModeEffect` the same tools are declared as Effects. A tool's failures are its error type, as `Data.TaggedError` classes, and it requires nothing:

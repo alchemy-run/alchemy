@@ -9,8 +9,9 @@ import * as Option from "effect/Option";
 import { Board } from "../src/Board/Board.model.ts";
 import { Issue } from "../src/Board/Issue.aggregate.ts";
 import { IssueId } from "../src/Board/Issue.id.ts";
-import { IssueWorkLive } from "../src/Board/IssueWork.policy.ts";
+import { IssueWorkLive } from "../src/Board/IssueWork.live.ts";
 import { LabelIssue } from "../src/Board/LabelIssue.command.ts";
+import { Maintainer } from "../src/Board/Maintainer.ts";
 import { started } from "../src/Board/Said.ts";
 import { WebApi } from "../src/Board/WebApi.api.ts";
 import { Triage } from "../src/Triage.process.ts";
@@ -28,7 +29,10 @@ const TriagePlayed = AI.scripted(
     const issues = yield* Issue;
     return Effect.fn(function* ({ key, text }: AI.Turn) {
       const label = text.includes("question") ? "question" : "bug";
-      yield* issues.send(new LabelIssue({ issueId: IssueId.make(key), label }));
+      // A command behind `Session` is sent as someone: here, as the board's bot.
+      yield* issues
+        .send(new LabelIssue({ issueId: IssueId.make(key), label }))
+        .pipe(Effect.provideService(Maintainer, "triage-bot"));
       return `Labeled ${label}.`;
     }, Effect.orDie);
   }),
@@ -39,7 +43,7 @@ const BoardInMemory = Board.layer(IssueWorkLive).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
 
-const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
 
 const Hosted = Layer.mergeAll(BoardInMemory, TriageInMemory).pipe(Layer.provide(TriageInMemory));
 

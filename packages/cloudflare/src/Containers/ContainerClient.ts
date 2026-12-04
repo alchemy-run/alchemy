@@ -31,6 +31,11 @@ import {
   NoContainerInstanceError,
   type ContainerStartupOptions,
 } from "./Container.ts";
+import {
+  makeContainerSnapshots,
+  type ContainerSnapshotsOptions,
+  type PersistentContainer,
+} from "./ContainerPersistence.ts";
 import { httpSchemePort } from "./ContainerPlatform.ts";
 
 export type ContainerExecOptions = cf.ContainerExecOptions;
@@ -156,6 +161,16 @@ export interface ContainerClient {
   snapshotContainer(
     options?: ContainerSnapshotOptions,
   ): Effect.Effect<ContainerSnapshot, ContainerError, RuntimeContext>;
+  /**
+   * Keep this container's files: save it once it has been idle, and restore
+   * it the next time it starts. Call it once per Durable Object instance, in
+   * the instance's own Effect, and run commands through what it returns.
+   * Provide `Cloudflare.DurableObjectCallbacks` there and the wait survives
+   * an evicted instance; without it, an evicted instance skips that snapshot.
+   */
+  snapshots(
+    options?: ContainerSnapshotsOptions,
+  ): Effect.Effect<PersistentContainer, never, RuntimeContext>;
   /** Set the idle timeout for this Durable Object instance, in milliseconds. */
   setInactivityTimeout(
     durationMs: number | bigint,
@@ -343,7 +358,7 @@ export const fromContainer = (
   imageKey?: string,
   /** The environment every start of this Container's image receives. */
   getEnv: () => Record<string, string> | undefined = () => undefined,
-): ContainerClient => {
+): Omit<ContainerClient, "snapshots"> => {
   const attached = Effect.suspend(() => {
     const container = getContainer();
     return container
@@ -589,6 +604,11 @@ export const makeContainerHandle = Effect.fnUntraced(function* <R>(
       >;
     },
     baseUrl: "http://container",
-    base: { ...client, "~alchemy/Id": id },
+    base: {
+      ...client,
+      snapshots: (options?: ContainerSnapshotsOptions) =>
+        makeContainerSnapshots(id, client, state, options),
+      "~alchemy/Id": id,
+    },
   });
 });

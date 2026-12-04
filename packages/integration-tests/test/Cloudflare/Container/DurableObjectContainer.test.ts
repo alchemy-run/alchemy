@@ -3,6 +3,7 @@ import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
 import * as Workers from "@distilled.cloud/cloudflare/workers";
+import * as Drift from "alchemy/Drift";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -525,6 +526,25 @@ for (const dev of [true, false]) {
                 expect((yield* observe(application)).configuration?.wranglerSsh?.enabled).toBe(
                   true,
                 );
+              }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+            }),
+          { timeout: 180_000, retry: 0 },
+        );
+
+        // #4034: a Durable Object Container records no application of its
+        // own, so `read` must not look one up by its generated name.
+        test.provider(
+          "drift reports deployed Durable Object Containers as unchanged",
+          (stack) =>
+            Effect.gen(function* () {
+              yield* stack.destroy();
+              yield* Effect.gen(function* () {
+                yield* stack.deploy(settingsStack());
+                const detected = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+                  Effect.provide(stack.state),
+                );
+                expect(detected.resources.SettingsShell?.action).toBe("unchanged");
+                expect(detected.resources.SettingsTools?.action).toBe("unchanged");
               }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
             }),
           { timeout: 180_000, retry: 0 },

@@ -7,6 +7,7 @@ import {
   type DurableObjectLocationHint,
   type InlineDurableObjectProps,
 } from "@alchemy.run/cloudflare/Workers/DurableObject";
+import type { RetiringClass } from "@alchemy.run/cloudflare/Workers/DurableObjectRetirement";
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import {
   namespaceFromBinding,
@@ -25,7 +26,7 @@ import {
   Workflow,
   type WorkflowImpl,
 } from "@alchemy.run/cloudflare/Workflows/Workflow";
-import { hostedBy, own } from "alchemy/CapabilityGraph";
+import { hostedBy } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { makeDurableObjectEngine, provideCallbacks } from "alchemy/Workers/DurableObjectEngine";
 import { StorageName } from "alchemy/Workflows";
@@ -75,7 +76,7 @@ import {
 } from "./DomainClass.ts";
 import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
-import { DeployVersion, migrationWorkflowClass } from "./Version.ts";
+import { DeployVersion, migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 
 export type { Retention } from "../DurableObjects.ts";
 
@@ -250,9 +251,9 @@ const sharedOf = (oneClass: OneClass, modelName: string) =>
   );
 
 /**
- * Tell the Worker deploy that `route`'s old classes are kept only while
- * their objects move into the model's class: the deploy moves them between its
- * two uploads, then deletes each (see `DurableObjectRetirement`).
+ * How each of `route`'s old classes retires: the deploy keeps it only while
+ * its objects move into the model's class, between its two uploads, then
+ * deletes it (see `DurableObjectRetirement`).
  */
 const retiring = (
   modelName: string,
@@ -260,34 +261,20 @@ const retiring = (
   legacy: ReadonlyArray<LegacyClass>,
   timeoutSeconds: number | undefined,
   jurisdiction: DurableObjectJurisdiction | undefined,
-) =>
-  globalThis.__ALCHEMY_RUNTIME__
-    ? Effect.void
-    : Effect.gen(function* () {
-        const worker = yield* CloudflareWorker;
-        const data: RetiringDomainClass = {
-          route,
-          domainClass: domainClassName(modelName),
-          workflow: migrationWorkflowClass(jurisdiction),
-          ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
-        };
-        yield* worker.bind`${route}.Retiring`({
-          retiringClasses: legacy.map(({ className, binding, beforeVersions }) => ({
-            group: modelName,
-            className,
-            binding,
-            data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
-          })),
-        });
-      });
-
-/** For a plan: a route's old classes, and their retirement, are resources of its model. */
-const ownLegacy = (modelName: string, route: string, legacy: ReadonlyArray<LegacyClass>) =>
-  Effect.forEach(
-    [...legacy.map((each) => each.binding), `${route}.Retiring`],
-    (binding) => own("Model", modelName, binding),
-    { discard: true },
-  );
+): ReadonlyArray<RetiringClass> => {
+  const data = {
+    route,
+    domainClass: domainClassName(modelName),
+    workflow: migrationWorkflowClass(jurisdiction),
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+  } satisfies RetiringDomainClass;
+  return legacy.map(({ className, binding, beforeVersions }) => ({
+    group: modelName,
+    className,
+    binding,
+    data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
+  }));
+};
 
 /**
  * A saga's run objects, listed in their model's directory as they start, like
@@ -375,26 +362,15 @@ const cloudflareHost = (
         // Every kind of object is declared through here, so none is left
         // outside the jurisdiction or the location hint.
         declare: ({ modelName, legacyData }, name, impl, runs) =>
-          // For a plan: this object's class is a resource of the model, and
-          // what it runs is listed under the piece's own binding.
+          // What the object runs (a policy, a projection) is hosted by its class.
           Effect.andThen(
-            Effect.all(
-              [
-                own(
-                  "Model",
-                  modelName,
-                  oneClass === undefined ? named(modelName, name) : domainClassName(modelName),
+            runs === undefined
+              ? Effect.void
+              : hostedBy(
+                  runs.kind,
+                  runs.name,
+                  oneClass === undefined ? named(modelName, name) : className(modelName, name),
                 ),
-                runs === undefined
-                  ? Effect.void
-                  : hostedBy(
-                      runs.kind,
-                      runs.name,
-                      oneClass === undefined ? named(modelName, name) : className(modelName, name),
-                    ),
-              ],
-              { discard: true },
-            ),
             oneClass === undefined
               ? Effect.map(
                   declare(
@@ -409,15 +385,18 @@ const cloudflareHost = (
                   const route = className(modelName, name);
                   // The old classes stay declared while their objects move over.
                   const legacy = yield* legacyClasses(modelName, route, legacyData, name);
-                  yield* retiring(
-                    modelName,
+                  const namespace = yield* shared.object(
                     route,
+                    onCloudflare(impl),
                     legacy,
-                    backfillTimeoutSeconds,
-                    oneClass.jurisdiction,
+                    retiring(
+                      modelName,
+                      route,
+                      legacy,
+                      backfillTimeoutSeconds,
+                      oneClass.jurisdiction,
+                    ),
                   );
-                  yield* ownLegacy(modelName, route, legacy);
-                  const namespace = yield* shared.object(route, onCloudflare(impl), legacy);
                   return placed(namespace, placement);
                 }),
           ),
@@ -489,9 +468,10 @@ const cloudflareHost = (
         // waits until every one is complete. Reconciliation starts it and waits.
         backfill: ({ modelName }, plansOf) =>
           Effect.gen(function* () {
-            yield* own("Model", modelName, named(modelName, "DomainBackfill"));
             const backfill = yield* Workflow(
               named(modelName, "DomainBackfill"),
+              // Its steps' outputs name keys, in the errors a run reports.
+              { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
               Effect.succeed(
                 (params: {
                   readonly targets: ReadonlyArray<string>;
@@ -794,12 +774,11 @@ const sagaEngine = (
       return Effect.gen(function* () {
         const shared = yield* sharedOf(oneClass, saga.modelName);
         const legacy = yield* legacyClasses(saga.modelName, name, saga.legacyData, saga.legacyName);
-        yield* retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction);
-        yield* ownLegacy(saga.modelName, name, legacy);
         const namespace = yield* shared.object(
           name,
           listedRuns(oneClass, saga.modelName, saga.saga, cloudflareImpl),
           legacy,
+          retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction),
         );
         return placed(namespace, placement);
       });
@@ -857,8 +836,8 @@ export interface DurableObjectsOptions {
    * layout handles their ids, so it runs and stores its instances in the
    * jurisdiction too (`"fedramp"` for `"fedramp-high"`, which Cloudflare
    * Workflows don't have). A Worker has one per jurisdiction its models are
-   * in. The backfill Workflow carries the names of views, no ids or event
-   * data, and has no jurisdiction.
+   * in. The model's backfill Workflow, whose progress can name keys in the
+   * errors it reports, is in the jurisdiction too.
    *
    * Like a D1 database, R2 bucket or Queue declared with a jurisdiction, it is
    * enforced when deployed and not emulated in `alchemy dev`: local workerd

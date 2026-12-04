@@ -180,3 +180,29 @@ test(
   }),
   { tags, timeout: 240_000 },
 );
+
+test(
+  "a session deleted from outside its object is empty again, and is started again to be used",
+  Effect.gen(function* () {
+    const issue = IssueId.make("forgotten");
+    const reference = "QX-FORGOTTEN-2290";
+    yield* call(`ask/${issue}`, {
+      body: `Do not label anything. Ticket reference ${reference}. Reply with the single word ready.`,
+    });
+    expect(JSON.stringify((yield* session(issue)).items)).toContain(reference);
+
+    yield* call(`forget/${issue}`);
+    // Its object holds nothing for it: no transcript, and nobody it acts as.
+    expect(yield* session(issue)).toEqual({ status: "idle", queued: [], items: [] });
+    // Deleting it again does nothing.
+    yield* call(`forget/${issue}`);
+
+    // Started and asked again, it has only what it is told now.
+    const asked = (yield* call(`ask/${issue}`, {
+      body: "Do not label anything. Reply with the single word ready.",
+    })) as unknown as { readonly answer: string };
+    expect(asked.answer.toLowerCase()).toContain("ready");
+    expect(JSON.stringify((yield* session(issue)).items)).not.toContain(reference);
+  }),
+  { tags, timeout: 240_000 },
+);

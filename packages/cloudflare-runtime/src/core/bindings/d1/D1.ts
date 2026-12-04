@@ -86,9 +86,9 @@ export const D1Live = Layer.effect(
               }),
           },
           defer: Effect.gen(function* () {
-            // A candidate storage owner hosts the simulator even unbound, so
-            // it can serve other runtimes' databases (see `SharedStorage`).
-            if (!used && !(yield* SharedStorage.hosting)) return {};
+            // The storage host serves every runtime's databases (see
+            // `SharedStorage`).
+            if (!(yield* SharedStorage.hosts(used))) return {};
             const storageService = yield* makeStorageService;
             const d1Service: WorkerdConfig.Service = {
               name: SERVICE_D1,

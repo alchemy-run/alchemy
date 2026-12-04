@@ -683,6 +683,15 @@ export interface ServicePropsBase extends PlatformProps {
   deploymentStabilizationTimeout?: Duration.Input;
 
   /**
+   * Wait for the ECS deployment to reach `COMPLETED` (and target health to
+   * converge) before create and update return. Set `false` to return as soon
+   * as ECS accepts the create or update; the rollout continues on its own.
+   * Deletes still wait for the service to drain.
+   * @default true
+   */
+  waitForStableDeployment?: boolean;
+
+  /**
    * Deployment controller (`ECS`, `CODE_DEPLOY`, `EXTERNAL`). The controller
    * type is immutable — changing it replaces the service.
    */
@@ -2171,6 +2180,13 @@ const composeManagedIngress = (
             ],
           };
 
+    // ECS registers a service only with a target group a load balancer
+    // already forwards to, so record every listener and rule that forwards
+    // to each group; the service receives the group's ARN once they exist.
+    const attachments = new Map<string, Output.Output<string>[]>();
+    const attach = (tgKey: string, arn: Output.Output<string>) =>
+      attachments.set(tgKey, [...(attachments.get(tgKey) ?? []), arn]);
+
     // ── owned ALB + listeners ───────────────────────────────────────────
     let alb: LoadBalancer | undefined;
     const ownedListeners = new Map<number, Listener>();
@@ -2218,23 +2234,31 @@ const composeManagedIngress = (
                   messageBody: "Not Found",
                 },
               ];
-        ownedListeners.set(
-          spec.port,
-          yield* Listener(`Listener-${spec.port}`, {
-            loadBalancerArn: alb.loadBalancerArn as any,
-            port: spec.port,
-            protocol: spec.protocol.toUpperCase() as
-              | "HTTP"
-              | "HTTPS"
-              | "TCP"
-              | "UDP"
-              | "TCP_UDP"
-              | "TLS",
-            certificateArn:
-              spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
-            defaultActions,
-          }),
-        );
+        const listener = yield* Listener(`Listener-${spec.port}`, {
+          loadBalancerArn: alb.loadBalancerArn as any,
+          port: spec.port,
+          protocol: spec.protocol.toUpperCase() as
+            | "HTTP"
+            | "HTTPS"
+            | "TCP"
+            | "UDP"
+            | "TCP_UDP"
+            | "TLS",
+          certificateArn:
+            spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
+          defaultActions,
+        });
+        ownedListeners.set(spec.port, listener);
+        const defaultTgKey = conditionless
+          ? conditionless.action.type === "forward"
+            ? conditionless.action.tgKey
+            : undefined
+          : trueLike
+            ? "default|"
+            : undefined;
+        if (defaultTgKey !== undefined) {
+          attach(defaultTgKey, listener.listenerArn);
+        }
       }
     }
 
@@ -2280,13 +2304,16 @@ const composeManagedIngress = (
           ? r.listen
           : config.listener!;
       const priority = r.rule.priority ?? deriveRulePriority(`${namespacePrefix}/${ruleId}`);
-      yield* ListenerRule(ruleId, {
+      const listenerRule = yield* ListenerRule(ruleId, {
         listenerArn: ruleListener.listenerArn as any,
         priority,
         conditions,
         actions: [actionToListenerAction(r.action)],
         tags: props.tags,
       });
+      if (r.action.type === "forward") {
+        attach(r.action.tgKey, listenerRule.ruleArn);
+      }
     }
 
     // ── primary listener (attrs + URL derivation) ───────────────────────
@@ -2322,7 +2349,10 @@ const composeManagedIngress = (
       securityGroupId: managedSg?.groupId as unknown as string | undefined,
       domain: domain?.name,
       targets: [...tgSpecs.values()].map((spec) => ({
-        targetGroupArn: targetGroups.get(spec.key)!.targetGroupArn as unknown as string,
+        targetGroupArn: Output.all(
+          targetGroups.get(spec.key)!.targetGroupArn,
+          ...(attachments.get(spec.key) ?? []),
+        ).pipe(Output.map(([arn]) => arn)) as unknown as string,
         containerPort: spec.forwardPort,
         container: spec.container,
       })),
@@ -3531,18 +3561,21 @@ export const ServiceProvider = () =>
             if (!service?.serviceArn) {
               return yield* Effect.die(new Error("createService returned no service"));
             }
-            yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
-            const stable = yield* waitForServiceConvergence({
-              clusterArn,
-              serviceName,
-              expectedTaskDefinitionArn: task.taskDefinitionArn,
-              expectedDeploymentId: service.deployments?.find(
-                (deployment) => deployment.status === "PRIMARY",
-              )?.id,
-              mode: "stable",
-              timeout: news.deploymentStabilizationTimeout,
-            });
-            const stableService = stable.service!;
+            let stableService = service;
+            if (news.waitForStableDeployment !== false) {
+              yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
+              const stable = yield* waitForServiceConvergence({
+                clusterArn,
+                serviceName,
+                expectedTaskDefinitionArn: task.taskDefinitionArn,
+                expectedDeploymentId: service.deployments?.find(
+                  (deployment) => deployment.status === "PRIMARY",
+                )?.id,
+                mode: "stable",
+                timeout: news.deploymentStabilizationTimeout,
+              });
+              stableService = stable.service!;
+            }
             // Legacy inline ingress recorded in prior attrs (service itself
             // was missing — e.g. recreated) is stale now: reap it.
             yield* reapLegacyIngress({ output, session });
@@ -3608,18 +3641,21 @@ export const ServiceProvider = () =>
                 schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(12)]),
               }),
             );
-          yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
-          const stable = yield* waitForServiceConvergence({
-            clusterArn,
-            serviceName,
-            expectedTaskDefinitionArn: task.taskDefinitionArn,
-            expectedDeploymentId: updated.service?.deployments?.find(
-              (deployment) => deployment.status === "PRIMARY",
-            )?.id,
-            mode: "stable",
-            timeout: news.deploymentStabilizationTimeout,
-          });
-          const stableService = stable.service!;
+          let stableService = updated.service ?? observed;
+          if (news.waitForStableDeployment !== false) {
+            yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
+            const stable = yield* waitForServiceConvergence({
+              clusterArn,
+              serviceName,
+              expectedTaskDefinitionArn: task.taskDefinitionArn,
+              expectedDeploymentId: updated.service?.deployments?.find(
+                (deployment) => deployment.status === "PRIMARY",
+              )?.id,
+              mode: "stable",
+              timeout: news.deploymentStabilizationTimeout,
+            });
+            stableService = stable.service!;
+          }
 
           // Sync tags — diff observed service tags against desired.
           const observedTags = Object.fromEntries(
