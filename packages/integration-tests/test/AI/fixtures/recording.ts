@@ -3,6 +3,7 @@ import { grantsOf, makeHarness, type SessionGrants } from "@alchemy.run/ai/Harne
 import { granting } from "@alchemy.run/ai/Sandbox";
 import {
   callTool,
+  isToolGroup,
   isToolTag,
   type ToolHandler,
   type ToolSpec,
@@ -46,7 +47,14 @@ export const recording = () => {
         models: options.models.map((model) => model.modelName),
         tools: options.tools.map(toolName),
       });
-      for (const tool of options.tools) {
+      // A group stands for its tools, as on a real harness.
+      const flat = (tools: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
+        tools.flatMap((tool) =>
+          AI.isCodeMode(tool) || isToolGroup(tool)
+            ? flat(tool.tools as ReadonlyArray<unknown>)
+            : [tool],
+        );
+      for (const tool of flat(options.tools)) {
         const { spec, handler } = tool as { spec?: ToolSpec; handler?: ToolHandler<ToolSpec> };
         if (spec !== undefined && handler !== undefined)
           tools.set(toolName(tool), { spec, handler });

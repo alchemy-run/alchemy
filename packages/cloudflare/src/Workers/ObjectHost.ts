@@ -4,8 +4,10 @@
  *
  * @module
  */
+import type { HttpEffect } from "alchemy/HttpEffect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import {
+  ATTACHMENT_HEADER,
   type DeclareOptions,
   type Namespace,
   type ObjectImpl,
@@ -13,10 +15,13 @@ import {
   ObjectState,
   type ObjectStateShape,
   type Stub,
+  TRANSIT_RETRY,
 } from "alchemy/Workers/ObjectHost";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type { HttpServerRequest } from "effect/http/HttpServerRequest";
-import type * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Headers from "effect/http/Headers";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -169,6 +174,55 @@ export const namespaceFromBinding = (
   return placeObjects(wrap(native), placement);
 };
 
+/** An object did not accept a WebSocket upgrade forwarded to it. */
+export class ObjectUpgradeFailed extends Data.TaggedError("ObjectUpgradeFailed")<{
+  readonly message: string;
+}> {}
+
+/**
+ * Forward a WebSocket upgrade (the current request) to the Durable Object
+ * `key` of `namespace`, carrying `attachment`. The header is set here,
+ * overwriting any a client sent, so the object can trust it.
+ */
+export const connectObject = (namespace: Namespace, key: string, attachment: string): HttpEffect =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const forwarded = request.modify({
+      headers: Headers.set(request.headers, ATTACHMENT_HEADER, attachment),
+    });
+    // Like every other call, ride out a deploy's rollout: an instance still
+    // running the previous script cannot upgrade, so retry until one does.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a stub's `fetch` fails with whatever the object threw; it becomes `ObjectUpgradeFailed` below
+    const response = yield* (namespace as DurableObjectHostNamespace)
+      .getByName(key)
+      .fetch(forwarded)
+      .pipe(
+        Effect.mapError((cause) => new ObjectUpgradeFailed({ message: String(cause) })),
+        Effect.filterOrFail(
+          (response) => response.status === 101,
+          (response) =>
+            new ObjectUpgradeFailed({
+              message: `The WebSocket upgrade answered ${response.status}`,
+            }),
+        ),
+        Effect.retry(TRANSIT_RETRY),
+        Effect.orDie,
+      );
+    // A fetched Response's headers are immutable; re-wrap the socket so
+    // middleware (CORS, cookies) can still add headers to the upgrade.
+    const body = response.body;
+    if (body._tag === "Raw" && body.body instanceof Response) {
+      const webSocket = (body.body as unknown as { readonly webSocket: unknown }).webSocket;
+      if (webSocket) {
+        return HttpServerResponse.raw(
+          new Response(null, { status: 101, webSocket } as ResponseInit),
+          { status: 101 },
+        );
+      }
+    }
+    return response;
+  });
+
 /** Options for {@link layerObjectHost}. */
 export interface ObjectHostOptions extends ObjectPlacement {}
 
@@ -214,6 +268,7 @@ export const layerObjectHost = (
             ? namespaceFromBinding(namespace, options)
             : undefined;
         },
+        connect: connectObject,
       });
     }),
   );

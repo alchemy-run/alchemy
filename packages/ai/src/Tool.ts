@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type { Checks, List, Provides } from "./Middleware.ts";
 import type { Sandbox, Sandboxes } from "./Sandbox.ts";
 
 const ToolTypeId = "~alchemy/AI/Tool" as const;
@@ -47,7 +48,23 @@ export interface ToolSpec {
    * @default "unsafe"
    */
   readonly replay?: "safe" | "unsafe";
+  /**
+   * Effect RPC middleware every call of the tool runs through, in list
+   * order: the first entry runs first, and what it provides (a
+   * `RequestContext` such as the current user) reaches later entries and
+   * the handler. An entry with a Layer where the process runs runs it; one
+   * without is answered by what the session was started as. A session of a
+   * process that mentions the tool must then be started `as` what the
+   * middleware provides. A middleware's failure reaches the model as the
+   * tool's error.
+   */
+  readonly middleware?: List;
 }
+
+/** What a tool's middleware provides its handler. */
+export type ProvidesOf<Spec extends ToolSpec> = Provides<Spec["middleware"]>;
+/** The middleware of a tool that checks something, and so needs a Layer. */
+export type ChecksOf<Spec extends ToolSpec> = Checks<Spec["middleware"]>;
 
 type SuccessOf<Spec extends ToolSpec> = Spec["success"]["Type"];
 type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
@@ -61,7 +78,7 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
  */
 export type ToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices>;
+) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices | ProvidesOf<Spec>>;
 
 /** A handler that uses the conversation's sandbox needs a harness that has sandboxes. */
 export type SandboxesFor<Uses> = [Uses] extends [never] ? never : Sandboxes;
@@ -72,14 +89,14 @@ export type ToolServices = ToolCall | RuntimeContext | Sandbox;
 /** A handler that leaves the conversation's sandbox alone. */
 export type PlainToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext>;
+) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext | ProvidesOf<Spec>>;
 
 /**
  * What `make` takes: the handler, or an Effect that builds it. A handler
  * returns an Effect or, when it needs none, the result itself. `Uses` is
  * what the handler's Effect requires, `R` what building it does.
  */
-export type ToolImpl<Spec extends ToolSpec, Uses extends ToolServices, R> =
+export type ToolImpl<Spec extends ToolSpec, Uses, R> =
   | ((
       parameters: Spec["parameters"]["Type"],
     ) => SuccessOf<Spec> | Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, Uses>)
@@ -122,7 +139,7 @@ export interface ToolClass<
    * A tool with nothing to build first passes the handler alone: an
    * `Effect.fn`, or a function that returns the result.
    */
-  make<Uses extends ToolServices = never, R = never>(
+  make<Uses extends ToolServices | ProvidesOf<Spec> = never, R = never>(
     impl: ToolImpl<Spec, Uses, R>,
   ): Layer.Layer<Self, never, ImplRequirements<Uses, R>>;
   make<R>(
@@ -173,17 +190,17 @@ export interface ToolConstructor {
     <const Name extends string, const Spec extends ToolSpec>(
       name: Name,
       spec: Spec,
-    ): ToolClass<Self, Name, Spec, Self>;
+    ): ToolClass<Self, Name, Spec, Self | ChecksOf<Spec>>;
     <const Name extends string, const Spec extends ToolSpec, R>(
       name: Name,
       spec: Spec,
       impl: Effect.Effect<PlainToolHandler<Spec>, never, R>,
-    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope>>;
+    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | ChecksOf<Spec>>;
     <const Name extends string, const Spec extends ToolSpec, R>(
       name: Name,
       spec: Spec,
       impl: Effect.Effect<ToolHandler<Spec>, never, R>,
-    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | Sandboxes>;
+    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | Sandboxes | ChecksOf<Spec>>;
   };
   <const Name extends string, const Spec extends ToolSpec>(
     name: Name,
@@ -313,6 +330,25 @@ export interface ToolConstructor {
  *     });
  *   }),
  * ) {}
+ * ```
+ *
+ * **Example:** A tool that acts for the session's user
+ * ```typescript
+ * // `Session` provides `Customer`; a session is started `as` one.
+ * export class Refund extends AI.Tool<Refund>()("refund", {
+ *   description: "Refund one of the customer's orders.",
+ *   parameters: Schema.Struct({ orderId: Schema.String }),
+ *   success: Schema.Struct({ refunded: Schema.String }),
+ *   middleware: [Session],
+ * }) {}
+ *
+ * export const RefundLive = Refund.make(
+ *   Effect.fn(function* ({ orderId }) {
+ *     const customer = yield* Customer;
+ *     yield* Effect.log(`refunding ${orderId} for ${customer}`);
+ *     return { refunded: orderId };
+ *   }),
+ * );
  * ```
  *
  * **Example:** A value, for a tool that uses nothing
@@ -552,11 +588,11 @@ export interface ToolTagClass<Self, Name extends string> extends Context.Service
    * yielded and returns the per-call handler; a handler that uses
    * `AI.Sandbox` makes the Layer require `AI.Sandboxes`.
    */
-  make<const Spec extends ToolSpec, R = never>(
+  make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
     impl: ToolImpl<Spec, ToolCall | RuntimeContext, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope>>;
-  make<const Spec extends ToolSpec, R = never>(
+  make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
     impl: ToolImpl<Spec, ToolServices, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope> | Sandboxes>;

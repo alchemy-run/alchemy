@@ -109,6 +109,15 @@ export interface SandboxHandle {
     unknown,
     RuntimeContext | Scope.Scope
   >;
+  /**
+   * The platform's own way to read and write a file, when it has one that
+   * moves bytes as they are. Without it, files travel through `exec` as
+   * base64, 30 KB a command.
+   */
+  readonly files?: {
+    read(path: string): Effect.Effect<Uint8Array, unknown, RuntimeContext>;
+    write(path: string, data: string | Uint8Array): Effect.Effect<unknown, unknown, RuntimeContext>;
+  };
 }
 
 /**
@@ -273,17 +282,29 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
             }),
           ),
     );
-  const readFile = (operation: string, path: string) =>
-    // A pipeline ends with its last command's status: a file that cannot be
-    // read is refused first, not read as empty.
-    Effect.map(
-      file(
-        operation,
-        path,
-        `[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; base64 <"$0" | tr -d '\\n'`,
+  /** A call to the handle's own files, failing as a tool expects. */
+  const own = <A>(operation: string, path: string, effect: Effect.Effect<A, unknown, any>) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SandboxError({ operation, code: "unknown", message: messageOf(cause), path }),
       ),
-      (text) => Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
-    );
+      // A harness runs this where the platform's runtime context is provided.
+    ) as unknown as Effect.Effect<A, SandboxError>;
+  const files = handle.files;
+  const readFile = (operation: string, path: string) =>
+    files !== undefined
+      ? own(operation, path, files.read(path))
+      : // A pipeline ends with its last command's status: a file that
+        // cannot be read is refused first, not read as empty.
+        Effect.map(
+          file(
+            operation,
+            path,
+            `[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; base64 <"$0" | tr -d '\\n'`,
+          ),
+          (text) => Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
+        );
   return {
     exec: (command, options) =>
       run("exec", typeof command === "string" ? command : (command as SandboxApi.Command), options),
@@ -291,18 +312,20 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
     readTextFile: (path) =>
       Effect.map(readFile("readTextFile", path), (bytes) => new TextDecoder().decode(bytes)),
     writeFile: (path, content) =>
-      Effect.gen(function* () {
-        const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-        yield* file("writeFile", path, `mkdir -p "$(dirname "$0")" && : >"$0"`);
-        for (let offset = 0; offset < bytes.length; offset += WRITE_BYTES) {
-          yield* file(
-            "writeFile",
-            path,
-            `printf %s "$1" | base64 -d >>"$0"`,
-            toBase64(bytes.subarray(offset, offset + WRITE_BYTES)),
-          );
-        }
-      }),
+      files !== undefined
+        ? Effect.asVoid(own("writeFile", path, files.write(path, content)))
+        : Effect.gen(function* () {
+            const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+            yield* file("writeFile", path, `mkdir -p "$(dirname "$0")" && : >"$0"`);
+            for (let offset = 0; offset < bytes.length; offset += WRITE_BYTES) {
+              yield* file(
+                "writeFile",
+                path,
+                `printf %s "$1" | base64 -d >>"$0"`,
+                toBase64(bytes.subarray(offset, offset + WRITE_BYTES)),
+              );
+            }
+          }),
   };
 };
 
