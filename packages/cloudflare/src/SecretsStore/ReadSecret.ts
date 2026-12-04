@@ -8,8 +8,7 @@ import type { Secret } from "./Secret.ts";
 
 /**
  * Bind a {@link Secret} to a Worker and obtain the Effect-native secret
- * client. The client is itself an `Effect` that resolves to the secret's
- * current value.
+ * client. `get()` reads the secret's current value.
  *
  * `ReadSecret` is a single identifier that is simultaneously the binding's
  * Context tag, its type, and the callable —
@@ -18,7 +17,7 @@ import type { Secret } from "./Secret.ts";
  * **Example:** Reading a secret at runtime
  * ```typescript
  * const apiKey = yield* Cloudflare.SecretsStore.ReadSecret(ApiKey);
- * const value = yield* apiKey;
+ * const value = yield* apiKey.get();
  * ```
  *
  * @binding
@@ -39,16 +38,10 @@ export class SecretError extends Data.TaggedError("SecretError")<{
 }> {}
 
 /**
- * A bound secret. The client itself is an `Effect` that resolves to the
- * secret's current value, so you can `yield* apiKey` directly. Use `.get()`
- * for the same thing as a callable, or `.raw` for the underlying
+ * A bound secret. `get()` reads its current value; `raw` is the underlying
  * `SecretsStoreSecret` binding.
  */
-export interface ReadSecretClient extends Effect.Effect<
-  Redacted.Redacted<string>,
-  SecretError,
-  RuntimeContext
-> {
+export interface ReadSecretClient {
   /**
    * Effect that resolves to the raw Cloudflare `SecretsStoreSecret` binding.
    */

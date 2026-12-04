@@ -3,6 +3,7 @@ import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Pi from "@alchemy.run/pi";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Binding from "alchemy/Binding";
 import {
   CapabilityGraph,
   makeCapabilityGraph,
@@ -12,6 +13,7 @@ import {
   recordAcquisition,
 } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { LanguageModel } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -518,6 +520,87 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     }),
   );
 
+  it.effect("a mentioned binding is given to the sandbox of the process's sessions", () =>
+    Effect.suspend(() => {
+      /** A binding a sandbox's own programs use: it gives them an environment. */
+      interface Reach extends Binding.Service<
+        Reach,
+        "Test.Reach",
+        (name: string) => Effect.Effect<SandboxGrantable>
+      > {}
+      const Reach = Binding.Service<Reach>("Test.Reach");
+      let read = 0;
+      const ReachLive = Layer.succeed(Reach, (name: string) =>
+        Effect.succeed({
+          [SandboxGrantTypeId]: {
+            mention: Effect.succeed(`\`reach ${name}\``),
+            // A credential that is new each time it is read. A variable the
+            // bindings share is the binding's to combine: each adds to `REACHES`.
+            sandbox: (env: Readonly<Record<string, string>>) =>
+              Effect.sync(() => ({
+                env: {
+                  ...env,
+                  [`REACH_${name.toUpperCase()}`]:
+                    env[`REACH_${name.toUpperCase()}`] ?? `token-${++read}`,
+                  REACHES: [env.REACHES, name].filter(Boolean).join(","),
+                },
+              })),
+          },
+        }),
+      );
+
+      class Shipping extends (AI.Process<Shipping>()("Shipping", { description: "Ship it." })`
+        Ship with ${Reach("api")} and ${Reach("web")}.
+      `) {}
+      class Talking extends (AI.Process<Talking>()("Talking", { description: "Talk." })`
+        Answer in one sentence.
+      `) {}
+
+      const harness = recording();
+      /** A sandbox that reports the environment each command ran with. */
+      const ran: Array<Record<string, string> | undefined> = [];
+      const sandbox = {
+        exec: (_command: string | ReadonlyArray<string>, options?: AI.ExecOptions) =>
+          Effect.sync(() => {
+            ran.push(options?.env);
+            return { exitCode: 0, stdout: "", stderr: "" };
+          }),
+      } as unknown as AI.Sandbox["Service"];
+
+      return Effect.gen(function* () {
+        const shipping = yield* Shipping;
+        yield* Talking;
+        yield* shipping.get("a").prompt("Go");
+
+        // The model reads what each binding lets the sandbox do.
+        expect(harness.sessions.get("Shipping/a")!.instructions).toBe(
+          "Ship with `reach api` and `reach web`.",
+        );
+
+        // Every command of the session's sandbox runs with what both gave, in the order they are mentioned.
+        const granted = harness.sandboxOf("Shipping/a", sandbox);
+        yield* granted.exec("git push");
+        expect(ran[0]).toEqual({ REACH_API: "token-1", REACH_WEB: "token-2", REACHES: "api,web" });
+        // Each is read again for the next command, on top of what the command sets.
+        yield* granted.exec("git push", { env: { REACH_API: "mine", REACHES: "cli" } });
+        expect(ran[1]).toEqual({ REACH_API: "mine", REACH_WEB: "token-3", REACHES: "cli,api,web" });
+
+        // A process that mentions no binding gives its sandbox nothing.
+        expect(harness.sandboxOf("Talking/a", sandbox)).toBe(sandbox);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            harness.layer,
+            AI.DefaultModel(Smart),
+            RuntimeContext.phantom,
+            ReachLive,
+            Layer.succeed(AI.Sandboxes, undefined as never),
+          ).pipe(Layer.provideMerge(ModelsLive)),
+        ),
+      );
+    }),
+  );
+
   it.effect("a session that acts as nobody needs no start", () =>
     Effect.suspend(() => {
       class Chat extends (AI.Process<Chat>()("Chat", { description: "Talk." })`
@@ -613,7 +696,7 @@ describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"]
           database.close();
           return JSON.stringify(rows);
         });
-        expectDeleted(yield* deleting(Pi.SqliteFile(file), read));
+        expectDeleted(yield* deleting(Pi.SqliteFileStorage(file), read));
         // Pi's own tables, which the harness made and read back through the same connection.
         expect(yield* read).toContain("pi_conversations");
       }).pipe(Effect.scoped, Effect.provide(PlatformServices)),

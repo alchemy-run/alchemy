@@ -49,6 +49,7 @@ import * as Internet from "../../globals/Internet.ts";
 import * as Storage from "../../globals/Storage.ts";
 import * as Paths from "../../internal/Paths.ts";
 import * as Plugin from "../../Plugin.ts";
+import * as SharedStorage from "../../registry/SharedStorage.ts";
 import * as Runtime from "../../Runtime.ts";
 import * as RuntimeServices from "../../RuntimeServices.ts";
 import * as Workerd from "../../workerd/Workerd.ts";
@@ -253,12 +254,11 @@ const modules = [{ name: "main.js", type: "ESModule", content: TEST_SCRIPT }] as
 // Raw binding to the `stream` service's default entrypoint, used to send
 // control operations (fake timers, storage inspection) to the `StreamObject`
 // Durable Object. The plugin doesn't export a hook for this; the designator
-// is constructed directly, relying on the `STREAM` binding to make the
-// services exist.
-const controlBinding = Effect.succeed({
-  name: "CONTROL",
-  service: { name: Stream.SERVICE_STREAM },
-});
+// is constructed directly and routed to the storage owner like the `STREAM`
+// binding.
+const controlBinding = SharedStorage.route({ name: Stream.SERVICE_STREAM }).pipe(
+  Effect.map((service) => ({ name: "CONTROL", service })),
+);
 
 const makeStreamWorker = (name: string) =>
   startTestWorker({
