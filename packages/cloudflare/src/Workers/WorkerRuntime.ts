@@ -4,7 +4,7 @@ import { runInBackground } from "alchemy/Workers/EventLifetime";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { fromCloudflareFetcher, type Fetcher } from "../Fetcher.ts";
+import type { Fetcher } from "../Fetcher.ts";
 import { resolveAccessContext, type WorkerExecutionContextAccess } from "./WorkerAccess.ts";
 
 export const WorkerTypeId = "Cloudflare.Worker";

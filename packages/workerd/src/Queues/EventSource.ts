@@ -1,5 +1,4 @@
 import * as Namespace from "alchemy/Namespace";
-import * as Output from "alchemy/Output";
 import * as DurationUtil from "alchemy/Util/Duration";
 import { listenQueue, type QueueMessage } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";

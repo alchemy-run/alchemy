@@ -144,7 +144,8 @@ export const EcsPool = (
                 }),
               )
             : Effect.isEffect(options.network)
-              ? yield* options.network
+              ? // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a network declared in the Stack, which provides what it needs
+                yield* options.network
               : options.network;
         const vpcId = network.vpcId as Input<EC2.VpcId>;
         const nodes = yield* EC2.SecurityGroup(`${id}NodesGroup`, {

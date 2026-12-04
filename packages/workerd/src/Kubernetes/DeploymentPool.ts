@@ -10,7 +10,9 @@ import type { Providers } from "../Providers.ts";
 
 export interface DeploymentPoolOptions extends PoolSettings {
   /** The Kubernetes cluster the pods run on. */
-  cluster: Kubernetes.ClusterLike | Effect.Effect<Input<Kubernetes.ClusterLike>, never, any>;
+  cluster:
+    | Kubernetes.ClusterLike
+    | Effect.Effect<Input<Kubernetes.ClusterLike>, never, Kubernetes.Providers>;
   /** @default "default" */
   namespace?: string;
   /**
@@ -98,9 +100,10 @@ export const DeploymentPool = (
   options: DeploymentPoolOptions,
 ): Layer.Layer<PoolHost, never, Stack | Providers | ClusterBucket | Kubernetes.Providers> => {
   const namespace = options.namespace ?? "default";
-  const cluster = Effect.isEffect(options.cluster)
-    ? (options.cluster as Effect.Effect<Kubernetes.ClusterLike>)
-    : Effect.succeed(options.cluster);
+  const cluster: Effect.Effect<Kubernetes.ClusterLike, never, Kubernetes.Providers> =
+    Effect.isEffect(options.cluster)
+      ? Effect.map(options.cluster, (resolved) => resolved as Kubernetes.ClusterLike)
+      : Effect.succeed(options.cluster);
   return makePoolLayer<Providers | Kubernetes.Providers, { readonly service: string }>({
     label: "WorkerdKubernetes.DeploymentPool",
     id,

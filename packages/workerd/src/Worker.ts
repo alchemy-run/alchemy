@@ -254,7 +254,7 @@ const hostDeclared = (worker: Worker) =>
 const createRuntimeContext = (id: string): WorkerdRuntimeContext => {
   const base = makeWorkerRuntimeContext(id);
   let own: HostOnPool | undefined;
-  const serve = base.serve!;
+  const serve = base.serve!.bind(base);
   return Object.assign(base, {
     // A Worker that only hosts Durable Objects has no handlers, and still
     // has to be hosted: `serve` is where that happens.

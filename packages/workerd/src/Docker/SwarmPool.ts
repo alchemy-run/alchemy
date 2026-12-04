@@ -30,7 +30,9 @@ export interface SwarmPoolOptions extends PoolSettings {
    * `WorkerdDocker.VersityBucket`, whose network the nodes join.
    * @default an overlay network of the pool's own
    */
-  network?: { name: Input<string> } | Effect.Effect<{ name: Input<string> }, never, any>;
+  network?:
+    | { name: Input<string> }
+    | Effect.Effect<{ name: Input<string> }, never, Docker.Providers>;
   /**
    * The Docker engine to build the node image and run the nodes on: a
    * context name, a `Docker.Context`, or a `Docker.Swarm`.

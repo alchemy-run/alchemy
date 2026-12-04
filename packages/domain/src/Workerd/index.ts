@@ -35,7 +35,6 @@ export type { Retention } from "../DurableObjects.ts";
  * header, overwriting any a client sent, so the instance can trust it.
  */
 const connectTo = (namespace: Namespace, key: string, subscription: Subscription): HttpEffect =>
-  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- erases RuntimeContext, which the caller's runtime provides at call time
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;
     const forwarded = request.modify({
@@ -159,7 +158,6 @@ export const layerDurableObjects = (
       // execution is one Durable Object, its journal in that object's SQLite.
       const engine = makeDurableObjectEngine({
         declare: (cls, impl) =>
-          // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- an instance runs with its Durable Object state, which the host provides
           objects.declare(cls, Effect.flatten(impl) as unknown as ObjectImpl) as never,
         state: DurableObjectState,
       });

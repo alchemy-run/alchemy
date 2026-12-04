@@ -1,5 +1,3 @@
-import type { Json } from "effect/Schema";
-
 /**
  * A binding in a Worker's `env`, as workerd's own configuration has it.
  * Capabilities record these on their host Worker; the pool the Worker runs

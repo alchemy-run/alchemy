@@ -22,7 +22,9 @@ export interface VersityBucketProps {
    * reach it: a `Docker.Network`, or `{ name }` of one.
    * @default an overlay network of the bucket's own
    */
-  network?: { name: Input<string> } | Effect.Effect<{ name: Input<string> }, never, any>;
+  network?:
+    | { name: Input<string> }
+    | Effect.Effect<{ name: Input<string> }, never, Docker.Providers>;
   /**
    * The Docker engine the store runs on: a context name, a
    * `Docker.Context`, or a `Docker.Swarm`.

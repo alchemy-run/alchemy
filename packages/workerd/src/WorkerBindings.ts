@@ -8,6 +8,7 @@ import type * as Redacted from "effect/Redacted";
 import type { Database } from "./D1/Database.ts";
 import type { DurableObjectLike } from "./DurableObject.ts";
 import type { Namespace } from "./KV/Namespace.ts";
+import type { Providers } from "./Providers.ts";
 import type { Queue } from "./Queues/Queue.ts";
 import type { Bucket } from "./R2/Bucket.ts";
 import type { Worker } from "./Worker.ts";
@@ -26,7 +27,7 @@ export type WorkerBindingResource =
 /** A declaration in a plain Worker's `env`: the resource, or an Effect of it. */
 export type WorkerBindingDeclaration =
   | WorkerBindingResource
-  | Effect.Effect<WorkerBindingResource, any, any>;
+  | Effect.Effect<WorkerBindingResource, never, Providers>;
 
 /** The declarations of a plain Worker's `env`, by the name its module reads. */
 export type WorkerBindingProps = { [name in string]: WorkerBindingDeclaration };
@@ -171,8 +172,7 @@ export const bindWorkerBindings = (worker: Worker, bindings: WorkerBindingProps 
     ([name, entry]) =>
       Effect.gen(function* () {
         const value = isYieldableEffectLike(entry)
-          ? // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a declaration, resolved where the Worker is declared
-            yield* entry as Effect.Effect<WorkerBindingResource>
+          ? yield* entry as Effect.Effect<WorkerBindingResource, never, Providers>
           : entry;
         const binding = yield* bindingOf(worker, name, value);
         yield* worker.bind(`Binding(${name})`, { bindings: [binding as WorkerBinding] });

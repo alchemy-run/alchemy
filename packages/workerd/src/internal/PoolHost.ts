@@ -163,8 +163,8 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
       const stopTimeout = options.settings.stopTimeout ?? 8;
 
       /** Place `worker` on the pool, bind where it is onto it, and declare the pool. */
-      const deploy = (worker: Worker) =>
-        Effect.gen(function* () {
+      const deploy = (worker: Worker) => {
+        const program = Effect.gen(function* () {
           const props = (worker.Props ?? {}) as { name?: string; port?: number };
           const workerName = props.name ?? (yield* stackDnsLabel(worker.LogicalId));
           const socket = {
@@ -274,8 +274,10 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
               Output.map(migratedDatabases),
             ) as unknown as DatabaseMigrationsTarget[],
           });
-          // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the file system and path services are the Stack's own, which `context` carries
-        }).pipe(Effect.provide(context), Effect.orDie) as Effect.Effect<void>;
+        });
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the file system and path services are the Stack's own, which `context` carries
+        return program.pipe(Effect.provide(context), Effect.orDie) as Effect.Effect<void>;
+      };
 
       // The generic `Self` is the runtime whose Construction phase is
       // running. When it is a Worker, the pool was provided to that
@@ -463,7 +465,7 @@ const bundleProgram = Effect.fn(function* (
           const file = (name: string) =>
             fs
               .readFileString(path.resolve(worker.assets!.directory, name))
-              .pipe(Effect.catch(() => Effect.succeed(undefined)));
+              .pipe(Effect.orElseSucceed(() => undefined));
           assets = {
             directory: `/app/${relative}`,
             config: {

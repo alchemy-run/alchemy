@@ -39,7 +39,6 @@ export const listenQueue = Effect.fn(function* <Body, Req>(
       const name = yield* queueName;
       if (batch.queue !== name) return;
 
-      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- handlers are user programs; failures retry the batch and their requirements are the Worker's
       yield* process(Stream.fromIterable(batch.messages)).pipe(
         Effect.tap(() =>
           Effect.sync(() => {

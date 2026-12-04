@@ -13,7 +13,9 @@ export const DEFAULT_VERSITY_IMAGE = "docker.io/versity/versitygw:v1.11.0";
 
 export interface VersityBucketProps {
   /** The Kubernetes cluster the store runs on. */
-  cluster: Kubernetes.ClusterLike | Effect.Effect<Input<Kubernetes.ClusterLike>, never, any>;
+  cluster:
+    | Kubernetes.ClusterLike
+    | Effect.Effect<Input<Kubernetes.ClusterLike>, never, Kubernetes.Providers>;
   /** @default "default" */
   namespace?: string;
   /**
