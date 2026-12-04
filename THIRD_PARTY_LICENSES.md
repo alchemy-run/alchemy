@@ -120,6 +120,25 @@ The D1 simulator contains a TypeScript port of SQLite shell quoting logic.
 SQLite's deliverable source code, including its command-line interface, has
 been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>.
 
+## Lucide
+
+The icon drawings in
+`packages/dashboard/src/internal/ResourceType/Icons.generated.ts` are copied
+from `lucide-react` 0.577.0.
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part
+of Feather (MIT). All other copyright (c) for Lucide are held by Lucide
+Contributors 2026.
+
+The Lucide drawings are provided under the ISC license reproduced in the
+node-sanitize-filename section above, and the Feather portions under the MIT
+License reproduced in the Astro section above (Copyright (c) 2013-2026 Cole
+Bemis).
+
+The page that `@alchemy.run/dashboard` publishes in `lib/ui` also bundles
+`@dagrejs/dagre` (MIT), `effect` (MIT) and `lucide` (ISC). Its build writes
+their license and notice files to `lib/ui/THIRD-PARTY-NOTICES.txt`.
+
 ## Upstream source references
 
 - Astro: [`a2240c43830e29c1d85667f4c610655d6b10253f`](https://github.com/withastro/astro/tree/a2240c43830e29c1d85667f4c610655d6b10253f)
@@ -132,6 +151,7 @@ been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>
 - node-sanitize-filename: <https://github.com/parshap/node-sanitize-filename>
 - node-ignore: <https://github.com/kaelzhang/node-ignore>
 - SQLite: <https://github.com/sqlite/sqlite>
+- Lucide: <https://github.com/lucide-icons/lucide>
 
 The first-class `submodules/` checkouts (distilled, floci) are separate works
 governed by the license files in their respective repositories. This notice covers code copied

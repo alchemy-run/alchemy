@@ -34,5 +34,7 @@ export default defineConfig({
     "packages/integration-tests/test/Docker/dockerfile-conformance/cases/**",
     "packages/integration-tests/test/Docker/dockerfile-conformance/cases.json",
     "packages/integration-tests/test/Docker/dockerfile-conformance/words/**",
+    // One resource type or icon per line; written by scripts/resource-types/generate.ts.
+    "packages/dashboard/src/internal/ResourceType/*.generated.ts",
   ],
 } satisfies OxfmtConfig);

@@ -1,0 +1,18 @@
+{
+  // The page, the dev server's mock store, the tests and the resource type scripts.
+  "extends": "../../tsconfig.base.json",
+  "include": ["ui", "dev", "test", "scripts/resource-types", "vite.config.ts", "vitest.config.ts"],
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    // Vite and Vitest run this code, in Node and in the browser.
+    "types": ["node", "vite/client"],
+    // This project never emits, and it imports ../src/*.ts relatively.
+    "rewriteRelativeImportExtensions": false
+  },
+  "references": [{ "path": "./tsconfig.json" }, { "path": "../cloudflare/tsconfig.json" }]
+}

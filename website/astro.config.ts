@@ -473,6 +473,7 @@ export default defineConfig({
                   label: "Custom State Store",
                   link: "/state-store/custom-state-store",
                 },
+                { label: "Dashboard", link: "/state-store/dashboard" },
               ],
             },
             {
