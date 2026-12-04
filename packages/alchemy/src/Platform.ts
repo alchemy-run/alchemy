@@ -51,12 +51,14 @@ import { effectClass } from "./Util/effect.ts";
 
 export interface PlatformProps {
   /**
-   * Bundle `main` as written, instead of wrapping the program in a generated
-   * entry. The program still declares the resource's bindings and hosted
-   * classes, but the hand-written `main` must export the entrypoint and every
-   * hosted class itself, through the platform's bridge factories (for a
+   * Use `main` as the program's entry, instead of generating one around the
+   * Effect implementation.
+   *
+   * When the resource also has an implementation, it still declares the
+   * bindings and hosted classes, but `main` must export the entrypoint and
+   * every hosted class itself, through the platform's bridge factories (for a
    * Cloudflare Worker, `makeWorkerBridge` and `makeDurableObjectBridge` from
-   * `@alchemy.run/cloudflare/Bridge`). Use it when the entry must export
+   * `@alchemy.run/cloudflare/Bridge`). Use that when the entry must export
    * something a generated entry can't, such as a third-party class.
    *
    * Set automatically on a resource declared without an implementation.
