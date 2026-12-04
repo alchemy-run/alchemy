@@ -41,7 +41,9 @@ const key = yield* Convex.PreviewDeployKey("Previews", { project });
 
 Use it with the Convex CLI:
 
-<PackageManagers script={`CONVEX_DEPLOY_KEY=... {run} convex deploy --preview-create my-branch`} />
+<PackageManagers script={`CONVEX_DEPLOY_KEY=... {run} convex deploy --preview-name my-branch`} />
+
+`--preview-name` creates the preview on the first push, and later pushes reuse it and its data. `--preview-create` deletes the preview of that name and creates an empty one, so use it only to start over.
 
 ## Adopt a key
 
