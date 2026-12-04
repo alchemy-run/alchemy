@@ -9,7 +9,6 @@ import type {
   ContainerProcess,
 } from "@alchemy.run/cloudflare/Containers/ContainerClient";
 import type {
-  ContainerSnapshotsOptions,
   ContainerWorkspaceOptions,
   PersistentContainer,
   PersistentContainerStartOptions,
@@ -20,6 +19,7 @@ import {
   declareHostClass,
   type DurableObjectHostImpl,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
+import { sandboxGatewayRoute } from "@alchemy.run/cloudflare/Workers/SandboxGateway";
 import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
@@ -39,7 +39,9 @@ export interface SandboxesOptions {
   readonly instance?: PersistentContainerStartOptions["instance"];
   /**
    * Whether a sandbox reaches the internet. A sandbox without it reaches
-   * nothing: a request it makes hangs.
+   * only the gateway of its Worker (`Cloudflare.Workers.SandboxGateway`),
+   * over HTTPS; with no gateway it reaches nothing. Any other request it
+   * makes hangs.
    * @default true
    */
   readonly enableInternet?: boolean;
@@ -111,6 +113,23 @@ interface SandboxObject {
 
 const decoder = new TextDecoder();
 
+/** Where Cloudflare puts the CA that signs what an HTTPS intercept answers with. */
+const INTERCEPT_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+
+/**
+ * What makes a command trust that CA, whatever the image has installed:
+ * OpenSSL and curl, git, Node and Python each read their own variable. Set
+ * only for a sandbox with no internet, where an intercept answers every
+ * request that is answered at all.
+ */
+const TRUST_INTERCEPT_CA = {
+  SSL_CERT_FILE: INTERCEPT_CA,
+  CURL_CA_BUNDLE: INTERCEPT_CA,
+  GIT_SSL_CAINFO: INTERCEPT_CA,
+  NODE_EXTRA_CA_CERTS: INTERCEPT_CA,
+  REQUESTS_CA_BUNDLE: INTERCEPT_CA,
+};
+
 const toBase64 = (bytes: Uint8Array) => {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -141,32 +160,40 @@ const sandboxObject = (
   Effect.gen(function* () {
     // Binds the container to this class. It starts with the first command.
     const container: ContainerClient = yield* base;
-    const snapshots: ContainerSnapshotsOptions = {
-      start: {
-        instance: options.instance ?? "lite",
-        enableInternet: options.enableInternet ?? true,
-        ...(options.env === undefined ? {} : { env: { ...options.env } }),
-      },
-      ...(options.idleTimeout === undefined ? {} : { idleTimeout: options.idleTimeout }),
-      ...(options.snapshot === false
-        ? { snapshot: false }
-        : options.snapshot?.after === undefined
-          ? {}
-          : { after: options.snapshot.after }),
-      ...(options.workspace === undefined
-        ? {}
-        : {
-            workspace:
-              typeof options.workspace === "string"
-                ? { directory: options.workspace }
-                : options.workspace,
-          }),
-    };
     /** Whether anything outlives the container. */
     const kept = options.snapshot !== false || options.workspace !== undefined;
 
     return Effect.gen(function* () {
-      const sandbox: PersistentContainer = yield* container.snapshots(snapshots);
+      // A sandbox with no internet still reaches its Worker's gateway: requests
+      // to the gateway's host leave through the Worker's binding to it.
+      const gateway = options.enableInternet === false ? yield* sandboxGatewayRoute : undefined;
+      const trust = gateway === undefined ? {} : TRUST_INTERCEPT_CA;
+      const sandbox: PersistentContainer = yield* container.snapshots({
+        start: {
+          instance: options.instance ?? "lite",
+          enableInternet: options.enableInternet ?? true,
+          ...(options.env === undefined && gateway === undefined
+            ? {}
+            : { env: { ...trust, ...options.env } }),
+        },
+        ...(gateway === undefined
+          ? {}
+          : { beforeStart: container.interceptOutboundHttps(gateway.host, gateway.fetcher) }),
+        ...(options.idleTimeout === undefined ? {} : { idleTimeout: options.idleTimeout }),
+        ...(options.snapshot === false
+          ? { snapshot: false }
+          : options.snapshot?.after === undefined
+            ? {}
+            : { after: options.snapshot.after }),
+        ...(options.workspace === undefined
+          ? {}
+          : {
+              workspace:
+                typeof options.workspace === "string"
+                  ? { directory: options.workspace }
+                  : options.workspace,
+            }),
+      });
       /** The commands `start` left running, by the id this instance gave them. */
       const started = new Map<number, Pick<ContainerProcess, "kill">>();
       let next = 0;
@@ -174,7 +201,9 @@ const sandboxObject = (
       const run = (command: SandboxApi.Command, options: WireOptions | undefined) =>
         sandbox.exec(argv(command), {
           ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
-          ...(options?.env === undefined ? {} : { env: options.env }),
+          ...(options?.env === undefined && gateway === undefined
+            ? {}
+            : { env: { ...trust, ...options?.env } }),
         });
 
       return {
@@ -339,6 +368,23 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
  *   enableInternet: false,
  *   idleTimeout: "30 minutes",
  * });
+ * ```
+ *
+ * With `Cloudflare.Workers.SandboxGateway` beneath it, a sandbox with no
+ * network still reaches that gateway, and so the bindings a process was
+ * granted. Each command trusts the certificate Cloudflare answers with, so
+ * the image needs nothing installed.
+ *
+ * **Example:** A sandbox that reaches its gateway and nothing else
+ * ```typescript
+ * export const SandboxLive = Layer.mergeAll(
+ *   AICloudflare.Sandboxes(Base, { enableInternet: false }),
+ *   GitHub.PushRepositoryHttp,
+ * ).pipe(
+ *   Layer.provide(
+ *     Gateway.only(GitHub.PushRepository).pipe(Layer.provide(Cloudflare.Workers.SandboxGateway)),
+ *   ),
+ * );
  * ```
  *
  * ### Keeping files
