@@ -38,12 +38,6 @@ let baseUrl = "";
 let rust: RustTarget;
 let joinable: { endpoint: string; token: Redacted.Redacted<string> };
 
-/** The conformance stack, as another stack references it. */
-class ControlPlaneStack extends Alchemy.Stack<
-  ControlPlaneStack,
-  { endpoint: string; token: Redacted.Redacted<string> }
->()(sharedStack.name) {}
-
 // A Rust Durable Object on a pool of its own, reading a secret of the
 // stack's besides the control plane's token, and run as a service account
 // of the stack's own when `named` is set.
@@ -165,13 +159,14 @@ describe.skipIf(!!process.env.FAST)(
     );
 
     test(
-      "another stack joins by reading the control plane stack's endpoint and token",
+      "another stack joins by referencing the control plane's namespace and token",
       Effect.gen(function* () {
         // The app's stack declares none of the control plane's resources: it
-        // reads them from the control plane stack's outputs, and creates its
-        // namespace with the token it read.
+        // references the two that hold the endpoint and the token, and
+        // creates its namespace with them.
         const app = Core.scratchStack(testOptions, "RivetGcpJoin", import.meta.url);
         yield* app.destroy();
+        const from = { stack: sharedStack.name };
         const joined = yield* app.deploy(
           Effect.gen(function* () {
             const cluster = yield* Rivet.Cluster;
@@ -180,8 +175,12 @@ describe.skipIf(!!process.env.FAST)(
             Effect.provide(
               Layer.unwrap(
                 Effect.gen(function* () {
-                  const { endpoint, token } = yield* ControlPlaneStack;
-                  return Rivet.ControlPlane("Joined", { endpoint, token });
+                  const namespace = yield* Rivet.Namespace.ref("RivetNamespace", from);
+                  const token = yield* Alchemy.Random.ref("RivetAdminToken", from);
+                  return Rivet.ControlPlane("Joined", {
+                    endpoint: namespace.endpoint,
+                    token: token.text,
+                  });
                 }),
               ),
             ),

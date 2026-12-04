@@ -82,19 +82,20 @@ network: RivetGCP.Network(GCP.Compute.Subnetwork.lookup({ subnetworkName: "rivet
 
 ## Deploy the control plane on its own
 
-The identity that deploys a `ComputeEngineControlPlane` manages its instances, disks, bucket, firewall rules, connector and proxy. Keep those rights away from the identity that deploys your app: give the control plane a project and a stack of its own, and have the app join it with a stack reference, as [Tokens and networks](/rivet/tokens-and-networks#keep-app-deploys-away-from-the-control-plane) shows.
+The identity that deploys a `ComputeEngineControlPlane` manages its instances, disks, bucket, firewall rules, connector and proxy. Keep those rights away from the identity that deploys your app: give the control plane a project and a stack of its own, and have the app reference its namespace and token, as [Tokens and networks](/rivet/tokens-and-networks#keep-app-deploys-away-from-the-control-plane) shows.
 
-A stack reference is read from the deploy's own state store, so both stacks keep their state in one bucket. Name it in both stacks:
+A reference is read from the deploy's own state store, so both stacks keep their state in one bucket. Name it in both stacks:
 
-```typescript title="control-plane/src/Stack.ts"
-export default RivetControlPlane.make(
+```typescript title="control-plane/alchemy.run.ts"
+export default Alchemy.Stack(
+  "RivetControlPlane",
   {
     providers: Layer.mergeAll(GCP.providers(), Rivet.providers()),
     state: GCP.state({ bucketName: "alchemy-state-acme-rivet" }),
   },
   Effect.gen(function* () {
     const cluster = yield* Rivet.Cluster;
-    return { endpoint: cluster.endpoint, token: cluster.token };
+    return { endpoint: cluster.endpoint };
   }).pipe(Effect.provide(RivetGCP.ComputeEngineControlPlane("Rivet"))),
 );
 ```
@@ -112,9 +113,9 @@ export default Alchemy.Stack(
 );
 ```
 
-Grant the app deploy's identity `roles/storage.objectUser` on that bucket, and roles in the app's project. It holds no role over the control plane's resources: roles like `roles/run.admin` in the app's project don't reach the proxy or the engines' service account, because those live in another project.
+The app deploy's identity holds roles in the app's project and on that bucket, and no role over the control plane's resources: roles like `roles/run.admin` in the app's project don't reach the proxy or the engines' service account, because those live in another project.
 
-The bucket holds every stack's state, so the app's identity can read the control plane's records, which include its admin token, and write them. A control plane deploy reconciles from code, so a changed record can't add resources to it, but keep the bucket's grants to the identities that deploy.
+The bucket holds both stacks' state, so an identity that can write to it can change the control plane's records. Where that is too much, pass the address and token [as config](/rivet/tokens-and-networks#keep-app-deploys-away-from-the-control-plane) and give the app a state store of its own.
 
 When both must share a project, a [conditional grant](/providers/gcp/iam#member) can keep a role off some resources, on the services that support IAM Conditions. A project of its own is the simpler wall.
 
