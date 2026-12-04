@@ -60,7 +60,7 @@ const Base = Effect.gen(function* () {
 
 ## Keys and suspending
 
-Modal names a sandbox by its key. `open` returns the running sandbox of that name, or creates it. `suspend` does nothing, because Modal can't pause a sandbox. Once Modal has ended an idle one, the next `open` creates an empty one.
+Modal names a sandbox by its key. `open` returns the running sandbox of that name, or creates it. `suspend` does nothing, because Modal can't pause a sandbox. Once Modal has ended an idle one, the next `open` creates an empty one. To keep a directory across that, wrap the Layer in a [workspace](/ai/workspaces).
 
 ## The image
 

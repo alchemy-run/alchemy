@@ -147,4 +147,4 @@ yield* harness.suspendSandbox("pr-142");
 yield* harness.removeSandbox("pr-142");
 ```
 
-Whether files outlive an idle sandbox is up to the platform. A sandbox the platform deleted is created again, empty, by the next `open`.
+Whether files outlive an idle sandbox is up to the platform. A sandbox the platform deleted is created again, empty, by the next `open`. A [workspace](/ai/workspaces) keeps one directory in a store outside the sandbox, on any platform.
