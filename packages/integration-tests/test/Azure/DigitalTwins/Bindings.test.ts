@@ -514,11 +514,20 @@ describe(
       test(
         "cancels the import job",
         Effect.gen(function* () {
-          const body = yield* call("/imports/cancel");
+          // The route reports the call's failure tag, so a `Forbidden` while
+          // the cancel role (a custom role) propagates is not retried by
+          // `call`; poll until the role is honored.
+          const body = yield* call("/imports/cancel").pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (b) => b.result?.tag !== "Forbidden",
+              times: 120,
+            }),
+          );
           expectOk(body);
           expect(body.result.tag).toEqual("none");
         }),
-        { timeout: 300_000 },
+        { timeout: 900_000 },
       );
     });
 
