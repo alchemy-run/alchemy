@@ -103,6 +103,36 @@ A deploy that changes these options leaves a sandbox whose container is running 
 
 A sandbox with `enableInternet: false` reaches nothing: a request it makes hangs. Pi downloads its daemon into a sandbox on first use, so Pi's coding tools need the internet on.
 
+## Lock a sandbox to its gateway
+
+A [sandbox gateway](/ai/sandbox-gateway) holds the credentials of the bindings a sandbox may use. Give the Worker one, and a sandbox with no internet reaches that gateway and nothing else:
+
+```typescript title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as GitHub from "@alchemy.run/github";
+import * as Gateway from "alchemy/Gateway";
+import * as Layer from "effect/Layer";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+export const Sandbox = Layer.mergeAll(
+  AICloudflare.Sandboxes(Base, { enableInternet: false }),
+  GitHub.PushRepositoryHttp,
+).pipe(
+  Layer.provide(
+    Gateway.only(GitHub.PushRepository).pipe(Layer.provide(Cloudflare.Workers.SandboxGateway)),
+  ),
+);
+```
+
+A process that [mentions the binding](/ai/sandbox-gateway#an-agents-sandbox) can then run `git push https://github.com/acme/app` in its sandbox. git's request goes to the gateway, which adds the GitHub token and forwards it. A request to any other host hangs, GitHub's own included.
+
+Requests to the gateway leave the container through the Worker's binding to it, over HTTPS that Cloudflare answers with a certificate of its own. Each command is given the variables that make OpenSSL, curl, git, Node and Python trust it, so the image needs nothing installed.
+
 ## Keep files in a snapshot
 
 A stopped container loses its disk. So the whole filesystem is saved once no command has run for 10 seconds, and restored when the sandbox next starts. Change the wait with `after`:
