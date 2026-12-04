@@ -450,7 +450,10 @@ export const legacyObject = (classes: Classes, route: string, impl: ObjectImpl):
     // At deploy time the class is declared with a placeholder state.
     if (raw?.kv === undefined) return yield* impl;
     // Count its work from now on, and keep logging a move already under way.
-    Move.watchSource(raw);
+    const tracker = yield* Move.MoveTracking;
+    if (tracker === undefined)
+      return yield* Effect.die(new Error(`${route}'s old class runs outside a Durable Object`));
+    Move.watchSource(tracker, raw);
     const inner = yield* impl;
     return Effect.gen(function* () {
       const instance = (yield* inner) as Record<string, unknown>;
@@ -479,31 +482,31 @@ export const legacyObject = (classes: Classes, route: string, impl: ObjectImpl):
         // key with it): it answers as moved, so the migration doesn't count it as stuck.
         domainName: () =>
           Effect.flatMap(key, (name) =>
-            name === undefined && Move.isSealing(raw)
+            name === undefined && Move.isSealing(tracker)
               ? Effect.die(new Error(`This Durable Object's ${MOVED}`))
               : Effect.succeed(name ?? null),
           ),
-        domainMoveBegin: () => Move.beginSource(raw),
+        domainMoveBegin: () => Move.beginSource(tracker, raw),
         domainMoveSnapshot: (after: Move.SnapshotCursor) => Move.snapshotPage(raw, after),
         domainMoveChanges: (after: number) => Move.changesPage(raw, after),
-        domainMoveSeal: () => Move.seal(raw, () => state.raw.getWebSockets()),
+        domainMoveSeal: () => Move.seal(tracker, raw, () => state.raw.getWebSockets()),
         domainMoveSql: (at: Move.SqlCursor | null) => Move.sqlPage(raw, at),
         domainMoveFinish: () => Move.finish(raw),
         /** A call the new object forwards while it doesn't own the key: refused once sealed. */
         domainForward: (prop: string, args: ReadonlyArray<unknown>) => {
-          if (Move.isSealing(raw)) return Effect.die(new Error(SEALED));
+          if (Move.isSealing(tracker)) return Effect.die(new Error(SEALED));
           const member = instance[prop];
           if (typeof member !== "function")
             return Effect.die(new Error(`${prop} is not a method of ${route}`));
           return Move.counted(
-            raw,
+            tracker,
             (member as (...a: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(...args),
           );
         },
       };
       return dynamic((prop) => {
         if (prop in moves) return moves[prop];
-        if (Move.isSealing(raw)) {
+        if (Move.isSealing(tracker)) {
           // Moved: the new object answers. Its stored callbacks moved with it.
           if (prop === Move.OwnsAlarmCallbacks) return true;
           if (prop === "alarm") return () => Effect.void;
@@ -514,10 +517,10 @@ export const legacyObject = (classes: Classes, route: string, impl: ObjectImpl):
         if (typeof member === "function")
           return (...args: ReadonlyArray<unknown>) =>
             Move.counted(
-              raw,
+              tracker,
               (member as (...a: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(...args),
             );
-        if (Effect.isEffect(member)) return Move.counted(raw, member);
+        if (Effect.isEffect(member)) return Move.counted(tracker, member);
         return member;
       });
     });
