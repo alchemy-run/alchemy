@@ -119,6 +119,84 @@ more than a JSON document read with `jq` or a property path.
 reader checks one thing: is the key there. `ci` is the exception, and
 its `null` is a known fact.
 
+## Where the names come from
+
+No standard defines a stored record of a deploy, so the record follows
+the names that existing tools and conventions already agree on. Three
+sources were compared for each field:
+
+- **[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/registry/attributes/vcs/)**
+  for version control (`vcs.*`) and CI/CD (`cicd.*`).
+- **[Pulumi's update metadata](https://github.com/pulumi/pulumi/blob/master/pkg/backend/updates.go)**,
+  the closest prior art: Pulumi stores the git and CI context of each
+  update with its state.
+- **The variables of the CI systems** that the values come from:
+  [GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+  today, and [GitLab CI](https://docs.gitlab.com/ci/variables/predefined_variables/)
+  as the check that a second host fits without a new version.
+
+| Field                  | GitHub Actions                               | OpenTelemetry                                 | Pulumi                 | GitLab CI                            |
+| ---------------------- | -------------------------------------------- | --------------------------------------------- | ---------------------- | ------------------------------------ |
+| `repository.provider`  | (always `github`)                            | `vcs.provider.name`                           | `vcs.kind`             | (always `gitlab`)                    |
+| `repository.serverUrl` | `GITHUB_SERVER_URL`                          | the origin of `vcs.repository.url.full`       | none                   | `CI_SERVER_URL`                      |
+| `repository.id`        | `GITHUB_REPOSITORY_ID`                       | none                                          | none                   | `CI_PROJECT_ID`                      |
+| `repository.ownerId`   | `GITHUB_REPOSITORY_OWNER_ID`                 | none                                          | none                   | `CI_PROJECT_NAMESPACE_ID`            |
+| `repository.name`      | `GITHUB_REPOSITORY`                          | `vcs.owner.name` and `vcs.repository.name`    | `vcs.owner`, `vcs.repo` | `CI_PROJECT_PATH`                    |
+| `stackFile`            | none                                         | none                                          | `vcs.root`             | none                                 |
+| `commit`               | `git rev-parse HEAD`, else `GITHUB_SHA`      | `vcs.ref.head.revision`                       | `git.head`             | `CI_COMMIT_SHA`                      |
+| `ref`                  | `GITHUB_HEAD_REF`, else `GITHUB_REF`         | `vcs.ref.head.name` with `vcs.ref.head.type`  | `git.headName`         | `CI_COMMIT_BRANCH`, `CI_COMMIT_TAG`  |
+| `change.id`            | `pull_request.number` of the event           | `vcs.change.id`                               | `ci.pr.number`         | `CI_MERGE_REQUEST_IID`               |
+| `change.headCommit`    | `pull_request.head.sha` of the event         | none                                          | `ci.pr.headSHA`        | `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` |
+| `ci.system`            | `GITHUB_ACTIONS`                             | none                                          | `ci.system`            | `GITLAB_CI`                          |
+| `ci.url`               | `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`     | `cicd.pipeline.run.url.full`                  | `ci.build.url`         | `CI_PIPELINE_URL`                    |
+
+What the comparison decided:
+
+- **The words are OpenTelemetry's; the values are its values.**
+  `provider` uses the values of `vcs.provider.name` (`github`,
+  `gitlab`, `gitea`, `bitbucket`). `change.id` is a string because
+  `vcs.change.id` is one.
+- **`repository.name` is the full path, which OpenTelemetry splits.**
+  Its `vcs.repository.name` is the name without the owner or group, so
+  the record does not claim that attribute. One path works for an owner
+  and a name as for nested groups.
+- **`ref` is a full git ref, as Pulumi's `git.headName` is.**
+  OpenTelemetry needs a second attribute to tell a branch from a tag;
+  the full ref already says it.
+- **Two commits, as in Pulumi.** Pulumi keeps `ci.pr.headSHA` beside
+  `git.head` because a CI server runs a pull request at a merge commit.
+  The record keeps `change.headCommit` beside `commit` for the same
+  reason.
+- **`serverUrl` is the CI systems' own name** (`GITHUB_SERVER_URL`,
+  `CI_SERVER_URL`), and a base URL also carries the scheme and a port,
+  which a bare host name loses.
+- **The ids have no standard name.** Neither OpenTelemetry nor Pulumi
+  stores them. They are in the record because a name does not survive a
+  rename or a transfer, and both CI systems provide them.
+
+Standards that describe something else were not followed: SLSA and
+in-toto bind an artifact digest to a signed statement, OCI image
+annotations describe an image, CDEvents and CloudEvents describe an
+event in transit, and SPDX and CycloneDX list components. The name
+`provenance` was rejected for the same reason: readers take it as a
+signed attestation.
+
+The file name `__deployment_run__` follows Alchemy's own reserved names
+in a stage, `__stack_output__.json` and `__lease__.json`.
+
+## Fields that were left out
+
+| Left out                                  | Why                                                                                                                                                                               |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who deployed (actor, committer, author)   | Pulumi stores names and email addresses. State is read by everyone who deploys, and sometimes more widely, so the record holds no personal data. `commit` and `ci.url` lead to it. |
+| `dirty` (uncommitted changes)             | Pulumi has `git.dirty`. It costs a `git status` on each deploy and build output in CI sets it falsely. It can be added later as an optional field, with no new version.          |
+| `stack` and `stage`                       | The state already keys the record by them, and a copy goes stale when a stage is moved.                                                                                           |
+| A link to the commit or the repository    | A reader builds both from `serverUrl`, `name` and `commit`. `change.url` and `ci.url` are stored because their form differs per host.                                             |
+| `branch` and `tag` as two fields          | `ref` holds either, and cannot record a tag as a branch.                                                                                                                          |
+| Run id and attempt as fields              | `ci.url` holds both, and no reader needed them apart.                                                                                                                             |
+| `kind: "ci"` or `"local"`                 | The writer cannot know that it is on a laptop: a sandbox or an unrecognised CI looks the same. `ci: null` says only what is known, that no CI system was detected.                |
+| The deploy's status                       | The record exists only after a full successful deploy, so its presence is the status.                                                                                             |
+
 ## Read it
 
 From an Effect that has the stack's state store:
