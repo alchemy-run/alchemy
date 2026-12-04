@@ -8,6 +8,7 @@ import {
   ErrorTag,
   StreamTag,
   StreamErrorTag,
+  isRpcDefect,
   isRpcErrorEnvelope,
   isRpcStreamEnvelope,
   fromRpcReadableStream,
@@ -17,7 +18,7 @@ import {
   type RpcErrorEnvelope,
   type RpcStreamEnvelope,
 } from "@alchemy.run/cloudflare/Workers/Rpc";
-import { describe, expect, it } from "@alchemy.run/test";
+import { assert, describe, expect, it } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
@@ -758,6 +759,20 @@ describe(
           expect((err as RpcRemoteStreamError).error).toEqual({ _tag: "MyError", message: "mid" });
         }
       }),
+    );
+
+    it.effect(
+      "toRpcStream ends a stream that dies after elements with an RpcDefect, not its cause",
+      () =>
+        Effect.gen(function* () {
+          const stream = Stream.make(1, 2).pipe(Stream.concat(Stream.die(new Error("secret"))));
+          const envelope = yield* toRpcStream(stream);
+          const error = yield* Stream.runCollect(fromRpcStreamEnvelope(envelope)).pipe(Effect.flip);
+          assert(error instanceof RpcRemoteStreamError);
+          assert(isRpcDefect(error.error));
+          expect(error.error.message).toBe("the remote stream died");
+          expect(JSON.stringify(error.error)).not.toContain("secret");
+        }),
     );
 
     it.effect("fromRpcReadableStream decodes error marker in JSONL", () =>
