@@ -772,7 +772,16 @@ A rule an aggregate declares of itself is proved where the engine can: it runs `
   ✓ Coffer.NeverOverdrawn: proved, of every state and every command
 ```
 
-It needs `z3` on the path, and proves nothing of an aggregate that a decision, a rewrite or a compaction records on. `proofs: false` turns it off.
+A decision is run the same way, as one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. A handler that reads a request context is proved for any caller once the engine is told what the context is:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { requestContexts: [CurrentActor] },
+});
+```
+
+It needs `z3` on the path, and proves nothing of an aggregate that a rewrite or a compaction records on. `proofs: false` turns it off.
 
 A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the scope's values:
 
