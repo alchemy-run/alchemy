@@ -144,8 +144,13 @@ export interface WorkflowClass extends Effect.Effect<WorkflowHandle, never, Work
  * and each finished step's result is kept, so a body that runs again after a
  * failure skips the steps it already finished.
  *
+ * A body waits for one event at a time: workerd's engine never delivers an
+ * event to an instance that has two `waitForEvent` steps pending.
+ *
  * To write a workflow once with `effect/workflow` and run it on any cloud,
- * use `Workerd.Workflows.layerDurableObjectEngine` instead.
+ * use `Workerd.Workflows.layerDurableObjectEngine` instead. It runs each
+ * execution in a Durable Object, since an Effect workflow waits for a signal
+ * and an interrupt together, which workerd's own engine can't.
  *
  * ### Defining a Workflow
  * **Example:** A workflow with two steps and a durable sleep
