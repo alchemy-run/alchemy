@@ -39,9 +39,8 @@ Each sequence is also run with a caller's command landing before anything has re
 
 | Bank, every fault | Sequences | Time |
 | --- | --- | --- |
-| 1 command | 130 | 34s |
-| 2 commands (the default) | 18,412 | 53s |
-| 3 commands | | over 60s |
+| 1 command | 130 | 16s |
+| 2 commands (the default) | 18,412 | 34s |
 
 About ten seconds of each is the search of one transfer among any accounts, which stops at its 5,000 sequences without running out. Before commands landed in between, two commands were 2,688 sequences and 2.5s, and four were 4.6 min in one process and 1 min 26 s in eight: `workers` runs the longest sequences in several, and `BENCH_WORKERS=8 pnpm bench` measures with them. Those have not been measured again.
 

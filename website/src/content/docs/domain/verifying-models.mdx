@@ -651,7 +651,7 @@ Scoring twice is harmless. Refunding a payment twice is not: pass the vendor an 
 
 `depth` is the most commands callers send in a sequence. What policies, sagas and schedules do in reaction doesn't count, so two commands reach a long way. The default is 2.
 
-Each fault multiplies the sequences, and a command landing before the last one was reacted to multiplies them most. On the example bank, the default run is 18,412 sequences and 200 walks, in about a minute. To go deeper for less, turn the faults off:
+Each fault multiplies the sequences, and a command landing before the last one was reacted to multiplies them most. On the example bank, the default run is 18,412 sequences and 200 walks, in about 45 seconds. To go deeper for less, turn the faults off:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 Verify.model(Bank, {

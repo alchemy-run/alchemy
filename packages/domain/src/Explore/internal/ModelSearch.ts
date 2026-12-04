@@ -5064,8 +5064,10 @@ const searchWith = Effect.fn(function* (
     /** Whether a proof follows the policies and the sagas they start: there are some, and each one is read. */
     const canReact = policies.length > 0 && skipped.size === 0 && located.skipped.length === 0;
     let reacting_ = canReact;
+    // One instance searched among any others proves nothing of the model's other rules:
+    // the search that asked for it has been through them.
     const wholeOf = (names: ReadonlyArray<string>) =>
-      located.rules.definition && aggs.every(settled)
+      !focus && located.rules.definition && aggs.every(settled)
         ? Whole.rows(solver, proving, {
             model: located.rules.definition,
             names,
