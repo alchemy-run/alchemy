@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
 import { Careless, CarelessApi, Club, ClubApi } from "./fixtures/Club.model.ts";
@@ -681,6 +682,37 @@ it.effect(
         "Loading.TheWholeWeightGoesOn": "proved",
         "Loading.TheRightPanIsLeftAlone": "broken",
       });
+    }),
+  60_000,
+);
+
+it.effect(
+  "what an aggregate declares is held against the decisions that record on it",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Board, {
+        source: new URL("./fixtures/Board.model.ts", import.meta.url),
+        apis: [BoardApi],
+        depth: 2,
+        scope,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({
+        // One writer, a decision, and it keeps both: proved of every state and every command.
+        "Tally.NeverOverThree": "proved",
+        "Tally.OnlyGoesUp": "proved",
+        // A second writer writes over the first: the decision breaks what the card declares.
+        "Card.ACardKeepsItsAuthor": "broken",
+      });
+      expect(steps(report, "Card.ACardKeepsItsAuthor")).toEqual(["WriteCard", "WriteCard"]);
+      // One command does not write over anything, and still nothing is proved of the card.
+      const one = yield* Native.check(Board, {
+        source: new URL("./fixtures/Board.model.ts", import.meta.url),
+        apis: [BoardApi],
+        depth: 1,
+        scope,
+      });
+      expect(standings(one)["Card.ACardKeepsItsAuthor"]).toBe("checked");
     }),
   60_000,
 );

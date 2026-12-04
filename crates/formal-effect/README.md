@@ -62,7 +62,8 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 - That a command leaves a state the schema allows is asked too, since every proof starts from one.
 - A decision's `transitions` are proved across the instances it records on. They speak of one step, so nothing is taken of the states it finds but their kind.
 - A handler written as an effect is run: a rejection it yields records nothing, and a request context it reads is any value the context's schema allows, where the request says what that is.
-- Nothing is proved of an aggregate a decision, a rewrite or a compaction records on, or whose handlers it does not run on names for values: the clock's day, division, list methods, a library function given one.
+- A decision is a writer of each aggregate it records on: it is run as a command is, and what the aggregate declares of its states and its changes is asked of what the decision leaves.
+- Nothing is proved of an aggregate a rewrite or a compaction records on, or whose handlers it does not run on names for values: the clock's day, division, list methods, a library function given one.
 - With no `z3` on the path, or one that does not answer, nothing is proved.
 
 ## What it does not do yet

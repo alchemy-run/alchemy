@@ -1026,7 +1026,7 @@ impl<'m> Run<'m> {
             Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
             None => Truth::Known(false),
         };
-        self.ask(SCHEMA, fitted, queries);
+        self.ask(schema_of(self.model, aggregate.name), fitted, queries);
         let asked: Vec<usize> = (0..self.model.checks.len())
             .filter(|at| {
                 let check = &self.model.checks[*at];
@@ -1061,6 +1061,9 @@ impl Run<'_> {
         &mut self,
         decision: &crate::model::Decision,
         asked: &[usize],
+        // As a writer: which aggregates a proof is being had of, and the rules taken of
+        // the states it finds. What it leaves each of them is then asked about.
+        writer: Option<(&[bool], &[usize])>,
         queries: &mut Vec<Query>,
     ) -> P<()> {
         let program = self.program;
@@ -1083,7 +1086,19 @@ impl Run<'_> {
             if aggregates.iter().any(|one| one.name == defined.name) {
                 return Err(No::Unproved);
             }
-            let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", false)?;
+            let place = model.aggregates.iter().position(|one| one.name == defined.name);
+            let trusted = writer.is_some_and(|(provable, _)| place.is_some_and(|place| provable[place]));
+            let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", trusted)?;
+            if let (true, Some((_, assumed))) = (trusted, writer) {
+                for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
+                    let held = self.call(&S::Val(model.checks[*at].rule.clone()), vec![state.clone()], 0)?;
+                    match self.truth(&held) {
+                        Truth::Known(true) => {}
+                        Truth::Known(false) => return Ok(()),
+                        Truth::Term(term) => self.path.push(term),
+                    }
+                }
+            }
             let id = self.member(&keys, *name)?;
             read.push((
                 *name,
@@ -1138,6 +1153,7 @@ impl Run<'_> {
             return Ok(());
         }
         let mut after = before.clone();
+        let mut wrote = vec![false; before.len()];
         for one in &recorded {
             let pair: Vec<S> = match one {
                 S::Arr(pair) => pair.to_vec(),
@@ -1148,6 +1164,9 @@ impl Run<'_> {
                 return Err(No::Unproved);
             };
             let slot = *slot as usize;
+            if let Some(mark) = wrote.get_mut(slot) {
+                *mark = true;
+            }
             let defined = aggregates.get(slot).ok_or(No::Unproved)?;
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
@@ -1157,6 +1176,54 @@ impl Run<'_> {
                 let held = after[slot].1.clone();
                 after[slot].1 =
                     self.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+            }
+        }
+        if let Some((provable, assumed)) = writer {
+            for (slot, defined) in aggregates.iter().enumerate() {
+                let place = model
+                    .aggregates
+                    .iter()
+                    .position(|one| one.name == defined.name)
+                    .ok_or(No::Unproved)?;
+                if !provable[place] {
+                    continue;
+                }
+                let state_type = defined.state.as_ref().ok_or(No::Unproved)?;
+                let fitted = match self.fits(&after[slot].1, state_type)? {
+                    Some(goals) if goals.is_empty() => Truth::Known(true),
+                    Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
+                    None => Truth::Known(false),
+                };
+                self.ask(schema_of(model, defined.name), fitted, queries);
+                for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
+                    let held = self.call(
+                        &S::Val(model.checks[*at].rule.clone()),
+                        vec![after[slot].1.clone()],
+                        0,
+                    )?;
+                    let held = self.truth(&held);
+                    self.ask(*at, held, queries);
+                }
+                // What the aggregate says of each change holds of what a decision records on it.
+                if !wrote[slot] {
+                    continue;
+                }
+                for (at, check) in model.checks.iter().enumerate() {
+                    if check.of != defined.name || !check.transition {
+                        continue;
+                    }
+                    let given = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("before"), before[slot].1.clone()),
+                            (names.met("after"), after[slot].1.clone()),
+                            (names.met("command"), sent.clone()),
+                        ],
+                    }));
+                    let held = self.call(&S::Val(check.rule.clone()), vec![given], 0)?;
+                    let held = self.truth(&held);
+                    self.ask(at, held, queries);
+                }
             }
         }
         let record = |fields: &[(Sym, S)]| {
@@ -1181,9 +1248,6 @@ impl Run<'_> {
         Ok(())
     }
 }
-
-/// The place of the question every proof rests on: that a command leaves a state its schema allows.
-const SCHEMA: usize = usize::MAX;
 
 /// Every way through something, each in turn: what the solver is asked on all of them.
 fn ways(
@@ -1249,7 +1313,7 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
     }
     let mut queries = Vec::new();
     ways(model, &mut queries, |run, queries| {
-        run.decided(decision, &asked, queries)
+        run.decided(decision, &asked, None, queries)
     })?;
     let answered = answers(solver, &queries).ok_or(No::Unproved)?;
     Ok(asked
@@ -1294,11 +1358,29 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
     Some(lines.iter().map(|line| line.trim() == "unsat").collect())
 }
 
-/// The rules of one aggregate that are proved, each by its place among the model's.
-fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>> {
+/// The place of the question every proof of an aggregate rests on: that whatever records
+/// on it leaves a state its schema allows.
+fn schema_of(model: &Model, aggregate: Sym) -> usize {
+    usize::MAX
+        - model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate)
+            .unwrap_or(0)
+}
+
+/// The rules aggregates declare of their states and their changes that are proved, each by
+/// its place among the model's.
+///
+/// The rules taken as holding of any state are the ones that hold of where an instance
+/// starts, less each one some writer is not shown to keep. A writer is one of the
+/// aggregate's own commands, or a decision that records on it. A rule is assumed only
+/// while every rule assumed with it is kept, so what is left proves itself. An aggregate
+/// a writer cannot be run for, or is not shown to leave in a state its schema allows, has
+/// nothing proved of it.
+fn proved_of(model: &Model, solver: &str) -> Vec<usize> {
     let program = &model.program;
-    let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
-    let run = Run {
+    let blank = Run {
         model,
         program,
         decisions: Vec::new(),
@@ -1310,61 +1392,110 @@ fn proved_of(model: &Model, aggregate: &Aggregate, solver: &str) -> P<Vec<usize>
         contexts: Vec::new(),
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
-    if run.fits(&S::Val(aggregate.initial.clone()), state_type)? != Some(Vec::new()) {
-        return Err(No::Unproved);
-    }
-    // The rules taken as holding of any state: the ones that hold of where an instance
-    // starts, less each one some command is not shown to keep. A rule is assumed only
-    // while every rule assumed with it is kept, so what is left proves itself.
+    let mut provable: Vec<bool> = model
+        .aggregates
+        .iter()
+        .map(|aggregate| {
+            aggregate.closed
+                && aggregate.state.as_ref().is_some_and(|state| {
+                    matches!(blank.fits(&S::Val(aggregate.initial.clone()), state), Ok(Some(goals)) if goals.is_empty())
+                })
+        })
+        .collect();
+    let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
     let mut assumed: Vec<usize> = (0..model.checks.len())
         .filter(|at| {
             let check = &model.checks[*at];
-            check.of == aggregate.name
-                && !check.transition
+            let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else { return false };
+            !check.transition
                 && matches!(
-                    program.call(&check.rule, vec![aggregate.initial.clone()], 0, &mut None),
+                    program.call(&check.rule, vec![model.aggregates[aggregate].initial.clone()], 0, &mut None),
                     Ok(held) if held.truthy()
                 )
         })
         .collect();
     loop {
-        let queries = questions(model, aggregate, &assumed)?;
-        let answered = answers(solver, &queries).ok_or(No::Unproved)?;
-        let kept = |at: usize| {
-            queries
+        let mut queries = Vec::new();
+        let mut changed = false;
+        for (at, aggregate) in model.aggregates.iter().enumerate() {
+            if !provable[at] {
+                continue;
+            }
+            let mine: Vec<usize> = assumed
                 .iter()
-                .zip(&answered)
-                .all(|(query, no)| query.check != at || *no)
-        };
-        if !kept(SCHEMA) {
-            return Err(No::Unproved);
+                .copied()
+                .filter(|rule| model.checks[*rule].of == aggregate.name)
+                .collect();
+            match questions(model, aggregate, &mine) {
+                Ok(more) => queries.extend(more),
+                Err(_) => {
+                    provable[at] = false;
+                    changed = true;
+                }
+            }
         }
-        let before = assumed.len();
-        assumed.retain(|at| kept(*at));
-        if assumed.len() == before {
-            let mut proved = assumed;
-            proved.extend((0..model.checks.len()).filter(|at| {
-                model.checks[*at].of == aggregate.name && model.checks[*at].transition && kept(*at)
-            }));
-            return Ok(proved);
+        for decision in &model.decisions {
+            let reads: Vec<usize> = decision
+                .reads
+                .iter()
+                .filter_map(|(_, aggregate)| place(*aggregate))
+                .collect();
+            if !reads.iter().any(|at| provable[*at]) {
+                continue;
+            }
+            let mut more = Vec::new();
+            let ran = ways(model, &mut more, |run, queries| {
+                run.decided(decision, &[], Some((&provable, &assumed)), queries)
+            });
+            match ran {
+                Ok(()) => queries.extend(more),
+                // A writer that is not run could leave anything.
+                Err(_) => {
+                    for at in reads {
+                        changed |= provable[at];
+                        provable[at] = false;
+                    }
+                }
+            }
         }
+        if !changed {
+            let Some(answered) = answers(solver, &queries) else {
+                return Vec::new();
+            };
+            let kept = |at: usize| {
+                queries
+                    .iter()
+                    .zip(&answered)
+                    .all(|(query, no)| query.check != at || *no)
+            };
+            for (at, aggregate) in model.aggregates.iter().enumerate() {
+                if provable[at] && !kept(schema_of(model, aggregate.name)) {
+                    provable[at] = false;
+                    changed = true;
+                }
+            }
+            let before = assumed.len();
+            assumed.retain(|at| kept(*at));
+            changed |= assumed.len() != before;
+            if !changed {
+                let mut proved = assumed;
+                proved.extend((0..model.checks.len()).filter(|at| {
+                    let check = &model.checks[*at];
+                    check.transition && place(check.of).is_some_and(|at| provable[at]) && kept(*at)
+                }));
+                return proved;
+            }
+        }
+        assumed.retain(|at| place(model.checks[*at].of).is_some_and(|at| provable[at]));
     }
 }
 
-/// Which of the model's aggregate rules hold of every state and every command: one for each
-/// of `model.checks`, in order. `solver` is the solver's program.
+/// Which of the model's aggregate and decision rules hold of every state and every command:
+/// one for each of `model.checks`, in order. `solver` is the solver's program.
 pub fn prove(model: &Model, solver: &str) -> Vec<bool> {
     let mut proved = vec![false; model.checks.len()];
-    for aggregate in &model.aggregates {
-        // Something else writes its state: a decision, a rewrite, a compaction.
-        if !aggregate.closed {
-            continue;
-        }
-        if let Ok(held) = proved_of(model, aggregate, solver) {
-            for at in held {
-                proved[at] = true;
-            }
-        }
+    for at in proved_of(model, solver) {
+        proved[at] = true;
     }
     for decision in &model.decisions {
         if let Ok(held) = proved_by(model, decision, solver) {

@@ -917,13 +917,28 @@ fn apply_decision(
                 Ok(at) => state.instances[at].state.clone(),
                 Err(_) => before[slot].1.clone(),
             };
-            // What an aggregate says of each of its states holds of what a decision records too.
+            // What an aggregate says of each of its states holds of what a decision records too,
+            // and what it says of each change holds of the instances the decision recorded on.
+            let wrote = recorded.iter().any(|one| match one {
+                Value::Arr(pair) => matches!(&pair[0], Value::Num(of) if *of as usize == slot),
+                _ => false,
+            });
             for (at, check) in model.checks.iter().enumerate() {
-                if check.of == *aggregate && !check.transition {
-                    if let Ok(Ok(kept)) = decided(model, &check.rule, vec![held.clone()], contexts) {
-                        if !kept.truthy() {
-                            BROKE.with(|broke| broke.borrow_mut().push(at));
-                        }
+                if check.of != *aggregate || (check.transition && !wrote) {
+                    continue;
+                }
+                let given = if check.transition {
+                    object(vec![
+                        (names.met("before"), before[slot].1.clone()),
+                        (names.met("after"), held.clone()),
+                        (names.met("command"), command.clone()),
+                    ])
+                } else {
+                    held.clone()
+                };
+                if let Ok(Ok(kept)) = decided(model, &check.rule, vec![given], contexts) {
+                    if !kept.truthy() {
+                        BROKE.with(|broke| broke.borrow_mut().push(at));
                     }
                 }
             }

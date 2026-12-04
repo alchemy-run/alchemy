@@ -479,10 +479,8 @@ export const request = (model: Model.Any, options: Options) => {
           (source.viewName === undefined ? source : source.definition?.key) === reader.key,
       )
       .map(sourceName);
+  // A decision records on what it reads too, and the engine runs it as it does a command.
   const written = new Set([
-    ...definitions.definitions.decisions.flatMap((decision) =>
-      Object.values(decision.definition.reads).map((aggregate) => aggregate.aggregateName),
-    ),
     ...(definitions.definitions.rewrites ?? []).map(
       (rewrite) => rewrite.definition.of.aggregateName,
     ),
