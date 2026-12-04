@@ -153,7 +153,7 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
 describe("a followed OpenCode log as a session's events", { tags }, () => {
   /** Reads `events` with OpenCode answering `status` each time it is asked. */
   const read = (
-    events: ReadonlyArray<LogEvent>,
+    events: ReadonlyArray<LogEvent & { readonly bus?: true }>,
     status: "idle" | "working",
     options: { readonly after?: number; readonly standing?: Flight } = {},
   ) =>
@@ -172,7 +172,10 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
               },
       });
       const out: Array<SessionEvent> = [...(yield* reader.first)];
-      for (const each of events) out.push(...(yield* reader.on(each)));
+      for (const each of events) {
+        // What the model writes comes from OpenCode's bus, the rest from the session's log.
+        out.push(...(each.bus === true ? reader.written(each) : yield* reader.on(each)));
+      }
       return out;
     });
 
@@ -260,8 +263,10 @@ describe("a followed OpenCode log as a session's events", { tags }, () => {
             event("old", {}, 1),
             event("new", {}, 2),
             event("log.synced"),
+            // The log has a part's start too: it is taken from the bus, where its pieces are.
             event("session.text.started"),
-            event("session.text.delta", { delta: "Hi" }),
+            { ...event("session.text.started"), bus: true },
+            { ...event("session.text.delta", { delta: "Hi" }), bus: true },
           ],
           "working",
           { after: 1 },
