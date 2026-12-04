@@ -1802,6 +1802,12 @@ const searchWith = Effect.fn(function* (
       readonly timers: ReadonlyArray<Timer>;
       /** The commands callers sent and the schedules that came due. */
       readonly length: number;
+      /**
+       * The reactions that have not run yet: a caller's next command lands
+       * before them, as it can on a real platform, where a reaction runs some
+       * time after the event it reacts to.
+       */
+      readonly held?: ReadonlyArray<Trigger | Resume>;
     }
 
     const begin = (from: Open): Sequence => ({
@@ -1813,7 +1819,7 @@ const searchWith = Effect.fn(function* (
       receipts: new Map(from.receipts),
       armed: new Map(from.armed),
       decisions: new Map(from.decisions),
-      queue: [],
+      queue: [...(from.held ?? [])],
       sagas: [...from.sagas],
       timers: [...from.timers],
       failures: [],
@@ -1864,8 +1870,16 @@ const searchWith = Effect.fn(function* (
           /** Rejections already reported as a failure. */
           readonly flagged: Set<V>;
           waiting: string | undefined;
+          /** It stopped after a step so that something else may run before the next. */
+          paused?: boolean;
         }
       | undefined;
+    /**
+     * Whether what reacts to a command may be left to run after the caller's
+     * next one. Set for each move: not for the last command of a sequence,
+     * after which everything has to have run for the rules to be looked at.
+     */
+    let holding = false;
     let stopped: Value.Stop | undefined;
     /** The instance whose event a policy is reacting to: its aggregate, and its id as text. */
     let origin: { readonly agg: unknown; readonly id: string | undefined } | undefined;
@@ -1880,6 +1894,71 @@ const searchWith = Effect.fn(function* (
      * reached past the step's own was in before, in the order they were reached.
      */
     let further: Array<V> | undefined;
+    /**
+     * The commands some reaction sent to an instance other than the one whose
+     * event started it: another reaction may send one to an instance at any time.
+     */
+    const strays = new Set<string>();
+    /** The commands a proof took for sent only to the instance whose event started the reaction. */
+    const relied = new Set<string>();
+    let foreigners = 0;
+    /** How often a proof's step met an instance again that something else could have changed. */
+    let split = 0;
+    /**
+     * Whether something other than the reactions to one command can change an
+     * instance in this state: a caller, a decision, or a reaction to another
+     * command. It is asked of the solver, command by command, on the inputs of
+     * the path that asks.
+     */
+    const changeable = (agg: Agg, id: V, state: V): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        // A decision records on it by reading it with others: nothing here says when it cannot.
+        if (decided.some((decision) => Object.values(decision.aggs).includes(agg))) return true;
+        const outer = interpreter.current.run;
+        try {
+          for (const command of agg.commands) {
+            const sent =
+              externals.some((each) => each.command === command) || strays.has(command.tag);
+            if (!sent) {
+              relied.add(command.tag);
+              continue;
+            }
+            let prefix: ReadonlyArray<number> | undefined = [];
+            let paths = 0;
+            while (prefix) {
+              if (++paths > 64) return true;
+              const run = outer.fork(prefix);
+              interpreter.current.run = run;
+              const label = `foreign#${foreigners++}.`;
+              const version = run.constant(`${label}version`, "Int");
+              const stepped = yield* Paths.step(
+                interpreter,
+                agg.definition,
+                command,
+                state,
+                { _tag: "Term", term: version },
+                label,
+                { id },
+              ).pipe(Effect.result);
+              prefix = Value.nextPrefix(run.taken);
+              if (Result.isFailure(stepped)) {
+                // Code the prover does not read: it may record something.
+                if (stepped.failure._tag === "NotTranslated") return true;
+                continue;
+              }
+              if (stepped.success.applied._tag !== "Changed") continue;
+              const reached = yield* Solve.solve(solver, run, "false").pipe(
+                Effect.orElseSucceed(() => ({ _tag: "Sat" }) as const),
+              );
+              if (reached._tag !== "Unsat") return true;
+            }
+          }
+          return false;
+        } finally {
+          interpreter.current.run = outer;
+          interpreter.current.run.label = outer.label;
+        }
+      });
     /** The same, of a sequence that can happen. */
     let foreign: string | undefined;
     /** The rules about each instance of the aggregate, which are the ones looked at. */
@@ -2400,13 +2479,45 @@ const searchWith = Effect.fn(function* (
     const resolve = (agg: Agg, address: V, text: string): Eval<number> =>
       Effect.gen(function* () {
         const run = interpreter.current.run;
+        let met: number | undefined;
         for (const [index, instance] of sequence.instances.entries()) {
           if (instance.agg !== agg) continue;
           const other = textOf(instance.id)!;
-          if (text === other) return index;
+          if (text === other) {
+            met = index;
+            break;
+          }
           if (address._tag === "Str" && instance.id._tag === "Str") continue;
-          if (run.branch(`(= ${text} ${other})`)) return index;
+          if (run.branch(`(= ${text} ${other})`)) {
+            met = index;
+            break;
+          }
         }
+        if (met !== undefined && further && reacting !== undefined) {
+          // A proof's step meets an instance again, some time after it last did. Where
+          // something else could have changed it since, it is in any state its rules
+          // allow: it is taken as another instance from here, so that what the step did
+          // to it before and what it does now are each counted from where they started.
+          const id = textOf(sequence.instances[met]!.id);
+          for (let later = sequence.instances.length - 1; later > met; later--)
+            if (
+              sequence.instances[later]!.agg === agg &&
+              textOf(sequence.instances[later]!.id) === id
+            ) {
+              met = later;
+              break;
+            }
+          const instance = sequence.instances[met]!;
+          if (yield* changeable(agg, instance.id, instance.state)) {
+            const name = `${agg.name}#${run.declarations.size}.again`;
+            const state = yield* Paths.assumed(interpreter, agg.definition, `${name}.state`);
+            sequence.instances.push({ agg, id: instance.id, state, version: 0, any: true });
+            further.push(state);
+            split++;
+            return sequence.instances.length - 1;
+          }
+        }
+        if (met !== undefined) return met;
         const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
         const ast = Symbolic.typeOf(agg.cls.definition.id);
         if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
@@ -3064,6 +3175,12 @@ const searchWith = Effect.fn(function* (
             const result = made.result;
             if (Result.isSuccess(result)) {
               frame.journal.set(name.value, { _tag: "Success", value: result.success });
+              // A saga's next step runs some time after this one: the run stops here, and
+              // goes on from what it kept when its turn comes.
+              if (holding) {
+                frame.paused = true;
+                return yield* new Value.Rejected({ rejection: SUSPENDED });
+              }
               return result.success;
             }
             const error = result.failure;
@@ -3196,7 +3313,10 @@ const searchWith = Effect.fn(function* (
         ),
       );
       sequence.ran.sagas.add(saga.name);
-      if (exit === SUSPENDED) {
+      if (exit === SUSPENDED && frame.paused) {
+        sequence.sagas[index] = { ...entry, journal: frame.journal };
+        sequence.queue.push({ resume: index });
+      } else if (exit === SUSPENDED) {
         sequence.sagas[index] = { ...entry, journal: frame.journal, waiting: frame.waiting };
         sequence.endings.push({
           saga: saga.name,
@@ -3247,6 +3367,8 @@ const searchWith = Effect.fn(function* (
     const drain: () => Eval<void> = Effect.fnUntraced(function* () {
       let reactions = 0;
       while (sequence.queue.length > 0) {
+        // What is left to react may wait for the caller's next command.
+        if (holding && interpreter.current.run.choose(2) === 1) return;
         const next = sequence.queue.shift()!;
         if (++reactions > MAX_REACTIONS) {
           sequence.unsettled = true;
@@ -4314,6 +4436,18 @@ const searchWith = Effect.fn(function* (
           decisions: next.decisions,
           sagas: next.sagas,
           timers: next.timers,
+          // What has not reacted yet, by what it is: the place it was queued from is left out.
+          held: (next.held ?? []).map((item) =>
+            "resume" in item
+              ? { resume: item.resume }
+              : {
+                  policy: item.policy.name,
+                  id: item.id,
+                  event: item.event,
+                  state: item.state,
+                  again: item.again === true,
+                },
+          ),
           // The time of the last command: the next is no earlier.
           now: last ? Smt.symbol(`${last.label}now`) : "",
           lists: run.lists,
@@ -4502,6 +4636,7 @@ const searchWith = Effect.fn(function* (
         strayed = undefined;
         // Every key of a view is one the sequence knows nothing of.
         if (focus) anyModel = [];
+        holding = options.faults.reorder && !ending && !pick && from.length + 1 < options.depth;
         const ran = yield* Effect.suspend(() => move(run)).pipe(
           Effect.flatMap(() => drain()),
           Effect.result,
@@ -4527,6 +4662,9 @@ const searchWith = Effect.fn(function* (
           continue;
         }
         const played = sequence;
+        holding = false;
+        // Reactions left for after the next command: nothing is looked at until they have run.
+        const waits = played.queue.length > 0;
         if (focus) {
           anyModel = undefined;
           // Only the one instance is kept, with what is still to happen to it: every other
@@ -4547,6 +4685,13 @@ const searchWith = Effect.fn(function* (
             if (receipt.instance !== 0) played.receipts.delete(slot);
           played.decisions.clear();
           const kept = played.sagas.filter((saga) => textOf(saga.key) === id);
+          // A run left to go on is found again by where it now is among the ones kept.
+          const places = played.queue.splice(0).flatMap((item): Array<Trigger | Resume> => {
+            if (!("resume" in item)) return [item];
+            const at = kept.indexOf(played.sagas[item.resume]!);
+            return at < 0 ? [] : [{ resume: at }];
+          });
+          played.queue.push(...places);
           played.sagas.length = 0;
           played.sagas.push(...kept);
           played.timers = played.timers.filter((timer) => timer.agg === focus);
@@ -4559,7 +4704,7 @@ const searchWith = Effect.fn(function* (
         const moved = changed || played.timers.length !== from.timers.length;
         // Nothing is left to react: this is where the model's invariants are looked at.
         const rules =
-          changed && !played.unsettled && located.rules.definition
+          changed && !played.unsettled && !waits && located.rules.definition
             ? yield* Effect.gen(function* () {
                 const made = [
                   // A proof holds of every sequence: a rule that has one is not looked at again.
@@ -4622,6 +4767,7 @@ const searchWith = Effect.fn(function* (
         // Nothing is scheduled either: the sequence has run its course.
         const later =
           !played.unsettled &&
+          !waits &&
           played.timers.length === 0 &&
           (moved || ending) &&
           located.rules.definition &&
@@ -4642,6 +4788,7 @@ const searchWith = Effect.fn(function* (
           !focus &&
           changed &&
           !played.unsettled &&
+          !waits &&
           located.rules.definition &&
           located.rules.possible.length > 0
             ? yield* Paths.checks(
@@ -4666,7 +4813,9 @@ const searchWith = Effect.fn(function* (
         if (pick) prefix = undefined;
         const canGoOn = ending
           ? !played.unsettled && played.timers.length > 0
-          : moved && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
+          : waits
+            ? !played.unsettled && (moved || played.queue.length !== (from.held?.length ?? 0))
+            : moved && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
         moving = from.length + 1;
         const feasible = focus
           ? yield* glance(run, played)
@@ -4704,6 +4853,7 @@ const searchWith = Effect.fn(function* (
           sagas: played.sagas,
           timers: played.timers,
           length: from.length + 1,
+          ...(waits ? { held: [...played.queue] } : {}),
         };
         // One that left the model as an earlier one did is not run further.
         const again = options.merge && feasible && canGoOn && !ending && !pick && met(next);
@@ -4716,6 +4866,7 @@ const searchWith = Effect.fn(function* (
           !ending &&
           !pick &&
           !played.unsettled &&
+          !waits &&
           changed &&
           played.timers.length > 0 &&
           located.rules.later.length > 0
@@ -4906,6 +5057,7 @@ const searchWith = Effect.fn(function* (
                   }
                   const first = sequence.trail.length;
                   further = befores;
+                  split = 0;
                   if (reacting_) yield* drain();
                   else sequence.queue.length = 0;
                   const eventsOf = (index: number) =>
@@ -4920,6 +5072,65 @@ const searchWith = Effect.fn(function* (
                             ? entry.applied.events
                             : [],
                       );
+                  // Where each command of the step landed, in order: the caller's on the
+                  // instances the step started from, then each a reaction sent.
+                  const landed: Array<{ readonly index: number; readonly state: V }> = recorded.map(
+                    (one, index) => ({ index, state: one.state }),
+                  );
+                  for (const entry of sequence.trail.slice(first)) {
+                    if (entry.decided) {
+                      for (const part of entry.decided.parts)
+                        landed.push({ index: part.instance, state: part.state });
+                      continue;
+                    }
+                    if (entry.by !== undefined && entry.instance >= recorded.length)
+                      strays.add(entry.command.tag);
+                    landed.push({
+                      index: entry.instance,
+                      state:
+                        entry.applied._tag === "Changed"
+                          ? entry.applied.state
+                          : sequence.instances[entry.instance]!.state,
+                    });
+                  }
+                  // A reaction runs some time after the event it reacts to, and a saga's steps
+                  // some time apart. Anything can land in between.
+                  const between = { mover: true, serial: true };
+                  if (reacting_ && split > 0) between.serial = false;
+                  else if (reacting_ && landed.length > recorded.length) {
+                    const shut: Array<boolean | undefined> = landed.map(() => undefined);
+                    const shutAfter = (at: number) =>
+                      Effect.gen(function* () {
+                        if (shut[at] === undefined) {
+                          const instance = sequence.instances[landed[at]!.index]!;
+                          shut[at] = !(yield* changeable(
+                            instance.agg,
+                            instance.id,
+                            landed[at]!.state,
+                          ));
+                        }
+                        return shut[at]!;
+                      });
+                    const firsts = landed.map(
+                      (one, at) => !landed.slice(0, at).some((other) => other.index === one.index),
+                    );
+                    // The whole step is as good as done at once where all but one of its
+                    // commands land on an instance nothing else can change meanwhile: an
+                    // instance met again was found unchanged where it was met, and one met for
+                    // the first time after that one is in a state nothing vouches for.
+                    between.serial = false;
+                    for (let pivot = 0; pivot < landed.length && !between.serial; pivot++) {
+                      let fits = true;
+                      for (let at = 0; at < pivot && fits; at++) fits = yield* shutAfter(at);
+                      for (let at = pivot + 1; at < landed.length && fits; at++) {
+                        fits = !firsts[at];
+                        for (let earlier = pivot; earlier < at && fits; earlier++)
+                          if (landed[earlier]!.index === landed[at]!.index)
+                            fits = yield* shutAfter(earlier);
+                      }
+                      between.serial = fits;
+                    }
+                  }
                   // What the proof has no model for: a reaction that reaches an instance in a
                   // state it does not know, and one that leaves something to happen later.
                   const stopped = !reacting_
@@ -4954,6 +5165,7 @@ const searchWith = Effect.fn(function* (
                               : [],
                         ),
                     })),
+                    between,
                     // The instances the reactions reached past the step's own.
                     reached: sequence.instances.slice(recorded.length).map((instance, index) => ({
                       agg: instance.agg.name,
@@ -4980,21 +5192,34 @@ const searchWith = Effect.fn(function* (
     // First with each caller's command and what reacts to it as one step. A rule that way
     // leaves unproved is tried with every command a step by itself and no reaction followed:
     // more steps than happen, so what they all keep is kept.
-    const together = yield* wholeOf(
+    // First with every command a step by itself, and no reaction followed. What every
+    // command keeps holds after each one, whatever lands between a command and what reacts
+    // to it. A rule that leaves unproved is tried with each caller's command and what
+    // reacts to it as one step, which holds only where nothing is left to react.
+    reacting_ = false;
+    const apart = yield* wholeOf(
       located.rules.definition
         ? Paths.invariantNames(located.rules.definition).filter(
             (name) => !provedRelations.has(name),
           )
         : [],
     );
-    for (const row of together) if (row.proved) provedRelations.add(row.name);
-    reacting_ = false;
-    const apart = canReact
-      ? yield* wholeOf(together.filter((row) => !row.proved).map((row) => row.name))
-      : [];
     for (const row of apart) if (row.proved) provedRelations.add(row.name);
-    const wholeRows = together.map(
-      (row) => apart.find((other) => other.name === row.name && other.proved) ?? row,
+    reacting_ = canReact;
+    let together: typeof apart = [];
+    if (canReact)
+      for (;;) {
+        relied.clear();
+        together = yield* wholeOf(apart.filter((row) => !row.proved).map((row) => row.name));
+        // A proof took a command for one only a reaction to the same instance sends, and
+        // another step sends it elsewhere: it is done again, knowing that.
+        if (![...relied].some((tag) => strays.has(tag))) break;
+      }
+    reacting_ = false;
+    for (const row of together) if (row.proved) provedRelations.add(row.name);
+    const wholeRows = apart.map(
+      // One that neither round proved says why the second did not: that one got further.
+      (row) => (row.proved ? row : (together.find((other) => other.name === row.name) ?? row)),
     );
 
     // Something else may write to the one instance: searching it says nothing of the others.

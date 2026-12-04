@@ -93,6 +93,13 @@ export interface Followed {
     readonly state: V;
     readonly events: ReadonlyArray<V>;
   }>;
+  /**
+   * What can land between the step's commands, which a reaction sends some
+   * time after the event it reacts to. `mover`: each instance the step meets
+   * again is as the step left it, so what each command adds is known.
+   * `serial`: the step is as good as done all at once, with nothing between.
+   */
+  readonly between?: { readonly mover: boolean; readonly serial: boolean };
   /** Why the reactions are not followed to their end: the step proves nothing. */
   readonly stopped: string | undefined;
 }
@@ -507,6 +514,8 @@ interface Moved {
   readonly others: boolean;
   /** The keys of the views the step folded into: `undefined` where a proof does not follow them. */
   readonly slots?: ReadonlyArray<Slot> | undefined;
+  /** What can land between the step's commands: see `Followed.between`. */
+  readonly between?: Followed["between"];
 }
 
 /**
@@ -515,6 +524,14 @@ interface Moved {
  * and otherwise why the step does not prove it.
  */
 const BREAKS = "it can break the rule from a model the rules allow";
+
+/**
+ * A rule that compares what is added up, and nothing else: one comparison of
+ * sums. Each command adds to the sums what it adds wherever it lands among
+ * other commands, so such a rule holds once every step's commands have landed
+ * if each step, taken at once, keeps it.
+ */
+const ADDS = /^(true|\((=|<=|>=|<|>) (?!.*\((and|or|not|ite|=>|distinct) ).*\))$/s;
 
 /** The most paths a proof takes where each sum is tied to an item: they double with each sum. */
 const TIED_PATHS = 512;
@@ -555,11 +572,21 @@ const acrossWith = Effect.fn(function* (
     const taken = yield* Effect.gen(function* () {
       const moved = yield* step(run);
       if (!moved) return undefined;
+      if (moved.between && !moved.between.mover)
+        return yield* Value.notTranslated(
+          Paths.siteOf(subject.model),
+          "something else can change an instance between two commands of the step, which a reaction sends some time apart",
+        );
+      // Something can land between the step's commands. A rule that only adds up is kept
+      // all the same, since each command adds what it adds wherever it lands: but nothing
+      // may be assumed that holds only once every reaction has run.
+      const loose = moved.between !== undefined && !moved.between.serial;
       const apart = [...moved.before, ...moved.after];
       Rest.reading(run, "assumed");
       // One the prover cannot read on the model before is left out, which only weakens what is assumed.
       const before: Array<string> = [];
       for (const other of assumed) {
+        if (loose && other !== name && !subject.lemmas.includes(other)) continue;
         const held = yield* holds(
           interpreter,
           subject,
@@ -584,6 +611,11 @@ const acrossWith = Effect.fn(function* (
         name,
         world(interpreter, subject, moved.after, moved.others, apart, moved.slots, "after"),
       );
+      if (loose && !ADDS.test(after))
+        return yield* Value.notTranslated(
+          Paths.siteOf(subject.model),
+          "the rule holds only if nothing lands between a command and what reacts to it",
+        );
       // What the rule asked of the instances the step did not touch, tied to one of them.
       yield* Rest.close(interpreter, solver, sums);
       return `(=> ${before.length === 1 ? before[0]! : `(and ${before.join(" ")})`} ${after})`;
@@ -896,6 +928,7 @@ export const rows = Effect.fn(function* (
                 );
                 const further = reachedBy(followed);
                 return {
+                  between: followed.between,
                   before: [inst, ...further.before],
                   after: [
                     ...[after].map((one, index) => ({
@@ -954,6 +987,7 @@ export const rows = Effect.fn(function* (
               );
               const further = reachedBy(followed);
               return {
+                between: followed.between,
                 before: [...before, ...further.before],
                 after: [
                   ...after.map((one, index) => ({
