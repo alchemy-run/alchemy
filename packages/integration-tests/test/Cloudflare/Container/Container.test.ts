@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Docker, DockerLive } from "@alchemy.run/docker";
+import { DockerLive } from "@alchemy.run/docker";
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
@@ -14,9 +14,10 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { authenticatedRegistry } from "../../Docker/Runtime.ts";
+import { privateEchoImage } from "../../Docker/Runtime.ts";
 import makeAsyncContainerStack from "./fixtures/async/stack.ts";
 import AttachmentStack, {
   attachmentStack,
@@ -376,20 +377,12 @@ describe.concurrent.each([
         "pulls the private image with the registry credentials",
         (stack) =>
           Effect.gen(function* () {
-            const docker = yield* Docker;
-            const registry = yield* authenticatedRegistry();
-            const image = `${registry.host}/echo:1`;
-            yield* Effect.addFinalizer(() => docker.image.remove(image, true).pipe(Effect.ignore));
-            yield* docker.image.pull("mendhak/http-https-echo:latest", "linux/amd64");
-            yield* docker.image.tag("mendhak/http-https-echo:latest", image);
-            yield* docker.image.push(image, registry.credentials, "linux/amd64");
-            yield* docker.image.remove(image, true);
-
+            const { image, credentials } = yield* privateEchoImage();
             const config = ConfigProvider.orElse(
               ConfigProvider.fromUnknown({
                 PRIVATE_CONTAINER_IMAGE: image,
-                PRIVATE_CONTAINER_REGISTRY: registry.host,
-                PRIVATE_CONTAINER_PASSWORD: "alchemy-test-password",
+                PRIVATE_CONTAINER_REGISTRY: credentials.server,
+                PRIVATE_CONTAINER_PASSWORD: Redacted.value(credentials.password),
               }),
               yield* ConfigProvider.ConfigProvider,
             );

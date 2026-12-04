@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
@@ -60,7 +61,7 @@ export interface RegistryCredentials {
   /** Registry host, without a URL scheme, e.g. `ghcr.io`. */
   readonly server: string;
   readonly username: string;
-  readonly password: string;
+  readonly password: Redacted.Redacted<string>;
 }
 
 export type ContainerImage = ContainerImage.Build | ContainerImage.Pull | ContainerImage.Ref;
@@ -517,7 +518,9 @@ export const DockerLive = Layer.effect(
     // credential helper or keychain, and the user's own config is untouched.
     const registryEnv = Effect.fnUntraced(function* (registry: RegistryCredentials) {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-docker-" });
-      const auth = Buffer.from(`${registry.username}:${registry.password}`).toString("base64");
+      const auth = Buffer.from(
+        `${registry.username}:${Redacted.value(registry.password)}`,
+      ).toString("base64");
       yield* fs.writeFileString(
         path.join(dir, "config.json"),
         JSON.stringify({ auths: { [registry.server.replace(/\/$/, "")]: { auth } } }),

@@ -461,13 +461,9 @@ export const LocalWorkerProvider = () =>
                 env: unwrapRedacted(image.env),
                 buildSecrets: unwrapRedacted(image.buildSecrets),
               }
-            : "imageUri" in image
-              ? {
-                  ...image,
-                  env: unwrapRedacted(image.env),
-                  registry: unwrapRedacted(image.registry),
-                }
-              : { ...image, env: unwrapRedacted(image.env) };
+            : // `registry` keeps its Redacted password; the runtime unwraps it
+              // only to write the pull's docker config.
+              { ...image, env: unwrapRedacted(image.env) };
         const exportMap = (props.exports ?? {}) as Record<string, unknown>;
         yield* assertBindingContainersOnAsyncClasses(
           containerRows,
