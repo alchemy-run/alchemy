@@ -19,7 +19,7 @@ export type PushTarget =
       readonly adminKey: Redacted.Redacted<string>;
     };
 
-/** `convex deploy` failed, or exited 0 without saying where it pushed. */
+/** `convex deploy` could not run, failed, or exited 0 without saying where it pushed. */
 export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
   readonly message: string;
   readonly exitCode: number | undefined;
@@ -98,6 +98,7 @@ export const runConvexDeploy = Effect.fn(function* (input: {
   const secret = secretOf(input.target);
   const secrets = [secret, secret.slice(secret.indexOf("|") + 1), ...input.secrets];
   const expected = new URL(input.target.url).origin;
+  const cwd = path.resolve(input.rootDir);
 
   const result = yield* Effect.scoped(
     Effect.gen(function* () {
@@ -107,7 +108,7 @@ export const runConvexDeploy = Effect.fn(function* (input: {
       const parent = yield* Effect.sync(() => ({ ...process.env }));
       const child = yield* spawner.spawn(
         ChildProcess.make(cli, ["deploy", "--yes", "--env-file", envFile], {
-          cwd: path.resolve(input.rootDir),
+          cwd,
           env: cliEnvironment(parent),
           extendEnv: false,
           stdin: "ignore",
@@ -125,6 +126,19 @@ export const runConvexDeploy = Effect.fn(function* (input: {
       );
       return { exitCode: Number(exitCode), output: `${stdout}\n${stderr}` };
     }),
+  ).pipe(
+    // The folder's path can hold a secret too, so the whole message is redacted.
+    Effect.mapError(
+      (error) =>
+        new CodePushFailed({
+          exitCode: undefined,
+          outputTail: redactOutput(error.message, secrets),
+          message: redactOutput(
+            `convex deploy could not run in ${cwd}:\n${error.message}`,
+            secrets,
+          ),
+        }),
+    ),
   );
 
   const actual = parseDeployedUrl(result.output);
