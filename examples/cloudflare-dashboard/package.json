@@ -10,7 +10,8 @@
   },
   "type": "module",
   "scripts": {
-    "deploy": "alchemy deploy --stage prod",
+    "build:page": "pnpm --filter @alchemy.run/dashboard exec vite build",
+    "deploy": "pnpm build:page && alchemy deploy --stage prod",
     "destroy": "alchemy destroy --stage prod"
   },
   "dependencies": {
