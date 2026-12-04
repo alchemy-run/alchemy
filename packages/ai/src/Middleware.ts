@@ -86,6 +86,30 @@ export const needsAs = (middleware: List | undefined, context: Context.Context<n
   (middleware ?? []).some((service) => Option.isNone(Context.getOption(context, service)));
 
 /**
+ * Run `effect` with the request context a session was started with, decoded
+ * from how it was stored, in its fiber: what a middleware with no Layer here
+ * would have provided.
+ *
+ * @internal
+ */
+export const asSession =
+  (as: Stored | undefined) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.flatMap(
+      RequestContext.restore(as ?? {}).pipe(
+        Effect.catchTag("RequestContextError", (error) =>
+          Effect.die(
+            new HarnessError({
+              message: `What this session acts as can no longer be read: ${error.message}`,
+              cause: error,
+            }),
+          ),
+        ),
+      ),
+      (restored) => Effect.provideContext(effect, restored),
+    );
+
+/**
  * Run one call through a list of middleware, in list order, as Effect RPC's
  * server does. An entry with a Layer in `context` runs it; one without is
  * answered by what the session acts as (`as`), decoded back into the
@@ -109,20 +133,7 @@ export const around =
       payload: call.payload,
       headers: Headers.empty,
     };
-    const answered = (inner: Effect.Effect<unknown, unknown, R>) =>
-      Effect.flatMap(
-        RequestContext.restore(call.as ?? {}).pipe(
-          Effect.catchTag("RequestContextError", (error) =>
-            Effect.die(
-              new HarnessError({
-                message: `What this session acts as can no longer be read: ${error.message}`,
-                cause: error,
-              }),
-            ),
-          ),
-        ),
-        (restored) => Effect.provideContext(inner, restored),
-      );
+    const answered = asSession(call.as);
     // The last entry wraps first, so the first entry runs outermost.
     let handler: Effect.Effect<unknown, unknown, R> = effect;
     for (const service of [...list].reverse()) {

@@ -23,7 +23,14 @@ import {
   type SessionPage,
 } from "./Harness.ts";
 import { isMcpServer, type McpServerClass } from "./McpServer.ts";
-import { around, type Checks, failureWith, needsAs, type Provides } from "./Middleware.ts";
+import {
+  around,
+  asSession,
+  type Checks,
+  failureWith,
+  needsAs,
+  type Provides,
+} from "./Middleware.ts";
 import { isModel, type AnyModel, type ModelClass, type ModelService } from "./Model.ts";
 import type { SandboxGrantEnv, Sandboxes } from "./Sandbox.ts";
 import type { SessionState } from "./Session.ts";
@@ -80,10 +87,11 @@ export interface Mentionable<R = never, As = never> {
     readonly name: string;
     readonly tools: Effect.Effect<ReadonlyArray<AnyTool>, never, R>;
     /**
-     * Where the term's tools act as someone: what a session's `as` is, in
-     * a form that can be stored. A tool reads it back as `AI.Acting`.
+     * Whether the term's tools act as someone: each call then runs with the
+     * request context its session was started with in its fiber, for the
+     * term's own middleware to read where it runs them.
      */
-    readonly as?: (context: Context.Context<never>) => Effect.Effect<Stored>;
+    readonly acts?: boolean;
   };
   /** Phantom: what a session of a process that mentions the term must be started as. */
   readonly "~as"?: As;
@@ -91,16 +99,6 @@ export interface Mentionable<R = never, As = never> {
 
 /** What a session acts as, as it is stored. */
 export type Stored = Readonly<Record<string, unknown>>;
-
-/**
- * What the session a tool call belongs to acts as, as it was stored when
- * the session started: how a mentioned term of another package (a Domain
- * model's commands) reads it. Users read what their middleware provides
- * instead (`yield* CurrentUser`).
- *
- * @internal
- */
-export class Acting extends Context.Service<Acting, { readonly as: Stored }>()("AI.Acting") {}
 
 const isMentionable = (u: unknown): u is Mentionable<unknown> =>
   (typeof u === "object" || typeof u === "function") && u !== null && MentionTypeId in u;
@@ -773,9 +771,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       return {
         ...inline,
         handler: (parameters: never) =>
-          Effect.flatMap(actingIn(harness), (as) =>
-            Effect.provideService(inline.handler(parameters), Acting, { as }),
-          ),
+          Effect.flatMap(actingIn(harness), (as) => asSession(as)(inline.handler(parameters))),
       } as AnyTool;
     };
 
@@ -857,10 +853,10 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             names.set(ref, mention.name);
             // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- what the mention requires is a requirement of the process
             const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
-            if (mention.as === undefined) {
+            if (mention.acts !== true) {
               tools.push(...granted);
             } else {
-              encoders.push(mention.as);
+              encoders.push(captureAs);
               tools.push(...granted.map(acting));
             }
           } else {
