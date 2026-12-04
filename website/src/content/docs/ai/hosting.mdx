@@ -103,18 +103,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
 ## Read a session from outside
 
-The client reads a session too. `status` says whether it is working and what is queued, and `history` pages through its transcript:
+The client reads a session too. `status` says whether it is working, what is queued, and what the running turn has not stored yet. `history` pages through its transcript:
 
 ```typescript
 const session = engineer.get(taskId);
 
-const { status, queued } = yield* session.status;
+const { status, queued, live } = yield* session.status;
 const page = yield* session.history({ after, take: 100 });
 ```
 
 `history({ after })` returns the items stored after the one you last saw, so a caller that asks again reads only what is new. A Worker can serve the two on a route of its own for a page to poll: [`examples/cloudflare-ai-issues`](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-ai-issues) does.
 
-A session's live `events` stream stays in its object. Read it there, or [serve it from an object you write](/ai/front-end#or-serve-the-session-over-rpc).
+`events` works from outside too. The session's events are pushed only inside its object, so the client asks the object again every second:
+
+```typescript
+yield* session.events({ after }).pipe(Stream.runForEach(report));
+```
+
+## Push a session to a browser
+
+`serve` answers a WebSocket upgrade with a socket the session's own object holds. The object pushes every event to it, and can sleep with the socket open while the session is idle:
+
+```typescript
+return yield* engineer.get(taskId).serve(request);
+```
+
+A page reads it with `@alchemy.run/ai/SessionClient`: see [Push a session over a socket](/ai/front-end#push-a-session-over-a-socket). Cloudflare, Rivet and Effect Cluster hold sockets. A process hosted in memory answers `501`.
 
 ## Tell a model what a session did
 
