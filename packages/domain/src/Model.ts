@@ -977,6 +977,7 @@ const build = <A, E, R>(
         unschedule: () => Effect.die(new Error(`${decision.decisionName} cannot be scheduled`)),
         import: () => Effect.die(new Error(`${decision.decisionName} cannot import events`)),
         get: () => Effect.die(new Error(`${decision.decisionName} has no state`)),
+        receipt: () => Effect.die(new Error(`${decision.decisionName} has no aggregate receipts`)),
         rewrite: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
         rewritten: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
         compact: () => Effect.die(new Error(`${decision.decisionName} has no events to compact`)),
@@ -1454,7 +1455,14 @@ const aggregateClient = (
           const result = yield* store.send(
             id,
             encoded,
-            fingerprint === undefined ? meta : { ...meta, fingerprint },
+            fingerprint === undefined
+              ? meta
+              : {
+                  ...meta,
+                  commandTag: command._tag,
+                  fingerprint,
+                  ...(options?.principal === undefined ? {} : { principal: options.principal }),
+                },
           );
           yield* Effect.annotateCurrentSpan(
             "domain.outcome",
@@ -1574,6 +1582,8 @@ const aggregateClient = (
       store
         .state(Aggregate.targetId(target))
         .pipe(Effect.map(({ state }) => kernel.decodeState(aggregate, state))),
+    receipt: (target, commandId) =>
+      store.receipt?.(Aggregate.targetId(target), commandId) ?? Effect.succeed(undefined),
     rewrite: (target, rewrite, options) =>
       Effect.gen(function* () {
         const id = Aggregate.targetId(target);
