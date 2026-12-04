@@ -563,12 +563,17 @@ export const layerObjectHost = <PoolReq>(
             );
           });
         /**
-         * Run `effect` once more when the storage refuses it because another
+         * Run `effect` again when the storage refuses it because another
          * runner's instance committed in between: by then this instance has
-         * forgotten what it read, and reads what the other left.
+         * forgotten what it read, and reads what the other left. Nothing of
+         * the refused commit was written, so the call decides again, as it
+         * did when each transaction took the object's lock and read what the
+         * last one committed.
          */
         const afterFence = <A>(effect: Effect.Effect<A>): Effect.Effect<A> =>
-          Effect.catchCauseIf(effect, isFenced, () => effect);
+          Effect.catchCauseIf(effect, isFenced, () =>
+            Effect.catchCauseIf(effect, isFenced, () => effect),
+          );
         /** Run the due jobs, as an event of its own. */
         const fire: Effect.Effect<void> = afterFence(
           Effect.suspend(() => gate.call(callbacks.fire)),
@@ -659,8 +664,8 @@ export const layerObjectHost = <PoolReq>(
         if (Option.isNone(native)) yield* arm;
         return objects.of({
           Call: ({ payload }) =>
-            gate
-              .call(
+            afterFence(
+              gate.call(
                 Effect.suspend(() => {
                   const method = record[payload.method];
                   return typeof method === "function"
@@ -674,16 +679,15 @@ export const layerObjectHost = <PoolReq>(
                       )
                     : Effect.die(new Error(`${id} has no method ${payload.method}`));
                 }).pipe(Effect.map((result) => JSON.stringify(result ?? null))),
-              )
-              .pipe(
-                // The call fails, and its caller sends it again. What another
-                // runner's instance left to run is this one's now.
-                Effect.tapCause((cause) =>
-                  isFenced(cause) && Option.isNone(native)
-                    ? Effect.forkIn(Effect.ignoreCause(arm), instanceScope)
-                    : Effect.void,
-                ),
               ),
+            ).pipe(
+              // What another runner's instance left to run is this one's now.
+              Effect.tapCause((cause) =>
+                isFenced(cause) && Option.isNone(native)
+                  ? Effect.forkIn(Effect.ignoreCause(arm), instanceScope)
+                  : Effect.void,
+              ),
+            ),
           // The object accepts the read as it would a WebSocket, then pushes
           // every commit into the stream until the read ends or the caller goes.
           Live: ({ payload }) =>

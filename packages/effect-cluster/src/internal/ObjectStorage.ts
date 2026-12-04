@@ -285,19 +285,27 @@ export const objectStorage = (
     }
     return undefined;
   };
-  const keep = (key: string, value: string, at: number) => {
+  /** Counts the operations: a row read from the database in this one is as the database has it. */
+  let operation = 0;
+  /** The operation each row a sweep may delete was last read from the database in. */
+  const readIn = new Map<string, number>();
+  const keep = (key: string, value: string, at: number, read = false) => {
     cache.set(key, value);
-    if (sweptAfter(key) !== undefined) ages.set(key, at);
+    if (sweptAfter(key) === undefined) return;
+    ages.set(key, at);
+    if (read) readIn.set(key, operation);
   };
   const drop = (key: string) => {
     cache.remove(key);
     ages.delete(key);
+    readIn.delete(key);
   };
   /** Whether a sweep may have deleted the row at `key` since the instance read it. */
   const maybeSwept = (key: string) => {
     const at = ages.get(key);
     const afterMillis = at === undefined ? undefined : sweptAfter(key);
-    return afterMillis !== undefined && now - at! >= afterMillis;
+    // Past its window, and not just read: the sweep has yet to reach a row still there.
+    return afterMillis !== undefined && now - at! >= afterMillis && readIn.get(key) !== operation;
   };
   const writtenAt = (row: Row) => (row.at === null ? now : Number(row.at));
   /** What the open transaction wrote: a value, or `null` for a delete. */
@@ -310,6 +318,7 @@ export const objectStorage = (
   const forget = () => {
     cache.clear();
     ages.clear();
+    readIn.clear();
     version = undefined;
     started = false;
   };
@@ -328,6 +337,7 @@ export const objectStorage = (
    */
   const start = Effect.gen(function* () {
     now = yield* Clock.currentTimeMillis;
+    operation += 1;
     if (started) {
       if (now - confirmed <= CONFIRM_MILLIS && now >= confirmed) return;
       const [row] = yield* sql<{ value: string }>`SELECT value FROM ${table}
@@ -344,6 +354,7 @@ export const objectStorage = (
         ORDER BY key DESC LIMIT ${PRELOAD_ROWS})`;
     cache.clear();
     ages.clear();
+    readIn.clear();
     version = undefined;
     const read: Array<[string, string]> = [];
     for (const row of rows) {
@@ -378,7 +389,7 @@ export const objectStorage = (
           for (const key of unknown) {
             const row = found.get(key);
             if (row === undefined) drop(key);
-            else keep(key, row.value, writtenAt(row));
+            else keep(key, row.value, writtenAt(row), true);
           }
         }),
       );
@@ -493,7 +504,7 @@ export const objectStorage = (
             rows,
           );
         }
-        for (const row of read) keep(row.key, row.value, writtenAt(row));
+        for (const row of read) keep(row.key, row.value, writtenAt(row), true);
         if (query.reverse) rows.reverse();
       }
       if (written.length > 0) {

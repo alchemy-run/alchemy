@@ -439,7 +439,11 @@ describe.sequential(
         // The sweep, on another runner.
         yield* sql`DELETE FROM ${sql(TABLE)} WHERE object = ${object} AND key = 'receipt:c-1'`;
         expect(yield* storage.get("receipt:c-1")).toBeUndefined();
+        // A row past its window that the sweep has yet to delete is still there.
+        expect(yield* storage.get("receipt:c-2")).toBe("accepted");
         expect([...(yield* storage.list({ prefix: "receipt:" })).keys()]).toEqual(["receipt:c-2"]);
+        expect(yield* storage.delete("receipt:c-2")).toBe(true);
+        expect(yield* storage.get("receipt:c-2")).toBeUndefined();
         // Rows no sweep deletes are still answered from memory.
         expect(yield* statements(storage.get("state"))).toBe(0);
       }).pipe(Effect.provide(Database)),
