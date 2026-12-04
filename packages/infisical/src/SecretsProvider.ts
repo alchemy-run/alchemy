@@ -3,6 +3,9 @@ import {
   getProjectBySlug,
   getSecretByNameV4,
   listSecretsV4,
+  TooManyRequests,
+  type GetProjectBySlugError,
+  type GetSecretByNameV4Error,
 } from "@distilled.cloud/infisical";
 import * as Retry from "@distilled.cloud/infisical/Retry";
 import { refreshHint } from "alchemy/Auth/AuthProvider";
@@ -17,10 +20,10 @@ import {
   type SecretsServices,
 } from "alchemy/Secrets/Provider";
 import { UserFacingError } from "alchemy/UserFacingError";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
@@ -143,8 +146,8 @@ const resolveProjectId = (project: string) =>
     ? Effect.succeed(project)
     : getProjectBySlug({ slug: project }).pipe(
         Effect.flatMap((response) => {
-          const id = response?.id;
-          return typeof id === "string" && id.length > 0
+          const id = typeof response?.id === "string" ? response.id.trim() : "";
+          return id.length > 0
             ? Effect.succeed(id)
             : Effect.fail(
                 new InvalidInfisicalProjectResponse({
@@ -215,14 +218,23 @@ export class InfisicalSecretReferenceError extends Data.TaggedError(
   readonly [UserFacingError] = true;
 }
 
-const referenceFailure = (cause: unknown, action: string, hint: string) => {
-  if (Predicate.isTagged(cause, "TooManyRequests")) {
+type ReferenceReadError =
+  | GetProjectBySlugError
+  | GetSecretByNameV4Error
+  | InvalidInfisicalProjectResponse;
+
+const referenceFailure = (
+  cause: ReferenceReadError | Cause.TimeoutError | undefined,
+  action: string,
+  hint: string,
+) => {
+  if (cause?._tag === "TooManyRequests") {
     return new InfisicalSecretReferenceError({
       reason: "RateLimited",
       message: `Infisical rate limit exceeded while attempting to ${action}. Wait for the rate limit window to reset before running the command again.`,
     });
   }
-  if (Predicate.isTagged(cause, "TimeoutError")) {
+  if (cause?._tag === "TimeoutError") {
     return new InfisicalSecretReferenceError({
       reason: "TimedOut",
       message: `Infisical timed out while attempting to ${action}. Check that the Infisical API is reachable.`,
@@ -234,8 +246,8 @@ const referenceFailure = (cause: unknown, action: string, hint: string) => {
   });
 };
 
-const readReferenceRequest = <A, E, R>(
-  request: Effect.Effect<A, E, R>,
+const readReferenceRequest = <A, R>(
+  request: Effect.Effect<A, ReferenceReadError, R>,
   action: string,
   hint: string,
 ) =>
@@ -251,13 +263,14 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
   if (references.length === 0) return {};
 
   const credentials = yield* resolveCredentials.pipe(
-    Effect.mapError((error) =>
-      referenceFailure(
-        error._tag === "AuthError" ? error.cause : error,
+    Effect.mapError((error) => {
+      const cause = error._tag === "AuthError" ? error.cause : undefined;
+      return referenceFailure(
+        cause instanceof TooManyRequests || Cause.isTimeoutError(cause) ? cause : undefined,
         `authenticate for project '${options.project}'`,
         "Check your Infisical profile or the credentials in the environment.",
-      ),
-    ),
+      );
+    }),
   );
   return yield* Effect.gen(function* () {
     const projectId = yield* readReferenceRequest(
@@ -268,10 +281,9 @@ const downloadReferences = Effect.fn("downloadInfisicalSecretReferences")(functi
     const values = new Map<string, string>();
     const entries: Array<readonly [string, string]> = [];
     for (const [key, selected] of references) {
-      // Use the same name and path normalization as the Infisical v4 route.
+      // Match the name and folder that Infisical resolves for the request.
       const name = selected.name.trim();
-      const path = selected.path?.trim() ?? "/";
-      const folder = path === "/" ? path : path.replace(/\/$/, "");
+      const folder = `/${(selected.path ?? "").trim().split("/").filter(Boolean).join("/")}`;
       if (name.length === 0) {
         return yield* new InfisicalSecretReferenceError({
           reason: "Unavailable",

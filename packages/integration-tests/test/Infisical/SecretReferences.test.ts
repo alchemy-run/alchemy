@@ -247,7 +247,7 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
           ROOT_TOKEN: { name: "SERVICE_TOKEN" },
           ROOT_ALIAS: { name: "SERVICE_TOKEN", path: "/" },
           FOLDER_TOKEN: { name: "SERVICE_TOKEN", path: "/api" },
-          FOLDER_ALIAS: { name: " SERVICE_TOKEN ", path: " /api/ " },
+          FOLDER_ALIAS: { name: " SERVICE_TOKEN ", path: " /api// " },
         },
       });
       return withCredentials(
@@ -363,45 +363,85 @@ describe("Infisical SecretReferences", { tags: ["unit", "local"] }, () => {
     );
   }
 
-  it.effect(
-    "reports an OIDC login rate limit without retaining response details",
-    () => {
-      const { client, seen } = requests(() =>
-        Response.json({ message: "fixture-private-error" }, { status: 429 }),
-      );
-      return withEnv(
-        {
-          INFISICAL_API_URL: selfHosted,
-          INFISICAL_TOKEN: undefined,
-          INFISICAL_IDENTITY_ID: "fixture-identity",
-          INFISICAL_OIDC_TOKEN: "fixture-oidc-token",
-        },
-        Effect.gen(function* () {
-          const error = yield* runStack(
-            Infisical.SecretReferences({
-              project: projectSlug,
-              environment: "prod",
-              references: { SERVICE_KEY: { name: "SERVICE_TOKEN" } },
-            }),
-            client,
-          ).pipe(Effect.flip);
-          expect(String(error)).toContain(`authenticate for project '${projectSlug}'`);
-          expect(String(error)).not.toContain("fixture-private-error");
-          expect(String(error)).not.toContain("fixture-oidc-token");
-          expect(providerError(error)).toMatchObject({ reason: "RateLimited" });
-          expect(seen.map(({ method, url }) => [method, url.pathname])).toEqual([
-            ["POST", "/api/v1/auth/oidc-auth/login"],
-          ]);
-        }),
-      );
-    },
-    { exclusive: true, retry: 0 },
-  );
+  for (const [condition, reason, response] of [
+    [
+      "is rate limited",
+      "RateLimited",
+      () => Response.json({ message: "fixture-private-error" }, { status: 429 }),
+    ],
+    ["returns no credentials", "Unavailable", () => Response.json(null)],
+    [
+      "returns a nonstring token",
+      "Unavailable",
+      () => Response.json({ accessToken: 42, expiresIn: 100 }),
+    ],
+    [
+      "returns an invalid expiry",
+      "Unavailable",
+      () => Response.json({ accessToken: "fixture-private-error", expiresIn: "never" }),
+    ],
+  ] as const) {
+    it.effect(
+      `stops before reading secrets when OIDC login ${condition}`,
+      () => {
+        const { client, seen } = requests(response);
+        return withEnv(
+          {
+            INFISICAL_API_URL: selfHosted,
+            INFISICAL_TOKEN: undefined,
+            INFISICAL_IDENTITY_ID: "fixture-identity",
+            INFISICAL_OIDC_TOKEN: "fixture-oidc-token",
+          },
+          Effect.gen(function* () {
+            const error = yield* runStack(
+              Infisical.SecretReferences({
+                project: projectSlug,
+                environment: "prod",
+                references: { SERVICE_KEY: { name: "SERVICE_TOKEN" } },
+              }),
+              client,
+            ).pipe(Effect.flip);
+            expect(String(error)).toContain(`authenticate for project '${projectSlug}'`);
+            expect(String(error)).not.toContain("fixture-private-error");
+            expect(String(error)).not.toContain("fixture-oidc-token");
+            expect(providerError(error)).toMatchObject({ reason });
+            expect(seen.map(({ method, url }) => [method, url.pathname])).toEqual([
+              ["POST", "/api/v1/auth/oidc-auth/login"],
+            ]);
+          }),
+        );
+      },
+      { exclusive: true, retry: 0 },
+    );
+  }
+
+  it.effect("accepts a valid Universal Auth token from a self-hosted endpoint", () => {
+    const { client, seen } = requests(() =>
+      Response.json({
+        accessToken: token,
+        expiresIn: 60,
+        accessTokenMaxTTL: 60,
+        tokenType: "Bearer",
+      }),
+    );
+    return Effect.gen(function* () {
+      const credentials = yield* Infisical.mintAccessToken({
+        clientId: "fixture-client",
+        clientSecret: "fixture-client-secret",
+        apiBaseUrl: selfHosted,
+      });
+      expect(Redacted.value(credentials.token)).toBe(token);
+      expect(credentials.apiBaseUrl).toBe(selfHosted);
+      expect(seen.map(({ url }) => url.href)).toEqual([
+        `${selfHosted}/api/v1/auth/universal-auth/login`,
+      ]);
+    }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+  });
 
   it.effect(
     "stops when a project slug lookup returns no ID",
     () => {
-      const { client, seen } = requests(() => Response.json({ id: null }));
+      const { client, seen } = requests(() => Response.json({ id: "   " }));
       return withCredentials(
         selfHosted,
         Effect.gen(function* () {
