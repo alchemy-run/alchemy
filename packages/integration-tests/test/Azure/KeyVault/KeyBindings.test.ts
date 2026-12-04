@@ -682,16 +682,26 @@ describe("Azure Key Vault key bindings", { tags: ["provider:azure", "live"] }, (
         // Wait for the first binding call: the grants exist by then.
         const first = yield* call("GetKey");
         expectOk(first);
+        // Every page: a filtered list can answer an empty first page with a
+        // `nextLink`. The list trails new assignments by minutes, so poll
+        // until all 27 key grants are listed.
+        const vaultScoped = (assignment: authorization.RoleAssignment) =>
+          (assignment.properties?.scope?.toLowerCase() ?? "").includes(
+            "/providers/microsoft.keyvault/",
+          );
         const page = {
-          // Every page: a filtered list can answer an empty first page with a
-          // `nextLink`.
-          value: Array.from(
-            yield* Stream.runCollect(
-              authorization.ListRoleAssignmentForSubscription.items({
-                subscriptionId,
-                _filter: `principalId eq '${outputs.principalId}'`,
-              }),
-            ),
+          value: yield* Stream.runCollect(
+            authorization.ListRoleAssignmentForSubscription.items({
+              subscriptionId,
+              _filter: `principalId eq '${outputs.principalId}'`,
+            }),
+          ).pipe(
+            Effect.map((items) => Array.from(items)),
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (items) => items.filter(vaultScoped).length >= 27,
+              times: 60,
+            }),
           ),
         };
         const granted = new Map<string, string[]>();
@@ -752,7 +762,7 @@ describe("Azure Key Vault key bindings", { tags: ["provider:azure", "live"] }, (
         );
         expect(of(outputs.vaultId)).toEqual([`${keys}/read`, `${keys}/restore/action`].sort());
       }).pipe(Effect.provide(azure)),
-      { timeout: 300_000 },
+      { timeout: 600_000 },
     );
   });
 });
