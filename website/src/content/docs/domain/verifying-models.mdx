@@ -783,7 +783,9 @@ Verify.model(Bank, {
 });
 ```
 
-It needs `z3` on the path, and proves nothing of an aggregate that a rewrite or a compaction records on. `proofs: false` turns it off.
+A rewrite is run as a writer as well: the engine finds which fields of the state it can change, and the aggregate's rules have to hold whatever those become. On the example bank that proves every rule an aggregate, a decision or a relation declares.
+
+It needs `z3` on the path, and proves nothing of an aggregate that a compaction records on. `proofs: false` turns it off.
 
 A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the scope's values:
 

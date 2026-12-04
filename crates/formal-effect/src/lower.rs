@@ -29,6 +29,8 @@ pub enum Kind {
     Decision,
     View,
     Projection,
+    /// Something that changes what an aggregate's instances recorded.
+    Rewrite,
     Other,
 }
 
@@ -98,6 +100,7 @@ fn kind_of(name: &str) -> Kind {
         "Decision" => Kind::Decision,
         "View" => Kind::View,
         "Projection" => Kind::Projection,
+        "Rewrite" => Kind::Rewrite,
         _ => Kind::Other,
     }
 }
@@ -167,11 +170,14 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     .and_then(|first| first["value"].as_str())
                     .unwrap_or(name);
                 let definition = match kind {
-                    Kind::Aggregate | Kind::Model | Kind::Decision | Kind::View | Kind::Projection => {
-                        arguments
-                            .and_then(|list| list.get(1))
-                            .map(|node| lowering.expr(node))
-                    }
+                    Kind::Aggregate
+                    | Kind::Model
+                    | Kind::Decision
+                    | Kind::View
+                    | Kind::Projection
+                    | Kind::Rewrite => arguments
+                        .and_then(|list| list.get(1))
+                        .map(|node| lowering.expr(node)),
                     _ => None,
                 };
                 let sym = lowering.names.of(name);

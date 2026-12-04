@@ -62,6 +62,8 @@ pub struct Request {
     /// as any value of it.
     #[serde(default, rename = "contextTypes")]
     pub context_types: BTreeMap<String, Type>,
+    #[serde(default)]
+    pub rewrites: Vec<RewriteRequest>,
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
@@ -190,9 +192,30 @@ pub struct AggregateRequest {
     pub commands: Vec<CommandRequest>,
     /// What its state's schema says a state is.
     pub state: Option<Type>,
-    /// Nothing but its own commands records on it: no decision, rewrite or compaction.
+    /// A proof can speak for everything that records on it: no compaction does.
     #[serde(default)]
     pub closed: bool,
+    /// Each event it records: its class, and what its schema says it is.
+    #[serde(default)]
+    pub events: Vec<EventRequest>,
+}
+
+#[derive(Deserialize)]
+pub struct EventRequest {
+    pub name: String,
+    pub input: Type,
+}
+
+#[derive(Deserialize)]
+pub struct RewriteRequest {
+    /// The rewrite's class, by name.
+    pub name: String,
+    /// The aggregate whose instances it rewrites.
+    pub of: String,
+    /// It removes the instance: every event, and its state.
+    #[serde(default)]
+    pub delete: bool,
+    pub input: Option<Type>,
 }
 
 #[derive(Deserialize)]
@@ -247,6 +270,18 @@ pub struct Aggregate {
     pub commands: Vec<Command>,
     pub state: Option<Type>,
     pub closed: bool,
+    /// Each event it records: its class, its tag, and what its schema says it is.
+    pub events: Vec<(Sym, Sym, Type)>,
+}
+
+/// Something that changes what an aggregate's instances recorded.
+pub struct Rewrite {
+    pub name: Sym,
+    pub of: Sym,
+    pub delete: bool,
+    pub input: Option<Type>,
+    /// What it makes of each event it changes, by the event's tag.
+    pub handlers: Arc<Obj>,
 }
 
 pub struct Command {
@@ -338,6 +373,11 @@ pub struct Model {
     pub seed: u64,
     /// What each request context is, for a proof.
     pub context_types: Vec<(Sym, Type)>,
+    /// What changes what instances recorded: a proof of an aggregate's rules runs each.
+    /// One the engine did not read is kept with no handlers, and stops the proof.
+    pub rewrites: Vec<Rewrite>,
+    /// The rewrites the engine did not read, by the aggregate each is of.
+    pub unread_rewrites: Vec<Sym>,
     /// The aggregates whose instances keep the events they recorded: the ones whose
     /// history some code of the model can read.
     pub histories: Vec<Sym>,
@@ -596,6 +636,7 @@ impl Model {
                     program.names.text(key),
                     "decide"
                         | "evolve"
+                        | "events"
                         | "keyOf"
                         | "initial"
                         | "invariants"
@@ -683,6 +724,15 @@ impl Model {
                 commands,
                 state: requested.state.clone(),
                 closed: requested.closed,
+                events: requested
+                    .events
+                    .iter()
+                    .filter_map(|event| {
+                        let class = program.names.find(&event.name)?;
+                        let declared = program.module.classes.get(&class)?;
+                        Some((class, declared.tag, event.input.clone()))
+                    })
+                    .collect(),
             });
         }
 
@@ -1041,7 +1091,36 @@ impl Model {
                         .any(|one: &Projection| one.plain && one.from.contains(name))
             })
             .collect();
+        let mut rewrites = Vec::new();
+        let mut unread_rewrites = Vec::new();
+        for requested in &request.rewrites {
+            let Some(of) = program.names.find(&requested.of) else {
+                continue;
+            };
+            let read = program
+                .names
+                .find(&requested.name)
+                .zip(definition(&requested.name).ok());
+            match read {
+                Some((name, defined)) => rewrites.push(Rewrite {
+                    name,
+                    of,
+                    delete: requested.delete,
+                    input: requested.input.clone(),
+                    handlers: match field(&program, &defined, "events") {
+                        Value::Obj(handlers) => handlers,
+                        _ => Arc::new(Obj {
+                            class: None,
+                            fields: Vec::new(),
+                        }),
+                    },
+                }),
+                None => unread_rewrites.push(of),
+            }
+        }
         Ok(Model {
+            rewrites,
+            unread_rewrites,
             context_types: request
                 .context_types
                 .iter()

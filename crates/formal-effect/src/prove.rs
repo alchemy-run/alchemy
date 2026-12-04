@@ -41,6 +41,9 @@ enum S {
     Fn(Arc<Function>, Scope),
     /// A generator function called and not yet run: `yield*` runs it.
     Effect(Arc<Function>, Scope, Vec<S>),
+    /// `optic.modify(change)`, where `change` was written where it is used: called with a
+    /// value, it changes the part the optic leads to.
+    Modify(Vec<Focus>, Box<S>),
 }
 
 struct SObj {
@@ -307,7 +310,7 @@ impl<'m> Run<'m> {
             S::Bool(term) => Truth::Term(term.clone()),
             S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
-            S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) => Truth::Known(true),
+            S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) => Truth::Known(true),
         }
     }
 
@@ -343,7 +346,7 @@ impl<'m> Run<'m> {
             // Something made is never nothing, a text, a number or a truth. Whether it is another
             // thing made is whether they are one and the same, which is not followed.
             (
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..),
+                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..),
                 S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
                 | S::Bool(_)
                 | S::Num(..)
@@ -354,10 +357,10 @@ impl<'m> Run<'m> {
                 | S::Bool(_)
                 | S::Num(..)
                 | S::Str(_),
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..),
+                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..),
             ) => S::Val(Value::Bool(false)),
-            (S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..), _)
-            | (_, S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..)) => {
+            (S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..), _)
+            | (_, S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..)) => {
                 return Err(No::Unproved);
             }
             (S::Num(..), S::Num(..))
@@ -525,6 +528,13 @@ impl<'m> Run<'m> {
 
     fn call(&mut self, callee: &S, args: Vec<S>, line: u32) -> P<S> {
         match callee {
+            S::Modify(path, change) => {
+                let whole = args.into_iter().next().unwrap_or(S::Val(Value::Undef));
+                let (path, change) = (path.clone(), change.clone());
+                self.focus(&path, &whole, &mut |run, part| {
+                    run.call(&change, vec![part], line)
+                })
+            }
             // A generator function called is an effect: nothing of it runs until it is yielded.
             S::Fn(function, scope) if function.generator => {
                 Ok(S::Effect(function.clone(), scope.clone(), args))
@@ -557,6 +567,71 @@ impl<'m> Run<'m> {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
                                 _ => Err(No::Unproved),
                             }
+                        }
+                        // What only tells whoever is watching does nothing to the model.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Effect"
+                                && matches!(
+                                    self.program.names.text(*member),
+                                    "annotateCurrentSpan"
+                                        | "log"
+                                        | "logInfo"
+                                        | "logDebug"
+                                        | "logWarning"
+                                        | "logError"
+                                ) =>
+                        {
+                            Ok(S::Val(Value::Lib(Arc::new(Lib::Effect(Effect::Succeed(
+                                Value::Undef,
+                            ))))))
+                        }
+                        // The day a time falls on: some one text for each time, and nothing more is
+                        // taken of it. Two times a day apart may fall on one day, as far as this goes.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "DateTime"
+                                && matches!(
+                                    self.program.names.text(*member),
+                                    "formatIsoDate" | "formatIsoDateUtc"
+                                ) =>
+                        {
+                            match args.as_slice() {
+                                [S::Num(time, true)] => {
+                                    let declared = "(declare-fun day!of (Int) String)".to_string();
+                                    if !self.declared.contains(&declared) {
+                                        self.declared.push(declared);
+                                    }
+                                    Ok(S::Str(format!("(day!of {time})")))
+                                }
+                                _ => Err(No::Unproved),
+                            }
+                        }
+                        Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "modify" => {
+                            match (&**of, args.into_iter().next()) {
+                                (Lib::Optic(path), Some(change)) => {
+                                    Ok(S::Modify(path.clone(), Box::new(change)))
+                                }
+                                _ => Err(No::Unproved),
+                            }
+                        }
+                        // `optic.modify(change)(whole)`: the part the optic leads to, changed.
+                        Lib::Modify(path, change) => {
+                            let whole = args.into_iter().next().unwrap_or(S::Val(Value::Undef));
+                            let change = S::Val(change.clone());
+                            self.focus(path, &whole, &mut |run, part| run.call(&change, vec![part], line))
+                        }
+                        // `Optic.replace(whole, optic, with)`: the part the optic leads to, replaced.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Optic"
+                                && self.program.names.text(*member) == "replace" =>
+                        {
+                            let [whole, S::Val(Value::Lib(optic)), with] = args.as_slice() else {
+                                return Err(No::Unproved);
+                            };
+                            let Lib::Optic(path) = &**optic else {
+                                return Err(No::Unproved);
+                            };
+                            let with = with.clone();
+                            self.focus(path, whole, &mut |_, _| Ok(with.clone()))
                         }
                         // `slot.record(event)` in a decision: the event, with the instance it is recorded on.
                         Lib::Slot(slot) => Ok(S::Arr(Arc::new(vec![
@@ -614,6 +689,18 @@ impl<'m> Run<'m> {
                 _ => Err(No::Unproved),
             },
             _ => Err(No::Unproved),
+        }
+    }
+
+    /// What a rule comes to. One written as an effect is run: it reads who is calling as a
+    /// handler does. A rule that fails is no rule that holds.
+    fn held(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
+        match self.call(&S::Val(rule.clone()), args, 0)? {
+            effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
+                Err(No::Rejected) => Err(No::Unproved),
+                made => made,
+            },
+            value => Ok(value),
         }
     }
 
@@ -990,7 +1077,7 @@ impl<'m> Run<'m> {
         let before = self.any(state_type, "state", true)?;
         for at in assumed {
             let check = &self.model.checks[*at];
-            let held = self.call(&S::Val(check.rule.clone()), vec![before.clone()], 0)?;
+            let held = self.held(&check.rule, vec![before.clone()])?;
             match self.truth(&held) {
                 Truth::Known(true) => {}
                 Truth::Known(false) => return Ok(()),
@@ -1076,7 +1163,7 @@ impl<'m> Run<'m> {
             } else {
                 after.clone()
             };
-            let held = self.call(&S::Val(check.rule.clone()), vec![given], 0)?;
+            let held = self.held(&check.rule, vec![given])?;
             let held = self.truth(&held);
             self.ask(at, held, queries);
         }
@@ -1120,7 +1207,7 @@ impl<'m> Run<'m> {
                 if model.checks[at].of != aggregate {
                     continue;
                 }
-                let held = self.call(&S::Val(model.checks[at].rule.clone()), vec![state.clone()], 0)?;
+                let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
                 match self.truth(&held) {
                     Truth::Known(true) => {}
                     Truth::Known(false) => return Ok(None),
@@ -1302,6 +1389,361 @@ impl<'m> Run<'m> {
     }
 }
 
+/// The places of what is asked while finding which fields of a state a rewrite changes:
+/// that it leaves the state the same kind, and each field in turn.
+const KIND: usize = usize::MAX / 4;
+fn field_of(at: usize) -> usize {
+    usize::MAX / 4 + 1 + at
+}
+
+/// The fields a state of this kind has, where its schema says: for a union, the member the
+/// state's tag names.
+fn shape<'a>(
+    program: &Program,
+    ty: &'a Type,
+    state: &S,
+) -> Option<&'a std::collections::BTreeMap<String, Type>> {
+    match ty {
+        Type::Struct { fields } => Some(fields),
+        Type::Union { of } => {
+            let tag = match state {
+                S::Obj(obj) => match obj.get(program.tag) {
+                    Some(S::Val(Value::Str(tag))) => tag.clone(),
+                    _ => return None,
+                },
+                S::Val(Value::Obj(obj)) => match obj.get(program.tag) {
+                    Some(Value::Str(tag)) => tag.clone(),
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            of.iter().find_map(|inner| match inner {
+                Type::Struct { fields } => match fields.get("_tag") {
+                    Some(Type::Lit {
+                        value: serde_json::Value::String(named),
+                    }) if **named == *tag => Some(fields),
+                    _ => None,
+                },
+                _ => None,
+            })
+        }
+        _ => None,
+    }
+}
+
+impl Run<'_> {
+    /// Change the part of a value an optic leads to. A value the optic does not lead into is
+    /// left as it is: one of another kind, or without the field.
+    fn focus(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+        let Some((step, rest)) = path.split_first() else {
+            return change(self, whole.clone());
+        };
+        let Some(fields) = self.fields(whole) else {
+            return Ok(whole.clone());
+        };
+        match step {
+            Focus::Tag(tag) => match self.member(whole, self.program.tag)? {
+                S::Val(Value::Str(own)) if own == *tag => self.focus(rest, whole, change),
+                S::Val(_) => Ok(whole.clone()),
+                // Which kind it is, is the solver's to say: that is not followed.
+                _ => Err(No::Unproved),
+            },
+            Focus::Key(key) => {
+                let Some((_, part)) = fields.iter().find(|(name, _)| name == key) else {
+                    return Ok(whole.clone());
+                };
+                let changed = self.focus(rest, part, change)?;
+                let class = match whole {
+                    S::Obj(obj) => obj.class,
+                    S::Val(Value::Obj(obj)) => obj.class,
+                    _ => None,
+                };
+                Ok(S::Obj(Arc::new(SObj {
+                    class,
+                    fields: fields
+                        .into_iter()
+                        .map(|(name, value)| {
+                            if name == *key {
+                                (name, changed.clone())
+                            } else {
+                                (name, value)
+                            }
+                        })
+                        .collect(),
+                })))
+            }
+        }
+    }
+
+    /// The fields of something made, whichever way it is held.
+    fn fields(&self, value: &S) -> Option<Vec<(Sym, S)>> {
+        match value {
+            S::Obj(obj) => Some(obj.fields.clone()),
+            S::Val(Value::Obj(obj)) => Some(
+                obj.fields
+                    .iter()
+                    .map(|(key, value)| (*key, S::Val(value.clone())))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Whether two values are the same, part by part.
+    fn same(&self, left: &S, right: &S) -> P<Truth> {
+        let all = |parts: Vec<Truth>| {
+            let mut terms = Vec::new();
+            for part in parts {
+                match part {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Truth::Known(false),
+                    Truth::Term(term) => terms.push(term),
+                }
+            }
+            match terms.len() {
+                0 => Truth::Known(true),
+                1 => Truth::Term(terms.remove(0)),
+                _ => Truth::Term(format!("(and {})", terms.join(" "))),
+            }
+        };
+        if let (Some(a), Some(b)) = (self.fields(left), self.fields(right)) {
+            let mut keys: Vec<Sym> = a.iter().chain(&b).map(|(key, _)| *key).collect();
+            keys.sort();
+            keys.dedup();
+            let mut parts = Vec::with_capacity(keys.len());
+            for key in keys {
+                parts.push(self.same(&self.member(left, key)?, &self.member(right, key)?)?);
+            }
+            return Ok(all(parts));
+        }
+        let items = |value: &S| -> Option<Vec<S>> {
+            match value {
+                S::Arr(items) => Some(items.to_vec()),
+                S::Val(Value::Arr(items)) => Some(items.iter().cloned().map(S::Val).collect()),
+                _ => None,
+            }
+        };
+        if let (Some(a), Some(b)) = (items(left), items(right)) {
+            if a.len() != b.len() {
+                return Ok(Truth::Known(false));
+            }
+            let mut parts = Vec::with_capacity(a.len());
+            for (one, two) in a.iter().zip(&b) {
+                parts.push(self.same(one, two)?);
+            }
+            return Ok(all(parts));
+        }
+        Ok(match (left, right) {
+            (S::Val(a), S::Val(b)) => Truth::Known(a == b),
+            _ => match self.equal(left, right)? {
+                S::Bool(term) => Truth::Term(term),
+                S::Val(value) => Truth::Known(value.truthy()),
+                _ => return Err(No::Unproved),
+            },
+        })
+    }
+
+    /// A state with these of its fields made anything their schema's kind allows.
+    fn replaced(&mut self, state: &S, state_type: &Type, changed: &[Sym]) -> P<S> {
+        let program = self.program;
+        let known = shape(program, state_type, state).ok_or(No::Unproved)?;
+        let mut fields = self.fields(state).ok_or(No::Unproved)?;
+        for (key, value) in &mut fields {
+            if !changed.contains(key) {
+                continue;
+            }
+            let ty = known.get(program.names.text(*key)).ok_or(No::Unproved)?;
+            // What a rewrite leaves was held against nothing: only its kind is known.
+            *value = self.any(ty, "rewritten", false)?;
+        }
+        Ok(S::Obj(Arc::new(SObj { class: None, fields })))
+    }
+
+    /// One way through one event with a rewrite applied to it, beside the same event as it
+    /// was recorded: asks whether a state that differs only in `changed` still does after.
+    fn rewriting(
+        &mut self,
+        aggregate: &Aggregate,
+        rewrite: &crate::model::Rewrite,
+        event: &(Sym, Sym, Type),
+        changed: &[Sym],
+        all: &[Sym],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let names = &program.names;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let (class, tag, ty) = event;
+        let recorded = self.any(state_type, "state", false)?;
+        let rewritten = self.replaced(&recorded, state_type, changed)?;
+        let given = self.any(ty, "event", true)?;
+        let was = self.construct(*class, Some(given))?;
+        let now = self.name("at");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = || {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+            }))
+        };
+        let is = match rewrite.handlers.get(*tag) {
+            None | Some(Value::Undef) => was.clone(),
+            Some(handler) => {
+                // The envelope is not something a proof has: a handler that takes it is not run.
+                if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
+                    return Err(No::Unproved);
+                }
+                let input = match &rewrite.input {
+                    Some(input) => self.any(input, "input", true)?,
+                    None => S::Val(Value::Undef),
+                };
+                self.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?
+            }
+        };
+        let evolved = |run: &mut Self, state: S, event: &S| -> P<S> {
+            let tag = match run.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            match aggregate.evolve.get(tag) {
+                Some(evolve) => run.call(&S::Val(evolve.clone()), vec![state, event.clone(), clock()], 0),
+                None => Ok(state),
+            }
+        };
+        let before = evolved(self, recorded, &was)?;
+        let after = match &is {
+            // The event is removed: the state is as if it never was.
+            S::Val(Value::Null) => rewritten,
+            S::Val(Value::Undef) => return Err(No::Unproved),
+            event => evolved(self, rewritten, event)?,
+        };
+        let kind = self.same(
+            &self.member(&before, program.tag)?,
+            &self.member(&after, program.tag)?,
+        )?;
+        self.ask(KIND, kind, queries);
+        for (at, field) in all.iter().enumerate() {
+            if changed.contains(field) {
+                continue;
+            }
+            let held = self.same(&self.member(&before, *field)?, &self.member(&after, *field)?)?;
+            self.ask(field_of(at), held, queries);
+        }
+        Ok(())
+    }
+
+    /// A rewrite as a writer: any state the rules allow, and what the rewrite leaves of it.
+    fn rewritten(
+        &mut self,
+        aggregate: &Aggregate,
+        delete: bool,
+        changed: &[Sym],
+        assumed: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let model = self.model;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let before = self.any(state_type, "state", true)?;
+        for at in assumed {
+            let held = self.held(&model.checks[*at].rule, vec![before.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        // Removed, an instance is where every instance starts.
+        let after = if delete {
+            S::Val(aggregate.initial.clone())
+        } else {
+            self.replaced(&before, state_type, changed)?
+        };
+        let fitted = match self.fits(&after, state_type)? {
+            Some(goals) if goals.is_empty() => Truth::Known(true),
+            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
+            None => Truth::Known(false),
+        };
+        self.ask(schema_of(model, aggregate.name), fitted, queries);
+        for at in assumed {
+            let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
+            let held = self.truth(&held);
+            self.ask(*at, held, queries);
+        }
+        Ok(())
+    }
+}
+
+/// The fields of an aggregate's state a rewrite can leave other than they were.
+///
+/// A rewrite changes what was recorded, and the state is what recording it again gives.
+/// Recorded one event at a time beside the events as they were, the two states differ in
+/// no field but these: shown of any state and any event, a field at a time, with a field
+/// added whenever the solver finds an event that makes it differ.
+fn changed(
+    model: &Model,
+    aggregate: &Aggregate,
+    rewrite: &crate::model::Rewrite,
+    solver: &str,
+) -> P<Vec<Sym>> {
+    let names = &model.program.names;
+    let mut all: Vec<Sym> = Vec::new();
+    let mut add = |fields: &std::collections::BTreeMap<String, Type>| {
+        for key in fields.keys().filter(|key| *key != "_tag") {
+            let sym = names.met(key);
+            if !all.contains(&sym) {
+                all.push(sym);
+            }
+        }
+    };
+    match aggregate.state.as_ref().ok_or(No::Unproved)? {
+        Type::Struct { fields } => add(fields),
+        Type::Union { of } => {
+            for inner in of {
+                match inner {
+                    Type::Struct { fields } => add(fields),
+                    _ => return Err(No::Unproved),
+                }
+            }
+        }
+        _ => return Err(No::Unproved),
+    }
+    let mut found: Vec<Sym> = Vec::new();
+    loop {
+        let mut queries = Vec::new();
+        for event in &aggregate.events {
+            let ran = ways(model, &Given::default(), &mut queries, |run, queries| {
+                run.rewriting(aggregate, rewrite, event, &found, &all, queries)
+            });
+            if ran.is_err() {
+                note(&format!("{} is not run beside a rewrite", names.text(event.0)));
+            }
+            ran?;
+        }
+        let answered = answers(solver, &queries).ok_or(No::Unproved)?;
+        let kept = |at: usize| {
+            queries
+                .iter()
+                .zip(&answered)
+                .all(|(query, no)| query.check != at || *no)
+        };
+        // A rewrite that can leave another kind of state is not followed.
+        if !kept(KIND) {
+            note("a rewrite can leave another kind of state");
+            return Err(No::Unproved);
+        }
+        let more: Vec<Sym> = all
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !kept(field_of(*at)))
+            .map(|(_, field)| *field)
+            .collect();
+        if more.is_empty() {
+            return Ok(found);
+        }
+        found.extend(more);
+    }
+}
+
 impl Run<'_> {
     /// One way through a decision: what the solver is asked of each rule it declares.
     fn decided(
@@ -1338,7 +1780,7 @@ impl Run<'_> {
             let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", trusted)?;
             if let (true, Some((_, assumed))) = (trusted, writer) {
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
-                    let held = self.call(&S::Val(model.checks[*at].rule.clone()), vec![state.clone()], 0)?;
+                    let held = self.held(&model.checks[*at].rule, vec![state.clone()])?;
                     match self.truth(&held) {
                         Truth::Known(true) => {}
                         Truth::Known(false) => return Ok(()),
@@ -1443,11 +1885,7 @@ impl Run<'_> {
                 };
                 self.ask(schema_of(model, defined.name), fitted, queries);
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
-                    let held = self.call(
-                        &S::Val(model.checks[*at].rule.clone()),
-                        vec![after[slot].1.clone()],
-                        0,
-                    )?;
+                    let held = self.held(&model.checks[*at].rule, vec![after[slot].1.clone()])?;
                     let held = self.truth(&held);
                     self.ask(*at, held, queries);
                 }
@@ -1467,7 +1905,7 @@ impl Run<'_> {
                             (names.met("command"), sent.clone()),
                         ],
                     }));
-                    let held = self.call(&S::Val(check.rule.clone()), vec![given], 0)?;
+                    let held = self.held(&check.rule, vec![given])?;
                     let held = self.truth(&held);
                     self.ask(at, held, queries);
                 }
@@ -1498,7 +1936,7 @@ impl Run<'_> {
                     (names.met("command"), sent.clone()),
                 ],
             }));
-            let held = self.call(&S::Val(model.checks[*at].rule.clone()), vec![given], 0)?;
+            let held = self.held(&model.checks[*at].rule, vec![given])?;
             let held = self.truth(&held);
             self.ask(*at, held, queries);
         }
@@ -1575,9 +2013,13 @@ fn every(
 fn questions(model: &Model, aggregate: &Aggregate, given: &Given, assumed: &[usize]) -> P<Vec<Query>> {
     let mut queries = Vec::new();
     for command in &aggregate.commands {
-        ways(model, given, &mut queries, |run, queries| {
+        let ran = ways(model, given, &mut queries, |run, queries| {
             run.way(aggregate, command, assumed, queries)
-        })?;
+        });
+        if ran.is_err() {
+            note(&format!("{} is not run", model.program.names.text(command.class)));
+        }
+        ran?;
     }
     Ok(queries)
 }
@@ -1704,6 +2146,38 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
                 )
         })
         .collect();
+    // What each rewrite can change of its aggregate's state. One that is not read, or not
+    // followed, could leave anything.
+    let mut rewrites: Vec<(usize, bool, Vec<Sym>)> = Vec::new();
+    for unread in &model.unread_rewrites {
+        if let Some(at) = place(*unread) {
+            note(&format!(
+                "a rewrite of {} is not read",
+                model.program.names.text(*unread)
+            ));
+            provable[at] = false;
+        }
+    }
+    for rewrite in &model.rewrites {
+        let Some(at) = place(rewrite.of).filter(|at| provable[*at]) else {
+            continue;
+        };
+        if rewrite.delete {
+            rewrites.push((at, true, Vec::new()));
+            continue;
+        }
+        match changed(model, &model.aggregates[at], rewrite, solver) {
+            Ok(fields) => rewrites.push((at, false, fields)),
+            Err(_) => {
+                note(&format!(
+                    "{} is not followed",
+                    model.program.names.text(rewrite.name)
+                ));
+                provable[at] = false;
+            }
+        }
+    }
+    assumed.retain(|at| place(model.checks[*at].of).is_some_and(|at| provable[at]));
     // A relation is over two instances, each of an aggregate a proof is being had of: a
     // writer that is not run could leave either anything.
     let mut related: Vec<usize> = (0..model.relations.len())
@@ -1755,6 +2229,28 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
                         model.program.names.text(aggregate.name)
                     ));
                     provable[at] = false;
+                    changed = true;
+                }
+            }
+        }
+        for (at, delete, fields) in &rewrites {
+            if !provable[*at] || (!delete && fields.is_empty()) {
+                continue;
+            }
+            let aggregate = &model.aggregates[*at];
+            let mine: Vec<usize> = assumed
+                .iter()
+                .copied()
+                .filter(|rule| model.checks[*rule].of == aggregate.name)
+                .collect();
+            let mut more = Vec::new();
+            let ran = ways(model, &given, &mut more, |run, queries| {
+                run.rewritten(aggregate, *delete, fields, &mine, queries)
+            });
+            match ran {
+                Ok(()) => queries.extend(more),
+                Err(_) => {
+                    provable[*at] = false;
                     changed = true;
                 }
             }

@@ -199,7 +199,12 @@ interface Source {
 
 /** A rewrite or a compaction: something besides its commands that records on an aggregate. */
 interface Writer {
-  readonly definition: { readonly of: { readonly aggregateName: string } };
+  readonly name: string;
+  readonly fields?: Readonly<Record<string, unknown>>;
+  readonly definition: {
+    readonly of: { readonly aggregateName: string };
+    readonly delete?: true;
+  };
 }
 
 /** What a schema says a value is, as far as the engine's proofs read it. */
@@ -462,6 +467,7 @@ export const request = (model: Model.Any, options: Options) => {
       readonly aggregateName: string;
       readonly definition: {
         readonly commands: ReadonlyArray<Named>;
+        readonly events?: ReadonlyArray<Named>;
         readonly state?: { readonly ast?: unknown };
       };
     }>;
@@ -479,15 +485,20 @@ export const request = (model: Model.Any, options: Options) => {
           (source.viewName === undefined ? source : source.definition?.key) === reader.key,
       )
       .map(sourceName);
-  // A decision records on what it reads too, and the engine runs it as it does a command.
-  const written = new Set([
-    ...(definitions.definitions.rewrites ?? []).map(
-      (rewrite) => rewrite.definition.of.aggregateName,
-    ),
-    ...(definitions.definitions.compactions ?? []).map(
+  const compacted = new Set(
+    (definitions.definitions.compactions ?? []).map(
       (compaction) => compaction.definition.of.aggregateName,
     ),
-  ]);
+  );
+  /** What a class's fields say it is: an event's, a command's, a rewrite's. */
+  const shapeOf = (fields: Readonly<Record<string, unknown>>) => ({
+    t: "struct" as const,
+    fields: Object.fromEntries(
+      Object.entries(fields)
+        .filter(([key]) => key !== "_tag")
+        .map(([key, schema]) => [key, typeOf((schema as { readonly ast?: unknown }).ast)]),
+    ),
+  });
   const commandOf = (command: Named) => ({
     name: command.name,
     caller: callers.has(command.tag),
@@ -520,9 +531,13 @@ export const request = (model: Model.Any, options: Options) => {
       name: aggregate.aggregateName,
       commands: aggregate.definition.commands.map(commandOf),
       state: typeOf(aggregate.definition.state?.ast),
-      // A proof of one of its rules speaks for every writer: it is tried only where the
-      // aggregate's own commands are all there are.
-      closed: !written.has(aggregate.aggregateName),
+      // A proof of one of its rules speaks for every writer. The engine runs commands,
+      // decisions and rewrites: nothing is proved of an aggregate a compaction records on.
+      closed: !compacted.has(aggregate.aggregateName),
+      events: (aggregate.definition.events ?? []).map((event) => ({
+        name: event.name,
+        input: shapeOf(event.fields),
+      })),
     })),
     ...(options.requestContexts === undefined
       ? {}
@@ -531,6 +546,12 @@ export const request = (model: Model.Any, options: Options) => {
             options.requestContexts.map((context) => [context.name, typeOf(context.schema.ast)]),
           ),
         }),
+    rewrites: (definitions.definitions.rewrites ?? []).map((rewrite) => ({
+      name: rewrite.name,
+      of: rewrite.definition.of.aggregateName,
+      delete: rewrite.definition.delete === true,
+      input: shapeOf(rewrite.fields ?? {}),
+    })),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.solver === undefined ? {} : { solver: options.solver }),
     decisions: definitions.definitions.decisions.map((decision) => ({

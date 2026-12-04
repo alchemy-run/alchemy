@@ -65,7 +65,10 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 - A rule of the model that says one thing of every instance's state, `m.Account.every((account) => p(account.state))`, is proved as what the aggregate would declare of itself. On forty generated models that is 71 rules, each one the TypeScript verifier proves too, and none one a real run breaks.
 - A relation over two instances is proved where every writer of either side keeps it: of each pair a step records on, and of each one it records on with any other instance. What is shown is that it holds of every two ids, each as it is or as it starts.
 - A decision is a writer of each aggregate it records on: it is run as a command is, and what the aggregate declares of its states and its changes is asked of what the decision leaves.
-- Nothing is proved of an aggregate a rewrite or a compaction records on, or whose handlers it does not run on names for values: the clock's day, division, list methods, a library function given one.
+- A rewrite is a writer too. Recorded one event at a time beside the events as they were, the two states are shown to differ in no field but a few, a field at a time. What the aggregate declares of a state then has to hold whatever those fields are, and of where an instance starts for a rewrite that removes one.
+- A relation is proved of commands and decisions, as the TypeScript prover claims it: a rewrite that removes one side is not asked about.
+- Optics, the day a time falls on, and rules written as effects are run on names for values as handlers are.
+- Nothing is proved of an aggregate a compaction records on, or whose handlers it does not run on names for values: division, list methods, a library function given one.
 - With no `z3` on the path, or one that does not answer, nothing is proved.
 
 ## What it does not do yet

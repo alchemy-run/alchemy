@@ -58,20 +58,19 @@ it.effect(
         ["NoTransferLeftPending", "invariant", "checked"],
         ["LedgerIsGivenEveryDeposit", "invariant", "checked"],
         ["EveryTransferEnds", "eventually", "checked"],
-        // What the bank says can happen does, and its relations hold of every pair of instances.
         ["AnAccountHoldsMoney", "sometimes", "reached"],
-        ["AClaimedNameBelongsToItsCustomer", "relation", "checked"],
-        ["ARegisteredCustomerHoldsTheirName", "relation", "checked"],
-        // What each aggregate and decision declares of itself, wherever one records.
-        ["UsernameClaim.AClaimedNameStaysWithItsHolder", "transition", "checked"],
-        // Proved, of every state, every command and every caller: nothing but its own
-        // command records on ContactDetails, and its handler is run on any of each.
+        // Everything an aggregate, a decision or a relation of the bank declares is proved,
+        // of every state, every command and every caller: its commands, its decision and
+        // its rewrites are each run as a writer.
+        ["AClaimedNameBelongsToItsCustomer", "relation", "proved"],
+        ["ARegisteredCustomerHoldsTheirName", "relation", "proved"],
+        ["UsernameClaim.AClaimedNameStaysWithItsHolder", "transition", "proved"],
         ["ContactDetails.AnAddressIsSealedForItsCustomer", "transition", "proved"],
-        ["Account.NeverOverdrawn", "aggregate", "checked"],
-        ["Account.WithinDailyLimit", "aggregate", "checked"],
-        ["Account.AClosedAccountStaysClosed", "transition", "checked"],
-        ["Account.MoneyLeavesOnlyByWithdrawalOrTransfer", "transition", "checked"],
-        ["Account.OnlyAnAgentChangesTheOwner", "transition", "checked"],
+        ["Account.NeverOverdrawn", "aggregate", "proved"],
+        ["Account.WithinDailyLimit", "aggregate", "proved"],
+        ["Account.AClosedAccountStaysClosed", "transition", "proved"],
+        ["Account.MoneyLeavesOnlyByWithdrawalOrTransfer", "transition", "proved"],
+        ["Account.OnlyAnAgentChangesTheOwner", "transition", "proved"],
         ["Registration.TheNameGoesToWhoRegistered", "transition", "proved"],
         ["Registration.OnlyAFreeNameIsClaimed", "transition", "proved"],
       ]);

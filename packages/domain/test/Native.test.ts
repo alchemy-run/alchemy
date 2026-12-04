@@ -23,7 +23,14 @@ import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
 import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
 import { Theatre, TheatreApi } from "./fixtures/Usher.model.ts";
-import { Vault, VaultApi } from "./fixtures/Vault.model.ts";
+import {
+  Forgetting,
+  ForgettingApi,
+  Tampering,
+  TamperingApi,
+  Vault,
+  VaultApi,
+} from "./fixtures/Vault.model.ts";
 
 // The engine in `crates/formal-effect`: it reads the model's file itself, and is started
 // once with what only the loaded model knows.
@@ -414,6 +421,8 @@ const metered = (times: ReadonlyArray<Duration.Input> | undefined) =>
     apis: [MetersApi],
     depth: 2,
     scope: { ids: ["a"], numbers: [1, 2], ...(times === undefined ? {} : { times }) },
+    // What the search finds, by itself.
+    proofs: false,
   });
 
 it.effect(
@@ -787,6 +796,54 @@ it.effect(
       // One command does not break it, and a decision that clears a seat does not keep it.
       expect(standings(yield* club(Careless, CarelessApi))).toEqual({
         AMemberIsInTheirSeat: "checked",
+      });
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rule of a day is proved for every time, whatever day each falls on",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Meters, {
+        source: new URL("./fixtures/Meter.model.ts", import.meta.url),
+        apis: [MetersApi],
+        depth: 1,
+        scope: { ids: ["a"], numbers: [1, 2] },
+      });
+      // The handler reads the day off the clock: the proof takes the day of a time as some
+      // one text, and the cap holds whichever it is.
+      expect(standings(report)["Meter.NeverOverTheCapInADay"]).toBe("proved");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rewrite is one more writer: what it can change of a state has to keep the aggregate's rules",
+  () =>
+    Effect.gen(function* () {
+      const coffer = (model: Model.Any, api: Api.Any) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Vault.model.ts", import.meta.url),
+          apis: [api],
+          depth: 1,
+          scope: { ids: ["a"], numbers: [1] },
+        }).pipe(
+          Effect.map((report) => ({
+            NeverOverdrawn: standings(report)["Coffer.NeverOverdrawn"],
+            CountsItsDeposits: standings(report)["Coffer.CountsItsDeposits"],
+          })),
+        );
+      // It changes who a coffer belongs to, and no rule reads that.
+      expect(yield* coffer(Forgetting, ForgettingApi)).toEqual({
+        NeverOverdrawn: "proved",
+        CountsItsDeposits: "proved",
+      });
+      // Deposits taken away leave a balance a withdrawal already drew on: nothing is proved
+      // of what a coffer holds or counts, though one command breaks neither.
+      expect(yield* coffer(Tampering, TamperingApi)).toEqual({
+        NeverOverdrawn: "checked",
+        CountsItsDeposits: "checked",
       });
     }),
   60_000,
