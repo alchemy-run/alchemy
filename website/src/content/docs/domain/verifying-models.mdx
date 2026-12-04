@@ -268,15 +268,15 @@ Proved: for every state and every input, after any number of commands
   ✓ Account.OnlyAnAgentChangesTheOwner
   ✓ RegisterCustomer.TheNameGoesToWhoRegistered
   ✓ RegisterCustomer.OnlyAFreeNameIsClaimed
-  ✓ Bank.NoTransferLeftPending
   ✓ Bank.LedgerIsGivenEveryDeposit
   ✓ Bank.AClaimedNameBelongsToItsCustomer
   ✓ Bank.ARegisteredCustomerHoldsTheirName
-  ✓ Bank.EveryTransferEnds  in the end, once nothing is left to come due
 
 Checked: in every sequence of up to 2 commands through CustomerApi, SupportApi, with each event delivered twice, each reaction also run behind the others that wait, each step of a saga run twice, every answer FraudCheck can give
-10,876 sequences, 3,673 states, 25 not run further: each left the model as an earlier one did
+18,412 sequences, 16,386 states, 27 not run further: each left the model as an earlier one did
   ✓ Bank.TransfersLoseNoMoney
+  ✓ Bank.NoTransferLeftPending
+  ✓ Bank.EveryTransferEnds  holds at the end of the sequences that ran their course
 
 Reached: a sequence of commands gets there
   ✓ Bank.AnAccountHoldsMoney
@@ -364,9 +364,13 @@ A rule is also searched when it reads an item by its place, and when some step d
       not proved for Account.DebitTransfer: it can break the rule from a model the rules allow
 ```
 
+A reaction runs some time after the event it reacts to, and the commands it sends land some time apart. A caller's command can land anywhere between. So a rule is proved first with every command a step by itself, which holds wherever anything lands. One that only adds things up is then proved across a command and what reacts to it: each command adds what it adds wherever it lands, and an instance the step meets again is taken as changed where anything else could have changed it. Any other rule is proved that way only where all but one of the step's commands land on an instance nothing else can change meanwhile.
+
+A search does the same. It sends a caller's command before anything has reacted to the one before it, once in a sequence, and that is what breaks a rule that holds only if nothing lands in between.
+
 A rule about each instance of one aggregate has another way to be proved, where a saga or a policy is what keeps it. The bank's `NoTransferLeftPending` is one: requesting a transfer leaves it `Pending`, and it is the saga that completes or fails it.
 
-One transfer is then searched among any others. Callers send commands to it alone. Every account its saga reaches is in any state the account's rules allow, and is any state again at the next command, so whatever the rest of the bank does to an account is covered. A model with few states stops leaving new ones, and what was seen of the one transfer is all any transfer does.
+One transfer is then searched among any others. Callers send commands to it alone, and theirs land between its reactions and between its saga's steps. Every account its saga reaches is in any state the account's rules allow, and is any state again at the next command, so whatever the rest of the bank does to an account is covered. A model with few states stops leaving new ones, and what was seen of the one transfer is all any transfer does. The bank's transfer does not stop leaving new ones inside the 5,000 sequences that search runs, so its two rules about each transfer are checked and not proved.
 
 That stands for every transfer only where nothing but a transfer's own reactions writes to it. A policy that sends to the aggregate has to react to it, no decision may read it, and a reaction has to keep to the instance whose event started it. Where one does not, the rule is searched as before.
 
@@ -647,7 +651,7 @@ Scoring twice is harmless. Refunding a payment twice is not: pass the vendor an 
 
 `depth` is the most commands callers send in a sequence. What policies, sagas and schedules do in reaction doesn't count, so two commands reach a long way. The default is 2.
 
-Each fault multiplies the sequences. On the example bank, the default run is 10,876 sequences and 200 walks, in about 12 seconds. Three commands with neither fault is 20,045 sequences in about 15 seconds, and three with every fault is 34,794 in about 25. To go deeper for less, turn the faults off:
+Each fault multiplies the sequences, and a command landing before the last one was reacted to multiplies them most. On the example bank, the default run is 18,412 sequences and 200 walks, in about a minute. To go deeper for less, turn the faults off:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 Verify.model(Bank, {
