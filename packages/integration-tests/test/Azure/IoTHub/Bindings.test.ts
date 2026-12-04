@@ -207,12 +207,13 @@ describe.sequential("Azure IoT Hub bindings on an Azure Function", { tags }, () 
         `Microsoft.Devices/iotHubs/exportDevices/Action ${hub}`,
         `Microsoft.Devices/iotHubs/importDevices/Action ${hub}`,
       ].sort();
-      // Role-assignment lists trail the deploy by a few seconds.
+      // Role-assignment and role-definition lists trail the deploy by
+      // minutes under load (still empty after 2 minutes in a full run).
       const grants = yield* grantsOf(principalId ?? "", hostStorageAccount).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
           until: (grants) => grants.length >= expected.length,
-          times: 24,
+          times: 60,
         }),
       );
       expect(grants).toEqual(expected);
