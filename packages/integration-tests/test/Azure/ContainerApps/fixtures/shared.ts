@@ -1,8 +1,8 @@
+import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 
 /** Public quickstart image serving HTTP 200 on port 80. */
 export const QUICKSTART_IMAGE = "mcr.microsoft.com/k8se/quickstart:latest";
@@ -18,12 +18,15 @@ export const QUICKSTART_JOB_IMAGE = "mcr.microsoft.com/k8se/quickstart-jobs:late
  * this permit for their whole body. `eastus` has no managed-cluster capacity
  * on the trial (`ManagedEnvironmentProvisioningError`); `westus2` works.
  */
-const standardEnvironments = Semaphore.makeUnsafe(1);
+export const standardEnvironmentLimit: Limit = {
+  label: "azure-containerapps-standard-env",
+  permits: 1,
+};
 
-/** Run a test body while holding the subscription's standard environment. */
+/** Marks a test body that needs the slot (suites pass {@link standardEnvironmentLimit} to `Test.make`). */
 export const withStandardEnvironment = <A, E, R>(
   self: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => standardEnvironments.withPermits(1)(self);
+): Effect.Effect<A, E, R> => self;
 
 /**
  * Region for standard environments. Most regions allow one environment per

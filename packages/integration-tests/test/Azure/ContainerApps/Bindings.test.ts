@@ -15,9 +15,15 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { runExpensive } from "../gates.ts";
 import ContainerAppsBindingsFunction, { App, Job } from "./fixtures/bindings-function.ts";
-import { logLevel, STANDARD_LOCATION, withStandardEnvironment } from "./fixtures/shared.ts";
+import {
+  logLevel,
+  STANDARD_LOCATION,
+  withStandardEnvironment,
+  standardEnvironmentLimit,
+} from "./fixtures/shared.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: standardEnvironmentLimit,
   providers: Azure.providers(),
   state: Alchemy.localState(),
 });

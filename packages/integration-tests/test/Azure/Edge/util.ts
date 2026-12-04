@@ -1,9 +1,9 @@
 import * as Azure from "@alchemy.run/azure";
+import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,
@@ -33,14 +33,14 @@ export const waitGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
 
 /**
  * Azure allows one workload orchestration context per subscription
- * ("Context ... already exists"), so tests that create one run one at a
- * time.
+ * ("Context ... already exists"), so suites that create one pass this limit
+ * to `Test.make` and run one at a time. Waiting for the permit does not
+ * count against a test's timeout.
  */
-const contexts = Semaphore.makeUnsafe(1);
+export const edgeContexts: Limit = { label: "azure-edge-context", permits: 1 };
 
-/** Run a test body while holding the subscription's single context slot. */
-export const withContext = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  contexts.withPermits(1)(self);
+/** Marks a test body that creates the subscription's context (see {@link edgeContexts}). */
+export const withContext = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => self;
 
 /** A minimal config template with an inline schema. */
 export const configTemplateYaml = (key: string) =>

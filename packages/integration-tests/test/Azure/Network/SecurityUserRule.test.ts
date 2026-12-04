@@ -5,9 +5,16 @@ import * as network from "@distilled.cloud/azure/network";
 import * as Effect from "effect/Effect";
 import { ensureFeature } from "../features.ts";
 import { runPaidOnly } from "../gates.ts";
-import { logLevel, subscriptionId, tags, untilGone, withNetworkManager } from "./helpers.ts";
+import {
+  logLevel,
+  subscriptionId,
+  tags,
+  untilGone,
+  withNetworkManager,
+  networkManagerLimit,
+} from "./helpers.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: networkManagerLimit, providers: Azure.providers() });
 
 // The Microsoft.Network/AllowAVNMPreviewJuly2022 preview feature needs Microsoft
 // approval: self-registration stays `Pending` on a pay-as-you-go subscription. The

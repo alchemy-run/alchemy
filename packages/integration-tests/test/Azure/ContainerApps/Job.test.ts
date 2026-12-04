@@ -23,11 +23,13 @@ import {
   STANDARD_LOCATION,
   waitGone,
   withStandardEnvironment,
+  standardEnvironmentLimit,
 } from "./fixtures/shared.ts";
 
 const LOCATION = STANDARD_LOCATION;
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: standardEnvironmentLimit,
   providers: Azure.providers(),
   state: Alchemy.localState(),
 });

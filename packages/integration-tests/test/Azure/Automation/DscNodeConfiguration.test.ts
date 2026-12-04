@@ -3,9 +3,17 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as automation from "@distilled.cloud/azure/automation";
 import * as Effect from "effect/Effect";
-import { account, logLevel, sharedAccountTest, subscription, tags, waitGone } from "./util.ts";
+import {
+  account,
+  logLevel,
+  sharedAccountLimit,
+  sharedAccountTest,
+  subscription,
+  tags,
+  waitGone,
+} from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: sharedAccountLimit, providers: Azure.providers() });
 
 const SCRIPT = `Configuration AlchemyNodes {
   Node localhost {

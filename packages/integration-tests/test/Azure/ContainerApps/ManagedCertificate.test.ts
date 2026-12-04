@@ -12,6 +12,7 @@ import {
   STANDARD_LOCATION,
   waitGone,
   withStandardEnvironment,
+  standardEnvironmentLimit,
 } from "./fixtures/shared.ts";
 
 const LOCATION = STANDARD_LOCATION;
@@ -24,7 +25,7 @@ const LOCATION = STANDARD_LOCATION;
  */
 const CUSTOM_DOMAIN = process.env.AZURE_TEST_CUSTOM_DOMAIN;
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: standardEnvironmentLimit, providers: Azure.providers() });
 
 const getCertificate = (
   resourceGroupName: string,

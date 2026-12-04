@@ -6,9 +6,17 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { account, logLevel, subscription, tags, waitGone, sharedAccountTest } from "./util.ts";
+import {
+  account,
+  logLevel,
+  subscription,
+  tags,
+  waitGone,
+  sharedAccountLimit,
+  sharedAccountTest,
+} from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: sharedAccountLimit, providers: Azure.providers() });
 
 const reveal = (uri: Redacted.Redacted<string> | undefined) =>
   uri === undefined ? undefined : Redacted.value(uri);

@@ -10,10 +10,11 @@ import {
   subscription,
   tags,
   waitGone,
+  sharedAccountLimit,
   sharedAccountTest,
 } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: sharedAccountLimit, providers: Azure.providers() });
 
 const program = (props: {
   replaced?: boolean;

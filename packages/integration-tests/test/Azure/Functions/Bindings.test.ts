@@ -234,34 +234,43 @@ describe("Azure bindings on an Azure Function", { tags: ["provider:azure", "live
         Effect.gen(function* () {
           const outputs = yield* stack;
           expect(outputs.principalId).toMatch(/^[0-9a-f-]{36}$/);
-          const assignments = (yield* assignmentsOf(outputs.principalId!)).filter(
-            // Drop the app's own host-storage grants (scoped to its account).
-            (a) => !/\/storageaccounts\/[^/]+$/.test(a),
-          );
           const R = Azure.Authorization.BuiltInRole;
           const id = (value: string | undefined) => value!.toLowerCase();
-          expect(assignments.sort()).toEqual(
-            [
-              `${R.StorageBlobDataContributor} ${id(outputs.resultsId)}`,
-              `${R.StorageBlobDataContributor} ${id(outputs.uploadsId)}`,
-              `${R.StorageBlobDataReader} ${id(outputs.filesId)}`,
-              `${R.StorageBlobDataContributor} ${id(outputs.filesId)}`,
-              `${R.StorageQueueDataMessageSender} ${id(outputs.jobsId)}`,
-              `${R.StorageQueueDataReader} ${id(outputs.jobsId)}`,
-              `${R.StorageQueueDataMessageProcessor} ${id(outputs.jobsId)}`,
-              `${R.StorageQueueDataMessageSender} ${id(outputs.inboxId)}`,
-              `${R.StorageQueueDataMessageProcessor} ${id(outputs.inboxId)}`,
-              `${R.KeyVaultSecretsUser} ${id(outputs.secretId)}`,
-              `${R.ServiceBusDataSender} ${id(outputs.ordersId)}`,
-              `${R.ServiceBusDataReceiver} ${id(outputs.ordersId)}`,
-              `${R.ServiceBusDataSender} ${id(outputs.eventsId)}`,
-              `${R.ServiceBusDataReceiver} ${id(outputs.auditId)}`,
-              `${R.EventHubsDataSender} ${id(outputs.telemetryId)}`,
-              `a638d3c7-ab3a-418d-83e6-5f17a39d4fde ${id(outputs.telemetryId)}`,
-            ].sort(),
+          const expected = [
+            `${R.StorageBlobDataContributor} ${id(outputs.resultsId)}`,
+            `${R.StorageBlobDataContributor} ${id(outputs.uploadsId)}`,
+            `${R.StorageBlobDataReader} ${id(outputs.filesId)}`,
+            `${R.StorageBlobDataContributor} ${id(outputs.filesId)}`,
+            `${R.StorageQueueDataMessageSender} ${id(outputs.jobsId)}`,
+            `${R.StorageQueueDataReader} ${id(outputs.jobsId)}`,
+            `${R.StorageQueueDataMessageProcessor} ${id(outputs.jobsId)}`,
+            `${R.StorageQueueDataMessageSender} ${id(outputs.inboxId)}`,
+            `${R.StorageQueueDataMessageProcessor} ${id(outputs.inboxId)}`,
+            `${R.KeyVaultSecretsUser} ${id(outputs.secretId)}`,
+            `${R.ServiceBusDataSender} ${id(outputs.ordersId)}`,
+            `${R.ServiceBusDataReceiver} ${id(outputs.ordersId)}`,
+            `${R.ServiceBusDataSender} ${id(outputs.eventsId)}`,
+            `${R.ServiceBusDataReceiver} ${id(outputs.auditId)}`,
+            `${R.EventHubsDataSender} ${id(outputs.telemetryId)}`,
+            `a638d3c7-ab3a-418d-83e6-5f17a39d4fde ${id(outputs.telemetryId)}`,
+          ].sort();
+          // The role-assignment list trails new assignments by minutes.
+          const assignments = yield* assignmentsOf(outputs.principalId!).pipe(
+            Effect.map((all) =>
+              all
+                // Drop the app's own host-storage grants (scoped to its account).
+                .filter((a) => !/\/storageaccounts\/[^/]+$/.test(a))
+                .sort(),
+            ),
+            Effect.repeat({
+              schedule: Schedule.spaced("5 seconds"),
+              until: (found) => found.length >= expected.length,
+              times: 36,
+            }),
           );
+          expect(assignments).toEqual(expected);
         }),
-      { timeout: 120_000 },
+      { timeout: 300_000 },
     );
   });
 });

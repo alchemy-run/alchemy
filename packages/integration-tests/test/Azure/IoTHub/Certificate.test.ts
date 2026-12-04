@@ -9,9 +9,9 @@ import {
   CA_CERT_2,
   CA_CERT_2_THUMBPRINT,
 } from "./fixtures/certificates.ts";
-import { logLevel, subscription, tags, waitGone, withFreeHub } from "./util.ts";
+import { logLevel, subscription, tags, waitGone, withFreeHub, freeHubLimit } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: freeHubLimit, providers: Azure.providers() });
 
 const getCertificate = (resourceGroupName: string, resourceName: string, certificateName: string) =>
   Effect.gen(function* () {

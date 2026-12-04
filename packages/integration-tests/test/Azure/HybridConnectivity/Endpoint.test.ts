@@ -13,7 +13,7 @@ const getEndpoint = (resourceUri: string, endpointName: string) =>
 const program = (props: { scope: "A" | "B"; linked?: boolean }) =>
   Effect.gen(function* () {
     // Both machines stay deployed across the replacement step.
-    const { machineA, machineB } = yield* machines;
+    const { machineA, machineB } = yield* machines("endpoint");
     const machine = props.scope === "A" ? machineA : machineB;
     const endpoint = yield* Azure.HybridConnectivity.Endpoint("Endpoint", {
       resourceUri: machine.machineId,

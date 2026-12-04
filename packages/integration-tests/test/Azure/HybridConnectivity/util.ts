@@ -28,33 +28,37 @@ export const waitGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
   );
 
 /**
- * Fixture identity for pre-registering Arc machines without an agent: fixed
- * host IDs and a PKCS#1 RSA public key (generated once, no private key kept).
+ * Fixture identity for pre-registering Arc machines without an agent: a
+ * PKCS#1 RSA public key (generated once, no private key kept).
  */
-export const fixtureVmIdA = fixtureUuid("hybridconnectivity-a");
-export const fixtureVmIdB = fixtureUuid("hybridconnectivity-b");
 export const fixturePublicKey =
   "MIIBCgKCAQEAqB72SMX+EJZIkpTSteGm7YVERSZMz/iBOpd0xkv3OBzHlJA1E4WbK5+gxu7Xr0boJ9nLvWacOWsxSeBaHggJnjnRGSV/AWt+VY6M8K1FGCqms7W8t3MrjuMuTr3UgLiqRXOY2QpnqPlIX6YDq5/+nsqi7btGHXvsmJ+0qKAv84NyFlS3f6lpgmNUgpAV+NMR95BBdYTGFqwVpIj1fnjXY/LVKYPCnN/6JMGUvSn4BdCbWUCam8Wi2kHVNl0jkdoGFL+Lq72uPydoHs+7N6bheshpPwdX0drvykvdEx3UaZYOApy8l20tZ69yJqPTSqfms+KUStMj30ZhgI2CBVke3wIDAQAB";
 
-/** Two pre-registered (unconnected) Arc machines in one resource group. */
-export const machines = Effect.gen(function* () {
-  const group = yield* Azure.Resources.ResourceGroup("Group", {
-    location: "eastus",
+/**
+ * Two pre-registered (unconnected) Arc machines in one resource group. Arc
+ * refuses a VM ID another machine in the subscription already uses ("The
+ * provided VM Id is already in use"), so each suite passes its own `suite`
+ * label and the host IDs derive from it.
+ */
+export const machines = (suite: string) =>
+  Effect.gen(function* () {
+    const group = yield* Azure.Resources.ResourceGroup("Group", {
+      location: "eastus",
+    });
+    const machineA = yield* Azure.HybridCompute.Machine("MachineA", {
+      resourceGroup: group.resourceGroupName,
+      vmId: fixtureUuid(`hybridconnectivity-${suite}-a`),
+      clientPublicKey: fixturePublicKey,
+      osType: "linux",
+    });
+    const machineB = yield* Azure.HybridCompute.Machine("MachineB", {
+      resourceGroup: group.resourceGroupName,
+      vmId: fixtureUuid(`hybridconnectivity-${suite}-b`),
+      clientPublicKey: fixturePublicKey,
+      osType: "linux",
+    });
+    return { group, machineA, machineB };
   });
-  const machineA = yield* Azure.HybridCompute.Machine("MachineA", {
-    resourceGroup: group.resourceGroupName,
-    vmId: fixtureVmIdA,
-    clientPublicKey: fixturePublicKey,
-    osType: "linux",
-  });
-  const machineB = yield* Azure.HybridCompute.Machine("MachineB", {
-    resourceGroup: group.resourceGroupName,
-    vmId: fixtureVmIdB,
-    clientPublicKey: fixturePublicKey,
-    osType: "linux",
-  });
-  return { group, machineA, machineB };
-});
 
 export const subscriptionId = Effect.map(
   Azure.AzureEnvironment.current,

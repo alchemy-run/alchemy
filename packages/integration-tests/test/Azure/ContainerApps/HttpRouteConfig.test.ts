@@ -13,11 +13,12 @@ import {
   STANDARD_LOCATION,
   waitGone,
   withStandardEnvironment,
+  standardEnvironmentLimit,
 } from "./fixtures/shared.ts";
 
 const LOCATION = STANDARD_LOCATION;
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: standardEnvironmentLimit, providers: Azure.providers() });
 
 const getRoute = (resourceGroupName: string, environmentName: string, httpRouteName: string) =>
   Effect.gen(function* () {

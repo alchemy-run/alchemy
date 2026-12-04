@@ -13,9 +13,10 @@ import {
   tags,
   waitGone,
   withContext,
+  edgeContexts,
 } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: edgeContexts, providers: Azure.providers() });
 
 const getVersion = (
   resourceGroupName: string,

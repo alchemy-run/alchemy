@@ -17,7 +17,7 @@ const getConfiguration = (resourceUri: string, serviceConfigurationName: string)
 const program = (props: { scope: "A" | "B"; port: number }) =>
   Effect.gen(function* () {
     // Both machines and endpoints stay deployed across the replacement step.
-    const { machineA, machineB } = yield* machines;
+    const { machineA, machineB } = yield* machines("serviceconfiguration");
     const endpointA = yield* Azure.HybridConnectivity.Endpoint("EndpointA", {
       resourceUri: machineA.machineId,
     });

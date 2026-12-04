@@ -3,9 +3,16 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as network from "@distilled.cloud/azure/network";
 import * as Effect from "effect/Effect";
-import { logLevel, subscriptionId, tags, untilGone, withNetworkManager } from "./helpers.ts";
+import {
+  logLevel,
+  subscriptionId,
+  tags,
+  untilGone,
+  withNetworkManager,
+  networkManagerLimit,
+} from "./helpers.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: networkManagerLimit, providers: Azure.providers() });
 
 const getRule = (
   resourceGroupName: string,

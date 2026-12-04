@@ -6,9 +6,20 @@ import * as Effect from "effect/Effect";
 import { PUBLIC_KEY_1, VM_LOCATION, VM_SIZE } from "../Compute/helpers.ts";
 import { withVcpus } from "../gates.ts";
 import { virtualMachines } from "../limits.ts";
-import { account, logLevel, sharedAccountTest, subscription, tags, waitGone } from "./util.ts";
+import {
+  account,
+  logLevel,
+  sharedAccountLimit,
+  sharedAccountTest,
+  subscription,
+  tags,
+  waitGone,
+} from "./util.ts";
 
-const { test } = Test.make({ limit: virtualMachines, providers: Azure.providers() });
+const { test } = Test.make({
+  limit: virtualMachines,
+  providers: Azure.providers(),
+});
 
 const program = Effect.gen(function* () {
   const { group, where } = yield* account;
@@ -90,5 +101,7 @@ test.provider(
         expect(yield* waitGone(get(worker.hybridRunbookWorkerId))).toEqual("gone");
       }),
     ).pipe(withVcpus(1), logLevel),
-  { tags, timeout: 900_000 },
+  // The shared Automation account takes turns with the other Automation
+  // suites; the file's own limit is the VM one.
+  { tags, timeout: 900_000, exclusive: sharedAccountLimit },
 );

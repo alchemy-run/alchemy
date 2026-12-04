@@ -4,9 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as iothub from "@distilled.cloud/azure/iothub";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { logLevel, subscription, tags, waitGone, withFreeHub } from "./util.ts";
+import { logLevel, subscription, tags, waitGone, withFreeHub, freeHubLimit } from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: freeHubLimit, providers: Azure.providers() });
 
 const getHub = (resourceGroupName: string, resourceName: string) =>
   Effect.gen(function* () {

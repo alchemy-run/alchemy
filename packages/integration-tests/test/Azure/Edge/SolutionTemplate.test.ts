@@ -4,9 +4,17 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as edge from "@distilled.cloud/azure/edge";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
-import { location, logLevel, subscription, tags, waitGone, withContext } from "./util.ts";
+import {
+  location,
+  logLevel,
+  subscription,
+  tags,
+  waitGone,
+  withContext,
+  edgeContexts,
+} from "./util.ts";
 
-const { test } = Test.make({ providers: Azure.providers() });
+const { test } = Test.make({ limit: edgeContexts, providers: Azure.providers() });
 
 const getTemplate = (resourceGroupName: string, solutionTemplateName: string) =>
   Effect.gen(function* () {

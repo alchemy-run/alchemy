@@ -1,4 +1,5 @@
 import * as Azure from "@alchemy.run/azure";
+import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -50,8 +51,8 @@ export const withPublicIps =
  * the same subscription. Network Manager tests hold this lock for their
  * whole body (run them in one `alchemy-test` process).
  */
-const networkManagers = Semaphore.makeUnsafe(1);
+export const networkManagerLimit: Limit = { label: "azure-network-manager", permits: 1 };
 
-/** Run a test body while holding the subscription's network manager slot. */
+/** Marks a test body that needs the slot (suites pass {@link networkManagerLimit} to `Test.make`). */
 export const withNetworkManager = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  networkManagers.withPermits(1)(self);
+  self;

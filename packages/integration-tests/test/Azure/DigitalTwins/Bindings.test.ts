@@ -600,19 +600,39 @@ describe(
       test(
         "starts a delete job that removes every model",
         Effect.gen(function* () {
-          deleteJobId = yield* Effect.sync(() => `alchemy-delete-${crypto.randomUUID()}`);
-          expectOk(yield* call(`/deletejobs/add?id=${deleteJobId}`));
-          // A delete job runs for a few minutes.
-          const job = yield* asDeployer((at) =>
-            dt.GetDeleteJobById({ endpoint: at, id: deleteJobId }).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("10 seconds"),
-                until: (j) => j.status === "succeeded" || j.status === "failed",
-                times: 36,
-              }),
-            ),
+          // A delete job runs for a few minutes. One started while the
+          // cancelled import job is still winding down can fail within
+          // seconds; start another (with the failure logged) when it does.
+          const runDeleteJob = Effect.gen(function* () {
+            deleteJobId = yield* Effect.sync(() => `alchemy-delete-${crypto.randomUUID()}`);
+            expectOk(yield* call(`/deletejobs/add?id=${deleteJobId}`));
+            const finished = yield* asDeployer((at) =>
+              dt.GetDeleteJobById({ endpoint: at, id: deleteJobId }).pipe(
+                Effect.repeat({
+                  schedule: Schedule.spaced("10 seconds"),
+                  until: (j) => j.status === "succeeded" || j.status === "failed",
+                  times: 36,
+                }),
+              ),
+            );
+            if (finished.status === "failed") {
+              yield* Effect.logWarning(
+                `delete job ${deleteJobId} failed: ${JSON.stringify(finished.error)}`,
+              );
+            }
+            return finished;
+          });
+          const job = yield* runDeleteJob.pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("30 seconds"),
+              until: (j) => j.status !== "failed",
+              times: 2,
+            }),
           );
-          expect(job.status).toEqual("succeeded");
+          expect({ status: job.status, error: job.error }).toEqual({
+            status: "succeeded",
+            error: undefined,
+          });
           const tag = yield* deployerTag((at) =>
             dt.GetDigitalTwinModelById({ endpoint: at, id: ROOM }),
           );

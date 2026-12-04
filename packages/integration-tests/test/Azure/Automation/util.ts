@@ -1,9 +1,9 @@
 import * as Azure from "@alchemy.run/azure";
+import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,
@@ -50,20 +50,21 @@ export const REPLACEMENT = {
   location: "westus",
 } as const;
 
-const sharedAccount = Semaphore.makeUnsafe(1);
-
-/** Run a test body while holding the one shared Automation account. */
-export const withSharedAccount = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  sharedAccount.withPermits(1)(self);
+/**
+ * Suites that deploy the one shared Automation account pass this limit to
+ * `Test.make` and run one at a time. Waiting for the permit does not count
+ * against a test's timeout.
+ */
+export const sharedAccountLimit: Limit = { label: "azure-automation-account", permits: 1 };
 
 /**
- * Like {@link withSharedAccount}, but destroys the stack when the body fails
- * so the fixed-name resource group never blocks the next test file.
+ * Destroys the stack when the body fails so the fixed-name resource group
+ * never blocks the next test file.
  */
 export const sharedAccountTest =
   <R2>(stack: { destroy: () => Effect.Effect<unknown, unknown, R2> }) =>
   <A, E, R>(self: Effect.Effect<A, E, R>) =>
-    withSharedAccount(self.pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))));
+    self.pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore)));
 
 /** Resource group + the shared Automation account every child test deploys. */
 export const account = Effect.gen(function* () {
