@@ -183,6 +183,21 @@ export const inFlight = (sizeOf: (model: string) => number | undefined = () => u
   };
 };
 
+/**
+ * What the model is writing, as OpenCode says it: these events reach a
+ * reader of its event bus, and only the start and the end of a part are
+ * also in the session's log. A reader takes all of them from the bus, so
+ * each piece arrives after the start of its part and before its end.
+ */
+export const WRITING: ReadonlyArray<string> = [
+  "session.text.started",
+  "session.text.delta",
+  "session.text.ended",
+  "session.reasoning.started",
+  "session.reasoning.delta",
+  "session.reasoning.ended",
+];
+
 /** Whether a snapshot says anything: a session that has none of it reports no `live`. */
 export const says = (live: SessionLive) =>
   live.text !== "" ||
@@ -242,6 +257,12 @@ export const logReader = <E, R>(options: {
   return {
     /** Where the session stands as the read starts. */
     first: status,
+    /** An event of OpenCode's bus that says what the model is writing: one of {@link WRITING}. */
+    written: (event: LogEvent): Array<SessionEvent> => {
+      flying = flight(event);
+      return synced ? moved() : [];
+    },
+    /** An event of the session's log. */
     on: (event: LogEvent): Effect.Effect<Array<SessionEvent>, E, R> =>
       Effect.gen(function* () {
         // Everything stored has been read: what follows is live.
@@ -254,8 +275,9 @@ export const logReader = <E, R>(options: {
         if (folded?.entry !== undefined && folded.entry.seq > options.after) {
           events.push({ type: "item", ...folded.entry });
         }
-        // What is in flight follows the item stored with it.
-        flying = flight(event);
+        // What is in flight follows the item stored with it. What the model
+        // is writing is read from the bus, in the order it is written.
+        if (!WRITING.includes(event.type)) flying = flight(event);
         if (synced) events.push(...moved());
         if (synced && folded?.status === true) events.push(...(yield* status));
         return events;
