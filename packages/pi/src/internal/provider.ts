@@ -290,6 +290,8 @@ const streamWith =
           case "finish": {
             partial.usage = usageOf(part.usage as Response.Usage);
             partial.stopReason = stopOf(part.reason);
+            // Pi has no stop reason for a model that would not answer: kept as the model said it.
+            if (part.reason === "content-filter") partial.rawStopReason = part.reason;
             return;
           }
           case "error": {

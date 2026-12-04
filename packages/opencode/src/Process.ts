@@ -119,13 +119,13 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                     Effect.map(exists, (started) =>
                       started
                         ? Stream.mapError(opencode.events(options), failed)
-                        : Stream.make<[SessionEvent]>({
-                            type: "status",
-                            status: "idle",
-                            queued: [],
-                          }),
+                        : Stream.make<[SessionEvent, SessionEvent]>(
+                            { type: "status", status: "idle", queued: [] },
+                            { type: "live", text: "", tools: [] },
+                          ),
                     ),
                   ),
+                state: whenStarted(opencode.state, { status: "idle", queued: [] }),
                 history: (options) => whenStarted(opencode.history(options), { items: [] }),
                 delete: Effect.mapError(opencode.delete, failed),
               };
