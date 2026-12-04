@@ -1067,6 +1067,19 @@ export const problemOf = (event: SessionEvent) =>
 
 `session.status` carries the same `stopReason`, until the next turn starts.
 
+### Show how full the context is
+
+A status carries `usage` once the session's model has answered, as the protocol's `usage_update`: the tokens in context, and the size of the model's window.
+
+```typescript title="web/src/usage.ts"
+import type { SessionEvent } from "@alchemy.run/ai/Session";
+
+export const fullnessOf = (event: SessionEvent) =>
+  event.type === "status" && event.usage !== undefined
+    ? Math.round((100 * event.usage.used) / event.usage.size)
+    : undefined;
+```
+
 ### Let the page send
 
 A served socket only reads. To let the page talk to the session with no model in between, list what it may do:

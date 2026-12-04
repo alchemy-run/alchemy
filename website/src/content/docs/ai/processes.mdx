@@ -178,7 +178,12 @@ const { stopReason, error } = yield* session.status;
 if (stopReason === "error") yield* Effect.log(error);
 ```
 
-On OpenCode, `status` carries the tools that are running but not the text being written, which OpenCode sends only to a reader that follows `events`.
+`usage` says how full the session's context is, once its model has answered: the tokens in it, and how many the model takes.
+
+```typescript
+const { usage } = yield* session.status;
+if (usage !== undefined) yield* Effect.log(`${usage.used} of ${usage.size} tokens`);
+```
 
 ## Read the transcript
 
