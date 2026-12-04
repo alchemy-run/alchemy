@@ -673,8 +673,8 @@ describe("Domain Ai: toMcp", { tags: ["unit", "local"] }, () => {
 class Smart extends AI.Model<Smart>()("smart") {}
 
 class ChallengeRequired extends Domain.Rejection("ChallengeRequired") {}
-/** Checks something on each call, and says nothing of who is calling. */
-class Challenge extends RpcMiddleware.Service<Challenge>()("Test/Challenge", {
+/** Checks something on each call about whoever `Session` says is calling. */
+class Challenge extends RpcMiddleware.Service<Challenge, { requires: Owner }>()("Test/Challenge", {
   error: ChallengeRequired,
 }) {}
 
@@ -953,6 +953,36 @@ describe("Domain: a model a process mentions", { tags: ["unit", "local"] }, () =
           expect(emptied).toMatchObject({ isError: false });
         }),
       Layer.succeed(Challenge, (effect) => effect),
+    ),
+  );
+
+  it.effect("runs a middleware that checks something as whoever the session acts as", () =>
+    run(
+      (harness) =>
+        Effect.gen(function* () {
+          const clerk = yield* Clerk;
+          yield* clerk.start("ada", { as: Owner.context("ada") });
+          yield* clerk.start("bob", { as: Owner.context("bob") });
+
+          const empty = (session: string) =>
+            harness.call(
+              "Vaults_Empty_send",
+              { input: { vaultId: `${session}-vault` } },
+              "call-1",
+              `Clerk/${session}`,
+            );
+          // The challenge reads the owner `Session` provides, from what each session was started as.
+          expect(yield* empty("ada")).toMatchObject({ isError: false });
+          expect(yield* empty("bob")).toMatchObject({
+            isError: true,
+            structured: { _tag: "ChallengeRequired" },
+          });
+        }),
+      Layer.succeed(Challenge, (effect) =>
+        Effect.flatMap(Effect.service(Owner), (owner) =>
+          owner === "ada" ? effect : Effect.fail(new ChallengeRequired()),
+        ),
+      ),
     ),
   );
 
