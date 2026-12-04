@@ -402,9 +402,12 @@ export default class DtFunction extends Azure.Functions.Function<DtFunction>()(
               Effect.gen(function* () {
                 // The test retries this route, and a retry after a partial
                 // run finds the first twin already gone.
-                const gone = Effect.catchTag("DigitalTwinNotFound", () => Effect.void);
-                yield* deleteTwin({ id: ROOM_ID }).pipe(gone);
-                yield* deleteTwin({ id: FLOOR_ID }).pipe(gone);
+                yield* deleteTwin({ id: ROOM_ID }).pipe(
+                  Effect.catchTag("DigitalTwinNotFound", () => Effect.void),
+                );
+                yield* deleteTwin({ id: FLOOR_ID }).pipe(
+                  Effect.catchTag("DigitalTwinNotFound", () => Effect.void),
+                );
                 return { deleted: [ROOM_ID, FLOOR_ID] };
               }),
             );
