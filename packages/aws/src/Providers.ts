@@ -491,6 +491,8 @@ export const providers = () =>
         DataZone.Domain,
         DataZone.Environment,
         DataZone.EnvironmentBlueprintConfiguration,
+        DataZone.Glossary,
+        DataZone.GlossaryTerm,
         DataZone.Project,
         CustomerProfiles.Domain,
         CustomerProfiles.IntentDefinition,
@@ -1252,6 +1254,8 @@ export const providers = () =>
           flociDual(DataZone.EnvironmentBlueprintConfiguration, () =>
             DataZone.EnvironmentBlueprintConfigurationProvider(),
           ),
+          flociDual(DataZone.Glossary, () => DataZone.GlossaryProvider()),
+          flociDual(DataZone.GlossaryTerm, () => DataZone.GlossaryTermProvider()),
           flociDual(DataZone.Project, () => DataZone.ProjectProvider()),
           flociDual(CustomerProfiles.Domain, () => CustomerProfiles.DomainProvider()),
           flociDual(CustomerProfiles.IntentDefinition, () =>
