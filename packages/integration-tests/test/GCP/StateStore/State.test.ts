@@ -7,7 +7,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import { StateStoreError, type ResourceState, type StateService } from "alchemy/State";
-import { readOnlyState } from "alchemy/State/State";
+import { ReadOnlyStateAccess } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -187,7 +187,7 @@ test.provider(
           yield* held.set(request);
           const token = yield* leaseToken;
 
-          yield* readOnlyState(
+          yield* Effect.provide(
             Effect.gen(function* () {
               const reader = yield* makeGcsState(options);
               expect(yield* reader.list({ stack: STACK, stage })).toEqual([created.fqn]);
@@ -197,6 +197,7 @@ test.provider(
               const refused = yield* reader.set(request).pipe(Effect.flip);
               expect(refused.message).toContain("read-only");
             }),
+            ReadOnlyStateAccess,
           );
 
           // The deploy still holds its lease and can keep writing.

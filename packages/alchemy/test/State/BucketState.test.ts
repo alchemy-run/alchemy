@@ -3,7 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { makeBucketState, type BucketObjects } from "@/State/BucketState.ts";
-import { readOnlyState } from "@/State/State.ts";
+import { ReadOnlyStateAccess } from "@/State/State.ts";
 
 /** A bucket held in memory, with versioned conditional writes. */
 const memoryObjects = (): BucketObjects => {
@@ -63,8 +63,9 @@ describe("BucketState lease", { tags: ["unit", "local"] }, () => {
       Effect.gen(function* () {
         const deploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
         yield* deploy.set({ ...request, fqn: "Bucket", value });
-        const plan = yield* readOnlyState(
+        const plan = yield* Effect.provide(
           makeBucketState({ id: "memory", label: "memory", objects }),
+          ReadOnlyStateAccess,
         );
         return {
           listed: yield* plan.list(request),

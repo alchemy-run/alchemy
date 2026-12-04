@@ -8,7 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import { decodeFqn, encodeFqn } from "../FQN.ts";
 import { STATE_STORE_VERSION } from "./HttpStateApi.ts";
 import {
-  ReadOnlyState,
+  StateAccess,
   readOnlyStateError,
   StateStoreError,
   type PersistedState,
@@ -193,7 +193,7 @@ export const makeBucketState = (options: BucketStateOptions) =>
   Effect.gen(function* () {
     const leaseScope = yield* Effect.scope;
     const random = yield* SecureRandom.SecureRandom;
-    const readOnly = yield* ReadOnlyState;
+    const readOnly = (yield* StateAccess) === "read-only";
     const prefix = options.prefix ? `${options.prefix.replace(/\/+$/, "")}/` : "";
     // The store's format record: checked before the first operation, and
     // written before the first write, so a store that is only read stays as

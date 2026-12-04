@@ -6,7 +6,6 @@ import * as Alchemist from "../../Alchemist/index.ts";
 import * as Interaction from "../../Interaction.ts";
 import { Cli } from "../../Report.ts";
 import { renderApply } from "../../Report.ts";
-import { readOnlyState } from "../../State/State.ts";
 import { planDecisionScreen } from "../components/view/PlanDecision.tsx";
 import { setExitCode } from "./errors.ts";
 import { config, envFile, profile, resolveStage, stage, yes } from "./flags.ts";
@@ -60,6 +59,7 @@ const routeDrift = Effect.fn(function* ({
         stage,
         profile,
         envFile: Option.getOrUndefined(envFile),
+        stateAccess: readOnly ? "read-only" : "read-write",
       }),
     ),
     renderPlanning({
@@ -68,7 +68,6 @@ const routeDrift = Effect.fn(function* ({
       computingLabel: "Checking drift",
       readyLabel: "Drift check complete",
     }),
-    (scan) => (readOnly ? readOnlyState(scan) : scan),
   );
   if (!Alchemist.Drift.hasDrift(snapshot)) {
     yield* cli.displayPlan(snapshot.native);

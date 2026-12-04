@@ -1,7 +1,7 @@
 import { makePostgresState } from "@alchemy.run/sql/PostgresState";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { readOnlyState, StateStoreError, type StateService } from "alchemy/State/State";
+import { ReadOnlyStateAccess, StateStoreError, type StateService } from "alchemy/State/State";
 import { StateEncryption, type StateEncryptionService } from "alchemy/State/StateEncryption";
 import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Cause from "effect/Cause";
@@ -132,7 +132,7 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
         yield* holder.set({ ...request, value: sampleState });
         const readerUrl = yield* selectOnlyRole;
 
-        yield* readOnlyState(
+        yield* Effect.provide(
           withLiveStore(
             (reader) =>
               Effect.gen(function* () {
@@ -145,6 +145,7 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
               }),
             readerUrl,
           ),
+          ReadOnlyStateAccess,
         );
 
         // The deploy still holds its lock and can keep writing.

@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { UserFacingError } from "../UserFacingError.ts";
 import type { ActionState } from "./ActionState.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
@@ -50,20 +51,28 @@ export class StateStoreError extends Data.TaggedError("StateStoreError")<{
 }
 
 /**
- * Whether the run only reads state: `alchemy plan`, `alchemy deploy --dry-run`,
- * and a non-interactive `alchemy drift` without `--repair`. A store that leases stages takes no
- * lease in a read-only run and fails every write with
- * {@link readOnlyStateError}, so the run needs only read access to the store
- * and never blocks a concurrent deploy. It never creates a missing store.
- * Stores read it when they are built.
+ * How a run may use the state store.
+ *
+ * - `"read-write"`: the default. A store that leases stages takes the stage's
+ *   lease, and may create or upgrade a missing or outdated store.
+ * - `"read-only"`: `alchemy plan`, `alchemy deploy --dry-run`, and a
+ *   non-interactive `alchemy drift` without `--repair`. A store takes no
+ *   lease, never creates a missing store, and fails every write with
+ *   {@link readOnlyStateError}, so the run needs only read access to the store
+ *   and never blocks a concurrent deploy.
  */
-export const ReadOnlyState = Context.Reference<boolean>("alchemy/ReadOnlyState", {
-  defaultValue: () => false,
+export type StateAccessMode = "read-write" | "read-only";
+
+/**
+ * The {@link StateAccessMode} of the run. The stack build provides it from the
+ * command's options; stores read it when they are built.
+ */
+export const StateAccess = Context.Reference<StateAccessMode>("alchemy/StateAccess", {
+  defaultValue: () => "read-write",
 });
 
-/** Run `effect` as a read-only run (see {@link ReadOnlyState}). */
-export const readOnlyState = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.provideService(effect, ReadOnlyState, true);
+/** Run as a read-only run (see {@link StateAccessMode}). */
+export const ReadOnlyStateAccess = Layer.succeed(StateAccess, "read-only");
 
 /** The error a store fails a write with in a read-only run. */
 export const readOnlyStateError = (label: string, stack: string, stage: string) =>
