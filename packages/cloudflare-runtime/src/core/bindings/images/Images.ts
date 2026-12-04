@@ -161,9 +161,10 @@ export const ImagesLive = Layer.effect(
             }),
           defer: Effect.gen(function* () {
             const hostsImages = used && loopbackService !== undefined;
-            // A candidate storage owner hosts the store even unbound, so it
-            // can serve other runtimes' images (see `SharedStorage`).
-            if (!hostsImages && !(yield* SharedStorage.hosting)) return {};
+            // The storage host serves every runtime's hosted images (see
+            // `SharedStorage`); the images service stays with the binding.
+            const hostsStore = yield* SharedStorage.hosts(used);
+            if (!hostsImages && !hostsStore) return {};
             const storageService = yield* makeStorageService;
             const storeSimulator: WorkerdConfig.Service = {
               name: SERVICE_IMAGES_STORE,
@@ -201,8 +202,9 @@ export const ImagesLive = Layer.effect(
                 ],
               },
             };
+            const storeServices = hostsStore ? [storageService, storeSimulator] : [];
             if (!hostsImages) {
-              return { services: [storageService, storeSimulator] };
+              return { services: storeServices };
             }
             const imagesService: WorkerdConfig.Service = {
               name: SERVICE_IMAGES,
@@ -254,7 +256,7 @@ export const ImagesLive = Layer.effect(
               order: 1,
             };
             return {
-              services: [storageService, storeSimulator, imagesService],
+              services: [...storeServices, imagesService],
               middlewares: [deliveryMiddleware],
             };
           }),
