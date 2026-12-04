@@ -302,6 +302,28 @@ test.provider(
 );
 
 test.provider(
+  "a store accepts writes right after its first deploy",
+  () =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workerName = storeWorker("fresh");
+      // Teardown deletes the Worker, so the deploy creates a new Durable
+      // Object namespace. For seconds after that, calls to objects new to it
+      // fail with workerd's "internal error"; the store must ride that out.
+      yield* teardownStateStore({ workerName });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+
+      const state = yield* open({ workerName });
+      yield* state.set({ stack: "fresh", stage: "test", fqn: "a", value: record("a") });
+      expect(yield* state.get({ stack: "fresh", stage: "test", fqn: "a" })).toEqual(record("a"));
+      expect(yield* state.listStacks()).toContain("fresh");
+
+      yield* teardownStateStore({ workerName });
+    }),
+  { tags, timeout: 300_000 },
+);
+
+test.provider(
   "a store whose Worker is gone is redeployed onto its existing secrets",
   () =>
     Effect.gen(function* () {

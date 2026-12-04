@@ -1,0 +1,211 @@
+---
+title: Cloudflare Containers
+description: Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, saved in a snapshot when idle and optionally kept in Durable Object storage.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Run a harness's [sandboxes](/ai/sandboxes) on [Cloudflare Containers](/cloudflare/compute/containers). Each sandbox is a container of its own Durable Object, on the same Worker as the harness. Its files are saved in a snapshot once it is idle, so they outlive the container.
+
+## Install
+
+<PackageManagers add="@alchemy.run/cloudflare" />
+
+`@alchemy.run/cloudflare` is an optional peer of `@alchemy.run/ai`. Add `Cloudflare.providers()` to your Stack and sign in to Cloudflare with your profile, as [Setup](/cloudflare/setup) shows. There is no key to create: a container is a binding of the Worker.
+
+## Start sandboxes from a container
+
+`AICloudflare.Sandboxes` takes the Container every sandbox starts from. It has to be one a Durable Object schedules, which is `schedulingPolicy: "durable_object"`:
+
+```typescript title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+export const Sandbox = AICloudflare.Sandboxes(Base);
+```
+
+The deploy copies the image into your account's registry. Commands run through the container's own `exec`, so any image works and nothing is installed in it. To build one from a Dockerfile instead, see [Bring your own image](/cloudflare/compute/containers#bring-your-own-image).
+
+## Provide it to the Worker
+
+The Layer declares a Durable Object class on the Worker, `BaseSandbox` here, so the Worker has to be given it. [`AICloudflare.ProcessSessions`](/ai/cloudflare#host-the-process) does that with the Layer it hosts:
+
+```typescript title="src/Sessions.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Pi from "@alchemy.run/pi";
+import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+import { Sandbox } from "./Sandbox.ts";
+
+const Harness = Layer.mergeAll(Pi.HarnessLive, Pi.CodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provide(Layer.mergeAll(PiCloudflare.DurableObjectStorage, SmartLive, Sandbox)),
+);
+
+export const EngineerSessions = AICloudflare.ProcessSessions(
+  EngineerLive.pipe(Layer.provide(Harness)),
+);
+```
+
+A Durable Object of your own that gives the Layer to its harness is not enough by itself. Provide the same Layer to its Worker as well:
+
+```typescript title="src/Api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Agent } from "./Agent.ts";
+import { Sandbox } from "./Sandbox.ts";
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    yield* Agent;
+
+    return {
+      fetch: Effect.succeed(HttpServerResponse.text("ok")),
+    };
+  }).pipe(Effect.provide(Sandbox)),
+) {}
+```
+
+Without it, a sandbox's first command fails with `'BaseSandbox' was not declared when its Worker started`.
+
+## Size, network and idle timeout
+
+A sandbox is a `lite` instance that reaches the internet and keeps running for 10 minutes after its last command:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+-export const Sandbox = AICloudflare.Sandboxes(Base);
++export const Sandbox = AICloudflare.Sandboxes(Base, {
++  instance: "standard-1",
++  enableInternet: false,
++  idleTimeout: "30 minutes",
++});
+```
+
+A deploy that changes these options leaves a sandbox whose container is running as it was started. The new options apply to a container that starts once Cloudflare has moved the sandbox's Durable Object to the new code, which can take minutes for a sandbox in use. Its files are kept.
+
+A sandbox with `enableInternet: false` reaches nothing: a request it makes hangs. Pi downloads its daemon into a sandbox on first use, so Pi's coding tools need the internet on.
+
+## Keep files in a snapshot
+
+A stopped container loses its disk. So the whole filesystem is saved once no command has run for 10 seconds, and restored when the sandbox next starts. Change the wait with `after`:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+-export const Sandbox = AICloudflare.Sandboxes(Base);
++export const Sandbox = AICloudflare.Sandboxes(Base, {
++  snapshot: { after: "30 seconds" },
++});
+```
+
+A command that arrives while a snapshot is being taken starts once it is done. What a sandbox wrote after its last snapshot is lost if its container dies before the next one.
+
+A snapshot restores only onto the image it was taken on, so a sandbox opens empty after its base image changes. Cloudflare also drops a snapshot 30 days after it was last restored. `snapshot: false` saves nothing.
+
+## Keep a workspace in storage
+
+A `workspace` is one directory kept in the sandbox's Durable Object storage as well. It outlives a change of image and an expired snapshot:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+-export const Sandbox = AICloudflare.Sandboxes(Base);
++export const Sandbox = AICloudflare.Sandboxes(Base, {
++  workspace: "/workspace",
++});
+```
+
+What a command changed is copied out as the command ends, before its result is returned, so a container that dies loses nothing a finished command wrote. The files are copied back in when a container starts without a snapshot, or after a file was written to storage while it was stopped. The copy uses `find`, `stat` and `tar`, which the image has to have. While the container is stopped, [`AI.Sandbox`](/ai/sandboxes) reads and writes a file in the workspace from storage, without starting it.
+
+Directories named `node_modules` are left out, wherever they are, and stay on the container's disk for the snapshot to save. Name others with `exclude`:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+export const Sandbox = AICloudflare.Sandboxes(Base, {
+-  workspace: "/workspace",
++  workspace: {
++    directory: "/workspace",
++    exclude: ["node_modules", ".venv"],
++  },
+});
+```
+
+A file over 32 MiB is left to the snapshot too. A Durable Object stores up to 10 GB.
+
+## What the copy costs each command
+
+To find what changed, every command lists the workspace's files once it ends. The time that takes grows with the number of files, and falls with the size of the instance. We ran `true` in workspaces of 64-byte files and took the median of 15 runs, with the copy after each command and with the copy left to idle:
+
+| Files in the workspace | `lite`, each command | `lite`, when idle | `standard-1`, each command | `standard-1`, when idle |
+| --- | --- | --- | --- | --- |
+| 1,000 | 0.1 s | under 0.1 s | 0.2 s | 0.1 s |
+| 10,000 | 2.2 s | 0.1 s | 0.4 s | 0.1 s |
+| 50,000 | 9.8 s | 0.2 s | 1.3 s | 0.2 s |
+
+A command that changed one small file took 0.1 s longer than one that changed nothing. Writing a 10 MiB file took about 1 s longer than the write alone, and a 30 MiB file 3 to 5 s. The first copy of a new tree is the slowest: 10,000 new files took 7 to 8 s on either size, and 50,000 took 37 s on `standard-1` and 110 s on `lite`.
+
+So keep trees you don't need in storage out of the workspace with `exclude`, and give a large workspace a larger instance. Or copy only when the sandbox is idle, at the same time as its snapshot:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export class Base extends Cloudflare.Container<Base>()("Base", {
+  schedulingPolicy: "durable_object",
+  image: "node:22-bookworm",
+}) {}
+
+export const Sandbox = AICloudflare.Sandboxes(Base, {
+-  workspace: "/workspace",
++  workspace: { directory: "/workspace", sync: "idle" },
+});
+```
+
+Then what a sandbox wrote since it was last idle is lost if its container dies.
+
+The copy is cheap to pay for. Durable Object storage bills a row read for each file listed, a few rows written for each file changed, and the bytes stored. The listing is a fraction of a second of the container's CPU.
+
+## Keys and suspending
+
+A key names a Durable Object of the Layer's class, and that object has one container. `open` returns its sandbox, which starts with the first command. `suspend` saves the sandbox and stops its container, and the next command restores it. `remove` stops the container and forgets its snapshot and its workspace, so the key opens empty.
+
+## The image
+
+The image needs the commands Pi installs its daemon with and OpenCode's coding tools run. `node:22-bookworm` has them all. See [What the image needs](/ai/sandboxes#what-the-image-needs).
