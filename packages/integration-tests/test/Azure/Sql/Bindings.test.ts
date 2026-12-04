@@ -187,12 +187,24 @@ const untilPrimary = (serverName: string) =>
     }),
   );
 
-/** Make the configured primary server the group's primary again, out of band. */
+/**
+ * Make the configured primary server the group's primary again, out of band.
+ * Like the first failover, one sent while the new geo-secondary still seeds
+ * is accepted and dropped, so wait for `CATCH_UP` (seen from the current
+ * primary) and send it again until it takes.
+ */
 const failBack = Effect.gen(function* () {
-  const { primaryName, resourceGroup, groupName } = yield* stack;
+  const { primaryName, secondaryName, resourceGroup, groupName } = yield* stack;
   const roles = yield* settledRoles;
   if (roles.primary === "Primary") return roles;
   const subscriptionId = yield* subscription;
+  yield* groupState(secondaryName).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("15 seconds"),
+      until: (observed) => observed === "CATCH_UP",
+      times: 40,
+    }),
+  );
   yield* sql
     .FailoverGroupsFailover({
       subscriptionId,
@@ -203,7 +215,13 @@ const failBack = Effect.gen(function* () {
     .pipe(Effect.provide(azure));
   yield* untilPrimary(primaryName);
   return yield* settledRoles;
-});
+}).pipe(
+  Effect.repeat({
+    schedule: Schedule.spaced("30 seconds"),
+    until: (roles) => roles.primary === "Primary",
+    times: 2,
+  }),
+);
 
 /** Names of the blobs in the export container. */
 const exportedBlobs = Effect.gen(function* () {
