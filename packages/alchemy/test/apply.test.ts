@@ -4184,6 +4184,103 @@ describe("dependent resources (A -> B)", { tags: ["unit", "local"] }, () => {
 // THREE-LEVEL DEPENDENCY CHAIN (A -> B -> C where C depends on B, B depends on A)
 // =============================================================================
 
+// #4080: `drift` re-resolves saved props from these after it recreates A.
+describe("references persisted with a resource", { tags: ["unit", "local"] }, () => {
+  test.provider("a deploy saves where each prop and binding value came from", (stack) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a-value" });
+        yield* TestResource("B", { string: A.string });
+        const target = yield* BindingTarget("Target", { name: "target" });
+        yield* target.bind("Env", { env: { A: A.string } });
+      }).pipe(stack.deploy);
+
+      expect(yield* getState("B")).toMatchObject({
+        status: "created",
+        props: { string: "a-value" },
+        refs: { props: [{ path: ["string"], fqn: "A", attr: ["string"] }], bindings: {} },
+      });
+      expect((yield* getState("Target")).refs).toEqual({
+        props: [],
+        bindings: { Env: [{ path: ["env", "A"], fqn: "A", attr: ["string"] }] },
+      });
+      expect((yield* getState("A")).refs).toEqual({ props: [], bindings: {} });
+    }),
+  );
+
+  test.provider("an update saves the references of the new props", (stack) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a-value" });
+        yield* TestResource("C", { string: "c-value" });
+        yield* TestResource("B", { string: A.string });
+      }).pipe(stack.deploy);
+
+      yield* Effect.gen(function* () {
+        yield* TestResource("A", { string: "a-value" });
+        const C = yield* TestResource("C", { string: "c-value" });
+        yield* TestResource("B", { string: C.string });
+      }).pipe(stack.deploy);
+
+      expect(yield* getState("B")).toMatchObject({
+        status: "updated",
+        props: { string: "c-value" },
+        refs: { props: [{ path: ["string"], fqn: "C", attr: ["string"] }], bindings: {} },
+      });
+    }),
+  );
+
+  // Nothing to reconcile, but the row would otherwise keep pointing at A.
+  test.provider("a prop that moves to another resource with the same value is saved", (stack) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "same" });
+        yield* TestResource("C", { string: "same" });
+        yield* TestResource("B", { string: A.string });
+      }).pipe(stack.deploy);
+
+      const plan = Effect.gen(function* () {
+        yield* TestResource("A", { string: "same" });
+        const C = yield* TestResource("C", { string: "same" });
+        yield* TestResource("B", { string: C.string });
+      });
+      expect(actionOfPlan(yield* stack.plan(plan), "B")).toEqual("noop");
+      yield* stack.deploy(plan);
+
+      expect(yield* getState("B")).toMatchObject({
+        status: "created",
+        refs: { props: [{ path: ["string"], fqn: "C", attr: ["string"] }] },
+      });
+    }),
+  );
+
+  // A row from before state format 2 has no `refs`.
+  test.provider("a deploy records the references of a row that has none", (stack) =>
+    Effect.gen(function* () {
+      const program = Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a-value" });
+        yield* TestResource("B", { string: A.string });
+      });
+      yield* stack.deploy(program);
+      const state = yield* yield* State;
+      const row = yield* getState("B");
+      yield* state.set({
+        stack: stack.name,
+        stage: stack.stage,
+        fqn: "B",
+        value: { ...row, refs: undefined },
+      });
+
+      expect(actionOfPlan(yield* stack.plan(program), "B")).toEqual("noop");
+      yield* stack.deploy(program);
+      expect((yield* getState("B")).refs).toEqual({
+        props: [{ path: ["string"], fqn: "A", attr: ["string"] }],
+        bindings: {},
+      });
+    }),
+  );
+});
+
 describe("three-level dependency chain (A -> B -> C)", { tags: ["unit", "local"] }, () => {
   describe("happy path", () => {
     test.provider("create A then B then C", (stack) =>

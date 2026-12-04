@@ -2082,28 +2082,31 @@ describe("recreated identities", { tags: ["unit", "local"] }, () => {
     }).pipe(withCloud(cloud));
   });
 
-  // A row from before state format 2 has no `refs`; the first deploy records them.
-  test.provider("a deploy records the references of a row that has none", (stack) => {
+  // Binding data holds resolved values too: an env var with an upstream's ARN.
+  test.provider("a binding of a recreated resource gets its upstream's new identity", (stack) => {
     const cloud = makeTestCloud();
+    const bound = Effect.gen(function* () {
+      const topic = yield* DriftResource("Topic", {});
+      const consumer = yield* DriftResource("Consumer", {});
+      yield* consumer.bind("Topic", {
+        env: { TOPIC_ARN: topic.arn as Output.Output<string> },
+      });
+    });
     return Effect.gen(function* () {
-      yield* stack.deploy(program);
-      const state = yield* yield* State;
-      const row = yield* getState("Subscription");
-      expect(row.refs).toEqual({
-        props: [{ path: ["ref"], fqn: "Topic", attr: ["arn"] }],
-        bindings: {},
-      });
-      yield* state.set({
-        stack: stack.name,
-        stage: stack.stage,
-        fqn: "Subscription",
-        value: { ...row, refs: undefined },
-      });
+      yield* stack.deploy(bound);
+      expect(cloud.resources.get("Consumer")!.env).toEqual({ TOPIC_ARN: "Topic#1" });
+      cloud.resources.delete("Topic");
+      cloud.resources.delete("Consumer");
+
+      yield* runDrift();
+      expect(cloud.resources.get("Consumer")!.env).toEqual({ TOPIC_ARN: "Topic#2" });
+      expect((yield* getState("Consumer")).bindings).toEqual([
+        { sid: "Topic", data: { env: { TOPIC_ARN: "Topic#2" } } },
+      ]);
 
       cloud.calls.length = 0;
-      yield* stack.deploy(program);
+      yield* stack.deploy(bound);
       expect(reconcileCalls(cloud)).toEqual([]);
-      expect((yield* getState("Subscription")).refs).toEqual(row.refs);
     }).pipe(withCloud(cloud));
   });
 });
