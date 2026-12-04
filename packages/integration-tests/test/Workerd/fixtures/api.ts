@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 import { Backend } from "./backend.ts";
 import Counter from "./counter.ts";
 import Order from "./order-workflow.ts";
-import { Default } from "./pool.ts";
+import { DATABASE_HOST, DATABASE_PASSWORD, Default } from "./pool.ts";
 import { App, Jobs, Sessions, Uploads } from "./resources.ts";
 
 /** One route per behaviour the suite checks. */
@@ -52,6 +52,15 @@ export default class Api extends Workerd.Worker<Api>()(
     });
     const cache = yield* Workerd.MemoryCache("CACHE", { maxKeys: 100 });
     let computed = 0;
+    const events = yield* Workerd.AnalyticsEngine("EVENTS", { sink: "event-sink" });
+    const database = yield* Workerd.Hyperdrive("DATABASE", {
+      origin: {
+        host: DATABASE_HOST,
+        database: "postgres",
+        user: "postgres",
+        password: DATABASE_PASSWORD,
+      },
+    });
     const orders = yield* Order;
 
     return {
@@ -93,6 +102,28 @@ export default class Api extends Workerd.Worker<Api>()(
               Effect.sync(() => ({ value: `${name}:${++computed}` })),
             );
             return yield* HttpServerResponse.json({ value });
+          }
+          case "ae-write":
+            yield* events.writeDataPoint({ blobs: [name], doubles: [1], indexes: [name] });
+            return yield* HttpServerResponse.json({ ok: true });
+          case "hyperdrive": {
+            const hyperdrive = yield* database.raw;
+            // Postgres answers an SSLRequest with one byte: `N` when it has no TLS.
+            const answer = yield* Effect.promise(async () => {
+              const socket = hyperdrive.connect();
+              const writer = socket.writable.getWriter();
+              await writer.write(new Uint8Array([0, 0, 0, 8, 4, 210, 22, 47]));
+              const { value } = await socket.readable.getReader().read();
+              await socket.close();
+              return String.fromCharCode((value as Uint8Array)[0]!);
+            });
+            const url = new URL(yield* database.connectionString);
+            return yield* HttpServerResponse.json({
+              answer,
+              user: url.username,
+              database: url.pathname.slice(1),
+              hasPassword: url.password.length > 0,
+            });
           }
           case "count":
             return yield* HttpServerResponse.json({

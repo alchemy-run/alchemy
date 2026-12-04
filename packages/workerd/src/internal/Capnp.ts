@@ -30,6 +30,15 @@ export type Value =
 /** `embed "<path>"`, with `path` relative to the config file. */
 export const embed = (path: string): Embed => ({ [EMBED]: path });
 
+/**
+ * A text value the node fills in from its environment as it starts, for a
+ * field of the configuration that has no `fromEnvironment` of its own (a
+ * database password, a TLS private key). The configuration, and the image
+ * built from it, hold only the variable's name.
+ */
+export const fromNodeEnvironment = (variable: string, encoding: "text" | "base64" = "text") =>
+  encoding === "base64" ? `@@WORKERD_ENV_B64:${variable}@@` : `@@WORKERD_ENV:${variable}@@`;
+
 /** `void`, for a union member that carries no value. */
 export const unit: Void = { [VOID]: true };
 

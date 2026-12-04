@@ -2484,6 +2484,7 @@ export default defineConfig({
                 { label: "D1", link: "/workerd/d1" },
                 { label: "R2", link: "/workerd/r2" },
                 { label: "KV", link: "/workerd/kv" },
+                { label: "Databases and analytics", link: "/workerd/databases" },
               ],
             },
             {

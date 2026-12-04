@@ -13,7 +13,7 @@
 export const LAUNCHER = String.raw`import { spawn } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { promises as dns } from "node:dns";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 
@@ -170,7 +170,40 @@ if (manifest.clustered) {
   args.push("--cluster-addr", any + ":" + manifest.clusterPort, "--cluster-advertise", host + ":" + manifest.clusterPort);
   log("joining the cluster as " + host + ":" + manifest.clusterPort);
 }
-args.push(new URL("./config.capnp", import.meta.url).pathname);
+// Fill in the values the configuration leaves to this node's environment:
+// secrets workerd's configuration can only hold as text. The filled-in copy
+// is written beside the original, inside the container, and never built
+// into an image.
+const configPath = new URL("./config.capnp", import.meta.url).pathname;
+const config = readFileSync(configPath, "utf8");
+const escape = (value) =>
+  [...value]
+    .map((char) => {
+      const code = char.codePointAt(0);
+      if (char === '"') return "\\\"";
+      if (char === "\\") return "\\\\";
+      if (char === "\n") return "\\n";
+      if (char === "\r") return "\\r";
+      if (char === "\t") return "\\t";
+      return code < 0x20 || code === 0x7f ? "\\x" + code.toString(16).padStart(2, "0") : char;
+    })
+    .join("");
+if (config.includes("@@WORKERD_ENV")) {
+  const rendered = configPath.replace(/config\.capnp$/, "config.rendered.capnp");
+  writeFileSync(
+    rendered,
+    // A value with line breaks (a PEM) travels as base64: a platform's
+    // environment doesn't always keep them.
+    config.replace(/@@WORKERD_ENV(_B64)?:([A-Za-z0-9_]+)@@/g, (_marker, base64, variable) => {
+      if (env[variable] === undefined) throw new Error("The node's environment has no " + variable);
+      return escape(base64 ? Buffer.from(env[variable], "base64").toString("utf8") : env[variable]);
+    }),
+    { mode: 0o600 },
+  );
+  args.push(rendered);
+} else {
+  args.push(configPath);
+}
 
 const child = spawn("workerd", args, { stdio: "inherit" });
 // workerd hands its Durable Objects to its peers on SIGTERM; SIGINT stops

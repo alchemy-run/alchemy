@@ -826,6 +826,7 @@ const SECTIONS: Section[] = [
         "workerd/d1",
         "workerd/r2",
         "workerd/kv",
+        "workerd/databases",
         "workerd/queues",
         "workerd/cron",
         "workerd/pools",

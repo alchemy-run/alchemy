@@ -26,6 +26,8 @@ export * as KV from "./KV/index.ts";
 export * from "./ObjectHost.ts";
 export * from "./Pool.ts";
 export * from "./Providers.ts";
+export * from "./AnalyticsEngine.ts";
+export * from "./Hyperdrive.ts";
 export * from "./MemoryCache.ts";
 export * from "./RateLimit.ts";
 export * from "./SecretKey.ts";

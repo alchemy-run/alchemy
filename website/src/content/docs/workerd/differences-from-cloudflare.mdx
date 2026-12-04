@@ -34,10 +34,10 @@ Cloudflare decides where a Worker runs. On workerd you do: each Worker is given 
 
 Workers AI, AI Search, Vectorize, Browser Rendering, Images, Stream, Email Workers, Containers, Pipelines, Workers for Platforms and mTLS certificates are Cloudflare services. There is no binding for them.
 
-workerd has a binding for two more, which Alchemy doesn't offer:
+Two more have a binding on workerd that does less than Cloudflare's:
 
-- **Hyperdrive**: its configuration holds the database's password in plain text, which would end up in the node image. Connect to the database with a [secret](/workerd/secrets) instead.
-- **Analytics Engine** on workerd forwards each data point to a service you name. It has no store of its own and nothing to query.
+- **Hyperdrive** is a passthrough. It pools and caches nothing: each connection a Worker opens is one to the database. See [Databases and analytics](/workerd/databases).
+- **Analytics Engine** forwards each data point to a Worker you name. workerd keeps none, and has nothing to query.
 
 ## Bindings are native only
 
@@ -51,7 +51,7 @@ A request has no `cf` fields: workerd doesn't know a caller's country, city or T
 
 Jurisdictions and location hints have no effect: an object runs on whichever instance first got a call for it. A WebSocket closes when its object moves to another instance.
 
-Facets have no Alchemy API on either platform. On both, the native state is `state.raw`.
+Facets have no Alchemy API on either platform. On both they are on the native state, `state.raw.facets`.
 
 ## KV, D1, R2 and Queues
 
@@ -65,7 +65,7 @@ A limit is counted on each instance, not across the pool.
 
 A Worker listens on a port, in plain HTTP. `routes`, `domain`, `placement` and `observability` aren't props of a `Workerd.Worker`: the load balancer in front of your pool terminates TLS and routes by hostname.
 
-workerd can terminate TLS itself, but its configuration holds the private key in plain text, which would end up in the node image. So a pool never does.
+A pool given a certificate terminates TLS itself instead: see [Pools](/workerd/pools#terminate-tls-in-the-pool).
 
 ## Outbound connections
 

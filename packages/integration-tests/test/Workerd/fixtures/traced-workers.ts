@@ -21,3 +21,10 @@ export const Traced = Workerd.Worker("Traced", {
   tailConsumers: ["tail-sink"],
   outbound: "egress",
 }).pipe(Effect.provide(Default));
+
+/** Receives the Api's Analytics Engine data points, and records that one came. */
+export const EventSink = Workerd.Worker("EventSink", {
+  main: `${import.meta.dirname}/event-sink.ts`,
+  name: "event-sink",
+  env: { LOG: Sessions },
+}).pipe(Effect.provide(Default));

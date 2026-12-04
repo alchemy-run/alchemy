@@ -101,6 +101,23 @@ export const Default = WorkerdDocker.SwarmPool("Default", { version: "1.20261202
 
 Every Worker's compatibility date must be one the release supports.
 
+## Terminate TLS in the pool
+
+A Worker serves plain HTTP, for your platform's load balancer to terminate TLS in front of. Give the pool a certificate, and workerd terminates TLS itself:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", {
+  tls: {
+    certificate: Config.String("TLS_CERTIFICATE"),
+    privateKey: Config.Redacted("TLS_PRIVATE_KEY"),
+  },
+}).pipe(Layer.provide(Bucket));
+```
+
+Every Worker's `url` is then `https://`. The private key is a secret of the pool: its instances read it from their environment as they start, and it is never written to the node image. Use a key on a named curve, or an RSA key: workerd can't read an EC key written with explicit curve parameters.
+
+Don't set it on a Fly pool, where Fly's proxy already terminates TLS.
+
 ## Give instances time to stop
 
 An instance that is asked to stop hands its objects to the others before it exits. `stopTimeout` is how long it may take, in seconds:

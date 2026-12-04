@@ -12,8 +12,8 @@ import Api from "./fixtures/api.ts";
 import BackendLive from "./fixtures/backend-live.ts";
 import { Backend } from "./fixtures/backend.ts";
 import { Plain } from "./fixtures/plain-bindings.ts";
-import { Default } from "./fixtures/pool.ts";
-import { Egress, TailSink, Traced } from "./fixtures/traced-workers.ts";
+import { Default, Postgres } from "./fixtures/pool.ts";
+import { Egress, EventSink, TailSink, Traced } from "./fixtures/traced-workers.ts";
 
 const testOptions = { providers: Layer.mergeAll(Docker.providers(), Workerd.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -57,6 +57,8 @@ describe.skipIf(!!process.env.FAST)(
             const site = yield* Site;
             const plain = yield* Plain;
             yield* TailSink;
+            yield* EventSink;
+            yield* Postgres;
             yield* Egress;
             const traced = yield* Traced;
             return {
@@ -408,6 +410,62 @@ describe.skipIf(!!process.env.FAST)(
         expect(values.size).toBeLessThanOrEqual(2);
       }),
       { timeout: 60_000 },
+    );
+
+    test(
+      "a Worker's module imports WebAssembly",
+      Effect.gen(function* () {
+        expect(yield* getJson<{ sum: number }>(`${plainUrl}/wasm`)).toEqual({ sum: 42 });
+      }),
+      { timeout: 60_000 },
+    );
+
+    test(
+      "a Durable Object runs a facet with storage of its own",
+      Effect.gen(function* () {
+        const first = yield* getJson<{ note: number }>(`${plainUrl}/facet`);
+        const second = yield* getJson<{ note: number }>(`${plainUrl}/facet`);
+        expect(second.note).toBe(first.note + 1);
+      }),
+      { timeout: 60_000 },
+    );
+
+    test(
+      "an Analytics Engine data point is forwarded to the Worker the binding names",
+      Effect.gen(function* () {
+        const logged = yield* getJson(`${baseUrl}/ae-write/page_view`).pipe(
+          Effect.andThen(getJson<{ value: string | null }>(`${baseUrl}/kv-get/ae-last`)),
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (entry) => entry.value !== null,
+            times: 60,
+          }),
+        );
+        expect(logged.value).toBe("POST body");
+      }),
+      { timeout: 120_000 },
+    );
+
+    test(
+      "a Hyperdrive binding reaches the database, with its password from the pool's secrets",
+      Effect.gen(function* () {
+        const reached = yield* getJson<{
+          answer: string;
+          user: string;
+          database: string;
+          hasPassword: boolean;
+        }>(`${baseUrl}/hyperdrive`).pipe(
+          // The database's service starts beside the pool's.
+          Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 30 }),
+        );
+        expect(reached).toEqual({
+          answer: "N",
+          user: "postgres",
+          database: "postgres",
+          hasPassword: true,
+        });
+      }),
+      { timeout: 120_000 },
     );
   },
 );

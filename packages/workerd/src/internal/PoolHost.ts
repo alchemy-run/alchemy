@@ -72,6 +72,20 @@ export interface PoolSettings {
    * @default "8 seconds"
    */
   stopTimeout?: number;
+  /**
+   * Serve every Worker over TLS, terminated by workerd itself, with this
+   * certificate. Without it a Worker serves plain HTTP, for the platform's
+   * load balancer to terminate TLS in front of.
+   *
+   * The private key is a secret of the pool: its nodes read it from their
+   * environment as they start, and it is never written to the node image.
+   */
+  tls?: {
+    /** The certificate chain, in PEM, the leaf first. */
+    certificate: string;
+    /** The certificate's private key, in PEM. */
+    privateKey: Redacted.Redacted<string>;
+  };
 }
 
 /** A Worker's socket, as a host publishes or routes to it. */
@@ -183,7 +197,17 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
             port: props.port ?? (yield* portOf(workerName)),
           };
           const ingress = yield* options.ingress(name);
-          const route = yield* options.url(ingress, socket);
+          const located = yield* options.url(ingress, socket);
+          // workerd terminates TLS itself when the pool has a certificate.
+          const route: PoolRoute =
+            options.settings.tls === undefined
+              ? located
+              : {
+                  ...located,
+                  url: output(located.url).pipe(
+                    Output.map((url) => url.replace(/^http:/, "https:")),
+                  ),
+                };
           yield* worker.bind`Pool`({
             placement: {
               pool: name,
@@ -243,6 +267,7 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
               pool,
               options.settings.version ?? DEFAULT_WORKERD_VERSION,
               admin,
+              options.settings.tls?.certificate,
             ),
             environment: Output.all(output(bucket.url), bucketEnv).pipe(
               Output.map(([url, entries]) => ({
@@ -262,6 +287,18 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
             secrets: Output.all(key.text, bucketEnv, pool.workers, adminToken.text).pipe(
               Output.map(([text, entries, workers, token]) => ({
                 [secretVariable(ADMIN_WORKER, ADMIN_TOKEN_BINDING)]: token,
+                ...(options.settings.tls === undefined
+                  ? {}
+                  : {
+                      // As base64: a PEM's line breaks don't survive every
+                      // platform's environment.
+                      [TLS_KEY_VARIABLE]: Redacted.make(
+                        Buffer.from(
+                          Redacted.value(options.settings.tls.privateKey),
+                          "utf8",
+                        ).toString("base64"),
+                      ),
+                    }),
                 ...Object.fromEntries(
                   entries.filter((entry): entry is readonly [string, Redacted.Redacted<string>] =>
                     Redacted.isRedacted(entry[1]),
@@ -307,6 +344,9 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
       return { id: options.id, host: deploy } satisfies PoolHost["Service"];
     }),
   );
+
+/** The variable a node reads the pool's TLS private key from. */
+const TLS_KEY_VARIABLE = "WORKERD_TLS_PRIVATE_KEY";
 
 /** The databases of a pool's Workers that declared migrations, once each, by name. */
 const migratedDatabases = (
@@ -432,7 +472,10 @@ COPY --from=workerd /usr/local/bin/workerd /usr/local/bin/workerd
 # The certificate authorities workerd trusts when it reaches the bucket.
 COPY --from=workerd /etc/ssl/certs/ /etc/ssl/certs/
 WORKDIR /app
-COPY . /app/
+# Owned by the node's user: the launcher writes the configuration it fills in
+# from the environment beside the original.
+COPY --chown=node:node . /app/
+RUN chown node:node /app
 RUN mkdir -p ${DATA_DIR} && chown -R node:node ${DATA_DIR}
 USER node
 ENV NODE_ENV=production
@@ -450,6 +493,7 @@ const bundleProgram = Effect.fn(function* (
   pool: Pool,
   version: string,
   admin: { readonly name: string; readonly port: number },
+  tls: string | undefined,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -561,7 +605,16 @@ const bundleProgram = Effect.fn(function* (
           ),
         );
       }
-      const { config, dirs } = poolConfig(specs, { dataDir: DATA_DIR, clustered: true });
+      const { config, dirs } = poolConfig(specs, {
+        dataDir: DATA_DIR,
+        clustered: true,
+        // The admin Worker stays plain HTTP: a load balancer's health check
+        // and the deploy's migrations reach it.
+        tls:
+          tls === undefined
+            ? undefined
+            : { certificate: tls, privateKeyVariable: TLS_KEY_VARIABLE, plain: [admin.name] },
+      });
       const files = {
         "config.capnp": config,
         "launch.mjs": LAUNCHER,

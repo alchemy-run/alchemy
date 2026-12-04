@@ -61,6 +61,18 @@ export interface PoolConfigOptions {
    * built on them, replicate to the cluster's bucket.
    */
   readonly clustered: boolean;
+  /**
+   * Serve the Workers' sockets over TLS, with this certificate chain and
+   * the private key the node reads from this environment variable. A
+   * socket named in `plain` stays plain HTTP.
+   */
+  readonly tls?:
+    | {
+        readonly certificate: string;
+        readonly privateKeyVariable: string;
+        readonly plain: ReadonlyArray<string>;
+      }
+    | undefined;
 }
 
 /** The disk service a cluster keeps Durable Objects on. workerd requires this name. */
@@ -171,6 +183,20 @@ const bindingOf = (worker: WorkerSpec, binding: WorkerBinding): Capnp.Value => {
               },
             },
           ],
+        },
+      };
+    case "analytics_engine":
+      return { name: binding.name, analyticsEngine: binding.service };
+    case "hyperdrive":
+      return {
+        name: binding.name,
+        hyperdrive: {
+          designator: `${worker.name}-hyperdrive-${binding.name.toLowerCase()}`,
+          database: binding.database,
+          user: binding.user,
+          // The node fills it in from its environment as it starts.
+          password: Capnp.fromNodeEnvironment(secretVariable(worker.name, binding.passwordBinding)),
+          scheme: binding.scheme,
         },
       };
     case "memory_cache":
@@ -301,6 +327,16 @@ const servicesOf = (
     });
 
     if (!options.clustered && stateful) state(storage, `${root}/do`);
+
+    // A database a Hyperdrive binding reaches: a TCP address outside the pool.
+    for (const binding of worker.bindings) {
+      if (binding.type === "hyperdrive") {
+        services.push({
+          name: `${worker.name}-hyperdrive-${binding.name.toLowerCase()}`,
+          external: { address: `${binding.host}:${binding.port}`, tcp: {} },
+        });
+      }
+    }
 
     dirs.push(`${root}/cache`);
     services.push({ name: `${worker.name}-cache`, cache: { path: `${root}/cache` } });
@@ -525,7 +561,18 @@ export const poolConfig = (
       sockets: workers.map((worker) => ({
         name: worker.name,
         address: `*:${worker.port}`,
-        http: {},
+        ...(options.tls === undefined || options.tls.plain.includes(worker.name)
+          ? { http: {} }
+          : {
+              https: {
+                tlsOptions: {
+                  keypair: {
+                    privateKey: Capnp.fromNodeEnvironment(options.tls.privateKeyVariable, "base64"),
+                    certificateChain: options.tls.certificate,
+                  },
+                },
+              },
+            }),
         // Requests go to the assets service first when there is one: it
         // serves the files and hands everything else to the Worker.
         service: worker.assets === undefined ? worker.name : `${worker.name}-assets`,

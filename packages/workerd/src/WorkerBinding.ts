@@ -13,6 +13,8 @@ export type WorkerBinding =
   | WorkerBinding.D1
   | WorkerBinding.Queue
   | WorkerBinding.Workflow
+  | WorkerBinding.AnalyticsEngine
+  | WorkerBinding.Hyperdrive
   | WorkerBinding.MemoryCache
   | WorkerBinding.RateLimit
   | WorkerBinding.Service
@@ -72,6 +74,23 @@ export declare namespace WorkerBinding {
     name: string;
     workflowName: string;
     className: string;
+  }
+  interface AnalyticsEngine {
+    type: "analytics_engine";
+    name: string;
+    /** The Worker of the pool each data point is forwarded to. */
+    service: string;
+  }
+  interface Hyperdrive {
+    type: "hyperdrive";
+    name: string;
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    scheme: string;
+    /** The Worker's secret binding that holds the password. */
+    passwordBinding: string;
   }
   interface MemoryCache {
     type: "memory_cache";

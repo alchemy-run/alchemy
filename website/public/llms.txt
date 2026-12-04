@@ -1016,6 +1016,7 @@ Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, 
 - [D1](https://alchemy.run/workerd/d1) — A D1 database on a workerd pool is a SQLite database in one Durable Object — declare it, query it with prepared statements or Effect SQL, and create its schema.
 - [R2](https://alchemy.run/workerd/r2) — An R2 bucket on a workerd pool stores each object in the pool's own bucket — declare it, bind it for reading or writing, and what the binding does and doesn't cover.
 - [KV](https://alchemy.run/workerd/kv) — A KV namespace on a workerd pool is a key-value store kept in Durable Objects — declare it, bind it for reading or writing, and what that makes different from Cloudflare KV.
+- [Databases and analytics](https://alchemy.run/workerd/databases) — Reach a database outside the pool through a Hyperdrive binding, and forward Analytics Engine data points to a Worker.
 - [Queues](https://alchemy.run/workerd/queues) — A queue on a workerd pool delivers messages from Workers that send them to the one Worker that consumes them — declare it, send to it, consume it, and retry what fails.
 - [Cron](https://alchemy.run/workerd/cron) — Run a Worker on a schedule on a workerd pool — declare the cron beside the code that handles it, and what the pool's one scheduler does when a run fails or overlaps.
 - [Pools](https://alchemy.run/workerd/pools) — A workerd pool is the group of instances that run your Workers — how to declare one, put Workers on it, scale it, split it, and choose the workerd release it runs.
@@ -1426,4 +1427,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~305 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~307 KB) — only fetch it when you need to locate a specific resource's reference page.
