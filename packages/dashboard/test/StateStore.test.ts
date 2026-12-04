@@ -2,7 +2,7 @@ import { STATE_STORE_VERSION } from "@alchemy.run/cloudflare/StateStore/Api";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { MOCK_TOKEN, mockStateStore, storeClient } from "../dev/MockStateStore.ts";
-import { SUPPORTED_VERSION } from "../src/internal/StateStore.ts";
+import { OLDEST_READ_VERSION, SUPPORTED_VERSION } from "../src/internal/StateStore.ts";
 import { StateStoreError } from "../src/Services.ts";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -96,15 +96,17 @@ describe("stateStoreClient", () => {
     }
   });
 
-  it("accepts the supported store version only", async () => {
+  it("accepts the store versions that it reads, and no other", async () => {
     const store = (value: number) =>
       recording(async (request) =>
         new URL(request.url).pathname === "/version"
           ? Response.json({ version: value })
           : mockStateStore()(request),
       ).client;
-    expect(await run(store(SUPPORTED_VERSION).getVersion())).toBe(SUPPORTED_VERSION);
-    for (const other of [SUPPORTED_VERSION - 1, SUPPORTED_VERSION + 1]) {
+    for (const read of [OLDEST_READ_VERSION, SUPPORTED_VERSION]) {
+      expect(await run(store(read).getVersion())).toBe(read);
+    }
+    for (const other of [OLDEST_READ_VERSION - 1, SUPPORTED_VERSION + 1]) {
       expect(await failure(store(other).getVersion())).toMatchObject({
         operation: "getVersion",
         status: null,

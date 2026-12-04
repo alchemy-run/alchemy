@@ -28,6 +28,12 @@ type StateStoreFetch = (
  */
 export const SUPPORTED_VERSION = 10;
 
+/**
+ * The oldest version that this client also reads: the read routes and the data are the same from
+ * version 9. A dashboard can read a store that an older Alchemy still deploys to.
+ */
+export const OLDEST_READ_VERSION = 9;
+
 const ORIGIN = "https://state-store.internal";
 
 const isStringList = Schema.is(Schema.Array(Schema.String));
@@ -128,7 +134,9 @@ export function stateStoreClient({
     getVersion: () =>
       read("getVersion", "/version", false).pipe(
         Effect.flatMap((value) =>
-          isVersion(value) && value.version === SUPPORTED_VERSION
+          isVersion(value) &&
+          value.version >= OLDEST_READ_VERSION &&
+          value.version <= SUPPORTED_VERSION
             ? Effect.succeed(value.version)
             : Effect.fail(failed("getVersion")),
         ),
