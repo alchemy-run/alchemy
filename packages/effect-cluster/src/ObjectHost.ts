@@ -35,6 +35,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PrimaryKey from "effect/PrimaryKey";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -74,6 +75,10 @@ export {
   TABLE,
   VERSION_KEY,
 } from "./internal/ObjectStorage.ts";
+
+/** Whether the storage refused a commit or a read, as another runner's instance had committed. */
+const isFenced = (cause: Cause.Cause<unknown>) =>
+  Predicate.isTagged(Cause.squash(cause), "Cluster.ObjectFenced");
 
 /**
  * How far behind an instance's work its persisted wake stands: a runner
@@ -542,7 +547,13 @@ export const layerObjectHost = <PoolReq>(
         const persisted: Array<number> = [];
         const backstop = (due: number) =>
           Effect.gen(function* () {
-            const at = Math.max(due, (yield* Clock.currentTimeMillis) + WAKE_BACKSTOP_MILLIS);
+            const now = yield* Clock.currentTimeMillis;
+            // A wake that is due was delivered, here or to another runner's
+            // instance: it stands behind nothing any more.
+            for (let i = persisted.length - 1; i >= 0; i--) {
+              if (persisted[i]! <= now) persisted.splice(i, 1);
+            }
+            const at = Math.max(due, now + WAKE_BACKSTOP_MILLIS);
             if (persisted.some((pending) => pending <= at)) return;
             persisted.push(at);
             yield* persistWake(at).pipe(
@@ -551,8 +562,17 @@ export const layerObjectHost = <PoolReq>(
               ),
             );
           });
+        /**
+         * Run `effect` once more when the storage refuses it because another
+         * runner's instance committed in between: by then this instance has
+         * forgotten what it read, and reads what the other left.
+         */
+        const afterFence = <A>(effect: Effect.Effect<A>): Effect.Effect<A> =>
+          Effect.catchCauseIf(effect, isFenced, () => effect);
         /** Run the due jobs, as an event of its own. */
-        const fire: Effect.Effect<void> = Effect.suspend(() => gate.call(callbacks.fire));
+        const fire: Effect.Effect<void> = afterFence(
+          Effect.suspend(() => gate.call(callbacks.fire)),
+        );
         /** Set the timer, and the wake behind it, for the soonest job stored. */
         const arm: Effect.Effect<void> = Effect.gen(function* () {
           const at = yield* callbacks.next;
@@ -639,21 +659,31 @@ export const layerObjectHost = <PoolReq>(
         if (Option.isNone(native)) yield* arm;
         return objects.of({
           Call: ({ payload }) =>
-            gate.call(
-              Effect.suspend(() => {
-                const method = record[payload.method];
-                return typeof method === "function"
-                  ? decodeRpcArgs(payload.args).pipe(
-                      Effect.orDie,
-                      Effect.flatMap((args) =>
-                        (method as (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(
-                          ...args,
+            gate
+              .call(
+                Effect.suspend(() => {
+                  const method = record[payload.method];
+                  return typeof method === "function"
+                    ? decodeRpcArgs(payload.args).pipe(
+                        Effect.orDie,
+                        Effect.flatMap((args) =>
+                          (method as (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(
+                            ...args,
+                          ),
                         ),
-                      ),
-                    )
-                  : Effect.die(new Error(`${id} has no method ${payload.method}`));
-              }).pipe(Effect.map((result) => JSON.stringify(result ?? null))),
-            ),
+                      )
+                    : Effect.die(new Error(`${id} has no method ${payload.method}`));
+                }).pipe(Effect.map((result) => JSON.stringify(result ?? null))),
+              )
+              .pipe(
+                // The call fails, and its caller sends it again. What another
+                // runner's instance left to run is this one's now.
+                Effect.tapCause((cause) =>
+                  isFenced(cause) && Option.isNone(native)
+                    ? Effect.forkIn(Effect.ignoreCause(arm), instanceScope)
+                    : Effect.void,
+                ),
+              ),
           // The object accepts the read as it would a WebSocket, then pushes
           // every commit into the stream until the read ends or the caller goes.
           Live: ({ payload }) =>
@@ -744,16 +774,18 @@ export const layerObjectHost = <PoolReq>(
                     yield* callbacks.fire;
                   }),
                 )
-              : gate.call(
-                  Effect.gen(function* () {
-                    for (let i = persisted.length - 1; i >= 0; i--) {
-                      if (persisted[i]! <= payload.at) persisted.splice(i, 1);
-                    }
-                    // Still behind whatever is left, before it runs.
-                    const next = yield* callbacks.next;
-                    if (next !== undefined) yield* backstop(next);
-                    yield* callbacks.fire;
-                  }),
+              : afterFence(
+                  gate.call(
+                    Effect.gen(function* () {
+                      for (let i = persisted.length - 1; i >= 0; i--) {
+                        if (persisted[i]! <= payload.at) persisted.splice(i, 1);
+                      }
+                      // Still behind whatever is left, before it runs.
+                      const next = yield* callbacks.next;
+                      if (next !== undefined) yield* backstop(next);
+                      yield* callbacks.fire;
+                    }),
+                  ),
                 ),
         });
       });
