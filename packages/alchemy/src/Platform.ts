@@ -65,7 +65,8 @@ export interface PlatformProps {
    * `makeDurableObjectBridge` and `makeWorkflowBridge`. Read the stack name and
    * stage from the `ALCHEMY_STACK_NAME` and `ALCHEMY_STAGE` bindings rather
    * than hardcoding them. A Durable Object's SQL migrations don't run from a
-   * hand-written entry.
+   * hand-written entry: the generated entry wraps them with a snapshot it
+   * computes at bundle time.
    *
    * Set automatically on a resource declared without an implementation.
    *
