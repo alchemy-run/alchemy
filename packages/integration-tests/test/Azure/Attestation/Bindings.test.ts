@@ -134,7 +134,7 @@ describe(
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (grants) => grants.length >= 2,
-              times: 36,
+              times: 60,
             }),
           );
           expect(grants).toEqual([
@@ -142,7 +142,7 @@ describe(
             `Microsoft.Attestation/attestationProviders/attestation/write ${scope}`,
           ]);
         }),
-        { timeout: 300_000 },
+        { timeout: 420_000 },
       );
     });
 

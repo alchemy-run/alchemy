@@ -343,7 +343,7 @@ test.provider(
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
           until: (roles) => roles.length === 0,
-          times: 12,
+          times: 60,
         }),
       );
       expect(remaining).toEqual([]);

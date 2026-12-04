@@ -136,7 +136,7 @@ describe("Azure Logic Apps bindings on an Azure Function", { tags }, () => {
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
           until: (grants) => grants.length >= 3,
-          times: 24,
+          times: 60,
         }),
       );
       expect(grants).toEqual(

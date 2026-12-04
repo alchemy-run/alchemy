@@ -1237,7 +1237,7 @@ describe("Azure Files bindings on an Azure Function", { tags: ["provider:azure",
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (found) => found.length >= 16,
-            times: 36,
+            times: 60,
           }),
         );
         const described: string[] = [];
@@ -1278,7 +1278,7 @@ describe("Azure Files bindings on an Azure Function", { tags: ["provider:azure",
           ].sort(),
         );
       }).pipe(Effect.provide(azure)),
-      { timeout: 300_000 },
+      { timeout: 420_000 },
     );
   });
 });

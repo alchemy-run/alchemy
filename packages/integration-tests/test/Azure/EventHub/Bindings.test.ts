@@ -329,7 +329,7 @@ describe("Event Hubs bindings on an Azure Function", { tags: ["provider:azure", 
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (found) => found.length >= 3,
-              times: 24,
+              times: 60,
             }),
           );
           expect(onHubs.sort()).toEqual(
@@ -353,7 +353,7 @@ describe("Event Hubs bindings on an Azure Function", { tags: ["provider:azure", 
             dataActions: ["Microsoft.EventHub/*/send/action"],
           });
         }),
-      { timeout: 120_000 },
+      { timeout: 420_000 },
     );
   });
 });
@@ -368,7 +368,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (assignments) => assignments.length === 0,
-        times: 24,
+        times: 60,
       }),
     );
     expect(remaining).toEqual([]);

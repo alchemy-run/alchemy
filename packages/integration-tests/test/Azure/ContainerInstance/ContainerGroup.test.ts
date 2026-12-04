@@ -329,7 +329,7 @@ describe.sequential("effect program", () => {
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (assignments) => assignments.length > 0,
-            times: 36,
+            times: 60,
           }),
         );
         // BlobContainerReadWrite: Storage Blob Data Contributor on the container.

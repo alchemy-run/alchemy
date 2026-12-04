@@ -255,7 +255,7 @@ const listedRoleAssignmentsOf = (principalId: string) =>
     Effect.repeat({
       schedule: Schedule.spaced("5 seconds"),
       until: (assignments) => assignments.length > 0,
-      times: 12,
+      times: 60,
     }),
   );
 

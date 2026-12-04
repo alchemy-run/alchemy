@@ -196,7 +196,7 @@ describe("Azure Automation bindings on an Azure Function", { tags }, () => {
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
           until: (grants) => grants.length >= expected.length,
-          times: 24,
+          times: 60,
         }),
       );
       expect(grants).toEqual(expected);

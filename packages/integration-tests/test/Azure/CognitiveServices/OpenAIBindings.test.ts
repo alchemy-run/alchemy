@@ -617,7 +617,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (listed) => listed.length > 0,
-            times: 36,
+            times: 60,
           }),
           Effect.provide(azure),
         );
@@ -645,7 +645,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             .sort(),
         );
       }),
-      { timeout: 300_000 },
+      { timeout: 420_000 },
     );
   });
 });

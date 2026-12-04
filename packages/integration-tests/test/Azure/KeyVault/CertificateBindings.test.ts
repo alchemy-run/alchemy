@@ -314,7 +314,7 @@ describe(
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (observed) => observed.length >= 13,
-            times: 24,
+            times: 60,
           }),
         );
         expect(grants).toEqual(

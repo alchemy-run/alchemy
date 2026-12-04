@@ -198,13 +198,13 @@ describe.sequential(
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (listed) => listed.length >= expected.length,
-              times: 36,
+              times: 60,
             }),
             Effect.provide(azure),
           );
           expect(grants).toEqual(expected);
         }),
-        { timeout: 300_000 },
+        { timeout: 420_000 },
       );
     });
   },
@@ -222,7 +222,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       Effect.repeat({
         schedule: Schedule.spaced("10 seconds"),
         until: (assignments) => assignments.length === 0,
-        times: 24,
+        times: 60,
       }),
     );
     expect(remaining.map((a) => a.properties?.scope)).toEqual([]);
