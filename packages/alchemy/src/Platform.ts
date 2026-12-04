@@ -51,7 +51,36 @@ import { effectClass } from "./Util/effect.ts";
 
 export interface PlatformProps {
   /**
-   * @internal type used to signal when this is an effect-native implementation
+   * Bundle `main` as written, instead of wrapping the program in a generated
+   * entry. The program still declares the resource's bindings and hosted
+   * classes, but the hand-written `main` must export the entrypoint and every
+   * hosted class itself, through the platform's bridge factories (for a
+   * Cloudflare Worker, `makeWorkerBridge` and `makeDurableObjectBridge` from
+   * `@alchemy.run/cloudflare/Bridge`). Use it when the entry must export
+   * something a generated entry can't, such as a third-party class.
+   *
+   * Set automatically on a resource declared without an implementation.
+   *
+   * @example
+   * ```ts
+   * // main.ts
+   * import { makeDurableObjectBridge, makeWorkerBridge } from "@alchemy.run/cloudflare/Bridge";
+   * import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+   * import App from "./worker.ts";
+   *
+   * const meta = { entrypoint: App, stack: { name: "app", stage: "prod" } };
+   * export default makeWorkerBridge(WorkerEntrypoint, meta);
+   * export class Room extends makeDurableObjectBridge(DurableObject, meta)("Room") {}
+   * export { SdkObject } from "some-sdk";
+   *
+   * // worker.ts
+   * export default class App extends Cloudflare.Worker<App>()(
+   *   "App",
+   *   { main: "./src/main.ts", isExternal: true },
+   *   impl,
+   * ) {}
+   * ```
+   *
    * @default false
    */
   isExternal?: boolean;
