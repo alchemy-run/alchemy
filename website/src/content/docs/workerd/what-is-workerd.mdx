@@ -114,6 +114,6 @@ See [Differences from Cloudflare](/workerd/differences-from-cloudflare).
 
 ## How @alchemy.run/workerd models these concepts
 
-A pool is a Layer, one for each platform: `WorkerdDocker.SwarmPool`, `WorkerdKubernetes.DeploymentPool`, `WorkerdAWS.EcsPool`. Provide it to a `Workerd.Worker` and the Worker runs on that pool. The pool builds one node image holding every Worker's bundle and the configuration that serves them, and runs it on its platform. `Workerd.DurableObject`, the KV, R2, D1 and Queues bindings, `Workerd.cron` and the workflow engine have the shape of their Cloudflare counterparts, so code written for one runs on the other.
+A pool is a Layer, one for each platform: `WorkerdDocker.SwarmPool`, `WorkerdKubernetes.DeploymentPool`, `WorkerdAWS.EcsPool` and `Ec2Pool`, `WorkerdGCP.ComputeEnginePool`, `WorkerdFly.MachinePool` and `WorkerdHetzner.ServerPool`. Provide it to a `Workerd.Worker` and the Worker runs on that pool. The pool builds one node image holding every Worker's bundle and the configuration that serves them, and runs it on its platform. `Workerd.DurableObject`, the KV, R2, D1 and Queues bindings, `Workerd.cron` and the workflow engine have the shape of their Cloudflare counterparts, so code written for one runs on the other.
 
 Next, install the provider in [Setup](/workerd/setup).

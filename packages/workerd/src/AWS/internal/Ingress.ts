@@ -157,16 +157,22 @@ export const bucketStatements = (bucket: S3BucketShape) => [
   },
 ];
 
-/** A node's secrets as the one JSON object the launcher spreads into its environment. */
-export const secretString = (secrets: Output.Output<Record<string, Redacted.Redacted<string>>>) =>
+/**
+ * A node's secrets as the one JSON object the launcher spreads into its
+ * environment: as base64 where the host passes it through a file that
+ * would alter its quotes.
+ */
+export const secretString = (
+  secrets: Output.Output<Record<string, Redacted.Redacted<string>>>,
+  encoding: "json" | "base64" = "json",
+) =>
   secrets.pipe(
-    Output.map((all) =>
-      Redacted.make(
-        JSON.stringify(
-          Object.fromEntries(
-            Object.entries(all).map(([key, value]) => [key, Redacted.value(value)]),
-          ),
-        ),
-      ),
-    ),
+    Output.map((all) => {
+      const json = JSON.stringify(
+        Object.fromEntries(Object.entries(all).map(([key, value]) => [key, Redacted.value(value)])),
+      );
+      return Redacted.make(
+        encoding === "base64" ? Buffer.from(json, "utf8").toString("base64") : json,
+      );
+    }),
   );

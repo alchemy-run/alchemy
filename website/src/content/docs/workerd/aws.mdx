@@ -104,6 +104,19 @@ export const Default = WorkerdAWS.EcsPool("Default", {
 
 An instance runs JavaScript on one thread, so a task uses about one vCPU. Add tasks, not vCPUs.
 
+## EC2 instead of Fargate
+
+`WorkerdAWS.Ec2Pool` runs the same pool on EC2 instances you can size and reach yourself. Each instance runs workerd in Docker, behind the same load balancer, with a listener for each Worker.
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdAWS.Ec2Pool("Default", {
+  replicas: 3,
+  instanceType: "t3.small",
+}).pipe(Layer.provide(Bucket));
+```
+
+The instances reach the bucket as their instance role, and read the pool's secret with it as they start. A deploy uploads the node image and restarts workerd on each instance, without replacing it.
+
 ## Who reaches what
 
 The tasks' security group admits port 7000 only from itself, so only the pool's tasks reach each other's cluster port. `ingressCidr` narrows who the load balancer admits to the Workers' ports.

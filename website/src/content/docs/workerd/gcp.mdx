@@ -1,0 +1,58 @@
+---
+title: GCP
+description: Run a workerd pool on Compute Engine — VMs behind a passthrough load balancer with one static address, the cluster's state in a Cloud Storage bucket the VMs reach as their service account.
+---
+
+`WorkerdGCP.ComputeEnginePool` runs a pool as Compute Engine VMs. Each VM runs one workerd instance in Docker on Container-Optimized OS, behind a passthrough load balancer with one static address.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdGCP from "@alchemy.run/workerd/GCP";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdGCP.GcsBucket("State", { location: "us-central1" });
+
+export const Default = WorkerdGCP.ComputeEnginePool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Install `@alchemy.run/gcp`, finish [GCP setup](/gcp/setup), and add its providers next to workerd's. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+
+## Where callers reach a Worker
+
+A Worker's `url` is `http://<address>:<port>`. The address is static: the pool reserves it before the VMs exist, so it stays the same across deploys. The load balancer passes every port through to the VMs, and the network's firewall decides which of them answer.
+
+## Identity, not keys
+
+The VMs run as a service account of the pool's own. The pool grants that account the cluster's bucket, so workerd signs in through the metadata server and no key exists.
+
+The cluster's key and the Workers' secrets are one Secret Manager secret, which each VM reads as its service account when it starts.
+
+## The network
+
+The pool creates a network and a subnetwork for its VMs. One firewall rule opens every port but 7000 to the internet, and another admits port 7000 only from the subnetwork's own range.
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdGCP.ComputeEnginePool("Default", {
+  cidrBlock: "10.60.0.0/20",
+}).pipe(Layer.provide(Bucket));
+```
+
+## How a deploy reaches the VMs
+
+A deploy builds the node image, uploads it to a bucket of the pool's own, and updates the VMs' metadata. Each running VM sees the change, loads the new image and restarts workerd. The VMs are not replaced, so their addresses and their place in the cluster stay.
+
+## Machine type and zones
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdGCP.ComputeEnginePool("Default", {
+  machineType: "t2a-standard-1",
+  zones: ["us-central1-a", "us-central1-b"],
+}).pipe(Layer.provide(Bucket));
+```
+
+`t2a`, `c4a` and `n4a` types are arm64. An instance runs JavaScript on one thread, so add VMs before choosing a larger type.
+
+## Cloud Run
+
+A workerd cluster can't run on Cloud Run. Each instance has to accept connections from the others on port 7000, and Cloud Run gives no way to reach one particular instance of a service.

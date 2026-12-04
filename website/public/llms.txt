@@ -1018,6 +1018,9 @@ Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, 
 - [Docker](https://alchemy.run/workerd/docker) — Run a workerd pool on a Docker swarm — on your machine with a store of the pool's own, or on a remote swarm with a bucket you bring.
 - [Kubernetes](https://alchemy.run/workerd/kubernetes) — Run a workerd pool on Kubernetes — a Deployment of workerd pods and a Service with a port for each Worker, with the cluster's state in a bucket the pods' identity can write.
 - [AWS](https://alchemy.run/workerd/aws) — Run a workerd pool on ECS Fargate — tasks behind a Network Load Balancer, the cluster's state in an S3 bucket the tasks reach as their role, and its secrets in Secrets Manager.
+- [GCP](https://alchemy.run/workerd/gcp) — Run a workerd pool on Compute Engine — VMs behind a passthrough load balancer with one static address, the cluster's state in a Cloud Storage bucket the VMs reach as their service account.
+- [Fly](https://alchemy.run/workerd/fly) — Run a workerd pool on Fly Machines — one App whose Machines cluster over its private IPv6 network, with each Worker's port published with TLS on the App's hostname.
+- [Hetzner](https://alchemy.run/workerd/hetzner) — Run a workerd pool on Hetzner Cloud — Servers running workerd in Docker that cluster over a private Network, with each Worker's port open on the Servers' public addresses.
 
 ## Effect Cluster
 
@@ -1415,4 +1418,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~303 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~304 KB) — only fetch it when you need to locate a specific resource's reference page.

@@ -341,5 +341,29 @@ describe.skipIf(!!process.env.FAST)(
       }),
       { timeout: 60_000 },
     );
+
+    test(
+      "a native Workflow runs its steps, sleeps durably and waits for an event",
+      Effect.gen(function* () {
+        const id = `order-${crypto.randomUUID().slice(0, 8)}`;
+        expect(yield* getJson<{ id: string }>(`${baseUrl}/order-start/${id}`)).toEqual({ id });
+        // It finishes its first step, sleeps, then waits for the approval.
+        const status = (wanted: string) =>
+          getJson<{ status: string; output?: unknown }>(`${baseUrl}/order-status/${id}`).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (current) => current.status === wanted,
+              times: 40,
+            }),
+          );
+        expect((yield* status("waiting")).status).toBe("waiting");
+        yield* getJson(`${baseUrl}/order-approve/${id}`);
+        expect(yield* status("complete")).toMatchObject({
+          status: "complete",
+          output: { charged: `charged ${id}`, approvedBy: "sam" },
+        });
+      }),
+      { timeout: 120_000 },
+    );
   },
 );

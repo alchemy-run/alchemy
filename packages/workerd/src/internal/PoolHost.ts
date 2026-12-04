@@ -345,9 +345,22 @@ const virtualEntry =
               ),
             ),
           ];
+    const workflows =
+      worker.workflows.length === 0
+        ? []
+        : [
+            "const WorkflowBridge = makeWorkflowBridge(WorkflowEntrypoint, meta);",
+            ...worker.workflows.map((workflow, i) =>
+              exportClass(
+                workflow.className,
+                `WorkflowBridge(${JSON.stringify(workflow.className)})`,
+                `WorkflowClass${i}`,
+              ),
+            ),
+          ];
     return [
-      `import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";`,
-      `import { makeDurableObjectBridge, makeWorkerBridge${migrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/workerd/Bridge";`,
+      `import { DurableObject, WorkerEntrypoint${workflows.length > 0 ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";`,
+      `import { makeDurableObjectBridge, makeWorkerBridge${workflows.length > 0 ? ", makeWorkflowBridge" : ""}${migrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/workerd/Bridge";`,
       `import entrypoint from ${JSON.stringify(importPath)};`,
       "",
       "const meta = {",
@@ -362,6 +375,7 @@ const virtualEntry =
       "export default makeWorkerBridge(WorkerEntrypoint, meta);",
       "",
       ...classes,
+      ...workflows,
       "",
     ].join("\n");
   };

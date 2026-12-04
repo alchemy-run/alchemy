@@ -106,7 +106,8 @@ export const Ec2Pool = (
         // One secret for the node: the launcher spreads it into the
         // environment workerd reads.
         const secret = yield* SecretsManager.Secret(`${id}Secrets`, {
-          secretString: secretString(secrets),
+          // As base64: the instance reads it into an environment file.
+          secretString: secretString(secrets, "base64"),
         });
         const subnets = ingress.network.subnetIds;
         const instances: EC2.Instance[] = [];
@@ -120,7 +121,14 @@ export const Ec2Pool = (
             subnetId: subnets[i % subnets.length] as Input<EC2.SubnetId>,
             securityGroupIds: [ingress.nodes.groupId],
             associatePublicIpAddress: ingress.network.assignPublicIp ?? true,
-            env: environment as unknown as Record<string, string>,
+            env: environment.pipe(
+              Output.map((env) => ({
+                ...env,
+                // The launcher serves the instance role's keys to workerd,
+                // which reads them only from a container credentials endpoint.
+                ...(isS3(bucket) ? { WORKERD_AWS_INSTANCE_ROLE: "1" } : {}),
+              })),
+            ) as unknown as Record<string, string>,
             secrets: {
               // Pinned to the version deployed: a new value restarts workerd with it.
               WORKERD_SECRETS: Output.all(secret.secretArn, secret.versionId).pipe(

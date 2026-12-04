@@ -44,6 +44,24 @@ export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 }).pipe(
 
 On AWS that is an S3 bucket, which the tasks reach as their task role: no access key exists. `WorkerdDocker.VersityBucket` and `WorkerdKubernetes.VersityBucket` run a small S3-compatible store beside the instances, which suits one machine and nothing more.
 
+## A bucket for a platform that has none
+
+`WorkerdCloudflare.R2Bucket` declares a Cloudflare R2 bucket for a pool on any platform, with an API token that reaches that bucket's objects and nothing else:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdCloudflare from "@alchemy.run/workerd/Cloudflare";
+import * as WorkerdFly from "@alchemy.run/workerd/Fly";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdCloudflare.R2Bucket("State");
+
+export const Default = WorkerdFly.MachinePool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+The instances sign in with the token as an S3 key. R2 charges nothing for reading data out, so a pool on another cloud pays no egress to read its state back. On GCP, `WorkerdGCP.GcsBucket` declares a Cloud Storage bucket the VMs reach as their service account.
+
 ## Use a bucket you already have
 
 `Workerd.ExternalBucket` names a bucket by its URL. Provide it to the pool:

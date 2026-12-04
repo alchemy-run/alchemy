@@ -14,12 +14,17 @@ export const LAUNCHER = String.raw`import { spawn } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { promises as dns } from "node:dns";
 import { mkdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 
 // A host that keeps secrets in a store of its own hands them over as one
 // JSON object, so the node needs one secret however many its Workers have.
+// A host whose secret store or environment file would alter JSON's quotes
+// hands it over as base64.
 if (process.env.WORKERD_SECRETS) {
-  Object.assign(process.env, JSON.parse(process.env.WORKERD_SECRETS));
+  const given = process.env.WORKERD_SECRETS.trim();
+  const json = given.startsWith("{") ? given : Buffer.from(given, "base64").toString("utf8");
+  Object.assign(process.env, JSON.parse(json));
   delete process.env.WORKERD_SECRETS;
 }
 const env = process.env;
@@ -29,9 +34,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 for (const dir of manifest.dirs) mkdirSync(dir, { recursive: true });
 
+// This machine's addresses, without the bridges a container engine adds to
+// a host: a node on its host's network sees those too.
 const local = () =>
-  Object.values(networkInterfaces())
-    .flat()
+  Object.entries(networkInterfaces())
+    .filter(([name]) => !/^(docker|br-|veth|cni|flannel)/.test(name))
+    .flatMap(([, addresses]) => addresses ?? [])
     .filter((address) => address && !address.internal);
 
 const isPrivate = (address) => {
@@ -120,6 +128,37 @@ const createBucket = async () => {
     }
   }
 };
+
+// workerd reads temporary AWS keys from a container credentials endpoint,
+// as ECS and EKS Pod Identity give one. An EC2 instance has its role's keys
+// in the instance metadata service instead: serve them, in the same shape,
+// on a loopback address workerd is told to ask.
+const serveInstanceRole = async () => {
+  const imds = "http://169.254.169.254/latest";
+  const read = async () => {
+    const token = await (
+      await fetch(imds + "/api/token", {
+        method: "PUT",
+        headers: { "x-aws-ec2-metadata-token-ttl-seconds": "300" },
+      })
+    ).text();
+    const headers = { "x-aws-ec2-metadata-token": token };
+    const base = imds + "/meta-data/iam/security-credentials/";
+    const role = (await (await fetch(base, { headers })).text()).trim().split("\n")[0];
+    const response = await fetch(base + role, { headers });
+    if (!response.ok) throw new Error("the instance has no role: " + response.status);
+    return response.text();
+  };
+  const server = createServer((_request, response) => {
+    read().then(
+      (body) => response.writeHead(200, { "content-type": "application/json" }).end(body),
+      (error) => response.writeHead(500).end(String(error)),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  env.AWS_CONTAINER_CREDENTIALS_FULL_URI = "http://127.0.0.1:" + server.address().port + "/";
+};
+if (env.WORKERD_AWS_INSTANCE_ROLE === "1") await serveInstanceRole();
 
 const args = ["serve", "--experimental"];
 if (manifest.clustered) {

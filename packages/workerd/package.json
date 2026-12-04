@@ -34,6 +34,7 @@
     "./D1": "./src/D1/index.ts",
     "./Docker": "./src/Docker/index.ts",
     "./Fly": "./src/Fly/index.ts",
+    "./GCP": "./src/GCP/index.ts",
     "./Hetzner": "./src/Hetzner/index.ts",
     "./Kubernetes": "./src/Kubernetes/index.ts",
     "./KV": "./src/KV/index.ts",
@@ -80,6 +81,12 @@
         "bun": "./src/Fly/index.ts",
         "worker": "./src/Fly/index.ts",
         "default": "./lib/Fly/index.js"
+      },
+      "./GCP": {
+        "types": "./lib/GCP/index.d.ts",
+        "bun": "./src/GCP/index.ts",
+        "worker": "./src/GCP/index.ts",
+        "default": "./lib/GCP/index.js"
       },
       "./Hetzner": {
         "types": "./lib/Hetzner/index.d.ts",

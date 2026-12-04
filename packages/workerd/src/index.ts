@@ -43,3 +43,4 @@ export {
 } from "./WorkerBindings.ts";
 export * from "./WorkerLoader.ts";
 export * as Workflows from "./Workflows/index.ts";
+export { Workflow, type WorkflowHandle, type WorkflowProps } from "./Workflows/Workflow.ts";

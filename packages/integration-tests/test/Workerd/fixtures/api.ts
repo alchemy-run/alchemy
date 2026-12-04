@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { Backend } from "./backend.ts";
 import Counter from "./counter.ts";
+import Order from "./order-workflow.ts";
 import { Default } from "./pool.ts";
 import { App, Jobs, Sessions, Uploads } from "./resources.ts";
 
@@ -41,6 +42,8 @@ export default class Api extends Workerd.Worker<Api>()(
       sessions.put("cron:last", String(controller.scheduledTime)).pipe(Effect.orDie),
     );
 
+    const orders = yield* Order;
+
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -51,6 +54,19 @@ export default class Api extends Workerd.Worker<Api>()(
             return yield* HttpServerResponse.json({
               count: yield* counters.getByName(name).increment(),
             });
+          case "order-start": {
+            const instance = yield* orders.create({ id: name, params: { orderId: name } });
+            return yield* HttpServerResponse.json({ id: instance.id });
+          }
+          case "order-approve": {
+            const instance = yield* orders.get(name);
+            yield* instance.sendEvent({ type: "approved", payload: { by: "sam" } });
+            return yield* HttpServerResponse.json({ ok: true });
+          }
+          case "order-status": {
+            const instance = yield* orders.get(name);
+            return yield* HttpServerResponse.json(yield* instance.status());
+          }
           case "count":
             return yield* HttpServerResponse.json({
               count: yield* counters.getByName(name).get(),

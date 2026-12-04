@@ -6,7 +6,8 @@
  * transaction, on a database that declared `migrations`.
  *
  * It binds only the databases that declared migrations, and answers nothing
- * without the token, which only the pool's nodes and the deploy hold.
+ * without the token, which only the pool's nodes and the deploy hold, but
+ * `GET /health`: a load balancer's health check that the node serves.
  *
  * @internal
  */
@@ -46,6 +47,10 @@ const same = (a, b) => {
 
 export default {
   async fetch(request, env) {
+    // What a load balancer's health check asks: the node serves requests.
+    if (request.method === "GET" && new URL(request.url).pathname === "/health") {
+      return new Response("ok");
+    }
     const given = request.headers.get("authorization") ?? "";
     if (request.method !== "POST" || !same(given, "Bearer " + env.${ADMIN_TOKEN_BINDING})) {
       return json({ ok: false, error: "forbidden" }, 403);
