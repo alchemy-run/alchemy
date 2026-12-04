@@ -86,6 +86,7 @@ test.provider(
     }),
   {
     tags: ["provider:azure", "provider:azure:storagesync", "live"],
-    timeout: 600_000,
+    // Deleting the resource group after a sync service ran past 9 minutes.
+    timeout: 1_200_000,
   },
 );
