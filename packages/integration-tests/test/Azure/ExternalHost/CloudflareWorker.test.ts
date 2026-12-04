@@ -254,7 +254,7 @@ describe(
             expect(assignments.map((a) => `${a.role} ${a.scope}`).sort()).toEqual(
               [
                 `${BuiltInRole.StorageBlobDataReader} ${container}`,
-                `${BuiltInRole.StorageBlobDataContributor} ${container}`,
+                // BlobContainerWrite and BlobContainerReadWrite share one.
                 `${BuiltInRole.StorageBlobDataContributor} ${container}`,
                 `${BuiltInRole.StorageQueueDataMessageSender} ${jobs}`,
                 `${BuiltInRole.StorageQueueDataMessageProcessor} ${jobs}`,
