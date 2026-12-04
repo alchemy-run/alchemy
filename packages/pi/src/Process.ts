@@ -141,6 +141,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
         Harness({
           models: options.models as ReadonlyArray<AnyModel>,
           tools: options.tools as ReadonlyArray<Listed>,
+          grants: options.grants,
         }),
         Effect.flatMap(Storage, (storage) => storage.instance),
       ]),

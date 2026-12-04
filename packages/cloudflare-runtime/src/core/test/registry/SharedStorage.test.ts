@@ -836,4 +836,48 @@ describe("shared storage within one runtime layer", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     { timeout: 90_000 },
   );
+
+  it.live(
+    "keeps serving one Worker's storage while another Worker stops",
+    () =>
+      Effect.gen(function* () {
+        // A stack's Workers come and go (a test deleting its Worker, a
+        // Worker replaced on change) while the others keep serving. Stopping
+        // one must not drop the others' storage requests.
+        const WORKER = `
+          export default {
+            async fetch(request, env) {
+              const key = new URL(request.url).searchParams.get("key");
+              try {
+                await env.KV.put(key, "v");
+                return new Response(await env.KV.get(key));
+              } catch (e) {
+                return new Response(String(e), { status: 500 });
+              }
+            }
+          }
+        `;
+        const dirs = yield* sharedDirectories;
+        const instance = yield* makeInstance(dirs);
+        const bindings = [KvNamespace.local({ binding: "KV", id: "shared" })];
+        const first = yield* instance.startScoped("first", WORKER, bindings);
+        const second = yield* instance.startScoped("second", WORKER, bindings);
+
+        const [results] = yield* Effect.all(
+          [
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, n) => n),
+              (n) =>
+                text(second.worker, `/?key=k${n}`).pipe(
+                  Effect.catchCause((cause) => Effect.succeed({ status: 0, body: String(cause) })),
+                ),
+            ),
+            Effect.sleep("100 millis").pipe(Effect.andThen(first.stop)),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(results.filter((result) => result.status !== 200)).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    { timeout: 90_000 },
+  );
 });

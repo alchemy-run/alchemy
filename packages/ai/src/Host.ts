@@ -5,8 +5,8 @@
  * Layer and gives back the same process, as a client: `get(key)` is a handle
  * on the instance of that session, which builds the Layer for itself. Where
  * the instances live is the host's: this process's memory
- * ({@link layerInMemory}), or an object each on whatever provides an
- * `ObjectHost` ({@link layerObjects}): a Cloudflare Durable Object, a Rivet
+ * ({@link MemorySessions}), or an object each on whatever provides an
+ * `ObjectHost` ({@link ObjectSessions}): a Cloudflare Durable Object, a Rivet
  * actor, an Effect Cluster entity, or a platform of your own.
  *
  * @module
@@ -116,7 +116,7 @@ const instanceOf =
  * it is given whose policy holds one. Inside an instance and out, they are
  * the clients this returns.
  *
- * {@link layerInMemory} and {@link layerObjects} are built on it. Use it to
+ * {@link MemorySessions} and {@link ObjectSessions} are built on it. Use it to
  * keep the instances somewhere neither covers.
  */
 export const make = <A, E, R, R2>(
@@ -190,21 +190,21 @@ export const make = <A, E, R, R2>(
  *
  * The Layer may need the process it provides, as a Domain model whose
  * policy holds it does: the host provides it. Use it in tests and
- * single-process apps; `AICloudflare.ProcessSessions` takes the same
+ * single-process apps; `AICloudflare.DurableObjectSessions` takes the same
  * Layer.
  *
  * **Example:** A board and the process it hands issues to, in memory
  * ```typescript
  * const BoardInMemory = Board.layer(IssueWorkLive).pipe(Layer.provide(Domain.InMemory));
  *
- * const TriageInMemory = AI.layerInMemory(
+ * const TriageInMemory = AI.MemorySessions(
  *   TriagePlayed.pipe(Layer.provide(BoardInMemory)),
  * );
  *
  * const Live = BoardInMemory.pipe(Layer.provideMerge(TriageInMemory));
  * ```
  */
-export const layerInMemory = <A, E, R>(
+export const MemorySessions = <A, E, R>(
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, Exclude<R, A>> =>
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Layer's own Scope holds the instance
@@ -240,8 +240,8 @@ export const layerInMemory = <A, E, R>(
  *
  * Provide the platform's object host once, to the Layer the module exports
  * as its default: `Rivet.layerObjectHost`, `Cluster.layerObjectHost`, or one
- * of your own. `AICloudflare.ProcessSessions`, `AIRivet.ProcessSessions` and
- * `AICluster.ProcessSessions` are this with their platform's host provided.
+ * of your own. `AICloudflare.DurableObjectSessions`, `AIRivet.DurableObjectSessions` and
+ * `AICluster.EntitySessions` are this with their platform's host provided.
  *
  * **Example:** A process's sessions on Rivet
  * ```typescript
@@ -256,14 +256,14 @@ export const layerInMemory = <A, E, R>(
  * const ControlPlane = RivetDocker.SwarmControlPlane("Rivet");
  * const Default = RivetDocker.SwarmPool("Default").pipe(Layer.provide(ControlPlane));
  *
- * export default AI.layerObjects(EngineerLive.pipe(Layer.provide(Harness))).pipe(
+ * export default AI.ObjectSessions(EngineerLive.pipe(Layer.provide(Harness))).pipe(
  *   Layer.provide(Rivet.layerObjectHost("Sessions", { main: import.meta.url, pool: Default })),
  * );
  * ```
  *
  * @layer
  */
-export const layerObjects = <A, E, R>(
+export const ObjectSessions = <A, E, R>(
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, Exclude<R, A> | ObjectHost> =>
   make(layer, (name, instance) =>

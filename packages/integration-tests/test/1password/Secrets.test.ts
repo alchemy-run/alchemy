@@ -162,6 +162,8 @@ describe("1Password offline", { tags: ["unit", "local"] }, () => {
 
 // These are read-only fixtures. Enabling live tests requires an Environment
 // with ALCHEMY_ONEPASSWORD_TEST=ready and a vault reference whose value is ready.
+// Keep the Environment secret's value hidden by default, so the Environment
+// reads cover revealing concealed values.
 // Missing fixtures fail explicitly once opted in, rather than silently passing.
 const live = process.env.ONEPASSWORD_TEST_LIVE === "1";
 const desktop = !!process.env.ONEPASSWORD_TEST_DESKTOP_ACCOUNT;
