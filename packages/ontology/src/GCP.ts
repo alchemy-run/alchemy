@@ -294,7 +294,7 @@ export const Spanner = (
       const updateDdl = yield* UpdateDdl(database);
       const refused = (sql: string) => (cause: { readonly message?: unknown }) =>
         new StoreError({
-          message: `Spanner refused${cause.message ? ` (${String(cause.message)})` : ""}: ${sql}`,
+          message: `Spanner refused${typeof cause.message === "string" && cause.message ? ` (${cause.message})` : ""}: ${sql}`,
           cause,
         });
       return {
