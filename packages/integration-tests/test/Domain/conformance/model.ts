@@ -392,9 +392,12 @@ export const HOLD_WINDOW = "4 seconds";
 /**
  * How long every platform's front keeps command receipts: short, so the
  * retention case sees one expire. Long enough that nothing else in the
- * suite sends a command again after it.
+ * suite sends a command again after it: a saga step that a killed runner
+ * left unfinished runs again, and sends its commands again, only once
+ * Effect Cluster gives the runner's shards to another, after its shard
+ * locks expire (`shardLockExpiration`, 35 seconds).
  */
-export const RECEIPT_RETENTION = "30 seconds";
+export const RECEIPT_RETENTION = "60 seconds";
 /** The command id a hold's expiry is scheduled under. */
 export const EXPIRY = "expire";
 
