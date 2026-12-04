@@ -772,7 +772,7 @@ A rule an aggregate declares of itself is proved where the engine can: it runs `
   ✓ Coffer.NeverOverdrawn: proved, of every state and every command
 ```
 
-A rule of the model that says one thing of each instance's state, such as `tills.Till.every((till) => till.state.balance >= 0)`, is proved the same way.
+A rule of the model that says one thing of each instance's state, such as `tills.Till.every((till) => till.state.balance >= 0)`, is proved the same way. So is one that adds up or counts over every instance, in a model with no decision or rewrite: a command changes one instance, and what the rule makes of all the others is the same before and after.
 
 A decision is run the same way, as one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. A handler that reads a request context is proved for any caller once the engine is told what the context is:
 

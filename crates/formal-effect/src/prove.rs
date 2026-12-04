@@ -44,6 +44,17 @@ enum S {
     /// `optic.modify(change)`, where `change` was written where it is used: called with a
     /// value, it changes the part the optic leads to.
     Modify(Vec<Focus>, Box<S>),
+    /// A list only part of which is known: the model's instances, or what one recorded.
+    List(Arc<SList>),
+}
+
+/// A list a rule of the model is given. A step touches one instance: that one is known,
+/// and so is what it records. Every other instance, and everything recorded before, is
+/// not, and is the same after the step as before it. Each such part is named by where it
+/// came from and what was done to it since, so that the same part is the same name.
+struct SList {
+    items: Vec<S>,
+    rests: Vec<String>,
 }
 
 struct SObj {
@@ -135,6 +146,9 @@ struct Run<'m> {
     given: Given,
     /// There is a pair of instances past the one in focus.
     more: bool,
+    /// What is taken of the parts of lists that are not known: each by what it is of, and
+    /// the name the solver knows it by.
+    unknown: Vec<(String, String)>,
 }
 
 /// What is taken as holding while the rules of every aggregate are proved together.
@@ -310,7 +324,9 @@ impl<'m> Run<'m> {
             S::Bool(term) => Truth::Term(term.clone()),
             S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
-            S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) => Truth::Known(true),
+            S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::List(_) => {
+                Truth::Known(true)
+            }
         }
     }
 
@@ -359,8 +375,8 @@ impl<'m> Run<'m> {
                 | S::Str(_),
                 S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..),
             ) => S::Val(Value::Bool(false)),
-            (S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..), _)
-            | (_, S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..)) => {
+            (S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::List(_), _)
+            | (_, S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::List(_)) => {
                 return Err(No::Unproved);
             }
             (S::Num(..), S::Num(..))
@@ -772,6 +788,12 @@ impl<'m> Run<'m> {
             Expr::Function(function) => Ok(S::Fn(function.clone(), scope.clone())),
             Expr::Member(object, key) => {
                 let object = self.expr(object, scope)?;
+                if let S::List(list) = &object {
+                    if self.program.names.text(*key) == "length" {
+                        return self.length(&list.clone());
+                    }
+                    return Err(No::Unproved);
+                }
                 self.member(&object, *key)
             }
             Expr::Object(fields) => {
@@ -828,6 +850,19 @@ impl<'m> Run<'m> {
                 Ok(self.whole(&made).map(S::Val).unwrap_or(made))
             }
             Expr::Call(callee, args, line) => {
+                // A method of a list only part of which is known.
+                if let Expr::Member(object, name) = &**callee {
+                    let object = self.expr(object, scope)?;
+                    let mut values = Vec::with_capacity(args.len());
+                    for arg in args {
+                        values.push(self.expr(arg, scope)?);
+                    }
+                    if let S::List(list) = &object {
+                        return self.listed(&list.clone(), *name, values, *line);
+                    }
+                    let callee = self.member(&object, *name)?;
+                    return self.call(&callee, values, *line);
+                }
                 let callee = self.expr(callee, scope)?;
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
@@ -1386,6 +1421,617 @@ impl<'m> Run<'m> {
         let held = self.truth(&held);
         self.ask(relation_of(at), held, queries);
         Ok(())
+    }
+}
+
+/// The place of a rule of the model among what the solver is asked.
+fn whole_of(at: usize) -> usize {
+    usize::MAX / 8 + at
+}
+
+/// The names a function uses that it does not itself bind.
+fn free(function: &Function) -> Vec<Sym> {
+    struct Free {
+        bound: Vec<Sym>,
+        found: Vec<Sym>,
+    }
+    impl Free {
+        fn pattern(&mut self, pattern: &Pattern) {
+            match pattern {
+                Pattern::Name(name) => self.bound.push(*name),
+                Pattern::Ignore => {}
+                Pattern::Object(fields, rest) => {
+                    for (key, inner) in fields {
+                        if let Key::Computed(expr) = key {
+                            self.expr(expr);
+                        }
+                        self.pattern(inner);
+                    }
+                    if let Some(rest) = rest {
+                        self.pattern(rest);
+                    }
+                }
+                Pattern::Array(items, rest) => {
+                    for inner in items {
+                        self.pattern(inner);
+                    }
+                    if let Some(rest) = rest {
+                        self.pattern(rest);
+                    }
+                }
+            }
+        }
+        fn function(&mut self, function: &Function) {
+            let depth = self.bound.len();
+            for pattern in &function.params {
+                self.pattern(pattern);
+            }
+            match &function.body {
+                Body::Expr(expr) => self.expr(expr),
+                Body::Block(statements) => self.block(statements),
+            }
+            self.bound.truncate(depth);
+        }
+        fn block(&mut self, statements: &[Stmt]) {
+            let depth = self.bound.len();
+            for statement in statements {
+                match statement {
+                    Stmt::Let(pattern, expr) => {
+                        self.expr(expr);
+                        self.pattern(pattern);
+                    }
+                    Stmt::Expr(expr) => self.expr(expr),
+                    Stmt::Return(expr) => {
+                        if let Some(expr) = expr {
+                            self.expr(expr);
+                        }
+                    }
+                    Stmt::If(test, then, otherwise) => {
+                        self.expr(test);
+                        self.block(then);
+                        self.block(otherwise);
+                    }
+                    Stmt::Switch(on, cases) => {
+                        self.expr(on);
+                        for (test, body) in cases {
+                            if let Some(test) = test {
+                                self.expr(test);
+                            }
+                            self.block(body);
+                        }
+                    }
+                    Stmt::Break => {}
+                }
+            }
+            self.bound.truncate(depth);
+        }
+        fn expr(&mut self, expr: &Expr) {
+            match expr {
+                Expr::Lit(_) | Expr::Unread(..) => {}
+                Expr::Var(name, _) => {
+                    if !self.bound.contains(name) && !self.found.contains(name) {
+                        self.found.push(*name);
+                    }
+                }
+                Expr::Member(object, _) => self.expr(object),
+                Expr::Index(object, index) => {
+                    self.expr(object);
+                    self.expr(index);
+                }
+                Expr::Call(callee, args, _) => {
+                    self.expr(callee);
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                }
+                Expr::Function(function) => self.function(function),
+                Expr::Array(items) => {
+                    for item in items {
+                        match item {
+                            Item::One(expr) | Item::Spread(expr) => self.expr(expr),
+                        }
+                    }
+                }
+                Expr::Object(fields) => {
+                    for field in fields {
+                        match field {
+                            Field::One(_, expr) | Field::Spread(expr) => self.expr(expr),
+                            Field::Computed(key, expr) => {
+                                self.expr(key);
+                                self.expr(expr);
+                            }
+                        }
+                    }
+                }
+                Expr::New(_, args) => {
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                }
+                Expr::Cond(test, then, otherwise) => {
+                    self.expr(test);
+                    self.expr(then);
+                    self.expr(otherwise);
+                }
+                Expr::Binary(_, left, right)
+                | Expr::And(left, right)
+                | Expr::Or(left, right)
+                | Expr::Coalesce(left, right) => {
+                    self.expr(left);
+                    self.expr(right);
+                }
+                Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => self.expr(inner),
+                Expr::Template(_, values) => {
+                    for value in values {
+                        self.expr(value);
+                    }
+                }
+            }
+        }
+    }
+    let mut walk = Free {
+        bound: Vec::new(),
+        found: Vec::new(),
+    };
+    walk.function(function);
+    walk.found
+}
+
+impl Run<'_> {
+    /// Whether a function makes the same of the same thing wherever it is called: it reads
+    /// nothing but what it is given, what the model's file declares, and what is known whole.
+    /// What it makes of a part that is not known is then the same before a step and after.
+    fn settled(&self, function: &S) -> bool {
+        match function {
+            S::Val(Value::Fn(_) | Value::Lib(_)) => true,
+            S::Fn(inner, scope) => free(inner).into_iter().all(|name| {
+                let mut at = &scope.local;
+                while let Some(local) = at {
+                    if local.name == name {
+                        return match &local.value {
+                            S::Val(_) => true,
+                            other @ S::Fn(..) => self.settled(other),
+                            _ => false,
+                        };
+                    }
+                    at = &local.parent;
+                }
+                true
+            }),
+            _ => false,
+        }
+    }
+
+    /// What a function is, as part of the name of what it makes of a part that is not known.
+    fn named(&self, function: &S) -> P<usize> {
+        match function {
+            S::Fn(inner, _) => Ok(Arc::as_ptr(inner) as usize),
+            S::Val(Value::Fn(closure)) => Ok(Arc::as_ptr(&closure.function) as usize),
+            S::Val(Value::Lib(inner)) => Ok(Arc::as_ptr(inner) as *const u8 as usize),
+            _ => Err(No::Unproved),
+        }
+    }
+
+    /// The solver's name for something taken of a part that is not known: one name for
+    /// each thing, however often it is asked for.
+    fn taken(&mut self, what: &str, of: &str, sort: &str) -> String {
+        let key = format!("{what} {of}");
+        if let Some((_, name)) = self.unknown.iter().find(|(known, _)| *known == key) {
+            return name.clone();
+        }
+        let name = format!("rest!{}", self.unknown.len());
+        self.declared.push(format!("(declare-const {name} {sort})"));
+        // However many there are of something, there are not fewer than none.
+        if what == "count" {
+            self.path.push(format!("(>= {name} 0)"));
+        }
+        self.unknown.push((key, name.clone()));
+        name
+    }
+
+    fn length(&mut self, list: &SList) -> P<S> {
+        let mut terms = vec![format!("{}", list.items.len())];
+        for rest in &list.rests {
+            terms.push(self.taken("count", rest, "Int"));
+        }
+        Ok(match terms.len() {
+            1 => S::Val(Value::Num(list.items.len() as f64)),
+            _ => S::Num(format!("(+ {})", terms.join(" ")), true),
+        })
+    }
+
+    /// A method of a list only part of which is known.
+    fn listed(&mut self, list: &SList, name: Sym, mut args: Vec<S>, line: u32) -> P<S> {
+        let method = self.program.names.text(name).to_string();
+        let function = if args.is_empty() {
+            S::Val(Value::Undef)
+        } else {
+            args.remove(0)
+        };
+        let takes_one = |function: &S| match function {
+            S::Fn(inner, _) => inner.params.len() <= 1,
+            S::Val(Value::Fn(closure)) => closure.function.params.len() <= 1,
+            _ => true,
+        };
+        match method.as_str() {
+            "map" | "filter" | "flatMap" | "every" | "some" => {
+                // What it makes of the parts that are not known is taken as one thing: it has
+                // to be the same thing after the step, and to be made of each item alone.
+                if !list.rests.is_empty() && !(self.settled(&function) && takes_one(&function)) {
+                    return Err(No::Unproved);
+                }
+                let rests: Vec<String> = match list.rests.is_empty() {
+                    true => Vec::new(),
+                    false => {
+                        let named = self.named(&function)?;
+                        list.rests
+                            .iter()
+                            .map(|rest| format!("{rest}|{method}:{named}"))
+                            .collect()
+                    }
+                };
+                match method.as_str() {
+                    "map" => {
+                        let mut items = Vec::with_capacity(list.items.len());
+                        for item in &list.items {
+                            items.push(self.call(&function, vec![item.clone()], line)?);
+                        }
+                        Ok(S::List(Arc::new(SList { items, rests })))
+                    }
+                    "filter" => {
+                        let mut items = Vec::new();
+                        for item in &list.items {
+                            let kept = self.call(&function, vec![item.clone()], line)?;
+                            if self.test(&kept) {
+                                items.push(item.clone());
+                            }
+                        }
+                        Ok(S::List(Arc::new(SList { items, rests })))
+                    }
+                    "flatMap" => {
+                        let mut items = Vec::new();
+                        let mut rests = rests;
+                        for item in &list.items {
+                            match self.call(&function, vec![item.clone()], line)? {
+                                S::Arr(made) => items.extend(made.iter().cloned()),
+                                S::Val(Value::Arr(made)) => items.extend(made.iter().cloned().map(S::Val)),
+                                S::List(made) => {
+                                    items.extend(made.items.iter().cloned());
+                                    rests.extend(made.rests.iter().cloned());
+                                }
+                                other => items.push(other),
+                            }
+                        }
+                        Ok(S::List(Arc::new(SList { items, rests })))
+                    }
+                    _ => {
+                        let every = method == "every";
+                        let mut terms = Vec::new();
+                        for item in &list.items {
+                            let held = self.call(&function, vec![item.clone()], line)?;
+                            match self.truth(&held) {
+                                Truth::Known(known) if known == every => {}
+                                // One that settles it: false of one is false of every, and
+                                // true of one is true of some.
+                                Truth::Known(known) => return Ok(S::Val(Value::Bool(known))),
+                                Truth::Term(term) => terms.push(term),
+                            }
+                        }
+                        for rest in &rests {
+                            terms.push(self.taken("holds", rest, "Bool"));
+                        }
+                        Ok(match terms.len() {
+                            0 => S::Val(Value::Bool(every)),
+                            1 => S::Bool(terms.remove(0)),
+                            _ => S::Bool(format!(
+                                "({} {})",
+                                if every { "and" } else { "or" },
+                                terms.join(" ")
+                            )),
+                        })
+                    }
+                }
+            }
+            // `reduce((sum, one) => sum + one, start)`: what the items add up to. Any other
+            // way of putting them together is not followed.
+            "reduce" => {
+                let adds = |inner: &Function| match (inner.params.as_slice(), &inner.body) {
+                    (
+                        [Pattern::Name(sum), Pattern::Name(one)],
+                        Body::Expr(Expr::Binary(Binary::Add, left, right)),
+                    ) => {
+                        matches!((&**left, &**right), (Expr::Var(a, _), Expr::Var(b, _))
+                            if (a == sum && b == one) || (a == one && b == sum))
+                    }
+                    _ => false,
+                };
+                let added = match &function {
+                    S::Fn(inner, _) => adds(inner),
+                    S::Val(Value::Fn(closure)) => adds(&closure.function),
+                    _ => false,
+                };
+                if !added || args.is_empty() {
+                    return Err(No::Unproved);
+                }
+                let mut sum = args.remove(0);
+                for item in &list.items {
+                    sum = self.binary(Binary::Add, sum, item.clone())?;
+                }
+                for rest in &list.rests {
+                    let rest = self.taken("sum", rest, "Real");
+                    sum = self.binary(Binary::Add, sum, S::Num(rest, false))?;
+                }
+                Ok(sum)
+            }
+            "concat" => {
+                let mut items = list.items.clone();
+                let mut rests = list.rests.clone();
+                match function {
+                    S::List(other) => {
+                        items.extend(other.items.iter().cloned());
+                        rests.extend(other.rests.iter().cloned());
+                    }
+                    S::Arr(other) => items.extend(other.iter().cloned()),
+                    S::Val(Value::Arr(other)) => items.extend(other.iter().cloned().map(S::Val)),
+                    _ => return Err(No::Unproved),
+                }
+                Ok(S::List(Arc::new(SList { items, rests })))
+            }
+            _ => Err(No::Unproved),
+        }
+    }
+
+    /// The model as a rule is given it, around one instance: every other instance of each
+    /// aggregate is a part that is not known. The one in hand is left out where it has
+    /// recorded nothing yet: `existed` says what it had recorded before the step, and
+    /// `recorded` what the step added.
+    fn world(&mut self, of: Sym, id: &S, state: Option<&S>, existed: bool, recorded: &[S]) -> S {
+        let model = self.model;
+        let names = &self.program.names;
+        let mut fields = Vec::with_capacity(model.aggregates.len());
+        for aggregate in &model.aggregates {
+            let name = names.text(aggregate.name).to_string();
+            let mut items = Vec::new();
+            if let (true, Some(state)) = (aggregate.name == of, state) {
+                let events = S::List(Arc::new(SList {
+                    items: recorded.to_vec(),
+                    rests: if existed {
+                        vec![format!("{name} events")]
+                    } else {
+                        Vec::new()
+                    },
+                }));
+                items.push(S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (self.program.id, id.clone()),
+                        (names.met("state"), state.clone()),
+                        (names.met("events"), events),
+                    ],
+                })));
+            }
+            fields.push((
+                aggregate.name,
+                S::List(Arc::new(SList {
+                    items,
+                    rests: vec![name],
+                })),
+            ));
+        }
+        S::Obj(Arc::new(SObj { class: None, fields }))
+    }
+
+    /// One way through one command, as a rule of the model sees it: the rules taken as
+    /// holding held before, and each is asked about after. `existed` is whether the instance
+    /// had recorded anything: one that had not starts where every instance starts.
+    fn stepped(
+        &mut self,
+        aggregate: &Aggregate,
+        command: &crate::model::Command,
+        existed: bool,
+        rules: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
+            return Err(No::Unproved);
+        };
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate.name)
+            .ok_or(No::Unproved)?;
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let before = if existed {
+            let state = self.any(state_type, "state", trusted)?;
+            if trusted {
+                for at in self.given.assumed.clone() {
+                    if model.checks[at].of != aggregate.name {
+                        continue;
+                    }
+                    let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
+                    match self.truth(&held) {
+                        Truth::Known(true) => {}
+                        Truth::Known(false) => return Ok(()),
+                        Truth::Term(term) => self.path.push(term),
+                    }
+                }
+            }
+            state
+        } else {
+            S::Val(aggregate.initial.clone())
+        };
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(command.class, Some(given))?;
+        let Some(decide) = aggregate.decide.get(command.tag) else {
+            return Ok(());
+        };
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        let decided = self.call(
+            &S::Val(decide.clone()),
+            vec![before.clone(), sent.clone(), clock("now")],
+            0,
+        )?;
+        let decided = match decided {
+            effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
+                Err(No::Rejected) => return Ok(()),
+                made => made?,
+            },
+            value => value,
+        };
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let events: Vec<S> = match &decided {
+            S::Arr(events) => events.to_vec(),
+            S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+            S::Obj(obj) if rejects(obj.class) => return Ok(()),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+            _ => return Err(No::Unproved),
+        };
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut after = before.clone();
+        for event in &events {
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = aggregate.evolve.get(tag) {
+                after = self.call(
+                    &S::Val(evolve.clone()),
+                    vec![after, event.clone(), clock("at")],
+                    0,
+                )?;
+            }
+        }
+        let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
+        // Before the step: every rule taken as holding held of the model as it was.
+        let was = self.world(aggregate.name, &id, existed.then_some(&before), existed, &[]);
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        let is = self.world(aggregate.name, &id, Some(&after), existed, &events);
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
+            let held = self.truth(&held);
+            self.ask(whole_of(*at), held, queries);
+        }
+        Ok(())
+    }
+}
+
+/// The rules of the model that every command keeps, each by its place among the model's.
+///
+/// A rule holds of a model nothing has recorded in, and every command keeps it from any
+/// model it holds of: it then holds of every model, between any two things that happen.
+/// A command changes one instance. What a rule makes of every other instance, and of what
+/// was recorded before, is taken as one thing that is the same before the step and after,
+/// so a rule that adds up or counts is kept where what the step adds comes to the same on
+/// both sides. The rules assumed are the ones that are all kept together.
+fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str) -> Vec<usize> {
+    let program = &model.program;
+    // A decision, a rewrite and a compaction change instances too, and are not run here.
+    if !model.decisions.is_empty()
+        || !model.rewrites.is_empty()
+        || !model.unread_rewrites.is_empty()
+        || model.aggregates.iter().any(|aggregate| !aggregate.closed)
+    {
+        return Vec::new();
+    }
+    let empty = {
+        let mut fields: Vec<(Sym, Value)> = model
+            .aggregates
+            .iter()
+            .map(|one| (one.name, Value::Arr(Arc::new(Vec::new()))))
+            .collect();
+        fields.extend(
+            model
+                .views
+                .iter()
+                .map(|one| (one.name, Value::Arr(Arc::new(Vec::new())))),
+        );
+        fields.extend(
+            model
+                .projections
+                .iter()
+                .map(|one| (one.name, Value::Arr(Arc::new(Vec::new())))),
+        );
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    };
+    let mut rules: Vec<usize> = (0..model.rules.len())
+        .filter(|at| matches!(program.call(&model.rules[*at].1, vec![empty.clone()], 0, &mut None), Ok(held) if held.truthy()))
+        .collect();
+    let given = Given {
+        provable: provable.to_vec(),
+        assumed: assumed.to_vec(),
+        related: Vec::new(),
+        focus: 0,
+    };
+    // A rule the engine does not run is no rule to take as holding: each is tried alone
+    // first, and one that stops the run is left out.
+    rules.retain(|at| {
+        model.aggregates.iter().all(|aggregate| {
+            aggregate.commands.iter().all(|command| {
+                [true, false].into_iter().all(|existed| {
+                    let mut queries = Vec::new();
+                    ways(model, &given, &mut queries, |run, queries| {
+                        run.stepped(aggregate, command, existed, &[*at], queries)
+                    })
+                    .is_ok()
+                })
+            })
+        })
+    });
+    loop {
+        if rules.is_empty() {
+            return rules;
+        }
+        let mut queries = Vec::new();
+        for aggregate in &model.aggregates {
+            for command in &aggregate.commands {
+                for existed in [true, false] {
+                    let ran = ways(model, &given, &mut queries, |run, queries| {
+                        run.stepped(aggregate, command, existed, &rules, queries)
+                    });
+                    if ran.is_err() {
+                        note(&format!(
+                            "{} is not run for the model's rules",
+                            program.names.text(command.class)
+                        ));
+                        return Vec::new();
+                    }
+                }
+            }
+        }
+        let Some(answered) = answers(solver, &queries) else {
+            return Vec::new();
+        };
+        let kept = |at: usize| {
+            queries
+                .iter()
+                .zip(&answered)
+                .all(|(query, no)| query.check != at || *no)
+        };
+        let before = rules.len();
+        rules.retain(|at| kept(whole_of(*at)));
+        if rules.len() == before {
+            return rules;
+        }
     }
 }
 
@@ -1984,6 +2630,7 @@ fn every(
         contexts: Vec::new(),
         given: given.clone(),
         more: false,
+        unknown: Vec::new(),
     };
     let mut taken = 0usize;
     loop {
@@ -1993,6 +2640,7 @@ fn every(
         run.fresh = 0;
         run.depth = 0;
         run.contexts.clear();
+        run.unknown.clear();
         way(&mut run, queries)?;
         taken += 1;
         // The next way: the last choice with another to make takes it.
@@ -2108,7 +2756,7 @@ fn schema_of(model: &Model, aggregate: Sym) -> usize {
 /// while every rule assumed with it is kept, so what is left proves itself. An aggregate
 /// a writer cannot be run for, or is not shown to leave in a state its schema allows, has
 /// nothing proved of it.
-fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
+fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>, Vec<usize>) {
     let program = &model.program;
     let blank = Run {
         model,
@@ -2122,6 +2770,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
         contexts: Vec::new(),
         given: Given::default(),
         more: false,
+        unknown: Vec::new(),
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -2282,7 +2931,12 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
         }
         if !changed {
             let Some(answered) = answers(solver, &queries) else {
-                return (Vec::new(), Vec::new());
+                return (
+                    Vec::new(),
+                    Vec::new(),
+                    vec![false; model.aggregates.len()],
+                    Vec::new(),
+                );
             };
             let kept = |at: usize| {
                 queries
@@ -2306,12 +2960,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
             related.retain(|at| kept(relation_of(*at)));
             changed |= assumed.len() + related.len() != before;
             if !changed {
+                let taken = assumed.clone();
                 let mut proved = assumed;
                 proved.extend((0..model.checks.len()).filter(|at| {
                     let check = &model.checks[*at];
                     check.transition && place(check.of).is_some_and(|at| provable[at]) && kept(*at)
                 }));
-                return (proved, related);
+                return (proved, related, provable, taken);
             }
         }
         assumed.retain(|at| place(model.checks[*at].of).is_some_and(|at| provable[at]));
@@ -2327,9 +2982,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>) {
 /// Which of the model's aggregate and decision rules hold of every state and every command,
 /// one for each of `model.checks` in order, and which of its relations hold of every two
 /// instances, by their place among the model's. `solver` is the solver's program.
-pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>) {
+pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>, Vec<usize>) {
     let mut proved = vec![false; model.checks.len()];
-    let (held, related) = proved_of(model, solver);
+    let (held, related, provable, assumed) = proved_of(model, solver);
+    let whole = kept_whole(model, &provable, &assumed, solver);
     for at in held {
         proved[at] = true;
     }
@@ -2340,5 +2996,5 @@ pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>) {
             }
         }
     }
-    (proved, related)
+    (proved, related, whole)
 }

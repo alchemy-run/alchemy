@@ -746,9 +746,11 @@ it.effect(
         // `m.Purse.every((each) => ...each.state...)`: every command keeps it from any state.
         PurseNeverOverdrawn: "proved",
         PurseClosedEmpty: "proved",
-        // Sums over every instance and what each recorded: not something one state says.
-        PurseHoldsWhatCameIn: "checked",
-        PurseClosedCount: "checked",
+        // A sum and a count over every instance and what each recorded. A command changes
+        // one purse: what every other comes to is the same before and after, and cancels.
+        PurseHoldsWhatCameIn: "proved",
+        PurseClosedCount: "proved",
+        // True, and it takes knowing that no amount drawn is below nothing: not proved here.
         PurseDrawsNoMoreThanFills: "checked",
       });
       // It says one thing of every state, and a command breaks it: found, and not proved.
@@ -845,6 +847,27 @@ it.effect(
         NeverOverdrawn: "checked",
         CountsItsDeposits: "checked",
       });
+    }),
+  60_000,
+);
+
+it.effect(
+  "a sum over every instance is not proved where a command leaves the two sides apart",
+  () =>
+    Effect.gen(function* () {
+      // Finished without having drawn, an order counts as done and nothing was drawn for it:
+      // found by the search, and no proof is had of it at any depth.
+      const rush = (depth: number) =>
+        Native.check(Rush, {
+          source: new URL("./fixtures/Rush.model.ts", import.meta.url),
+          apis: [RushApi],
+          depth,
+          scope,
+        }).pipe(Effect.map(standings));
+      const shallow = yield* rush(1);
+      expect(shallow.OrderDoneIsWhatWasDrawn).toBe("checked");
+      expect(shallow.DepotHoldsWhatCameIn).toBe("proved");
+      expect((yield* rush(3)).OrderDoneIsWhatWasDrawn).toBe("broken");
     }),
   60_000,
 );
