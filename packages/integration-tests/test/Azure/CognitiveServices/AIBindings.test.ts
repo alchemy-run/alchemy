@@ -86,7 +86,7 @@ const Stack = Alchemy.Stack(
 
 // ~$0.05/run (S0 AIServices pay-per-call, a few gpt-4.1-mini tokens,
 // Flex Consumption); ~6 min deploy.
-const stack = beforeAll(deploy(Stack), { timeout: 900_000 });
+const stack = beforeAll(deploy(Stack), { timeout: 1_800_000 });
 
 /** Deployer credentials and environment for out-of-band checks and hooks. */
 const azure = Layer.mergeAll(Azure.environmentFromAuthProvider(), Azure.fromAuthProvider()).pipe(
@@ -499,5 +499,5 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
     );
     expect(remaining.map((a) => a.properties?.scope)).toEqual([]);
   }).pipe(Effect.provide(azure)),
-  { timeout: 900_000 },
+  { timeout: 1_800_000 },
 );

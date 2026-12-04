@@ -121,8 +121,12 @@ export const withoutMarkers = (
 /** Account-scoped children converge in seconds. */
 export const CHILD_BUDGET: WaitBudget = { interval: "3 seconds", times: 40 };
 
-/** Accounts, projects, and capability hosts take up to a few minutes. */
-export const ACCOUNT_BUDGET: WaitBudget = { interval: "5 seconds", times: 72 };
+/**
+ * Accounts, projects, and capability hosts usually take a few minutes; under
+ * load an account stayed `Creating`, and another took longer to delete, past
+ * six minutes.
+ */
+export const ACCOUNT_BUDGET: WaitBudget = { interval: "5 seconds", times: 180 };
 
 /**
  * An account injected into a Microsoft-managed network provisions the
