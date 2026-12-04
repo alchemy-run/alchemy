@@ -29,6 +29,8 @@ An engine is given a model already read and lowered. `engine::all()` lists the o
 
 - `explicit` reaches every model a sequence of commands can leave, on the values the request gave. A policy or a saga is stopped before each command it sends, so a caller's command or another reaction lands between any two, and every order is reached. A rule is looked at wherever nothing is left to react.
 
+- `walk` keeps nothing. It follows one thing that can happen after another for as many commands as it is asked, many times over, from a seed that picks the same sequences again. It reaches sequences far longer than `explicit` has room for: what it finds broken is broken, and what it does not find, its walks did not come across.
+
 An engine that hands the model to another checker is one more of these: it writes the lowered code out in that checker's language, runs it, and reads back what it found.
 
 ## What it runs

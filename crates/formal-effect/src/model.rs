@@ -47,6 +47,11 @@ pub struct Request {
     /// The ways delivery goes wrong that every sequence is run with.
     #[serde(default)]
     pub faults: Faults,
+    /// How many sequences an engine that picks them at random runs, and what it picks from.
+    #[serde(default = "a_thousand")]
+    pub walks: usize,
+    #[serde(default)]
+    pub seed: u64,
     /// The times a command can be handled at, each in milliseconds after the first, in
     /// order: a sequence starts at the first and moves on to each in turn, at any point.
     #[serde(default = "a_day")]
@@ -110,6 +115,10 @@ pub struct ViewRequest {
 
 fn yes() -> bool {
     true
+}
+
+fn a_thousand() -> usize {
+    1_000
 }
 
 /// Now, and a day from now: what a rule of a day turns on.
@@ -274,6 +283,8 @@ pub struct Model {
     pub depth: u32,
     pub limit: usize,
     pub faults: Faults,
+    pub walks: usize,
+    pub seed: u64,
     /// The times a command can be handled at: one where nothing in the model reads the time.
     pub times: Vec<f64>,
 }
@@ -942,6 +953,8 @@ impl Model {
         };
         Ok(Model {
             times,
+            walks: request.walks,
+            seed: request.seed,
             faults: request.faults,
             checks,
             decisions,

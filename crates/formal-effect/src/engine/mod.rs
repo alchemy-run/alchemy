@@ -9,6 +9,7 @@
 use crate::model::{Model, Report};
 
 pub mod explicit;
+pub mod walk;
 
 pub trait Engine {
     fn name(&self) -> &'static str;
@@ -18,7 +19,7 @@ pub trait Engine {
 
 /// Every engine built in, the one to try first at the front.
 pub fn all() -> Vec<Box<dyn Engine>> {
-    vec![Box::new(explicit::Explicit)]
+    vec![Box::new(explicit::Explicit), Box::new(walk::Walk)]
 }
 
 pub fn named(name: Option<&str>) -> Result<Box<dyn Engine>, String> {

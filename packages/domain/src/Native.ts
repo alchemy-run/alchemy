@@ -73,8 +73,21 @@ export interface Options {
       Record<string, { readonly success?: unknown; readonly error?: unknown }>
     >;
   }>;
-  /** The engine to run, by name: the fastest that can run the model, left out. */
-  readonly engine?: string;
+  /**
+   * The engine to run. `explicit` reaches every model a sequence of `depth`
+   * commands can leave. `walk` keeps nothing: it follows one thing that can
+   * happen after another for `depth` commands, many times over, so it reaches
+   * sequences far longer than `explicit` has room for. What it finds broken is
+   * broken; what it does not find, these walks did not come across.
+   * @default "explicit"
+   */
+  readonly engine?: "explicit" | "walk" | (string & {});
+  /**
+   * For `walk`: how many sequences to run, and the seed they are picked from.
+   * The same seed picks the same sequences.
+   * @default { count: 1000, seed: 0 }
+   */
+  readonly walks?: { readonly count?: number; readonly seed?: number };
   /**
    * The most models to reach before giving up. Each one waiting to be gone on
    * from is held in memory, about two kilobytes of it on the example bank.
@@ -321,6 +334,8 @@ export const request = (model: Model.Any, options: Options) => {
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
     ...(options.faults === undefined ? {} : { faults: options.faults }),
+    ...(options.walks?.count === undefined ? {} : { walks: options.walks.count }),
+    ...(options.walks?.seed === undefined ? {} : { seed: options.walks.seed }),
     times: scope.times.map((time) => Duration.toMillis(Duration.fromInputUnsafe(time))),
     ...(options.contexts === undefined ? {} : { contexts: options.contexts }),
     aggregates: definitions.aggregates.map((aggregate) => ({

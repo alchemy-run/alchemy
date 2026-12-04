@@ -106,7 +106,7 @@ it.effect(
         apis: [KittyApi],
         engine: "abacus",
       }).pipe(Effect.flip);
-      expect(failed.reason).toBe("no engine is named abacus: there is explicit");
+      expect(failed.reason).toBe("no engine is named abacus: there is explicit, walk");
     }),
   60_000,
 );
@@ -492,6 +492,45 @@ it.effect(
         scope,
       });
       expect(standings(shut).SomethingIsSold).toBe("unreached");
+    }),
+  60_000,
+);
+
+it.effect(
+  "the walk engine follows sequences longer than there is room to reach every one of",
+  () =>
+    Effect.gen(function* () {
+      const jar = {
+        source: new URL("./fixtures/Jar.model.ts", import.meta.url),
+        apis: [PantryApi],
+        scope: { ids: ["a"], numbers: [1] },
+      };
+      // Four fills of one overfill the jar: three commands do not get there.
+      const every = yield* Native.check(Pantry, { ...jar, depth: 3 });
+      expect(every.engine).toBe("explicit");
+      expect(standings(every)["Jar.NeverOverThree"]).toBe("checked");
+      const walked = yield* Native.check(Pantry, {
+        ...jar,
+        engine: "walk",
+        depth: 12,
+        walks: { count: 200, seed: 7 },
+      });
+      expect(walked.engine).toBe("walk");
+      // A walk is never all there is.
+      expect(walked.complete).toBe(false);
+      expect(standings(walked)["Jar.NeverOverThree"]).toBe("broken");
+      expect(steps(walked, "Jar.NeverOverThree").filter((step) => step === "FillJar")).toHaveLength(
+        4,
+      );
+      expect(standings(walked)["Jar.NeverBelowNothing"]).toBe("checked");
+      // The same seed picks the same sequences.
+      const again = yield* Native.check(Pantry, {
+        ...jar,
+        engine: "walk",
+        depth: 12,
+        walks: { count: 200, seed: 7 },
+      });
+      expect(again.rules).toEqual(walked.rules);
     }),
   60_000,
 );

@@ -62,7 +62,7 @@ struct Again {
 type Took = Vec<Option<(Sym, Arc<str>)>>;
 
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
-struct State {
+pub(super) struct State {
     /// By aggregate and id, in order: the same model is the same value however it was reached.
     instances: Vec<Instance>,
     tasks: Vec<Task>,
@@ -1365,22 +1365,22 @@ fn print_of(state: &State) -> u128 {
 }
 
 /// What one model leads to: the rules it breaks, and each model one step on.
-struct Expanded {
-    settled: bool,
-    broken: Vec<usize>,
+pub(super) struct Expanded {
+    pub(super) settled: bool,
+    pub(super) broken: Vec<usize>,
     /// Each model reached, what led there, and whether a caller's command did.
-    next: Vec<(State, Arc<str>, bool)>,
+    pub(super) next: Vec<(State, Arc<str>, bool)>,
     /// The print of each, in the same order: taken where the model was made, on its own core.
     prints: Vec<u128>,
     /// The aggregate rules broken on the way to each: the rule, and the model's place in `next`.
-    broke: Vec<(usize, usize)>,
-    transitions: usize,
-    unread: Vec<String>,
+    pub(super) broke: Vec<(usize, usize)>,
+    pub(super) transitions: usize,
+    pub(super) unread: Vec<String>,
 }
 
 /// When a rule of the model is looked at, and what is looked for.
 #[derive(Clone, Copy)]
-enum Rule<'m> {
+pub(super) enum Rule<'m> {
     /// It holds wherever nothing is left to react.
     Invariant,
     /// It holds once nothing is scheduled either.
@@ -1440,16 +1440,96 @@ fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> 
     choose(model, state, over, holds, held, &mut chosen)
 }
 
-struct Search<'m> {
+pub(super) struct Search<'m> {
     model: &'m Model,
     commands: Vec<(To, Value, Arc<str>)>,
     callers: Vec<(Vec<(Sym, Value)>, String)>,
-    rules: Vec<(&'m String, &'m Value, Rule<'m>)>,
+    pub(super) rules: Vec<(&'m String, &'m Value, Rule<'m>)>,
+}
+
+impl<'m> Search<'m> {
+    /// What is searched: the commands callers can send, who they can be, and the rules.
+    pub(super) fn new(model: &'m Model) -> Self {
+        Search {
+            model,
+            commands: commands(model),
+            callers: callers(model),
+            rules: model
+                .rules
+                .iter()
+                .map(|(name, rule)| (name, rule, Rule::Invariant))
+                .chain(
+                    model
+                        .eventually
+                        .iter()
+                        .map(|(name, rule)| (name, rule, Rule::Eventually)),
+                )
+                .chain(
+                    model
+                        .sometimes
+                        .iter()
+                        .map(|(name, rule)| (name, rule, Rule::Sometimes)),
+                )
+                .chain(
+                    model
+                        .relations
+                        .iter()
+                        .map(|one| (&one.name, &one.holds, Rule::Relation(&one.over))),
+                )
+                .collect(),
+        }
+    }
+
+    /// How each rule stands: where one was found is given as a place, and `trace` says how
+    /// that place was reached.
+    pub(super) fn reports<At: Copy>(
+        &self,
+        broken: &[Option<At>],
+        strayed: &[Option<At>],
+        trace: &dyn Fn(At) -> Vec<String>,
+    ) -> Vec<RuleReport> {
+        self.rules
+            .iter()
+            .zip(broken)
+            .map(|((name, _, kind), at)| RuleReport {
+                name: (*name).clone(),
+                kind: match kind {
+                    Rule::Invariant => "invariant",
+                    Rule::Eventually => "eventually",
+                    Rule::Sometimes => "sometimes",
+                    Rule::Relation(_) => "relation",
+                },
+                standing: match (kind, at.is_some()) {
+                    (Rule::Sometimes, true) => "reached",
+                    (Rule::Sometimes, false) => "unreached",
+                    (_, true) => "broken",
+                    (_, false) => "checked",
+                },
+                trace: at.map(trace).unwrap_or_default(),
+            })
+            .chain(
+                self.model
+                    .checks
+                    .iter()
+                    .zip(strayed)
+                    .map(|(check, at)| RuleReport {
+                        name: check.name.clone(),
+                        kind: if check.transition {
+                            "transition"
+                        } else {
+                            "aggregate"
+                        },
+                        standing: if at.is_some() { "broken" } else { "checked" },
+                        trace: at.map(trace).unwrap_or_default(),
+                    }),
+            )
+            .collect()
+    }
 }
 
 impl Search<'_> {
     /// Everything one model leads to. It reads the model and nothing else, so many are done at once.
-    fn expand(&self, state: &State, used: u32, skip: &[bool]) -> Expanded {
+    pub(super) fn expand(&self, state: &State, used: u32, skip: &[bool]) -> Expanded {
         let model = self.model;
         let program = &model.program;
         let mut out = Expanded {
@@ -1608,34 +1688,7 @@ impl Engine for Explicit {
     fn check(&self, model: &Model) -> Report {
         use rayon::prelude::*;
         let began = Instant::now();
-        let search = Search {
-            model,
-            commands: commands(model),
-            callers: callers(model),
-            rules: model
-                .rules
-                .iter()
-                .map(|(name, rule)| (name, rule, Rule::Invariant))
-                .chain(
-                    model
-                        .eventually
-                        .iter()
-                        .map(|(name, rule)| (name, rule, Rule::Eventually)),
-                )
-                .chain(
-                    model
-                        .sometimes
-                        .iter()
-                        .map(|(name, rule)| (name, rule, Rule::Sometimes)),
-                )
-                .chain(
-                    model
-                        .relations
-                        .iter()
-                        .map(|one| (&one.name, &one.holds, Rule::Relation(&one.over))),
-                )
-                .collect(),
-        };
+        let search = Search::new(model);
         let mut seen: FxHashMap<u128, u32> = FxHashMap::default();
         let mut nodes: Vec<Node> = Vec::new();
         let mut broken: Vec<Option<u32>> = search.rules.iter().map(|_| None).collect();
@@ -1745,37 +1798,7 @@ impl Engine for Explicit {
             settled,
             transitions,
             complete,
-            rules: search
-                .rules
-                .iter()
-                .zip(&broken)
-                .map(|((name, _, kind), at)| RuleReport {
-                    name: (*name).clone(),
-                    kind: match kind {
-                        Rule::Invariant => "invariant",
-                        Rule::Eventually => "eventually",
-                        Rule::Sometimes => "sometimes",
-                        Rule::Relation(_) => "relation",
-                    },
-                    standing: match (kind, at.is_some()) {
-                        (Rule::Sometimes, true) => "reached",
-                        (Rule::Sometimes, false) => "unreached",
-                        (_, true) => "broken",
-                        (_, false) => "checked",
-                    },
-                    trace: at.map(&trace).unwrap_or_default(),
-                })
-                .chain(model.checks.iter().zip(&strayed).map(|(check, at)| RuleReport {
-                    name: check.name.clone(),
-                    kind: if check.transition {
-                        "transition"
-                    } else {
-                        "aggregate"
-                    },
-                    standing: if at.is_some() { "broken" } else { "checked" },
-                    trace: at.map(&trace).unwrap_or_default(),
-                }))
-                .collect(),
+            rules: search.reports(&broken, &strayed, &trace),
             unread,
         }
     }
