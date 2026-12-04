@@ -64,6 +64,17 @@ export type ServiceDomainRecord = {
   url: string;
 };
 
+/** Railway kept a different hostname than the `subdomain` claimed, e.g. one another service holds. */
+export class ServiceDomainNotClaimed extends Data.TaggedError("Railway.ServiceDomainNotClaimed")<{
+  serviceId: string;
+  requested: string;
+  observed: string;
+}> {
+  override get message() {
+    return `Railway service ${this.serviceId} has domain ${this.observed}, not ${this.requested}`;
+  }
+}
+
 export class ServiceDomainNotCreated extends Data.TaggedError("Railway.ServiceDomainNotCreated")<{
   serviceId: string;
   environmentId: string;
@@ -352,6 +363,12 @@ const desiredDomainName = (input: {
   return `${subdomain}.${input.suffix}`;
 };
 
+/** The suffix the domain record reports, or the current hostname's after its first label. */
+const suffixOf = (domain: CloudDomain) =>
+  domain.suffix != null && domain.suffix.length > 0
+    ? domain.suffix
+    : domain.domain.split(".").slice(1).join(".");
+
 const syncDomain = (input: {
   current: CloudDomain;
   subdomain: string | undefined;
@@ -359,7 +376,7 @@ const syncDomain = (input: {
 }) => {
   const domainName = desiredDomainName({
     subdomain: input.subdomain,
-    suffix: input.current.suffix,
+    suffix: suffixOf(input.current),
   });
   const observedPort = input.current.targetPort ?? undefined;
   const rename = domainName !== undefined && domainName !== input.current.domain;
@@ -447,12 +464,30 @@ export const ensureServiceDomain = Effect.fn(function* (input: {
 
   yield* syncDomain({ current, subdomain: input.subdomain, targetPort: input.targetPort });
 
-  current = (yield* listedOrUndefined({ ...input, domainId: current.id })) ?? current;
+  const requested = desiredDomainName({ subdomain: input.subdomain, suffix: suffixOf(current) });
+  const domainId = current.id;
+  current =
+    (yield* listedOrUndefined({ ...input, domainId }).pipe(
+      // The domains list shows a rename a moment after it lands.
+      Effect.repeat({
+        schedule: Schedule.spaced("1 second"),
+        until: (row) => requested === undefined || row?.domain === requested,
+        times: 10,
+      }),
+    )) ?? current;
 
   if (current === undefined || isGone(current)) {
     return yield* new ServiceDomainNotCreated({
       serviceId: input.serviceId,
       environmentId: input.environmentId,
+    });
+  }
+
+  if (requested !== undefined && requested !== current.domain) {
+    return yield* new ServiceDomainNotClaimed({
+      serviceId: input.serviceId,
+      requested,
+      observed: current.domain,
     });
   }
 
