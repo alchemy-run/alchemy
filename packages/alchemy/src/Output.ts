@@ -925,18 +925,19 @@ export interface Reference {
   readonly path: ReadonlyArray<string | number>;
   /** The resource it came from. */
   readonly fqn: string;
+  /** The attribute it reads, as a path into that resource's attributes (`[]` is all of them). */
+  readonly attr: ReadonlyArray<string | number>;
   /**
-   * The attribute it is, as a path into that resource's attributes (`[]` is
-   * the whole resource). Left out when the value is computed from the
-   * resource (`Output.map`, `interpolate`), which only the program can redo.
+   * Set when the value is computed from the attribute (`Output.map`,
+   * `interpolate`) instead of being it. Only the program can compute it again.
    */
-  readonly attr?: ReadonlyArray<string | number>;
+  readonly computed?: true;
 }
 
+type Attribute = Pick<Reference, "fqn" | "attr">;
+
 /** The attribute `expr` reads straight from a resource, if that is all it does. */
-const attributeOf = (
-  expr: unknown,
-): { fqn: string; attr: ReadonlyArray<string | number> } | undefined => {
+const attributeOf = (expr: unknown): Attribute | undefined => {
   if (isResource(expr)) return { fqn: expr.FQN, attr: [] };
   if (isResourceExpr(expr)) return { fqn: expr.src.FQN, attr: [] };
   if (isNamedExpr(expr)) return attributeOf(expr.expr);
@@ -951,6 +952,27 @@ const attributeOf = (
   return undefined;
 };
 
+/** The attributes a computed `expr` reads. */
+const attributesOf = (expr: any): Attribute[] => {
+  const attribute = attributeOf(expr);
+  if (attribute !== undefined) return [attribute];
+  if (isRefExpr(expr)) {
+    const target = refTarget(expr);
+    return target === undefined ? [] : [{ fqn: target.FQN, attr: [] }];
+  }
+  if (isAllExpr(expr)) return expr.outs.flatMap(attributesOf);
+  if (
+    isPropExpr(expr) ||
+    isEffectExpr(expr) ||
+    isApplyExpr(expr) ||
+    isFlatMapExpr(expr) ||
+    isNamedExpr(expr)
+  ) {
+    return attributesOf(expr.expr);
+  }
+  return [];
+};
+
 /** Every {@link Reference} in `value`: a resource's unresolved props or binding data. */
 export const references = (
   value: unknown,
@@ -961,7 +983,7 @@ export const references = (
     const attribute = attributeOf(value);
     return attribute !== undefined
       ? [{ path, ...attribute }]
-      : Object.keys(upstreamAny(value)).map((fqn) => ({ path, fqn }));
+      : attributesOf(value).map((attribute) => ({ path, ...attribute, computed: true }));
   }
   if (isPlainData(value)) {
     if (ancestors.has(value)) return [];

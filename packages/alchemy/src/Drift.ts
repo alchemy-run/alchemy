@@ -95,8 +95,8 @@ export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
 }> {}
 
 /**
- * A resource's saved value is computed from a resource this repair recreated
- * with different attributes, and only the stack's program can compute it again.
+ * A resource's saved value is computed from an attribute that changed when this
+ * repair recreated its resource, and only the stack's program can compute it again.
  */
 export class DriftStaleReferenceError extends Data.TaggedError("DriftStaleReferenceError")<{
   readonly message: string;
@@ -155,7 +155,7 @@ const setIn = (value: unknown, path: ReadonlyArray<string | number>, next: unkno
  * (a VPC's id). So before a resource is reconciled, each value its row's
  * `refs` trace to an attribute of a resource repaired earlier in the run is
  * read again from that resource's fresh attributes, and persisted. A value
- * computed from such a resource (`Output.map`) cannot be redone without the
+ * computed from such an attribute (`Output.map`) cannot be redone without the
  * program: that resource fails with {@link DriftStaleReferenceError}, and a
  * deploy repairs it.
  *
@@ -353,17 +353,14 @@ const runDrift = (
         refs.reduce((value, ref) => {
           const repair = repairs.get(ref.fqn);
           if (repair === undefined) return value;
-          if (ref.attr === undefined) {
-            if (!deepEqual(repair.before, repair.after)) {
-              const at = [label, ...ref.path].join(".");
-              computed.set(ref.fqn, (computed.get(ref.fqn) ?? new Set()).add(at));
-            }
+          const after = getIn(repair.after, ref.attr);
+          if (deepEqual(getIn(repair.before, ref.attr), after)) return value;
+          if (ref.computed) {
+            const at = [label, ...ref.path].join(".");
+            computed.set(ref.fqn, (computed.get(ref.fqn) ?? new Set()).add(at));
             return value;
           }
-          const after = getIn(repair.after, ref.attr);
-          return deepEqual(getIn(repair.before, ref.attr), after)
-            ? value
-            : setIn(value, ref.path, after);
+          return setIn(value, ref.path, after);
         }, value);
       const props = resolve(old.props, old.refs?.props ?? [], "props") as ResourceState["props"];
       const bindings = (old.bindings ?? []).map((binding) => ({

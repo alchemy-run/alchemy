@@ -2058,6 +2058,30 @@ describe("recreated identities", { tags: ["unit", "local"] }, () => {
     }).pipe(withCloud(cloud));
   });
 
+  // A recreated resource keeps its deterministic attributes (an S3 bucket's
+  // ARN); a value computed from one of those is still right.
+  test.provider("a value computed from an attribute that did not change is repaired", (stack) => {
+    const cloud = makeTestCloud();
+    const computed = Effect.gen(function* () {
+      const topic = yield* DriftResource("Topic", {});
+      const subscription = yield* DriftResource("Subscription", {
+        ref: topic.id.pipe(Output.map((id) => `${id}/dlq`)),
+      });
+      return { subscription: subscription.ref };
+    });
+    return Effect.gen(function* () {
+      yield* stack.deploy(computed);
+      cloud.resources.delete("Topic");
+      cloud.resources.delete("Subscription");
+
+      const result = yield* runDrift();
+      expect(result.resources).toMatchObject({
+        Topic: { action: "recreated", attr: { arn: "Topic#2" } },
+        Subscription: { action: "recreated", attr: { ref: "Topic/dlq" } },
+      });
+    }).pipe(withCloud(cloud));
+  });
+
   // A row from before state format 2 has no `refs`; the first deploy records them.
   test.provider("a deploy records the references of a row that has none", (stack) => {
     const cloud = makeTestCloud();

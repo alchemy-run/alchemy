@@ -1114,3 +1114,48 @@ describe("Output.toEnvKey / toUpper", { tags: ["unit", "local"] }, () => {
     expect(Output.toEnvKey("svc", "api-key")).toBe("SVC_API_KEY");
   });
 });
+
+describe("Output.references", { tags: ["unit", "local"] }, () => {
+  const vpc = fakeResource<"Test.Vpc", { vpcId: string; tags: { name: string } }>(
+    "Test.Vpc",
+    "Vpc",
+  );
+  const queue = fakeResource<"Test.Queue", { arn: string }>("Test.Queue", "Queue");
+  const vpcOut = Output.of(vpc) as unknown as Output.ObjectExpr<{
+    vpcId: string;
+    tags: { name: string };
+  }>;
+  const queueOut = Output.of(queue) as unknown as Output.ObjectExpr<{ arn: string }>;
+
+  it("records an attribute read straight from a resource, at any depth", () => {
+    expect(
+      Output.references({
+        vpcId: vpcOut.vpcId,
+        whole: vpc,
+        nested: [{ name: vpcOut.tags.name }],
+        plain: "10.0.0.0/16",
+      }),
+    ).toEqual([
+      { path: ["vpcId"], fqn: "Vpc", attr: ["vpcId"] },
+      { path: ["whole"], fqn: "Vpc", attr: [] },
+      { path: ["nested", 0, "name"], fqn: "Vpc", attr: ["tags", "name"] },
+    ]);
+  });
+
+  it("marks a value computed from attributes, naming each one it reads", () => {
+    expect(
+      Output.references({
+        policy: Output.all(vpcOut.vpcId, queueOut.arn).pipe(Output.map(([id, arn]) => id + arn)),
+        length: vpcOut.vpcId.pipe(Output.map((id) => id.length)),
+      }),
+    ).toEqual([
+      { path: ["policy"], fqn: "Vpc", attr: ["vpcId"], computed: true },
+      { path: ["policy"], fqn: "Queue", attr: ["arn"], computed: true },
+      { path: ["length"], fqn: "Vpc", attr: ["vpcId"], computed: true },
+    ]);
+  });
+
+  it("finds nothing in plain data", () => {
+    expect(Output.references({ a: 1, b: ["x", { c: null }] })).toEqual([]);
+  });
+});
