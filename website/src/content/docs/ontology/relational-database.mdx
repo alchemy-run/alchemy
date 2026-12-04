@@ -29,10 +29,8 @@ Each has a page of its own:
 - [Neon](/ontology/neon), Postgres with a branch per stage.
 - [PlanetScale](/ontology/planetscale), in Postgres or MySQL.
 - [Aurora DSQL](/ontology/aurora-dsql), Postgres on AWS with no password.
-- [Cloudflare D1](/ontology/cloudflare-d1), the SQLite a Worker binds.
-- [Durable Objects](/ontology/durable-objects), a SQLite per tenant.
-- [Turso](/ontology/turso), SQLite over HTTP from any runtime.
 - [Cloud Spanner](/ontology/cloud-spanner), which has a Layer of its own.
+- [SQLite](/ontology/sqlite), for a small store or one per tenant: a Durable Object, Cloudflare D1 or Turso.
 
 Any other Postgres, MySQL 8 or SQLite takes the same store: give it that database's `SqlClient`.
 

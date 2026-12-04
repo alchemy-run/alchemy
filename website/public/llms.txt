@@ -1404,10 +1404,8 @@ Say what the words of a business mean: classes and properties defined over a Dom
 - [Neon](https://alchemy.run/ontology/neon) — Keep an ontology's facts in a Neon Postgres branch. The store makes its tables and views there, and each Neon branch keeps its own copy of the facts.
 - [PlanetScale](https://alchemy.run/ontology/planetscale) — Keep an ontology's facts in PlanetScale, in Postgres or in MySQL. The store speaks whichever the database does.
 - [Aurora DSQL](https://alchemy.run/ontology/aurora-dsql) — Keep an ontology's facts in Amazon Aurora DSQL. A Function signs in with its IAM identity, and the store asks for its indexes the way DSQL makes them.
-- [Cloudflare D1](https://alchemy.run/ontology/cloudflare-d1) — Keep an ontology's facts in Cloudflare D1, the SQLite a Worker reaches through a binding.
-- [Durable Objects](https://alchemy.run/ontology/durable-objects) — Keep an ontology's facts in a Durable Object's own SQLite, so each tenant, document or conversation has a store to itself.
-- [Turso](https://alchemy.run/ontology/turso) — Keep an ontology's facts in a Turso database, a SQLite reached over HTTP from a Worker, a Lambda or any other runtime.
 - [Cloud Spanner](https://alchemy.run/ontology/cloud-spanner) — Keep an ontology's facts in Google Cloud Spanner. The store keeps the same tables, columns and views, and makes them in one schema change.
+- [SQLite](https://alchemy.run/ontology/sqlite) — Keep a small or per-tenant ontology in SQLite, in a Durable Object, Cloudflare D1 or Turso.
 - [Data lake](https://alchemy.run/ontology/data-lake) — Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
 - [Data warehouse](https://alchemy.run/ontology/data-warehouse) — Keep an ontology's facts in a data warehouse. Every statement is a row of one table in a data warehouse, and the same tables and class views are views the warehouse answers over it.
 - [BigQuery](https://alchemy.run/ontology/bigquery) — Keep an ontology's facts in BigQuery. Rows are streamed into one table of a dataset, and the tables and class views are views BigQuery answers over it.

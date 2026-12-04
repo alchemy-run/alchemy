@@ -2165,10 +2165,8 @@ export default defineConfig({
                 { label: "Neon", link: "/ontology/neon" },
                 { label: "PlanetScale", link: "/ontology/planetscale" },
                 { label: "Aurora DSQL", link: "/ontology/aurora-dsql" },
-                { label: "Cloudflare D1", link: "/ontology/cloudflare-d1" },
-                { label: "Durable Objects", link: "/ontology/durable-objects" },
-                { label: "Turso", link: "/ontology/turso" },
                 { label: "Cloud Spanner", link: "/ontology/cloud-spanner" },
+                { label: "SQLite", link: "/ontology/sqlite" },
               ],
             },
             {
