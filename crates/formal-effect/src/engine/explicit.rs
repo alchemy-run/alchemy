@@ -66,9 +66,55 @@ struct Step<'m> {
     at: usize,
     landed: bool,
     added: Vec<Outcome>,
+    /// The request contexts the reaction has given what it sends, innermost last.
+    given: Vec<(Sym, Value)>,
+}
+
+/// What a command is decided with: who sent it, and when.
+struct Sent<'a> {
+    contexts: &'a [(Sym, Value)],
+}
+
+impl Host for Sent<'_> {
+    fn send(&mut self, _aggregate: Sym, _command: &Value) -> Res<Value> {
+        Err(Stop::Unread(Unread {
+            line: 0,
+            what: "a command sent from decide".into(),
+        }))
+    }
+    fn start(&mut self, _saga: Sym, _key: &Value, _input: &Value) -> Res<Value> {
+        Err(Stop::Unread(Unread {
+            line: 0,
+            what: "a saga started from decide".into(),
+        }))
+    }
+    fn context(&mut self, context: Sym) -> Option<Value> {
+        self.contexts
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == context)
+            .map(|(_, value)| value.clone())
+    }
 }
 
 impl Host for Step<'_> {
+    fn context(&mut self, context: Sym) -> Option<Value> {
+        self.given
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == context)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {
+        let before = self.context(context);
+        self.given.retain(|(name, _)| *name != context);
+        if let Some(value) = value {
+            self.given.push((context, value));
+        }
+        before
+    }
+
     fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
         let outcome = if let Some(outcome) = self.journal.get(self.at) {
             outcome.clone()
@@ -78,7 +124,7 @@ impl Host for Step<'_> {
             return Err(Stop::Suspend);
         } else {
             self.landed = true;
-            let outcome = apply(self.model, self.state, aggregate, command)?;
+            let outcome = apply(self.model, self.state, aggregate, command, &self.given)?;
             self.added.push(outcome.clone());
             outcome
         };
@@ -129,7 +175,13 @@ impl Host for Step<'_> {
 }
 
 /// Decide a command on its instance, fold what it recorded, and queue what reacts.
-fn apply(model: &Model, state: &mut State, aggregate: Sym, command: &Value) -> Res<Outcome> {
+fn apply(
+    model: &Model,
+    state: &mut State,
+    aggregate: Sym,
+    command: &Value,
+    contexts: &[(Sym, Value)],
+) -> Res<Outcome> {
     let program = &model.program;
     let no = |what: String| Stop::Unread(Unread { line: 0, what });
     let Some(defined) = model.aggregates.iter().find(|one| one.name == aggregate) else {
@@ -158,7 +210,34 @@ fn apply(model: &Model, state: &mut State, aggregate: Sym, command: &Value) -> R
             program.names.text(tag)
         )));
     };
-    let decided = program.call(decide, vec![current.clone(), command.clone()], 0, &mut None)?;
+    // The time every command is handled at: one, so that a model that reads it runs.
+    let names = &program.names;
+    let clock = |key: &str| {
+        Value::Obj(Arc::new(Obj {
+            class: None,
+            fields: vec![(names.find(key).unwrap(), Value::Num(NOW))],
+        }))
+    };
+    let mut sent = Sent { contexts };
+    let decided = {
+        let mut host: Option<&mut dyn Host> = Some(&mut sent);
+        // A handler written as an effect is run: what it fails with is its rejection.
+        match program
+            .call(
+                decide,
+                vec![current.clone(), command.clone(), clock("now")],
+                0,
+                &mut host,
+            )
+            .and_then(|made| match &made {
+                Value::Lib(_) => program.perform(&made, 0, &mut host),
+                _ => Ok(made),
+            }) {
+            Ok(value) => value,
+            Err(Stop::Reject(rejection)) => return Ok(Outcome::Rejected(rejection)),
+            Err(stop) => return Err(stop),
+        }
+    };
     let events = match &decided {
         Value::Arr(events) => events.clone(),
         // A rejection is returned, not thrown: nothing is recorded.
@@ -181,7 +260,7 @@ fn apply(model: &Model, state: &mut State, aggregate: Sym, command: &Value) -> R
         else {
             continue;
         };
-        next = program.call(evolve, vec![next, event.clone()], 0, &mut None)?;
+        next = program.call(evolve, vec![next, event.clone(), clock("at")], 0, &mut None)?;
     }
     let at = match place {
         Ok(at) => at,
@@ -202,7 +281,6 @@ fn apply(model: &Model, state: &mut State, aggregate: Sym, command: &Value) -> R
     instance.state = next;
     Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
     // What reacts is queued behind what was already waiting.
-    let names = &program.names;
     let source = Value::Obj(Arc::new(Obj {
         class: None,
         fields: {
@@ -272,6 +350,27 @@ fn world(model: &Model, state: &State) -> Value {
     Value::Obj(Arc::new(Obj { class: None, fields }))
 }
 
+/// The time commands are handled at, in milliseconds: the first of January 2026.
+const NOW: f64 = 1_767_225_600_000.0;
+
+/// Every way a caller can be who the request says a caller is: one value of each context.
+fn callers(model: &Model) -> Vec<(Vec<(Sym, Value)>, String)> {
+    let mut made: Vec<(Vec<(Sym, Value)>, String)> = vec![(Vec::new(), String::new())];
+    for (context, values) in &model.contexts {
+        made = made
+            .into_iter()
+            .flat_map(|(given, label)| {
+                values.iter().map(move |value| {
+                    let mut given = given.clone();
+                    given.push((*context, value.clone()));
+                    (given, format!("{label} as {}", value.json(&model.program.names)))
+                })
+            })
+            .collect();
+    }
+    made
+}
+
 /// Every command a caller can send, with every value the request gave for each field.
 fn commands(model: &Model) -> Vec<(Sym, Value, Arc<str>)> {
     let program = &model.program;
@@ -319,13 +418,14 @@ impl Engine for Explicit {
         let began = Instant::now();
         let program = &model.program;
         let commands = commands(model);
+        let callers = callers(model);
         let mut seen: FxHashMap<State, u32> = FxHashMap::default();
         let mut nodes: Vec<Node> = Vec::new();
         // A reaction's step costs no command and a caller's costs one: those that cost none
         // go to the front, so a model is first reached with the fewest commands it takes.
         let mut queue: VecDeque<(State, u32)> = VecDeque::new();
         let mut broken: Vec<Option<u32>> = model.rules.iter().map(|_| None).collect();
-        let mut unread: Vec<String> = Vec::new();
+        let mut unread: Vec<String> = model.unbuilt.clone();
         let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
 
         let start = State::default();
@@ -339,7 +439,7 @@ impl Engine for Explicit {
 
         let note = |stop: Stop, unread: &mut Vec<String>| {
             if let Stop::Unread(what) = stop {
-                let text = what.to_string();
+                let text = program.place(&what);
                 if !unread.contains(&text) {
                     unread.push(text);
                 }
@@ -401,6 +501,7 @@ impl Engine for Explicit {
                     at: 0,
                     landed: false,
                     added: Vec::new(),
+                    given: Vec::new(),
                 };
                 let ran = {
                     let mut host: Option<&mut dyn Host> = Some(&mut step);
@@ -436,12 +537,16 @@ impl Engine for Explicit {
                 continue;
             }
             for (aggregate, command, label) in &commands {
-                let mut next = state.clone();
-                transitions += 1;
-                match apply(model, &mut next, *aggregate, command) {
-                    Ok(Outcome::Accepted) => reach(next, label.clone(), 1, &mut queue),
-                    Ok(Outcome::Rejected(_)) => {}
-                    Err(stop) => note(stop, &mut unread),
+                for (contexts, who) in &callers {
+                    let mut next = state.clone();
+                    transitions += 1;
+                    match apply(model, &mut next, *aggregate, command, contexts) {
+                        Ok(Outcome::Accepted) => {
+                            reach(next, Arc::from(format!("{label}{who}")), 1, &mut queue)
+                        }
+                        Ok(Outcome::Rejected(_)) => {}
+                        Err(stop) => note(stop, &mut unread),
+                    }
                 }
             }
             if seen.len() >= model.limit {

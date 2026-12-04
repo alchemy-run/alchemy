@@ -43,6 +43,11 @@ export interface Options {
    */
   readonly depth?: number;
   readonly scope?: Scope;
+  /**
+   * The request contexts a caller's command is sent with, each by the name of
+   * its class: every value of every one is tried with every command.
+   */
+  readonly contexts?: Readonly<Record<string, ReadonlyArray<unknown>>>;
   /** The engine to run, by name: the fastest that can run the model, left out. */
   readonly engine?: string;
   /** The most models to reach before giving up. */
@@ -83,25 +88,60 @@ interface Named {
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
+type Sample = string | number | boolean | null | { readonly [key: string]: Sample };
+
+/** The most values tried for one field that is a record: each of its own fields multiplies them. */
+const MOST = 24;
+
+/** Values of the shape a schema describes, made of the scope's ids and numbers. */
+const shaped = (ast: SchemaAST.AST | undefined, scope: Required<Scope>): ReadonlyArray<Sample> => {
+  const node = ast as unknown as
+    | {
+        readonly _tag: string;
+        readonly literal?: string | number | boolean;
+        readonly types?: ReadonlyArray<SchemaAST.AST>;
+        readonly propertySignatures?: ReadonlyArray<{
+          readonly name: PropertyKey;
+          readonly type: SchemaAST.AST;
+        }>;
+      }
+    | undefined;
+  switch (node?._tag) {
+    case "String":
+      return scope.ids;
+    case "Number":
+      return scope.numbers;
+    case "Boolean":
+      return [false, true];
+    case "Null":
+      return [null];
+    case "Literal":
+      return node.literal === undefined ? [] : [node.literal];
+    case "Union":
+      return (node.types ?? []).flatMap((type) => shaped(type, scope));
+    case "Objects": {
+      let made: ReadonlyArray<{ readonly [key: string]: Sample }> = [{}];
+      for (const property of node.propertySignatures ?? []) {
+        const values = shaped(property.type, scope);
+        made = made
+          .flatMap((record) =>
+            values.map((value) => ({ ...record, [String(property.name)]: value })),
+          )
+          .slice(0, MOST);
+      }
+      return made;
+    }
+    default:
+      return [];
+  }
+};
+
 /** The values tried for one field: what its schema allows of the scope's. */
-const valuesOf = (
-  schema: unknown,
-  scope: Required<Scope>,
-): ReadonlyArray<string | number | boolean> => {
-  const ast = (schema as { readonly ast?: SchemaAST.AST }).ast;
-  const kind = ast?._tag;
-  const candidates: ReadonlyArray<string | number | boolean> =
-    kind === "String"
-      ? scope.ids
-      : kind === "Number"
-        ? scope.numbers
-        : kind === "Boolean"
-          ? [false, true]
-          : kind === "Literal"
-            ? [(ast as unknown as { readonly literal: string | number | boolean }).literal]
-            : [];
+const valuesOf = (schema: unknown, scope: Required<Scope>): ReadonlyArray<Sample> => {
   const accepts = Schema.is(schema as Schema.Schema<unknown>);
-  return candidates.filter((value) => accepts(value));
+  return shaped((schema as { readonly ast?: SchemaAST.AST }).ast, scope).filter((value) =>
+    accepts(value),
+  );
 };
 
 const built = (): string =>
@@ -143,6 +183,7 @@ export const request = (model: Model.Any, options: Options) => {
     depth: options.depth ?? 2,
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
+    ...(options.contexts === undefined ? {} : { contexts: options.contexts }),
     aggregates: definitions.aggregates.map((aggregate) => ({
       name: aggregate.aggregateName,
       commands: aggregate.definition.commands.map((command) => ({

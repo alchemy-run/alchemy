@@ -22,6 +22,8 @@ pub enum Kind {
     Policy,
     Saga,
     Model,
+    /// A request context: who is calling, and the like.
+    Context,
     Other,
 }
 
@@ -41,6 +43,8 @@ pub struct Module {
     /// What each policy and saga is built with: the argument of `toLayer`.
     pub layers: FxHashMap<Sym, Expr>,
     pub unread: Vec<Unread>,
+    /// The model's files, each by its name: a place in the code names one by where it is here.
+    pub files: Vec<String>,
     /// The files it imports by a path of its own: `./Account.aggregate.ts`.
     pub imports: Vec<String>,
 }
@@ -63,8 +67,14 @@ impl Module {
     }
 }
 
+/// A place in the model's code: which file, and the line in it. One number, so that
+/// lowered code stays small: `Program::place` writes it out.
+pub const FILE: u32 = 1_000_000;
+
 struct Lowering<'a> {
     names: &'a mut Names,
+    /// The file's place among the model's.
+    file: u32,
     source: &'a str,
     unread: Vec<Unread>,
 }
@@ -78,11 +88,12 @@ fn kind_of(name: &str) -> Kind {
         "Policy" => Kind::Policy,
         "Saga" => Kind::Saga,
         "Model" => Kind::Model,
+        "RequestContext" => Kind::Context,
         _ => Kind::Other,
     }
 }
 
-pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, String> {
+pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<Module, String> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -101,6 +112,7 @@ pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, Str
         .map_err(|error| error.to_string())?;
     let mut lowering = Lowering {
         names,
+        file,
         source,
         unread: Vec::new(),
     };
@@ -109,6 +121,7 @@ pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, Str
         consts: Vec::new(),
         layers: FxHashMap::default(),
         unread: Vec::new(),
+        files: Vec::new(),
         imports: Vec::new(),
     };
     for statement in tree["body"].as_array().into_iter().flatten() {
@@ -133,8 +146,10 @@ pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, Str
                 };
                 let call = &declaration["superClass"];
                 // `Domain.Kind(tag, definition)`, or `Domain.Decision(Command, definition)`.
+                // `Domain.Kind(tag, definition)`, or `Domain.Kind<Self>()(tag, schema)`.
                 let kind = call["callee"]["property"]["name"]
                     .as_str()
+                    .or(call["callee"]["callee"]["property"]["name"].as_str())
                     .map(kind_of)
                     .unwrap_or(Kind::Other);
                 let arguments = call["arguments"].as_array();
@@ -195,10 +210,12 @@ pub fn module(source: &str, path: &str, names: &mut Names) -> Result<Module, Str
 impl Lowering<'_> {
     fn line(&self, node: &Json) -> u32 {
         let start = node["start"].as_u64().unwrap_or(0) as usize;
-        1 + self.source.as_bytes()[..start.min(self.source.len())]
-            .iter()
-            .filter(|byte| **byte == b'\n')
-            .count() as u32
+        self.file * FILE
+            + 1
+            + self.source.as_bytes()[..start.min(self.source.len())]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count() as u32
     }
 
     fn no(&mut self, node: &Json, what: &str) -> Expr {

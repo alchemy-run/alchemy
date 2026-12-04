@@ -24,6 +24,9 @@ pub struct Request {
     pub policies: Vec<PolicyRequest>,
     #[serde(default)]
     pub sagas: Vec<String>,
+    /// The request contexts a caller's command is sent with, by class: each value to try.
+    #[serde(default)]
+    pub contexts: BTreeMap<String, Vec<serde_json::Value>>,
     /// The rules to check: every invariant of the model, left out.
     pub rules: Option<Vec<String>>,
     /// The most commands callers send in a sequence.
@@ -100,6 +103,10 @@ pub struct Saga {
 }
 
 pub struct Model {
+    /// The request contexts a caller's command is sent with: each class, and the values to try.
+    pub contexts: Vec<(Sym, Vec<Value>)>,
+    /// What was left out of the model, and why: the report carries it.
+    pub unbuilt: Vec<String>,
     pub program: Program,
     pub aggregates: Vec<Aggregate>,
     pub policies: Vec<Reaction>,
@@ -145,12 +152,37 @@ fn field(program: &Program, obj: &Obj, name: &str) -> Value {
         .unwrap_or(Value::Undef)
 }
 
-fn value_of(json: &serde_json::Value) -> Value {
+fn value_of(json: &serde_json::Value, names: &Names) -> Value {
     match json {
         serde_json::Value::String(text) => Value::str(text),
         serde_json::Value::Bool(value) => Value::Bool(*value),
         serde_json::Value::Number(number) => Value::Num(number.as_f64().unwrap_or(f64::NAN)),
-        _ => Value::Null,
+        serde_json::Value::Array(items) => {
+            Value::Arr(Arc::new(items.iter().map(|item| value_of(item, names)).collect()))
+        }
+        serde_json::Value::Object(fields) => {
+            let mut fields: Vec<(Sym, Value)> = fields
+                .iter()
+                .filter_map(|(name, value)| names.find(name).map(|name| (name, value_of(value, names))))
+                .collect();
+            fields.sort_by_key(|(name, _)| *name);
+            Value::Obj(Arc::new(Obj { class: None, fields }))
+        }
+        serde_json::Value::Null => Value::Null,
+    }
+}
+
+/// Every name a value of the request holds is one the program can look up.
+fn intern(json: &serde_json::Value, names: &mut Names) {
+    match json {
+        serde_json::Value::Array(items) => items.iter().for_each(|item| intern(item, names)),
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields {
+                names.of(name);
+                intern(value, names);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -159,7 +191,13 @@ impl Model {
         let source = std::fs::read_to_string(&request.source)
             .map_err(|error| format!("{}: {error}", request.source))?;
         let mut names = Names::default();
-        let mut module = lower::module(&source, &request.source, &mut names)?;
+        let mut module = lower::module(&source, &request.source, 0, &mut names)?;
+        let name_of = |path: &std::path::Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        module.files.push(name_of(std::path::Path::new(&request.source)));
         // A model is declared across files: each one it imports by a path of its own is
         // read too, and what they declare is one namespace.
         let mut read = std::collections::BTreeSet::from([std::path::PathBuf::from(&request.source)]);
@@ -177,18 +215,30 @@ impl Model {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let other = lower::module(&text, &path.to_string_lossy(), &mut names)?;
+            let other = lower::module(
+                &text,
+                &path.to_string_lossy(),
+                module.files.len() as u32,
+                &mut names,
+            )?;
+            module.files.push(name_of(&path));
             waiting.extend(other.imports.iter().map(|from| (path.clone(), from.clone())));
             module.absorb(other);
         }
         // Every name a request gives is one the program can look up.
         for aggregate in &request.aggregates {
             for command in &aggregate.commands {
-                for name in command.fields.keys() {
+                for (name, values) in &command.fields {
                     names.of(name);
+                    values.iter().for_each(|value| intern(value, &mut names));
                 }
             }
         }
+        for values in request.contexts.values() {
+            values.iter().for_each(|value| intern(value, &mut names));
+        }
+        names.of("now");
+        names.of("at");
         names.of("source");
         names.of("event");
         names.of("key");
@@ -197,7 +247,7 @@ impl Model {
         names.of("events");
         let program = Program::new(names, module);
         let stopped = |stop: Stop, what: &str| match stop {
-            Stop::Unread(unread) => format!("{}:{unread}", request.source),
+            Stop::Unread(unread) => program.place(&unread),
             _ => format!("{what} does not build"),
         };
         let definition = |name: &str| -> Result<Arc<Obj>, String> {
@@ -235,14 +285,19 @@ impl Model {
         let mut aggregates = Vec::new();
         for requested in &request.aggregates {
             let defined = definition(&requested.name)?;
-            let (Value::Obj(decide), Value::Obj(evolve)) = (
-                field(&program, &defined, "decide"),
-                field(&program, &defined, "evolve"),
-            ) else {
+            let Value::Obj(evolve) = field(&program, &defined, "evolve") else {
                 return Err(format!(
-                    "{} has no decide or no evolve written where it is declared",
+                    "{} has no evolve written where it is declared",
                     requested.name
                 ));
+            };
+            // One that decides nothing alone has no `decide`: a decision records on it.
+            let decide = match field(&program, &defined, "decide") {
+                Value::Obj(decide) => decide,
+                _ => Arc::new(Obj {
+                    class: None,
+                    fields: Vec::new(),
+                }),
             };
             let mut commands = Vec::new();
             for command in &requested.commands {
@@ -267,7 +322,10 @@ impl Model {
                         .map(|(name, values)| {
                             (
                                 program.names.find(name).unwrap(),
-                                values.iter().map(value_of).collect(),
+                                values
+                                    .iter()
+                                    .map(|value| value_of(value, &program.names))
+                                    .collect(),
                             )
                         })
                         .collect(),
@@ -299,6 +357,16 @@ impl Model {
                 .perform(&built, 0, &mut None)
                 .map_err(|stop| stopped(stop, name))
         };
+        // One whose Layer the engine does not build is left out, and the report says so:
+        // what it would have done is not run.
+        let mut unbuilt: Vec<String> = Vec::new();
+        let mut handler = |name: &str| match handler(name) {
+            Ok(handler) => handler,
+            Err(why) => {
+                unbuilt.push(format!("{name} is left out: {why}"));
+                Value::Undef
+            }
+        };
         let mut policies = Vec::new();
         for requested in &request.policies {
             let sym = |name: &str| {
@@ -315,7 +383,7 @@ impl Model {
                     .iter()
                     .map(|name| sym(name))
                     .collect::<Result<_, _>>()?,
-                handler: handler(&requested.name)?,
+                handler: handler(&requested.name),
             });
         }
         let mut sagas = Vec::new();
@@ -325,7 +393,7 @@ impl Model {
             };
             sagas.push(Saga {
                 name: sym,
-                handler: handler(name)?,
+                handler: handler(name),
             });
         }
 
@@ -343,7 +411,24 @@ impl Model {
             .map(|(name, rule)| (program.names.text(*name).to_string(), rule.clone()))
             .filter(|(name, _)| request.rules.as_ref().is_none_or(|wanted| wanted.contains(name)))
             .collect();
+        let contexts = request
+            .contexts
+            .iter()
+            .filter_map(|(name, values)| {
+                program.names.find(name).map(|sym| {
+                    (
+                        sym,
+                        values
+                            .iter()
+                            .map(|value| value_of(value, &program.names))
+                            .collect(),
+                    )
+                })
+            })
+            .collect();
         Ok(Model {
+            contexts,
+            unbuilt,
             program,
             aggregates,
             policies,

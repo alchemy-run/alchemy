@@ -112,7 +112,7 @@ it.effect(
       ]);
       // A rule written with a loop is not run, and the report says so: it is not passed off as kept.
       expect(report.unread).toEqual([
-        "line 16: a statement the engine does not run: ForOfStatement",
+        "Split.model.ts:16: a statement the engine does not run: ForOfStatement",
       ]);
     }),
   60_000,

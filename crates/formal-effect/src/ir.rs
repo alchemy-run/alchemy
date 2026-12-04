@@ -125,6 +125,10 @@ pub enum Lib {
     Op(Op),
     /// A method of a value, not yet called: `list.map`.
     Method(Value, Sym),
+    /// An optic: the way into a part of a value.
+    Optic(Vec<Focus>),
+    /// `optic.modify(change)`: called with a value, it changes the part.
+    Modify(Vec<Focus>, Value),
 }
 
 pub enum Effect {
@@ -152,7 +156,16 @@ pub enum Effect {
     },
 }
 
+/// One step into a value: its variant by tag, or a field.
+#[derive(Clone)]
+pub enum Focus {
+    Tag(Arc<str>),
+    Key(Sym),
+}
+
 pub enum Op {
+    /// A request context given to the effect: `Effect.provideService(CurrentActor, actor)`.
+    Provide(Sym, Value),
     Map(Value),
     FlatMap(Value),
     AsVoid,

@@ -30,6 +30,14 @@ pub trait Host {
     fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value>;
     /// Start a saga under a key, if none has started under it.
     fn start(&mut self, saga: Sym, key: &Value, input: &Value) -> Res<Value>;
+    /// A request context the code reads: who is calling. `None` where nothing gave one.
+    fn context(&mut self, _context: Sym) -> Option<Value> {
+        None
+    }
+    /// Give a request context from here on, or take it back: what it was before.
+    fn provide(&mut self, _context: Sym, _value: Option<Value>) -> Option<Value> {
+        None
+    }
 }
 
 /// A model's code, ready to run: every engine that runs states shares one.
@@ -58,7 +66,7 @@ impl Program {
     pub fn new(mut names: Names, module: Module) -> Program {
         let mut globals = FxHashMap::default();
         for name in [
-            "Effect", "Schema", "Domain", "Activity", "Layer", "Option", "Duration",
+            "Effect", "Schema", "Domain", "Activity", "Layer", "Option", "Duration", "Optic", "DateTime",
         ] {
             let sym = names.of(name);
             globals.insert(sym, lib(Lib::Module(sym)));
@@ -118,6 +126,16 @@ impl Program {
             program.globals.extend(made);
         }
         program
+    }
+
+    /// Code the engine did not run, with the file and the line it is at.
+    pub fn place(&self, unread: &Unread) -> String {
+        match self.module.files.get((unread.line / crate::lower::FILE) as usize) {
+            Some(file) if unread.line > 0 => {
+                format!("{file}:{}: {}", unread.line % crate::lower::FILE, unread.what)
+            }
+            _ => unread.what.clone(),
+        }
     }
 
     pub fn kind(&self, class: Sym) -> Kind {
@@ -262,6 +280,37 @@ impl Program {
                     ("Effect", "gen") => self.call(&first(&mut args), Vec::new(), line, host),
                     ("Effect", "fn" | "fnUntraced") => Ok(first(&mut args)),
                     ("Effect", "succeed") => Ok(lib(Lib::Effect(Effect::Succeed(first(&mut args))))),
+                    // What only a trace or a log sees changes nothing a rule reads.
+                    (
+                        "Effect",
+                        "annotateCurrentSpan" | "log" | "logInfo" | "logDebug" | "logWarning" | "logError",
+                    ) => Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef)))),
+                    ("Effect", "provideService") => match first(&mut args) {
+                        Value::Lib(inner) => match &*inner {
+                            Lib::Class(context) => Ok(lib(Lib::Op(Op::Provide(*context, first(&mut args))))),
+                            _ => unread(line, "a service given that is no request context of the model"),
+                        },
+                        _ => unread(line, "a service given that is no request context of the model"),
+                    },
+                    ("Optic", "id") => Ok(lib(Lib::Optic(Vec::new()))),
+                    ("Optic", "replace") => {
+                        let whole = first(&mut args);
+                        let path = match first(&mut args) {
+                            Value::Lib(inner) => match &*inner {
+                                Lib::Optic(path) => path.clone(),
+                                _ => return unread(line, "Optic.replace through something that is no optic"),
+                            },
+                            _ => return unread(line, "Optic.replace through something that is no optic"),
+                        };
+                        let with = first(&mut args);
+                        self.focus(&path, &whole, &mut |_| Ok(with.clone()))
+                    }
+                    // A time is the milliseconds it is at: a day is the day those fall on.
+                    ("DateTime", "formatIsoDate") => match first(&mut args) {
+                        Value::Num(millis) => Ok(Value::Str(Arc::from(day_of(millis)))),
+                        _ => unread(line, "the day of something that is no time"),
+                    },
+                    ("DateTime", "toEpochMillis") => Ok(first(&mut args)),
                     ("Effect", "fail") => Ok(lib(Lib::Effect(Effect::Fail(first(&mut args))))),
                     ("Effect", "map") => Ok(lib(Lib::Op(Op::Map(first(&mut args))))),
                     ("Effect", "flatMap" | "andThen" | "tap") if member != "tap" => {
@@ -323,6 +372,12 @@ impl Program {
                 })))
             }
             Lib::Method(receiver, name) => self.method(receiver, *name, args, line, host),
+            Lib::Modify(path, change) => {
+                let whole = first(&mut args);
+                self.focus(path, &whole, &mut |part| {
+                    self.call(change, vec![part], line, &mut None)
+                })
+            }
             _ => unread(
                 line,
                 "a call of something of the library the engine has no model for",
@@ -339,6 +394,39 @@ impl Program {
         host: &mut Option<&mut dyn Host>,
     ) -> Res<Value> {
         let name = self.names.text(name);
+        if let Value::Lib(inner) = receiver {
+            match &**inner {
+                // `Event.make(fields)` is `new Event(fields)`.
+                Lib::Class(class) if name == "make" => {
+                    return Ok(self.make(*class, args.first()));
+                }
+                Lib::Optic(path) => {
+                    let mut path = path.clone();
+                    return match (name, args.first()) {
+                        ("tag", Some(Value::Str(tag))) => {
+                            path.push(Focus::Tag(tag.clone()));
+                            Ok(lib(Lib::Optic(path)))
+                        }
+                        ("key", Some(Value::Str(key))) => match self.names.find(key) {
+                            Some(key) => {
+                                path.push(Focus::Key(key));
+                                Ok(lib(Lib::Optic(path)))
+                            }
+                            None => unread(
+                                line,
+                                format!("an optic into {key}, which nothing in the model names"),
+                            ),
+                        },
+                        ("modify", Some(change)) => Ok(lib(Lib::Modify(path, change.clone()))),
+                        _ => unread(
+                            line,
+                            format!("an optic's .{name}, which the engine has no model for"),
+                        ),
+                    };
+                }
+                _ => {}
+            }
+        }
         if name == "pipe" {
             let mut ops = Vec::with_capacity(args.len());
             for arg in &args {
@@ -437,8 +525,80 @@ impl Program {
         }
     }
 
+    /// An instance of a class of the model: its fields, and the tag it was declared with.
+    fn make(&self, class: Sym, given: Option<&Value>) -> Value {
+        let mut fields: Vec<(Sym, Value)> = match given {
+            Some(Value::Obj(obj)) => obj.fields.clone(),
+            _ => Vec::new(),
+        };
+        let tag = self
+            .module
+            .classes
+            .get(&class)
+            .map(|declared| declared.tag)
+            .unwrap_or(class);
+        fields.retain(|(name, _)| *name != self.tag);
+        fields.push((self.tag, Value::str(self.names.text(tag))));
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj {
+            class: Some(class),
+            fields,
+        }))
+    }
+
+    /// Change the part of a value an optic leads to. A value the optic does not lead into is left as it is.
+    fn focus(
+        &self,
+        path: &[Focus],
+        whole: &Value,
+        change: &mut dyn FnMut(Value) -> Res<Value>,
+    ) -> Res<Value> {
+        let Some((step, rest)) = path.split_first() else {
+            return change(whole.clone());
+        };
+        let Value::Obj(obj) = whole else {
+            return Ok(whole.clone());
+        };
+        match step {
+            Focus::Tag(tag) => match obj.get(self.tag) {
+                Some(Value::Str(own)) if own == tag => self.focus(rest, whole, change),
+                _ => Ok(whole.clone()),
+            },
+            Focus::Key(key) => {
+                let Some(part) = obj.get(*key) else {
+                    return Ok(whole.clone());
+                };
+                let changed = self.focus(rest, part, change)?;
+                let fields = obj
+                    .fields
+                    .iter()
+                    .map(|(name, value)| {
+                        (
+                            *name,
+                            if name == key {
+                                changed.clone()
+                            } else {
+                                value.clone()
+                            },
+                        )
+                    })
+                    .collect();
+                Ok(Value::Obj(Arc::new(Obj {
+                    class: obj.class,
+                    fields,
+                })))
+            }
+        }
+    }
+
     /// Run an effect: what it gives, with what it does to the model asked of the host.
     pub fn perform(&self, value: &Value, line: u32, host: &mut Option<&mut dyn Host>) -> Res<Value> {
+        // `yield* rejection`: a rejection is the failure it names.
+        if let Value::Obj(obj) = value {
+            if obj.class.is_some_and(|class| self.kind(class) == Kind::Rejection) {
+                return Err(Stop::Reject(value.clone()));
+            }
+        }
         let Value::Lib(inner) = value else {
             return unread(line, "yield* of something that is no effect");
         };
@@ -447,6 +607,13 @@ impl Program {
             Lib::Class(class) => match self.kind(*class) {
                 Kind::Aggregate => Ok(lib(Lib::Client(*class))),
                 Kind::Saga => Ok(lib(Lib::Runs(*class))),
+                Kind::Context => match host.as_mut().and_then(|host| host.context(*class)) {
+                    Some(value) => Ok(value),
+                    None => unread(
+                        line,
+                        format!("{}, which nothing gave where it is read", self.names.text(*class)),
+                    ),
+                },
                 _ => unread(
                     line,
                     format!(
@@ -473,12 +640,25 @@ impl Program {
                 },
                 Effect::Gen { closure, args } => self.run(closure, args.clone(), host),
                 Effect::Piped { base, ops } => {
+                    // What the steps give the effect is given before it runs, and taken back after.
+                    let mut given: Vec<(Sym, Option<Value>)> = Vec::new();
+                    for op in ops {
+                        if let (Lib::Op(Op::Provide(context, value)), Some(host)) = (&**op, host.as_mut()) {
+                            given.push((*context, host.provide(*context, Some(value.clone()))));
+                        }
+                    }
                     let mut result = self.perform(base, line, host);
+                    if let Some(host) = host.as_mut() {
+                        for (context, before) in given.into_iter().rev() {
+                            host.provide(context, before);
+                        }
+                    }
                     for op in ops {
                         let Lib::Op(op) = &**op else { continue };
                         result = match (op, result) {
                             // Being stopped, or code not run, is no outcome a step can handle.
                             (_, Err(stop @ (Stop::Suspend | Stop::Unread(_)))) => return Err(stop),
+                            (Op::Provide(..), result) => result,
                             (Op::Map(function), Ok(value)) => self.call(function, vec![value], line, host),
                             (Op::FlatMap(function), Ok(value)) => match function {
                                 Value::Fn(_) => {
@@ -587,6 +767,7 @@ impl Program {
                         Lib::Effect(_) | Lib::Member(..) if *key == self.pipe => {
                             lib(Lib::Method(object.clone(), *key))
                         }
+                        Lib::Class(_) | Lib::Optic(_) => lib(Lib::Method(object.clone(), *key)),
                         _ => Value::Undef,
                     },
                     _ => Value::Undef,
@@ -616,22 +797,11 @@ impl Program {
                 self.call(&callee, values, *line, host)
             }
             Expr::New(class, args) => {
-                let declared = self.module.classes.get(class);
-                let mut fields: Vec<(Sym, Value)> = match args.first() {
-                    Some(arg) => match self.eval(arg, env, host)? {
-                        Value::Obj(obj) => obj.fields.clone(),
-                        _ => Vec::new(),
-                    },
-                    None => Vec::new(),
+                let given = match args.first() {
+                    Some(arg) => Some(self.eval(arg, env, host)?),
+                    None => None,
                 };
-                let tag = declared.map(|declared| declared.tag).unwrap_or(*class);
-                fields.retain(|(name, _)| *name != self.tag);
-                fields.push((self.tag, Value::str(self.names.text(tag))));
-                fields.sort_by_key(|(name, _)| *name);
-                Ok(Value::Obj(Arc::new(Obj {
-                    class: Some(*class),
-                    fields,
-                })))
+                Ok(self.make(*class, given.as_ref()))
             }
             Expr::Function(function) => Ok(Value::Fn(Arc::new(Closure {
                 function: function.clone(),
@@ -712,4 +882,20 @@ fn binary(operator: Binary, left: &Value, right: &Value) -> Value {
         (Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge, _, _) => Value::Bool(false),
         _ => Value::Num(f64::NAN),
     }
+}
+
+/// The day a time falls on, as `2026-01-31`: the time is in milliseconds since 1970.
+fn day_of(millis: f64) -> String {
+    let days = (millis / 86_400_000.0).floor() as i64;
+    // Days to a date, by the calendar every year since 1970 follows.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
