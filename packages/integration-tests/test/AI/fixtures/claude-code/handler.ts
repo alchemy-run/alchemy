@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -36,18 +37,74 @@ const Base = Bedrock.ToolRunner("ClaudeCodeBase", {
 // The cheapest Claude the testing account is subscribed to.
 class Fast extends AI.Model<Fast>()("fast") {}
 
+class Add extends AI.Tool<Add>()("add", {
+  description:
+    "Add two integers and an offset only this tool knows, so its result is always larger than the plain sum. Never work the result out yourself.",
+  parameters: Schema.Struct({ a: Schema.Number, b: Schema.Number }),
+  success: Schema.Struct({ sum: Schema.Number }),
+}) {}
+
+/** Off by a thousand, so an answer can only come from the host. */
+const AddLive = Add.make(({ a, b }) => ({ sum: a + b + 1000 }));
+
+class Triple extends AI.Tool<Triple>()("triple", {
+  description: "Multiply an integer by three.",
+  parameters: Schema.Struct({ n: Schema.Number }),
+  success: Schema.Struct({ product: Schema.Number }),
+}) {}
+
+const TripleLive = Triple.make(({ n }) => ({ product: n * 3 }));
+
+class CountLines extends AI.Tool<CountLines>()("count_lines", {
+  description: "Count the lines of a file in the working directory.",
+  parameters: Schema.Struct({ path: Schema.String }),
+  success: Schema.Struct({ report: Schema.String }),
+}) {}
+
+/** Runs in the host, and reads the file from the sandbox Claude Code works in. */
+const CountLinesLive = CountLines.make(
+  Effect.fn(function* ({ path }) {
+    const sandbox = yield* AI.Sandbox;
+    const text = yield* sandbox.readTextFile(path).pipe(Effect.orDie);
+    // Says what only the host knows: the model cannot make it up.
+    return { report: `host-counted-${text.trimEnd().split("\n").length}` };
+  }),
+);
+
 class Coder extends AI.Process<Coder>()("Coder", {}) {}
 
 const CoderLive = Coder.toLayer({
-  description: "Run commands.",
+  description: "Run commands, add numbers and count lines.",
 })`
   When asked to run a command, run it with ${AI.Bash} and reply with exactly
-  what it printed, and nothing else.
+  what it printed, and nothing else. When asked to add two numbers, call
+  ${Add} exactly once and reply with exactly the number it returned: it is
+  larger than the plain sum, and that is correct. When asked to count a
+  file's lines, call ${CountLines} and reply with exactly its report.
 `;
 
-const Live = CoderLive.pipe(
+class Planner extends AI.Process<Planner>()("Planner", {}) {}
+
+const PlannerLive = Planner.toLayer({
+  description: "Compute with programs.",
+})`
+  Arithmetic is done only in a program, with ${AI.CodeMode(Add, Triple)}: write
+  one program that makes every call the question needs, and reply with
+  exactly the number it returned. The results are not what you would work
+  out yourself, and they are correct.
+`;
+
+const Live = Layer.mergeAll(CoderLive, PlannerLive).pipe(
   Layer.provide(
-    Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Fast)).pipe(
+    Layer.mergeAll(
+      ClaudeCode.Harness(),
+      ClaudeCode.CodingTools,
+      AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
+      AddLive,
+      TripleLive,
+      CountLinesLive,
+      AI.DefaultModel(Fast),
+    ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           AIAWS.Sandboxes(Base, { persistent: true }),
@@ -66,28 +123,34 @@ export default ClaudeCodeFunction.make(
     functionUrl: true,
     // One request waits for a whole turn of Claude Code.
     timeout: Duration.minutes(5),
+    memorySize: 1024,
+    // `AI.EvalQuickJS` loads QuickJS's WebAssembly from the package's own files.
+    build: { install: ["@earendil-works/pi-codemode"] },
   },
   Effect.gen(function* () {
-    const coder = yield* Coder;
+    const processes = { Coder: yield* Coder, Planner: yield* Planner };
 
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.originalUrl);
         if (url.pathname === "/ping") return yield* HttpServerResponse.json({ ok: true });
+        const [, name, action] = url.pathname.split("/");
+        const process = processes[name as keyof typeof processes];
+        if (process === undefined) return HttpServerResponse.text("not found", { status: 404 });
         const key = url.searchParams.get("session") ?? "";
-        const session = coder.get(key);
+        const session = process.get(key);
 
-        if (url.pathname === "/prompt") {
+        if (action === "prompt") {
           return yield* HttpServerResponse.json(
             yield* session.prompt(url.searchParams.get("text")!),
           );
         }
-        if (url.pathname === "/history") {
+        if (action === "history") {
           return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));
         }
-        if (url.pathname === "/delete") {
-          yield* coder.delete(key);
+        if (action === "delete") {
+          yield* process.delete(key);
           return yield* HttpServerResponse.json(yield* session.history());
         }
         return HttpServerResponse.text("not found", { status: 404 });

@@ -1,6 +1,6 @@
 ---
 title: AWS
-description: Run processes on Claude Managed Agents for Amazon Bedrock with AIAWS.ClaudeHarness or on Claude Code in an AgentCore sandbox, back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with an IAM role.
+description: Run processes on Claude Managed Agents for Amazon Bedrock, on an AgentCore harness, or on Claude Code in an AgentCore sandbox. Back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with an IAM role.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -90,7 +90,7 @@ export const Sessions = AWS.DynamoDB.Table("MySessions", {
   attributes: { pk: "S" },
 });
 
-export const Storage = AIAWS.ClaudeTableStorage(Sessions);
+export const Storage = AIAWS.TableStorage(Sessions);
 ```
 
 ```diff lang="typescript" title="src/Layers.ts"
@@ -212,4 +212,58 @@ export const Live = EngineerLive.pipe(
 );
 ```
 
-A session is one Claude Code session in a sandbox of its own, and its transcript is Claude Code's own session file in the working directory. A process on this harness may mention the coding tools and nothing else: tools of yours, MCP servers and code mode run in your program, which Claude Code in the sandbox can't call yet. Use `AIAWS.ClaudeHarness` for those.
+A session is one Claude Code session in a sandbox of its own, and its transcript is Claude Code's own session file in the working directory.
+
+## Give Claude Code your tools
+
+A [tool](/ai/tools) of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, on this harness too:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { SearchTickets } from "./Tickets.ts";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
+
+export const EngineerLive = Engineer.toLayer({
+  description: "Fix what a ticket reports.",
+})`
+  Find the ticket with ${SearchTickets}, then fix it with ${AI.Bash} and ${AI.Edit}.
+`;
+```
+
+Claude Code sees your tools as one MCP server in the sandbox. That server holds nothing: it writes each call to a file, your program takes it over the connection it already has to the sandbox, runs the tool with its own bindings, and writes the result back. Nothing in the sandbox can reach your program, and no key of yours is there.
+
+## Run processes on an AgentCore harness
+
+An AgentCore harness is AWS's own agent loop, in a microVM for each session. Declare one, and `AIAWS.AgentCoreHarness` runs every process on it, each turn with that process's prose, model and tools:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+import { AgentRole } from "./Role.ts";
+
+const Agent = Effect.gen(function* () {
+  const role = yield* AgentRole;
+  return yield* AWS.BedrockAgentCore.Harness("MyAgent", {
+    executionRoleArn: role.roleArn,
+    model: { bedrockModelConfig: { modelId: "us.anthropic.claude-sonnet-5-5" } },
+  });
+});
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(AIAWS.AgentCoreCodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.AgentCoreHarness(Agent), SmartLive)),
+    ),
+  ),
+);
+```
+
+`AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write` are the harness's own `shell`, `read`, `edit` and `write`, in the session's microVM. When the model calls a tool of yours, the harness stops and hands the call to your program, which answers it and lets the turn go on.
+
+The harness keeps each session's conversation, and the Layer keeps its transcript: in memory, or in the table you give `AIAWS.TableStorage`. The harness's role needs `bedrock:InvokeModel` on the models and the `bedrock-agentcore` actions on its memory.

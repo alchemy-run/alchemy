@@ -7,4 +7,4 @@ export const Sessions = AWS.DynamoDB.Table("Sessions", {
   attributes: { pk: "S" },
 });
 
-export const Storage = AIAWS.ClaudeTableStorage(Sessions);
+export const Storage = AIAWS.TableStorage(Sessions);

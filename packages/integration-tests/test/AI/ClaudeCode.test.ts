@@ -52,7 +52,8 @@ describe.skipIf(!!process.env.FAST).sequential(
         yield* call("ping").pipe(
           Effect.retry({ schedule: Schedule.fixed("2 seconds"), times: 20 }),
         );
-        yield* call("delete");
+        yield* call("Coder/delete");
+        yield* call("Planner/delete");
       }),
       { timeout: 1_200_000 },
     );
@@ -62,13 +63,13 @@ describe.skipIf(!!process.env.FAST).sequential(
     test(
       "Claude Code runs a command in the session's sandbox, as the sandbox's role",
       Effect.gen(function* () {
-        const reply = (yield* call("prompt", {
+        const reply = (yield* call("Coder/prompt", {
           text: "Run this command: echo cc-$((6*7))",
         })) as AI.Reply;
         expect(reply.text).toContain("cc-42");
 
         // The transcript is Claude Code's own session file, read from the sandbox.
-        const { items } = (yield* call("history")) as AI.SessionPage;
+        const { items } = (yield* call("Coder/history")) as AI.SessionPage;
         expect(items[0]?.item).toEqual({
           type: "user",
           text: "Run this command: echo cc-$((6*7))",
@@ -87,7 +88,7 @@ describe.skipIf(!!process.env.FAST).sequential(
     test(
       "a later message continues the same Claude Code session",
       Effect.gen(function* () {
-        const reply = (yield* call("prompt", {
+        const reply = (yield* call("Coder/prompt", {
           text: "Without running anything: what did that command print? Reply with only that.",
         })) as AI.Reply;
         expect(reply.text).toContain("cc-42");
@@ -96,9 +97,60 @@ describe.skipIf(!!process.env.FAST).sequential(
     );
 
     test(
+      "a tool of the host's runs in the host, called from Claude Code in the sandbox",
+      Effect.gen(function* () {
+        const reply = (yield* call("Coder/prompt", { text: "Add 2 and 3." })) as AI.Reply;
+        // Only the host's handler adds the thousand.
+        expect(reply.text).toContain("1005");
+
+        const { items } = (yield* call("Coder/history")) as AI.SessionPage;
+        expect(
+          items.flatMap((entry) =>
+            entry.item.type === "assistant" ? entry.item.toolCalls.map((each) => each.name) : [],
+          ),
+        ).toContain("mcp__host__add");
+      }),
+      { timeout: 300_000 },
+    );
+
+    test(
+      "a host tool's AI.Sandbox is the sandbox Claude Code works in",
+      Effect.gen(function* () {
+        yield* call("Coder/prompt", {
+          text: "Run this command: printf 'a\\nb\\nc\\n' > lines.txt && echo written",
+        });
+        const reply = (yield* call("Coder/prompt", {
+          text: "Count the lines of lines.txt.",
+        })) as AI.Reply;
+        expect(reply.text).toContain("host-counted-3");
+      }),
+      { timeout: 300_000 },
+    );
+
+    test(
+      "a program's calls run in the host",
+      Effect.gen(function* () {
+        const reply = (yield* call("Planner/prompt", {
+          text: "Add 2 and 3, then triple the result.",
+        })) as AI.Reply;
+        // (2 + 3 + 1000) * 3, which only the host's tools give.
+        expect(reply.text).toContain("3015");
+
+        const { items } = (yield* call("Planner/history")) as AI.SessionPage;
+        expect(
+          items.flatMap((entry) =>
+            entry.item.type === "assistant" ? entry.item.toolCalls.map((each) => each.name) : [],
+          ),
+        ).toContain("mcp__host__codemode");
+      }),
+      { timeout: 300_000 },
+    );
+
+    test(
       "a deleted session is gone, and its name starts empty",
       Effect.gen(function* () {
-        expect(yield* call("delete")).toEqual({ items: [] });
+        expect(yield* call("Coder/delete")).toEqual({ items: [] });
+        expect(yield* call("Planner/delete")).toEqual({ items: [] });
       }),
       { timeout: 180_000 },
     );

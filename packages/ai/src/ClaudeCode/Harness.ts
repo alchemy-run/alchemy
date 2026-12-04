@@ -3,6 +3,7 @@
  *
  * @module
  */
+import { CurrentCaller } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -12,7 +13,6 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { isCodeMode } from "../CodeMode.ts";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
   grantsOf,
@@ -25,11 +25,11 @@ import {
   type Harness as AiHarness,
   type SessionEvent,
 } from "../Harness.ts";
-import { isMcpServer } from "../McpServer.ts";
+import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
-import { granting, Sandboxes, sandboxOf, type Sandbox } from "../Sandbox.ts";
+import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
-import { isToolGroup, isToolTag, type ToolTagClass, type ToolTagService } from "../Tool.ts";
+import { ToolCall, type ToolTagClass } from "../Tool.ts";
 
 /** The name this harness's own tools are provided under. */
 const ENGINE = "claude-code";
@@ -70,8 +70,84 @@ export interface HarnessOptions {
   readonly command?: string;
 }
 
-const flatten = (tools: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
-  tools.flatMap((tool) => (isToolGroup(tool) ? flatten(tool.tools) : [tool]));
+/** The MCP server Claude Code finds the host's tools under. */
+const HOST = "host";
+
+/** What Claude Code calls one of the host's tools. */
+const hostName = (tool: string) => `mcp__${HOST}__${tool}`;
+
+/**
+ * The MCP server Claude Code starts in the sandbox for the host's tools.
+ * It holds nothing: a call is written to a file, which the host reads over
+ * the connection it already has to the sandbox, and the result is the file
+ * the host writes back. Nothing in the sandbox can reach the host.
+ */
+const HOST_SERVER = `
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+const dir = path.dirname(process.argv[1]);
+const tools = JSON.parse(fs.readFileSync(path.join(dir, "tools.json"), "utf8"));
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const result = (file) =>
+  new Promise((resolve) => {
+    const read = () => {
+      try {
+        const value = JSON.parse(fs.readFileSync(file, "utf8"));
+        fs.rmSync(file, { force: true });
+        resolve(value);
+      } catch {
+        setTimeout(read, 50);
+      }
+    };
+    read();
+  });
+let calls = 0;
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (message.id === undefined) return;
+  const reply = (value) => send({ jsonrpc: "2.0", id: message.id, result: value });
+  if (message.method === "initialize") {
+    return reply({
+      protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: "${HOST}", version: "1.0.0" },
+    });
+  }
+  if (message.method === "ping") return reply({});
+  if (message.method === "tools/list") return reply({ tools });
+  if (message.method === "tools/call") {
+    const id = process.pid + "-" + ++calls;
+    const call = { id, name: message.params.name, input: message.params.arguments ?? {} };
+    const asked = path.join(dir, "req-" + fs.readFileSync(path.join(dir, "turn"), "utf8").trim());
+    fs.writeFileSync(path.join(asked, id + ".tmp"), JSON.stringify(call));
+    fs.renameSync(path.join(asked, id + ".tmp"), path.join(asked, id + ".json"));
+    const answer = await result(path.join(dir, "res", id + ".json"));
+    return reply({ content: [{ type: "text", text: answer.text }], isError: answer.isError === true });
+  }
+  send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
+});
+`;
+
+const base64 = (text: string) => {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+let turns = 0;
+
+/** Where the host's tools are exchanged, beside Claude Code's own files. */
+const HOST_DIR = `"$CLAUDE_CONFIG_DIR/host"`;
+
+/** Write `text` to `file` in the sandbox, whole or not at all. */
+const writing = (file: string, text: string) =>
+  `printf %s '${base64(text)}' | base64 -d > ${file}.tmp && mv ${file}.tmp ${file}`;
 
 const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 
@@ -175,23 +251,14 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       models.set(model.modelName, service.options.id);
     }
 
-    const natives = new Map<string, string>();
-    for (const tool of flatten(options.tools)) {
-      const unsupported = (what: string) =>
-        Effect.die(
-          new HarnessError({
-            message: `ClaudeCode.Harness does not run ${what} yet: Claude Code works in the sandbox, where your program's tools are not. Give it its coding tools (ClaudeCode.CodingTools).`,
-          }),
-        );
-      if (isMcpServer(tool)) return yield* unsupported("MCP servers");
-      if (isCodeMode(tool)) return yield* unsupported("code mode");
-      if (!isToolTag(tool)) return yield* unsupported("tools of your own");
-      const impl = yield* Effect.service(tool as unknown as Context.Key<unknown, ToolTagService>);
-      if (impl.kind !== "native" || impl.engine !== ENGINE) {
-        return yield* unsupported(`AI.Tool/${tool.toolName} as given`);
-      }
-      natives.set(tool.key, String(impl.tool));
-    }
+    const hostTools = yield* resolveHostTools({
+      engine: ENGINE,
+      harness: "ClaudeCode.Harness",
+      codingTools: "ClaudeCode.CodingTools",
+      where: "in the session's sandbox",
+      tools: options.tools,
+      scope,
+    });
 
     const base = Effect.map(Effect.context<RuntimeContext>(), (call) =>
       Context.merge(captured, call).pipe(Context.omit(Scope.Scope)),
@@ -222,10 +289,8 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
 
     const session = (name: string, session: Parameters<Engine["session"]>[1]): EngineSession => {
       const state = stateOf(name);
-      const allowed = flatten(session.tools).flatMap((tool) => {
-        const found = isToolTag(tool) ? natives.get(tool.key) : undefined;
-        return found === undefined ? [] : [found];
-      });
+      const tools = hostTools.forSession(session.tools);
+      const allowed = [...tools.natives, ...tools.definitions.map((tool) => hostName(tool.name))];
 
       const identity = Effect.cached(
         Effect.map(sha256(name), (hex) => ({ id: uuidOf(hex), key: `cc-${hex.slice(0, 40)}` })),
@@ -237,6 +302,31 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         const handle = yield* sandboxes.open(key).pipe(Effect.mapError(failed("Sandbox")));
         return granting(sandboxOf(handle), grantsOf(options.grants, name)) as Sandbox["Service"];
       });
+
+      /**
+       * The session's sandbox as a tool's `AI.Sandbox`. It is the harness's
+       * to give, as every harness's sandbox is: a tool that asks for it is
+       * not held to having bound it.
+       */
+      const own = <A>(use: (box: Sandbox["Service"]) => Effect.Effect<A, SandboxError>) =>
+        Effect.provideService(
+          Effect.flatMap(
+            Effect.mapError(
+              sandbox,
+              (cause) =>
+                new SandboxError({ operation: "open", code: "unknown", message: cause.message }),
+            ),
+            use,
+          ),
+          CurrentCaller,
+          undefined,
+        ) as Effect.Effect<A, SandboxError>;
+      const toolSandbox: Sandbox["Service"] = {
+        exec: (line, options) => own((box) => box.exec(line, options)),
+        readFile: (path) => own((box) => box.readFile(path)),
+        readTextFile: (path) => own((box) => box.readTextFile(path)),
+        writeFile: (path, content) => own((box) => box.writeFile(path, content)),
+      };
 
       // Claude Code's own files live beside the session's work, so they
       // are kept wherever the sandbox keeps its working directory.
@@ -258,11 +348,93 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         return state.started;
       });
 
+      /**
+       * Put the host's tools where Claude Code starts them from. Each turn
+       * asks in a directory of its own: a wait left over from the turn
+       * before, still running in the sandbox, never takes this turn's calls.
+       */
+      const offered = (turn: string) =>
+        [
+          `rm -rf ${HOST_DIR}/req-* ${HOST_DIR}/res`,
+          `mkdir -p ${HOST_DIR}/req-${turn} ${HOST_DIR}/res`,
+          `printf %s ${turn} > ${HOST_DIR}/turn`,
+          writing(`${HOST_DIR}/server.mjs`, HOST_SERVER),
+          writing(
+            `${HOST_DIR}/tools.json`,
+            JSON.stringify(
+              tools.definitions.map((tool) => ({
+                name: tool.name,
+                description: tool.description,
+                inputSchema: tool.inputSchema,
+              })),
+            ),
+          ),
+          `printf '{"mcpServers":{"${HOST}":{"command":"node","args":["%s/server.mjs"]}}}' ${HOST_DIR} > ${HOST_DIR}/mcp.json`,
+        ].join("\n");
+
+      /** Wait in the sandbox for the turn's calls of the host's tools, and take them. */
+      const taken = (turn: string) =>
+        [
+          "i=0",
+          "while [ $i -lt 150 ]; do",
+          // The turn is over once another began.
+          `  [ -d ${HOST_DIR}/req-${turn} ] || break`,
+          "  found=0",
+          `  for f in ${HOST_DIR}/req-${turn}/*.json; do`,
+          `    [ -e "$f" ] || continue`,
+          `    cat "$f"; echo; rm -f "$f"; found=1`,
+          "  done",
+          "  [ $found = 1 ] && break",
+          "  sleep 0.1; i=$((i+1))",
+          "done",
+        ].join("\n");
+
+      /** Run one call here, and write what it gave where the sandbox's server waits. */
+      const answer = Effect.fn(function* (
+        conversationId: string,
+        call: { readonly id: string; readonly name: string; readonly input: unknown },
+      ) {
+        if (!/^[0-9]+-[0-9]+$/.test(call.id)) return;
+        const services = Context.make(ToolCall, { conversationId, callId: call.id }).pipe(
+          Context.add(Sandbox, toolSandbox),
+        );
+        const result = yield* tools.call(call.name, call.input, services);
+        yield* run(
+          writing(
+            `${HOST_DIR}/res/${call.id}.json`,
+            JSON.stringify({ text: result.text, isError: result.isError }),
+          ),
+        );
+      });
+
+      /** Answer the host's tools for as long as a turn runs. */
+      const serving = (conversationId: string, turn: string) =>
+        run(taken(turn), 60_000).pipe(
+          Effect.flatMap((polled) =>
+            Effect.forEach(
+              polled.stdout.split("\n").filter((line) => line.trim() !== ""),
+              (line) =>
+                Effect.try({
+                  try: () => JSON.parse(line) as { id: string; name: string; input: unknown },
+                  catch: (cause) => new HarnessError({ message: messageOf(cause), cause }),
+                }).pipe(
+                  Effect.flatMap((call) => answer(conversationId, call)),
+                  Effect.ignore,
+                  Effect.forkScoped,
+                ),
+            ),
+          ),
+          // The sandbox did not answer: ask again, a turn may still be running.
+          Effect.catch(() => Effect.sleep("1 second")),
+          Effect.forever,
+        );
+
       /** One turn: Claude Code runs to its answer, headless. */
       const turn = Effect.fn(function* (text: string, model: AnyModel | undefined) {
         const { id } = yield* yield* identity;
         const started = yield* exists;
         const modelId = models.get((model ?? session.model).modelName);
+        const hosted = tools.definitions.length > 0;
         const args = [
           command,
           "--print",
@@ -273,13 +445,23 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           ...(started ? ["--resume", id] : ["--session-id", id]),
           ...(modelId === undefined ? [] : ["--model", modelId]),
           "--append-system-prompt",
-          session.instructions,
+          tools.programs === undefined
+            ? session.instructions
+            : [session.instructions, tools.programs].join("\n\n"),
           ...(allowed.length === 0 ? [] : ["--allowedTools", allowed.join(",")]),
-          // A tool list takes every word after it: the prompt is set apart.
-          "--",
-          text,
         ];
-        const result = yield* run(`${args.map(quote).join(" ")} </dev/null`, 30 * 60_000);
+        const line = [
+          args.map(quote).join(" "),
+          // The host's tools are the only MCP server Claude Code is given.
+          ...(hosted ? [`--mcp-config ${HOST_DIR}/mcp.json --strict-mcp-config`] : []),
+          // A tool list takes every word after it: the prompt is set apart.
+          `-- ${quote(text)} </dev/null`,
+        ].join(" ");
+        const asking = `${Date.now().toString(36)}${turns++}`;
+        const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000);
+        const result = yield* hosted
+          ? Effect.scoped(Effect.raceFirst(working, serving(id, asking)))
+          : working;
         state.started = true;
         const answer = yield* Effect.try({
           try: () =>
@@ -422,9 +604,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       session,
       values: memoryValues(),
       toolName: (tool) =>
-        (isToolTag(tool) ? natives.get(tool.key) : undefined) ??
-        (tool as { toolName?: string }).toolName ??
-        "",
+        hostTools.isNative(tool) ? hostTools.toolName(tool) : hostName(hostTools.toolName(tool)),
     } satisfies Engine;
   });
 
@@ -441,11 +621,17 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
  * is no key in the sandbox: give that role `bedrock:InvokeModel`, and name
  * each model with `AIAWS.Model`. Set `env` to reach a model another way.
  *
- * A process on this harness may mention Claude Code's coding tools
- * (`ClaudeCode.CodingTools`) and nothing else: its own tools, MCP servers
- * and code mode run in your program, which Claude Code in the sandbox
- * cannot call yet. Messages are worked through one at a time, and which
- * are waiting is remembered for the life of the host.
+ * What a process mentions runs in one of two places. A coding tool
+ * (`ClaudeCode.CodingTools`) is Claude Code's own, in the sandbox. A tool
+ * of yours, an MCP server's tools and code mode programs run in your
+ * program, with its bindings. Claude Code finds them as one MCP server in
+ * the sandbox, which holds nothing: it writes each call to a file, and the
+ * host takes it over the connection it already has to the sandbox. Nothing
+ * in the sandbox can reach your program, and no credential of yours is
+ * there. That server needs `node`, which Claude Code needs too.
+ *
+ * Messages are worked through one at a time, and which are waiting is
+ * remembered for the life of the host.
  *
  * **Example:** Claude Code in AgentCore sandboxes
  * ```typescript

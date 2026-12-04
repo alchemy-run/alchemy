@@ -35,9 +35,37 @@ const HarnessLive = Layer.mergeAll(AIAWS.ClaudeCodingTools, AI.DefaultModel(Smar
 );
 ```
 
-Add `AIAWS.ClaudeTableStorage(table)` wherever the host can restart.
+Add `AIAWS.TableStorage(table)` wherever the host can restart.
 
 More: [Run processes on Claude Managed Agents](https://alchemy.run/ai/aws#run-processes-on-claude-managed-agents), [Keep sessions across restarts](https://alchemy.run/ai/aws#keep-sessions-across-restarts).
+
+## Run on an AgentCore harness or Claude Code (AWS)
+
+`AIAWS.AgentCoreHarness(harness)` runs every process on one declared `AWS.BedrockAgentCore.Harness`, AWS's own loop in a microVM for each session. Provide `AIAWS.AgentCoreCodingTools` for `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write`.
+
+`ClaudeCode.Harness()` runs the Claude Code CLI in each session's sandbox, from any `AI.Sandboxes` Layer whose image has it installed. On AWS the sandbox's role calls Claude on Bedrock, so no key is in the sandbox:
+
+```typescript
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["nodejs", "npm", "git"],
+  setup: ["npm install -g @anthropic-ai/claude-code"],
+  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
+  policyStatements: [/* bedrock:InvokeModel on the models */],
+});
+
+const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      AIAWS.Sandboxes(Base, { persistent: true }),
+      AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+    ),
+  ),
+);
+```
+
+On both, your tools, MCP servers and code mode run in the host: no credential of yours enters the microVM or the sandbox.
+
+More: [Run processes on an AgentCore harness](https://alchemy.run/ai/aws#run-processes-on-an-agentcore-harness), [Run Claude Code in the sandbox](https://alchemy.run/ai/aws#run-claude-code-in-the-sandbox), [Give Claude Code your tools](https://alchemy.run/ai/aws#give-claude-code-your-tools).
 
 ## Host the model, then the process
 

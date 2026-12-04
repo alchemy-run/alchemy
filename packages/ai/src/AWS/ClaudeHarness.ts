@@ -7,8 +7,6 @@ import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
 import { CurrentCaller } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { McpClient } from "effect/ai";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -18,15 +16,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import {
-  CodeModeConvention,
-  isCodeMode,
-  renderEvaluation,
-  type Convention,
-  type Evaluator,
-} from "../CodeMode.ts";
 import * as CodingToolTags from "../CodingTools.ts";
-import type { DeclaredNamespace, DeclaredTool, JsonSchema } from "../Declarations.ts";
 import {
   grantsOf,
   HarnessError,
@@ -39,7 +29,7 @@ import {
   type Harness,
   type SessionEvent,
 } from "../Harness.ts";
-import { isMcpServer, type AnyMcpServer, type McpServerService } from "../McpServer.ts";
+import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
 import {
   granting,
@@ -50,26 +40,12 @@ import {
   type SandboxHandle,
 } from "../Sandbox.ts";
 import type { SessionEntry, SessionItem, SessionStatus } from "../Session.ts";
-import {
-  callTool,
-  isToolGroup,
-  isToolTag,
-  parametersJsonSchema,
-  ToolCall,
-  type AnyToolTag,
-  type ToolHandler,
-  type ToolSpec,
-  type ToolTagClass,
-  type ToolTagService,
-} from "../Tool.ts";
-import { ClaudeStorage } from "./ClaudeStorage.ts";
+import { ToolCall, type ToolTagClass } from "../Tool.ts";
 import { containerOf } from "./internal.ts";
+import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
 const ENGINE = "claude";
-
-/** The harness's own tool that runs a program. */
-const CODEMODE_TOOL = "codemode";
 
 /**
  * A session's title at the service, which is how it is found again by name
@@ -100,54 +76,8 @@ export const ClaudeCodingTools = Layer.mergeAll(
   native(CodingToolTags.Glob),
 );
 
-/** What a tool call gave the model. */
-interface Result {
-  readonly text: string;
-  readonly structured?: unknown;
-  readonly isError: boolean;
-}
-
-/** What a tool's handler runs with. */
-type Services = Context.Context<Sandbox | ToolCall>;
-
-/** A tool the service asks this host to run: yours, or one of an MCP server's. */
-interface Own {
-  /** What the model, or a program, calls it. */
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: object;
-  /** An MCP server's name: a program finds its tools under it. */
-  readonly namespace?: string;
-  readonly declared: DeclaredTool;
-  readonly run: (args: unknown, services: Services) => Effect.Effect<Result, never, RuntimeContext>;
-}
-
-/** What a tool a process mentions is, on this harness. */
-type Resolved =
-  | { readonly kind: "native"; readonly name: string }
-  | { readonly kind: "own"; readonly tools: ReadonlyArray<Own> };
-
-const keyOf = (tool: unknown): string =>
-  isMcpServer(tool)
-    ? `mcp:${tool.serverName}`
-    : isToolTag(tool)
-      ? tool.key
-      : (tool as { toolName: string }).toolName;
-
-const flatten = (tools: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
-  tools.flatMap((tool) => (isToolGroup(tool) ? flatten(tool.tools) : [tool]));
-
-/** A name the service accepts for a tool, and a program for an identifier. */
-const nameOf = (...parts: ReadonlyArray<string>) =>
-  parts.map((part) => part.replace(/[^a-zA-Z0-9_]/g, "_")).join("_");
-
 const failed = (error: Bedrock.ManagedAgentsError) =>
   new HarnessError({ message: `Claude Managed Agents: ${error.message}`, cause: error });
-
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
 
 const textOf = (content: unknown): string =>
   Array.isArray(content)
@@ -252,26 +182,13 @@ const digest = (value: unknown) =>
     return [...hash.subarray(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   });
 
-/** The declarations of `tools`: the harness's own first, then each server's. */
-const namespaceOf = (tools: ReadonlyArray<Own>): Omit<DeclaredNamespace, "name"> => {
-  const namespaces = new Map<string, DeclaredTool[]>();
-  for (const { declared, namespace } of tools) {
-    if (namespace === undefined) continue;
-    namespaces.set(namespace, [...(namespaces.get(namespace) ?? []), declared]);
-  }
-  return {
-    tools: tools.flatMap(({ declared, namespace }) => (namespace === undefined ? [declared] : [])),
-    namespaces: [...namespaces].map(([name, tools]) => ({ name, tools })),
-  };
-};
-
 const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
   Effect.gen(function* () {
     const captured = yield* Effect.context<never>();
     // Where each session's turn is followed, and where MCP clients live:
     // they outlive the call that sent a message.
     const scope = yield* Scope.make();
-    const storage = Option.getOrUndefined(yield* Effect.serviceOption(ClaudeStorage));
+    const storage = Option.getOrUndefined(yield* Effect.serviceOption(HarnessStorage));
     // The sessions' containers, as the Layer beside this one gives them.
     const containers = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
 
@@ -289,156 +206,14 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       models.set(model.modelName, service.options.id);
     }
 
-    const direct = flatten(options.tools.filter((tool) => !isCodeMode(tool)));
-    const programs = flatten(options.tools.filter(isCodeMode).flatMap((group) => group.tools));
-    const codemode = programs.length === 0 ? undefined : yield* CodeModeConvention;
-    if (codemode !== undefined && codemode.kind !== "shared") {
-      return yield* Effect.die(
-        new HarnessError({
-          message: `AIAWS.ClaudeHarness runs programs itself: provide AI.CodeModeAsync or AI.CodeModeEffect, not ${codemode.engine}'s code mode.`,
-        }),
-      );
-    }
-    const program: { readonly convention: Convention; readonly evaluator: Evaluator } | undefined =
-      codemode === undefined
-        ? undefined
-        : {
-            evaluator: codemode.evaluator,
-            convention: yield* codemode.convention.pipe(
-              Effect.mapError(
-                (cause) => new HarnessError({ message: `Code mode: ${cause.message}`, cause }),
-              ),
-              Effect.orDie,
-            ),
-          };
-
-    const ownTool = (name: string, spec: ToolSpec, handler: ToolHandler<ToolSpec>): Own => ({
-      name: nameOf(name),
-      description: spec.description,
-      inputSchema: parametersJsonSchema(spec),
-      declared: {
-        name,
-        callAs: nameOf(name),
-        description: spec.description,
-        parameters: spec.parameters,
-        success: spec.success,
-        ...(spec.failure === undefined ? {} : { failure: spec.failure }),
-      },
-      run: (args, services) =>
-        callTool(spec, handler, args).pipe(
-          Effect.provideContext(services),
-          Effect.scoped,
-          // A defect or bad arguments: the model reads what went wrong.
-          Effect.catchCause((cause) =>
-            Effect.succeed({ text: messageOf(Cause.squash(cause)), isError: true }),
-          ),
-        ),
+    const hostTools = yield* resolveHostTools({
+      engine: ENGINE,
+      harness: "AIAWS.ClaudeHarness",
+      codingTools: "AIAWS.ClaudeCodingTools",
+      where: "in the session's container",
+      tools: options.tools,
+      scope,
     });
-
-    /** An MCP server's tools, reached from this host: its client never enters the container. */
-    const serverTools = Effect.fn(function* (server: AnyMcpServer) {
-      const { client: layer } = yield* Effect.service(
-        server as Context.Key<unknown, McpServerService>,
-      );
-      const client = yield* Layer.buildWithScope(layer, scope).pipe(
-        Effect.map((built) => Context.get(built, McpClient.McpClient)),
-        Effect.mapError(
-          (cause) =>
-            new HarnessError({
-              message: `MCP server ${server.serverName}: ${messageOf(cause)}`,
-              cause,
-            }),
-        ),
-        Effect.orDie,
-      );
-      const listed = yield* client.listTools().pipe(
-        Effect.mapError(
-          (cause) =>
-            new HarnessError({
-              message: `MCP server ${server.serverName}: ${messageOf(cause)}`,
-              cause,
-            }),
-        ),
-        Effect.orDie,
-      );
-      return listed.map((tool): Own => ({
-        name: nameOf(server.serverName, tool.name),
-        description: tool.description ?? tool.title ?? tool.name,
-        inputSchema: tool.inputSchema as object,
-        namespace: server.serverName,
-        declared: {
-          name: tool.name,
-          callAs: nameOf(server.serverName, tool.name),
-          description: tool.description ?? tool.title ?? tool.name,
-          parameters: tool.inputSchema as JsonSchema,
-          ...(tool.outputSchema === undefined ? {} : { success: tool.outputSchema as JsonSchema }),
-        },
-        run: (args) =>
-          client.callTool({ tool, arguments: args as Record<string, unknown> }).pipe(
-            Effect.map((result) => ({
-              text: result.content
-                .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
-                .join("\n"),
-              ...(result.isError !== true && result.structuredContent !== undefined
-                ? { structured: result.structuredContent }
-                : {}),
-              isError: result.isError === true,
-            })),
-            Effect.catchCause((cause) =>
-              Effect.succeed({
-                text: `MCP server ${server.serverName}: ${messageOf(Cause.squash(cause))}`,
-                isError: true,
-              }),
-            ),
-          ),
-      }));
-    });
-
-    const resolved = new Map<string, Resolved>();
-    for (const tool of [...direct, ...programs]) {
-      const key = keyOf(tool);
-      if (resolved.has(key)) continue;
-      if (isMcpServer(tool)) {
-        resolved.set(key, { kind: "own", tools: yield* serverTools(tool) });
-        continue;
-      }
-      if (isToolTag(tool)) {
-        const tag: AnyToolTag = tool;
-        const impl = yield* Effect.service(tool as unknown as Context.Key<unknown, ToolTagService>);
-        if (impl.kind === "tool") {
-          resolved.set(key, {
-            kind: "own",
-            tools: [ownTool(tag.toolName, impl.spec, impl.handler)],
-          });
-        } else if (impl.engine === ENGINE) {
-          resolved.set(key, { kind: "native", name: String(impl.tool) });
-        } else {
-          return yield* Effect.die(
-            new HarnessError({
-              message: `AI.Tool/${tag.toolName} was given ${impl.engine}'s tool, which only runs on that harness. Provide AIAWS.ClaudeCodingTools, or your own.`,
-            }),
-          );
-        }
-        continue;
-      }
-      const own = tool as { toolName: string; spec: ToolSpec; handler?: ToolHandler<ToolSpec> };
-      const handler =
-        own.handler ??
-        (yield* (
-          (tool as { impl?: Effect.Effect<ToolHandler<ToolSpec>> }).impl ??
-          Effect.service(tool as unknown as Context.Key<unknown, ToolHandler<ToolSpec>>)
-        ));
-      resolved.set(key, { kind: "own", tools: [ownTool(own.toolName, own.spec, handler)] });
-    }
-    for (const tool of programs) {
-      if (resolved.get(keyOf(tool))?.kind === "native") {
-        return yield* Effect.die(
-          new HarnessError({
-            message: `Claude's own ${keyOf(tool)} runs in the session's container, where a program cannot call it. List it outside AI.CodeMode(...).`,
-          }),
-        );
-      }
-    }
 
     /** The context tools run with: what the harness was given, and the caller's runtime. */
     const base = Effect.map(Effect.context<RuntimeContext>(), (call) =>
@@ -505,44 +280,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
           };
 
     const session = (name: string, session: Parameters<Engine["session"]>[1]): EngineSession => {
-      const given = (tools: ReadonlyArray<unknown>) =>
-        flatten(tools).flatMap((tool) => {
-          const found = resolved.get(keyOf(tool));
-          return found === undefined ? [] : [found];
-        });
-      const mentioned = given(session.tools.filter((tool) => !isCodeMode(tool)));
-      const natives = mentioned.flatMap((tool) => (tool.kind === "native" ? [tool.name] : []));
-      const called = mentioned.flatMap((tool) => (tool.kind === "own" ? tool.tools : []));
-      const programmed = given(
-        session.tools.filter(isCodeMode).flatMap((group) => group.tools),
-      ).flatMap((tool) => (tool.kind === "own" ? tool.tools : []));
-      const declared =
-        program === undefined || programmed.length === 0
-          ? undefined
-          : program.convention.program(namespaceOf(programmed));
-      const own = new Map(called.map((tool) => [tool.name, tool] as const));
-
-      /** Run one program where the evaluator runs it, with every tool it may call. */
-      const runProgram = (code: string, services: Services) =>
-        Effect.gen(function* () {
-          const context = yield* Effect.context<RuntimeContext>();
-          const tools = Object.fromEntries(
-            programmed.map((tool) => [
-              tool.name,
-              async (args: unknown) => {
-                const result = await Effect.runPromiseWith(context)(tool.run(args ?? {}, services));
-                // A rejection is how the script's call fails.
-                if (result.isError) throw new Error(result.text);
-                return result.structured ?? result.text;
-              },
-            ]),
-          );
-          return renderEvaluation(yield* program!.evaluator.run(declared!.wrap(code), tools));
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.succeed({ text: messageOf(Cause.squash(cause)), isError: true }),
-          ),
-        );
+      const tools = hostTools.forSession(session.tools);
 
       const sessionKey = `session/${name}`;
       const lookup = Effect.suspend(() => {
@@ -571,17 +309,11 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
         const config = {
           model: modelId,
           system:
-            declared === undefined
+            tools.programs === undefined
               ? session.instructions
-              : [
-                  session.instructions,
-                  "# Code mode",
-                  `The tools declared below are called only from programs, which the \`${CODEMODE_TOOL}\` tool runs.`,
-                  program!.convention.heading,
-                  `\`\`\`ts\n${declared.declarations}\n\`\`\``,
-                ].join("\n\n"),
+              : [session.instructions, tools.programs].join("\n\n"),
           tools: [
-            ...(natives.length === 0
+            ...(tools.natives.length === 0
               ? []
               : [
                   {
@@ -590,31 +322,15 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
                       enabled: false,
                       permission_policy: { type: "always_allow" },
                     },
-                    configs: natives.map((tool) => ({ name: tool, enabled: true })),
+                    configs: tools.natives.map((tool) => ({ name: tool, enabled: true })),
                   },
                 ]),
-            ...called.map((tool) => ({
+            ...tools.definitions.map((tool) => ({
               type: "custom",
               name: tool.name,
               description: tool.description,
               input_schema: tool.inputSchema,
             })),
-            ...(declared === undefined
-              ? []
-              : [
-                  {
-                    type: "custom",
-                    name: CODEMODE_TOOL,
-                    description: program!.convention.intro,
-                    input_schema: {
-                      type: "object",
-                      properties: {
-                        code: { type: "string", description: "The program's source." },
-                      },
-                      required: ["code"],
-                    },
-                  },
-                ]),
           ],
         };
         // An agent never changes: a process whose prose or tools change gets another.
@@ -643,14 +359,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
         const services = Context.make(ToolCall, { conversationId: id, callId: call.id }).pipe(
           Context.add(Sandbox, sandboxFor(id, name)),
         );
-        const tool = own.get(str(call.name));
-        const input = (call.input ?? {}) as { readonly code?: unknown };
-        const result: Result =
-          str(call.name) === CODEMODE_TOOL && declared !== undefined
-            ? yield* runProgram(typeof input.code === "string" ? input.code : "", services)
-            : tool === undefined
-              ? { text: `No tool ${str(call.name)}`, isError: true }
-              : yield* tool.run(input, services);
+        const result = yield* tools.call(str(call.name), call.input ?? {}, services);
         yield* sessions.send(id, [
           {
             type: "user.custom_tool_result",
@@ -896,11 +605,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
     return {
       session,
       values,
-      toolName: (tool) => {
-        const found = resolved.get(keyOf(tool));
-        if (found === undefined) return keyOf(tool);
-        return found.kind === "native" ? found.name : (found.tools[0]?.name ?? keyOf(tool));
-      },
+      toolName: hostTools.toolName,
     } satisfies Engine;
   });
 
@@ -924,7 +629,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
  * prose and tools it started with. The service counts every message and
  * every tool result against 60 sends a minute for the account: reach tools
  * that are called often from programs, which answer many calls in one.
- * Provide `AIAWS.ClaudeTableStorage` wherever a host can restart.
+ * Provide `AIAWS.TableStorage` wherever a host can restart.
  *
  * What a sandbox is granted (`SandboxGrant`) reaches the commands your
  * tools run through `AI.Sandbox`, never the ones Claude's own `bash` runs.
@@ -943,7 +648,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
  *   Layer.provide(
  *     Layer.mergeAll(
  *       AIAWS.ClaudeCodingTools,
- *       AIAWS.ClaudeTableStorage(Sessions),
+ *       AIAWS.TableStorage(Sessions),
  *       AI.DefaultModel(Smart),
  *     ).pipe(
  *       Layer.provideMerge(

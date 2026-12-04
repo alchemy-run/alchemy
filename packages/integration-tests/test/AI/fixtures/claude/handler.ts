@@ -135,7 +135,7 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive).pipe(
   Layer.provide(
     Layer.mergeAll(
       AIAWS.ClaudeCodingTools,
-      AIAWS.ClaudeTableStorage(Sessions),
+      AIAWS.TableStorage(Sessions),
       AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
       AddLive,
       TripleLive,
