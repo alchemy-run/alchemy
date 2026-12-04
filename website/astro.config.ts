@@ -2466,9 +2466,12 @@ export default defineConfig({
                 { label: "Workers", link: "/workerd/workers" },
                 { label: "Durable Objects", link: "/workerd/durable-objects" },
                 { label: "Calling a Worker", link: "/workerd/calling" },
+                { label: "Workflows", link: "/workerd/native-workflows" },
                 { label: "Effect Workflows", link: "/workerd/workflows" },
                 { label: "Dynamic Workers", link: "/workerd/dynamic-workers" },
                 { label: "Rate limiting", link: "/workerd/rate-limiting" },
+                { label: "Secret keys and caches", link: "/workerd/secret-keys" },
+                { label: "Tail Workers", link: "/workerd/tail-workers" },
               ],
             },
             {

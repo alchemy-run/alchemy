@@ -32,7 +32,12 @@ Cloudflare decides where a Worker runs. On workerd you do: each Worker is given 
 
 ## Services that aren't part of workerd
 
-Workers AI, AI Search, Vectorize, Hyperdrive, Browser Rendering, Images, Stream, Email Workers, Containers, Pipelines, Workers for Platforms and mTLS certificates are Cloudflare services. There is no binding for them.
+Workers AI, AI Search, Vectorize, Browser Rendering, Images, Stream, Email Workers, Containers, Pipelines, Workers for Platforms and mTLS certificates are Cloudflare services. There is no binding for them.
+
+workerd has a binding for two more, which Alchemy doesn't offer:
+
+- **Hyperdrive**: its configuration holds the database's password in plain text, which would end up in the node image. Connect to the database with a [secret](/workerd/secrets) instead.
+- **Analytics Engine** on workerd forwards each data point to a service you name. It has no store of its own and nothing to query.
 
 ## Bindings are native only
 
@@ -58,6 +63,25 @@ A limit is counted on each instance, not across the pool.
 
 A Worker listens on a port, in plain HTTP. `routes`, `domain`, `placement` and `observability` aren't props of a `Workerd.Worker`: the load balancer in front of your pool terminates TLS and routes by hostname.
 
+workerd can terminate TLS itself, but its configuration holds the private key in plain text, which would end up in the node image. So a pool never does.
+
 ## Outbound connections
 
 `fetch()` and `connect()` reach public addresses only.
+
+## Workflows
+
+`Workerd.Workflow` has the shape of `Cloudflare.Workflow`, without `schedules`, `jurisdiction`, `Workflow.lookup` and `Workflow.ref`. A body waits for one event at a time.
+
+Effect workflows run on the [Durable Object engine](/workerd/workflows). There is no `NativeEngine` for them: an Effect workflow waits for a signal and an interrupt together, and workerd's Workflows engine never delivers an event to an instance with two waits pending.
+
+## Where a pool can run
+
+A pool needs its instances to reach each other on port 7000 at a private address. That rules out two platforms the other providers support:
+
+- **Cloud Run** gives no way to reach one particular instance of a service.
+- **Railway** gives a service's port its public address only once the service is deployed, and a pool has to know each Worker's address before it builds the image its instances run.
+
+## Rollouts
+
+workerd can publish a new configuration into the cluster's bucket for running instances to pick up. A pool doesn't use it: a configuration published that way can't read a value from the instance's environment, which is how a pool keeps secrets out of the node image. Each deploy builds a new image and replaces the instances with it.

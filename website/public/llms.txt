@@ -1003,9 +1003,12 @@ Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, 
 - [Workers](https://alchemy.run/workerd/workers) — A Worker on a workerd pool is the same two-phase program it is on Cloudflare — declare it with its handler in one file, bind resources with full type safety, and give it a pool to run on.
 - [Durable Objects](https://alchemy.run/workerd/durable-objects) — A Durable Object on a workerd pool is one instance per name with its own SQLite database — define one as an Effect, persist state, expose typed RPC methods, and hold WebSockets.
 - [Calling a Worker](https://alchemy.run/workerd/calling) — How a Worker calls another Worker of its pool — typed RPC methods with bindWorker, plain HTTP with Fetch, and a Durable Object class another Worker hosts.
+- [Workflows](https://alchemy.run/workerd/native-workflows) — Run a native Workflow on a workerd pool — a class whose steps are recorded as they finish, with durable sleeps and events, on workerd's own Workflows engine.
 - [Effect Workflows](https://alchemy.run/workerd/workflows) — Run durable Effect workflows on a workerd pool — each run is a Durable Object that journals its steps, sleeps without compute, waits for signals, and survives its instance stopping.
 - [Dynamic Workers](https://alchemy.run/workerd/dynamic-workers) — Load and run a Worker at runtime from code held as a string on a workerd pool — code a customer uploads or a model writes — and what isolation it does and doesn't give you.
 - [Rate limiting](https://alchemy.run/workerd/rate-limiting) — Limit how often a key may call a Worker on a workerd pool, and what counting on each instance means for the limit you set.
+- [Secret keys and caches](https://alchemy.run/workerd/secret-keys) — Sign and encrypt with a key a Worker's code can't read, and cache computed values in an instance's memory.
+- [Tail Workers](https://alchemy.run/workerd/tail-workers) — Send a Worker's logs, exceptions and request outcomes to another Worker of the pool, and route its outbound requests through one.
 - [D1](https://alchemy.run/workerd/d1) — A D1 database on a workerd pool is a SQLite database in one Durable Object — declare it, query it with prepared statements or Effect SQL, and create its schema.
 - [R2](https://alchemy.run/workerd/r2) — An R2 bucket on a workerd pool stores each object in the pool's own bucket — declare it, bind it for reading or writing, and what the binding does and doesn't cover.
 - [KV](https://alchemy.run/workerd/kv) — A KV namespace on a workerd pool is a key-value store kept in Durable Objects — declare it, bind it for reading or writing, and what that makes different from Cloudflare KV.
@@ -1418,4 +1421,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~304 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~305 KB) — only fetch it when you need to locate a specific resource's reference page.
