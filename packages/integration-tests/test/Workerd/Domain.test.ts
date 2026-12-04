@@ -65,6 +65,7 @@ describe.skipIf(!!process.env.FAST)(
       // at 32, before 41232`, and every later write to that object on that
       // node fails the same way. It happens within seconds, with no bucket
       // stall before it, and the cases after it fail on the objects it left.
+      // https://github.com/cloudflare/workerd/issues/8275
       unsupported: ["backlog"],
     });
     // No `latency` here: its steady load trips the same workerd error.
