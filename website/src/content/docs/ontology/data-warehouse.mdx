@@ -1,6 +1,6 @@
 ---
 title: Data warehouse
-description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in BigQuery, Redshift, ClickHouse or Snowflake, and the same tables and class views are views the warehouse answers over it.
+description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in a data warehouse, and the same tables and class views are views the warehouse answers over it.
 ---
 
 import Records from "../../../components/diagrams/Records.astro";
@@ -20,132 +20,18 @@ A data warehouse is a database built to answer questions over a great many rows,
   caption="The warehouse keeps every statement. The account view reads the latest of each."
 />
 
-The store is `Lake.EngineStore`, over the engine of the warehouse you use.
+## Provide the store
 
-## BigQuery
+The store is `Lake.EngineStore`, over the engine of the warehouse you use. It makes the table and the views on first use.
 
-`OntologyGCP.DataLake` declares a dataset named after the ontology and the table `facts` in it:
+## Pick a warehouse
 
-```typescript title="alchemy.run.ts"
-import * as OntologyGCP from "@alchemy.run/ontology/GCP";
+Each has an engine, and a page of its own:
 
-const lake = yield* OntologyGCP.DataLake(BankOntology, { location: "US" });
-```
-
-`OntologyGCP.Writer` streams the model's events into the table, and `OntologyGCP.BigQuery` answers the ontology's reads with query jobs:
-
-```typescript title="src/BankLake.ts"
-export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
-  Layer.provide(OntologyGCP.Writer(lake.table)),
-  Layer.provide(GCP.BigQuery.InsertAllHttp),
-);
-
-export const BankLake = Lake.EngineStore(BankOntology).pipe(
-  Layer.provide(OntologyGCP.BigQuery(lake)),
-  Layer.provide(GCP.BigQuery.QueryHttp),
-);
-```
-
-With `iceberg: true`, the table's data is kept as Iceberg files in a Cloud Storage bucket the construct declares, so other engines read the same lake. BigQuery reads and writes it as before.
-
-```typescript title="alchemy.run.ts"
-const lake = yield* OntologyGCP.DataLake(BankOntology, { location: "US", iceberg: true });
-```
-
-The runtime's service account is given `bigquery.dataEditor` on that dataset and table only, and `bigquery.jobUser` on the project, which is the one place BigQuery grants running a job.
-
-`OntologyGCP.Glossary` publishes the definitions to Dataplex Universal Catalog's business glossary: one glossary, and a term per class and property carrying its definition.
-
-```typescript title="alchemy.run.ts"
-yield* OntologyGCP.Glossary(BankOntology, {
-  description: "What the bank's words mean.",
-});
-```
-
-## Redshift
-
-`OntologyAWS.Redshift` is the engine on Redshift, over the Redshift Data API. Give it a Serverless workgroup:
-
-```typescript title="src/BankStore.ts"
-import * as OntologyAWS from "@alchemy.run/ontology/AWS";
-
-const namespace = yield* AWS.RedshiftServerless.Namespace("BankNamespace", {
-  dbName: "dev",
-  manageAdminPassword: true,
-});
-const workgroup = yield* AWS.RedshiftServerless.Workgroup("BankWorkgroup", {
-  namespaceName: namespace.namespaceName,
-  baseCapacity: 8,
-});
-
-export const BankStore = Lake.EngineStore(BankOntology).pipe(
-  Layer.provide(OntologyAWS.Redshift(workgroup)),
-  Layer.provide(AWS.RedshiftData.StatementsHttp),
-);
-```
-
-Redshift refuses one more kind of read: a restriction over a property [derived from a chain](/ontology/property#derive-it-from-a-chain). The read fails with Redshift's own error, and nothing is answered approximately.
-
-The store makes the table and the views on first use. A serverless workgroup bills for the seconds its statements run, in units of its base capacity, and nothing while idle.
-
-A provisioned cluster takes the same engine. The Function signs in as its own IAM identity, so there is no password to keep:
-
-```typescript title="src/BankStore.ts"
-const cluster = yield* AWS.Redshift.Cluster("BankCluster", {
-  nodeType: "ra3.large",
-  manageMasterPassword: true,
-});
-
-export const BankStore = Lake.EngineStore(BankOntology).pipe(
-  Layer.provide(OntologyAWS.Redshift(cluster)),
-  Layer.provide(AWS.RedshiftData.StatementsHttp),
-);
-```
-
-A cluster bills by the hour for as long as it stands.
-
-## ClickHouse
-
-`OntologyClickHouse.Engine` is the engine on a ClickHouse server, over its HTTP interface: ClickHouse Cloud, or one you run.
-
-```typescript title="src/BankStore.ts"
-import * as OntologyClickHouse from "@alchemy.run/ontology/ClickHouse";
-
-export const BankStore = Lake.EngineStore(BankOntology).pipe(
-  Layer.provide(
-    OntologyClickHouse.Engine({
-      url: "https://abc123.us-east-1.aws.clickhouse.cloud:8443",
-      password: Config.Redacted("CLICKHOUSE_PASSWORD"),
-    }),
-  ),
-);
-```
-
-It needs ClickHouse 26.11 or later: the views read their outer row from inside a subquery, which earlier versions refuse.
-
-## Snowflake
-
-`OntologySnowflake.Engine` is the engine on Snowflake, over its SQL API, signed in with a programmatic access token:
-
-```typescript title="src/BankStore.ts"
-import * as OntologySnowflake from "@alchemy.run/ontology/Snowflake";
-
-export const BankStore = Lake.EngineStore(BankOntology).pipe(
-  Layer.provide(
-    OntologySnowflake.Engine({
-      account: "acme-prod",
-      token: Config.Redacted("SNOWFLAKE_TOKEN"),
-      warehouse: "COMPUTE_WH",
-      database: "BANK",
-      schema: "PUBLIC",
-    }),
-  ),
-);
-```
-
-:::caution
-This engine has not yet been run against Snowflake. Every other warehouse needed a change that only its own server showed, so run the store cases against your account before relying on it.
-:::
+- [BigQuery](/ontology/bigquery), which can also keep the table as Iceberg files.
+- [Amazon Redshift](/ontology/redshift), Serverless or provisioned.
+- [ClickHouse](/ontology/clickhouse), in ClickHouse Cloud or on a server you run.
+- [Snowflake](/ontology/snowflake), over its SQL API.
 
 ## Query it with plain SQL
 

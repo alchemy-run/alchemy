@@ -80,19 +80,4 @@ To use a table, a workgroup or databases you already have, pass your own to `Ont
 
 ## Describe it in the catalog
 
-The Glue Data Catalog that lists the lake's tables also keeps a business glossary. `OntologyAWS.Glossary` declares one: one glossary named after the ontology, and a term for each class and property.
-
-```typescript title="alchemy.run.ts"
-yield* OntologyAWS.Glossary(BankOntology, {
-  description: "What the bank's words mean.",
-});
-```
-
-A term's short description is the term's own `description`, and its long description is the definition:
-
-```text
-Class: Overdrawn
-    EquivalentTo: Account and (Balance some integer[< 0])
-```
-
-So whoever searches the catalog reads what the code means. A term added to the ontology is a term added on the next deploy, and one taken out is deleted.
+The Glue Data Catalog that lists the lake's tables also keeps a business glossary. See [AWS Glue](/ontology/glue).

@@ -2154,6 +2154,7 @@ export default defineConfig({
                 { label: "Ontology", link: "/ontology/graph" },
                 { label: "Facts", link: "/ontology/facts" },
                 { label: "Store", link: "/ontology/store" },
+                { label: "In-memory store", link: "/ontology/in-memory" },
                 { label: "Reading and access rules", link: "/ontology/reading" },
               ],
             },
@@ -2171,15 +2172,41 @@ export default defineConfig({
               ],
             },
             {
-              label: "Data stores",
+              label: "Data lakes",
               items: [
-                { label: "In memory", link: "/ontology/in-memory" },
-                { label: "Data lake", link: "/ontology/data-lake" },
-                { label: "Data lake on AWS", link: "/ontology/data-lake-aws" },
-                { label: "Data lake on Cloudflare", link: "/ontology/data-lake-cloudflare" },
-                { label: "Data warehouse", link: "/ontology/data-warehouse" },
-                { label: "Graph database", link: "/ontology/graph-database" },
-                { label: "Data catalog", link: "/ontology/data-catalog" },
+                { label: "Overview", link: "/ontology/data-lake" },
+                { label: "AWS", link: "/ontology/data-lake-aws" },
+                { label: "Cloudflare", link: "/ontology/data-lake-cloudflare" },
+              ],
+            },
+            {
+              label: "Data warehouses",
+              items: [
+                { label: "Overview", link: "/ontology/data-warehouse" },
+                { label: "BigQuery", link: "/ontology/bigquery" },
+                { label: "Amazon Redshift", link: "/ontology/redshift" },
+                { label: "ClickHouse", link: "/ontology/clickhouse" },
+                { label: "Snowflake", link: "/ontology/snowflake" },
+              ],
+            },
+            {
+              label: "Graph databases",
+              items: [
+                { label: "Overview", link: "/ontology/graph-database" },
+                { label: "Amazon Neptune", link: "/ontology/neptune" },
+                { label: "Neo4j", link: "/ontology/neo4j" },
+                { label: "Memgraph", link: "/ontology/memgraph" },
+              ],
+            },
+            {
+              label: "Data catalogs",
+              items: [
+                { label: "Overview", link: "/ontology/data-catalog" },
+                { label: "AWS Glue", link: "/ontology/glue" },
+                { label: "Amazon DataZone", link: "/ontology/datazone" },
+                { label: "Google Dataplex", link: "/ontology/dataplex" },
+                { label: "DataHub", link: "/ontology/datahub" },
+                { label: "Unity Catalog", link: "/ontology/unity-catalog" },
               ],
             },
             {

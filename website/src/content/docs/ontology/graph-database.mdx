@@ -34,49 +34,13 @@ import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
 export const BankStore = PropertyGraph.Store(BankOntology);
 ```
 
-There is one for AWS Neptune, Neo4j and Memgraph, below.
+## Pick a graph database
 
-## Keep the facts in AWS Neptune
+Each has a `PropertyGraph.Database`, and a page of its own:
 
-`OntologyAWS.Neptune` is the `PropertyGraph.Database` on a Neptune Analytics graph:
-
-```typescript title="src/BankStore.ts"
-import * as OntologyAWS from "@alchemy.run/ontology/AWS";
-
-const graph = yield* AWS.NeptuneGraph.Graph("Bank", { provisionedMemory: 16 });
-
-export const BankStore = PropertyGraph.Store(BankOntology).pipe(
-  Layer.provide(OntologyAWS.Neptune(graph)),
-  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
-);
-```
-
-A Neptune database cluster takes `OntologyAWS.NeptuneCluster`. A cluster is reached only from inside its VPC, so the Layer also attaches the Function to the subnets and security group you name:
-
-```typescript title="src/BankStore.ts"
-const cluster = yield* AWS.Neptune.DBCluster("Bank", {
-  dbSubnetGroupName: subnets.dbSubnetGroupName,
-  vpcSecurityGroupIds: [clusterSecurityGroup.groupId],
-  enableIAMDatabaseAuthentication: true,
-  serverlessV2ScalingConfiguration: { minCapacity: 1, maxCapacity: 2.5 },
-});
-yield* AWS.Neptune.DBInstance("BankWriter", {
-  dbClusterIdentifier: cluster.dbClusterIdentifier,
-  dbInstanceClass: "db.serverless",
-});
-
-export const BankStore = PropertyGraph.Store(BankOntology).pipe(
-  Layer.provide(
-    OntologyAWS.NeptuneCluster(cluster, {
-      subnetIds: network.privateSubnetIds,
-      securityGroupIds: [functionSecurityGroup.groupId],
-    }),
-  ),
-  Layer.provide(AWS.Neptune.ExecuteOpenCypherQueryHttp),
-);
-```
-
-The cluster's security group must admit the Function's on port 8182. Each query is signed as the Function's IAM identity.
+- [Amazon Neptune](/ontology/neptune), as a Neptune Analytics graph or a database cluster.
+- [Neo4j](/ontology/neo4j), a server you run or Neo4j Aura, over HTTP.
+- [Memgraph](/ontology/memgraph), or any other server that speaks Bolt.
 
 ## Traverse it without the ontology
 
@@ -87,42 +51,6 @@ MATCH (a:Account)-[:HeldBy]->(c:Customer {id: 'sam'})
 WHERE a.Balance < 0
 RETURN a.id
 ```
-
-## Keep the facts in Neo4j
-
-`PropertyGraph.Neo4j` reaches Neo4j over its Query API: a server you run (5.19 or later), or Neo4j Aura.
-
-```typescript title="src/BankStore.ts"
-export const BankStore = PropertyGraph.Store(BankOntology).pipe(
-  Layer.provide(
-    PropertyGraph.Neo4j({
-      url: "https://abc123.databases.neo4j.io",
-      user: "neo4j",
-      password: Config.Redacted("NEO4J_PASSWORD"),
-    }),
-  ),
-);
-```
-
-## Keep the facts in Memgraph
-
-Memgraph speaks Bolt, a TCP protocol. `OntologyBolt.Database` reaches it, and any other Bolt server, through `neo4j-driver`:
-
-```typescript title="src/BankStore.ts"
-import * as OntologyBolt from "@alchemy.run/ontology/Bolt";
-
-export const BankStore = PropertyGraph.Store(BankOntology).pipe(
-  Layer.provide(
-    OntologyBolt.Database({
-      url: "bolt://memgraph.internal:7687",
-      user: "memgraph",
-      password: Config.Redacted("MEMGRAPH_PASSWORD"),
-    }),
-  ),
-);
-```
-
-Bolt runs from Node.js and Bun, and not in a Cloudflare Worker.
 
 ## Connect another database
 

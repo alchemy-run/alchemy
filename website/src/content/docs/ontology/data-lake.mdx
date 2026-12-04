@@ -45,7 +45,7 @@ export class AccountHistory extends Facts.Projection("AccountHistory", {
 export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology);
 ```
 
-It needs a `Lake.Writer`: what appends rows to the table. There is one for S3 Tables on [AWS](/ontology/data-lake-aws) and one for R2 Data Catalog on [Cloudflare](/ontology/data-lake-cloudflare). On Google Cloud the lake is a BigQuery table, kept as Iceberg files in Cloud Storage if you ask: see [Data warehouse](/ontology/data-warehouse#bigquery).
+It needs a `Lake.Writer`: what appends rows to the table. There is one for S3 Tables on [AWS](/ontology/data-lake-aws) and one for R2 Data Catalog on [Cloudflare](/ontology/data-lake-cloudflare). On Google Cloud the lake is a BigQuery table, kept as Iceberg files in Cloud Storage if you ask: see [Data warehouse](/ontology/bigquery).
 
 A projection delivers a row at least once, and the views read a row written twice as one.
 

@@ -1,6 +1,6 @@
 ---
 title: Data catalog
-description: Publish what an ontology's words mean to the catalog people search. A business glossary in AWS Glue, Amazon DataZone, Google Dataplex or DataHub, or the lake's table and its definitions in Unity Catalog.
+description: Publish what an ontology's words mean to the catalog people search. A term per class and property, each carrying the definition the store evaluates.
 ---
 
 import DAG from "../../../components/DAG.astro";
@@ -31,79 +31,12 @@ Class: Overdrawn
 
 A term added to the ontology is added on the next publish, and one taken out is deleted.
 
-## AWS Glue
+## Pick a catalog
 
-`OntologyAWS.Glossary` declares a business glossary in the Glue Data Catalog. Declare it in a Stack:
+Each has a page of its own:
 
-```typescript title="alchemy.run.ts"
-import * as OntologyAWS from "@alchemy.run/ontology/AWS";
-
-yield* OntologyAWS.Glossary(BankOntology, {
-  description: "What the bank's words mean.",
-});
-```
-
-See [Data lake on AWS](/ontology/data-lake-aws#describe-it-in-the-catalog).
-
-## Amazon DataZone
-
-`OntologyAWS.DataZoneGlossary` declares a business glossary in a project of an Amazon DataZone domain, where the domain's people search for data and attach terms to its assets:
-
-```typescript title="alchemy.run.ts"
-const domain = yield* AWS.DataZone.Domain("Governance", {});
-const project = yield* AWS.DataZone.Project("Bank", { domainId: domain.domainId });
-
-yield* OntologyAWS.DataZoneGlossary(BankOntology, {
-  domainId: domain.domainId,
-  projectId: project.projectId,
-  description: "What the bank's words mean.",
-});
-```
-
-A term's short description is the term's own `description`, and its long description the definition.
-
-## Google Dataplex
-
-`OntologyGCP.Glossary` declares one in Dataplex Universal Catalog, the same way:
-
-```typescript title="alchemy.run.ts"
-import * as OntologyGCP from "@alchemy.run/ontology/GCP";
-
-yield* OntologyGCP.Glossary(BankOntology, {
-  description: "What the bank's words mean.",
-});
-```
-
-## DataHub
-
-`OntologyDataHub.publish` writes a term group named after the ontology, and its terms, through the REST API of DataHub's metadata service. Run it where you deploy, or from a job:
-
-```typescript title="src/publish.ts"
-import * as OntologyDataHub from "@alchemy.run/ontology/DataHub";
-
-yield* OntologyDataHub.publish(BankOntology, {
-  url: "https://datahub.internal:8080",
-  token: Config.Redacted("DATAHUB_TOKEN"),
-  description: "What the bank's words mean.",
-});
-```
-
-Each term's urn is made from the ontology's name and its own (`urn:li:glossaryTerm:Bank.Overdrawn`), so publishing again writes the same terms.
-
-## Unity Catalog
-
-Unity Catalog has no glossary. `OntologyUnityCatalog.publish` registers the lake's table there instead, with a comment on each column, and keeps each definition as a property of the table, `term.<name>`:
-
-```typescript title="src/publish.ts"
-import * as OntologyUnityCatalog from "@alchemy.run/ontology/UnityCatalog";
-
-yield* OntologyUnityCatalog.publish(BankOntology, {
-  url: "https://unity.internal",
-  token: Config.Redacted("UNITY_CATALOG_TOKEN"),
-  catalog: "unity",
-  storageLocation: "s3://bank-lake/bank/facts",
-  description: "What the bank's words mean.",
-});
-```
-
-It makes a schema named after the ontology (`bank`) and the table `facts` in it. The table's files are never touched: when a definition changes, the table is registered again over the same location.
+- [AWS Glue](/ontology/glue), the glossary of the Glue Data Catalog.
+- [Amazon DataZone](/ontology/datazone), a glossary in a project of a domain.
+- [Google Dataplex](/ontology/dataplex), a glossary of Dataplex Universal Catalog.
+- [DataHub](/ontology/datahub), over its REST API.
+- [Unity Catalog](/ontology/unity-catalog), which keeps the definitions on the lake's table.

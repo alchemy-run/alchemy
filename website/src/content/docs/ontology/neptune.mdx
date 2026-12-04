@@ -1,0 +1,60 @@
+---
+title: Amazon Neptune
+description: "Keep an ontology's facts as a graph in Amazon Neptune: a Neptune Analytics graph, or a Neptune database cluster in your VPC."
+---
+
+Amazon Neptune is AWS's graph database. It comes as Neptune Analytics, a graph held in memory and reached over a public endpoint, and as a Neptune database cluster inside a VPC. An ontology's [graph store](/ontology/graph-database) runs on both.
+
+## Keep the facts in a Neptune Analytics graph
+
+`OntologyAWS.Neptune` is the `PropertyGraph.Database` on a Neptune Analytics graph:
+
+```typescript title="src/BankStore.ts"
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+
+const graph = yield* AWS.NeptuneGraph.Graph("Bank", { provisionedMemory: 16 });
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Neptune(graph)),
+  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
+);
+```
+
+## Keep the facts in a database cluster
+
+A Neptune database cluster takes `OntologyAWS.NeptuneCluster`. A cluster is reached only from inside its VPC, so the Layer also attaches the Function to the subnets and security group you name:
+
+```typescript title="src/BankStore.ts"
+const cluster = yield* AWS.Neptune.DBCluster("Bank", {
+  dbSubnetGroupName: subnets.dbSubnetGroupName,
+  vpcSecurityGroupIds: [clusterSecurityGroup.groupId],
+  enableIAMDatabaseAuthentication: true,
+  serverlessV2ScalingConfiguration: { minCapacity: 1, maxCapacity: 2.5 },
+});
+yield* AWS.Neptune.DBInstance("BankWriter", {
+  dbClusterIdentifier: cluster.dbClusterIdentifier,
+  dbInstanceClass: "db.serverless",
+});
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(
+    OntologyAWS.NeptuneCluster(cluster, {
+      subnetIds: network.privateSubnetIds,
+      securityGroupIds: [functionSecurityGroup.groupId],
+    }),
+  ),
+  Layer.provide(AWS.Neptune.ExecuteOpenCypherQueryHttp),
+);
+```
+
+The cluster's security group must admit the Function's on port 8182. Each query is signed as the Function's IAM identity.
+
+## Traverse it without the ontology
+
+The graph is plain. Anything that speaks openCypher follows it:
+
+```cypher
+MATCH (a:Account)-[:HeldBy]->(c:Customer {id: 'sam'})
+WHERE a.Balance < 0
+RETURN a.id
+```
