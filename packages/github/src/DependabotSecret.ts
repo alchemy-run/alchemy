@@ -59,7 +59,12 @@ export interface DependabotSecret extends Resource<
  * Workflow runs that Dependabot triggers read secrets from the Dependabot
  * store instead of the Actions store, so a secret those runs need must be
  * declared here as well as in `GitHub.Secret`. The value is sealed with the
- * repository's Dependabot public key before upload.
+ * repository's Dependabot public key before upload. Changing `owner`,
+ * `repository`, `name` or `baseUrl` replaces the secret; a new `value`
+ * updates it in place.
+ *
+ * ### Repository Secrets
+ * Store a secret that workflow runs triggered by Dependabot can read.
  *
  * **Example:** Create a Dependabot Secret
  * ```typescript
@@ -69,6 +74,23 @@ export interface DependabotSecret extends Resource<
  *   name: "NPM_TOKEN",
  *   value: Redacted.make(npmToken),
  * });
+ * ```
+ *
+ * ### Sharing a Secret with Actions
+ * A workflow that runs on both Dependabot and regular pushes needs the
+ * same secret in both stores.
+ *
+ * **Example:** Declare the Same Secret for Actions and Dependabot
+ * ```typescript
+ * const npm = {
+ *   owner: "my-org",
+ *   repository: "my-repo",
+ *   name: "NPM_TOKEN",
+ *   value: Redacted.make(npmToken),
+ * };
+ *
+ * yield* GitHub.Secret("npm-token", npm);
+ * yield* GitHub.DependabotSecret("npm-token-dependabot", npm);
  * ```
  *
  * @resource
