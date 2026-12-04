@@ -108,6 +108,8 @@ impl Program {
             "Workflow",
             "Exit",
             "Cause",
+            "Math",
+            "Object",
         ] {
             let sym = names.of(name);
             globals.insert(sym, lib(Lib::Module(sym)));
@@ -197,20 +199,53 @@ impl Program {
         }
     }
 
-    fn bind(&self, pattern: &Pattern, value: Value, env: Env) -> Env {
+    /// The name of a key the code computes: a text, or a number as it is written.
+    fn key_of(&self, key: &Value, line: u32) -> Res<Sym> {
+        match key {
+            Value::Str(text) => Ok(self.names.met(text)),
+            Value::Num(number) => Ok(self.names.met(&Value::Num(*number).json(&self.names).to_string())),
+            _ => unread(line, "a computed key that is no text and no number"),
+        }
+    }
+
+    fn bind(&self, pattern: &Pattern, value: Value, env: Env) -> Res<Env> {
         match pattern {
-            Pattern::Name(name) => env.with(*name, value),
-            Pattern::Ignore => env,
-            Pattern::Object(fields) => {
+            Pattern::Name(name) => Ok(env.with(*name, value)),
+            Pattern::Ignore => Ok(env),
+            Pattern::Object(fields, rest) => {
                 let mut env = env;
+                let mut taken: Vec<Sym> = Vec::with_capacity(fields.len());
                 for (key, inner) in fields {
+                    let key = match key {
+                        Key::Named(key) => *key,
+                        Key::Computed(expr) => {
+                            let made = self.eval(expr, &env, &mut None)?;
+                            self.key_of(&made, 0)?
+                        }
+                    };
+                    taken.push(key);
                     let field = match &value {
-                        Value::Obj(obj) => obj.get(*key).cloned().unwrap_or(Value::Undef),
+                        Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
                         _ => Value::Undef,
                     };
-                    env = self.bind(inner, field, env);
+                    env = self.bind(inner, field, env)?;
                 }
-                env
+                if let Some(rest) = rest {
+                    let left = match &value {
+                        Value::Obj(obj) => Value::Obj(Arc::new(Obj {
+                            class: None,
+                            fields: obj
+                                .fields
+                                .iter()
+                                .filter(|(key, _)| !taken.contains(key))
+                                .cloned()
+                                .collect(),
+                        })),
+                        _ => Value::Undef,
+                    };
+                    env = self.bind(rest, left, env)?;
+                }
+                Ok(env)
             }
         }
     }
@@ -238,7 +273,7 @@ impl Program {
         let mut env = closure.env.clone();
         let mut args = args.into_iter();
         for pattern in &closure.function.params {
-            env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env);
+            env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env)?;
         }
         match &closure.function.body {
             Body::Expr(expr) => self.eval(expr, &env, host),
@@ -263,7 +298,7 @@ impl Program {
             match statement {
                 Stmt::Let(pattern, expr) => {
                     let value = self.eval(expr, env, host)?;
-                    *env = self.bind(pattern, value, env.clone());
+                    *env = self.bind(pattern, value, env.clone())?;
                 }
                 Stmt::Expr(expr) => {
                     self.eval(expr, env, host)?;
@@ -368,6 +403,55 @@ impl Program {
                         _ => unread(line, "a wait for something that is no deferred"),
                     },
                     ("Workflow", "addFinalizer") => Ok(lib(Lib::Effect(Effect::Finalizer(first(&mut args))))),
+                    ("Math", "max" | "min") => {
+                        let mut numbers = Vec::with_capacity(args.len());
+                        for arg in &args {
+                            match arg {
+                                Value::Num(number) => numbers.push(*number),
+                                _ => {
+                                    return unread(
+                                        line,
+                                        "Math.max or Math.min of something that is no number",
+                                    )
+                                }
+                            }
+                        }
+                        let largest = member == "max";
+                        Ok(Value::Num(numbers.into_iter().fold(
+                            if largest { f64::NEG_INFINITY } else { f64::INFINITY },
+                            |best, next| if largest { best.max(next) } else { best.min(next) },
+                        )))
+                    }
+                    ("Math", "abs" | "floor" | "ceil" | "round" | "trunc") => match first(&mut args) {
+                        Value::Num(number) => Ok(Value::Num(match member {
+                            "abs" => number.abs(),
+                            "floor" => number.floor(),
+                            "ceil" => number.ceil(),
+                            "trunc" => number.trunc(),
+                            // JavaScript rounds a half up, towards positive infinity.
+                            _ => (number + 0.5).floor(),
+                        })),
+                        _ => unread(line, "Math of something that is no number"),
+                    },
+                    ("Object", "keys" | "values" | "entries") => match first(&mut args) {
+                        Value::Obj(obj) => Ok(Value::Arr(Arc::new(
+                            obj.fields
+                                .iter()
+                                .map(|(key, value)| {
+                                    let key = Value::str(self.names.text(*key));
+                                    match member {
+                                        "keys" => key,
+                                        "values" => value.clone(),
+                                        _ => Value::Arr(Arc::new(vec![key, value.clone()])),
+                                    }
+                                })
+                                .collect(),
+                        ))),
+                        _ => unread(
+                            line,
+                            "Object.keys, values or entries of something that is no object",
+                        ),
+                    },
                     ("Exit", "isSuccess") => Ok(Value::Bool(
                         self.tag_of(&first(&mut args))
                             .is_some_and(|tag| &*tag == "Success"),
@@ -558,6 +642,18 @@ impl Program {
                     return Ok(lib(Lib::Op(Op::Compensate(
                         args.first().cloned().unwrap_or(Value::Undef),
                     ))));
+                }
+                // `Account.ref(id)`: one instance, addressed.
+                Lib::Class(class) if name == "ref" => {
+                    let mut fields = vec![
+                        (
+                            self.names.find("aggregate").unwrap(),
+                            Value::str(self.names.text(*class)),
+                        ),
+                        (self.id, args.first().cloned().unwrap_or(Value::Undef)),
+                    ];
+                    fields.sort_by_key(|(name, _)| *name);
+                    return Ok(Value::Obj(Arc::new(Obj { class: None, fields })));
                 }
                 // `Event.make(fields)` is `new Event(fields)`.
                 Lib::Class(class) if name == "make" => {
@@ -942,6 +1038,12 @@ impl Program {
                         Field::One(key, expr) => {
                             let value = self.eval(expr, env, host)?;
                             set(&mut out, *key, value);
+                        }
+                        Field::Computed(key, expr) => {
+                            let key = self.eval(key, env, host)?;
+                            let key = self.key_of(&key, 0)?;
+                            let value = self.eval(expr, env, host)?;
+                            set(&mut out, key, value);
                         }
                         Field::Spread(expr) => {
                             if let Value::Obj(obj) = self.eval(expr, env, host)? {

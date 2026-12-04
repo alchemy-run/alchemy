@@ -68,21 +68,34 @@ pub struct DecisionRequest {
 #[derive(Deserialize)]
 pub struct ViewRequest {
     pub name: String,
-    /// The aggregates whose events it folds.
+    /// The aggregates and views whose events it folds.
     pub from: Vec<String>,
+    /// Those of them keyed as it is: an input from one goes to the key of its instance.
+    #[serde(default)]
+    pub own: Vec<String>,
     /// The aggregate its keys are instances of: none where it is keyed some other way.
     pub key: Option<String>,
-    /// It routes events to keys with a `keyOf` of its own.
-    #[serde(default)]
-    pub routed: bool,
+    /// It keeps a state: one that does not only emits.
+    #[serde(default = "yes")]
+    pub stateful: bool,
+    /// The events it declares it emits, each by its tag: none where it emits what it folds.
+    pub declared: Option<Vec<String>>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
 pub struct ProjectionRequest {
     pub name: String,
     pub from: Vec<String>,
+    #[serde(default)]
+    pub own: Vec<String>,
     /// The events it is given, each by its class's name.
     pub on: Vec<String>,
+    /// The aggregate its keys are instances of.
+    pub key: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -170,17 +183,31 @@ pub struct Decision {
 
 pub struct View {
     pub name: Sym,
-    /// The aggregate whose instances are its keys.
-    pub of: Sym,
+    /// The aggregate whose instances are its keys: none where a value keys them.
+    pub key: Option<Sym>,
+    /// The aggregates and views it reads.
+    pub from: Vec<Sym>,
+    /// Those of them keyed as it is.
+    pub own: Vec<Sym>,
+    pub stateful: bool,
     pub initial: Value,
     pub evolve: Arc<Obj>,
     pub emit: Arc<Obj>,
+    /// Which key each input goes to, where it is not its source's own.
+    pub key_of: Arc<Obj>,
+    /// The tags of the events it declares it emits.
+    pub declared: Option<Vec<Sym>>,
 }
 
 pub struct Projection {
     pub name: Sym,
     pub from: Vec<Sym>,
+    pub own: Vec<Sym>,
     pub on: Vec<Sym>,
+    pub key_of: Arc<Obj>,
+    /// It is given each event of the aggregate that keys it, under the instance's own id:
+    /// what it was given is read off what the instances recorded, and is not kept.
+    pub plain: bool,
 }
 
 pub struct Model {
@@ -383,7 +410,22 @@ impl Model {
                     .for_each(|value| intern(value, &mut names));
             }
         }
-        for name in ["before", "after", "cause", "reasons", "error", "value", "record"] {
+        for view in &request.views {
+            view.declared.iter().flatten().for_each(|tag| {
+                names.of(tag);
+            });
+        }
+        for name in [
+            "before",
+            "after",
+            "cause",
+            "reasons",
+            "error",
+            "value",
+            "record",
+            "envelope",
+            "aggregate",
+        ] {
             names.of(name);
         }
         names.of("now");
@@ -569,42 +611,111 @@ impl Model {
                 decide: field(&program, &defined, "decide"),
             });
         }
-        // A view the engine folds: its keys are the instances of the one aggregate it reads.
-        // Any other is left out, and a rule or a policy that reads it is not run.
+        // What a view or a projection reads is an aggregate of the model or one of its views.
+        let known = |name: &String| {
+            request.aggregates.iter().any(|one| &one.name == name)
+                || request.views.iter().any(|one| &one.name == name)
+        };
+        let part = |defined: &Obj, name: &str| match field(&program, defined, name) {
+            Value::Obj(obj) => obj,
+            _ => Arc::new(Obj {
+                class: None,
+                fields: Vec::new(),
+            }),
+        };
         let mut views = Vec::new();
         for requested in &request.views {
-            let own = requested
-                .key
-                .as_ref()
-                .filter(|key| requested.from == [key.to_string()] && !requested.routed);
-            let (Some(key), Ok(defined)) = (own, definition(&requested.name)) else {
+            let Ok(defined) = definition(&requested.name) else {
                 unbuilt.push(format!(
-                    "{} is left out: a view the engine folds reads one aggregate, and is keyed by its instances",
+                    "{} is left out: the engine did not find what it declares",
                     requested.name
                 ));
                 continue;
             };
-            let part = |name: &str| match field(&program, &defined, name) {
-                Value::Obj(obj) => obj,
-                _ => Arc::new(Obj {
-                    class: None,
-                    fields: Vec::new(),
-                }),
-            };
+            if let Some(source) = requested.from.iter().find(|name| !known(name)) {
+                unbuilt.push(format!(
+                    "{} is left out: it reads {source}, which is no aggregate or view of the model",
+                    requested.name
+                ));
+                continue;
+            }
             views.push(View {
                 name: sym(&requested.name)?,
-                of: sym(key)?,
+                key: requested.key.as_ref().map(|key| sym(key)).transpose()?,
+                from: requested
+                    .from
+                    .iter()
+                    .map(|name| sym(name))
+                    .collect::<Result<_, String>>()?,
+                own: requested
+                    .own
+                    .iter()
+                    .filter_map(|name| program.names.find(name))
+                    .collect(),
+                stateful: requested.stateful,
                 initial: field(&program, &defined, "initial"),
-                evolve: part("evolve"),
-                emit: part("emit"),
+                evolve: part(&defined, "evolve"),
+                emit: part(&defined, "emit"),
+                key_of: part(&defined, "keyOf"),
+                declared: requested
+                    .declared
+                    .as_ref()
+                    .map(|tags| tags.iter().map(|tag| sym(tag)).collect::<Result<_, String>>())
+                    .transpose()?,
             });
+        }
+        // A view that reads one the engine left out is left out with it.
+        loop {
+            let gone = views.iter().position(|view: &View| {
+                view.from.iter().any(|source| {
+                    request
+                        .views
+                        .iter()
+                        .any(|one| program.names.find(&one.name) == Some(*source))
+                        && !views.iter().any(|one| one.name == *source)
+                })
+            });
+            let Some(at) = gone else { break };
+            let view = views.remove(at);
+            unbuilt.push(format!(
+                "{} is left out: it reads a view the engine left out",
+                program.names.text(view.name)
+            ));
         }
         let mut projections = Vec::new();
         for requested in &request.projections {
             let from: Result<Vec<Sym>, String> = requested.from.iter().map(|name| sym(name)).collect();
             let on: Result<Vec<Sym>, String> = requested.on.iter().map(|name| sym(name)).collect();
-            match (from, on, program.names.find(&requested.name)) {
-                (Ok(from), Ok(on), Some(name)) => projections.push(Projection { name, from, on }),
+            let reads = requested.from.iter().all(|name| {
+                request.aggregates.iter().any(|one| &one.name == name)
+                    || views.iter().any(|one| program.names.find(name) == Some(one.name))
+            });
+            match (from, on, program.names.find(&requested.name), reads) {
+                (Ok(from), Ok(on), Some(name), true) => {
+                    let key_of = match definition(&requested.name) {
+                        Ok(defined) => part(&defined, "keyOf"),
+                        Err(_) => Arc::new(Obj {
+                            class: None,
+                            fields: Vec::new(),
+                        }),
+                    };
+                    let key = requested.key.as_ref().and_then(|key| program.names.find(key));
+                    let own: Vec<Sym> = requested
+                        .own
+                        .iter()
+                        .filter_map(|name| program.names.find(name))
+                        .collect();
+                    let plain =
+                        key_of.fields.is_empty() && key.is_some() && from.iter().all(|one| Some(*one) == key);
+                    projections.push(Projection {
+                        name,
+                        from,
+                        own,
+                        on,
+                        key_of,
+                        plain,
+                    })
+                }
                 _ => unbuilt.push(format!(
                     "{} is left out: it reads something the engine did not find",
                     requested.name

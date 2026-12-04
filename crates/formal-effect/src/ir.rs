@@ -18,6 +18,9 @@ pub struct Sym(pub u32);
 pub struct Names {
     by_text: BTreeMap<Arc<str>, Sym>,
     texts: Vec<Arc<str>>,
+    /// The names met while the model runs: a key that is computed, such as an id. They are
+    /// few, and are kept for as long as the engine runs.
+    late: std::sync::RwLock<(BTreeMap<&'static str, Sym>, Vec<&'static str>)>,
 }
 
 impl Names {
@@ -32,10 +35,32 @@ impl Names {
         sym
     }
     pub fn find(&self, text: &str) -> Option<Sym> {
-        self.by_text.get(text).copied()
+        match self.by_text.get(text) {
+            Some(sym) => Some(*sym),
+            None => self.late.read().unwrap().0.get(text).copied(),
+        }
     }
     pub fn text(&self, sym: Sym) -> &str {
-        &self.texts[sym.0 as usize]
+        match self.texts.get(sym.0 as usize) {
+            Some(text) => text,
+            None => self.late.read().unwrap().1[sym.0 as usize - self.texts.len()],
+        }
+    }
+    /// The name of a key that is computed while the model runs: every name the code wrote
+    /// was given its number before.
+    pub fn met(&self, text: &str) -> Sym {
+        if let Some(sym) = self.find(text) {
+            return sym;
+        }
+        let mut late = self.late.write().unwrap();
+        if let Some(sym) = late.0.get(text) {
+            return *sym;
+        }
+        let kept: &'static str = Box::leak(text.to_string().into_boxed_str());
+        let sym = Sym((self.texts.len() + late.1.len()) as u32);
+        late.1.push(kept);
+        late.0.insert(kept, sym);
+        sym
     }
 }
 
@@ -221,7 +246,8 @@ pub enum Body {
 
 pub enum Pattern {
     Name(Sym),
-    Object(Vec<(Sym, Pattern)>),
+    /// Each field it takes, and what takes the fields left over.
+    Object(Vec<(Key, Pattern)>, Option<Box<Pattern>>),
     Ignore,
 }
 
@@ -266,8 +292,15 @@ pub enum Item {
     Spread(Expr),
 }
 
+/// The key of a field: written, or computed where the code runs.
+pub enum Key {
+    Named(Sym),
+    Computed(Expr),
+}
+
 pub enum Field {
     One(Sym, Expr),
+    Computed(Expr, Expr),
     Spread(Expr),
 }
 

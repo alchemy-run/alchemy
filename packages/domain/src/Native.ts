@@ -110,6 +110,18 @@ export interface Report {
 /** The engine could not be started, or could not read the model. */
 export class NativeError extends Data.TaggedError("NativeError")<{ readonly reason: string }> {}
 
+/** What a view or a projection reads: an aggregate, or a view. */
+interface Source {
+  readonly aggregateName?: string;
+  readonly viewName?: string;
+  readonly definition?: { readonly key?: Keyed };
+}
+
+/** What keys a view or a projection: an aggregate, or a schema of values. */
+interface Keyed {
+  readonly aggregateName?: string;
+}
+
 interface Named {
   readonly name: string;
   readonly tag: string;
@@ -222,15 +234,17 @@ export const request = (model: Model.Any, options: Options) => {
       readonly views: ReadonlyArray<{
         readonly viewName: string;
         readonly definition: {
-          readonly from: ReadonlyArray<{ readonly aggregateName?: string }>;
-          readonly key?: { readonly aggregateName?: string };
-          readonly keyOf?: unknown;
+          readonly from: ReadonlyArray<Source>;
+          readonly key?: Keyed;
+          readonly state?: unknown;
+          readonly events?: ReadonlyArray<{ readonly tag: string }>;
         };
       }>;
       readonly projections: ReadonlyArray<{
         readonly projectionName: string;
         readonly definition: {
-          readonly from: ReadonlyArray<{ readonly aggregateName?: string }>;
+          readonly from: ReadonlyArray<Source>;
+          readonly key?: Keyed;
           readonly on: ReadonlyArray<{ readonly name: string }>;
         };
       }>;
@@ -242,6 +256,17 @@ export const request = (model: Model.Any, options: Options) => {
     readonly sagas?: ReadonlyArray<{ readonly sagaName: string }>;
     readonly modelName: string;
   };
+  const sourceName = (source: Source) => source.aggregateName ?? source.viewName ?? "?";
+  const keyOf = (key: Keyed | undefined) =>
+    key?.aggregateName === undefined ? {} : { key: key.aggregateName };
+  // A source keyed as its reader is needs no `keyOf`: each of its instances is a key.
+  const own = (reader: { readonly from: ReadonlyArray<Source>; readonly key?: Keyed }) =>
+    reader.from
+      .filter(
+        (source) =>
+          (source.viewName === undefined ? source : source.definition?.key) === reader.key,
+      )
+      .map(sourceName);
   const commandOf = (command: Named) => ({
     name: command.name,
     caller: callers.has(command.tag),
@@ -272,19 +297,23 @@ export const request = (model: Model.Any, options: Options) => {
         ]),
       ),
     })),
-    // What a view or a projection reads that is no aggregate has no name here: the engine
-    // leaves out one that names something it does not know.
+    // What a view or a projection reads that is no aggregate and no view has no name here:
+    // the engine leaves out one that names something it does not know.
     views: definitions.definitions.views.map((view) => ({
       name: view.viewName,
-      from: view.definition.from.map((source) => source.aggregateName ?? "?"),
-      ...(view.definition.key?.aggregateName === undefined
+      from: view.definition.from.map(sourceName),
+      own: own(view.definition),
+      ...keyOf(view.definition.key),
+      stateful: view.definition.state !== undefined,
+      ...(view.definition.events === undefined
         ? {}
-        : { key: view.definition.key.aggregateName }),
-      routed: view.definition.keyOf !== undefined,
+        : { declared: view.definition.events.map((event) => event.tag) }),
     })),
     projections: definitions.definitions.projections.map((projection) => ({
       name: projection.projectionName,
-      from: projection.definition.from.map((source) => source.aggregateName ?? "?"),
+      from: projection.definition.from.map(sourceName),
+      own: own(projection.definition),
+      ...keyOf(projection.definition.key),
       on: projection.definition.on.map((event) => event.name),
     })),
     externals: Object.fromEntries(

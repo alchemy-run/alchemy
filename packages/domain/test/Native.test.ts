@@ -3,9 +3,12 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
+import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
+import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
 
 // The engine in `crates/formal-effect`: it reads the model's file itself, and is started
@@ -181,6 +184,86 @@ it.effect(
       expect(traces["Jar.ASealedJarKeepsWhatItHolds"]).toEqual(["SealJar", "FillJar"]);
       // The second seal leaves the jar as it was: a model reached before, by a step that breaks a rule.
       expect(traces["Jar.SealedOnce"]).toEqual(["SealJar", "SealJar"]);
+    }),
+  60_000,
+);
+
+const standings = (report: Native.Report) =>
+  Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+const steps = (report: Native.Report, name: string) =>
+  (report.rules.find((rule) => rule.name === name)?.trace ?? []).map(
+    (step) => step.trim().split(" {")[0],
+  );
+
+it.effect(
+  "it folds a view that routes one event to two keys, drops a key, and feeds a projection",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Fleet, {
+        source: new URL("./fixtures/Fleet.model.ts", import.meta.url),
+        apis: [FleetApi],
+        depth: 3,
+        scope,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({
+        // A move takes the van out of the garage it left and puts it in the one it came to.
+        AGarageHoldsItsVans: "checked",
+        // The garage a van left is dropped once it holds none.
+        NoGarageIsKeptEmpty: "checked",
+        // The projection reads what the view emits, under the view's key.
+        AFullGarageWasNoticed: "checked",
+        NoGarageHoldsTwo: "broken",
+      });
+      expect(steps(report, "NoGarageHoldsTwo")).toEqual(["ParkVan", "ParkVan"]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "it folds a view keyed by a value its events name, and a view of that view",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Mall, {
+        source: new URL("./fixtures/Mall.model.ts", import.meta.url),
+        apis: [MallApi],
+        depth: 3,
+        scope,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({
+        TakingsAreTheSales: "checked",
+        AShopWithASaleHasTakings: "checked",
+        BestIsAtLeastNow: "checked",
+        EverySaleHasAReceipt: "checked",
+        // A refund takes a shop's takings below its best.
+        TakingsNeverFall: "broken",
+      });
+      expect(steps(report, "TakingsNeverFall")).toEqual(["Sell", "Refund"]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "a policy reacts to what a view emits, with each answer its external system can give",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Shop, {
+        source: new URL("./fixtures/Shop.model.ts", import.meta.url),
+        apis: [ShopApi],
+        externals: [Risk],
+        depth: 2,
+        scope: { ids: ["a"], numbers: [1, 100] },
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({
+        OnlyBigOrdersAreHeld: "checked",
+        SpendIsTheTotal: "checked",
+        NoOrderIsBig: "broken",
+        // The view says the order is big, the policy scores it, and the scorer says it is risky.
+        NoOrderIsHeld: "broken",
+      });
+      expect(steps(report, "NoOrderIsHeld")).toEqual(["Place", "↳ Review"]);
     }),
   60_000,
 );

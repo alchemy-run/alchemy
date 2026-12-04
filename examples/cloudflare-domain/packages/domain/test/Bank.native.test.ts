@@ -67,14 +67,10 @@ it.effect(
         ["Registration.TheNameGoesToWhoRegistered", "transition", "checked"],
         ["Registration.OnlyAFreeNameIsClaimed", "transition", "checked"],
       ]);
-      // What it does not run it says: the views keyed some other way than by one aggregate's
-      // instances, a projection of them, and the saga that reads one.
+      // Every view and projection is folded, routed ones and those that read a view too. What
+      // it does not run it says: the saga that rewrites what the customer recorded.
       expect(report.unread).toEqual([
         "EraseCustomer is left out: yield* CustomerDashboard, which is no aggregate or saga",
-        "CustomerDashboard is left out: a view the engine folds reads one aggregate, and is keyed by its instances",
-        "TransferStatus is left out: a view the engine folds reads one aggregate, and is keyed by its instances",
-        "AccountTransfers is left out: a view the engine folds reads one aggregate, and is keyed by its instances",
-        "AccountCards is left out: it reads something the engine did not find",
       ]);
     }),
   120_000,

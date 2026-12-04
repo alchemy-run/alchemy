@@ -167,9 +167,11 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     .and_then(|first| first["value"].as_str())
                     .unwrap_or(name);
                 let definition = match kind {
-                    Kind::Aggregate | Kind::Model | Kind::Decision | Kind::View => arguments
-                        .and_then(|list| list.get(1))
-                        .map(|node| lowering.expr(node)),
+                    Kind::Aggregate | Kind::Model | Kind::Decision | Kind::View | Kind::Projection => {
+                        arguments
+                            .and_then(|list| list.get(1))
+                            .map(|node| lowering.expr(node))
+                    }
                     _ => None,
                 };
                 let sym = lowering.names.of(name);
@@ -245,14 +247,22 @@ impl Lowering<'_> {
     fn pattern(&mut self, node: &Json) -> Pattern {
         match node["type"].as_str() {
             Some("Identifier") => Pattern::Name(self.names.of(node["name"].as_str().unwrap_or(""))),
-            Some("ObjectPattern") => Pattern::Object(
-                node["properties"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|property| (self.key(&property["key"]), self.pattern(&property["value"])))
-                    .collect(),
-            ),
+            Some("ObjectPattern") => {
+                let mut fields = Vec::new();
+                let mut rest = None;
+                for property in node["properties"].as_array().into_iter().flatten() {
+                    if property["type"] == "RestElement" {
+                        rest = Some(Box::new(self.pattern(&property["argument"])));
+                    } else if property["computed"] == true {
+                        let key = Key::Computed(self.expr(&property["key"]));
+                        fields.push((key, self.pattern(&property["value"])));
+                    } else {
+                        let key = Key::Named(self.key(&property["key"]));
+                        fields.push((key, self.pattern(&property["value"])));
+                    }
+                }
+                Pattern::Object(fields, rest)
+            }
             // A parameter with a type and nothing else is its name.
             Some("TSParameterProperty") => self.pattern(&node["parameter"]),
             _ => {
@@ -428,8 +438,7 @@ impl Lowering<'_> {
                         if property["type"] == "SpreadElement" {
                             Field::Spread(self.expr(&property["argument"]))
                         } else if property["computed"] == true {
-                            let unread = self.no(property, "a key that is computed");
-                            Field::Spread(unread)
+                            Field::Computed(self.expr(&property["key"]), self.expr(&property["value"]))
                         } else {
                             let key = self.key(&property["key"]);
                             Field::One(key, self.expr(&property["value"]))

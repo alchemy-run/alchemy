@@ -59,6 +59,9 @@ struct State {
     timers: Vec<(Sym, Value)>,
     /// Each key of each view the engine folds, with what it holds.
     views: Vec<(Sym, Arc<str>, Value)>,
+    /// What each projection was given that the instances do not show: under a key, an event
+    /// and its source's state.
+    fed: Vec<(Sym, Arc<str>, Value, Value)>,
 }
 
 struct Node {
@@ -312,13 +315,9 @@ fn decided(
 }
 
 /// Queue each policy that reacts to an event: behind what was already waiting.
-fn react(model: &Model, state: &mut State, from: Sym, id: &Arc<str>, event: &Value, held: Option<&Value>) {
+fn react(model: &Model, state: &mut State, from: Sym, source: &Value, event: &Value, held: Option<&Value>) {
     let names = &model.program.names;
     let Value::Obj(recorded) = event else { return };
-    let source = object(vec![
-        (names.find("aggregate").unwrap(), Value::str(names.text(from))),
-        (model.program.id, Value::Str(id.clone())),
-    ]);
     for (by, policy) in model.policies.iter().enumerate() {
         if policy.from != from
             || matches!(policy.handler, Value::Undef)
@@ -388,47 +387,236 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
     instance.state = next;
     Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
 
+    let source = reference(model, Some(aggregate), id);
     for event in events {
-        react(model, state, aggregate, id, event, None);
-        // Each view that reads the aggregate folds the event into the key of this instance,
-        // and what it emits is reacted to as an event is.
-        for view in model.views.iter().filter(|view| view.of == aggregate) {
-            let Some(tag) = tag_of(event) else { continue };
-            let Some(evolve) = view.evolve.get(tag) else {
-                continue;
-            };
-            let slot = state
-                .views
-                .iter()
-                .position(|(of, key, _)| *of == view.name && key == id);
-            let before = slot
-                .map(|at| state.views[at].2.clone())
-                .unwrap_or_else(|| view.initial.clone());
-            let after = program.call(
-                evolve,
-                vec![before.clone(), event.clone(), clock(model, "at")],
-                0,
-                &mut None,
-            )?;
-            match slot {
-                Some(at) => state.views[at].2 = after.clone(),
-                None => {
-                    let at = state
-                        .views
-                        .binary_search_by(|(of, key, _)| (*of, &**key).cmp(&(view.name, &**id)))
-                        .unwrap_or_else(|at| at);
-                    state.views.insert(at, (view.name, id.clone(), after.clone()));
+        react(model, state, aggregate, &source, event, None);
+        deliver(model, state, aggregate, &source, &Value::Undef, event)?;
+    }
+    Ok(())
+}
+
+/// One instance, addressed: an aggregate's by its name and id, or the value that keys it.
+fn reference(model: &Model, aggregate: Option<Sym>, id: &Arc<str>) -> Value {
+    let names = &model.program.names;
+    match aggregate {
+        Some(aggregate) => object(vec![
+            (
+                names.find("aggregate").unwrap(),
+                Value::str(names.text(aggregate)),
+            ),
+            (model.program.id, Value::Str(id.clone())),
+        ]),
+        None => Value::Str(id.clone()),
+    }
+}
+
+/// The id a route gives: of the instance it addresses, or the value that is the key.
+fn id_of(model: &Model, made: &Value) -> Option<Arc<str>> {
+    match made {
+        Value::Str(id) => Some(id.clone()),
+        Value::Obj(obj) => match obj.get(model.program.id) {
+            Some(Value::Str(id)) => Some(id.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A handler for an input: by its tag or its source's name, and by route where it has routes.
+fn pick(handlers: &Obj, tag: Sym, origin: Sym, route: Option<Sym>) -> Option<&Value> {
+    match handlers.get(tag).or_else(|| handlers.get(origin))? {
+        Value::Obj(routes) => routes.get(route?),
+        Value::Undef => None,
+        handler => Some(handler),
+    }
+}
+
+/// The keys an input goes to, as the kernel routes it: each with the route that sent it there.
+#[allow(clippy::too_many_arguments)]
+fn routes(
+    model: &Model,
+    key_of: &Obj,
+    own: &[Sym],
+    tag: Sym,
+    origin: Sym,
+    source: &Value,
+    routing: &Value,
+) -> Res<Vec<(Option<Sym>, Arc<str>)>> {
+    let program = &model.program;
+    let mut made = Vec::new();
+    match key_of.get(tag).or_else(|| key_of.get(origin)) {
+        Some(Value::Obj(named)) => {
+            for (route, to) in &named.fields {
+                let given = program.call(to, vec![routing.clone()], 0, &mut None)?;
+                if let Some(id) = id_of(model, &given) {
+                    made.push((Some(*route), id));
                 }
             }
-            if let Some(emit) = view.emit.get(tag) {
-                let change = object(vec![
-                    (names.find("before").unwrap(), before),
-                    (names.find("after").unwrap(), after.clone()),
-                ]);
-                let emitted = program.call(emit, vec![event.clone(), change], 0, &mut None)?;
-                if matches!(emitted, Value::Obj(_)) {
-                    react(model, state, view.name, id, &emitted, Some(&after));
+        }
+        Some(to) if !matches!(to, Value::Undef) => {
+            let given = program.call(to, vec![routing.clone()], 0, &mut None)?;
+            if let Some(id) = id_of(model, &given) {
+                made.push((None, id));
+            }
+        }
+        // The source is the key: an input goes to the key of the instance it came from.
+        _ => {
+            if own.contains(&origin) {
+                if let Some(id) = id_of(model, source) {
+                    made.push((None, id));
                 }
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// Give an event to each view and projection that reads its source, as the kernel does:
+/// route it to its keys, and for each `evolve`, then `emit` with the state before and after.
+/// What a view emits is reacted to, and read by the views that read it.
+fn deliver(
+    model: &Model,
+    state: &mut State,
+    origin: Sym,
+    source: &Value,
+    held: &Value,
+    event: &Value,
+) -> Res<()> {
+    let program = &model.program;
+    let names = &program.names;
+    let Value::Obj(recorded) = event else {
+        return Ok(());
+    };
+    let Some(tag) = program.tag_of(event).and_then(|tag| names.find(&tag)) else {
+        return Ok(());
+    };
+    let reads = |from: &[Sym]| from.contains(&origin);
+    if !model.views.iter().any(|view| reads(&view.from))
+        && !model
+            .projections
+            .iter()
+            .any(|projection| !projection.plain && reads(&projection.from))
+    {
+        return Ok(());
+    }
+    let at = Value::Num(NOW);
+    let envelope = object(vec![
+        (
+            program.id,
+            id_of(model, source).map(Value::Str).unwrap_or(Value::Undef),
+        ),
+        (names.find("at").unwrap(), at.clone()),
+    ]);
+    let (key_name, source_name, state_name, envelope_name, event_name) = (
+        names.find("key").unwrap(),
+        names.find("source").unwrap(),
+        names.find("state").unwrap(),
+        names.find("envelope").unwrap(),
+        names.find("event").unwrap(),
+    );
+    let routing = object(vec![
+        (event_name, event.clone()),
+        (source_name, source.clone()),
+        (state_name, held.clone()),
+        (envelope_name, envelope.clone()),
+    ]);
+    for projection in model
+        .projections
+        .iter()
+        .filter(|one| !one.plain && reads(&one.from))
+    {
+        if !recorded.class.is_some_and(|class| projection.on.contains(&class)) {
+            continue;
+        }
+        for (_, key) in routes(
+            model,
+            &projection.key_of,
+            &projection.own,
+            tag,
+            origin,
+            source,
+            &routing,
+        )? {
+            let at = state
+                .fed
+                .partition_point(|(name, under, ..)| (*name, &**under) <= (projection.name, &*key));
+            state
+                .fed
+                .insert(at, (projection.name, key, event.clone(), held.clone()));
+        }
+    }
+    for view in model.views.iter().filter(|view| reads(&view.from)) {
+        let declares = view.declared.as_ref().is_some_and(|tags| tags.contains(&tag));
+        let named = |handlers: &Obj| handlers.get(tag).or_else(|| handlers.get(origin)).is_some();
+        if !(named(&view.evolve) || named(&view.emit) || declares) {
+            continue;
+        }
+        for (route, key) in routes(model, &view.key_of, &view.own, tag, origin, source, &routing)? {
+            let keyed = reference(model, view.key, &key);
+            let context = |more: Vec<(Sym, Value)>| {
+                let mut fields = vec![
+                    (key_name, keyed.clone()),
+                    (source_name, source.clone()),
+                    (state_name, held.clone()),
+                    (envelope_name, envelope.clone()),
+                    (names.find("at").unwrap(), at.clone()),
+                ];
+                fields.extend(more);
+                object(fields)
+            };
+            let place = state
+                .views
+                .binary_search_by(|(of, under, _)| (*of, &**under).cmp(&(view.name, &*key)));
+            let current = place.ok().map(|at| state.views[at].2.clone());
+            let before = match (&current, view.stateful) {
+                (_, false) => Value::Null,
+                (Some(current), _) => current.clone(),
+                (None, _) => view.initial.clone(),
+            };
+            let evolve = if view.stateful {
+                pick(&view.evolve, tag, origin, route)
+            } else {
+                None
+            };
+            let mut after = current;
+            if let Some(evolve) = evolve {
+                let made = program.call(
+                    evolve,
+                    vec![before.clone(), event.clone(), context(Vec::new())],
+                    0,
+                    &mut None,
+                )?;
+                // A view that gives nothing back for a key no longer holds it.
+                after = (!matches!(made, Value::Null | Value::Undef)).then_some(made);
+                match (place, &after) {
+                    (Ok(at), Some(next)) => state.views[at].2 = next.clone(),
+                    (Ok(at), None) => {
+                        state.views.remove(at);
+                    }
+                    (Err(at), Some(next)) => state.views.insert(at, (view.name, key.clone(), next.clone())),
+                    (Err(_), None) => {}
+                }
+            }
+            let now = after.clone().unwrap_or(Value::Null);
+            let emitted: Vec<Value> = match (&view.declared, pick(&view.emit, tag, origin, route)) {
+                // It declares no events: it emits each one it folds, unchanged.
+                (None, _) => evolve.map(|_| event.clone()).into_iter().collect(),
+                (Some(_), Some(emit)) => {
+                    let given = context(vec![
+                        (names.find("before").unwrap(), before),
+                        (names.find("after").unwrap(), now.clone()),
+                    ]);
+                    match program.call(emit, vec![event.clone(), given], 0, &mut None)? {
+                        Value::Arr(several) => several.to_vec(),
+                        one => vec![one],
+                    }
+                }
+                (Some(_), None) if declares => vec![event.clone()],
+                (Some(_), None) => Vec::new(),
+            };
+            for out in emitted.iter().filter(|out| !matches!(out, Value::Undef)) {
+                react(model, state, view.name, &keyed, out, Some(&now));
+                deliver(model, state, view.name, &keyed, &now, out)?;
             }
         }
     }
@@ -647,7 +835,22 @@ fn world(model: &Model, state: &State) -> Value {
             .collect();
         fields.push((view.name, Value::Arr(Arc::new(keys))));
     }
-    for projection in &model.projections {
+    for projection in model.projections.iter().filter(|one| !one.plain) {
+        let rows = state
+            .fed
+            .iter()
+            .filter(|(name, ..)| *name == projection.name)
+            .map(|(_, key, given, with)| {
+                object(vec![
+                    (id, Value::Str(key.clone())),
+                    (event, given.clone()),
+                    (held, with.clone()),
+                ])
+            })
+            .collect();
+        fields.push((projection.name, Value::Arr(Arc::new(rows))));
+    }
+    for projection in model.projections.iter().filter(|one| one.plain) {
         let rows = state
             .instances
             .iter()
