@@ -1055,6 +1055,14 @@ const ID_KEY = "bf:id";
 const REGISTER_JOB = "bf-register";
 
 /**
+ * How long after its first commit an instance lists itself. Its outbox drain is
+ * due at the commit: due later, the listing runs after it, so a new instance
+ * hands its first events on without waiting for the directory to link new
+ * nodes up to its root (due jobs run in order of when they are due).
+ */
+const REGISTER_AFTER_MS = 1;
+
+/**
  * List an instance in the directory, so every instance with an event can be
  * reached when a consumer is added later.
  */
@@ -1079,7 +1087,7 @@ const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
   const state = yield* ObjectState;
   if (yield* state.storage.get<boolean>("registered")) return;
   yield* state.storage.put({ [ID_KEY]: id });
-  yield* jobs.schedule(REGISTER_JOB, 0);
+  yield* jobs.schedule(REGISTER_JOB, REGISTER_AFTER_MS);
 });
 
 /**
@@ -1474,8 +1482,6 @@ const aggregateObject = Effect.fn(function* (
       result.events.map((event) => [`event:${pad(event.envelope.seq)}`, event]),
     );
     yield* state.storage.put("meta", { state: result.state, version: result.version });
-    // Listed in the directory after the call returns, not before it commits.
-    yield* listAfterCommit(runtime.jobs, id);
     // Live to caught-up consumers; through the backfill to lagging ones.
     const live = yield* Backfill.routeCommit(
       sourceFor(id),
@@ -1487,6 +1493,9 @@ const aggregateObject = Effect.fn(function* (
     );
     yield* state.storage.put("routed", live.routed);
     yield* outbox.stage(live.send);
+    // Listed in the directory after the call returns, not before it commits, and
+    // after the outbox drain staged here: due later, it runs after it.
+    yield* listAfterCommit(runtime.jobs, id);
   });
 
   // ------------------------------------------------ rewrites
@@ -3251,16 +3260,26 @@ const projectionObject = Effect.fn(function* (
   });
   // This key as a backfill consumer: it buffers and merges history in order.
   let consumer: Backfill.Consumer | undefined;
-  const runtime = yield* backfillRuntime(random, (id) =>
-    id.startsWith("bf-scan:")
-      ? scannerFor().run(id)
-      : id.startsWith("drive:")
-        ? runFor().run(id)
-        : Effect.flatMap(state.storage.get<string>(ID_KEY), (key) =>
-            key !== undefined && id.startsWith("bf-merge:")
-              ? consumerFor(key).merge(id.slice("bf-merge:".length))
-              : Effect.void,
-          ),
+  const runtime = yield* backfillRuntime(
+    random,
+    (id): Effect.Effect<void, never, ObjectState | RuntimeContext> =>
+      id.startsWith("bf-scan:")
+        ? scannerFor().run(id)
+        : id.startsWith("drive:")
+          ? runFor().run(id)
+          : Effect.flatMap(state.storage.get<string>(ID_KEY), (key) =>
+              key === undefined
+                ? Effect.void
+                : id === REGISTER_JOB
+                  ? keep(key).pipe(
+                      Effect.catchCause(() =>
+                        runtime.jobs.schedule(REGISTER_JOB, REGISTER_RETRY_MS),
+                      ),
+                    )
+                  : id.startsWith("bf-merge:")
+                    ? consumerFor(key).merge(id.slice("bf-merge:".length))
+                    : Effect.void,
+            ),
   );
   // An object of this class named for a source instance scans it (see `scannerName`).
   let scanner: Backfill.Scanner | undefined;
@@ -3289,22 +3308,22 @@ const projectionObject = Effect.fn(function* (
         ),
       after: runtime.provide(Effect.flatMap(Clock.currentTimeMillis, handOn)),
     }));
-  // Listed before its first write.
+  // Listed before the backfill writes its first entry, or by its job after a live one.
   const keep = (key: string) =>
     ensureRegistered(net, { source: registryName("Projection", kit.name), id: key });
   return {
     receive: (key: string, delivery: Delivery) =>
       reportDefects(
         Effect.gen(function* () {
-          yield* keep(key);
           // A rewrite's revisions are taken apart from the key's other inputs.
-          if (
-            delivery.revision === undefined &&
-            !(yield* consumerFor(key).admit(target, [delivery]))
-          ) {
-            return;
-          }
-          yield* exclusively(state.storage.transaction(intake(key, delivery)));
+          const admitted =
+            delivery.revision !== undefined || (yield* consumerFor(key).admit(target, [delivery]));
+          // Listed in the directory after the call returns, not before its first
+          // write, and after the drain that write arms: due later, it runs after it.
+          const list = listAfterCommit(runtime.jobs, key);
+          yield* admitted
+            ? exclusively(state.storage.transaction(Effect.andThen(intake(key, delivery), list)))
+            : list;
         }),
       ),
     checkpoints: (sources?: ReadonlyArray<string>) => reportDefects(checkpointsOf(sources)),
@@ -3331,9 +3350,22 @@ const projectionObject = Effect.fn(function* (
 /** Where a stream key indexes the entries it appended for one source event. */
 const fromPrefix = (source: string, seq: number) => `from:${source}|${pad(seq)}:`;
 
-const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network) {
+const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network, random: Random) {
   const state = yield* ObjectState;
   const expiry = yield* makeExpiry;
+  const ref = (key: string) => ({ source: registryName("Stream", kit.name), id: key });
+  // Its only job lists the key in the directory, after its first append.
+  const runtime: { readonly jobs: Backfill.Jobs } = yield* backfillRuntime(random, (id) =>
+    id === REGISTER_JOB
+      ? Effect.flatMap(state.storage.get<string>(ID_KEY), (key) =>
+          key === undefined
+            ? Effect.void
+            : ensureRegistered(net, ref(key)).pipe(
+                Effect.catchCause(() => runtime.jobs.schedule(REGISTER_JOB, REGISTER_RETRY_MS)),
+              ),
+        )
+      : Effect.void,
+  );
   const readMeta = state.storage
     .get<StreamMeta>("meta")
     .pipe(Effect.map((meta) => meta ?? emptyStreamMeta));
@@ -3350,13 +3382,14 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network)
   return {
     append: (key: string, write: StreamWrite) =>
       Effect.gen(function* () {
-        // Listed before its first write.
-        yield* ensureRegistered(net, { source: registryName("Stream", kit.name), id: key });
         const before = yield* readMeta;
         const { meta, appends } = admitStreamWrite(before, write);
+        // Listed in the directory after the call returns, not before its first write.
+        const list = listAfterCommit(runtime.jobs, key);
         if (!appends) {
           // A rebuilt writer's first write still starts its generation.
-          if (meta !== before) yield* state.storage.put("meta", meta);
+          if (meta !== before)
+            yield* state.storage.transaction(Effect.andThen(state.storage.put("meta", meta), list));
           return;
         }
         const added: Array<StreamEntry> = write.events.map((event, index) => {
@@ -3385,6 +3418,7 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network)
             }
             if (added.length > 0) yield* putRows(state.storage, Object.entries(rows));
             yield* state.storage.put("meta", next);
+            yield* list;
           }),
         );
         if (added.length === 0) return;
@@ -4153,7 +4187,7 @@ export const makePlatform = <R>(
               Effect.gen(function* () {
                 const namespace = yield* object(
                   `${stream.streamName}Stream`,
-                  streamObject(kit, net),
+                  streamObject(kit, net, random),
                 );
                 const read = (key: string) =>
                   unwrapDefects<StreamMeta>(namespace.getByName(key).read());

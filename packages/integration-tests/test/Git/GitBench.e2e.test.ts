@@ -30,12 +30,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { makeTestStack, TEST_SECRET } from "./fixtures/stack.ts";
+import { makeReach } from "./fixtures/reach.ts";
+import { makeTestStack, testProviders, TEST_SECRET } from "./fixtures/stack.ts";
 import { verifyPackResponse } from "./harness/pack.ts";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-});
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: testProviders() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -71,6 +70,7 @@ const sh = Effect.fn(function* (cwd: string, script: string) {
   const handle = yield* ChildProcess.make("sh", ["-ec", script], {
     cwd,
     env: {
+      ...(yield* reach.env),
       GIT_TERMINAL_PROMPT: "0",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
@@ -148,7 +148,7 @@ const freshRepo = Effect.fn(function* (
       times: 3,
     }),
   );
-  const parsed = new URL(url);
+  const parsed = yield* reach.parsed;
   return {
     admin,
     token: TEST_SECRET,
@@ -195,6 +195,8 @@ const stack = beforeAll(
     ),
     logLevel,
   ),
+  // A Fly Service gateway builds an image: about two minutes when new.
+  { timeout: 600_000 },
 );
 
 afterAll(
@@ -205,6 +207,8 @@ afterAll(
   }),
 );
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
+// Hoisted: the helpers above read it when a test runs.
+const reach = makeReach(stack);
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Bottleneck 1 — closure computation / clone bandwidth on deep history
@@ -1123,7 +1127,7 @@ test.skipIf(skipBench)(
     );
 
     // and a real git clone with NO credentials still works
-    const parsed = new URL(url);
+    const parsed = yield* reach.parsed;
     yield* mustSh(
       tmp,
       `rm -rf anon && git clone -q '${parsed.protocol}//${parsed.host}/bench/pubread.git' anon && cd anon && git fsck --strict`,
@@ -1225,6 +1229,153 @@ test.skipIf(skipBench)(
   }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "live"],
+    timeout: 900_000,
+  },
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A sandbox gateway's proxy in front of the host — the same `git` commands,
+// straight to the host and through the gateway, in one run
+// ═══════════════════════════════════════════════════════════════════════════
+
+test.skipIf(skipBench || !process.env.GIT_TEST_GATEWAY)(
+  "bench: through a sandbox gateway vs direct — large push and clone, clone storms",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const tmp = yield* tempDir;
+    const host = new URL(url);
+    const direct = (name: string) =>
+      `${host.protocol}//x:${TEST_SECRET}@${host.host}/bench/${name}.git`;
+
+    // One repo per path, so neither push finds the other's objects there.
+    yield* freshRepo(url, "bench", "gw-direct");
+    const repos = {
+      direct: direct("gw-direct"),
+      gateway: (yield* freshRepo(url, "bench", "gw-via")).remote,
+    };
+
+    // The large-clone bench's source: this monorepo, depth-1, as one root
+    // commit. Tens of MiB in tens of thousands of objects.
+    const root = (yield* mustSh(process.cwd(), `git rev-parse --show-toplevel`)).stdout;
+    const mib =
+      Number(
+        (yield* mustSh(
+          tmp,
+          `
+        git clone -q --depth 1 "file://${root}" seed
+        cd seed && rm -rf .git && git init -q -b main && git add -A
+        git -c gc.auto=0 commit -q -m "alchemy snapshot" && git -c gc.auto=0 repack -q -a -d
+        du -sk .git/objects/pack | cut -f1
+        `,
+        )).stdout
+          .split("\n")
+          .at(-1),
+      ) / 1024;
+    const rate = (ms: number) =>
+      `${(ms / 1000).toFixed(2)}s (${((mib * 1000) / ms).toFixed(1)} MiB/s of ${mib.toFixed(0)} MiB)`;
+    for (const [path, remote] of Object.entries(repos)) {
+      yield* measure(
+        `large push — ${path}`,
+        mustSh(tmp, `cd seed && git push -q '${remote}' main`),
+        (_, ms) => rate(ms),
+      );
+    }
+    for (const round of [1, 2]) {
+      for (const [path, remote] of Object.entries(repos)) {
+        yield* measure(
+          `large clone, round ${round} — ${path}`,
+          mustSh(
+            tmp,
+            `rm -rf big-${path} && git clone -q '${remote}' big-${path} && cd big-${path} && git fsck --strict && test "$(git rev-parse HEAD)" = "$(git -C ../seed rev-parse HEAD)"`,
+          ),
+          (_, ms) => rate(ms),
+        );
+      }
+    }
+
+    // The same pack as one raw request, so the host's time to its first
+    // byte and the transfer after it are told apart; then four at once, to
+    // tell a limit on each response from one on the path.
+    const fetchPack = (remote: string) => `
+      printf '0032want %s\\n00000009done\\n' "$(git -C seed rev-parse HEAD)" > want.bin
+      curl -sS -o /dev/null --data-binary @want.bin \\
+        -H 'content-type: application/x-git-upload-pack-request' \\
+        \${GIT_CONFIG_VALUE_0:+-H "$GIT_CONFIG_VALUE_0"} \\
+        -w '%{http_code} %{time_starttransfer} %{time_total} %{size_download}\\n' \\
+        '${remote}/git-upload-pack'`;
+    const transfer = (line: string) => {
+      const [status, first, total, bytes] = line.trim().split(" ").map(Number) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      const size = bytes / 1024 / 1024;
+      return `${status}: first byte ${first.toFixed(2)}s, then ${size.toFixed(0)} MiB in ${(total - first).toFixed(2)}s (${(size / (total - first)).toFixed(1)} MiB/s)`;
+    };
+    for (const [path, remote] of Object.entries(repos)) {
+      yield* measure(`pack, one request — ${path}`, mustSh(tmp, fetchPack(remote)), (result) =>
+        transfer(result.stdout),
+      );
+      yield* measure(
+        `pack, four requests at once — ${path}`,
+        mustSh(tmp, `for i in 1 2 3 4; do (${fetchPack(remote)}) & done; wait`),
+        (result) => result.stdout.trim().split("\n").map(transfer).join(" | "),
+      );
+    }
+
+    // A reader slower than the host, so the response outlasts a gateway
+    // host's default request timeout (a Lambda Web Function's is 30
+    // seconds, and it ends the body there without an error). The pack must
+    // still arrive whole.
+    yield* measure(
+      "pack, read at 1 MiB/s — gateway",
+      mustSh(
+        tmp,
+        `
+        ${fetchPack(repos.gateway).replace("-o /dev/null", "-o slow.bin --limit-rate 1M")}
+        git init -q slow && tail -c +9 slow.bin | git -C slow index-pack --stdin >/dev/null
+        `,
+      ),
+      (result) => transfer(result.stdout),
+    );
+
+    // Small clones in parallel, three rounds each: the first round through
+    // the gateway includes any instances it has to start.
+    const small = {
+      gateway: (yield* freshRepo(url, "bench", "gw-storm")).remote,
+      direct: direct("gw-storm"),
+    };
+    yield* mustSh(
+      tmp,
+      `
+      git -c init.defaultBranch=main init -q small && cd small
+      head -c 262144 /dev/urandom > blob.bin
+      git add -A && git commit -q -m small && git push -q '${small.direct}' main
+      `,
+    );
+    for (const clones of [8, 32]) {
+      for (const round of [1, 2, 3]) {
+        for (const [path, remote] of Object.entries(small)) {
+          yield* measure(
+            `${clones} concurrent clones, round ${round} — ${path}`,
+            mustSh(
+              tmp,
+              `
+              rm -rf storm && mkdir storm && cd storm
+              pids=""
+              for i in $(seq 1 ${clones}); do git clone -q '${remote}' "c$i" & pids="$pids $!"; done
+              for pid in $pids; do wait $pid; done
+              `,
+            ),
+            (_, ms) => `${(ms / 1000).toFixed(2)}s (${((clones * 1000) / ms).toFixed(1)}/s)`,
+          );
+        }
+      }
+    }
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:aws", "provider:aws:lambda", "live"],
     timeout: 900_000,
   },
 );
