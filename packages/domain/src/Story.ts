@@ -1082,7 +1082,7 @@ interface StoryOptions<Policies, LE, LR, Systems, Provided = never, Hosted = nev
    * ```typescript
    * const story = Story.make(Board, {
    *   layer: IssueWorkLive,
-   *   host: (board) => AI.layerInMemory(TriagePlayed.pipe(Layer.provide(board))),
+   *   host: (board) => AI.MemorySessions(TriagePlayed.pipe(Layer.provide(board))),
    * });
    * ```
    */

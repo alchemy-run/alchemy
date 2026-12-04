@@ -212,7 +212,8 @@ export interface DevWatchSpec<Props, Attrs> {
    * The watch loop, forked (detached, in the provider scope) after every
    * successful reconcile that changes the watch config. Runs with the floci
    * override services provided; failures are logged, never propagated. A
-   * spec with nothing to watch for a given props shape simply returns.
+   * loop that ends counts as dead (the next plan updates and restarts it), so
+   * a spec with nothing to watch for a given props shape must never end.
    */
   readonly startWatch: (ctx: DevWatchContext<Props, Attrs>) => Effect.Effect<void, any, any>;
 }
@@ -338,7 +339,9 @@ export const makeDevWatchProvider = <
         if (
           existing !== undefined &&
           existing.configHash === configHash &&
-          existing.instanceId === input.instanceId
+          existing.instanceId === input.instanceId &&
+          // A finished loop is dead: fall through and fork a new one.
+          (existing.fiber === undefined || existing.fiber.pollUnsafe() === undefined)
         ) {
           // Same watcher keeps running — just refresh the re-run input.
           existing.lastInput = input;

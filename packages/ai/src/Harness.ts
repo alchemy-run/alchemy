@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { AnyModel } from "./Model.ts";
+import type { SandboxGrantEnv } from "./Sandbox.ts";
 import type { HistoryOptions, SessionEvent, SessionPage } from "./Session.ts";
 
 export {
@@ -127,7 +128,26 @@ export interface Registration {
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
   readonly context: Context.Context<never>;
+  /** What the sandbox of each of the process's sessions is given. */
+  readonly sandbox?: SessionGrants;
 }
+
+/**
+ * What the sandboxes of some sessions are given: those whose name starts
+ * with `sessions` (a process's name and `/`). Known from the process alone,
+ * so a session that resumes after its host was evicted has it too.
+ */
+export interface SessionGrants {
+  readonly sessions: string;
+  readonly grants: ReadonlyArray<SandboxGrantEnv>;
+}
+
+/** The grants of the session with this name. */
+export const grantsOf = (
+  all: ReadonlyArray<SessionGrants>,
+  session: string,
+): ReadonlyArray<SandboxGrantEnv> =>
+  all.flatMap((each) => (session.startsWith(each.sessions) ? each.grants : []));
 
 /**
  * The coding agent that runs processes. A process never names one: provide
@@ -165,6 +185,8 @@ export class Harness extends Context.Service<
 export interface EngineOptions {
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
+  /** What each process's sessions give their sandbox. */
+  readonly grants: ReadonlyArray<SessionGrants>;
 }
 
 const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(items)];
@@ -199,6 +221,9 @@ export const makeHarness = <R>(
         const built = yield* make({
           models: unique(registrations.flatMap((each) => each.models)),
           tools: unique(registrations.flatMap((each) => each.tools)),
+          grants: registrations.flatMap((each) =>
+            each.sandbox === undefined ? [] : [each.sandbox],
+          ),
         }).pipe(
           Effect.provideContext(
             Context.add(context, InstanceSetup, { add: (effect) => void pending.push(effect) }),

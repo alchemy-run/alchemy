@@ -8,6 +8,7 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import type { SqlClient } from "effect/sql/SqlClient";
 import type { HostedEntity } from "./Entity.ts";
 
 export { type GatewayTarget, makeNamespace } from "./internal/Gateway.ts";
@@ -66,6 +67,31 @@ export class InstanceStorage extends Context.Service<
     transaction<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
   }
 >()("Cluster.InstanceStorage") {}
+
+/**
+ * The database behind an entity instance's storage, for platforms that keep
+ * their own tables beside its key-value storage (a Pi harness's
+ * conversations). On `ClusterCloudflare.DurableObjectPool` it is the
+ * instance's Durable Object, whose SQLite is the instance's alone. On other
+ * pools it is the cluster's Postgres, shared by every instance: each row
+ * names its `object`, and a transaction takes the object's lock
+ * (`pg_advisory_xact_lock(hashtextextended(object, 0))`) as the instance's
+ * storage does.
+ */
+export class InstanceDatabase extends Context.Service<
+  InstanceDatabase,
+  | {
+      readonly kind: "durable-object";
+      /** The Durable Object's own `DurableObjectStorage`. */
+      readonly storage: unknown;
+    }
+  | {
+      readonly kind: "postgres";
+      readonly sql: SqlClient;
+      /** The instance's name in the rows it shares the tables with. */
+      readonly object: string;
+    }
+>()("Cluster.InstanceDatabase") {}
 
 /**
  * The header a call carries the id of a WebSocket under, when a caller
