@@ -457,6 +457,7 @@ export default defineConfig({
                 { label: "Doppler", link: "/environments/doppler" },
                 { label: "Infisical", link: "/environments/infisical" },
                 { label: "1Password", link: "/environments/1password" },
+                { label: "Bitwarden", link: "/environments/bitwarden" },
                 {
                   label: "Local development",
                   link: "/environments/local-development",

@@ -1,0 +1,93 @@
+---
+title: Bitwarden
+description: Read selected Bitwarden Password Manager and Vaultwarden item fields into Effect Config.
+---
+
+> Clanked by Sol 6.2
+
+`@alchemy.run/bitwarden` reads selected Password Manager item fields into
+[Effect Config](/environments/secrets) through the Bitwarden CLI. It supports
+Bitwarden Cloud, self-hosted Bitwarden, and
+[Vaultwarden](https://github.com/dani-garcia/vaultwarden).
+
+```sh
+pnpm add @alchemy.run/bitwarden
+```
+
+## Select a vault and unlock it
+
+Install the [Bitwarden CLI](https://bitwarden.com/help/cli/) version
+[2026.8.0](https://github.com/bitwarden/clients/releases/tag/cli-v2026.8.0)
+or later. On Windows, put the native `bw.exe` on `PATH`.
+
+The CLI uses the configured account and server. For a self-hosted Bitwarden or
+Vaultwarden instance, set the server URL in the CLI profile before logging in.
+Use a Vaultwarden release compatible with your CLI version.
+
+```sh
+bw config server https://vault.example.com
+```
+
+Set `BITWARDENCLI_APPDATA_DIR` before configuring the CLI if you need separate
+profiles for different vaults. Use the same profile when you unlock and run Alchemy.
+
+Log in with `bw login` if needed. In Bash or Zsh, export the unlock session into
+the shell that runs Alchemy.
+
+```sh
+export BW_SESSION="$(bw unlock --raw)"
+```
+
+Alchemy uses the exported session and the CLI's local vault cache. Run
+`bw sync` in the same profile when the cache needs fresh values. In CI, prepare
+the CLI profile and an unlocked session before running Alchemy.
+
+## Load item fields
+
+Each reference maps a config key to an item UUID and field. The supported
+fields are `username`, `password`, `notes`, and `{ custom: "field name" }`.
+Match custom field names exactly. Text and hidden fields are supported.
+
+```typescript
+import * as Bitwarden from "@alchemy.run/bitwarden";
+import * as Alchemy from "alchemy";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.empty,
+    state: Alchemy.localState(),
+    secrets: [
+      Bitwarden.SecretReferences(({ stage }) => ({
+        references: {
+          DATABASE_PASSWORD: {
+            itemId:
+              stage === "prod"
+                ? "1fe77eb8-9229-4260-8428-c3a6cad03fd2"
+                : "a25fb201-d573-4050-99c3-4a99b843965e",
+            field: "password",
+          },
+          API_TOKEN: {
+            itemId: "39d17633-5133-4005-aed3-3486075e7864",
+            field: { custom: "api-token" },
+          },
+        },
+      })),
+    ],
+  },
+  Effect.gen(function* () {
+    const databasePassword = yield* Config.Redacted("DATABASE_PASSWORD");
+    const apiToken = yield* Config.Redacted("API_TOKEN");
+    // Use these values to configure your resources.
+    return {};
+  }),
+);
+```
+
+Alchemy reads each distinct item once per stack load. Empty strings remain
+available in Config. A failed read stops the whole load, and its error names
+the affected config key. Debug logs show the loaded keys. See
+[Secret providers](/environments/secret-providers) for source precedence.
