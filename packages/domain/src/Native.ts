@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
  * report back. Nothing passes between the two while it runs.
  */
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
@@ -36,6 +37,14 @@ export interface Scope {
    * a field that names a transfer needs one id where an account needs two.
    */
   readonly fields?: Readonly<Record<string, ReadonlyArray<unknown>>>;
+  /**
+   * The times a command can be handled at, each a duration after the first,
+   * in order. A sequence starts at the first, and moves on to each in turn at
+   * any point: between two commands, or between two things a reaction does.
+   * A model that never reads the time is searched at one.
+   * @default ["0 millis", "1 day"]
+   */
+  readonly times?: ReadonlyArray<Duration.Input>;
 }
 
 export interface Options {
@@ -229,6 +238,7 @@ export const request = (model: Model.Any, options: Options) => {
     ids: options.scope?.ids ?? ["a", "b"],
     numbers: options.scope?.numbers ?? [0, 1, 2],
     fields: options.scope?.fields ?? {},
+    times: options.scope?.times ?? ["0 millis", "1 day"],
   };
   const callers = new Set(
     options.apis.flatMap((api) =>
@@ -305,6 +315,7 @@ export const request = (model: Model.Any, options: Options) => {
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
     ...(options.faults === undefined ? {} : { faults: options.faults }),
+    times: scope.times.map((time) => Duration.toMillis(Duration.fromInputUnsafe(time))),
     ...(options.contexts === undefined ? {} : { contexts: options.contexts }),
     aggregates: definitions.aggregates.map((aggregate) => ({
       name: aggregate.aggregateName,

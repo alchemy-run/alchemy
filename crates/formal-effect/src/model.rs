@@ -47,6 +47,10 @@ pub struct Request {
     /// The ways delivery goes wrong that every sequence is run with.
     #[serde(default)]
     pub faults: Faults,
+    /// The times a command can be handled at, each in milliseconds after the first, in
+    /// order: a sequence starts at the first and moves on to each in turn, at any point.
+    #[serde(default = "a_day")]
+    pub times: Vec<f64>,
     /// Which engine to run: the fastest that can run the model, left out.
     pub engine: Option<String>,
 }
@@ -106,6 +110,11 @@ pub struct ViewRequest {
 
 fn yes() -> bool {
     true
+}
+
+/// Now, and a day from now: what a rule of a day turns on.
+fn a_day() -> Vec<f64> {
+    vec![0.0, 86_400_000.0]
 }
 
 #[derive(Deserialize)]
@@ -254,6 +263,8 @@ pub struct Model {
     pub depth: u32,
     pub limit: usize,
     pub faults: Faults,
+    /// The times a command can be handled at: one where nothing in the model reads the time.
+    pub times: Vec<f64>,
 }
 
 /// How one rule stands once an engine has run.
@@ -327,6 +338,29 @@ fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Resu
             })
             .collect(),
     })
+}
+
+/// Whether a handler can read the time it runs at: it takes what carries it, which is
+/// its parameter at `from`. One that takes its context apart and leaves the time out cannot.
+fn timed(program: &Program, handler: &Value, from: usize) -> bool {
+    match handler {
+        Value::Fn(closure) => match closure.function.params.get(from) {
+            None => false,
+            Some(Pattern::Object(fields, rest)) => {
+                rest.is_some()
+                    || fields.iter().any(|(key, _)| match key {
+                        Key::Named(key) => matches!(program.names.text(*key), "now" | "at" | "envelope"),
+                        Key::Computed(_) => true,
+                    })
+            }
+            Some(Pattern::Ignore) => false,
+            Some(_) => true,
+        },
+        // A handler with routes: any of them.
+        Value::Obj(routes) => routes.fields.iter().any(|(_, route)| timed(program, route, from)),
+        Value::Undef | Value::Null => false,
+        _ => true,
+    }
 }
 
 fn value_of(json: &serde_json::Value, names: &Names) -> Value {
@@ -800,7 +834,28 @@ impl Model {
                 })
             })
             .collect();
+        // Time passing changes nothing where nothing reads it: it is not searched then.
+        let reads = |handlers: &Obj, from: usize| {
+            handlers
+                .fields
+                .iter()
+                .any(|(_, handler)| timed(&program, handler, from))
+        };
+        let timed = aggregates
+            .iter()
+            .any(|one: &Aggregate| reads(&one.decide, 2) || reads(&one.evolve, 2))
+            || decisions
+                .iter()
+                .any(|one: &Decision| timed(&program, &one.decide, 2))
+            || views
+                .iter()
+                .any(|one: &View| reads(&one.evolve, 2) || reads(&one.emit, 1) || reads(&one.key_of, 0));
+        let times = match (timed, request.times.is_empty()) {
+            (true, false) => request.times.clone(),
+            _ => vec![0.0],
+        };
         Ok(Model {
+            times,
             faults: request.faults,
             checks,
             decisions,

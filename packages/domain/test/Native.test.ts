@@ -4,6 +4,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
@@ -11,6 +12,7 @@ import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
+import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
@@ -392,6 +394,39 @@ it.effect(
         "↳ Usher",
         "↳ Usher",
       ]);
+    }),
+  60_000,
+);
+
+const metered = (times: ReadonlyArray<Duration.Input> | undefined) =>
+  Native.check(Meters, {
+    source: new URL("./fixtures/Meter.model.ts", import.meta.url),
+    apis: [MetersApi],
+    depth: 2,
+    scope: { ids: ["a"], numbers: [1, 2], ...(times === undefined ? {} : { times }) },
+  });
+
+it.effect(
+  "time passes between two commands, and a rule of a day is held against the next day",
+  () =>
+    Effect.gen(function* () {
+      // Within one day, and within one hour of it, the meter never gives more than its cap.
+      const within: ReadonlyArray<ReadonlyArray<Duration.Input>> = [
+        ["0 millis"],
+        ["0 millis", "1 hour"],
+      ];
+      for (const times of within)
+        expect(standings(yield* metered(times))).toEqual({
+          NeverOverTheCapInAll: "checked",
+          "Meter.NeverOverTheCapInADay": "checked",
+        });
+      // A day on, what it gave starts again: it gives its cap twice.
+      const report = yield* metered(undefined);
+      expect(standings(report)).toEqual({
+        NeverOverTheCapInAll: "broken",
+        "Meter.NeverOverTheCapInADay": "checked",
+      });
+      expect(steps(report, "NeverOverTheCapInAll")).toEqual(["Use", "⏲ a day passes", "Use"]);
     }),
   60_000,
 );

@@ -79,6 +79,8 @@ struct State {
     fed: Vec<(Sym, Arc<str>, Value, Value)>,
     /// A saga's step was run again: one is, in a sequence.
     reran: bool,
+    /// Which of the model's times it is.
+    clock: u8,
 }
 
 struct Node {
@@ -422,8 +424,16 @@ fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc
 }
 
 /// `{ now }` and `{ at }`: the time a command is handled at. One, so that a model that reads it runs.
-fn clock(model: &Model, key: &str) -> Value {
-    object(vec![(model.program.names.find(key).unwrap(), Value::Num(NOW))])
+fn clock(model: &Model, state: &State, key: &str) -> Value {
+    object(vec![(
+        model.program.names.find(key).unwrap(),
+        Value::Num(time(model, state)),
+    )])
+}
+
+/// The time it is in a model, in milliseconds.
+fn time(model: &Model, state: &State) -> f64 {
+    NOW + model.times.get(state.clock as usize).copied().unwrap_or(0.0)
 }
 
 /// Run a handler that may be an effect: what it gives, or the rejection it fails with.
@@ -512,7 +522,7 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
         if let Some(evolve) = tag_of(event).and_then(|tag| defined.evolve.get(tag)) {
             next = program.call(
                 evolve,
-                vec![next, event.clone(), clock(model, "at")],
+                vec![next, event.clone(), clock(model, state, "at")],
                 0,
                 &mut None,
             )?;
@@ -634,7 +644,7 @@ fn deliver(
     {
         return Ok(());
     }
-    let at = Value::Num(NOW);
+    let at = Value::Num(time(model, state));
     let envelope = object(vec![
         (
             program.id,
@@ -796,7 +806,7 @@ fn apply(
     let events = match decided(
         model,
         decide,
-        vec![current.clone(), command.clone(), clock(model, "now")],
+        vec![current.clone(), command.clone(), clock(model, state, "now")],
         contexts,
     )? {
         Err(rejection) => return Ok(Outcome::Rejected(rejection)),
@@ -874,7 +884,7 @@ fn apply_decision(
         ));
         ids.push(id.clone());
     }
-    let args = vec![object(read), command.clone(), clock(model, "now")];
+    let args = vec![object(read), command.clone(), clock(model, state, "now")];
     let recorded = match decided(model, &decision.decide, args, contexts)? {
         Err(rejection) => return Ok(Outcome::Rejected(rejection)),
         Ok(Value::Arr(recorded)) => recorded,
@@ -1150,6 +1160,27 @@ fn taken(out: &mut Expanded) {
         out.broke
             .extend(broke.borrow_mut().drain(..).map(|rule| (rule, at)))
     });
+}
+
+/// A length of time, as a person says it.
+fn span(millis: f64) -> String {
+    let units = [
+        (86_400_000.0, "day"),
+        (3_600_000.0, "hour"),
+        (60_000.0, "minute"),
+        (1_000.0, "second"),
+    ];
+    for (size, name) in units {
+        if millis >= size && millis % size == 0.0 {
+            let count = millis / size;
+            return if count == 1.0 {
+                format!("a {name} passes")
+            } else {
+                format!("{count} {name}s pass")
+            };
+        }
+    }
+    format!("{millis} milliseconds pass")
 }
 
 /// How many models of a level are gone on from at once.
@@ -1437,6 +1468,15 @@ impl Search<'_> {
                     Stepped::Unread(stop) => note(stop, &mut out.unread),
                 }
             }
+        }
+        // Time passes: to the next of the model's times, at any point.
+        if (state.clock as usize) + 1 < model.times.len() {
+            let mut next = state.clone();
+            next.clock += 1;
+            out.transitions += 1;
+            let passed = model.times[next.clock as usize] - model.times[state.clock as usize];
+            out.next
+                .push((next, Arc::from(format!("  ⏲ {}", span(passed))), false));
         }
         // A command that was scheduled lands, at any time from now.
         for index in 0..state.timers.len() {

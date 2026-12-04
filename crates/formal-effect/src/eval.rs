@@ -123,6 +123,7 @@ impl Program {
             "Result",
             "Array",
             "Stream",
+            "DurableClock",
         ] {
             let sym = names.of(name);
             globals.insert(sym, lib(Lib::Module(sym)));
@@ -459,6 +460,11 @@ impl Program {
                         _ => unread(line, "Effect.forEach of something that is no list"),
                     },
                     ("Effect", "sync") => Ok(lib(Lib::Effect(Effect::Sync(first(&mut args))))),
+                    // A wait ends some time later, and what else happens meanwhile is searched
+                    // as it is between any two things a reaction does.
+                    ("Effect" | "DurableClock", "sleep") => {
+                        Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef))))
+                    }
                     ("Effect", "tap") => Ok(lib(Lib::Op(Op::Tap(first(&mut args))))),
                     ("Effect", "filterOrFail") => {
                         let keep = first(&mut args);
