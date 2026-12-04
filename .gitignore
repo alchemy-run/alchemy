@@ -60,6 +60,7 @@ packages/cloudflare-runtime/src/rolldown/out/
 .cache
 .turbo
 coverage
+.vitest
 test-results
 .bundle-benchmark
 packages/alchemy/docs
@@ -107,4 +108,5 @@ build:*
 
 # pkg pack output (CI artifact hand-off)
 .pkg
-
+# The Domain prover's conformance tests write each table as an aggregate while they run.
+packages/domain/test/conformance/*.generated.aggregate.ts

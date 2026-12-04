@@ -97,6 +97,9 @@ const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => 
   return prototype === Object.prototype || prototype === null || Array.isArray(value);
 };
 
+/** What every function has, and no class lists. */
+const unlisted = new Set(["length", "name", "prototype", "caller", "arguments"]);
+
 /** The domain classes a class lists, each with where it is listed. */
 const listed = (root: unknown): ReadonlyArray<readonly [string, unknown]> => {
   const made: Array<readonly [string, unknown]> = [];
@@ -105,14 +108,17 @@ const listed = (root: unknown): ReadonlyArray<readonly [string, unknown]> => {
     else if (depth < 4 && isPlain(value))
       for (const [key, field] of Object.entries(value)) visit(field, `${at}.${key}`, depth + 1);
   };
-  // `class Bank extends Domain.Model(...)` has its fields on the class it extends.
+  // `class Bank extends Domain.Model(...)` has its fields on the class it
+  // extends. A field read from props given as a thunk is a getter, which
+  // `Object.entries` leaves out: every own property is read.
   const fields = new Map<string, unknown>();
   for (
     let cls: unknown = root;
     typeof cls === "function" && cls !== Function.prototype;
     cls = Object.getPrototypeOf(cls)
   )
-    for (const [key, field] of Object.entries(cls)) if (!fields.has(key)) fields.set(key, field);
+    for (const key of Object.getOwnPropertyNames(cls))
+      if (!fields.has(key) && !unlisted.has(key)) fields.set(key, Reflect.get(cls as object, key));
   for (const [key, field] of fields) visit(field, key, 0);
   return made;
 };
@@ -131,7 +137,31 @@ const nameOf = (node: Node | undefined): string | undefined =>
       ? (node.name as string)
       : node.type === "Literal" && typeof node.value === "string"
         ? node.value
-        : undefined;
+        : // `namespace Outer.Inner { ... }` declares `Outer`.
+          node.type === "TSQualifiedName"
+          ? nameOf(node.left)
+          : undefined;
+
+/** The names a pattern binds, wherever in it they are. */
+const boundBy = (pattern: Node | null | undefined): ReadonlyArray<string> => {
+  if (!pattern) return [];
+  switch (pattern.type) {
+    case "Identifier":
+      return [pattern.name as string];
+    case "ObjectPattern":
+      return (pattern.properties as ReadonlyArray<Node>).flatMap((property) =>
+        boundBy(property.type === "RestElement" ? property.argument : property.value),
+      );
+    case "ArrayPattern":
+      return (pattern.elements as ReadonlyArray<Node | null>).flatMap(boundBy);
+    case "AssignmentPattern":
+      return boundBy(pattern.left);
+    case "RestElement":
+      return boundBy(pattern.argument);
+    default:
+      return [];
+  }
+};
 
 const declare = (declarations: Map<string, Declaration>, node: Node): void => {
   if (node.type === "VariableDeclaration") {
@@ -139,6 +169,13 @@ const declare = (declarations: Map<string, Declaration>, node: Node): void => {
       const name = nameOf(declarator.id);
       if (name !== undefined)
         declarations.set(name, { _tag: "Const", init: declarator.init ?? undefined });
+      else if (declarator.init)
+        for (const bound of boundBy(declarator.id))
+          declarations.set(bound, {
+            _tag: "Pattern",
+            pattern: declarator.id,
+            init: declarator.init,
+          });
     }
   } else if (node.type === "FunctionDeclaration") {
     const name = nameOf(node.id);
@@ -146,6 +183,12 @@ const declare = (declarations: Map<string, Declaration>, node: Node): void => {
   } else if (node.type === "ClassDeclaration") {
     const name = nameOf(node.id);
     if (name !== undefined) declarations.set(name, { _tag: "Class", node });
+  } else if (node.type === "TSEnumDeclaration") {
+    const name = nameOf(node.id);
+    if (name !== undefined) declarations.set(name, { _tag: "Enum", node });
+  } else if (node.type === "TSModuleDeclaration" && !node.declare) {
+    const name = nameOf(node.id);
+    if (name !== undefined) declarations.set(name, { _tag: "Space", node });
   }
 };
 
@@ -306,9 +349,26 @@ export const loader = (
             }
           }
         } else if (statement.type === "ExportAllDeclaration") {
-          if (statement.exportKind === "type" || statement.exported) continue;
-          stars.push(statement.source.value as string);
-          specifiers.add(statement.source.value as string);
+          if (statement.exportKind === "type") continue;
+          const specifier = statement.source.value as string;
+          specifiers.add(specifier);
+          // `export * as packed from "./more"`: the other file, under a name.
+          const exported = nameOf(statement.exported);
+          if (exported === undefined) stars.push(specifier);
+          else imports.set(exported, { specifier, imported: "*" });
+        } else if (statement.type === "ExportDefaultDeclaration") {
+          // What a file exports by default is declared under `default`, and under its own name where it has one.
+          const made = statement.declaration as Node;
+          if (made.type === "FunctionDeclaration" || made.type === "ClassDeclaration") {
+            declare(declarations, made);
+            declarations.set(
+              "default",
+              made.type === "FunctionDeclaration"
+                ? { _tag: "Function", node: made }
+                : { _tag: "Class", node: made },
+            );
+          } else if (!made.type.startsWith("TS") || made.type === "TSAsExpression")
+            declarations.set("default", { _tag: "Const", init: made });
         } else declare(declarations, statement);
       }
       const resolved = new Map<string, string>();

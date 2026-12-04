@@ -10,6 +10,7 @@ import * as cloudtasks from "@distilled.cloud/gcp/cloudtasks_v2";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as containeranalysis from "@distilled.cloud/gcp/containeranalysis_v1";
 import * as dataproc from "@distilled.cloud/gcp/dataproc_v1";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as ml from "@distilled.cloud/gcp/ml_v1";
 import * as privateca from "@distilled.cloud/gcp/privateca_v1";
 import type { GcpOpContext } from "@distilled.cloud/gcp/Protocol";
@@ -19,7 +20,6 @@ import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as servicedirectory from "@distilled.cloud/gcp/servicedirectory_v1";
 import * as spanner from "@distilled.cloud/gcp/spanner_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import * as workstations from "@distilled.cloud/gcp/workstations_v1";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -539,19 +539,23 @@ export const projectRolesOf = (project: string, member: string) =>
     }),
   );
 
-/** True when `member` holds `role` unconditionally on the resource. */
+/**
+ * True when `member` holds `role` on the resource: unconditionally, or under
+ * exactly `condition` when one is given.
+ */
 export const hasIamMembership = (options: {
   kind: GcpIamResourceKind;
   name: string;
   member: string;
   role: string;
+  condition?: IamCondition;
 }) =>
   TARGETS[options.kind](targetName(options.kind, options.name)).get.pipe(
     Effect.map((policy) =>
       (policy.bindings ?? []).some(
         (binding) =>
           binding.role === options.role &&
-          binding.condition === undefined &&
+          sameCondition(binding.condition, options.condition) &&
           (binding.members ?? []).includes(principal(options.member)),
       ),
     ),

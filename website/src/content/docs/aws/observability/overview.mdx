@@ -1,0 +1,70 @@
+---
+title: Observability on AWS
+description: Where logs, metrics and traces go on AWS, what watches them, and which page covers each.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Your app on AWS produces three kinds of telemetry. **Logs** are lines your code writes. **Metrics** are numbers over time, like invocations or queue depth. **Traces** follow one request through your services. AWS services report their own metrics and logs to CloudWatch without being asked; your code adds its own over OpenTelemetry. Alarms, dashboards and SLOs then watch what's stored.
+
+Take one small app: an Api Function behind a function URL, sending jobs to a Queue. Lambda writes Api's output to a log group and publishes its invocation and error metrics. Api exports its own spans and metrics over OpenTelemetry. An alarm watches the error metric, and an SLO tracks how many requests succeed.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["api cw", "api watch"], colGap: 3.4 },
+    { id: "api", label: "Api", type: "Lambda Function", parent: "account", tone: "accent", icon: "square-function" },
+    { id: "cw", label: "CloudWatch", type: "stores", parent: "account", areas: ["logs metrics spans"] },
+    { id: "logs", label: "/aws/lambda/api", type: "log group", parent: "cw", icon: "scroll-text" },
+    { id: "metrics", label: "Errors", type: "metric", parent: "cw", icon: "chart-line" },
+    { id: "spans", label: "aws/spans", type: "spans", parent: "cw", icon: "waypoints" },
+    { id: "watch", label: "watching", type: "reads what's stored", parent: "account", dashed: true, areas: ["alarm slo"] },
+    { id: "alarm", label: "ApiErrors", type: "alarm", parent: "watch", icon: "bell" },
+    { id: "slo", label: "Availability", type: "SLO", parent: "watch", icon: "target" },
+  ]}
+  links={[
+    { from: "api", to: "cw", label: "sends" },
+    { from: "watch", to: "cw", label: "reads" },
+  ]}
+  caption="Everything Api produces is stored in CloudWatch: its output in a log group, its metrics, and its spans. Alarms and SLOs don't store anything; they read what CloudWatch holds."
+/>
+
+## Where each signal goes
+
+| Signal | Who sends it | Where it's stored | Page |
+| --- | --- | --- | --- |
+| Logs | Every Function and Task, automatically; your code over OpenTelemetry | CloudWatch Logs log groups | [Logs](/aws/observability/logs) |
+| Service metrics | Every AWS service, automatically | CloudWatch metrics | [CloudWatch](/aws/observability/cloudwatch) |
+| Your own metrics | Your code over OpenTelemetry | CloudWatch's OpenTelemetry metrics, queried with PromQL | [OpenTelemetry](/aws/observability/opentelemetry) |
+| Traces | Your code over OpenTelemetry | CloudWatch Logs (`aws/spans`), with Transaction Search on | [Traces](/aws/observability/traces) |
+| Prometheus metrics | A scraper, or your code's remote write | Amazon Managed Service for Prometheus | [Prometheus & Grafana](/aws/observability/prometheus-grafana) |
+
+## What watches it
+
+| You want | Use | Page |
+| --- | --- | --- |
+| To be told when a metric crosses a line | A CloudWatch alarm | [CloudWatch](/aws/observability/cloudwatch) |
+| Graphs of the metrics you care about | A CloudWatch dashboard, or Grafana | [CloudWatch](/aws/observability/cloudwatch), [Prometheus & Grafana](/aws/observability/prometheus-grafana) |
+| A reliability target and its error budget | An SLO | [SLOs](/aws/observability/slos) |
+| One place for people to explore telemetry and own SLOs | CloudWatch Omni | [CloudWatch Omni](/aws/observability/omni) |
+| To know your site is up and fast for real users | A Synthetics canary, a RUM app monitor | [Canaries & real-user monitoring](/aws/observability/canaries-and-rum) |
+
+## Everything stays in your Stack
+
+Each of these is a resource, declared next to what it watches. A dashboard's metrics name the Function it graphs, an alarm's dimensions come from the Function's name, and each stage gets its own copies:
+
+```typescript title="alchemy.run.ts"
+const api = yield* Api;
+
+yield* AWS.CloudWatch.Alarm("ApiErrors", {
+  Namespace: "AWS/Lambda",
+  MetricName: "Errors",
+  Dimensions: [{ Name: "FunctionName", Value: api.functionName }],
+  Statistic: "Sum",
+  Period: 60,
+  EvaluationPeriods: 1,
+  Threshold: 1,
+  ComparisonOperator: "GreaterThanOrEqualToThreshold",
+});
+```
+
+Start with [CloudWatch](/aws/observability/cloudwatch) for what AWS records for you, then [OpenTelemetry](/aws/observability/opentelemetry) for what your code reports.

@@ -71,9 +71,9 @@ describe("AI.programBody", { tags: ["unit"] }, () => {
       body: [
         'const { Effect, Option: O } = __alchemyImport("effect");',
         'const Arr = __alchemyImport("effect/Array");',
-        "const double = (n) => n * 2;",
-        "const __alchemyDefault = Effect.succeed(double(2));",
-        "return __alchemyDefault;",
+        "       const double = (n) => n * 2;",
+        "__alchemyOut = Effect.succeed(double(2));",
+        "var __alchemyOut; return __alchemyOut;",
       ].join("\n"),
     });
   });
@@ -95,8 +95,8 @@ describe("AI.programBody", { tags: ["unit"] }, () => {
         "export default is how a program answers",
         "`;",
         "// export default 1;",
-        "const __alchemyDefault = prompt;",
-        "return __alchemyDefault;",
+        "__alchemyOut = prompt;",
+        "var __alchemyOut; return __alchemyOut;",
       ].join("\n"),
     });
   });
@@ -104,12 +104,36 @@ describe("AI.programBody", { tags: ["unit"] }, () => {
   it("a default export by name, or of a named function, is the result", () => {
     expect(AI.programBody("const answer = 1;\nexport { answer as default };")).toEqual({
       module: true,
-      body: "const answer = 1;\nconst __alchemyDefault = answer;\nreturn __alchemyDefault;",
+      body: "const answer = 1;\n__alchemyOut = answer;\nvar __alchemyOut; return __alchemyOut;",
     });
     expect(AI.programBody("export default function main() {}\n[1].map(main);")).toEqual({
       module: true,
-      body: "function main() {}\nconst __alchemyDefault = main;\n[1].map(main);\nreturn __alchemyDefault;",
+      body: "               function main() {} __alchemyOut = main;\n[1].map(main);\nvar __alchemyOut; return __alchemyOut;",
     });
+  });
+
+  it("a statement keeps the lines and the column it was written on", () => {
+    const source = [
+      "import {",
+      "  Effect,",
+      '} from "effect";',
+      "export const read = (user) => user.name;",
+      "export default async function main() {",
+      "  return read(undefined);",
+      "}",
+      "export {",
+      "  read as other,",
+      "};",
+    ].join("\n");
+    const { body } = AI.programBody(source);
+    const written = source.split("\n");
+    const lines = body.split("\n");
+    // The line the body adds to return the default export is its last.
+    expect(lines.length).toBe(written.length + 1);
+    expect(lines[3]).toBe("       const read = (user) => user.name;");
+    expect(lines[3].indexOf("user.name")).toBe(written[3].indexOf("user.name"));
+    expect(lines[4].indexOf("async function main")).toBe(written[4].indexOf("async function main"));
+    expect(lines[5]).toBe(written[5]);
   });
 
   it("the body of a generator is left as it is", () => {
@@ -171,6 +195,59 @@ describe("AI.CodeModeAsync", { tags: ["unit"] }, () => {
     }),
   );
 
+  it.effect(
+    "a program that throws says where: its own frames, by the line and column written",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* run(
+          AI.CodeModeAsync,
+          [
+            'const users = [{ name: "sam" }, undefined];',
+            "const read = (user) => user.name;",
+            "",
+            "export default users.map((user) => read(user));",
+          ].join("\n"),
+        );
+        expect(result).toEqual({
+          ok: false,
+          message: [
+            "cannot read property 'name' of undefined",
+            "    at read (program.js:2:24)",
+            "    at program.js:4:41",
+            "    at program.js:4:22",
+          ].join("\n"),
+          output: [],
+        });
+      }),
+  );
+
+  it.effect("a failure on the program's first line has the column written", () =>
+    Effect.gen(function* () {
+      const result = yield* run(AI.CodeModeAsync, "const user = undefined; user.name;");
+      expect(result.ok ? "" : result.message).toBe(
+        "cannot read property 'name' of undefined\n    at program.js:1:25",
+      );
+    }),
+  );
+
+  it.effect("a tool's failure says which call made it", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        AI.CodeModeAsync,
+        [
+          "await tools.add({ a: 2, b: 3 });",
+          "",
+          "export default async function main() {",
+          "  return await tools.withdraw({ amount: 500 });",
+          "}",
+        ].join("\n"),
+      );
+      expect(result.ok ? "" : result.message).toBe(
+        "InsufficientFunds\n    at main (program.js:4:22)",
+      );
+    }),
+  );
+
   it.effect("an import fails and says nothing can be imported", () =>
     Effect.gen(function* () {
       const result = yield* run(AI.CodeModeAsync, 'import fs from "node:fs";\nexport default 1;');
@@ -185,7 +262,8 @@ describe("AI.CodeModeAsync syntax", { tags: ["unit"] }, () => {
     Effect.gen(function* () {
       const result = yield* run(AI.CodeModeAsync, "const a = 1;\nexport default a +;");
       expect(result.ok).toBe(false);
-      expect(result.ok ? "" : result.message).toContain("Unexpected token (2:18)");
+      // The line and column are the parser's: the script's own `throw` is not a frame.
+      expect(result.ok ? "" : result.message).toBe("Unexpected token (2:18)");
     }),
   );
 });
@@ -241,6 +319,40 @@ describe("AI.CodeModeEffect", { tags: ["unit"] }, () => {
       );
       expect(result.ok).toBe(false);
       expect(result.ok ? "" : result.message).toContain("InsufficientFunds");
+    }),
+  );
+
+  it.effect("a defect in a generator says where in the program", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        AI.CodeModeEffect,
+        [
+          "const { sum } = yield* tools.add({ a: 2, b: 3 });",
+          "const user = undefined;",
+          "return user.name + sum;",
+        ].join("\n"),
+      );
+      expect(result.ok ? "" : result.message).toBe(
+        "TypeError: cannot read property 'name' of undefined\n    at program.js:3:8",
+      );
+    }),
+  );
+
+  it.effect("a module's failure says which call made it", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        AI.CodeModeEffect,
+        [
+          'import { Effect } from "effect";',
+          "",
+          "export default Effect.gen(function* () {",
+          "  yield* tools.add({ a: 2, b: 3 });",
+          "  return yield* tools.withdraw({ amount: 500 });",
+          "});",
+        ].join("\n"),
+      );
+      expect(result.ok ? "" : result.message).toContain("InsufficientFunds");
+      expect(result.ok ? "" : result.message).toContain("\n    at program.js:5:23");
     }),
   );
 });

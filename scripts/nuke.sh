@@ -45,10 +45,16 @@ fi
 # EmailAddress test retains and re-adopts it instead of create/destroy churn.
 # Daytona API keys "alchemy": the team's own key, not a
 # test leak. Keys carry no ownership marker, so it is spared by name.
+# AWS.IAM.AccessKey: lists every IAM user's keys, and keys carry no ownership
+# marker, so a hand-made user's key (a person's CLI credentials) was deleted
+# with the test leaks. Only keys of users with an engine-generated name (ending
+# in 16 base32 chars) are deleted; IAM users themselves are never touched.
 # AWS.KMS.Key "Alchemy state store key": the state stores' own keys. They
 # encrypt the alchemy-state table and buckets, and every secret in the
 # account's state is sealed under one; scheduling one for deletion makes the
-# state table INACCESSIBLE and its secrets unreadable.
+# state table INACCESSIBLE and its secrets unreadable. Their aliases
+# (alias/alchemy-state*) go with them: deleting one makes the next state-store
+# bootstrap mint a new key instead of reusing the existing one.
 pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --exclude 'AWS.BackupSearch.SearchJob' \
   --exclude 'Cloudflare.Zone*' \
@@ -87,5 +93,7 @@ pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --filter 'resource.Type === "AWS.Logs.LogGroup" && String(resource.logGroupName).startsWith("/aws-glue/")' \
   --filter 'resource.Type === "GCP.Storage.Bucket" && String(resource.bucketName).startsWith("alchemy-state-")' \
   --filter 'resource.Type === "AWS.KMS.Key" && String(resource.description).startsWith("Alchemy state store key")' \
+  --filter 'resource.Type === "AWS.KMS.Alias" && String(resource.aliasName).startsWith("alias/alchemy-state")' \
   --filter 'resource.Type === "Daytona.ApiKey" && ["alchemy"].includes(resource.name)' \
+  --filter 'resource.Type === "AWS.IAM.AccessKey" && !/[a-z2-7]{16}$/.test(String(resource.userName))' \
   "$@"

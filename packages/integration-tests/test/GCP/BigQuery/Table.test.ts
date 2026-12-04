@@ -275,8 +275,12 @@ test.provider(
 
       const externalStack = (props: { datasetId?: string; requirePartitionFilter?: boolean }) =>
         Effect.gen(function* () {
+          // BigQuery checks hive-partitioned sources against the bucket's own
+          // IAM policy, not project roles; uniform access gives project owners
+          // object read there (fine-grained buckets refuse storage.objects.get).
           const bucket = yield* GCP.Storage.Bucket("Data", {
             location: "US-CENTRAL1",
+            uniformBucketLevelAccess: true,
             forceDestroy: true,
           });
           const first = yield* GCP.Storage.Object("DayOne", {

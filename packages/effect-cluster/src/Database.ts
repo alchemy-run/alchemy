@@ -26,6 +26,19 @@ export type ClusterNetwork =
       readonly subnetIds: Input<string>[];
       /** The group every runner joins: it reaches the database and the other runners. */
       readonly securityGroupId: Input<string>;
+      /**
+       * Subnets with a route to an internet gateway, where an
+       * internet-facing gateway's load balancer goes. Defaults to `subnetIds`.
+       */
+      readonly publicSubnetIds?: Input<string>[];
+      /** The VPC's IPv4 range, which an internal gateway admits by default. */
+      readonly cidrBlock?: Input<string>;
+      /**
+       * Whether runners take a public IP: in subnets without a NAT gateway
+       * it is how they reach the internet (their image registry, other APIs).
+       * @default true
+       */
+      readonly assignPublicIp?: boolean;
     }
   | {
       /** A Fly private network; runners' Apps join it by name. */
@@ -50,6 +63,14 @@ export type ClusterNetwork =
       readonly cidr: string;
       /** The network tag every runner carries: it reaches the database and the other runners. */
       readonly tag: string;
+    }
+  | {
+      /** A Railway project's private network; runners run as a Service in it. */
+      readonly kind: "railway";
+      /** The Railway Project (a `Railway.Project`). */
+      readonly project: unknown;
+      /** Its environment (a `Railway.Environment`), when not the primary one. */
+      readonly environment?: unknown;
     }
   | {
       /** A Kubernetes cluster; runners run as a Deployment in its namespace. */

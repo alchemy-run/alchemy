@@ -1,3 +1,4 @@
+import { calling, framed } from "alchemy/CapabilityGraph";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Tool as AiTool } from "effect/ai";
 import * as Cause from "effect/Cause";
@@ -7,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type { Checks, List, Provides } from "./Middleware.ts";
 import type { Sandbox, Sandboxes } from "./Sandbox.ts";
 
 const ToolTypeId = "~alchemy/AI/Tool" as const;
@@ -46,7 +48,23 @@ export interface ToolSpec {
    * @default "unsafe"
    */
   readonly replay?: "safe" | "unsafe";
+  /**
+   * Effect RPC middleware every call of the tool runs through, in list
+   * order: the first entry runs first, and what it provides (a
+   * `RequestContext` such as the current user) reaches later entries and
+   * the handler. An entry with a Layer where the process runs runs it; one
+   * without is answered by what the session was started as. A session of a
+   * process that mentions the tool must then be started `as` what the
+   * middleware provides. A middleware's failure reaches the model as the
+   * tool's error.
+   */
+  readonly middleware?: List;
 }
+
+/** What a tool's middleware provides its handler. */
+export type ProvidesOf<Spec extends ToolSpec> = Provides<Spec["middleware"]>;
+/** The middleware of a tool that checks something, and so needs a Layer. */
+export type ChecksOf<Spec extends ToolSpec> = Checks<Spec["middleware"]>;
 
 type SuccessOf<Spec extends ToolSpec> = Spec["success"]["Type"];
 type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
@@ -60,7 +78,7 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
  */
 export type ToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices>;
+) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices | ProvidesOf<Spec>>;
 
 /** A handler that uses the conversation's sandbox needs a harness that has sandboxes. */
 export type SandboxesFor<Uses> = [Uses] extends [never] ? never : Sandboxes;
@@ -71,14 +89,14 @@ export type ToolServices = ToolCall | RuntimeContext | Sandbox;
 /** A handler that leaves the conversation's sandbox alone. */
 export type PlainToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext>;
+) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext | ProvidesOf<Spec>>;
 
 /**
  * What `make` takes: the handler, or an Effect that builds it. A handler
  * returns an Effect or, when it needs none, the result itself. `Uses` is
  * what the handler's Effect requires, `R` what building it does.
  */
-export type ToolImpl<Spec extends ToolSpec, Uses extends ToolServices, R> =
+export type ToolImpl<Spec extends ToolSpec, Uses, R> =
   | ((
       parameters: Spec["parameters"]["Type"],
     ) => SuccessOf<Spec> | Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, Uses>)
@@ -121,7 +139,7 @@ export interface ToolClass<
    * A tool with nothing to build first passes the handler alone: an
    * `Effect.fn`, or a function that returns the result.
    */
-  make<Uses extends ToolServices = never, R = never>(
+  make<Uses extends ToolServices | ProvidesOf<Spec> = never, R = never>(
     impl: ToolImpl<Spec, Uses, R>,
   ): Layer.Layer<Self, never, ImplRequirements<Uses, R>>;
   make<R>(
@@ -132,7 +150,7 @@ export interface ToolClass<
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope> | Sandboxes>;
 }
 
-/** A tool declared inline, closing over whatever is in scope. */
+/** A tool declared inline: a value, with no Layer to provide. */
 export interface InlineTool<
   Name extends string,
   Spec extends ToolSpec,
@@ -172,17 +190,17 @@ export interface ToolConstructor {
     <const Name extends string, const Spec extends ToolSpec>(
       name: Name,
       spec: Spec,
-    ): ToolClass<Self, Name, Spec, Self>;
+    ): ToolClass<Self, Name, Spec, Self | ChecksOf<Spec>>;
     <const Name extends string, const Spec extends ToolSpec, R>(
       name: Name,
       spec: Spec,
       impl: Effect.Effect<PlainToolHandler<Spec>, never, R>,
-    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope>>;
+    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | ChecksOf<Spec>>;
     <const Name extends string, const Spec extends ToolSpec, R>(
       name: Name,
       spec: Spec,
       impl: Effect.Effect<ToolHandler<Spec>, never, R>,
-    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | Sandboxes>;
+    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | Sandboxes | ChecksOf<Spec>>;
   };
   <const Name extends string, const Spec extends ToolSpec>(
     name: Name,
@@ -294,19 +312,55 @@ export interface ToolConstructor {
  * );
  * ```
  *
- * **Example:** Inline, closing over the Durable Object's bindings
+ * **Example:** A class with its implementation, and no Layer to provide
  * ```typescript
- * const notes = yield* Cloudflare.KV.ReadWriteNamespace(Notes);
- * const SaveNote = AI.Tool(
+ * // The Effect binds what the tool uses and returns its handler. At runtime
+ * // the tool can use only the bindings it binds here.
+ * export class SaveNote extends AI.Tool<SaveNote>()(
  *   "save_note",
  *   {
  *     description: "Save a note the user can read later.",
  *     parameters: Schema.Struct({ key: Schema.String, text: Schema.String }),
  *     success: Schema.Void,
  *   },
- *   Effect.fn(function* ({ key, text }) {
- *     yield* notes.put(key, text).pipe(Effect.orDie);
+ *   Effect.gen(function* () {
+ *     const notes = yield* Cloudflare.KV.ReadWriteNamespace(Notes);
+ *     return Effect.fn(function* ({ key, text }) {
+ *       yield* notes.put(key, text).pipe(Effect.orDie);
+ *     });
  *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** A tool that acts for the session's user
+ * ```typescript
+ * // `Session` provides `Customer`; a session is started `as` one.
+ * export class Refund extends AI.Tool<Refund>()("refund", {
+ *   description: "Refund one of the customer's orders.",
+ *   parameters: Schema.Struct({ orderId: Schema.String }),
+ *   success: Schema.Struct({ refunded: Schema.String }),
+ *   middleware: [Session],
+ * }) {}
+ *
+ * export const RefundLive = Refund.make(
+ *   Effect.fn(function* ({ orderId }) {
+ *     const customer = yield* Customer;
+ *     yield* Effect.log(`refunding ${orderId} for ${customer}`);
+ *     return { refunded: orderId };
+ *   }),
+ * );
+ * ```
+ *
+ * **Example:** A value, for a tool that uses nothing
+ * ```typescript
+ * const Add = AI.Tool(
+ *   "add",
+ *   {
+ *     description: "Add two numbers.",
+ *     parameters: Schema.Struct({ a: Schema.Number, b: Schema.Number }),
+ *     success: Schema.Struct({ sum: Schema.Number }),
+ *   },
+ *   ({ a, b }) => Effect.succeed({ sum: a + b }),
  * );
  * ```
  */
@@ -323,31 +377,56 @@ const lift =
         : Effect.succeed(result);
     });
 
+/**
+ * A handler that runs as the tool `name`: a binding it uses must be one the
+ * tool binds while it is built (alchemy's CapabilityGraph).
+ */
+const called =
+  (name: string, handler: ToolHandler<ToolSpec>): ToolHandler<ToolSpec> =>
+  (parameters) =>
+    calling("Tool", name)(handler(parameters));
+
 /** What `make` was given, as the Effect that builds the handler. */
 const implOf = (
+  name: string,
   impl: Effect.Effect<AnyHandler, never, unknown> | AnyHandler,
 ): Effect.Effect<ToolHandler<ToolSpec>, never, unknown> =>
-  Effect.isEffect(impl) ? Effect.map(impl, lift) : Effect.succeed(lift(impl));
+  Effect.isEffect(impl)
+    ? Effect.map(impl, (handler) => called(name, lift(handler)))
+    : Effect.succeed(called(name, lift(impl)));
+
+/**
+ * An inline tool of the framework's own (a process's `start_` and `follow_`
+ * tools). It does not run as a named tool, so what it uses is not held to
+ * the plan's list: it has no Layer where a binding could be listed.
+ *
+ * @internal
+ */
+export const ownTool = ((name: string, spec: ToolSpec, handler: AnyHandler): unknown => ({
+  [ToolTypeId]: "inline",
+  toolName: name,
+  spec,
+  handler: lift(handler),
+})) as ToolConstructor;
 
 export const Tool = ((...args: ReadonlyArray<unknown>): unknown => {
   if (args.length === 3 && typeof args[0] === "string" && typeof args[2] === "function") {
     const [name, spec, handler] = args as [string, ToolSpec, AnyHandler];
-    return { [ToolTypeId]: "inline", toolName: name, spec, handler: lift(handler) };
+    return { [ToolTypeId]: "inline", toolName: name, spec, handler: called(name, lift(handler)) };
   }
-  return (
-    name: string,
-    spec?: ToolSpec,
-    impl?: Effect.Effect<ToolHandler<ToolSpec>, never, unknown>,
-  ) => {
+  return (name: string, spec?: ToolSpec, impl?: Effect.Effect<AnyHandler, never, unknown>) => {
     if (spec === undefined) return toolTag(name);
     const Tag = Context.Service<unknown, ToolHandler<ToolSpec>>()(`AI.Tool/${name}`);
     return class extends Tag {
       static readonly [ToolTypeId] = "class";
       static readonly toolName = name;
       static readonly spec = spec;
-      static readonly impl = impl;
+      // Built under the tool's own frame, like its Layer would be.
+      static readonly impl =
+        impl === undefined ? undefined : framed("Tool", name)(implOf(name, impl));
       static make(implementation: Effect.Effect<AnyHandler, never, unknown> | AnyHandler) {
-        return Layer.effect(this as never, implOf(implementation));
+        // Built under the tool's own frame: what it binds is what the tool can reach.
+        return Layer.effect(this as never, framed("Tool", name)(implOf(name, implementation)));
       }
     };
   };
@@ -367,6 +446,18 @@ export interface ToolResult {
 export const parametersJsonSchema = (spec: ToolSpec): object =>
   AiTool.getJsonSchemaFromSchema(spec.parameters) as object;
 
+/** `value` without the object fields that are `null`, at any depth. */
+const withoutNulls = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(withoutNulls)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .filter(([, field]) => field !== null)
+            .map(([key, field]) => [key, withoutNulls(field)]),
+        )
+      : value;
+
 /**
  * Run one call of a tool the way every harness does: arguments decoded with
  * `parameters`, the result encoded with `success`, a declared failure turned
@@ -381,7 +472,12 @@ export const callTool = (
   args: unknown,
 ): Effect.Effect<ToolResult, never, ToolServices> => {
   const returns = spec.success.ast._tag !== "Void";
-  return Schema.decodeUnknownEffect(spec.parameters as Schema.Codec<unknown, unknown>)(args).pipe(
+  const decode = Schema.decodeUnknownEffect(spec.parameters as Schema.Codec<unknown, unknown>);
+  return decode(args).pipe(
+    // Models often send `null` for a parameter they leave out. Where the
+    // arguments do not decode as sent, they are read again without their nulls.
+    // The failure reported is the one for the arguments as they were sent.
+    Effect.catch((error) => Effect.mapError(decode(withoutNulls(args)), () => error)),
     Effect.orDie,
     Effect.flatMap((parameters) => handler(parameters)),
     Effect.flatMap((value) =>
@@ -461,11 +557,11 @@ export interface ToolTagClass<Self, Name extends string> extends Context.Service
    * yielded and returns the per-call handler; a handler that uses
    * `AI.Sandbox` makes the Layer require `AI.Sandboxes`.
    */
-  make<const Spec extends ToolSpec, R = never>(
+  make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
     impl: ToolImpl<Spec, ToolCall | RuntimeContext, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope>>;
-  make<const Spec extends ToolSpec, R = never>(
+  make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
     impl: ToolImpl<Spec, ToolServices, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope> | Sandboxes>;
@@ -495,7 +591,16 @@ const toolTag = (name: string) => {
     static make(spec: ToolSpec, impl: Effect.Effect<AnyHandler, never, unknown> | AnyHandler) {
       return Layer.effect(
         this as never,
-        Effect.map(implOf(impl), (handler): ToolTagService => ({ kind: "tool", spec, handler })),
+        framed(
+          "Tool",
+          name,
+        )(
+          Effect.map(implOf(name, impl), (handler): ToolTagService => ({
+            kind: "tool",
+            spec,
+            handler,
+          })),
+        ),
       );
     }
     static native(engine: string, tool: unknown) {

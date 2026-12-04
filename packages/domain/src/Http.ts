@@ -92,10 +92,14 @@ export interface HttpApiSurface<Name extends string, R> {
 /** The status of a typed failure that does not declare one. */
 const DEFAULT_STATUS = 422;
 
-/** The query of a `get`, `peek` or `snapshot`: wait for a write, given as its receipt's `stream` and `version`. */
+/**
+ * The query of a `get`, `peek` or `snapshot`: wait for a write, given as its
+ * receipt's `stream`, `version` and, when the Api signs receipts, `sig`.
+ */
 const AtLeastQuery = Schema.Struct({
   stream: Schema.optional(Schema.String),
   version: Schema.optional(Schema.Number),
+  sig: Schema.optional(Schema.String),
 }).check(
   Schema.makeFilter((query) =>
     (query.stream === undefined) === (query.version === undefined)
@@ -175,11 +179,17 @@ const call = (client: Client, operation: Operation, request: DecodedRequest) => 
       options: object,
     ) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
   >;
-  const { stream, version, ...rest } = request.query ?? {};
+  const { stream, version, sig, ...rest } = request.query ?? {};
   const atLeast =
     stream === undefined
       ? {}
-      : { atLeast: { stream: stream as string, version: version as number } };
+      : {
+          atLeast: {
+            stream: stream as string,
+            version: version as number,
+            ...(sig === undefined ? {} : { sig: sig as string }),
+          },
+        };
   return reads[operation.operation]!(request.params!.key, { headers, ...atLeast, ...rest });
 };
 
@@ -336,8 +346,8 @@ const endpointOf = (
  * | ------------- | ---------------------------- | ---------------------------------------------- |
  * | a command     | `POST /<Command>`            | JSON body: `commandId`, input, `consistency`   |
  * | a query       | `QUERY /<Query>`             | JSON body: `input`, `atLeast`, `after`, `take` |
- * | `get`, `peek` | `GET /<Name>/{key}`          | `?stream=&version=` waits for a write          |
- * | `snapshot`    | `GET /<Name>/{key}/snapshot` | `?stream=&version=` waits for a write          |
+ * | `get`, `peek` | `GET /<Name>/{key}`          | `?stream=&version=&sig=` waits for a write     |
+ * | `snapshot`    | `GET /<Name>/{key}/snapshot` | `?stream=&version=&sig=` waits for a write     |
  * | `list`        | `GET /<Name>/{key}/list`     | `?order=&take=&after=`                         |
  * | `watch`       | `GET /<Name>/{key}/watch`    | Server-Sent Events                             |
  * | `events`      | `GET /<Name>/{key}/events`   | Server-Sent Events, `?after=` a cursor         |
@@ -391,7 +401,7 @@ const endpointOf = (
  *
  * **Example:** Watch a view from a browser
  * ```typescript
- * // in the browser: one event per change, each `{ state, cursor }`
+ * // in the browser: one event per change, each `{ state, cursor, position }`
  * const source = new EventSource(`/AccountSummary/${accountId}/watch`);
  * source.onmessage = (event) => render(JSON.parse(event.data).state);
  * ```

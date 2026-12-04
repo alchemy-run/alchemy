@@ -145,10 +145,14 @@ const toolkitOf = (
   handle: (() => Effect.die(new Error("OpenCode runs tool calls itself"))) as never,
 });
 
-/** Answer one request. */
+/** What the model wrote since the last one: a piece of its answer, or of its reasoning. */
+export type ChatDelta = { readonly content: string } | { readonly reasoning: string };
+
+/** Answer one request. `onDelta` is given each piece of the answer as the model writes it. */
 export const complete = (
   languageModel: LanguageModel.LanguageModel,
   request: ChatRequest,
+  onDelta?: (delta: ChatDelta) => void,
 ): Effect.Effect<ChatReply, unknown> =>
   Effect.suspend(() => {
     let content = "";
@@ -161,9 +165,11 @@ export const complete = (
         switch (part.type) {
           case "text-delta":
             content += part.delta;
+            if (part.delta.length > 0) onDelta?.({ content: part.delta });
             return Effect.void;
           case "reasoning-delta":
             reasoning += part.delta;
+            if (part.delta.length > 0) onDelta?.({ reasoning: part.delta });
             return Effect.void;
           case "tool-call":
             toolCalls.push({
@@ -263,3 +269,97 @@ export const chatResponse = (
     { headers: { "content-type": "text/event-stream" } },
   );
 };
+
+/**
+ * Answer a request that asked for a stream with each piece of the answer as
+ * the model writes it, so OpenCode has the answer so far and not only all of
+ * it. `run` answers the request and is given what to call with each piece.
+ *
+ * A request that fails before the model wrote anything is answered `500`,
+ * as one that did not ask for a stream is. One that fails later has begun
+ * its answer: the stream carries the error, and ends.
+ */
+export const chatStream = (
+  request: ChatRequest,
+  run: (
+    onDelta: (delta: ChatDelta) => void,
+  ) => Promise<{ readonly reply: ChatReply } | { readonly error: string }>,
+): Promise<globalThis.Response> =>
+  new Promise((resolve) => {
+    const id = `chatcmpl-${crypto.randomUUID()}`;
+    const created = Math.floor(Date.now() / 1000);
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start: (given) => {
+        controller = given;
+      },
+    });
+    const send = (data: object | "[DONE]") =>
+      controller.enqueue(
+        encoder.encode(`data: ${data === "[DONE]" ? data : JSON.stringify(data)}\n\n`),
+      );
+    const chunk = (choices: ReadonlyArray<unknown>, extra: object = {}) =>
+      send({
+        id,
+        object: "chat.completion.chunk",
+        created,
+        model: request.model,
+        choices,
+        ...extra,
+      });
+    const delta = (value: object, finish: string | null = null) =>
+      chunk([{ index: 0, delta: value, finish_reason: finish }]);
+    let begun = false;
+    /** Answer the request, once: what follows is its body. */
+    const begin = () => {
+      if (begun) return;
+      begun = true;
+      delta({ role: "assistant", content: "" });
+      resolve(new globalThis.Response(body, { headers: { "content-type": "text/event-stream" } }));
+    };
+    const error = (message: string) => ({ error: { message, type: "server_error" } });
+    void run((piece) => {
+      begin();
+      delta(
+        "content" in piece ? { content: piece.content } : { reasoning_content: piece.reasoning },
+      );
+    }).then(
+      (outcome) => {
+        if ("error" in outcome) {
+          if (!begun)
+            return resolve(globalThis.Response.json(error(outcome.error), { status: 500 }));
+          send(error(outcome.error));
+          return controller.close();
+        }
+        begin();
+        const { reply } = outcome;
+        if (reply.toolCalls.length > 0) {
+          delta({
+            tool_calls: reply.toolCalls.map((call, index) => ({
+              index,
+              id: call.id,
+              type: "function",
+              function: { name: call.name, arguments: call.arguments },
+            })),
+          });
+        }
+        delta({}, reply.finishReason);
+        chunk([], {
+          usage: {
+            prompt_tokens: reply.usage.input,
+            completion_tokens: reply.usage.output,
+            total_tokens: reply.usage.input + reply.usage.output,
+          },
+        });
+        send("[DONE]");
+        controller.close();
+      },
+      (cause: unknown) => {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        if (!begun) return resolve(globalThis.Response.json(error(message), { status: 500 }));
+        send(error(message));
+        controller.close();
+      },
+    );
+  });

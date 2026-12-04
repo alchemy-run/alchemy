@@ -3,15 +3,18 @@ import {
   outsideAlarmPass,
 } from "@alchemy.run/cloudflare/Workers/AlarmCallback";
 import {
-  DurableObject as CloudflareDurableObject,
-  type DurableObjectGetDurableObjectOptions,
   type DurableObjectJurisdiction,
   type DurableObjectLocationHint,
   type InlineDurableObjectProps,
 } from "@alchemy.run/cloudflare/Workers/DurableObject";
+import type { RetiringClass } from "@alchemy.run/cloudflare/Workers/DurableObjectRetirement";
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
-import { makeRpcStub } from "@alchemy.run/cloudflare/Workers/Rpc";
-import { upgrade } from "@alchemy.run/cloudflare/Workers/WebSocket";
+import {
+  connectObject,
+  namespaceFromBinding,
+  type ObjectPlacement,
+  placeObjects,
+} from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker as CloudflareWorker, type Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import {
   deferredExecutionContext,
@@ -24,21 +27,18 @@ import {
   Workflow,
   type WorkflowImpl,
 } from "@alchemy.run/cloudflare/Workflows/Workflow";
+import { hostedBy } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { makeDurableObjectEngine, provideCallbacks } from "alchemy/Workers/DurableObjectEngine";
 import { StorageName } from "alchemy/Workflows";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Headers from "effect/http/Headers";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
 import { WorkflowEngine } from "effect/workflow";
 import * as Backfill from "../Backfill.ts";
 import {
@@ -48,115 +48,41 @@ import {
   generationOfTarget,
   type Host,
   makePlatform,
+  type ModelLayout,
+  type Retention,
+  retentionWindows,
   type Namespace,
-  type ObjectImpl,
   ObjectState,
-  type ObjectStateShape,
   RUN_ROOT,
-  type Stub,
   runClass,
-  SUBSCRIPTION_HEADER,
-  TRANSIT_RETRY,
   unwrapDefects,
 } from "../DurableObjects.ts";
 import { type Platform, type Subscription } from "../Platform.ts";
 import { Backfill as BackfillRun } from "./Backfill.ts";
+import {
+  type Namespace as CloudflareNamespace,
+  type ObjectImpl as CloudflareImpl,
+  declare,
+  domainClass,
+  domainClassName,
+  type LegacyClass,
+  objectState,
+  onCloudflare,
+  routeView,
+} from "./DomainClass.ts";
+import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
-import { DeployVersion } from "./Version.ts";
+import { DeployVersion, migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
+
+export type { Retention } from "../DurableObjects.ts";
 
 export { Backfill, BackfillFailed, BackfillStillRunning } from "./Backfill.ts";
+export { D1KeyStore, type D1KeyStoreOptions } from "./D1KeyStore.ts";
 export { providers, Providers, type ProviderRequirements } from "./Providers.ts";
+export { SecretKeyWrap } from "./SecretKeyWrap.ts";
 
-/** A Cloudflare Durable Object namespace: Domain's, plus fetch, jurisdictions and placement. */
-interface CloudflareNamespace extends Namespace {
-  readonly getByName: (
-    name: string,
-    options?: DurableObjectGetDurableObjectOptions,
-  ) => Stub & {
-    readonly fetch: (
-      request: HttpServerRequest,
-    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, unknown>;
-  };
-  readonly jurisdiction: (jurisdiction: DurableObjectJurisdiction) => CloudflareNamespace;
-}
-
-/** What a Cloudflare instance's methods and constructor run with. */
-type InstanceServices = DurableObjectState | RuntimeContext | Scope.Scope;
-
-/** The usual outer (construction) / inner (instance) pair. */
-type CloudflareImpl = Effect.Effect<
-  Effect.Effect<Record<string, unknown>, never, InstanceServices>,
-  never,
-  DurableObjectState
->;
-
-/**
- * Declare a Durable Object class on the host Worker from inside a factory.
- * The inline form of `Cloudflare.DurableObject` is typed for single-stage
- * implementations, so it is re-typed here for the two-stage form it runs.
- */
-const declare = CloudflareDurableObject as unknown as (
-  name: string,
-  props: InlineDurableObjectProps,
-  impl: CloudflareImpl,
-) => Effect.Effect<CloudflareNamespace, never, Worker>;
-
-/** Where the platform keeps the model's Durable Objects. */
-interface Placement {
-  readonly jurisdiction: DurableObjectJurisdiction | undefined;
-  readonly locationHint: DurableObjectLocationHint | undefined;
-}
-
-/**
- * A namespace whose objects live in the platform's jurisdiction and are
- * created near its location hint. Every namespace Domain reaches goes
- * through here, so no kind of object is left outside either.
- */
-const placed = (namespace: CloudflareNamespace, placement: Placement): CloudflareNamespace => {
-  const inside =
-    placement.jurisdiction === undefined
-      ? namespace
-      : namespace.jurisdiction(placement.jurisdiction);
-  return placement.locationHint === undefined ? inside : hinted(inside, placement.locationHint);
-};
-
-/** A namespace that creates each new object near `locationHint`. */
-const hinted = (
-  namespace: CloudflareNamespace,
-  locationHint: DurableObjectLocationHint,
-): CloudflareNamespace => ({
-  ...namespace,
-  getByName: (name, options) => namespace.getByName(name, { locationHint, ...options }),
-  jurisdiction: (inside) => hinted(namespace.jurisdiction(inside), locationHint),
-});
-
-/** Domain's view of a Cloudflare Durable Object's state. */
-const objectState = (
-  state: DurableObjectState["Service"],
-  runtime: RuntimeContext["Service"],
-): ObjectStateShape => ({
-  storage: state.storage as unknown as ObjectStateShape["storage"],
-  // Durable Objects run each event in its own I/O context, so in-memory
-  // coordination across events is unsafe; the platform's gate is not.
-  exclusive: (effect) =>
-    Effect.flatMap(
-      state.blockConcurrencyWhile(() => Effect.exit(effect)),
-      (exit) => exit,
-    ).pipe(Effect.provideService(RuntimeContext, runtime)),
-  // Background work outside the alarm pass, so a callback's alarm isn't held open by it.
-  waitUntil: (effect) =>
-    state.waitUntil(outsideAlarmPass(effect)).pipe(Effect.provideService(RuntimeContext, runtime)),
-  sockets: {
-    accept: () =>
-      Effect.provideService(upgrade(), DurableObjectState, state) as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["accept"]
-      >,
-    all: () =>
-      state.getWebSockets() as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["all"]
-      >,
-  },
-});
+type Placement = ObjectPlacement;
+const placed = placeObjects;
 
 /**
  * Hand `effect` to the current invocation's `waitUntil`: the Durable Object's
@@ -179,62 +105,13 @@ const handToInvocation = (effect: Effect.Effect<void>): Effect.Effect<boolean> =
     ).pipe(Effect.provideService(RuntimeContext, runtime.value));
     return true;
   });
-
-/** Run a Domain object on a Cloudflare Durable Object class. */
-const onCloudflare = (impl: ObjectImpl): CloudflareImpl =>
-  Effect.succeed(
-    Effect.gen(function* () {
-      const state = yield* DurableObjectState;
-      const runtime = yield* RuntimeContext;
-      return yield* impl.pipe(
-        Effect.provideService(ObjectState, objectState(state, runtime)),
-        Effect.provide(DurableObjectCallbacks),
-      );
-    }),
-  );
-
 /**
  * Forward a WebSocket upgrade (the current request) to the instance that owns
  * `key`, carrying the subscription. The Worker sets the header, overwriting
  * any a client sent, so the object can trust it.
  */
 const connectTo = (namespace: Namespace, key: string, subscription: Subscription) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest;
-    const forwarded = request.modify({
-      headers: Headers.set(
-        request.headers,
-        SUBSCRIPTION_HEADER,
-        JSON.stringify({ key, subscription } satisfies Attachment),
-      ),
-    });
-    // Like every other call, ride out a deploy's rollout: an instance still
-    // running the previous script cannot upgrade, so retry until one does.
-    const response = yield* (namespace as CloudflareNamespace)
-      .getByName(key)
-      .fetch(forwarded)
-      .pipe(
-        Effect.filterOrFail(
-          (response) => response.status === 101,
-          (response) => new Error(`Live read upgrade answered ${response.status}`),
-        ),
-        Effect.retry(TRANSIT_RETRY),
-        Effect.orDie,
-      );
-    // A fetched Response's headers are immutable; re-wrap the socket so
-    // middleware (CORS, cookies) can still add headers to the upgrade.
-    const body = response.body;
-    if (body._tag === "Raw" && body.body instanceof Response) {
-      const webSocket = (body.body as unknown as { readonly webSocket: unknown }).webSocket;
-      if (webSocket) {
-        return HttpServerResponse.raw(
-          new Response(null, { status: 101, webSocket } as ResponseInit),
-          { status: 101 },
-        );
-      }
-    }
-    return response;
-  });
+  connectObject(namespace, key, JSON.stringify({ key, subscription } satisfies Attachment));
 
 /** A step of the deploy's Workflow couldn't reach a consumer's class: this invocation runs older code. */
 class Unreachable extends Data.TaggedError("Unreachable")<{ readonly message: string }> {}
@@ -263,6 +140,141 @@ const renamedFrom = (
 ): InlineDurableObjectProps =>
   version !== undefined && legacyData ? { renamedFrom: legacyName } : {};
 
+/** The directory's class: before Domain versions, one for every model of a Worker. */
+const DIRECTORY_CLASS = "DomainDirectory";
+
+/** The model that keeps the directory from before Domain versions, per Worker. */
+const directoryKeepers = new WeakMap<object, string>();
+
+/**
+ * The classes a route's objects may still be on when its model gets one class:
+ * its version 0 class (`Billing.AccountAggregate`), and the class it was
+ * before versions (`AccountAggregate`), which keeps its name. The deploy keeps
+ * whichever the Worker has. A model that sets `legacyData: false` takes over
+ * nothing from before versions. The directory from before versions was one
+ * class for every model: the first model to list it keeps it. Two models that
+ * take over any other class the Worker has fail the deploy (see
+ * `AmbiguousDomainLegacyData`).
+ */
+const legacyClasses = Effect.fn(function* (
+  modelName: string,
+  route: string,
+  legacyData: boolean,
+  legacyName: string,
+) {
+  const current: LegacyClass = { className: route, binding: route };
+  if (!legacyData) return [current];
+  const before: LegacyClass = {
+    className: legacyName,
+    binding: `${route}${BEFORE_VERSIONS}`,
+    beforeVersions: true,
+  };
+  // At runtime the bindings the upload kept decide (see `DomainClass.ts`).
+  if (globalThis.__ALCHEMY_RUNTIME__) return [current, before];
+  if (legacyName !== DIRECTORY_CLASS) return [current, before];
+  const worker = yield* CloudflareWorker;
+  const keeper = directoryKeepers.get(worker) ?? modelName;
+  directoryKeepers.set(worker, keeper);
+  return keeper === modelName ? [current, before] : [current];
+});
+
+/** A model's one class on the Worker, as `domainClass` hands it back. */
+type SharedClass = Effect.Success<ReturnType<typeof domainClass>>;
+
+/**
+ * What Domain version 1 keeps of each model while its Layer is built: its
+ * class, where its objects live (for the deploy's migration), and the class
+ * each saga's runs move from.
+ */
+interface OneClass {
+  readonly random: SecureRandom.SecureRandom["Service"];
+  /** Where the platform keeps its models' objects. */
+  readonly jurisdiction: DurableObjectJurisdiction | undefined;
+  readonly shared: Map<string, SharedClass>;
+  readonly layouts: Map<string, ModelLayout>;
+  /** Each saga's class in version 0 (`Billing.ApproveWorkflow`): its model, its saga, and the class it was before versions. */
+  readonly sagas: Map<
+    string,
+    {
+      readonly modelName: string;
+      readonly saga: string;
+      readonly legacyData: boolean;
+      readonly legacyName: string;
+    }
+  >;
+}
+
+/** The model's class, declared the first time and remembered for `lookup`. */
+const sharedOf = (oneClass: OneClass, modelName: string) =>
+  Effect.tap(
+    domainClass(oneClass.random, modelName, { jurisdiction: oneClass.jurisdiction }),
+    (shared) => Effect.sync(() => oneClass.shared.set(modelName, shared)),
+  );
+
+/**
+ * How each of `route`'s old classes retires: the deploy keeps it only while
+ * its objects move into the model's class, between its two uploads, then
+ * deletes it (see `DurableObjectRetirement`).
+ */
+const retiring = (
+  modelName: string,
+  route: string,
+  legacy: ReadonlyArray<LegacyClass>,
+  timeoutSeconds: number | undefined,
+  jurisdiction: DurableObjectJurisdiction | undefined,
+): ReadonlyArray<RetiringClass> => {
+  const data = {
+    route,
+    domainClass: domainClassName(modelName),
+    workflow: migrationWorkflowClass(jurisdiction),
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+  } satisfies RetiringDomainClass;
+  return legacy.map(({ className, binding, beforeVersions }) => ({
+    group: modelName,
+    className,
+    binding,
+    data: { ...data, ...(beforeVersions ? { beforeVersions } : {}) },
+  }));
+};
+
+/**
+ * A saga's run objects, listed in their model's directory as they start, like
+ * every other object of the model: a later layout change finds each run
+ * exactly. The workflow engine stays as it is; only `start` is wrapped.
+ */
+const listedRuns = (
+  oneClass: OneClass,
+  modelName: string,
+  saga: string,
+  impl: CloudflareImpl,
+): CloudflareImpl =>
+  Effect.map(impl, (make) =>
+    Effect.gen(function* () {
+      const instance = yield* make;
+      const start = instance.start as
+        | ((executionId: string, ...rest: ReadonlyArray<unknown>) => Effect.Effect<unknown>)
+        | undefined;
+      if (typeof start !== "function") return instance;
+      const state = yield* DurableObjectState;
+      const runtime = yield* RuntimeContext;
+      return {
+        ...instance,
+        start: (executionId: string, ...rest: ReadonlyArray<unknown>) =>
+          Effect.andThen(
+            Effect.suspend(() => {
+              const layout = oneClass.layouts.get(modelName);
+              return layout === undefined
+                ? Effect.void
+                : layout
+                    .register("Workflow", saga, executionId)
+                    .pipe(Effect.provideService(ObjectState, objectState(state, runtime)));
+            }),
+            start(executionId, ...rest),
+          ),
+      };
+    }),
+  );
+
 /** The Domain host over a Worker's Durable Objects. */
 const cloudflareHost = (
   placement: Placement,
@@ -273,17 +285,14 @@ const cloudflareHost = (
   legacySagas: Map<string, string>,
   /** The class each saga's runs live on, by its name before Domain version 0. */
   sagaRenames: Map<string, InlineDurableObjectProps>,
+  /** Version 1: every object of a model in one class, `Billing.Domain` (see `DomainClass.ts`). */
+  oneClass: OneClass | undefined,
+  retention: Retention | undefined,
 ): Layer.Layer<Platform, never, Worker | SecureRandom.SecureRandom> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      /** A Durable Object namespace from the Worker's bindings, placed as the platform says. */
-      const fromBinding = (native: any): CloudflareNamespace => {
-        const wrap = (namespace: any): CloudflareNamespace => ({
-          getByName: (name, options) => makeRpcStub(namespace.getByName(name, options)) as never,
-          jurisdiction: (inside) => wrap(namespace.jurisdiction(inside)),
-        });
-        return placed(wrap(native), placement);
-      };
+      const fromBinding = (native: any): CloudflareNamespace =>
+        namespaceFromBinding(native, placement);
       // The Worker's bindings, at runtime: see `lookup`.
       const env = Option.getOrUndefined(yield* Effect.serviceOption(WorkerEnvironment));
       /** A model's class name on the Worker: `Bank.AccountAggregate` (or the bare name before versions). */
@@ -298,25 +307,110 @@ const cloudflareHost = (
           ? fromBinding(namespace)
           : undefined;
       };
+      /** A class of the model from the Worker's bindings: a route of its one class in version 1. */
+      const classIn = (
+        workerEnv: Record<string, any> | undefined,
+        modelName: string,
+        name: string,
+      ): CloudflareNamespace | undefined => {
+        if (oneClass === undefined) return fromEnv(workerEnv, named(modelName, name));
+        const namespace = fromEnv(workerEnv, domainClassName(modelName));
+        return namespace === undefined
+          ? undefined
+          : routeView(namespace, className(modelName, name));
+      };
       const host: Host<Worker> = {
         // Every kind of object is declared through here, so none is left
         // outside the jurisdiction or the location hint.
-        declare: ({ modelName, legacyData }, name, impl) =>
-          Effect.map(
-            declare(
-              named(modelName, name),
-              renamedFrom(version, legacyData, name),
-              onCloudflare(impl),
-            ),
-            (namespace) => placed(namespace, placement),
+        declare: ({ modelName, legacyData }, name, impl, runs) =>
+          // What the object runs (a policy, a projection) is hosted by its class.
+          Effect.andThen(
+            runs === undefined
+              ? Effect.void
+              : hostedBy(
+                  runs.kind,
+                  runs.name,
+                  oneClass === undefined ? named(modelName, name) : className(modelName, name),
+                ),
+            oneClass === undefined
+              ? Effect.map(
+                  declare(
+                    named(modelName, name),
+                    renamedFrom(version, legacyData, name),
+                    onCloudflare(impl),
+                  ),
+                  (namespace) => placed(namespace, placement),
+                )
+              : Effect.gen(function* () {
+                  const shared = yield* sharedOf(oneClass, modelName);
+                  const route = className(modelName, name);
+                  // The old classes stay declared while their objects move over.
+                  const legacy = yield* legacyClasses(modelName, route, legacyData, name);
+                  const namespace = yield* shared.object(
+                    route,
+                    onCloudflare(impl),
+                    legacy,
+                    retiring(
+                      modelName,
+                      route,
+                      legacy,
+                      backfillTimeoutSeconds,
+                      oneClass.jurisdiction,
+                    ),
+                  );
+                  return placed(namespace, placement);
+                }),
           ),
-        lookup: ({ modelName }, name) => fromEnv(env, named(modelName, name)),
+        lookup: ({ modelName }, name) => {
+          // A route this isolate's model hosts, or (code that doesn't build the model) any.
+          const shared = oneClass?.shared.get(modelName);
+          if (shared === undefined) return classIn(env, modelName, name);
+          const view = shared.bound(className(modelName, name));
+          return view === undefined ? undefined : placed(view, placement);
+        },
+        // How the deploy's migration finds every object of a model in version 1.
+        layout: ({ modelName }, layout) =>
+          oneClass === undefined
+            ? Effect.void
+            : Effect.gen(function* () {
+                const shared = yield* sharedOf(oneClass, modelName);
+                oneClass.layouts.set(modelName, layout);
+                const route = (name: string) => className(modelName, name);
+                yield* shared.resolve({
+                  namespace: placed(shared.namespace, placement),
+                  directory: route(layout.directory),
+                  entry: (ref) => {
+                    const entry = layout.entry(ref);
+                    if (entry !== undefined)
+                      return { route: route(entry.name), source: entry.source };
+                    // Saga runs: the engine declares their classes, not the platform.
+                    const run = route(ref.source);
+                    return shared.bound(run) === undefined
+                      ? undefined
+                      : { route: run, source: false };
+                  },
+                  consumer: (target) => {
+                    const consumer = layout.consumer(target);
+                    return { keys: route(consumer.keys), run: route(consumer.run) };
+                  },
+                  streams: (projection) => layout.streams(projection).map(route),
+                  runs: () => layout.runs().map(route),
+                  scanner: layout.scanner,
+                });
+              }),
         // Each saga's runs live on a Durable Object class of the workflow
         // engine, named after the model too.
         hosted: (model) =>
           Effect.sync(() => {
             for (const saga of model.sagas) {
               if (version === undefined) legacySagas.set(`${model.modelName}.${saga}`, saga);
+              else if (oneClass !== undefined)
+                oneClass.sagas.set(className(model.modelName, `${saga}Workflow`), {
+                  modelName: model.modelName,
+                  saga,
+                  legacyData: model.legacyData,
+                  legacyName: `${saga.replace(/[^A-Za-z0-9_]/g, "_")}Workflow`,
+                });
               else
                 sagaRenames.set(
                   className(model.modelName, `${saga}Workflow`),
@@ -337,6 +431,8 @@ const cloudflareHost = (
           Effect.gen(function* () {
             const backfill = yield* Workflow(
               named(modelName, "DomainBackfill"),
+              // Its steps' outputs name keys, in the errors a run reports.
+              { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
               Effect.succeed(
                 (params: {
                   readonly targets: ReadonlyArray<string>;
@@ -349,16 +445,14 @@ const cloudflareHost = (
                     const workerEnv = yield* WorkerEnvironment;
                     const root = (target: string) =>
                       Effect.suspend(() => {
-                        const namespace = fromEnv(
+                        const namespace = classIn(
                           workerEnv,
-                          named(
-                            modelName,
-                            runClass(
-                              consumerClass(
-                                Backfill.consumerOf(target).kind,
-                                Backfill.consumerOf(target).name,
-                                generationOfTarget(target),
-                              ),
+                          modelName,
+                          runClass(
+                            consumerClass(
+                              Backfill.consumerOf(target).kind,
+                              Backfill.consumerOf(target).name,
+                              generationOfTarget(target),
                             ),
                           ),
                         );
@@ -430,7 +524,7 @@ const cloudflareHost = (
               });
           }),
       };
-      return makePlatform(host);
+      return makePlatform(host, { retention: retention ?? {} });
     }),
   );
 
@@ -515,9 +609,9 @@ const cloudflareHost = (
  * (`Billing.AccountAggregate`), so models that list the same aggregate never
  * share its data. A Worker deployed before Domain version 0 named a class
  * after its definition alone (`AccountAggregate`), shared by every model that
- * listed it; the next deploy renames it to the model's class with
- * `renamedFrom`, keeping its objects. When two models shared one, set
- * `legacyData: false` on the `layer` of each model that starts empty.
+ * listed it; the next deploy moves its objects into the model's class. When
+ * two models shared one, set `legacyData: false` on the `layer` of each model
+ * that starts empty.
  *
  * **Example:** Two models that both list `Account`
  * ```typescript
@@ -531,6 +625,26 @@ const cloudflareHost = (
  * const AuditLive = Audit.layer(AuditHandlers).pipe(Layer.provide(Platform));
  * ```
  *
+ * ### Keeping dedupe rows for a while
+ * Receipts, policy delivery marks and cancelled scheduled commands exist only
+ * to drop repeats. Each Durable Object deletes a few that are past their
+ * window every time it commits.
+ *
+ * **Example:** Receipts for a year, delivery marks forever
+ * ```typescript
+ * import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
+ * import * as Layer from "effect/Layer";
+ * import { Bank, BankPolicies } from "./Bank.ts";
+ *
+ * const BankLive = Bank.layer(BankPolicies).pipe(
+ *   Layer.provide(
+ *     DomainCloudflare.layerDurableObjects({
+ *       retention: { receipts: "365 days", deliveries: "forever" },
+ *     }),
+ *   ),
+ * );
+ * ```
+ *
  * @layer
  * @provides Domain.Platform
  * @provides WorkflowEngine
@@ -539,6 +653,7 @@ export function layerDurableObjects({
   jurisdiction,
   locationHint,
   backfillTimeout,
+  retention,
 }: DurableObjectsOptions = {}): Layer.Layer<
   Platform | WorkflowEngine.WorkflowEngine,
   never,
@@ -548,7 +663,8 @@ export function layerDurableObjects({
     backfillTimeout === undefined ? undefined : Duration.toSeconds(backfillTimeout);
   // The same options return the same Layer, so models that each provide it
   // share one platform and one workflow engine.
-  const key = `${jurisdiction ?? ""}|${locationHint ?? ""}|${timeoutSeconds ?? ""}`;
+  const windows = retentionWindows(retention);
+  const key = `${jurisdiction ?? ""}|${locationHint ?? ""}|${timeoutSeconds ?? ""}|${windows.receipts}|${windows.deliveries}|${windows.cancelled}`;
   const placement: Placement = { jurisdiction, locationHint };
   let platform = platforms.get(key);
   if (platform === undefined)
@@ -558,10 +674,28 @@ export function layerDurableObjects({
         Effect.gen(function* () {
           const version = yield* DeployVersion;
           const sagaRenames = new Map<string, InlineDurableObjectProps>();
-          const engine = sagaEngine(placement, sagaRenames);
+          const oneClass: OneClass | undefined =
+            version !== undefined && version >= 1
+              ? {
+                  random: yield* SecureRandom.SecureRandom,
+                  jurisdiction,
+                  shared: new Map(),
+                  layouts: new Map(),
+                  sagas: new Map(),
+                }
+              : undefined;
+          const engine = sagaEngine(placement, sagaRenames, oneClass, timeoutSeconds);
           const legacySagas = new Map<string, string>();
           return Layer.merge(
-            cloudflareHost(placement, timeoutSeconds, version, legacySagas, sagaRenames),
+            cloudflareHost(
+              placement,
+              timeoutSeconds,
+              version,
+              legacySagas,
+              sagaRenames,
+              oneClass,
+              retention,
+            ),
             version === undefined ? legacyEngine(legacySagas).pipe(Layer.provide(engine)) : engine,
           );
         }),
@@ -583,17 +717,33 @@ export function layerDurableObjects({
 const sagaEngine = (
   placement: Placement,
   sagaRenames: ReadonlyMap<string, InlineDurableObjectProps>,
+  oneClass: OneClass | undefined,
+  timeoutSeconds: number | undefined,
 ): Layer.Layer<WorkflowEngine.WorkflowEngine, never, Worker> =>
   makeDurableObjectEngine({
-    declare: (name, impl) =>
-      Effect.map(
-        declare(
+    declare: (name, impl) => {
+      const cloudflareImpl = provideCallbacks(
+        impl,
+        DurableObjectCallbacks,
+      ) as unknown as CloudflareImpl;
+      // Version 1: a saga's runs are objects of its model's class too, on a route of their own.
+      const saga = oneClass?.sagas.get(name);
+      if (oneClass === undefined || saga === undefined)
+        return Effect.map(declare(name, sagaRenames.get(name) ?? {}, cloudflareImpl), (namespace) =>
+          placed(namespace, placement),
+        );
+      return Effect.gen(function* () {
+        const shared = yield* sharedOf(oneClass, saga.modelName);
+        const legacy = yield* legacyClasses(saga.modelName, name, saga.legacyData, saga.legacyName);
+        const namespace = yield* shared.object(
           name,
-          sagaRenames.get(name) ?? {},
-          provideCallbacks(impl, DurableObjectCallbacks) as unknown as CloudflareImpl,
-        ),
-        (namespace) => placed(namespace, placement),
-      ),
+          listedRuns(oneClass, saga.modelName, saga.saga, cloudflareImpl),
+          legacy,
+          retiring(saga.modelName, name, legacy, timeoutSeconds, oneClass.jurisdiction),
+        );
+        return placed(namespace, placement);
+      });
+    },
     state: DurableObjectState,
   });
 
@@ -643,6 +793,13 @@ export interface DurableObjectsOptions {
    * jurisdiction, and the old objects are left as they were. Choose it before
    * the first deploy, or migrate deliberately.
    *
+   * The Workflow that moves the model's objects when a release changes their
+   * layout handles their ids, so it runs and stores its instances in the
+   * jurisdiction too (`"fedramp"` for `"fedramp-high"`, which Cloudflare
+   * Workflows don't have). A Worker has one per jurisdiction its models are
+   * in. The model's backfill Workflow, whose progress can name keys in the
+   * errors it reports, is in the jurisdiction too.
+   *
    * Like a D1 database, R2 bucket or Queue declared with a jurisdiction, it is
    * enforced when deployed and not emulated in `alchemy dev`: local workerd
    * does not implement jurisdictions, so the model runs unrestricted there.
@@ -675,6 +832,16 @@ export interface DurableObjectsOptions {
    * @default "30 minutes"
    */
   readonly backfillTimeout?: Duration.Input;
+  /**
+   * How long each Durable Object keeps the rows that only dedupe needs:
+   * command and decision receipts, policy delivery marks, and cancelled
+   * scheduled commands. An object deletes a few rows past their window each
+   * time it commits, so an instance stops growing with its traffic.
+   * `"forever"` keeps a kind of row.
+   *
+   * @default { receipts: "30 days", deliveries: "7 days", cancelled: "7 days" }
+   */
+  readonly retention?: Retention;
 }
 
 const platforms = new Map<

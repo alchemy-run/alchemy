@@ -1338,6 +1338,7 @@ export interface PersistentSandboxHandleOf<R> {
   session(): Effect.Effect<
     SandboxHandleOf<R>,
     | SandboxOpError<"getPersistent">
+    | SandboxOpError<"wait">
     | SandboxOpError<"resumePersistent">
     | SandboxUnexpectedResponse,
     R
@@ -1361,8 +1362,13 @@ export const persistentSandboxHandle = (
 ): RawPersistentSandboxHandle => ({
   persistentSandboxId,
   session: Effect.fn(function* () {
-    const running = yield* ops.getPersistent({ persistentSandboxId });
-    if (running.sandboxId) return sandboxHandle(ops, running.sandboxId, target);
+    const { currentSandboxId } = yield* ops.getPersistent({ persistentSandboxId });
+    // `currentSandboxId` is the most recent session, running or finished. A
+    // zero-timeout wait reports a result only once that session has ended.
+    if (currentSandboxId) {
+      const { result } = yield* ops.wait({ sandboxId: currentSandboxId, timeout: 0 });
+      if (result === undefined) return sandboxHandle(ops, currentSandboxId, target);
+    }
     // A paused box resumes from its last session's filesystem. Modal answers
     // busy while the previous session is still saving it.
     const resumed = yield* ops.resumePersistent({ persistentSandboxId }).pipe(

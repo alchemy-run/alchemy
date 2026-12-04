@@ -1,0 +1,111 @@
+---
+title: Prometheus & Grafana
+description: Store Prometheus metrics in an Amazon Managed Service for Prometheus workspace, fill it from a scraper or your own code, and graph it in Amazon Managed Grafana.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+If your team already speaks Prometheus, AWS runs it for you. An **Amazon Managed Service for Prometheus** (AMP) **workspace** stores Prometheus metrics and answers PromQL, with the same query and remote-write APIs as Prometheus itself. A **scraper** fills it from a Kubernetes cluster, and your own code can write to it directly. An **Amazon Managed Grafana** workspace runs Grafana with AWS's data sources built in.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["scraper metrics grafana", "worker metrics grafana"], colGap: 3.2 },
+    { id: "scraper", label: "ClusterScraper", type: "AMP scraper · EKS", parent: "account", icon: "radar" },
+    { id: "worker", label: "Jobs", type: "Lambda Function", parent: "account", icon: "square-function" },
+    { id: "metrics", label: "Metrics", type: "AMP workspace", parent: "account", tone: "accent" },
+    { id: "rules", label: "Rules", type: "rule groups", parent: "metrics", icon: "scroll-text" },
+    { id: "grafana", label: "Dashboards", type: "Grafana workspace", parent: "account", icon: "layout-dashboard" },
+  ]}
+  links={[
+    { from: "scraper", to: "metrics", label: "writes" },
+    { from: "worker", to: "metrics", label: "writes" },
+    { from: "grafana", to: "metrics", label: "queries" },
+  ]}
+  caption="A scraper and your own Function both write into the AMP workspace, which evaluates its rule groups. Grafana queries it with PromQL."
+/>
+
+## Create a workspace
+
+```typescript title="alchemy.run.ts"
+const metrics = yield* AWS.AMP.Workspace("Metrics", {
+  alias: "production-metrics",
+  retentionPeriod: "30 days",
+});
+```
+
+`prometheusEndpoint` is the workspace's Prometheus URL. Append `api/v1/remote_write` for an agent's remote-write URL, or `api/v1/query` for queries. Requests are signed with SigV4.
+
+## Scrape a cluster
+
+A scraper is an agentless collector AWS runs for you. It reads an EKS cluster's Prometheus endpoints from inside its subnets, using a standard Prometheus scrape configuration:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.AMP.Scraper("ClusterScraper", {
+  alias: "eks-metrics",
+  scrapeConfiguration: scrapeConfigYaml,
+  source: {
+    eksConfiguration: {
+      clusterArn: cluster.clusterArn,
+      subnetIds: [subnetA.subnetId, subnetB.subnetId],
+    },
+  },
+  destinationWorkspaceArn: metrics.workspaceArn,
+});
+```
+
+See [EKS](/aws/compute/eks) for the cluster.
+
+## Write from your code
+
+The `RemoteWrite` binding sends samples from a runtime, signed with its role. You pass metric names, labels and values:
+
+```typescript title="src/jobs.ts"
+Effect.gen(function* () {
+  const remoteWrite = yield* AWS.AMP.RemoteWrite(Metrics);
+  return {
+    fetch: Effect.gen(function* () {
+      yield* remoteWrite({
+        timeseries: [{ name: "jobs_processed_total", labels: { queue: "default" }, samples: [{ value: 42 }] }],
+      });
+      return HttpServerResponse.text("ok");
+    }),
+  };
+});
+```
+
+The `QueryMetrics` binding runs PromQL against the workspace from a runtime: `metrics.query({ query: "up" })`.
+
+## Record and alert with rules
+
+**Rule groups** run on a schedule inside the workspace: recording rules save a query's result as a new series, and alerting rules fire alerts:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.AMP.RuleGroupsNamespace("Rules", {
+  workspaceId: metrics.workspaceId,
+  name: "default",
+  definition: `groups:
+  - name: jobs
+    rules:
+      - record: jobs:processed:rate5m
+        expr: rate(jobs_processed_total[5m])`,
+});
+```
+
+Alerts go to the workspace's Alertmanager, configured with `AWS.AMP.AlertManagerDefinition` in Alertmanager's own YAML.
+
+## Graph it in Grafana
+
+A Grafana workspace signs people in through IAM Identity Center or SAML, and can read AMP and CloudWatch with its own service-managed role:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.Grafana.Workspace("Dashboards", {
+  accountAccessType: "CURRENT_ACCOUNT",
+  authenticationProviders: ["AWS_SSO"],
+  permissionType: "SERVICE_MANAGED",
+  dataSources: ["PROMETHEUS", "CLOUDWATCH"],
+});
+```
+
+`AWS_SSO` needs IAM Identity Center turned on for the account or its organization. See [Accounts and regions](/aws/accounts-and-regions).
+
+Prometheus metrics live in AMP, apart from CloudWatch. To keep your telemetry in CloudWatch instead, export [OpenTelemetry](/aws/observability/opentelemetry): CloudWatch answers PromQL over those metrics too.

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as Redacted from "effect/Redacted";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { CloudflareAuth } from "../Auth/AuthProvider.ts";
@@ -30,11 +31,52 @@ const readConfig = Effect.gen(function* () {
   // encoding by the JSON marker: only JSON starts with `{` — node's V8
   // payloads start with 0xFF and bun's JSC serialization with its own
   // binary header, so same-runtime spawns fall through to deserialize.
-  return (
-    bytes[0] === 0x7b // "{"
+  return redactRegistryPasswords(
+    (bytes[0] === 0x7b // "{"
       ? JSON.parse(bytes.toString("utf8"))
-      : NodeV8.deserialize(bytes)
-  ) as ViteChildConfig;
+      : NodeV8.deserialize(bytes)) as ViteChildConfig,
+  );
+});
+
+type RuntimeContainer = NonNullable<
+  ViteChildConfig["worker"]["durableObjectNamespaces"][number]["container"]
+>;
+type RuntimeContainerImage = Exclude<RuntimeContainer, { images: unknown }>;
+
+// `startViteChild` unwraps every Redacted to cross the process boundary, so a
+// container image's registry password arrives as a plain string. Redact it
+// again before the runtime sees it.
+const redactRegistryPassword = (image: RuntimeContainerImage): RuntimeContainerImage => {
+  if (!("imageUri" in image) || image.registry === undefined) return image;
+  const password: unknown = image.registry.password;
+  return typeof password === "string"
+    ? { ...image, registry: { ...image.registry, password: Redacted.make(password) } }
+    : image;
+};
+
+const redactRegistryPasswords = (config: ViteChildConfig): ViteChildConfig => ({
+  ...config,
+  worker: {
+    ...config.worker,
+    durableObjectNamespaces: config.worker.durableObjectNamespaces.map((namespace) => {
+      const container = namespace.container;
+      if (container === undefined) return namespace;
+      return {
+        ...namespace,
+        container:
+          "images" in container
+            ? {
+                images: Object.fromEntries(
+                  Object.entries(container.images).map(([key, image]) => [
+                    key,
+                    redactRegistryPassword(image),
+                  ]),
+                ),
+              }
+            : redactRegistryPassword(container),
+      };
+    }),
+  },
 });
 
 const program = Effect.scoped(
@@ -60,6 +102,7 @@ const program = Effect.scoped(
       compatibility,
       main,
       viteEnvironments,
+      viteMode,
       hasAssets,
       bindingDescriptors,
       devRemote,
@@ -182,6 +225,7 @@ const program = Effect.scoped(
               entrypoints: selfEntrypoints,
             },
             { host: viteHost, port: vitePort, strictPort: false },
+            viteMode,
           ).pipe(Effect.map((server) => server.resolvedUrls?.local[0]));
     if (!url) {
       return yield* Effect.die("Dev server child started without a local URL");
