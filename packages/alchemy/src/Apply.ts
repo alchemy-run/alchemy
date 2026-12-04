@@ -31,7 +31,7 @@ import {
   failCredentialsRequired,
   demandPlanCredentials,
 } from "./Auth/Demand.ts";
-import { havePropsChanged, isResolved, stripEffects, stripUnresolved } from "./Diff.ts";
+import { deepEqual, havePropsChanged, isResolved, stripEffects, stripUnresolved } from "./Diff.ts";
 import { captureEmit, failureMessage, type ApplyEvent, type ApplyStatus } from "./Events.ts";
 import type { Input } from "./Input.ts";
 import { generateInstanceId } from "./InstanceId.ts";
@@ -637,6 +637,7 @@ const executeNode = (
         value: {
           ...value,
           adoptionBlocked: value.adoptionBlocked ?? node.adoptionBlocked,
+          refs: node.refs ?? value.refs,
           propsIncomplete: propsIncomplete(value),
           props: stripUnresolved(value.props),
           bindings: stripUnresolved(value.bindings),
@@ -753,6 +754,10 @@ const executeNode = (
         node.state.resourceType !== node.resource.Type ||
         policyChanged ||
         downstreamChanged ||
+        // 5. `refs` — a row from before state format 2 has none, and a prop
+        //    can come from a different resource while resolving to the same
+        //    value.
+        (node.refs !== undefined && !deepEqual(node.state.refs, node.refs)) ||
         isStoredInOldForm(node.state)
       ) {
         yield* commit({
@@ -2406,6 +2411,7 @@ const collectGarbage = Effect.fn(function* (plan: Plan, reportEvent: Reporter) {
                   instanceId: node.instanceId,
                   resourceType: node.resourceType,
                   props: node.props,
+                  refs: node.refs,
                   providerVersion: node.providerVersion,
                   downstream: node.downstream,
                   bindings: excludeDeletedBindings(node.bindings),

@@ -17,6 +17,7 @@ import {
 } from "./Artifacts.ts";
 import { deepEqual } from "./Diff.ts";
 import { captureEmit, emit, failureMessage } from "./Events.ts";
+import type { Reference } from "./Output.ts";
 import type { Apply, Plan } from "./Plan.ts";
 import { findProviderByType, Provider } from "./Provider.ts";
 import { stampedMode } from "./ProviderMode.ts";
@@ -94,6 +95,40 @@ export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
 }> {}
 
 /**
+ * A resource's saved value is computed from a resource this repair recreated
+ * with different attributes, and only the stack's program can compute it again.
+ */
+export class DriftStaleReferenceError extends Data.TaggedError("DriftStaleReferenceError")<{
+  readonly message: string;
+  readonly fqn: string;
+  /** The recreated resources its saved values are computed from. */
+  readonly sources: ReadonlyArray<string>;
+}> {}
+
+const getIn = (value: unknown, path: ReadonlyArray<string | number>): unknown =>
+  path.reduce<unknown>(
+    (current, key) =>
+      typeof current === "object" && current !== null
+        ? (current as Record<string | number, unknown>)[key]
+        : undefined,
+    value,
+  );
+
+/** A copy of `value` with `next` at `path`; `value` itself when the path is not in it. */
+const setIn = (value: unknown, path: ReadonlyArray<string | number>, next: unknown): unknown => {
+  if (path.length === 0) return next;
+  if (typeof value !== "object" || value === null) return value;
+  const [key, ...rest] = path;
+  const child = (value as Record<string | number, unknown>)[key!];
+  if (rest.length > 0 && (typeof child !== "object" || child === null)) return value;
+  const copy: Record<string | number, unknown> = Array.isArray(value)
+    ? (value.slice() as never)
+    : { ...value };
+  copy[key!] = setIn(child, rest, next);
+  return copy;
+};
+
+/**
  * Reconcile state drift for every resource persisted under `stack`/`stage`.
  *
  * Unlike `deploy` (which converges the cloud to a *new* desired state
@@ -114,6 +149,15 @@ export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
  *    greenfield (`olds`/`output` undefined) under the *same* instance id so
  *    deterministic physical names regenerate identically.
  * 4. **Persist** — write the fresh attributes back to the state store.
+ *
+ * The persisted props hold the values other resources' attributes resolved
+ * to at the last deploy, and a recreated resource can come back with new ones
+ * (a VPC's id). So before a resource is reconciled, each value its row's
+ * `refs` trace to an attribute of a resource repaired earlier in the run is
+ * read again from that resource's fresh attributes, and persisted. A value
+ * computed from such a resource (`Output.map`) cannot be redone without the
+ * program: that resource fails with {@link DriftStaleReferenceError}, and a
+ * deploy repairs it.
  *
  * Resources are observed concurrently. Repairs follow the persisted
  * `downstream` edges: a recreated topic exists before its subscription is
@@ -216,6 +260,7 @@ const runDrift = (
         status: "created" | "updated",
         attr: ResourceState["attr"],
         bindings: ResourceState["bindings"],
+        props: ResourceState["props"],
       ) => {
         const row = {
           kind: old.kind,
@@ -224,7 +269,8 @@ const runDrift = (
           logicalId,
           instanceId,
           resourceType,
-          props: old.props!,
+          props: props!,
+          refs: old.refs,
           attr: attr!,
           providerVersion: provider.version ?? 0,
           bindings,
@@ -296,6 +342,53 @@ const runDrift = (
       observed: DriftResourceResult | PendingRepair | undefined,
     ): observed is PendingRepair => observed !== undefined && "old" in observed;
 
+    // What this run's repairs returned, beside what state held for them.
+    const repairs = new Map<string, { before: unknown; after: unknown }>();
+
+    // The persisted props and bindings, with every value that is another
+    // resource's attribute read again from that resource's repair.
+    const resolveReferences = Effect.fn(function* (old: ResourceState) {
+      const computed = new Map<string, Set<string>>();
+      const resolve = (value: unknown, refs: ReadonlyArray<Reference>, label: string) =>
+        refs.reduce((value, ref) => {
+          const repair = repairs.get(ref.fqn);
+          if (repair === undefined) return value;
+          if (ref.attr === undefined) {
+            if (!deepEqual(repair.before, repair.after)) {
+              const at = [label, ...ref.path].join(".");
+              computed.set(ref.fqn, (computed.get(ref.fqn) ?? new Set()).add(at));
+            }
+            return value;
+          }
+          const after = getIn(repair.after, ref.attr);
+          return deepEqual(getIn(repair.before, ref.attr), after)
+            ? value
+            : setIn(value, ref.path, after);
+        }, value);
+      const props = resolve(old.props, old.refs?.props ?? [], "props") as ResourceState["props"];
+      const bindings = (old.bindings ?? []).map((binding) => ({
+        ...binding,
+        data: resolve(
+          binding.data,
+          old.refs?.bindings[binding.sid] ?? [],
+          `bindings.${binding.sid}`,
+        ),
+      }));
+      if (computed.size > 0) {
+        return yield* new DriftStaleReferenceError({
+          message: `${[...computed]
+            .map(
+              ([source, paths]) =>
+                `${[...paths].map((path) => `'${path}'`).join(", ")} ${paths.size === 1 ? "is" : "are"} computed from '${source}', which this repair changed`,
+            )
+            .join("; ")}. Run \`alchemy deploy\` to repair '${old.fqn}'.`,
+          fqn: old.fqn,
+          sources: [...computed.keys()],
+        });
+      }
+      return { props, bindings };
+    });
+
     // ── missing — recreate under the same instance id, without bindings ──
     //
     // Binding data often points at other resources (an S3 notification
@@ -308,14 +401,14 @@ const runDrift = (
     const recreate = Effect.fn("drift.recreate")(function* (pending: PendingRepair) {
       const { fqn, old, provider, report, commit, scopedSession, result } = pending;
       const { logicalId, instanceId, resourceType } = old;
-      const bindings = old.bindings ?? [];
+      const { props, bindings } = yield* resolveReferences(old);
       yield* report("creating");
       const attr = yield* provider
         .reconcile({
           id: logicalId,
           fqn,
           instanceId,
-          news: old.props as never,
+          news: props as never,
           olds: undefined,
           output: undefined,
           session: scopedSession,
@@ -324,36 +417,39 @@ const runDrift = (
           protected: old.removalPolicy === "protect",
         })
         .pipe(instrumentLifecycle("create", fqn, resourceType, logicalId, instanceId));
-      yield* commit("created", attr, []);
+      yield* commit("created", attr, [], props);
+      repairs.set(fqn, { before: old.attr, after: attr });
       if (bindings.length === 0) {
         yield* report("created");
         return { done: result({ action: "recreated", attr }) };
       }
-      return { rebind: { ...pending, live: attr, recreated: true } };
+      return { rebind: { ...pending, live: attr, recreated: props } };
     });
 
     // ── drifted — converge the cloud back to the last-deployed props ──
     //
     // Also attaches the bindings of resources recreated bare above.
     const reconcile = Effect.fn("drift.reconcile")(function* (
-      pending: PendingRepair & { recreated: boolean },
+      // `recreated` holds the props the resource was recreated with.
+      pending: PendingRepair & { recreated: ResourceState["props"] | false },
     ) {
       const { fqn, old, provider, live, report, commit, scopedSession, result, recreated } =
         pending;
       const { logicalId, instanceId, resourceType } = old;
+      const { props, bindings } = yield* resolveReferences(old);
       if (!recreated) yield* report("updating");
       const attr = yield* provider
         .reconcile({
           id: logicalId,
           fqn,
           instanceId,
-          news: old.props as never,
-          olds: old.props as never,
+          news: props as never,
+          olds: (recreated || old.props) as never,
           // Hand reconcile the OBSERVED attributes, not the stale persisted
           // snapshot, so its observed-vs-desired diffing works from reality.
           output: live as never,
           session: scopedSession,
-          bindings: old.bindings as never,
+          bindings: bindings as never,
           protected: old.removalPolicy === "protect",
         })
         .pipe(
@@ -365,7 +461,8 @@ const runDrift = (
             instanceId,
           ),
         );
-      yield* commit(recreated ? "created" : "updated", attr, old.bindings);
+      yield* commit(recreated ? "created" : "updated", attr, bindings, props);
+      repairs.set(fqn, { before: old.attr, after: attr });
       yield* report(recreated ? "created" : "updated");
       return result({ action: recreated ? "recreated" : "repaired", attr });
     });
@@ -521,7 +618,7 @@ const runDrift = (
       [
         ...pending
           .filter((node) => node.live !== undefined)
-          .map((node) => ({ ...node, recreated: false })),
+          .map((node) => ({ ...node, recreated: false as const })),
         ...rebind,
       ],
       reconcile,
