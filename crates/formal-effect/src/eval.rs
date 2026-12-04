@@ -688,6 +688,8 @@ impl Program {
                     // What a schema is made of is never run by a handler: it stays a schema,
                     // whatever is called on it.
                     ("Schema", _) => Ok(Value::Lib(callee.clone())),
+                    // A relation is what it is declared with: what it is over, and when it holds.
+                    ("Domain", "Relation") => Ok(first(&mut args)),
                     ("Domain" | "Layer", _) => Ok(Value::Undef),
                     _ => unread(
                         line,

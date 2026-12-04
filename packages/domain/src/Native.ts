@@ -114,11 +114,17 @@ export interface Rule {
    * once nothing is scheduled either. Both are the model's, and are named as
    * it names them. `aggregate` is an aggregate's own invariant and
    * `transition` an aggregate's or a decision's: they hold wherever an
-   * instance records, and are named `Account.NeverOverdrawn`.
+   * instance records, and are named `Account.NeverOverdrawn`. `relation` is
+   * one of the model's, and holds of every choice of instances in every
+   * model reached. `sometimes` is what the model says can happen.
    */
-  readonly kind: "invariant" | "eventually" | "aggregate" | "transition";
-  /** `broken`, with the shortest sequence that breaks it, or `checked`. */
-  readonly standing: "broken" | "checked";
+  readonly kind: "invariant" | "eventually" | "sometimes" | "relation" | "aggregate" | "transition";
+  /**
+   * `broken`, with a sequence that breaks it, or `checked`. A `sometimes`
+   * rule is `reached`, with a sequence that makes it true, or `unreached` in
+   * as many commands as were searched.
+   */
+  readonly standing: "broken" | "checked" | "reached" | "unreached";
   readonly trace?: ReadonlyArray<string>;
 }
 

@@ -8,8 +8,10 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
+import { Careless, CarelessApi, Club, ClubApi } from "./fixtures/Club.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
+import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
@@ -427,6 +429,69 @@ it.effect(
         "Meter.NeverOverTheCapInADay": "checked",
       });
       expect(steps(report, "NeverOverTheCapInAll")).toEqual(["Use", "⏲ a day passes", "Use"]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "a relation is held of every choice of instances, in every model reached",
+  () =>
+    Effect.gen(function* () {
+      const club = yield* Native.check(Club, {
+        source: new URL("./fixtures/Club.model.ts", import.meta.url),
+        apis: [ClubApi],
+        depth: 3,
+        scope,
+      });
+      expect(club.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
+        ["AMemberIsInTheirSeat", "relation", "checked"],
+        ["ATakenSeatHasItsMember", "relation", "checked"],
+      ]);
+      // A seat is cleared and its member is not told: the member is seated in a free seat.
+      const careless = yield* Native.check(Careless, {
+        source: new URL("./fixtures/Club.model.ts", import.meta.url),
+        apis: [CarelessApi],
+        depth: 3,
+        scope,
+      });
+      expect(standings(careless)).toEqual({ AMemberIsInTheirSeat: "broken" });
+      expect(steps(careless, "AMemberIsInTheirSeat")).toEqual(["JoinClub", "ClearSeat"]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "what a model says can happen is looked for, and what is found is shown",
+  () =>
+    Effect.gen(function* () {
+      const kiosk = yield* Native.check(Kiosk, {
+        source: new URL("./fixtures/Kiosk.model.ts", import.meta.url),
+        apis: [KioskApi],
+        depth: 2,
+        scope,
+      });
+      // The shelf is declared with a definition spread in from a constant.
+      expect(kiosk.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
+        ["SomethingIsSold", "sometimes", "reached"],
+        ["Shelf.NeverBelowZero", "aggregate", "checked"],
+      ]);
+      expect(steps(kiosk, "SomethingIsSold")).toEqual(["Stock", "Sell"]);
+      // One command is too few to stock a shelf and sell from it.
+      const short = yield* Native.check(Kiosk, {
+        source: new URL("./fixtures/Kiosk.model.ts", import.meta.url),
+        apis: [KioskApi],
+        depth: 1,
+        scope,
+      });
+      expect(standings(short).SomethingIsSold).toBe("unreached");
+      // A kiosk that never sells reaches it in no number of commands.
+      const shut = yield* Native.check(Shut, {
+        source: new URL("./fixtures/Kiosk.model.ts", import.meta.url),
+        apis: [ShutApi],
+        depth: 3,
+        scope,
+      });
+      expect(standings(shut).SomethingIsSold).toBe("unreached");
     }),
   60_000,
 );

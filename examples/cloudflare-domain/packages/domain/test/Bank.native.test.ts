@@ -56,6 +56,10 @@ it.effect(
         ["NoTransferLeftPending", "invariant", "checked"],
         ["LedgerIsGivenEveryDeposit", "invariant", "checked"],
         ["EveryTransferEnds", "eventually", "checked"],
+        // What the bank says can happen does, and its relations hold of every pair of instances.
+        ["AnAccountHoldsMoney", "sometimes", "reached"],
+        ["AClaimedNameBelongsToItsCustomer", "relation", "checked"],
+        ["ARegisteredCustomerHoldsTheirName", "relation", "checked"],
         // What each aggregate and decision declares of itself, wherever one records.
         ["UsernameClaim.AClaimedNameStaysWithItsHolder", "transition", "checked"],
         ["ContactDetails.AnAddressIsSealedForItsCustomer", "transition", "checked"],

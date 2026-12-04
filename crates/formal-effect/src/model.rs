@@ -174,6 +174,13 @@ pub struct Check {
     pub rule: Value,
 }
 
+pub struct Relation {
+    pub name: String,
+    /// Each name it knows an instance by, and the instance's aggregate.
+    pub over: Vec<(Sym, Sym)>,
+    pub holds: Value,
+}
+
 pub struct Aggregate {
     pub name: Sym,
     pub initial: Value,
@@ -251,6 +258,10 @@ pub struct Model {
     pub externals: Vec<(Sym, Sym, Vec<Value>, Vec<Value>)>,
     /// The rules that hold once nothing is left to react and nothing is scheduled.
     pub eventually: Vec<(String, Value)>,
+    /// What must be able to happen: each is looked for.
+    pub sometimes: Vec<(String, Value)>,
+    /// What relates a few instances, of every choice of them, at all times.
+    pub relations: Vec<Relation>,
     /// The request contexts a caller's command is sent with: each class, and the values to try.
     pub contexts: Vec<(Sym, Vec<Value>)>,
     /// What was left out of the model, and why: the report carries it.
@@ -274,6 +285,8 @@ pub struct RuleReport {
     /// `invariant`, which holds wherever nothing is left to react, or `eventually`, which
     /// holds once nothing is scheduled either: both the model's. `aggregate` and
     /// `transition` are an aggregate's own, and hold wherever one of its instances records.
+    /// `relation` holds of every choice of instances, in every model reached. `sometimes`
+    /// is looked for, and stands `reached` or `unreached`.
     pub kind: &'static str,
     /// `broken`, with the shortest sequence that breaks it, or `checked`.
     pub standing: &'static str,
@@ -510,11 +523,9 @@ impl Model {
             let Expr::Object(fields) = expr else {
                 return Err(format!("{name} is declared with something that is no object"));
             };
-            let mut built = Vec::new();
-            for field in fields {
-                let Field::One(key, expr) = field else { continue };
-                if !matches!(
-                    program.names.text(*key),
+            let read = |key: Sym| {
+                matches!(
+                    program.names.text(key),
                     "decide"
                         | "evolve"
                         | "keyOf"
@@ -523,13 +534,36 @@ impl Model {
                         | "transitions"
                         | "emit"
                         | "eventually"
-                ) {
-                    continue;
+                        | "sometimes"
+                        | "relations"
+                )
+            };
+            let mut built: Vec<(Sym, Value)> = Vec::new();
+            let mut set = |key: Sym, value: Value| match built.iter_mut().find(|(name, _)| *name == key) {
+                Some(slot) => slot.1 = value,
+                None => built.push((key, value)),
+            };
+            for field in fields {
+                match field {
+                    Field::One(key, expr) if read(*key) => {
+                        let value = program
+                            .eval(expr, &Env::default(), &mut None)
+                            .map_err(|stop| stopped(stop, name))?;
+                        set(*key, value);
+                    }
+                    // A definition spread in from elsewhere: what of it an engine runs is taken.
+                    // One the engine cannot read whole declares nothing it runs here.
+                    Field::Spread(expr) => {
+                        if let Ok(Value::Obj(spread)) = program.eval(expr, &Env::default(), &mut None) {
+                            for (key, value) in &spread.fields {
+                                if read(*key) {
+                                    set(*key, value.clone());
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                let value = program
-                    .eval(expr, &Env::default(), &mut None)
-                    .map_err(|stop| stopped(stop, name))?;
-                built.push((*key, value));
             }
             Ok(Arc::new(Obj {
                 class: None,
@@ -797,6 +831,58 @@ impl Model {
             }
         }
         let model = definition(&request.model)?;
+        let wanted = |name: &str| {
+            request
+                .rules
+                .as_ref()
+                .is_none_or(|wanted| wanted.iter().any(|one| one == name))
+        };
+        let sometimes: Vec<(String, Value)> = match field(&program, &model, "sometimes") {
+            Value::Obj(obj) => obj
+                .fields
+                .iter()
+                .map(|(name, rule)| (program.names.text(*name).to_string(), rule.clone()))
+                .filter(|(name, _)| wanted(name))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut relations: Vec<Relation> = Vec::new();
+        if let Value::Obj(declared) = field(&program, &model, "relations") {
+            for (name, relation) in &declared.fields {
+                let name = program.names.text(*name).to_string();
+                if !wanted(&name) {
+                    continue;
+                }
+                let Value::Obj(relation) = relation else {
+                    unbuilt.push(format!("{name} is left out: a relation the engine does not read"));
+                    continue;
+                };
+                let over: Option<Vec<(Sym, Sym)>> = match field(&program, relation, "over") {
+                    Value::Obj(over) => over
+                        .fields
+                        .iter()
+                        .map(|(key, aggregate)| match aggregate {
+                            Value::Lib(inner) => match &**inner {
+                                Lib::Class(aggregate) => Some((*key, *aggregate)),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => None,
+                };
+                match over {
+                    Some(over) => relations.push(Relation {
+                        name,
+                        over,
+                        holds: field(&program, relation, "holds"),
+                    }),
+                    None => unbuilt.push(format!(
+                        "{name} is left out: it is over something that is no aggregate"
+                    )),
+                }
+            }
+        }
         let eventually = match field(&program, &model, "eventually") {
             Value::Obj(obj) => obj
                 .fields
@@ -863,6 +949,8 @@ impl Model {
             projections,
             externals,
             eventually,
+            sometimes,
+            relations,
             contexts,
             unbuilt,
             program,

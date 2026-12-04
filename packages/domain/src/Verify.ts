@@ -971,7 +971,7 @@ export class AggregateNotVerified extends Data.TaggedError("NotVerified")<{
 
 /** A rule as the native engine names it: the model's own behind the model's name. */
 const nativeName = (model: string, rule: Native.Rule): string =>
-  rule.kind === "invariant" || rule.kind === "eventually" ? `${model}.${rule.name}` : rule.name;
+  rule.kind === "aggregate" || rule.kind === "transition" ? rule.name : `${model}.${rule.name}`;
 
 const relockedLines = (relocked: ReadonlyArray<string>): ReadonlyArray<string> =>
   relocked.length === 0
@@ -1355,7 +1355,10 @@ export const render = (report: Report | AggregateReport): string => {
       `Searched natively: every order of up to ${count(native.depth)} commands and what reacts to them, on the values the scope gives`,
       `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
       ...native.rules.map(
-        (rule) => `  ${rule.standing === "broken" ? "✗" : "✓"} ${nativeName(report.model, rule)}`,
+        (rule) =>
+          `  ${rule.standing === "broken" ? "✗" : rule.standing === "unreached" ? "–" : "✓"} ${nativeName(report.model, rule)}${
+            rule.standing === "unreached" ? ": not reached in this many commands" : ""
+          }`,
       ),
       ...((native.unread ?? []).length > 0
         ? ["  It did not run:", ...(native.unread ?? []).map((what) => `    - ${what}`)]

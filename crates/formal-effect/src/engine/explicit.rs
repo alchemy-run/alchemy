@@ -1378,11 +1378,73 @@ struct Expanded {
     unread: Vec<String>,
 }
 
+/// When a rule of the model is looked at, and what is looked for.
+#[derive(Clone, Copy)]
+enum Rule<'m> {
+    /// It holds wherever nothing is left to react.
+    Invariant,
+    /// It holds once nothing is scheduled either.
+    Eventually,
+    /// It can come true: a model where nothing is left to react and it holds is looked for.
+    Sometimes,
+    /// It holds of every choice of instances, in every model.
+    Relation(&'m [(Sym, Sym)]),
+}
+
+/// Whether a relation holds of every choice of one instance for each of its names, no
+/// instance chosen twice.
+fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> Res<bool> {
+    let names = &model.program.names;
+    let held = names.find("state").unwrap();
+    let mut chosen: Vec<usize> = Vec::with_capacity(over.len());
+    fn choose(
+        model: &Model,
+        state: &State,
+        over: &[(Sym, Sym)],
+        holds: &Value,
+        held: Sym,
+        chosen: &mut Vec<usize>,
+    ) -> Res<bool> {
+        if chosen.len() == over.len() {
+            let given = object(
+                over.iter()
+                    .zip(chosen.iter())
+                    .map(|((name, _), at)| {
+                        let one = &state.instances[*at];
+                        (
+                            *name,
+                            object(vec![
+                                (model.program.id, Value::Str(one.id.clone())),
+                                (held, one.state.clone()),
+                            ]),
+                        )
+                    })
+                    .collect(),
+            );
+            return Ok(model.program.call(holds, vec![given], 0, &mut None)?.truthy());
+        }
+        let aggregate = over[chosen.len()].1;
+        for at in 0..state.instances.len() {
+            if state.instances[at].aggregate != aggregate || chosen.contains(&at) {
+                continue;
+            }
+            chosen.push(at);
+            let kept = choose(model, state, over, holds, held, chosen)?;
+            chosen.pop();
+            if !kept {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    choose(model, state, over, holds, held, &mut chosen)
+}
+
 struct Search<'m> {
     model: &'m Model,
     commands: Vec<(To, Value, Arc<str>)>,
     callers: Vec<(Vec<(Sym, Value)>, String)>,
-    rules: Vec<(&'m String, &'m Value, bool)>,
+    rules: Vec<(&'m String, &'m Value, Rule<'m>)>,
 }
 
 impl Search<'_> {
@@ -1417,15 +1479,31 @@ impl Search<'_> {
             let given = world(model, state);
             // What holds in the end is looked at where nothing is scheduled either.
             let ended = state.timers.is_empty();
-            for (index, (_, rule, eventually)) in self.rules.iter().enumerate() {
-                if skip[index] || (*eventually && !ended) {
+            for (index, (_, rule, kind)) in self.rules.iter().enumerate() {
+                if skip[index]
+                    || (matches!(kind, Rule::Eventually) && !ended)
+                    || matches!(kind, Rule::Relation(_))
+                {
                     continue;
                 }
+                // What can come true is found where it holds: what never is, where it does not.
+                let found = matches!(kind, Rule::Sometimes);
                 match program.call(rule, vec![given.clone()], 0, &mut None) {
-                    Ok(held) if held.truthy() => {}
+                    Ok(held) if held.truthy() != found => {}
                     Ok(_) => out.broken.push(index),
                     Err(stop) => note(stop, &mut out.unread),
                 }
+            }
+        }
+        for (index, (_, holds, kind)) in self.rules.iter().enumerate() {
+            let Rule::Relation(over) = kind else { continue };
+            if skip[index] {
+                continue;
+            }
+            match related(model, state, over, holds) {
+                Ok(true) => {}
+                Ok(false) => out.broken.push(index),
+                Err(stop) => note(stop, &mut out.unread),
             }
         }
         // Any reaction that can takes its next step, with each answer an external system can give.
@@ -1537,8 +1615,25 @@ impl Engine for Explicit {
             rules: model
                 .rules
                 .iter()
-                .map(|(name, rule)| (name, rule, false))
-                .chain(model.eventually.iter().map(|(name, rule)| (name, rule, true)))
+                .map(|(name, rule)| (name, rule, Rule::Invariant))
+                .chain(
+                    model
+                        .eventually
+                        .iter()
+                        .map(|(name, rule)| (name, rule, Rule::Eventually)),
+                )
+                .chain(
+                    model
+                        .sometimes
+                        .iter()
+                        .map(|(name, rule)| (name, rule, Rule::Sometimes)),
+                )
+                .chain(
+                    model
+                        .relations
+                        .iter()
+                        .map(|one| (&one.name, &one.holds, Rule::Relation(&one.over))),
+                )
                 .collect(),
         };
         let mut seen: FxHashMap<u128, u32> = FxHashMap::default();
@@ -1654,10 +1749,20 @@ impl Engine for Explicit {
                 .rules
                 .iter()
                 .zip(&broken)
-                .map(|((name, _, eventually), at)| RuleReport {
+                .map(|((name, _, kind), at)| RuleReport {
                     name: (*name).clone(),
-                    kind: if *eventually { "eventually" } else { "invariant" },
-                    standing: if at.is_some() { "broken" } else { "checked" },
+                    kind: match kind {
+                        Rule::Invariant => "invariant",
+                        Rule::Eventually => "eventually",
+                        Rule::Sometimes => "sometimes",
+                        Rule::Relation(_) => "relation",
+                    },
+                    standing: match (kind, at.is_some()) {
+                        (Rule::Sometimes, true) => "reached",
+                        (Rule::Sometimes, false) => "unreached",
+                        (_, true) => "broken",
+                        (_, false) => "checked",
+                    },
                     trace: at.map(&trace).unwrap_or_default(),
                 })
                 .chain(model.checks.iter().zip(&strayed).map(|(check, at)| RuleReport {
