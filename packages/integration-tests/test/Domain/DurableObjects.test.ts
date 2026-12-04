@@ -694,6 +694,52 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
   );
 
   it.live(
+    "a new instance's first event reaches its view, projection and stream without the directory or its log",
+    () => {
+      const stats: Stats = { rowsRead: 0 };
+      const directory = watchDirectory();
+      directory.state.gate = Deferred.makeUnsafe<void>();
+      // The keys that read their history from a source: none is answered.
+      let logReads = 0;
+      const reads = new Set(["bfRead", "bfLog", "bfCursor", "bfHandoff"]);
+      const intercept: Intercept = (call, run) => {
+        if (!reads.has(call.method)) return directory.intercept(call, run);
+        logReads += 1;
+        return Effect.never;
+      };
+      return Effect.gen(function* () {
+        const ledger = Ledger.ref("fresh");
+        const receipt = yield* (yield* Ledger).send(new BookMany({ id: ledger.id, count: 1 }));
+        const atLeast = { stream: receipt.stream, version: receipt.version };
+        // Its first event has no history before it: every key keyed by it applies
+        // it at once, and none waits to be listed first.
+        yield* LinesWriter.caughtUp(receipt, { timeout: "10 seconds" });
+        yield* (yield* Lines).peek(ledger, { atLeast, timeout: "10 seconds" });
+        yield* (yield* Totals).get(ledger, { atLeast, timeout: "10 seconds" });
+        expect(logReads).toBe(0);
+        expect(directory.listed).toEqual([]);
+        // Once the directory answers, the instance and every key it reached are listed.
+        yield* Deferred.succeed(directory.state.gate!, undefined);
+        yield* eventually(
+          () =>
+            ["Ledger", "Totals", "LinesWriterProjection", "LinesStream"].every(
+              (source) => (directory.state.attemptsBy[source] ?? 0) > 0,
+            ) && directory.listed.filter((id) => id === ledger.id).length >= 4,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Books.layer(LinesWriterLive).pipe(
+            Layer.provideMerge(DurableObjects.makePlatform(simHost(stats, { intercept }).host)),
+            Layer.provideMerge(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
     "a listing that fails is retried, and survives the instance being evicted",
     () => {
       const stats: Stats = { rowsRead: 0 };

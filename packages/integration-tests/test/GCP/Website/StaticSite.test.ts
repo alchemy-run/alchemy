@@ -40,6 +40,18 @@ test.provider(
               build: { command: "bash build.sh", output: "dist" },
               memo: { include: ["src/**", "build.sh"] },
               env: { SITE_MODE: "blog", SITE_TOKEN: Redacted.make("site-s3cret") },
+              // Cloud Run `ServiceProps` pass straight through, and the
+              // website shorthands merge beneath them.
+              description: "StaticSite prop forwarding",
+              annotations: { "alchemy.run/suite": "website" },
+              tags: { suite: "website", tier: "shorthand" },
+              labels: { tier: "explicit" },
+              scaling: { minInstanceCount: 0, maxInstanceCount: 3 },
+              resources: { limits: { cpu: "1", memory: "1Gi" } },
+              template: {
+                executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
+                scaling: { maxInstanceCount: 2 },
+              },
             });
             return { site };
           }),
@@ -67,6 +79,17 @@ test.provider(
       );
       expect(JSON.stringify(deployed.template)).not.toContain("site-s3cret");
       expect(env.find((entry) => entry.name === "SITE_MODE")?.value).toBe("blog");
+
+      // Forwarded Cloud Run props, with the explicit prop winning over
+      // the website shorthand it overlaps.
+      expect(deployed.invokerIamDisabled).toBe(true);
+      expect(deployed.description).toBe("StaticSite prop forwarding");
+      expect(deployed.annotations?.["alchemy.run/suite"]).toBe("website");
+      expect(deployed.labels?.suite).toBe("website");
+      expect(deployed.labels?.tier).toBe("explicit");
+      expect(deployed.template?.executionEnvironment).toBe("EXECUTION_ENVIRONMENT_GEN2");
+      expect(deployed.template?.scaling?.maxInstanceCount).toBe(2);
+      expect(deployed.template?.containers?.[0]?.resources?.limits?.memory).toBe("1Gi");
 
       const index = path.join(cwd, "src/index.html");
       yield* fs.writeFileString(

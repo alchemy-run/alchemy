@@ -40,6 +40,11 @@ export class SecurityGroupUnexpectedResponse extends Data.TaggedError(
   readonly cause?: unknown;
 }> {}
 
+export class AdoptedSecurityGroupNotFound extends Data.TaggedError("AdoptedSecurityGroupNotFound")<{
+  readonly message: string;
+  readonly groupId: string;
+}> {}
+
 export type SecurityGroupId<ID extends string = string> = `sg-${ID}`;
 export const SecurityGroupId = <ID extends string>(id: ID): ID & SecurityGroupId<ID> =>
   `sg-${id}` as ID & SecurityGroupId<ID>;
@@ -96,6 +101,17 @@ export interface SecurityGroupRuleData {
 }
 
 export interface SecurityGroupProps {
+  /**
+   * ID of an existing security group to adopt, e.g. one created by another
+   * tool or in the console. The first deploy takes over this group instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedSecurityGroupNotFound` rather than creating a
+   * new group. Pointing at a different group later replaces with that one. A
+   * change that replaces the group (such as `vpcId` or `groupName`) creates
+   * a new group as usual.
+   */
+  groupId?: string;
+
   /**
    * The VPC to create the security group in.
    */
@@ -779,13 +795,28 @@ export const SecurityGroupProvider = () =>
           return yield* toAttrs(match, yield* describeSecurityGroupRules(match.GroupId));
         }),
 
-        read: Effect.fn(function* ({ id, olds, output }) {
-          const sg = output
-            ? yield* describeSecurityGroup(output.groupId).pipe(
+        read: Effect.fn(function* ({ id, olds, output, previous }) {
+          // A group named by `groupId` is adopted on purpose. A replacement
+          // whose pin is the generation being replaced creates a new group.
+          const adopting =
+            output === undefined &&
+            olds?.groupId !== undefined &&
+            olds.groupId !== previous?.groupId;
+          const trackedId = output?.groupId ?? (adopting ? olds?.groupId : undefined);
+          const sg = trackedId
+            ? yield* describeSecurityGroup(trackedId).pipe(
                 Effect.catchTag("InvalidGroup.NotFound", () => Effect.undefined),
               )
             : yield* findOwnedGroup(id, yield* createGroupName(id, olds?.groupName), olds?.vpcId);
-          if (!sg?.GroupId) return undefined;
+          if (!sg?.GroupId) {
+            if (adopting) {
+              return yield* new AdoptedSecurityGroupNotFound({
+                message: `Security group '${trackedId}' does not exist.`,
+                groupId: trackedId!,
+              });
+            }
+            return undefined;
+          }
           // Rules declared as separate SecurityGroupRule resources are theirs,
           // not the group's (reconcile leaves them out of its attributes too).
           const owned = yield* persistedSecurityGroupRuleIds(sg.GroupId);
@@ -829,6 +860,16 @@ export const SecurityGroupProvider = () =>
 
         diff: Effect.fn(function* ({ id, news, olds, output }) {
           if (!isResolved(news)) return;
+          // Pointing `groupId` at a group this resource doesn't track adopts
+          // it as a replacement.
+          if (
+            news.groupId !== undefined &&
+            news.groupId !== olds.groupId &&
+            news.groupId !== output?.groupId
+          ) {
+            return { action: "replace" };
+          }
+
           // VPC change requires replacement
           if (news.vpcId !== olds.vpcId) {
             return { action: "replace" };
