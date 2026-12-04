@@ -104,6 +104,50 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
       expect(after(failed, event("session.execution.started")).stopped).toBeUndefined();
     }),
   );
+
+  test.effect("a part whose start was not read is not reported: half of it would be wrong", () =>
+    Effect.sync(() => {
+      expect(after(event("session.text.delta", { delta: "ing" })).live).toEqual({
+        text: "",
+        tools: [],
+      });
+      expect(
+        after(
+          event("session.text.delta", { delta: "ing" }),
+          event("session.text.ended"),
+          event("session.text.started"),
+          event("session.text.delta", { delta: "Next" }),
+        ).live,
+      ).toEqual({ text: "Next", tools: [] });
+    }),
+  );
+
+  test.effect("a turn that succeeds ends as its model ended the last step", () =>
+    Effect.sync(() => {
+      const ended = (finish: string) =>
+        after(event("session.step.ended", { finish }), event("session.execution.succeeded"))
+          .stopped;
+      expect(ended("stop")).toEqual({ stopReason: "end_turn" });
+      expect(ended("length")).toEqual({ stopReason: "max_tokens" });
+      expect(ended("content-filter")).toEqual({ stopReason: "refusal" });
+    }),
+  );
+
+  test.effect("how full the context is comes from the newest step and its model's window", () =>
+    Effect.sync(() => {
+      const flight = inFlight((model) => (model === "fast" ? 128_000 : undefined));
+      const step = (model: string, input: number) => [
+        event("session.step.started", { model: { id: model, providerID: "x" } }),
+        event("session.step.ended", {
+          finish: "stop",
+          tokens: { input, output: 10, reasoning: 0, cache: { read: 5, write: 0 } },
+        }),
+      ];
+      expect(step("fast", 100).map(flight).at(-1)!.usage).toEqual({ used: 115, size: 128_000 });
+      // A model the harness does not list: what was known stays.
+      expect(step("other", 900).map(flight).at(-1)!.usage).toEqual({ used: 115, size: 128_000 });
+    }),
+  );
 });
 
 describe("a followed OpenCode log as a session's events", { tags }, () => {

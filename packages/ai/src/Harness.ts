@@ -24,6 +24,7 @@ export {
   SessionPage,
   SessionState,
   SessionStatus,
+  SessionUsage,
   StopReason,
   ToolCallStatus,
 } from "./Session.ts";

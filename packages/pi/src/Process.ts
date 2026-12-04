@@ -25,7 +25,7 @@ import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import { Harness, type Conversation, type Enabled, type Listed } from "./Harness.ts";
-import { inFlight, liveOf, NOTHING, stoppedOf } from "./Live.ts";
+import { inFlight, liveOf, NOTHING, stoppedOf, usageOf } from "./Live.ts";
 import { Storage } from "./Storage.ts";
 
 const failed = (error: PiError | NotOnHarness | ConversationNotFound) =>
@@ -85,7 +85,11 @@ const itemsOf = (entry: EntryRecord): ReadonlyArray<SessionEntry> =>
     .map((item) => ({ seq: entry.id, item }));
 
 /** Whether a conversation is working, and what waits in its inbox. */
-const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status" }> => {
+const statusOf = (
+  view: ConversationView,
+  /** The context window of a model, by its name. */
+  sizeOf: (model: string) => number | undefined,
+): Extract<SessionEvent, { type: "status" }> => {
   const live = view.docs["pi.live"] as { readonly run?: unknown } | undefined;
   const inbox = view.docs["pi.inbox"] as
     | {
@@ -97,10 +101,12 @@ const statusOf = (view: ConversationView): Extract<SessionEvent, { type: "status
       }
     | undefined;
   const stopped = live?.run === undefined ? stoppedOf(view) : undefined;
+  const usage = usageOf(view, sizeOf);
   return {
     type: "status",
     status: live?.run === undefined ? "idle" : "working",
     ...stopped,
+    ...(usage === undefined ? {} : { usage }),
     queued: (inbox?.items ?? []).flatMap((item): ReadonlyArray<QueuedMessage> =>
       item.mode === "write"
         ? []
@@ -257,7 +263,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                         Stream.mapEffect((view) =>
                           Effect.gen(function* () {
                             const events: Array<SessionEvent> = [];
-                            const status = statusOf(view);
+                            const status = statusOf(view, harness.contextWindow);
                             const key = JSON.stringify(status);
                             // The first event is the status. After that a change of status
                             // follows the items stored with it, so `idle` comes after the answer.
@@ -305,7 +311,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                     Stream.runHead(conversation.watch({ min: 1 })).pipe(
                       Effect.map((head): SessionState => {
                         if (head._tag === "None") return { status: "idle", queued: [] };
-                        const { type: _, ...status } = statusOf(head.value);
+                        const { type: _, ...status } = statusOf(head.value, harness.contextWindow);
                         const live = liveOf(head.value);
                         return { ...status, ...(inFlight(live) ? { live } : {}) };
                       }),

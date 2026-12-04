@@ -4,7 +4,13 @@
  *
  * @module
  */
-import type { SessionLive, StopReason, ToolCallStatus } from "@alchemy.run/ai/Session";
+import type {
+  SessionCompaction,
+  SessionLive,
+  SessionUsage,
+  StopReason,
+  ToolCallStatus,
+} from "@alchemy.run/ai/Session";
 import type { ConversationView, LiveState } from "@earendil-works/pi-durable";
 
 /** What a reader is told while a failed request waits to be sent again. */
@@ -48,6 +54,7 @@ export const liveOf = (view: ConversationView): SessionLive => {
   }>;
   const reasoning = partsOf(content, "thinking", "thinking");
   const retry = live.generation?.retry;
+  const compaction = compactionOf(live);
   const slots = live.tools ?? [];
   // A call the model is still writing is not a slot yet: its round has not started.
   const asked = content.flatMap((part): SessionLive["tools"] =>
@@ -83,10 +90,7 @@ export const liveOf = (view: ConversationView): SessionLive => {
     ...(retry === undefined
       ? {}
       : { notice: { title: RETRYING, severity: "warning" as const, description: retry.error } }),
-    // A compaction the answer waits for; one that runs beside it holds nothing up.
-    ...((live.compactions ?? []).some((compaction) => compaction.blocking)
-      ? { compaction: { status: "in_progress" as const } }
-      : {}),
+    ...(compaction === undefined ? {} : { compaction }),
   };
 };
 
@@ -112,6 +116,47 @@ export const inFlight = (live: SessionLive) =>
   live.notice !== undefined ||
   live.compaction !== undefined;
 
+/**
+ * The compaction that holds the running answer up: one the answer waits
+ * for, or the one that failed while a run is still on. One that runs beside
+ * an answer holds nothing up, and a failure outlives its run only in Pi.
+ */
+const compactionOf = (live: LiveState): SessionCompaction | undefined => {
+  if ((live.compactions ?? []).some((compaction) => compaction.blocking)) {
+    return { status: "in_progress" };
+  }
+  return live.run !== undefined && live.compactionFailure !== undefined
+    ? { status: "failed", error: live.compactionFailure.error }
+    : undefined;
+};
+
+/** The newest answer a model gave in what the view holds. */
+const newestAnswer = (view: ConversationView) => {
+  for (let index = view.entries.length - 1; index >= 0; index--) {
+    const answer = (view.entries[index]!.model ?? []).findLast(
+      (message) => message.role === "assistant",
+    );
+    if (answer?.role === "assistant") return answer;
+  }
+  return undefined;
+};
+
+/**
+ * How full the conversation's context is: what its newest answer's model
+ * counted, of the window `sizeOf` says that model has.
+ */
+export const usageOf = (
+  view: ConversationView,
+  sizeOf: (model: string) => number | undefined,
+): SessionUsage | undefined => {
+  const answer = newestAnswer(view);
+  if (answer === undefined) return undefined;
+  const { usage } = answer;
+  const used = usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+  const size = sizeOf(answer.model);
+  return used > 0 && size !== undefined ? { used, size } : undefined;
+};
+
 /** How a conversation's newest run ended. */
 export interface Stopped {
   readonly stopReason: StopReason;
@@ -122,15 +167,18 @@ export interface Stopped {
 /**
  * How the conversation's newest run ended, for one that is idle. A run Pi
  * ended to start a new context, or because there was nothing to answer, did
- * not fail: like a run that answered, it ended its turn. A conversation
- * with nothing in its transcript has had no turn.
+ * not fail: it ended as its newest answer did. A conversation with nothing
+ * in its transcript has had no turn.
  */
 export const stoppedOf = (view: ConversationView): Stopped | undefined => {
   const failed = (view.docs["pi.live"] as LiveState | undefined)?.runFailure;
   if (failed === undefined || failed.reason === "reset" || failed.reason === "nothing_to_answer") {
-    return view.entries.length === 0 && view.before === undefined
-      ? undefined
-      : { stopReason: "end_turn" };
+    if (view.entries.length === 0 && view.before === undefined) return undefined;
+    const answer = newestAnswer(view);
+    // The model ran out of the tokens one answer may have, or would not answer.
+    if (answer?.stopReason === "length") return { stopReason: "max_tokens" };
+    if (answer?.rawStopReason === "content-filter") return { stopReason: "refusal" };
+    return { stopReason: "end_turn" };
   }
   if (failed.reason === "aborted") return { stopReason: "cancelled" };
   if (failed.reason === "turn_limit") return { stopReason: "max_turn_requests" };

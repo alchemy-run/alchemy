@@ -47,6 +47,7 @@ export {
   SessionPage,
   SessionState,
   SessionStatus,
+  SessionUsage,
   StopReason,
   ToolCallStatus,
 } from "./Harness.ts";

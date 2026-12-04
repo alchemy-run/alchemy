@@ -151,12 +151,28 @@ export const StopReason = Schema.Literals([
 /** How a session's newest turn ended. */
 export type StopReason = typeof StopReason.Type;
 
+/**
+ * How full a session's context is, as the Agent Client Protocol's
+ * `usage_update`: the tokens in it as of the newest answer, and how many
+ * its model takes.
+ */
+export const SessionUsage = Schema.Struct({
+  /** Tokens currently in context. */
+  used: Schema.Number,
+  /** The context window's size in tokens. */
+  size: Schema.Number,
+});
+/** How full a session's context is. */
+export type SessionUsage = typeof SessionUsage.Type;
+
 /** How a session's newest turn ended, on its state and its `status` events. */
 const stopped = {
   /** How the newest turn ended. Absent while one runs, and before the first. */
   stopReason: Schema.optional(StopReason),
   /** What the harness says of a turn that ended in `error`. */
   error: Schema.optional(Schema.String),
+  /** How full the context is, once a model has answered and said. */
+  usage: Schema.optional(SessionUsage),
 };
 
 /** Where a session stands: whether it is working on a turn, and what is queued for it. */

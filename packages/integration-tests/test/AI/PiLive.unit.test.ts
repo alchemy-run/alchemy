@@ -1,4 +1,4 @@
-import { inFlight, liveOf, stoppedOf } from "@alchemy.run/pi/Live";
+import { inFlight, liveOf, stoppedOf, usageOf } from "@alchemy.run/pi/Live";
 import { describe, expect, test } from "@alchemy.run/test";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import * as Effect from "effect/Effect";
@@ -16,6 +16,20 @@ const asked = (id: string, input: unknown) => ({
     {
       role: "assistant",
       content: [{ type: "toolCall", id, name: "wait", arguments: input }],
+    },
+  ],
+});
+
+/** An entry of one answer by the model `full`, with what the model counted. */
+const answered = (message: object, tokens = 0) => ({
+  id: 2,
+  model: [
+    {
+      role: "assistant",
+      model: "full",
+      content: [],
+      usage: { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: tokens },
+      ...message,
     },
   ],
 });
@@ -180,6 +194,14 @@ describe("what a Pi conversation has in flight", { tags }, () => {
         compaction: { status: "in_progress" },
       });
       expect(liveOf(view(compaction(false)))).toEqual({ text: "", tools: [] });
+      // One that failed is reported while its run is still on, not after.
+      const failed = { compactionFailure: { taskId: 1, trigger: "overflow", error: "Too long" } };
+      expect(liveOf(view({ ...failed, run: { taskId: 2 } }))).toEqual({
+        text: "",
+        tools: [],
+        compaction: { status: "failed", error: "Too long" },
+      });
+      expect(liveOf(view(failed))).toEqual({ text: "", tools: [] });
     }),
   );
 
@@ -200,8 +222,29 @@ describe("what a Pi conversation has in flight", { tags }, () => {
       expect(failed("nothing_to_answer")).toEqual({ stopReason: "end_turn" });
       // A run that answered.
       expect(stoppedOf(view({}, [entry]))).toEqual({ stopReason: "end_turn" });
+      // How its model ended the answer, where it says more than that it did.
+      expect(stoppedOf(view({}, [answered({ stopReason: "length" })]))).toEqual({
+        stopReason: "max_tokens",
+      });
+      expect(
+        stoppedOf(view({}, [answered({ stopReason: "stop", rawStopReason: "content-filter" })])),
+      ).toEqual({ stopReason: "refusal" });
       // Nothing in its transcript: it has had no turn.
       expect(stoppedOf(view({}))).toBeUndefined();
+    }),
+  );
+
+  test.effect("how full the context is comes from the newest answer and its model's window", () =>
+    Effect.sync(() => {
+      const sizeOf = (model: string) => (model === "full" ? 128_000 : undefined);
+      expect(usageOf(view({}, [answered({}, 120_000)]), sizeOf)).toEqual({
+        used: 120_000,
+        size: 128_000,
+      });
+      // No answer yet, an answer that counted nothing, a model the harness does not list.
+      expect(usageOf(view({}), sizeOf)).toBeUndefined();
+      expect(usageOf(view({}, [answered({})]), sizeOf)).toBeUndefined();
+      expect(usageOf(view({}, [answered({ model: "other" }, 5)]), sizeOf)).toBeUndefined();
     }),
   );
 });

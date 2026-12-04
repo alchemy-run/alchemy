@@ -4,7 +4,13 @@
  *
  * @module
  */
-import type { SessionEntry, SessionEvent, SessionLive, StopReason } from "@alchemy.run/ai/Session";
+import type {
+  SessionEntry,
+  SessionEvent,
+  SessionLive,
+  SessionUsage,
+  StopReason,
+} from "@alchemy.run/ai/Session";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -28,7 +34,12 @@ export interface Flight {
   readonly live: SessionLive;
   /** Absent while a turn runs, and before the first. */
   readonly stopped: Stopped | undefined;
+  /** How full the context is, as of the newest step of a model whose window is known. */
+  readonly usage?: SessionUsage;
 }
+
+/** Nothing in flight, and no turn yet. */
+export const NOTHING: Flight = { live: { text: "", tools: [] }, stopped: undefined };
 
 /** What a reader is told while a failed request waits to be sent again. */
 export const RETRYING = "Trying again";
@@ -37,11 +48,21 @@ export const RETRYING = "Trying again";
  * Reads a session's log into what its running turn has not stored yet: the
  * text and reasoning the model is writing, the tool calls that have no
  * result, a request that is tried again, a compaction. The text comes from
- * events OpenCode does not store, so a log read from storage has none of it.
+ * events OpenCode does not store, so a log read from storage has none of
+ * it, and a read that starts in the middle of a part has none of that part:
+ * half of what was written would be wrong, where none is only late.
+ *
+ * `sizeOf` gives the context window of a model by its name, for `usage`.
  */
-export const inFlight = () => {
+export const inFlight = (sizeOf: (model: string) => number | undefined = () => undefined) => {
   let text = "";
   let reasoning = "";
+  // Whether the start of the part being written was read.
+  let writing = false;
+  let thinking = false;
+  let model: string | undefined;
+  let finish: string | undefined;
+  let usage: SessionUsage | undefined;
   let notice: SessionLive["notice"];
   let compaction: SessionLive["compaction"];
   let stopped: Stopped | undefined;
@@ -58,19 +79,36 @@ export const inFlight = () => {
       case "session.text.started":
       case "session.text.ended":
         text = "";
+        writing = event.type === "session.text.started";
         notice = undefined;
         break;
       case "session.text.delta":
-        text += String(data.delta ?? "");
+        if (writing) text += String(data.delta ?? "");
         break;
       case "session.reasoning.started":
       case "session.reasoning.ended":
         reasoning = "";
+        thinking = event.type === "session.reasoning.started";
         notice = undefined;
         break;
       case "session.reasoning.delta":
-        reasoning += String(data.delta ?? "");
+        if (thinking) reasoning += String(data.delta ?? "");
         break;
+      case "session.step.started":
+        if (typeof data.model?.id === "string") model = data.model.id;
+        break;
+      case "session.step.ended": {
+        finish = typeof data.finish === "string" ? data.finish : undefined;
+        const tokens = data.tokens;
+        const used =
+          Number(tokens?.input ?? 0) +
+          Number(tokens?.output ?? 0) +
+          Number(tokens?.cache?.read ?? 0) +
+          Number(tokens?.cache?.write ?? 0);
+        const size = model === undefined ? undefined : sizeOf(model);
+        if (used > 0 && size !== undefined) usage = { used, size };
+        break;
+      }
       case "session.tool.input.started":
         notice = undefined;
         tools.set(data.id, { name: data.name, status: "pending" });
@@ -112,6 +150,8 @@ export const inFlight = () => {
         reasoning = "";
         notice = undefined;
         compaction = undefined;
+        writing = false;
+        thinking = false;
         tools.clear();
         stopped =
           event.type === "session.execution.failed"
@@ -121,7 +161,12 @@ export const inFlight = () => {
               }
             : event.type === "session.execution.interrupted"
               ? { stopReason: "cancelled" }
-              : { stopReason: "end_turn" };
+              : // How the model ended the turn's last step.
+                finish === "length"
+                ? { stopReason: "max_tokens" }
+                : finish === "content-filter"
+                  ? { stopReason: "refusal" }
+                  : { stopReason: "end_turn" };
         break;
     }
     return {
@@ -133,6 +178,7 @@ export const inFlight = () => {
         ...(compaction === undefined ? {} : { compaction }),
       },
       stopped,
+      ...(usage === undefined ? {} : { usage }),
     };
   };
 };
@@ -164,20 +210,23 @@ export const logReader = <E, R>(options: {
    */
   readonly standing?: Flight;
   readonly status: Effect.Effect<Status, E, R>;
+  /** The context window of a model, by its name. */
+  readonly sizeOf?: (model: string) => number | undefined;
   readonly fold: (
     event: LogEvent,
   ) => { readonly entry?: SessionEntry; readonly status?: true } | undefined;
 }) => {
-  const flight = inFlight();
+  const flight = inFlight(options.sizeOf);
   let synced = false;
   let last = "";
   let lastLive = "";
-  let flying: Flight = options.standing ?? { live: { text: "", tools: [] }, stopped: undefined };
+  let flying: Flight = options.standing ?? NOTHING;
   const status = Effect.map(options.status, (asked): Array<SessionEvent> => {
-    const next: Status =
-      asked.status === "idle" && flying.stopped !== undefined
-        ? { ...asked, ...flying.stopped }
-        : asked;
+    const next: Status = {
+      ...asked,
+      ...(asked.status === "idle" ? flying.stopped : {}),
+      ...(flying.usage === undefined ? {} : { usage: flying.usage }),
+    };
     const key = JSON.stringify(next);
     if (key === last) return [];
     last = key;
