@@ -115,7 +115,7 @@ A property added later is new rows and a new view. The table never changes.
 
 ## Keep the layout in a SQL database
 
-Where there is no lake, as in a test, `Lake.SqlWriter` appends to a table of Postgres or SQLite, and `Lake.Store` reads it:
+Where there is no lake, as in a test, `Lake.SqlWriter` appends to a table of Postgres, MySQL or SQLite, and `Lake.Store` reads it:
 
 ```typescript title="test/Bank.test.ts"
 const BankInLake = Layer.mergeAll(Lake.SqlWriter(), Lake.Store(BankOntology)).pipe(

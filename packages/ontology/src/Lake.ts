@@ -201,13 +201,21 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
   const casts: Record<ValueType, string> =
     dialect === "mysql"
       ? { integer: "SIGNED", decimal: "DOUBLE", boolean: "SIGNED", string: "CHAR", json: "CHAR" }
-      : {
-          integer: types.integer,
-          decimal: types.decimal,
-          boolean: types.boolean,
-          string: types.text,
-          json: types.text,
-        };
+      : dialect === "spanner"
+        ? {
+            integer: "INT64",
+            decimal: "FLOAT64",
+            boolean: "BOOL",
+            string: "STRING",
+            json: "STRING",
+          }
+        : {
+            integer: types.integer,
+            decimal: types.decimal,
+            boolean: types.boolean,
+            string: types.text,
+            json: types.text,
+          };
 
   /** A row's subject, as the kind's id. */
   const subject = (alias: string, id: ValueType) =>
@@ -342,6 +350,11 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
         return type === "json"
           ? `JSON_QUERY(${json}, '$.${key}')`
           : cast(`JSON_VALUE(${json}, '$.${key}')`);
+      case "spanner":
+        // Spanner reads a path only of a JSON value, which the text is parsed to.
+        return type === "json"
+          ? `TO_JSON_STRING(JSON_QUERY(PARSE_JSON(${json}), '$.${key}'))`
+          : cast(`JSON_VALUE(PARSE_JSON(${json}), '$.${key}')`);
       case "snowflake":
         return type === "json"
           ? `TO_JSON(GET(PARSE_JSON(${json}), '${key}'))`
@@ -435,27 +448,35 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
                 `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL)`,
               `CREATE INDEX IF NOT EXISTS ${quoted(`${table}_term_subject`)} ON ${facts} ("term", "subject", "seq")`,
             ]
-          : dialect === "mysql"
+          : dialect === "spanner"
             ? [
-                `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${columnType("string", dialect, true)} NOT NULL, ` +
-                  `"subject" ${columnType("string", dialect, true)} NOT NULL, "op" ${columnType("string", dialect, true)} NOT NULL, ` +
+                // Every table of Spanner has a key, and a row of the lake has none of its own.
+                `CREATE TABLE IF NOT EXISTS ${facts} ("id" STRING(36) DEFAULT (GENERATE_UUID()), ` +
+                  `"term" ${types.text} NOT NULL, "subject" ${types.text} NOT NULL, "op" ${types.text} NOT NULL, ` +
                   `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
-                  `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL, ` +
-                  `INDEX ${quoted(`${table}_term_subject`)} ("term", "subject", "seq"))`,
+                  `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL) PRIMARY KEY ("id")`,
               ]
-            : dialect === "clickhouse"
+            : dialect === "mysql"
               ? [
-                  // A column of ClickHouse holds no null unless it says so.
-                  `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
-                    `"text" Nullable(${types.text}), "integer" Nullable(${types.integer}), "decimal" Nullable(${types.decimal}), ` +
-                    `"boolean" Nullable(${types.boolean}), "seq" ${types.integer}, "at" ${types.integer}) ` +
-                    `ENGINE = MergeTree ORDER BY ("term", "subject", "seq")`,
-                ]
-              : [
-                  `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                  `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${columnType("string", dialect, true)} NOT NULL, ` +
+                    `"subject" ${columnType("string", dialect, true)} NOT NULL, "op" ${columnType("string", dialect, true)} NOT NULL, ` +
                     `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
-                    `"seq" ${types.integer}, "at" ${types.integer})`,
-                ],
+                    `"seq" ${types.integer} NOT NULL, "at" ${types.integer} NOT NULL, ` +
+                    `INDEX ${quoted(`${table}_term_subject`)} ("term", "subject", "seq"))`,
+                ]
+              : dialect === "clickhouse"
+                ? [
+                    // A column of ClickHouse holds no null unless it says so.
+                    `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                      `"text" Nullable(${types.text}), "integer" Nullable(${types.integer}), "decimal" Nullable(${types.decimal}), ` +
+                      `"boolean" Nullable(${types.boolean}), "seq" ${types.integer}, "at" ${types.integer}) ` +
+                      `ENGINE = MergeTree ORDER BY ("term", "subject", "seq")`,
+                  ]
+                : [
+                    `CREATE TABLE IF NOT EXISTS ${facts} ("term" ${types.text}, "subject" ${types.text}, "op" ${types.text}, ` +
+                      `"text" ${types.text}, "integer" ${types.integer}, "decimal" ${types.decimal}, "boolean" ${types.boolean}, ` +
+                      `"seq" ${types.integer}, "at" ${types.integer})`,
+                  ],
     views,
     createViews:
       dialect === "postgres" || dialect === "sqlite"
@@ -466,7 +487,11 @@ const layoutOf = (compiled: Compiled, options: Options): Layout => {
               .map((view) => `DROP VIEW IF EXISTS ${quoted(view.name)}${cascade}`),
             ...views.map((view) => `CREATE VIEW ${quoted(view.name)} AS ${view.select}`),
           ]
-        : views.map((view) => `CREATE OR REPLACE VIEW ${quoted(view.name)} AS ${view.select}`),
+        : views.map(
+            (view) =>
+              // A view of Spanner says whose rights it reads with.
+              `CREATE OR REPLACE VIEW ${quoted(view.name)}${dialect === "spanner" ? " SQL SECURITY INVOKER" : ""} AS ${view.select}`,
+          ),
     facts,
   };
 };
@@ -892,6 +917,12 @@ export class Engine extends Context.Service<
      * store's first statement.
      */
     readonly schema?: Effect.Effect<string>;
+    /**
+     * Make the lake's table and views, given every statement at once, when
+     * the engine changes its schema apart from its queries.
+     * @default each statement is run with `query`
+     */
+    readonly setup?: (statements: ReadonlyArray<string>) => Effect.Effect<void, StoreError>;
     /** Run one statement and give back its rows, each by column name. */
     readonly query: (
       sql: string,
@@ -949,6 +980,9 @@ export const EngineStore = <Name extends string>(
           {
             run: (text) => Effect.flatMap(written(text), engine.query),
             transaction: (effect) => effect,
+            setup:
+              engine.setup &&
+              ((texts) => Effect.flatMap(Effect.forEach(texts, written), engine.setup!)),
           },
           { ...options, from },
         );
@@ -964,6 +998,12 @@ export const EngineStore = <Name extends string>(
               engine.query(statement.replaceAll(marked, name)),
             ),
           transaction: (effect) => effect,
+          setup:
+            engine.setup &&
+            ((texts) =>
+              Effect.flatMap(Effect.all([named, Effect.forEach(texts, written)]), ([name, all]) =>
+                engine.setup!(all.map((statement) => statement.replaceAll(marked, name))),
+              )),
         },
         { ...options, from: unnamed },
       );

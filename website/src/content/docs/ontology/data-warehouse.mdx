@@ -1,6 +1,6 @@
 ---
 title: Data warehouse
-description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in BigQuery, Redshift, ClickHouse or Snowflake, and the same tables and class views are views the warehouse answers over it.
+description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in BigQuery, Redshift, ClickHouse, Snowflake or Cloud Spanner, and the same tables and class views are views the warehouse answers over it.
 ---
 
 import Records from "../../../components/diagrams/Records.astro";
@@ -64,7 +64,7 @@ yield* OntologyGCP.Glossary(BankOntology, {
 
 ## Redshift
 
-`OntologyAWS.Redshift` is the engine on a Redshift Serverless workgroup, over the Redshift Data API:
+`OntologyAWS.Redshift` is the engine on Redshift, over the Redshift Data API. Give it a Serverless workgroup:
 
 ```typescript title="src/BankStore.ts"
 import * as OntologyAWS from "@alchemy.run/ontology/AWS";
@@ -87,6 +87,22 @@ export const BankStore = Lake.EngineStore(BankOntology).pipe(
 Redshift refuses one more kind of read: a restriction over a property [derived from a chain](/ontology/property#derive-it-from-a-chain). The read fails with Redshift's own error, and nothing is answered approximately.
 
 The store makes the table and the views on first use. A serverless workgroup bills for the seconds its statements run, in units of its base capacity, and nothing while idle.
+
+A provisioned cluster takes the same engine. The Function signs in as its own IAM identity, so there is no password to keep:
+
+```typescript title="src/BankStore.ts"
+const cluster = yield* AWS.Redshift.Cluster("BankCluster", {
+  nodeType: "ra3.large",
+  manageMasterPassword: true,
+});
+
+export const BankStore = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Redshift(cluster)),
+  Layer.provide(AWS.RedshiftData.StatementsHttp),
+);
+```
+
+A cluster bills by the hour for as long as it stands.
 
 ## ClickHouse
 
@@ -131,6 +147,28 @@ export const BankStore = Lake.EngineStore(BankOntology).pipe(
 This engine has not yet been run against Snowflake. Every other warehouse needed a change that only its own server showed, so run the store cases against your account before relying on it.
 :::
 
+## Cloud Spanner
+
+`OntologyGCP.Spanner` is the engine on a Cloud Spanner database. Spanner is a relational database, and it is kept this way because it changes its schema as an operation of its own: the store makes the table and every view in one schema change on first use.
+
+```typescript title="src/BankStore.ts"
+import * as OntologyGCP from "@alchemy.run/ontology/GCP";
+
+const instance = yield* GCP.Spanner.Instance("Bank", { processingUnits: 100 });
+const database = yield* GCP.Spanner.Database("BankFacts", { instance: instance.name });
+
+export const BankStore = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyGCP.Spanner(database)),
+  Layer.provide([
+    GCP.Spanner.ExecuteSqlHttp,
+    GCP.Spanner.ExecuteDmlHttp,
+    GCP.Spanner.UpdateDdlHttp,
+  ]),
+);
+```
+
+The three Layers are the three ways Spanner is spoken to: a query, a write in a transaction, and a schema change. The Function is granted `roles/spanner.databaseUser` for the first two and `roles/spanner.databaseAdmin` for the third.
+
 ## Query it with plain SQL
 
 The views are the tables a [relational database](/ontology/relational-database) keeps, by the same names, so a dashboard asks the warehouse directly:
@@ -141,4 +179,4 @@ SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
 
 ## What a warehouse cannot answer
 
-A warehouse takes a recursive query only at the top of a statement, never inside a view. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its store is built, with a `NotCompilable` that names the property.
+A warehouse takes a recursive query only at the top of a statement, never inside a view, and Spanner has none. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its store is built, with a `NotCompilable` that names the property.

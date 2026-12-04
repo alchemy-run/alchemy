@@ -46,6 +46,13 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     const bigquery = Lake.ddl(Bank, "bigquery").join("\n");
     expect(bigquery).toContain("CREATE OR REPLACE VIEW `overdrawn`");
     expect(bigquery).not.toMatch(/UNION (?!DISTINCT|ALL)/);
+    // Spanner's table has a key of its own, and its views say whose rights they read with.
+    const spanner = Lake.ddl(Bank, "spanner");
+    expect(spanner[0]).toContain("`id` STRING(36) DEFAULT (GENERATE_UUID())");
+    expect(spanner[0]).toContain("PRIMARY KEY (`id`)");
+    expect(spanner).toContainEqual(
+      expect.stringContaining("CREATE OR REPLACE VIEW `overdrawn` SQL SECURITY INVOKER AS"),
+    );
   });
 
   it.effect("a computed class is a view anyone can query", () =>

@@ -28,7 +28,7 @@ import type { Terms } from "./Vocabulary.ts";
  * keep tables that are updated in place. The rest read a table that is only
  * appended to: `trino` is what Athena, Trino and Presto speak, and
  * `clickhouse`, `bigquery`, `redshift` and `snowflake` are those
- * warehouses' own.
+ * warehouses' own. `spanner` is Cloud Spanner's GoogleSQL.
  */
 export type Dialect =
   | "postgres"
@@ -38,7 +38,8 @@ export type Dialect =
   | "clickhouse"
   | "bigquery"
   | "redshift"
-  | "snowflake";
+  | "snowflake"
+  | "spanner";
 
 /** How a value is kept in a column. `json` is any other value, as JSON text. */
 export type ValueType = "integer" | "decimal" | "string" | "boolean" | "json";
@@ -160,6 +161,7 @@ const nameOf: Record<Dialect, string> = {
   bigquery: "BigQuery",
   redshift: "Redshift",
   snowflake: "Snowflake",
+  spanner: "Spanner",
 };
 
 /**
@@ -215,6 +217,14 @@ export const columnType = (type: ValueType, dialect: Dialect, keyed = false): st
           : type === "boolean"
             ? "BOOL"
             : "STRING";
+    case "spanner":
+      return type === "integer"
+        ? "INT64"
+        : type === "decimal"
+          ? "FLOAT64"
+          : type === "boolean"
+            ? "BOOL"
+            : "STRING(MAX)";
     case "snowflake":
       return type === "integer"
         ? "BIGINT"
@@ -237,12 +247,13 @@ export const columnType = (type: ValueType, dialect: Dialect, keyed = false): st
 
 /**
  * A statement as a dialect writes it. The compiler quotes every name with
- * double quotes; BigQuery and MySQL read those as text, and quote names with
- * backticks. `schema` is the dataset a BigQuery table or view is in.
+ * double quotes; BigQuery, Spanner and MySQL read those as text, and quote
+ * names with backticks. `schema` is the dataset a BigQuery table or view is in.
  */
 export const render = (sql: string, dialect: Dialect, schema?: string): string => {
-  if (dialect !== "bigquery" && dialect !== "mysql") return sql;
-  const big = dialect === "bigquery";
+  if (dialect !== "bigquery" && dialect !== "spanner" && dialect !== "mysql") return sql;
+  // BigQuery and Spanner speak GoogleSQL.
+  const big = dialect !== "mysql";
   // A BigQuery view names the dataset of every table and view it reads.
   const within = schema === undefined ? undefined : `\`${schema.replaceAll("`", "")}\`.`;
   let out = "";

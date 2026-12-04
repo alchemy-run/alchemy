@@ -200,6 +200,8 @@ export interface Executor {
   readonly run: (text: string) => Effect.Effect<ReadonlyArray<Row>, StoreError>;
   /** Run statements as one, where the engine can. */
   readonly transaction: <A>(effect: Effect.Effect<A, StoreError>) => Effect.Effect<A, StoreError>;
+  /** Run a store's setup statements together, where the engine changes its schema that way. */
+  readonly setup?: (texts: ReadonlyArray<string>) => Effect.Effect<void, StoreError>;
 }
 
 /** @internal */
@@ -269,9 +271,11 @@ export const make = Effect.fn(function* (
       ? Effect.void
       : keeping !== undefined
         ? Effect.flatMap(setupFor(dialect, run), (written) =>
-            Effect.forEach(keeping.setup, (statement) => run(written(statement)), {
-              discard: true,
-            }),
+            sql.setup !== undefined
+              ? sql.setup(keeping.setup.map(written))
+              : Effect.forEach(keeping.setup, (statement) => run(written(statement)), {
+                  discard: true,
+                }),
           )
         : Effect.gen(function* () {
             const written = yield* setupFor(dialect, run);

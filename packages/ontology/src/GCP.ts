@@ -20,6 +20,10 @@ import { Glossary as DataplexGlossary } from "@alchemy.run/gcp/Dataplex/Glossary
 import * as GCPBindings from "@alchemy.run/gcp/GCPBindings";
 import { grantFor } from "@alchemy.run/gcp/HttpBinding";
 import { Member } from "@alchemy.run/gcp/IAM/Member";
+import type { Database } from "@alchemy.run/gcp/Spanner/Database";
+import { ExecuteDml } from "@alchemy.run/gcp/Spanner/ExecuteDml";
+import { ExecuteSql } from "@alchemy.run/gcp/Spanner/ExecuteSql";
+import { UpdateDdl } from "@alchemy.run/gcp/Spanner/UpdateDdl";
 import { Bucket } from "@alchemy.run/gcp/Storage/Bucket";
 import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -245,6 +249,86 @@ export const BigQuery = (options: {
             });
           }
           return decodeRows(response.schema, response.rows);
+          // A store's reads are asked where the store runs.
+        }, Effect.provide(RuntimeContext.phantom)),
+      };
+    }),
+  );
+
+/**
+ * A `Lake.Engine` on Cloud Spanner: every statement is a row of one table of
+ * the database, and the tables and class views are views Spanner answers
+ * over it, with the consistency of the database they are in.
+ *
+ * Spanner has no recursive query, so an ontology with a transitive property
+ * is refused when its store is built.
+ *
+ * **Example:** Keep the bank's facts in Spanner
+ * ```typescript
+ * const instance = yield* GCP.Spanner.Instance("Bank", { processingUnits: 100 });
+ * const database = yield* GCP.Spanner.Database("BankFacts", { instance: instance.name });
+ *
+ * export const BankStore = Lake.EngineStore(BankOntology).pipe(
+ *   Layer.provide(OntologyGCP.Spanner(database)),
+ *   Layer.provide([
+ *     GCP.Spanner.ExecuteSqlHttp,
+ *     GCP.Spanner.ExecuteDmlHttp,
+ *     GCP.Spanner.UpdateDdlHttp,
+ *   ]),
+ * );
+ * ```
+ *
+ * @layer
+ * @provides Lake.Engine
+ * @peer @alchemy.run/gcp
+ * @product Spanner
+ */
+export const Spanner = (
+  database: Database,
+): Layer.Layer<Lake.Engine, never, ExecuteSql | ExecuteDml | UpdateDdl> =>
+  Layer.effect(
+    Lake.Engine,
+    Effect.gen(function* () {
+      const executeSql = yield* ExecuteSql(database);
+      const executeDml = yield* ExecuteDml(database);
+      const updateDdl = yield* UpdateDdl(database);
+      const refused = (sql: string) => (cause: { readonly message?: unknown }) =>
+        new StoreError({
+          message: `Spanner refused${cause.message ? ` (${String(cause.message)})` : ""}: ${sql}`,
+          cause,
+        });
+      return {
+        dialect: "spanner" as const,
+        // A schema change is one operation, however many statements it has.
+        setup: (statements: ReadonlyArray<string>) =>
+          updateDdl(statements).pipe(
+            Effect.mapError(refused(statements.join("; "))),
+            Effect.provide(RuntimeContext.phantom),
+          ),
+        query: Effect.fn(function* (sql: string) {
+          // Spanner changes its schema, writes and reads by three different calls.
+          if (/^\s*(CREATE|DROP|ALTER)\b/i.test(sql)) {
+            yield* updateDdl([sql]).pipe(Effect.mapError(refused(sql)));
+            return [];
+          }
+          if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+            yield* executeDml([sql]).pipe(Effect.mapError(refused(sql)));
+            return [];
+          }
+          const result = yield* executeSql({ sql }).pipe(Effect.mapError(refused(sql)));
+          const fields = result.metadata?.rowType?.fields ?? [];
+          return (result.rows ?? []).map((row) =>
+            Object.fromEntries(
+              fields.map((field, i) => {
+                const value = (row as ReadonlyArray<unknown>)[i] ?? null;
+                // Spanner gives an INT64 as text.
+                return [
+                  field.name ?? "",
+                  field.type?.code === "INT64" && typeof value === "string" ? Number(value) : value,
+                ];
+              }),
+            ),
+          );
           // A store's reads are asked where the store runs.
         }, Effect.provide(RuntimeContext.phantom)),
       };

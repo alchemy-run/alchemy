@@ -1,6 +1,6 @@
 ---
 title: Data catalog
-description: Publish what an ontology's words mean to the catalog people search. A business glossary in AWS Glue, Google Dataplex or DataHub, or the lake's table and its definitions in Unity Catalog.
+description: Publish what an ontology's words mean to the catalog people search. A business glossary in AWS Glue, Amazon DataZone, Google Dataplex or DataHub, or the lake's table and its definitions in Unity Catalog.
 ---
 
 import DAG from "../../../components/DAG.astro";
@@ -44,6 +44,23 @@ yield* OntologyAWS.Glossary(BankOntology, {
 ```
 
 See [Data lake on AWS](/ontology/data-lake-aws#describe-it-in-the-catalog).
+
+## Amazon DataZone
+
+`OntologyAWS.DataZoneGlossary` declares a business glossary in a project of an Amazon DataZone domain, where the domain's people search for data and attach terms to its assets:
+
+```typescript title="alchemy.run.ts"
+const domain = yield* AWS.DataZone.Domain("Governance", {});
+const project = yield* AWS.DataZone.Project("Bank", { domainId: domain.domainId });
+
+yield* OntologyAWS.DataZoneGlossary(BankOntology, {
+  domainId: domain.domainId,
+  projectId: project.projectId,
+  description: "What the bank's words mean.",
+});
+```
+
+A term's short description is the term's own `description`, and its long description the definition.
 
 ## Google Dataplex
 
