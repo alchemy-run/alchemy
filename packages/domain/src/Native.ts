@@ -80,9 +80,12 @@ export interface Rule {
   readonly name: string;
   /**
    * `invariant` holds wherever nothing is left to react. `eventually` holds
-   * once nothing is scheduled either.
+   * once nothing is scheduled either. Both are the model's, and are named as
+   * it names them. `aggregate` is an aggregate's own invariant and
+   * `transition` an aggregate's or a decision's: they hold wherever an
+   * instance records, and are named `Account.NeverOverdrawn`.
    */
-  readonly kind: "invariant" | "eventually";
+  readonly kind: "invariant" | "eventually" | "aggregate" | "transition";
   /** `broken`, with the shortest sequence that breaks it, or `checked`. */
   readonly standing: "broken" | "checked";
   readonly trace?: ReadonlyArray<string>;

@@ -473,7 +473,7 @@ fn apply(
     let events = match decided(
         model,
         decide,
-        vec![current, command.clone(), clock(model, "now")],
+        vec![current.clone(), command.clone(), clock(model, "now")],
         contexts,
     )? {
         Err(rejection) => return Ok(Outcome::Rejected(rejection)),
@@ -488,6 +488,15 @@ fn apply(
     };
     if !events.is_empty() {
         commit(model, state, aggregate, &id, &events)?;
+        if !model.checks.is_empty() {
+            if let Ok(at) = state
+                .instances
+                .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+            {
+                let after = state.instances[at].state.clone();
+                look(model, aggregate, &current, &after, command, contexts);
+            }
+        }
     }
     Ok(Outcome::Accepted)
 }
@@ -508,6 +517,7 @@ fn apply_decision(
     };
     let mut ids: Vec<Arc<str>> = Vec::new();
     let mut read: Vec<(Sym, Value)> = Vec::new();
+    let mut before: Vec<(Sym, Value)> = Vec::new();
     for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
         let Some(Value::Str(id)) = keys.get(*name) else {
             return Err(no(format!(
@@ -527,6 +537,7 @@ fn apply_decision(
                 .map(|one| one.initial.clone())
                 .ok_or_else(|| no("a decision reads an aggregate the request did not give"))?,
         };
+        before.push((*name, held.clone()));
         read.push((
             *name,
             object(vec![
@@ -566,6 +577,37 @@ fn apply_decision(
         if !events.is_empty() {
             commit(model, state, *aggregate, &ids[slot], &events)?;
         }
+    }
+    if !model.checks.is_empty() && !recorded.is_empty() {
+        let mut after: Vec<(Sym, Value)> = Vec::new();
+        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
+            let held = match state
+                .instances
+                .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(*aggregate, &*ids[slot])))
+            {
+                Ok(at) => state.instances[at].state.clone(),
+                Err(_) => before[slot].1.clone(),
+            };
+            // What an aggregate says of each of its states holds of what a decision records too.
+            for (at, check) in model.checks.iter().enumerate() {
+                if check.of == *aggregate && !check.transition {
+                    if let Ok(Ok(kept)) = decided(model, &check.rule, vec![held.clone()], contexts) {
+                        if !kept.truthy() {
+                            BROKE.with(|broke| broke.borrow_mut().push(at));
+                        }
+                    }
+                }
+            }
+            after.push((*name, held));
+        }
+        look(
+            model,
+            decision.name,
+            &object(before),
+            &object(after),
+            command,
+            contexts,
+        );
     }
     Ok(Outcome::Accepted)
 }
@@ -726,6 +768,52 @@ fn ready(model: &Model, state: &State, task: &Task) -> bool {
         .any(|(of, at, named, _)| *of == saga.name && Some(at) == key.as_ref() && named == waiting)
 }
 
+thread_local! {
+    /// The aggregate rules the command being applied broke, each by its place among the model's.
+    static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Look at each rule an aggregate declares of itself, on what one of its instances just recorded.
+fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, contexts: &[(Sym, Value)]) {
+    let names = &model.program.names;
+    for (at, check) in model
+        .checks
+        .iter()
+        .enumerate()
+        .filter(|(_, check)| check.of == of)
+    {
+        let given = if check.transition {
+            object(vec![
+                (names.find("before").unwrap(), before.clone()),
+                (names.find("after").unwrap(), after.clone()),
+                (names.find("command").unwrap(), command.clone()),
+            ])
+        } else {
+            after.clone()
+        };
+        // A rule the engine does not run is not passed off as broken.
+        if let Ok(Ok(held)) = decided(model, &check.rule, vec![given], contexts) {
+            if !held.truthy() {
+                BROKE.with(|broke| broke.borrow_mut().push(at));
+            }
+        }
+    }
+}
+
+/// Forget what the last command broke: before another is applied.
+fn afresh() {
+    BROKE.with(|broke| broke.borrow_mut().clear());
+}
+
+/// What the command that made the last of `next` broke.
+fn taken(out: &mut Expanded) {
+    let at = out.next.len() - 1;
+    BROKE.with(|broke| {
+        out.broke
+            .extend(broke.borrow_mut().drain(..).map(|rule| (rule, at)))
+    });
+}
+
 /// How many models of a level are gone on from at once.
 const PART: usize = 16_384;
 
@@ -868,6 +956,8 @@ struct Expanded {
     next: Vec<(State, Arc<str>, bool)>,
     /// The print of each, in the same order: taken where the model was made, on its own core.
     prints: Vec<u128>,
+    /// The aggregate rules broken on the way to each: the rule, and the model's place in `next`.
+    broke: Vec<(usize, usize)>,
     transitions: usize,
     unread: Vec<String>,
 }
@@ -889,6 +979,7 @@ impl Search<'_> {
             broken: Vec::new(),
             next: Vec::new(),
             prints: Vec::new(),
+            broke: Vec::new(),
             transitions: 0,
             unread: Vec::new(),
         };
@@ -934,12 +1025,16 @@ impl Search<'_> {
             let mut trying: Vec<Vec<u32>> = vec![Vec::new()];
             while let Some(choices) = trying.pop() {
                 out.transitions += 1;
+                afresh();
                 match step(model, state, index, &choices) {
-                    Stepped::Moved(next) => out.next.push((
-                        next,
-                        Arc::from(format!("  ↳ {}", program.names.text(name))),
-                        false,
-                    )),
+                    Stepped::Moved(next) => {
+                        out.next.push((
+                            next,
+                            Arc::from(format!("  ↳ {}", program.names.text(name))),
+                            false,
+                        ));
+                        taken(&mut out);
+                    }
                     Stepped::Choose(of) => trying.extend((0..of as u32).map(|picked| {
                         let mut longer = choices.clone();
                         longer.push(picked);
@@ -954,11 +1049,13 @@ impl Search<'_> {
             let mut next = state.clone();
             let (aggregate, command) = next.timers.remove(index);
             out.transitions += 1;
+            afresh();
             match apply(model, &mut next, aggregate, &command, &[]) {
                 Ok(_) => {
                     let tag = program.tag_of(&command);
                     let label = format!("  ⏱ {}", tag.as_deref().unwrap_or("a scheduled command"));
-                    out.next.push((next, Arc::from(label), false))
+                    out.next.push((next, Arc::from(label), false));
+                    taken(&mut out);
                 }
                 Err(stop) => note(stop, &mut out.unread),
             }
@@ -971,13 +1068,17 @@ impl Search<'_> {
             for (contexts, who) in &self.callers {
                 let mut next = state.clone();
                 out.transitions += 1;
+                afresh();
                 let applied = match to {
                     To::Aggregate(aggregate) => apply(model, &mut next, *aggregate, command, contexts),
                     To::Decision(at) => apply_decision(model, &mut next, *at, command, contexts),
                 };
                 match applied {
                     Ok(Outcome::Rejected(_)) => {}
-                    Ok(_) => out.next.push((next, Arc::from(format!("{label}{who}")), true)),
+                    Ok(_) => {
+                        out.next.push((next, Arc::from(format!("{label}{who}")), true));
+                        taken(&mut out);
+                    }
                     Err(stop) => note(stop, &mut out.unread),
                 }
             }
@@ -1009,6 +1110,8 @@ impl Engine for Explicit {
         let mut seen: FxHashMap<u128, u32> = FxHashMap::default();
         let mut nodes: Vec<Node> = Vec::new();
         let mut broken: Vec<Option<u32>> = search.rules.iter().map(|_| None).collect();
+        // Where each rule an aggregate declares of itself was first broken.
+        let mut strayed: Vec<Option<u32>> = model.checks.iter().map(|_| None).collect();
         let mut unread: Vec<String> = model.unbuilt.clone();
         let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
 
@@ -1046,8 +1149,15 @@ impl Engine for Explicit {
                                 unread.push(text);
                             }
                         }
-                        for ((next, label, costs), print) in found.next.into_iter().zip(found.prints) {
-                            if seen.contains_key(&print) {
+                        let made = found.next.into_iter().zip(found.prints).enumerate();
+                        for (place, ((next, label, costs), print)) in made {
+                            let known = seen.contains_key(&print);
+                            // A model reached before is still the end of a new way to break a rule.
+                            let news = found
+                                .broke
+                                .iter()
+                                .any(|(rule, of)| *of == place && strayed[*rule].is_none());
+                            if known && !news {
                                 continue;
                             }
                             let index = nodes.len() as u32;
@@ -1056,6 +1166,14 @@ impl Engine for Explicit {
                                 label,
                                 used: used + u32::from(costs),
                             });
+                            for (rule, of) in &found.broke {
+                                if *of == place {
+                                    strayed[*rule].get_or_insert(index);
+                                }
+                            }
+                            if known {
+                                continue;
+                            }
                             seen.insert(print, index);
                             if costs {
                                 deeper.push((next, index))
@@ -1064,7 +1182,9 @@ impl Engine for Explicit {
                             }
                         }
                     }
-                    if !broken.is_empty() && broken.iter().all(Option::is_some) {
+                    if !(broken.is_empty() && strayed.is_empty())
+                        && broken.iter().chain(&strayed).all(Option::is_some)
+                    {
                         break 'search;
                     }
                     if seen.len() >= model.limit {
@@ -1104,8 +1224,18 @@ impl Engine for Explicit {
                     name: (*name).clone(),
                     kind: if *eventually { "eventually" } else { "invariant" },
                     standing: if at.is_some() { "broken" } else { "checked" },
-                    trace: at.map(trace).unwrap_or_default(),
+                    trace: at.map(&trace).unwrap_or_default(),
                 })
+                .chain(model.checks.iter().zip(&strayed).map(|(check, at)| RuleReport {
+                    name: check.name.clone(),
+                    kind: if check.transition {
+                        "transition"
+                    } else {
+                        "aggregate"
+                    },
+                    standing: if at.is_some() { "broken" } else { "checked" },
+                    trace: at.map(&trace).unwrap_or_default(),
+                }))
                 .collect(),
             unread,
         }

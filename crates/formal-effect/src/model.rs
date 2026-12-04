@@ -119,6 +119,17 @@ pub struct PolicyRequest {
     pub on: Vec<String>,
 }
 
+/// A rule an aggregate declares of itself: of each state, or of each change.
+pub struct Check {
+    /// `Account.NeverOverdrawn`.
+    pub name: String,
+    /// The aggregate that declares it, or the decision.
+    pub of: Sym,
+    /// It is given what the instance held before and after, and the command: not one state.
+    pub transition: bool,
+    pub rule: Value,
+}
+
 pub struct Aggregate {
     pub name: Sym,
     pub initial: Value,
@@ -149,6 +160,7 @@ pub struct Saga {
 }
 
 pub struct Decision {
+    pub name: Sym,
     pub command: Command,
     /// Each instance it reads: the name `decide` knows it by, and its aggregate.
     pub reads: Vec<(Sym, Sym)>,
@@ -172,6 +184,8 @@ pub struct Projection {
 }
 
 pub struct Model {
+    /// The rules each aggregate declares of itself: looked at wherever one records.
+    pub checks: Vec<Check>,
     pub decisions: Vec<Decision>,
     pub views: Vec<View>,
     pub projections: Vec<Projection>,
@@ -197,7 +211,8 @@ pub struct Model {
 pub struct RuleReport {
     pub name: String,
     /// `invariant`, which holds wherever nothing is left to react, or `eventually`, which
-    /// holds once nothing is scheduled either.
+    /// holds once nothing is scheduled either: both the model's. `aggregate` and
+    /// `transition` are an aggregate's own, and hold wherever one of its instances records.
     pub kind: &'static str,
     /// `broken`, with the shortest sequence that breaks it, or `checked`.
     pub standing: &'static str,
@@ -401,7 +416,14 @@ impl Model {
                 let Field::One(key, expr) = field else { continue };
                 if !matches!(
                     program.names.text(*key),
-                    "decide" | "evolve" | "keyOf" | "initial" | "invariants" | "emit" | "eventually"
+                    "decide"
+                        | "evolve"
+                        | "keyOf"
+                        | "initial"
+                        | "invariants"
+                        | "transitions"
+                        | "emit"
+                        | "eventually"
                 ) {
                     continue;
                 }
@@ -416,6 +438,7 @@ impl Model {
             }))
         };
 
+        let mut checks: Vec<Check> = Vec::new();
         let mut aggregates = Vec::new();
         for requested in &request.aggregates {
             let defined = definition(&requested.name)?;
@@ -436,6 +459,18 @@ impl Model {
             let mut commands = Vec::new();
             for command in &requested.commands {
                 commands.push(command_of(&program, command, &request.source)?);
+            }
+            for (key, transition) in [("invariants", false), ("transitions", true)] {
+                if let Value::Obj(declared) = field(&program, &defined, key) {
+                    for (name, rule) in &declared.fields {
+                        checks.push(Check {
+                            name: format!("{}.{}", requested.name, program.names.text(*name)),
+                            of: program.names.find(&requested.name).unwrap(),
+                            transition,
+                            rule: rule.clone(),
+                        });
+                    }
+                }
             }
             aggregates.push(Aggregate {
                 name: program.names.find(&requested.name).unwrap(),
@@ -512,7 +547,18 @@ impl Model {
         let mut decisions = Vec::new();
         for requested in &request.decisions {
             let defined = definition(&requested.name)?;
+            if let Value::Obj(declared) = field(&program, &defined, "transitions") {
+                for (name, rule) in &declared.fields {
+                    checks.push(Check {
+                        name: format!("{}.{}", requested.name, program.names.text(*name)),
+                        of: sym(&requested.name)?,
+                        transition: true,
+                        rule: rule.clone(),
+                    });
+                }
+            }
             decisions.push(Decision {
+                name: sym(&requested.name)?,
                 command: command_of(&program, &requested.command, &request.source)?,
                 reads: requested
                     .reads
@@ -621,6 +667,7 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            checks,
             decisions,
             views,
             projections,

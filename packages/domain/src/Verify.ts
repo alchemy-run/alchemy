@@ -822,7 +822,7 @@ export const report = (
         ...(native?.rules ?? []).flatMap((rule) =>
           rule.standing === "broken"
             ? [
-                `the native search breaks ${model.modelName}.${rule.name}: ${(rule.trace ?? [])
+                `the native search breaks ${nativeName(model.modelName, rule)}: ${(rule.trace ?? [])
                   .map((step) => step.trim())
                   .join(", then ")}`,
               ]
@@ -968,6 +968,10 @@ export class AggregateNotVerified extends Data.TaggedError("NotVerified")<{
   readonly message: string;
   readonly report: AggregateReport;
 }> {}
+
+/** A rule as the native engine names it: the model's own behind the model's name. */
+const nativeName = (model: string, rule: Native.Rule): string =>
+  rule.kind === "invariant" || rule.kind === "eventually" ? `${model}.${rule.name}` : rule.name;
 
 const relockedLines = (relocked: ReadonlyArray<string>): ReadonlyArray<string> =>
   relocked.length === 0
@@ -1351,7 +1355,7 @@ export const render = (report: Report | AggregateReport): string => {
       `Searched natively: every order of up to ${count(native.depth)} commands and what reacts to them, on the values the scope gives`,
       `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
       ...native.rules.map(
-        (rule) => `  ${rule.standing === "broken" ? "✗" : "✓"} ${report.model}.${rule.name}`,
+        (rule) => `  ${rule.standing === "broken" ? "✗" : "✓"} ${nativeName(report.model, rule)}`,
       ),
       ...((native.unread ?? []).length > 0
         ? ["  It did not run:", ...(native.unread ?? []).map((what) => `    - ${what}`)]

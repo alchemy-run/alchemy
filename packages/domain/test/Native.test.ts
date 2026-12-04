@@ -3,6 +3,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
@@ -150,4 +151,36 @@ it.effect(
       expect(text).toContain("  ✓ Rush.DepotNeverOverdrawn");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
+);
+
+it.effect(
+  "it looks at each rule an aggregate declares of itself, wherever one of its instances records",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Pantry, {
+        source: new URL("./fixtures/Jar.model.ts", import.meta.url),
+        apis: [PantryApi],
+        depth: 2,
+        scope: { ids: ["a"], numbers: [1, 2] },
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
+        ["Jar.NeverBelowNothing", "aggregate", "checked"],
+        ["Jar.NeverOverThree", "aggregate", "broken"],
+        ["Jar.NeverLosesAny", "transition", "checked"],
+        ["Jar.ASealedJarKeepsWhatItHolds", "transition", "broken"],
+        ["Jar.SealedOnce", "transition", "broken"],
+      ]);
+      const traces = Object.fromEntries(
+        report.rules.map((rule) => [
+          rule.name,
+          (rule.trace ?? []).map((step) => step.split(" ")[0]),
+        ]),
+      );
+      expect(traces["Jar.NeverOverThree"]).toEqual(["FillJar", "FillJar"]);
+      expect(traces["Jar.ASealedJarKeepsWhatItHolds"]).toEqual(["SealJar", "FillJar"]);
+      // The second seal leaves the jar as it was: a model reached before, by a step that breaks a rule.
+      expect(traces["Jar.SealedOnce"]).toEqual(["SealJar", "SealJar"]);
+    }),
+  60_000,
 );

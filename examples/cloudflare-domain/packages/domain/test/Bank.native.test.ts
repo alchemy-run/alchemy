@@ -56,6 +56,16 @@ it.effect(
         ["NoTransferLeftPending", "invariant", "checked"],
         ["LedgerIsGivenEveryDeposit", "invariant", "checked"],
         ["EveryTransferEnds", "eventually", "checked"],
+        // What each aggregate and decision declares of itself, wherever one records.
+        ["UsernameClaim.AClaimedNameStaysWithItsHolder", "transition", "checked"],
+        ["ContactDetails.AnAddressIsSealedForItsCustomer", "transition", "checked"],
+        ["Account.NeverOverdrawn", "aggregate", "checked"],
+        ["Account.WithinDailyLimit", "aggregate", "checked"],
+        ["Account.AClosedAccountStaysClosed", "transition", "checked"],
+        ["Account.MoneyLeavesOnlyByWithdrawalOrTransfer", "transition", "checked"],
+        ["Account.OnlyAnAgentChangesTheOwner", "transition", "checked"],
+        ["Registration.TheNameGoesToWhoRegistered", "transition", "checked"],
+        ["Registration.OnlyAFreeNameIsClaimed", "transition", "checked"],
       ]);
       // What it does not run it says: the views keyed some other way than by one aggregate's
       // instances, a projection of them, and the saga that reads one.
