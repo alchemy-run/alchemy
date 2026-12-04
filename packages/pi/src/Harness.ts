@@ -332,6 +332,8 @@ export interface Harness {
     RuntimeContext
   >;
   readonly usage: Effect.Effect<unknown, PiError, RuntimeContext>;
+  /** The tokens of context the model named `model` takes. `undefined` for one the harness does not list. */
+  readonly contextWindow: (model: string) => number | undefined;
   readonly inspect: Effect.Effect<HarnessInspection, PiError, RuntimeContext>;
   /** Resolve once no conversation has work in progress. */
   readonly waitForIdle: Effect.Effect<void, PiError, RuntimeContext>;
@@ -1309,6 +1311,12 @@ export const Harness = <
         ),
       ),
       usage: Effect.flatMap(open, (harness) => fromPi((context) => harness.usage(context))),
+      contextWindow: (name) => {
+        const listed = models.find(({ model }) => model.modelName === name);
+        return listed === undefined
+          ? undefined
+          : (listed.languageModel.options.contextWindow ?? 128_000);
+      },
       inspect: Effect.flatMap(open, (harness) => fromPi((context) => harness.inspect(context))),
       waitForIdle: Effect.flatMap(open, (harness) =>
         fromPi((context) => harness.waitForIdle(context)),
