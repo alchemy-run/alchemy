@@ -218,4 +218,5 @@ export * as VerifiedPermissions from "./VerifiedPermissions/index.ts";
 export * as VpcLattice from "./VpcLattice/index.ts";
 export * as WAFv2 from "./WAFv2/index.ts";
 export * as Website from "./Website/index.ts";
+export * as WorkSpaces from "./WorkSpaces/index.ts";
 export * as XRay from "./XRay/index.ts";

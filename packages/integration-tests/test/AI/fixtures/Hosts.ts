@@ -11,7 +11,17 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { ChatHandlers } from "./chat/Handlers.ts";
 import { ChatRpcs } from "./chat/Rpcs.ts";
-import { Adder, Operator, ProcessesLive } from "./Processes.ts";
+import {
+  Adder,
+  Customer,
+  Metered,
+  Operator,
+  ProcessesLive,
+  rounds,
+  Teller,
+  Waiter,
+  Writer,
+} from "./Processes.ts";
 
 /** What a test asks of a session. */
 export interface Ask {
@@ -28,6 +38,9 @@ const sessions = Effect.gen(function* () {
   const processes: Record<string, AI.ProcessClient<any>> = {
     Adder: yield* Adder,
     Operator: yield* Operator,
+    Teller: yield* Teller,
+    Waiter: yield* Waiter,
+    Writer: yield* Writer,
   };
   const state = yield* Cloudflare.DurableObjectState;
 
@@ -64,6 +77,18 @@ const sessions = Effect.gen(function* () {
       const session = process.get(key);
       const sent = ask.requestId === undefined ? {} : { requestId: ask.requestId };
       return yield* Match.value(ask.action).pipe(
+        // Start the session as the customer named in `text`.
+        Match.when("start", () =>
+          Effect.as(
+            (process.start as AI.ProcessClient<Customer>["start"])(key, {
+              as: Customer.context(ask.text ?? ""),
+              model: Metered,
+            }),
+            { ok: true },
+          ),
+        ),
+        // Whom each round on a metered model was counted against, in this instance.
+        Match.when("rounds", () => Effect.succeed({ messages: JSON.stringify(rounds) })),
         Match.when("send", () => Effect.as(session.send(ask.text ?? "", sent), { ok: true })),
         Match.when("prompt", () => session.prompt(ask.text ?? "", sent)),
         Match.when("steer", () => Effect.as(session.steer(ask.text ?? "", sent), { ok: true })),
@@ -87,6 +112,10 @@ const sessions = Effect.gen(function* () {
           Effect.map(Stream.runHead(session.events()), (first) => ({
             messages: JSON.stringify(Option.getOrUndefined(first)),
           })),
+        ),
+        // Where it stands, with what is in flight and why its newest turn has no answer.
+        Match.when("state", () =>
+          Effect.map(session.status, (state) => ({ messages: JSON.stringify(state) })),
         ),
         Match.when("messages", () =>
           Effect.map(session.history({ take: 200 }), (page) => ({
