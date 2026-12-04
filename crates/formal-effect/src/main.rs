@@ -11,6 +11,10 @@ mod model;
 
 use std::io::Read;
 
+// A search makes and drops small values by the million, on every core at once.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let mut input = String::new();
     if let Err(error) = std::io::stdin().read_to_string(&mut input) {

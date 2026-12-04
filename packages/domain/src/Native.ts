@@ -66,7 +66,11 @@ export interface Options {
   }>;
   /** The engine to run, by name: the fastest that can run the model, left out. */
   readonly engine?: string;
-  /** The most models to reach before giving up. */
+  /**
+   * The most models to reach before giving up. Each one waiting to be gone on
+   * from is held in memory, about two kilobytes of it on the example bank.
+   * @default 1000000
+   */
   readonly limit?: number;
   /** The engine's program: the one built in this repository, left out. */
   readonly binary?: string;

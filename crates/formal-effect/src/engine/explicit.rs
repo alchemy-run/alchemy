@@ -11,7 +11,6 @@ use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
 use crate::model::{Model, Report, RuleReport};
 use rustc_hash::FxHashMap;
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -727,6 +726,9 @@ fn ready(model: &Model, state: &State, task: &Task) -> bool {
         .any(|(of, at, named, _)| *of == saga.name && Some(at) == key.as_ref() && named == waiting)
 }
 
+/// How many models of a level are gone on from at once.
+const PART: usize = 16_384;
+
 /// How one step of a reaction ended.
 enum Stepped {
     /// The model it left.
@@ -847,40 +849,49 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
     Stepped::Moved(next)
 }
 
-impl Engine for Explicit {
-    fn name(&self) -> &'static str {
-        "explicit"
-    }
+/// A model, as two numbers: two models are taken for the same when both agree. A search
+/// keeps these in place of the models it has reached, which is what lets it reach many.
+fn print_of(state: &State) -> u128 {
+    use std::hash::{Hash, Hasher};
+    let mut first = rustc_hash::FxHasher::default();
+    state.hash(&mut first);
+    let mut second = std::collections::hash_map::DefaultHasher::new();
+    state.hash(&mut second);
+    (u128::from(first.finish()) << 64) | u128::from(second.finish())
+}
 
-    fn check(&self, model: &Model) -> Report {
-        let began = Instant::now();
+/// What one model leads to: the rules it breaks, and each model one step on.
+struct Expanded {
+    settled: bool,
+    broken: Vec<usize>,
+    /// Each model reached, what led there, and whether a caller's command did.
+    next: Vec<(State, Arc<str>, bool)>,
+    /// The print of each, in the same order: taken where the model was made, on its own core.
+    prints: Vec<u128>,
+    transitions: usize,
+    unread: Vec<String>,
+}
+
+struct Search<'m> {
+    model: &'m Model,
+    commands: Vec<(To, Value, Arc<str>)>,
+    callers: Vec<(Vec<(Sym, Value)>, String)>,
+    rules: Vec<(&'m String, &'m Value, bool)>,
+}
+
+impl Search<'_> {
+    /// Everything one model leads to. It reads the model and nothing else, so many are done at once.
+    fn expand(&self, state: &State, used: u32, skip: &[bool]) -> Expanded {
+        let model = self.model;
         let program = &model.program;
-        let commands = commands(model);
-        let callers = callers(model);
-        let mut seen: FxHashMap<State, u32> = FxHashMap::default();
-        let mut nodes: Vec<Node> = Vec::new();
-        // A reaction's step costs no command and a caller's costs one: those that cost none
-        // go to the front, so a model is first reached with the fewest commands it takes.
-        let mut queue: VecDeque<(State, u32)> = VecDeque::new();
-        let rules: Vec<(&String, &Value, bool)> = model
-            .rules
-            .iter()
-            .map(|(name, rule)| (name, rule, false))
-            .chain(model.eventually.iter().map(|(name, rule)| (name, rule, true)))
-            .collect();
-        let mut broken: Vec<Option<u32>> = rules.iter().map(|_| None).collect();
-        let mut unread: Vec<String> = model.unbuilt.clone();
-        let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
-
-        let start = State::default();
-        seen.insert(start.clone(), 0);
-        nodes.push(Node {
-            parent: u32::MAX,
-            label: Arc::from(""),
-            used: 0,
-        });
-        queue.push_back((start, 0));
-
+        let mut out = Expanded {
+            settled: false,
+            broken: Vec::new(),
+            next: Vec::new(),
+            prints: Vec::new(),
+            transitions: 0,
+            unread: Vec::new(),
+        };
         let note = |stop: Stop, unread: &mut Vec<String>| {
             if let Stop::Unread(what) = stop {
                 let text = program.place(&what);
@@ -889,115 +900,183 @@ impl Engine for Explicit {
                 }
             }
         };
-
-        while let Some((state, at)) = queue.pop_front() {
-            let used = nodes[at as usize].used;
-            let waiting: Vec<bool> = state
-                .tasks
-                .iter()
-                .map(|task| !ready(model, &state, task))
-                .collect();
-            if waiting.iter().all(|waits| *waits) {
-                settled += 1;
-                let given = world(model, &state);
-                // What holds in the end is looked at where nothing is scheduled either.
-                let ended = state.timers.is_empty();
-                for (index, (_, rule, eventually)) in rules.iter().enumerate() {
-                    if broken[index].is_some() || (*eventually && !ended) {
-                        continue;
-                    }
-                    match program.call(rule, vec![given.clone()], 0, &mut None) {
-                        Ok(held) if held.truthy() => {}
-                        Ok(_) => broken[index] = Some(at),
-                        Err(stop) => note(stop, &mut unread),
-                    }
-                }
-                if broken.iter().all(Option::is_some) && !broken.is_empty() {
-                    break;
-                }
-            }
-            let mut reach = |next: State, label: Arc<str>, cost: u32, queue: &mut VecDeque<(State, u32)>| {
-                if seen.contains_key(&next) {
-                    return;
-                }
-                let index = nodes.len() as u32;
-                nodes.push(Node {
-                    parent: at,
-                    label,
-                    used: used + cost,
-                });
-                seen.insert(next.clone(), index);
-                if cost == 0 {
-                    queue.push_front((next, index));
-                } else {
-                    queue.push_back((next, index));
-                }
-            };
-            // Any reaction that can takes its next step, with each answer an external system can give.
-            for index in 0..state.tasks.len() {
-                if waiting[index] {
+        let waiting: Vec<bool> = state
+            .tasks
+            .iter()
+            .map(|task| !ready(model, state, task))
+            .collect();
+        if waiting.iter().all(|waits| *waits) {
+            out.settled = true;
+            let given = world(model, state);
+            // What holds in the end is looked at where nothing is scheduled either.
+            let ended = state.timers.is_empty();
+            for (index, (_, rule, eventually)) in self.rules.iter().enumerate() {
+                if skip[index] || (*eventually && !ended) {
                     continue;
                 }
-                let by = state.tasks[index].by as usize;
-                let name = match model.policies.get(by) {
-                    Some(policy) => policy.name,
-                    None => model.sagas[by - model.policies.len()].name,
-                };
-                let mut trying: Vec<Vec<u32>> = vec![Vec::new()];
-                while let Some(choices) = trying.pop() {
-                    transitions += 1;
-                    match step(model, &state, index, &choices) {
-                        Stepped::Moved(next) => reach(
-                            next,
-                            Arc::from(format!("  ↳ {}", program.names.text(name))),
-                            0,
-                            &mut queue,
-                        ),
-                        Stepped::Choose(of) => trying.extend((0..of as u32).map(|picked| {
-                            let mut longer = choices.clone();
-                            longer.push(picked);
-                            longer
-                        })),
-                        Stepped::Unread(stop) => note(stop, &mut unread),
-                    }
+                match program.call(rule, vec![given.clone()], 0, &mut None) {
+                    Ok(held) if held.truthy() => {}
+                    Ok(_) => out.broken.push(index),
+                    Err(stop) => note(stop, &mut out.unread),
                 }
             }
-            // A command that was scheduled lands, at any time from now.
-            for index in 0..state.timers.len() {
-                let mut next = state.clone();
-                let (aggregate, command) = next.timers.remove(index);
-                transitions += 1;
-                match apply(model, &mut next, aggregate, &command, &[]) {
-                    Ok(_) => {
-                        let tag = program.tag_of(&command);
-                        let label = format!("  ⏱ {}", tag.as_deref().unwrap_or("a scheduled command"));
-                        reach(next, Arc::from(label), 0, &mut queue)
-                    }
-                    Err(stop) => note(stop, &mut unread),
-                }
-            }
-            if used >= model.depth {
+        }
+        // Any reaction that can takes its next step, with each answer an external system can give.
+        for index in 0..state.tasks.len() {
+            if waiting[index] {
                 continue;
             }
-            for (to, command, label) in &commands {
-                for (contexts, who) in &callers {
-                    let mut next = state.clone();
-                    transitions += 1;
-                    let applied = match to {
-                        To::Aggregate(aggregate) => apply(model, &mut next, *aggregate, command, contexts),
-                        To::Decision(at) => apply_decision(model, &mut next, *at, command, contexts),
-                    };
-                    match applied {
-                        Ok(Outcome::Rejected(_)) => {}
-                        Ok(_) => reach(next, Arc::from(format!("{label}{who}")), 1, &mut queue),
-                        Err(stop) => note(stop, &mut unread),
+            let by = state.tasks[index].by as usize;
+            let name = match model.policies.get(by) {
+                Some(policy) => policy.name,
+                None => model.sagas[by - model.policies.len()].name,
+            };
+            let mut trying: Vec<Vec<u32>> = vec![Vec::new()];
+            while let Some(choices) = trying.pop() {
+                out.transitions += 1;
+                match step(model, state, index, &choices) {
+                    Stepped::Moved(next) => out.next.push((
+                        next,
+                        Arc::from(format!("  ↳ {}", program.names.text(name))),
+                        false,
+                    )),
+                    Stepped::Choose(of) => trying.extend((0..of as u32).map(|picked| {
+                        let mut longer = choices.clone();
+                        longer.push(picked);
+                        longer
+                    })),
+                    Stepped::Unread(stop) => note(stop, &mut out.unread),
+                }
+            }
+        }
+        // A command that was scheduled lands, at any time from now.
+        for index in 0..state.timers.len() {
+            let mut next = state.clone();
+            let (aggregate, command) = next.timers.remove(index);
+            out.transitions += 1;
+            match apply(model, &mut next, aggregate, &command, &[]) {
+                Ok(_) => {
+                    let tag = program.tag_of(&command);
+                    let label = format!("  ⏱ {}", tag.as_deref().unwrap_or("a scheduled command"));
+                    out.next.push((next, Arc::from(label), false))
+                }
+                Err(stop) => note(stop, &mut out.unread),
+            }
+        }
+        if used >= model.depth {
+            out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
+            return out;
+        }
+        for (to, command, label) in &self.commands {
+            for (contexts, who) in &self.callers {
+                let mut next = state.clone();
+                out.transitions += 1;
+                let applied = match to {
+                    To::Aggregate(aggregate) => apply(model, &mut next, *aggregate, command, contexts),
+                    To::Decision(at) => apply_decision(model, &mut next, *at, command, contexts),
+                };
+                match applied {
+                    Ok(Outcome::Rejected(_)) => {}
+                    Ok(_) => out.next.push((next, Arc::from(format!("{label}{who}")), true)),
+                    Err(stop) => note(stop, &mut out.unread),
+                }
+            }
+        }
+        out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
+        out
+    }
+}
+
+impl Engine for Explicit {
+    fn name(&self) -> &'static str {
+        "explicit"
+    }
+
+    fn check(&self, model: &Model) -> Report {
+        use rayon::prelude::*;
+        let began = Instant::now();
+        let search = Search {
+            model,
+            commands: commands(model),
+            callers: callers(model),
+            rules: model
+                .rules
+                .iter()
+                .map(|(name, rule)| (name, rule, false))
+                .chain(model.eventually.iter().map(|(name, rule)| (name, rule, true)))
+                .collect(),
+        };
+        let mut seen: FxHashMap<u128, u32> = FxHashMap::default();
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut broken: Vec<Option<u32>> = search.rules.iter().map(|_| None).collect();
+        let mut unread: Vec<String> = model.unbuilt.clone();
+        let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
+
+        let start = State::default();
+        seen.insert(print_of(&start), 0);
+        nodes.push(Node {
+            parent: u32::MAX,
+            label: Arc::from(""),
+            used: 0,
+        });
+        // The models reached with as many commands as the ones being gone on from, and the
+        // ones that took one more: a model is first reached with the fewest commands it takes.
+        let mut level: Vec<(State, u32)> = vec![(start, 0)];
+        let mut deeper: Vec<(State, u32)> = Vec::new();
+        'search: loop {
+            while !level.is_empty() {
+                let skip: Vec<bool> = broken.iter().map(Option::is_some).collect();
+                let batch = std::mem::take(&mut level);
+                // A part of the level at a time: what each model leads to is held only until
+                // it has been put with the rest.
+                for part in batch.chunks(PART) {
+                    let expanded: Vec<Expanded> = part
+                        .par_iter()
+                        .map(|(state, at)| search.expand(state, nodes[*at as usize].used, &skip))
+                        .collect();
+                    for ((_, at), found) in part.iter().zip(expanded) {
+                        let used = nodes[*at as usize].used;
+                        settled += usize::from(found.settled);
+                        transitions += found.transitions;
+                        for index in found.broken {
+                            broken[index].get_or_insert(*at);
+                        }
+                        for text in found.unread {
+                            if !unread.contains(&text) {
+                                unread.push(text);
+                            }
+                        }
+                        for ((next, label, costs), print) in found.next.into_iter().zip(found.prints) {
+                            if seen.contains_key(&print) {
+                                continue;
+                            }
+                            let index = nodes.len() as u32;
+                            nodes.push(Node {
+                                parent: *at,
+                                label,
+                                used: used + u32::from(costs),
+                            });
+                            seen.insert(print, index);
+                            if costs {
+                                deeper.push((next, index))
+                            } else {
+                                level.push((next, index))
+                            }
+                        }
+                    }
+                    if !broken.is_empty() && broken.iter().all(Option::is_some) {
+                        break 'search;
+                    }
+                    if seen.len() >= model.limit {
+                        complete = false;
+                        break 'search;
                     }
                 }
             }
-            if seen.len() >= model.limit {
-                complete = false;
+            if deeper.is_empty() {
                 break;
             }
+            level = std::mem::take(&mut deeper);
         }
 
         let trace = |mut at: u32| {
@@ -1017,7 +1096,8 @@ impl Engine for Explicit {
             settled,
             transitions,
             complete,
-            rules: rules
+            rules: search
+                .rules
                 .iter()
                 .zip(&broken)
                 .map(|((name, _, eventually), at)| RuleReport {

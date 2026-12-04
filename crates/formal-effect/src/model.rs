@@ -53,7 +53,7 @@ fn two() -> u32 {
 }
 
 fn many() -> usize {
-    20_000_000
+    1_000_000
 }
 
 #[derive(Deserialize)]
@@ -149,7 +149,6 @@ pub struct Saga {
 }
 
 pub struct Decision {
-    pub name: Sym,
     pub command: Command,
     /// Each instance it reads: the name `decide` knows it by, and its aggregate.
     pub reads: Vec<(Sym, Sym)>,
@@ -514,7 +513,6 @@ impl Model {
         for requested in &request.decisions {
             let defined = definition(&requested.name)?;
             decisions.push(Decision {
-                name: sym(&requested.name)?,
                 command: command_of(&program, &requested.command, &request.source)?,
                 reads: requested
                     .reads
