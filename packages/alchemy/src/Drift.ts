@@ -25,6 +25,7 @@ import type { ResourceLike } from "./Resource.ts";
 import { ResourceContext } from "./ResourceContext.ts";
 import {
   isActionState,
+  isResourceState,
   State,
   type CreatedResourceState,
   type StateStoreError,
@@ -150,12 +151,11 @@ const runDrift = (
     const dryRun = options.dryRun;
 
     const driftResource = Effect.fn("drift.resource")(function* (fqn: string) {
-      const persisted = yield* state.get({ stack: stackName, stage, fqn });
+      const old = yield* state.get({ stack: stackName, stage, fqn });
       // Action rows have no cloud state to drift.
-      if (!persisted || isActionState(persisted)) {
+      if (!isResourceState(old)) {
         return undefined;
       }
-      const old = persisted as ResourceState;
       const { logicalId, instanceId, resourceType, namespace } = old;
 
       const result = (

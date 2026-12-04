@@ -69,6 +69,7 @@ export { InvalidResourceSelection, UnsafeSelectionBoundary } from "./ResourceSel
 import { type StackSpec } from "./Stack.ts";
 import {
   isActionState,
+  isResourceState,
   State,
   type ActionState,
   type CreatedResourceState,
@@ -735,9 +736,7 @@ const makePlan = <A>(
       );
       const allowedTypes = new Set([resource.Type, ...(provider?.aliases ?? [])]);
       const persisted = persistedRows.get(resource.FQN);
-      const persistedRow = isActionState(persisted)
-        ? undefined
-        : (persisted as ResourceState | undefined);
+      const persistedRow = isResourceState(persisted) ? persisted : undefined;
       // A row at this resource's own FQN that a PREVIOUSLY RESOLVED
       // renamer claimed (a same-deploy shift: A→B while B→C — C took the
       // row at B) is moving away: it is not ours to keep and it does not
@@ -756,12 +755,8 @@ const makePlan = <A>(
         // The same former id may be listed twice (or resolve identically);
         // collect each former row once.
         if (renamedFrom.includes(formerFqn)) continue;
-        const formerPersisted = persistedRows.get(formerFqn);
-        if (formerPersisted === undefined || isActionState(formerPersisted)) {
-          continue;
-        }
-        const formerRow = formerPersisted as ResourceState;
-        if (!allowedTypes.has(formerRow.resourceType)) continue;
+        const formerRow = persistedRows.get(formerFqn);
+        if (!isResourceState(formerRow) || !allowedTypes.has(formerRow.resourceType)) continue;
         if (source === undefined) {
           source = formerRow;
           adopted = {
@@ -851,7 +846,7 @@ const makePlan = <A>(
         stage: stage,
         fqn: resource.FQN,
       });
-      const row = isActionState(persisted) ? undefined : (persisted as ResourceState | undefined);
+      const row = isResourceState(persisted) ? persisted : undefined;
       if (row !== undefined && migratedRowFqns.has(resource.FQN)) {
         return { row: undefined, renamedFrom: undefined, renameMoved: false };
       }
@@ -2591,15 +2586,13 @@ const makePlan = <A>(
       if (newResourceFqns.has(fqn) || newActionFqns.has(fqn)) {
         return;
       }
-      const persisted = yield* state.get({
+      const oldState = yield* state.get({
         stack: stackName,
         stage: stage,
         fqn,
       });
-      // Tasks are routed through `actionDeletions` above.
-      if (isActionState(persisted)) return;
-      const oldState = persisted as ResourceState | undefined;
-      if (oldState) {
+      // Actions are routed through `actionDeletions` above.
+      if (isResourceState(oldState)) {
         // A row being migrated by a rename (`renameMigrations`) is
         // moving, not orphaned — apply drops it state-only after
         // committing the migrated row at its new FQN. Rows at former
@@ -2734,9 +2727,7 @@ const makePlan = <A>(
             isProtected(node?.state) ? [{ fqn, action: "delete" as const }] : [],
           ),
           ...takenOverByActions.flatMap(([fqn, row]) =>
-            !isActionState(row) && isProtected(row as ResourceState | undefined)
-              ? [{ fqn, action: "delete" as const }]
-              : [],
+            isResourceState(row) && isProtected(row) ? [{ fqn, action: "delete" as const }] : [],
           ),
         ];
         return refused.length === 0
