@@ -10,13 +10,19 @@ import type { Network as GcpNetwork } from "./GCP/Network.ts";
 import type { Network as KubernetesNetwork } from "./Kubernetes/Network.ts";
 import { Namespace } from "./Namespace.ts";
 import type { Providers } from "./Providers.ts";
+import type { Network as RailwayNetwork } from "./Railway/Network.ts";
 
 /**
  * The private network a node must join to reach {@link ClusterShape.nodeEndpoint}:
- * `RivetGCP.Network`, `RivetAWS.Network`, `RivetDocker.Network` or
- * `RivetKubernetes.Network`. A host Layer refuses a network it cannot join.
+ * `RivetGCP.Network`, `RivetAWS.Network`, `RivetDocker.Network`,
+ * `RivetKubernetes.Network` or `RivetRailway.Network`. A host Layer refuses a network it cannot join.
  */
-export type ClusterNetwork = GcpNetwork | AwsNetwork | DockerNetwork | KubernetesNetwork;
+export type ClusterNetwork =
+  | GcpNetwork
+  | AwsNetwork
+  | DockerNetwork
+  | KubernetesNetwork
+  | RailwayNetwork;
 
 /** What pools and clients need to reach a Rivet control plane. */
 export interface ClusterShape {

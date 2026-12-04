@@ -176,6 +176,14 @@ describe("Docker", () => {
   });
 });
 
+const processExit = (exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>) => ({
+  exitCode,
+  exitStatus: Effect.map(exitCode, (code): ChildProcessSpawner.ExitStatus => ({
+    _tag: "Exited",
+    code,
+  })),
+});
+
 /** Records every spawned argv and pretends each command exited 0 with no output. */
 const spawned: Array<ReadonlyArray<string>> = [];
 const SpawnerStub = Layer.succeed(
@@ -187,7 +195,7 @@ const SpawnerStub = Layer.succeed(
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(0))),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -278,10 +286,11 @@ const makeInspectStub = (
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode:
+            ...processExit(
               isInspect && inspectExitCode
                 ? inspectExitCode
                 : Effect.succeed(ChildProcessSpawner.ExitCode(isInspect && stdout === "" ? 1 : 0)),
+            ),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -418,7 +427,7 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0)),
+          ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0))),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -546,7 +555,7 @@ const makePullStub = (pullExitCode: number, localId: string) => {
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(exitCode))),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,

@@ -64,8 +64,16 @@ export class KubernetesObjectPathError extends Data.TaggedError("KubernetesObjec
 
 const fieldManager = "alchemy";
 
-/** Deadline for auth-header minting and for each HTTP attempt. */
+/** Deadline for auth-header minting and for each read or delete attempt. */
 const requestTimeout = "10 seconds";
+
+/**
+ * Deadline for each write attempt. The API server validates a write against
+ * its schema before answering, and a CRD with a multi-megabyte schema takes
+ * it well over 10s. 60s is the API server's own default `--request-timeout`,
+ * so a write still waiting by then has stalled, not slowed down.
+ */
+const writeTimeout = "60 seconds";
 
 /**
  * Resolve the {@link ClusterTransport} for a connection through its
@@ -217,7 +225,7 @@ const requestJson = Effect.fn(function* ({
       request.socket?.destroy();
     });
   }).pipe(
-    Effect.timeout(requestTimeout),
+    Effect.timeout(method === "GET" || method === "DELETE" ? requestTimeout : writeTimeout),
     Effect.mapError(
       (error) =>
         new KubernetesClientOperationFailed({

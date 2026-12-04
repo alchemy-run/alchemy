@@ -43,7 +43,7 @@ Take one small app: a `Coder` Durable Object with a session `pr-142`. OpenCode r
 
 <PackageManagers add="@alchemy.run/opencode @alchemy.run/ai" />
 
-OpenCode needs no account. It is a dependency of `@alchemy.run/opencode`, pinned to the version it was tested with, and bundled into your Worker. The coding tools need a [sandbox platform](/ai/sandbox-platforms); their commands use only `bash`, `grep` and `base64`, so nothing of OpenCode is installed in the sandbox.
+OpenCode needs no account. It is a dependency of `@alchemy.run/opencode`, pinned to the version it was tested with, and bundled into your Worker. The coding tools need a [sandbox platform](/ai/sandboxes#use-another-platform); their commands use only `bash`, `grep` and `base64`, so nothing of OpenCode is installed in the sandbox.
 
 ## Run processes on OpenCode
 
@@ -131,7 +131,7 @@ const reply = yield* session.prompt("Run the tests and fix what fails.", {
 });
 ```
 
-A `requestId` makes a prompt exactly-once: a second prompt with the same id waits for the first and returns its answer, after the object restarts too. `agent` picks one of OpenCode's own agents, such as `build` or `plan`. `abort` stops the prompt that is running.
+A `requestId` makes a prompt exactly-once: a second prompt with the same id waits for the first and returns its answer, after the object restarts too. `agent` picks one of OpenCode's own agents, such as `build` or `plan`. `abort` stops the prompt that is running. `delete` stops the session, then removes it with its transcript and its sandbox, and its name is free again.
 
 ### Prompts take minutes
 
