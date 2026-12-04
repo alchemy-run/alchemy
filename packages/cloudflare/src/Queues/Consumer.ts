@@ -331,6 +331,12 @@ export const ConsumerProviderLive = () =>
     }),
     diff: Effect.fn(function* ({ olds, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
+      // `queueId` is a stable attribute of the Queue, so it stays unresolved
+      // only when the queue is replaced in this deploy. A consumer can't move
+      // to another queue, so replace it (#3960).
+      if (isLiveId(output?.queueId) && (!("queueId" in news) || !isResolved(news.queueId))) {
+        return { action: "replace", deleteFirst: true } as const;
+      }
       if (!isResolved(news)) return undefined;
       // If either contain `dev:` IDs, we need to update to live ones.
       // The live resource doesn't exist yet, so there's no need to replace even when we otherwise would.
@@ -602,13 +608,14 @@ export const ConsumerProviderLive = () =>
       // If the consumerId is a `dev:` ID, the resource only exists locally, so we don't need to delete it from Cloudflare.
       if (!isLiveId(output.consumerId)) return;
 
+      // A deleted queue takes its consumers with it (#3960).
       yield* queues
         .deleteConsumer({
           accountId: output.accountId,
           queueId: output.queueId,
           consumerId: output.consumerId,
         })
-        .pipe(Effect.catchTag("ConsumerNotFound", () => Effect.void));
+        .pipe(Effect.catchTag(["ConsumerNotFound", "QueueNotFound"], () => Effect.void));
 
       // Block until Cloudflare's worker subsystem stops claiming
       // the script as a queue consumer. Without this the
