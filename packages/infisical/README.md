@@ -1,3 +1,5 @@
+> Clanked by Sol 6.2
+
 # @alchemy.run/infisical
 
 [Infisical](https://infisical.com) secrets for [Alchemy](https://alchemy.run). Load an Infisical environment into your Stack, with nothing written to `process.env` or disk.
