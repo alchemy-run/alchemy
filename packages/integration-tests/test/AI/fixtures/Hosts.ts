@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { ChatHandlers } from "./chat/Handlers.ts";
 import { ChatRpcs } from "./chat/Rpcs.ts";
-import { Adder, Operator, ProcessesLive } from "./Processes.ts";
+import { Adder, Operator, ProcessesLive, Waiter } from "./Processes.ts";
 
 /** What a test asks of a session. */
 export interface Ask {
@@ -28,6 +28,7 @@ const sessions = Effect.gen(function* () {
   const processes: Record<string, AI.ProcessClient<any>> = {
     Adder: yield* Adder,
     Operator: yield* Operator,
+    Waiter: yield* Waiter,
   };
   const state = yield* Cloudflare.DurableObjectState;
 
@@ -87,6 +88,10 @@ const sessions = Effect.gen(function* () {
           Effect.map(Stream.runHead(session.events()), (first) => ({
             messages: JSON.stringify(Option.getOrUndefined(first)),
           })),
+        ),
+        // Where it stands, with what is in flight and why its newest turn has no answer.
+        Match.when("state", () =>
+          Effect.map(session.status, (state) => ({ messages: JSON.stringify(state) })),
         ),
         Match.when("messages", () =>
           Effect.map(session.history({ take: 200 }), (page) => ({

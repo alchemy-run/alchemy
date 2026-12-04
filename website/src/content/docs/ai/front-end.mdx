@@ -993,19 +993,14 @@ The first event is the session's status, then every item after `after`, then wha
 
 ### Start from the end of a long session
 
-`after` defaults to `0`, so a socket is first sent the whole transcript. For a long one, read the last page with `history`, and open the socket from its newest item:
-
-```typescript title="src/Worker.ts"
-if (area === "recent") {
-  const page = yield* triage.get(number).history({ order: "desc", take: 30 });
-  return yield* HttpServerResponse.json(page);
-}
-```
+`after` defaults to `0`, so a socket is first sent the whole transcript. `tail` sends only the last items stored so far, then what follows:
 
 ```typescript title="web/src/follow.ts"
-export const followFrom = (issue: string, newest: number) =>
-  SessionClient.events(`/live/${issue}`, { after: newest });
+export const followRecent = (issue: string) =>
+  SessionClient.events(`/live/${issue}`, { tail: 30 });
 ```
+
+The route can decide it instead, with `serve(request, { tail: 30 })`. A page that reconnects asks with `after`, which wins over `tail`.
 
 ### Stop when the page is refused
 
@@ -1044,6 +1039,34 @@ The finished answer arrives as an `item`, and a `live` event with no text and no
 
 A tool's `status` is `pending`, `running`, `waiting` (parked on an approval, a timer, or a task it handed off) or `done`.
 
+### Say why nothing is being written
+
+A turn can be working with nothing to show. `live.retry` says the model's request failed and is tried again, and `live.compacting` that the session is summarizing its context first:
+
+```typescript title="web/src/waiting.ts"
+import type { SessionEvent } from "@alchemy.run/ai/Session";
+
+export const waitingOf = (event: Extract<SessionEvent, { type: "live" }>) =>
+  event.retry !== undefined
+    ? `Trying again: ${event.retry.error}`
+    : event.compacting === true
+      ? "Making room"
+      : undefined;
+```
+
+### Say why a turn has no answer
+
+A turn that ends without an answer goes `idle` with a `failure`. Its `reason` is `error` (the model or the harness failed), `interrupted` or `limit` (it ran out of tool rounds), and `message` is what the harness says about it:
+
+```typescript title="web/src/failure.ts"
+import type { SessionEvent } from "@alchemy.run/ai/Session";
+
+export const failureOf = (event: SessionEvent) =>
+  event.type === "status" && event.status === "idle" ? event.failure : undefined;
+```
+
+`session.status` carries the same `failure`, until the next turn starts.
+
 ### Let the page send
 
 A served socket only reads. To let the page talk to the session with no model in between, list what it may do:
@@ -1071,16 +1094,27 @@ export const chat = (issue: string, text: string, requestId: string) =>
 
 A method the socket was not allowed fails with `SessionRequestFailed`.
 
-A browser sends its cookies with a WebSocket upgrade from any site, and asks no permission first. When the Worker knows the caller by a cookie and the socket may do more than read, check the request's `Origin` before you serve it:
+A browser sends its cookies with a WebSocket upgrade from any site, and asks no permission first. When the Worker knows the caller by a cookie and the socket may do more than read, list the origins your page is served from. A page of another origin is answered `403`:
 
 ```typescript title="src/Worker.ts"
 if (area === "chat") {
-  if (request.headers.origin !== "https://app.example.com") {
-    return HttpServerResponse.text("Forbidden", { status: 403 });
-  }
-  return yield* triage.get(number).serve(request, { allow: ["send", "steer", "interrupt"] });
+  return yield* triage.get(number).serve(request, {
+    allow: ["send", "steer", "interrupt"],
+    origins: ["https://app.example.com"],
+  });
 }
 ```
+
+### Keep a chat open through a lost network
+
+With `reconnect`, a connection outlives its socket. When one closes, the next is opened from the last item read, and a request waits for it:
+
+```typescript title="web/src/chat.ts"
+export const lastingChat = (issue: string) =>
+  SessionClient.connect(`/chat/${issue}`, { tail: 30, reconnect: true });
+```
+
+A request that was on its way when the socket closed fails with `SessionSocketClosed`, and may or may not have reached the session. Send it again under the same `requestId`: the session runs it once.
 
 ## Or serve the session over RPC
 

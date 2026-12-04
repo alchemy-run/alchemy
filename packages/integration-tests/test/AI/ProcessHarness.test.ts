@@ -330,6 +330,45 @@ for (const harness of ["pi", "opencode"] as const) {
       );
 
       test(
+        "where a session stands says which tool is running, and that it was stopped",
+        Effect.gen(function* () {
+          const state = Effect.map(
+            call(`${harness}/Waiter/paused-1/state`),
+            ({ messages }) => JSON.parse(messages!) as AI.SessionState,
+          );
+          expect(yield* state).toEqual({ status: "idle", queued: [] });
+
+          yield* call(`${harness}/Waiter/paused-1/send`, {
+            text: "Pause for 8 seconds.",
+            requestId: "a",
+          });
+          const running = yield* state.pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("250 millis"),
+              until: (state) =>
+                state.live?.tools.some((tool) => tool.status === "running") === true,
+              times: 60,
+            }),
+          );
+          expect(running.status).toBe("working");
+          const tool = running.live!.tools.find((tool) => tool.status === "running")!;
+          expect(tool.name).toContain("pause");
+          expect(tool.input).toEqual({ seconds: 8 });
+
+          yield* call(`${harness}/Waiter/paused-1/interrupt`);
+          yield* call(`${harness}/Waiter/paused-1/wait`);
+          // Nothing is in flight any more, and the turn has no answer: it says why.
+          const stopped = yield* state;
+          expect(stopped.status).toBe("idle");
+          expect(stopped.live).toBeUndefined();
+          expect(stopped.failure?.reason).toBe("interrupted");
+          const first = yield* call(`${harness}/Waiter/paused-1/status`);
+          expect(JSON.parse(first.messages!).failure?.reason).toBe("interrupted");
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
         "an interrupted session is idle and keeps its transcript",
         Effect.gen(function* () {
           yield* call(`${harness}/Adder/total-7/send`, { text: "Add 1 and 2.", requestId: "a" });

@@ -171,6 +171,15 @@ const { status, queued, live } = yield* session.status;
 
 It works from anywhere the client does, a hosted session's included.
 
+When the newest turn ended without an answer, `failure` says why, until the next turn starts:
+
+```typescript
+const { failure } = yield* session.status;
+if (failure !== undefined) yield* Effect.log(failure.reason, failure.message);
+```
+
+On OpenCode, `status` carries the tools that are running but not the text being written, which OpenCode sends only to a reader that follows `events`.
+
 ## Read the transcript
 
 `history` returns a page of the same items, without waiting for new ones:

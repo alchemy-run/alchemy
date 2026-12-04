@@ -1,6 +1,8 @@
 import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
@@ -36,6 +38,30 @@ export const AdderLive = Adder.toLayer({
   correct: reply with exactly the number it returned.
 `;
 
+/** Takes a while, so a reader can find it running, and a caller can stop it. */
+export class Pause extends AI.Tool<Pause>()("pause", {
+  description: "Pause for a number of seconds. Only this tool can pause.",
+  parameters: Schema.Struct({ seconds: Schema.Number }),
+  success: Schema.Struct({ paused: Schema.Number }),
+}) {}
+
+export const PauseLive = Pause.make(
+  Effect.fn(function* ({ seconds }) {
+    yield* Effect.sleep(Duration.seconds(Math.min(seconds, 8)));
+    return { paused: seconds };
+  }),
+);
+
+/** A session that is found in the middle of a tool call. */
+export class Waiter extends AI.Process<Waiter>()("Waiter", {}) {}
+
+export const WaiterLive = Waiter.toLayer({
+  description: "Pause for as long as it is told.",
+})`
+  Call ${Pause} exactly once with the number of seconds you are given, then
+  reply with only the word done.
+`;
+
 /** Prose with a word the model cannot guess, so saying it proves the prose was read. */
 export class Releasing extends (AI.Process<Releasing>()("Releasing", {
   description: "How to cut a release, and the release codeword.",
@@ -59,6 +85,7 @@ export const OperatorLive = Operator.toLayer({
 /** Every process and what it mentions, on whichever harness is provided. */
 export const ProcessesLive = OperatorLive.pipe(
   Layer.provideMerge(AdderLive),
-  Layer.provide(Layer.mergeAll(AddLive, AI.DefaultModel(Fast))),
+  Layer.provideMerge(WaiterLive),
+  Layer.provide(Layer.mergeAll(AddLive, PauseLive, AI.DefaultModel(Fast))),
   Layer.provide(FastLlama),
 );

@@ -50,7 +50,7 @@ More: [Read it in a Foldkit app](https://alchemy.run/ai/front-end#read-it-in-a-f
 
 ## Push instead of poll
 
-`session.serve(request)` answers a WebSocket upgrade with a socket the session's object holds, which pushes every event (`status`, `item`, `live`). Read it in the page with `SessionClient.events(url, { after })`. It only reads unless `serve` is given `allow`; with `allow` and cookie auth, check the request's `Origin` first. Every stream reports one `live` as it starts, so a page that reconnects drops a stale draft.
+`session.serve(request)` answers a WebSocket upgrade with a socket the session's object holds, which pushes every event (`status`, `item`, `live`). Read it in the page with `SessionClient.events(url, { after })`. It only reads unless `serve` is given `allow`; with `allow` and cookie auth, pass `origins`. `tail` starts a long session from its last items, `reconnect: true` on `SessionClient.connect` keeps a chat open through a lost network, and a turn that ends without an answer goes `idle` with a `failure`. Every stream reports one `live` as it starts, so a page that reconnects drops a stale draft.
 
 ```typescript
 // src/Worker.ts
