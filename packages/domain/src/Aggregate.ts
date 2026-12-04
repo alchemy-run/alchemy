@@ -6,15 +6,27 @@ import * as Data from "effect/Data";
 import type * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Annotations } from "./Annotations.ts";
 import type * as Command from "./Command.ts";
+import type * as Compaction from "./Compaction.ts";
 import { DefinitionError, UnhandledCommand } from "./DefinitionError.ts";
 import type * as Event from "./Event.ts";
-import { decidedAt, judge, settle, targetId as internalTargetId } from "./internal.ts";
+import {
+  decidedAt,
+  judge,
+  NeverSettles,
+  runInstantly,
+  settle,
+  targetId as internalTargetId,
+} from "./internal.ts";
 import * as RequestContext from "./RequestContext.ts";
+import type * as Rewrite from "./Rewrite.ts";
 import type * as Telemetry from "./Telemetry.ts";
+import { memo, type Thunk } from "./Thunk.ts";
+import type { ConsistencyTimeout } from "./View.ts";
 
 /**
  * The instance type of a class: `InstanceOf<typeof NotOwner>` is `NotOwner`.
@@ -238,7 +250,10 @@ export interface Key<Name extends string> {
  * Options for {@link Client.send}.
  */
 export interface SendOptions {
-  /** Idempotency key. A command with an already-seen id returns the original receipt. */
+  /**
+   * Idempotency key. A command with an already-seen id returns the original
+   * receipt; with another input, it fails with `CommandIdReused`.
+   */
   readonly commandId?: string;
 }
 
@@ -359,6 +374,12 @@ export interface SendMeta {
   readonly trace?: Telemetry.TraceJson;
   /** Link to `trace` instead of continuing it: the command runs later (scheduled). */
   readonly link?: boolean;
+  /**
+   * A fingerprint of the encoded command, when the caller named the
+   * command id. The instance keeps it with the receipt, and a resend under
+   * that id whose fingerprint differs answers `Reused` instead of the receipt.
+   */
+  readonly fingerprint?: string;
 }
 
 type AnyHandlers = { readonly [tag: string]: (...args: never[]) => unknown };
@@ -410,16 +431,19 @@ type ReplyOf<C> = C extends { readonly reply: infer R }
 export interface Client<Def extends AnyDefinition> {
   /**
    * Send a command. Succeeds with a {@link Receipt} once the resulting events
-   * are committed, or fails with one of the command's declared rejections.
+   * are committed, or fails with one of the command's declared rejections,
+   * or with `CommandIdReused` when `commandId` was sent before with another input.
    * Requires the context the command's middleware provides (e.g. the current
    * actor): an Api's middleware provides it, other senders provide it.
    */
-  readonly send: <Cmd extends InstanceOf<Def["commands"][number]>>(
+  readonly send: <Cmd extends InstanceOf<Def["commands"][number]>, O extends SendOptions = {}>(
     command: Cmd,
-    options?: SendOptions,
+    options?: O,
   ) => Effect.Effect<
     Receipt<InstanceOf<Def["events"][number]>, ReplyOf<CommandClassOf<Def, Cmd>>>,
-    InstanceOf<CommandClassOf<Def, Cmd>["rejects"][number]>,
+    | InstanceOf<CommandClassOf<Def, Cmd>["rejects"][number]>
+    // Only a caller that may name the id can reuse it.
+    | (O extends { readonly commandId?: undefined } ? never : Command.CommandIdReused),
     Command.ContextOf<CommandClassOf<Def, Cmd>>
   >;
   /**
@@ -476,6 +500,42 @@ export interface Client<Def extends AnyDefinition> {
    * for one that has never committed.
    */
   readonly get: (target: Target<Def>) => Effect.Effect<Def["state"]["Type"]>;
+  /**
+   * Run a `Domain.Rewrite` on one instance: change the events it has
+   * recorded, and its state with them. No command commits to the instance
+   * while it runs. Succeeds once the instance's own history is rewritten;
+   * its views and projections follow, and {@link Client.rewritten} waits
+   * for them. Fails with `InvariantBroken`, changing nothing, when the
+   * rewritten state breaks one of the aggregate's invariants. Running it
+   * again with the same `rewriteId` returns the first receipt; inside a saga
+   * step the id is the step's, so a step that runs again rewrites once.
+   */
+  readonly rewrite: (
+    target: Target<Def>,
+    rewrite: { readonly _tag: string },
+    options?: Rewrite.Options,
+  ) => Effect.Effect<Rewrite.Receipt, Rewrite.InvariantBroken>;
+  /**
+   * Wait until everything built from a rewritten instance reflects the
+   * rewrite: every view key its events reach has folded them again, through
+   * any views between, and every projection's `rewrite` handler has
+   * succeeded for the events it was given.
+   */
+  readonly rewritten: (
+    receipt: Rewrite.Receipt,
+    options?: { readonly timeout?: Duration.Input },
+  ) => Effect.Effect<void, ConsistencyTimeout>;
+  /**
+   * Compact one instance with a `Domain.Compaction` of this aggregate now:
+   * commit its roll-up, then hand the events before it to the compaction's
+   * handler and remove them. Commands keep committing while it runs. Fails
+   * with `CompactionLossy`, changing nothing, when folding the roll-up does
+   * not give the instance's state back.
+   */
+  readonly compact: (
+    target: Target<Def>,
+    compaction: Compaction.Any,
+  ) => Effect.Effect<Compaction.Receipt, Compaction.CompactionLossy>;
 }
 
 /** The commands of a definition that never reject, so can be scheduled. */
@@ -508,6 +568,19 @@ export interface ClientImpl {
     options: ImportOptions,
   ) => Effect.Effect<Receipt, UnexpectedVersion | ImportOutOfOrder>;
   readonly get: (target: unknown) => Effect.Effect<unknown>;
+  readonly rewrite: (
+    target: unknown,
+    rewrite: { readonly _tag: string },
+    options?: Rewrite.Options,
+  ) => Effect.Effect<Rewrite.Receipt, Rewrite.InvariantBroken>;
+  readonly rewritten: (
+    receipt: Rewrite.Receipt,
+    options?: { readonly timeout?: Duration.Input },
+  ) => Effect.Effect<void, ConsistencyTimeout>;
+  readonly compact: (
+    target: unknown,
+    compaction: Compaction.Any,
+  ) => Effect.Effect<Compaction.Receipt, Compaction.CompactionLossy>;
 }
 
 /**
@@ -639,11 +712,13 @@ export const predict = (
     };
   }
   if (Effect.isEffect(decision)) {
-    const settled = decidedAt(decision, options.now).pipe(
-      Effect.provideContext((options.context ?? Context.empty()) as Context.Context<unknown>),
-      Effect.runSyncExit,
-      settle,
+    // A handler that sleeps or runs fibers is run on time that passes at once.
+    const exit = runInstantly(
+      decidedAt(decision, options.now).pipe(
+        Effect.provideContext((options.context ?? Context.empty()) as Context.Context<unknown>),
+      ),
     );
+    const settled = settle(exit ?? Exit.die(new NeverSettles()));
     if (settled._tag === "Failed") return { _tag: "Unpredictable", cause: settled.cause };
     decision = settled.decision;
   }
@@ -888,37 +963,41 @@ export const make = <
   const X extends ReadonlyArray<Event.Any> = readonly [],
 >(
   name: Name,
-  definition: Definition<Id, S, C, X> & Decides<C>,
+  definition: Thunk<Definition<Id, S, C, X> & Decides<C>>,
   annotations: Annotations = {},
 ): AggregateClass<Name, Resolved<Id, S, C, X>> => {
   const Tag = Context.Service<Key<Name>, Client<Resolved<Id, S, C, X>>>()(
     `alchemy/Domain/Aggregate/${name}`,
   );
-  // oxlint-disable-next-line effecttsgo/schema-sync -- ids decode synchronously when building refs
-  const decodeId = Schema.decodeUnknownSync(
-    definition.id as unknown as Schema.Codec<unknown, unknown>,
+  const given = memo(definition);
+  const decodeId = memo(() =>
+    // oxlint-disable-next-line effecttsgo/schema-sync -- ids decode synchronously when building refs
+    Schema.decodeUnknownSync(given().id as unknown as Schema.Codec<unknown, unknown>),
   );
-  const commands: ReadonlyArray<Command.Any> = definition.commands ?? [];
+  const resolved = memo(() => {
+    const read = given();
+    const commands: ReadonlyArray<Command.Any> = read.commands ?? [];
+    return {
+      ...read,
+      commands,
+      keyOf: read.keyOf,
+      decide: read.decide ?? {},
+      // What its commands record, then what decisions record on it.
+      events: [
+        ...new Set([...commands.flatMap((command) => command.events), ...(read.events ?? [])]),
+      ],
+    } as unknown as Resolved<Id, S, C, X>;
+  });
   return class extends Tag {
     static readonly kind = "Aggregate" as const;
     static readonly annotations: Annotations = annotations;
     static readonly aggregateName: Name = name;
-    static readonly definition = {
-      ...definition,
-      commands,
-      keyOf: definition.keyOf,
-      decide: definition.decide ?? {},
-      // What its commands record, then what decisions record on it.
-      events: [
-        ...new Set([
-          ...commands.flatMap((command) => command.events),
-          ...(definition.events ?? []),
-        ]),
-      ],
-    } as unknown as Resolved<Id, S, C, X>;
+    static get definition(): Resolved<Id, S, C, X> {
+      return resolved();
+    }
     /** Address one instance of this aggregate. */
     static ref<Self extends Any>(this: Self, id: Self["definition"]["id"]["Encoded"]): Ref<Self> {
-      return makeRef(this, decodeId(id) as IdOf<Self>);
+      return makeRef(this, decodeId()(id) as IdOf<Self>);
     }
     /** Decide a command locally. See {@link predict}. */
     static predict(

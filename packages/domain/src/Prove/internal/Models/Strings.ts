@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Compare from "../Compare.ts";
 import type { Kit, Model, Models } from "../Kit.ts";
-import { arr, dual, native, wrongArguments } from "../Kit.ts";
+import { arr, dual, native, wholeOf, wrongArguments } from "../Kit.ts";
+import type { Term } from "../Smt.ts";
 import * as Smt from "../Smt.ts";
 import type { Eval, Site, V } from "../Value.ts";
 import * as Value from "../Value.ts";
@@ -13,6 +14,11 @@ const known = (v: V | undefined): string | undefined => (v?._tag === "Str" ? v.v
 const index = (v: V | undefined): number | undefined =>
   v?._tag === "Num" && Number.isInteger(v.value) ? v.value : undefined;
 const absent = (v: V | undefined): boolean => v === undefined || v._tag === "Undef";
+/** A regular expression the code writes: the language's own, run on text the code writes too. */
+export const patternOf = (v: V | undefined): RegExp | undefined =>
+  v?._tag === "Host" && Object.prototype.toString.call(v.value) === "[object RegExp]"
+    ? (v.value as RegExp)
+    : undefined;
 
 /**
  * Strings: the methods of a string, and `effect/String`, which is the same
@@ -41,7 +47,9 @@ export const make = (kit: Kit) => {
           ? { value: arg.value as unknown }
           : arg._tag === "Undef"
             ? { value: undefined as unknown }
-            : undefined,
+            : patternOf(arg)
+              ? { value: patternOf(arg) as unknown }
+              : undefined,
       );
       if (text === undefined || given.some((arg) => arg === undefined)) return unread(site, name);
       // A method that throws on what it is given stops the code: nothing is read past it.
@@ -60,14 +68,50 @@ export const make = (kit: Kit) => {
         ? Effect.succeed(Value.str(made))
         : typeof made === "number"
           ? Effect.succeed(Value.num(made))
-          : typeof made === "boolean"
-            ? Effect.succeed(Value.bool(made))
-            : Array.isArray(made)
-              ? Effect.succeed(arr(made.map((part) => Value.str(String(part)))))
-              : made === undefined
-                ? Effect.succeed(Value.undef)
-                : unread(site, name);
+          : Array.isArray(made)
+            ? Effect.succeed(
+                arr(
+                  made.map((part) =>
+                    // A group that matched nothing.
+                    part === undefined ? Value.undef : Value.str(String(part)),
+                  ),
+                ),
+              )
+            : // The methods give text, a number or a match; `match` gives null where nothing matches.
+              Effect.succeed(Value.nil);
     };
+
+  /**
+   * `padStart` and `padEnd`, of text an input holds: how much is added is
+   * decided by how long the text is, one length at a time up to the width.
+   */
+  function padded(
+    name: "padStart" | "padEnd",
+    order: (pad: string, text: string) => readonly [string, string],
+  ): Method {
+    return (self, args, site) => {
+      const text = known(self);
+      const width = index(args[0]);
+      const fill = absent(args[1]) ? " " : known(args[1]);
+      const term = Compare.textual(self);
+      if (text !== undefined || width === undefined || !fill || width > 32 || !term)
+        return computed(name, (held, [n, with_]) =>
+          held[name](Number(n), with_ as string | undefined),
+        )(self, args, site);
+      const length = `(str.len ${term.text})`;
+      return Effect.gen(function* () {
+        for (let has = 0; has < width; has++)
+          if (yield* host.decide(Value.term("Bool", `(= ${length} ${has})`), site)) {
+            const [first, second] = order(
+              Smt.string("".padStart(width - has, fill)).text,
+              term.text,
+            );
+            return Value.term("String", `(str.++ ${first} ${second})`);
+          }
+        return self;
+      });
+    };
+  }
 
   /** A test of one string against another: `startsWith`, `endsWith`, `includes`. */
   const test =
@@ -89,12 +133,175 @@ export const make = (kit: Kit) => {
       );
     };
 
-  const part = (self: V, from: number, to: number | undefined, name: string, site: Site) => {
-    const text = Compare.textual(self);
-    if (!text || from < 0 || (to !== undefined && to < 0)) return unread(site, name);
+  // Called on text, at places its callers have checked are not before its start.
+  const part = (self: V, from: number, to: number | undefined) => {
+    const text = Compare.textual(self)!;
     const length =
       to === undefined ? `(- (str.len ${text.text}) ${from})` : `${Math.max(0, to - from)}`;
     return Effect.succeed(Value.term("String", `(str.substr ${text.text} ${from} ${length})`));
+  };
+
+  /** A string an input holds, cut at the first or the last place a separator the code writes is. */
+  interface Cut {
+    readonly self: string;
+    readonly separator: string;
+    /** Whether the separator is there. */
+    readonly found: string;
+    /** What is before it and what is after it, when it is there. */
+    readonly before: string;
+    readonly after: string;
+    /** Where it is, as `indexOf` and `lastIndexOf` give it: `-1` when it is not there. */
+    readonly index: string;
+  }
+
+  // Each cut by the formula for where it is: `slice` at that place is the part before, or after.
+  const cuts = new Map<string, Cut>();
+
+  /**
+   * Cut a string at a separator. The solver is told what the cut means, a
+   * string before, the separator and a string after, with no separator
+   * sooner (or later), which it does not work out from a position alone.
+   */
+  const cut = (self: string, separator: string, which: "first" | "last"): Cut => {
+    const run = host.current.run;
+    const sep = Smt.string(separator).text;
+    const name = (part: string) =>
+      Smt.symbol(`${part} the ${which} ${JSON.stringify(separator)} of ${self}`);
+    const before = name("before");
+    const after = name("after");
+    const found = `(str.contains ${self} ${sep})`;
+    if (!run.declarations.has(before)) {
+      run.declarations.set(before, `(declare-const ${before} String)`);
+      run.declarations.set(after, `(declare-const ${after} String)`);
+      const only =
+        which === "first"
+          ? `(not (str.contains (str.++ ${before} ${Smt.string(separator.slice(0, -1)).text}) ${sep}))`
+          : `(not (str.contains (str.++ ${Smt.string(separator.slice(1)).text} ${after}) ${sep}))`;
+      run.assume(`(=> ${found} (and (= ${self} (str.++ ${before} ${sep} ${after})) ${only}))`);
+      // The first is never after the last, and where they are one place, the separator is there once.
+      const other = (part: string) =>
+        Smt.symbol(
+          `${part} the ${which === "first" ? "last" : "first"} ${JSON.stringify(separator)} of ${self}`,
+        );
+      if (run.declarations.has(other("before"))) {
+        const [firstBefore, lastBefore] =
+          which === "first" ? [before, other("before")] : [other("before"), before];
+        run.assume(
+          `(=> ${found} (and (<= (str.len ${firstBefore}) (str.len ${lastBefore})) (=> (= (str.len ${firstBefore}) (str.len ${lastBefore})) (and (= ${after} ${other("after")}) (not (str.contains ${after} ${sep})) (not (str.contains ${before} ${sep}))))))`,
+        );
+      }
+    }
+    const index = `(ite ${found} (str.len ${before}) (- 1))`;
+    const made: Cut = { self, separator, found, before, after, index };
+    cuts.set(index, made);
+    return made;
+  };
+
+  /** Where a separator the code writes is in a string an input holds: `undefined` for any other call. */
+  const place = (
+    self: V,
+    wanted: V | undefined,
+    position: V | undefined,
+    which: "first" | "last",
+  ): V | undefined => {
+    const separator = known(wanted);
+    if (self._tag !== "Term" || self.term.sort !== "String" || !absent(position)) return undefined;
+    if (separator === undefined) return undefined;
+    // An empty string is found at once: at the start, or at the end.
+    if (separator === "")
+      return which === "first" ? Value.num(0) : Value.term("Int", `(str.len ${self.term.text})`);
+    return Value.term("Int", cut(self.term.text, separator, which).index);
+  };
+
+  /** A place in a string as `slice` reads it: counted from the end when negative, and never past either end. */
+  const clamped = (text: string, at: number | Term): string => {
+    const length = `(str.len ${text})`;
+    if (typeof at === "number")
+      return at >= 0
+        ? `(ite (< ${at} ${length}) ${at} ${length})`
+        : `(ite (< (+ ${length} ${Smt.int(at).text}) 0) 0 (+ ${length} ${Smt.int(at).text}))`;
+    return `(ite (< ${at.text} 0) (ite (< (+ ${length} ${at.text}) 0) 0 (+ ${length} ${at.text})) (ite (< ${at.text} ${length}) ${at.text} ${length}))`;
+  };
+
+  /** `slice` of a string an input holds, at places that may depend on an input. */
+  const sliced = (self: Term, from: number | Term, to: number | Term | undefined): V => {
+    const text = self.text;
+    // `s.slice(0, s.indexOf(sep))`: what is before the separator. With none, `-1` drops the last character.
+    const upTo = from === 0 && typeof to === "object" ? cuts.get(to.text) : undefined;
+    if (upTo && upTo.self === text)
+      return Value.term(
+        "String",
+        `(ite ${upTo.found} ${upTo.before} (str.substr ${text} 0 (- (str.len ${text}) 1)))`,
+      );
+    // `s.slice(s.indexOf(sep) + sep.length)`: what is after the separator.
+    if (typeof from === "object" && to === undefined)
+      for (const found of cuts.values()) {
+        const size = found.separator.length;
+        if (
+          found.self === text &&
+          (from.text === `(+ ${found.index} ${size})` || from.text === `(+ ${size} ${found.index})`)
+        )
+          return Value.term(
+            "String",
+            `(ite ${found.found} ${found.after} (str.substr ${text} ${size - 1} (str.len ${text})))`,
+          );
+      }
+    const start = from === 0 ? "0" : clamped(text, from);
+    const end = to === undefined ? `(str.len ${text})` : clamped(text, to);
+    return Value.term("String", `(str.substr ${text} ${start} (- ${end} ${start}))`);
+  };
+
+  /** Whether a separator can start again before it ends: `::` in `:::`, `aba` in `ababa`. */
+  const overlaps = (separator: string): boolean =>
+    Array.from({ length: separator.length - 1 }, (_, index) => index + 1).some(
+      (size) => separator.slice(0, size) === separator.slice(-size),
+    );
+
+  /** The most separators the prover gives a split string whose parts the code counts. */
+  const MAX_CUTS = 2;
+
+  /** `split` of a string an input holds, by a separator the code writes. */
+  const splitting = (self: V & { readonly _tag: "Term" }, separator: string): V => {
+    const text = self.term.text;
+    const sep = Smt.string(separator).text;
+    const first = cut(text, separator, "first");
+    const last = cut(text, separator, "last");
+    const name = `${text.replace(/^\|(.*)\|$/, "$1")}.split(${JSON.stringify(separator)})`;
+    return {
+      _tag: "List",
+      name,
+      ast: undefined,
+      split: {
+        self,
+        separator,
+        first: Value.term("String", `(ite ${first.found} ${first.before} ${text})`),
+        // A separator that overlaps itself, as `::` does in `:::`, is cut from the left: the last part is counted.
+        ...(overlaps(separator)
+          ? {}
+          : { last: Value.term("String", `(ite ${last.found} ${last.after} ${text})`) }),
+        parts: (run) => {
+          // The parts are counted: the run takes each number of separators in turn, up to a few.
+          run.bounds.set(name, MAX_CUTS + 1);
+          const count = run.choose(MAX_CUTS + 1);
+          const parts: Array<string> = [];
+          for (let index = 0; index <= count; index++) {
+            parts.push(run.constant(`part ${index + 1} of ${count + 1} of ${name}`, "String").text);
+          }
+          const head = Smt.string(separator.slice(0, -1)).text;
+          run.assume(
+            `(= ${text} ${parts.length === 1 ? parts[0]! : `(str.++ ${parts.join(` ${sep} `)})`})`,
+          );
+          // No part holds the separator, and none ends where one starts sooner than the one that cut it.
+          for (const [index, part] of parts.entries())
+            run.assume(
+              index < count
+                ? `(not (str.contains (str.++ ${part} ${head}) ${sep}))`
+                : `(not (str.contains ${part} ${sep}))`,
+            );
+          return arr(parts.map((part) => Value.term("String", part)));
+        },
+      },
+    };
   };
 
   const methods: Readonly<Record<string, Method>> = {
@@ -125,21 +332,50 @@ export const make = (kit: Kit) => {
       const text = known(self);
       const a = absent(from) ? 0 : index(from);
       const b = absent(to) ? undefined : index(to);
-      if (a === undefined || (!absent(to) && b === undefined)) return unread(site, "slice");
-      return text !== undefined
-        ? Effect.succeed(Value.str(text.slice(a, b)))
-        : part(self, a, b, "slice", site);
+      if (a !== undefined && (absent(to) || b !== undefined)) {
+        if (text !== undefined) return Effect.succeed(Value.str(text.slice(a, b)));
+        if (a >= 0 && (b === undefined || b >= 0)) return part(self, a, b);
+      }
+      // A place an input decides: where a separator is, or a number the command holds.
+      const start = absent(from) ? 0 : wholeOf(from);
+      const end = absent(to) ? undefined : wholeOf(to);
+      const term = Compare.textual(self);
+      return term && start !== undefined && (absent(to) || end !== undefined)
+        ? Effect.succeed(sliced(term, start, end))
+        : unread(site, "slice");
     },
     substring: (self, [from, to], site) => {
       const text = known(self);
       const a = absent(from) ? 0 : index(from);
       const b = absent(to) ? undefined : index(to);
-      if (a === undefined || (!absent(to) && b === undefined)) return unread(site, "substring");
-      if (text !== undefined) return Effect.succeed(Value.str(text.substring(a, b)));
-      // `substring` swaps its bounds when the first is the larger.
-      return b !== undefined && b < a
-        ? unread(site, "substring")
-        : part(self, a, b, "substring", site);
+      if (a !== undefined && (absent(to) || b !== undefined)) {
+        if (text !== undefined) return Effect.succeed(Value.str(text.substring(a, b)));
+        // `substring` swaps its bounds when the first is the larger.
+        if (a >= 0 && (b === undefined || b >= a)) return part(self, a, b);
+      }
+      const start = absent(from) ? 0 : wholeOf(from);
+      const end = absent(to) ? undefined : wholeOf(to);
+      const term = Compare.textual(self);
+      if (!term || start === undefined || (!absent(to) && end === undefined))
+        return unread(site, "substring");
+      // `s.substring(0, s.indexOf(sep))`: what is before the separator, and nothing with none.
+      const upTo = start === 0 && typeof end === "object" ? cuts.get(end.text) : undefined;
+      if (upTo && upTo.self === term.text)
+        return Effect.succeed(Value.term("String", `(ite ${upTo.found} ${upTo.before} "")`));
+      // A place below zero is the start, one past the end is the end, and the smaller of the two comes first.
+      const length = `(str.len ${term.text})`;
+      const within = (at: number | Term): string => {
+        const n = typeof at === "number" ? Smt.int(at).text : at.text;
+        return `(ite (< ${n} 0) 0 (ite (< ${n} ${length}) ${n} ${length}))`;
+      };
+      const low = within(start);
+      const high = end === undefined ? length : within(end);
+      return Effect.succeed(
+        Value.term(
+          "String",
+          `(ite (<= ${low} ${high}) (str.substr ${term.text} ${low} (- ${high} ${low})) (str.substr ${term.text} ${high} (- ${low} ${high})))`,
+        ),
+      );
     },
     charAt: (self, [at], site) => {
       const text = known(self);
@@ -152,6 +388,8 @@ export const make = (kit: Kit) => {
         : unread(site, "charAt");
     },
     indexOf: (self, [wanted, position], site) => {
+      const placed = place(self, wanted, position, "first");
+      if (placed) return Effect.succeed(placed);
       const a = Compare.textual(self);
       const b = wanted ? Compare.textual(wanted) : undefined;
       if (!a || !b || !absent(position)) return unread(site, "indexOf");
@@ -164,7 +402,13 @@ export const make = (kit: Kit) => {
       );
     },
     // A string is replaced by a string the code writes: a `$` in it would stand for part of what was found.
+    match: computed("match", (self, [pattern]) => self.match(pattern as RegExp)),
+    search: computed("search", (self, [pattern]) => self.search(pattern as RegExp)),
     replace: (self, [pattern, replacement], site) => {
+      if (patternOf(pattern))
+        return computed("replace", (held, [by, with__]) =>
+          held.replace(by as RegExp, String(with__)),
+        )(self, [pattern, replacement ?? Value.undef], site);
       const a = Compare.textual(self);
       const b = pattern ? Compare.textual(pattern) : undefined;
       const with_ = known(replacement);
@@ -178,6 +422,10 @@ export const make = (kit: Kit) => {
       );
     },
     replaceAll: (self, [pattern, replacement], site) => {
+      if (patternOf(pattern))
+        return computed("replaceAll", (held, [by, with__]) =>
+          held.replaceAll(by as RegExp, String(with__)),
+        )(self, [pattern, replacement ?? Value.undef], site);
       const a = Compare.textual(self);
       const y = known(pattern);
       const with_ = known(replacement);
@@ -193,25 +441,92 @@ export const make = (kit: Kit) => {
             ),
       );
     },
-    at: computed("at", (self, [i]) => self.at(Number(i ?? 0))),
+    at: (self, [at], site) => {
+      const text = known(self);
+      const i = absent(at) ? 0 : index(at);
+      if (i === undefined) return unread(site, "at");
+      if (text !== undefined) {
+        const found = text.at(i);
+        return Effect.succeed(found === undefined ? Value.undef : Value.str(found));
+      }
+      // A method of a string is called on text.
+      const term = Compare.textual(self)!;
+      // A place from the end is counted back from the length; one past either end has nothing.
+      const length = `(str.len ${term.text})`;
+      const [outside, place] =
+        i >= 0 ? [`(<= ${length} ${i})`, `${i}`] : [`(< ${length} ${-i})`, `(- ${length} ${-i})`];
+      return Effect.map(host.decide(Value.term("Bool", outside), site), (missing) =>
+        missing ? Value.undef : Value.term("String", `(str.at ${term.text} ${place})`),
+      );
+    },
+    // The number of the letter at a place: none past the end, which the language writes as NaN.
+    charCodeAt: (self, [at], site) => {
+      const text = known(self);
+      const i = absent(at) ? 0 : index(at);
+      if (i === undefined || i < 0) return unread(site, "charCodeAt");
+      if (text !== undefined) return Effect.succeed(Value.num(text.charCodeAt(i)));
+      // A method of a string is called on text.
+      const term = Compare.textual(self)!;
+      return Effect.map(
+        host.decide(Value.term("Bool", `(<= (str.len ${term.text}) ${i})`), site),
+        (missing) =>
+          missing
+            ? Value.num(Number.NaN)
+            : Value.term("Int", `(str.to_code (str.at ${term.text} ${i}))`),
+      );
+    },
     toUpperCase: computed("toUpperCase", (self) => self.toUpperCase()),
     toLowerCase: computed("toLowerCase", (self) => self.toLowerCase()),
     trim: computed("trim", (self) => self.trim()),
     trimStart: computed("trimStart", (self) => self.trimStart()),
     trimEnd: computed("trimEnd", (self) => self.trimEnd()),
-    padStart: computed("padStart", (self, [n, fill]) =>
-      self.padStart(Number(n), fill as string | undefined),
-    ),
-    padEnd: computed("padEnd", (self, [n, fill]) =>
-      self.padEnd(Number(n), fill as string | undefined),
-    ),
-    repeat: computed("repeat", (self, [n]) => self.repeat(Number(n))),
-    split: computed("split", (self, [separator]) =>
-      typeof separator === "string" ? self.split(separator) : [self],
-    ),
-    lastIndexOf: computed("lastIndexOf", (self, [wanted]) => self.lastIndexOf(String(wanted))),
-    charCodeAt: computed("charCodeAt", (self, [i]) => self.charCodeAt(Number(i ?? 0))),
+    padStart: padded("padStart", (pad, text) => [pad, text]),
+    padEnd: padded("padEnd", (pad, text) => [text, pad]),
+    // Text an input holds, a number of times the code writes: that many of it, one after another.
+    repeat: (self, args, site) => {
+      const text = known(self);
+      const times = index(args[0]);
+      if (text !== undefined || times === undefined || times < 0 || times > 16)
+        return computed("repeat", (held, [n]) => held.repeat(Number(n)))(self, args, site);
+      // A method of a string is called on text.
+      const term = Compare.textual(self)!;
+      return Effect.succeed(
+        times === 0
+          ? Value.str("")
+          : times === 1
+            ? self
+            : Value.term(
+                "String",
+                `(str.++ ${Array.from({ length: times }, () => term.text).join(" ")})`,
+              ),
+      );
+    },
+    split: (self, args, site) => {
+      if (patternOf(args[0]))
+        return computed("split", (held, [by, limit]) =>
+          held.split(by as RegExp, limit as number | undefined),
+        )(self, args, site);
+      const separator = known(args[0]);
+      return self._tag === "Term" &&
+        self.term.sort === "String" &&
+        separator !== undefined &&
+        separator !== "" &&
+        absent(args[1])
+        ? Effect.succeed(splitting(self, separator))
+        : splitKnown(self, args, site);
+    },
+    lastIndexOf: (self, args, site) => {
+      const placed = place(self, args[0], args[1], "last");
+      return placed ? Effect.succeed(placed) : lastIndexKnown(self, args, site);
+    },
   };
+
+  const splitKnown = computed("split", (self, [separator]) =>
+    typeof separator === "string" ? self.split(separator) : [self],
+  );
+  const lastIndexKnown = computed("lastIndexOf", (self, [wanted]) =>
+    self.lastIndexOf(String(wanted)),
+  );
 
   /** A method of a string, as a value the code calls: `undefined` when the prover has none by that name. */
   const member = (self: V, key: string): V | undefined => {
@@ -219,17 +534,26 @@ export const make = (kit: Kit) => {
     return method && native(key, (args, site) => method(self, args, site));
   };
 
-  /** `String.startsWith(prefix)(self)`: the arguments first, then the string. */
-  const curried =
-    (name: string, key: string = name): Model =>
-    (args) =>
-      Effect.succeed(
-        native(`String.${name}`, ([self], site) =>
-          self && Compare.textual(self)
-            ? methods[key]!(self, args, site)
-            : wrongArguments(site, `String.${name}`),
-        ),
-      );
+  const applyMethod =
+    (name: string): Model =>
+    ([self, ...args], site) =>
+      self && Compare.textual(self)
+        ? methods[name]!(self, args, site)
+        : wrongArguments(site, `String.${name}`);
+
+  /** When an argument in this position is a string, Effect takes the receiver first. */
+  const textDual =
+    (name: string, position: 0 | 1, body: Model): Model =>
+    (args, site) => {
+      const value = args[position];
+      return value && Compare.textual(value)
+        ? body(args, site)
+        : Effect.succeed(
+            native(`String.${name}`, ([self], at) =>
+              self ? body([self, ...args], at) : wrongArguments(at, `String.${name}`),
+            ),
+          );
+    };
 
   /** `String.trim(self)`: the string itself. */
   const direct =
@@ -250,20 +574,32 @@ export const make = (kit: Kit) => {
   };
 
   /** A place in a string, as an `Option`: nothing where the method gives `""`, `undefined` or `-1`. */
-  const optional =
-    (name: string, key: string, nothing: V): Model =>
-    (args) =>
-      Effect.succeed(
-        native(`String.${name}`, ([self], site) =>
-          self && Compare.textual(self)
-            ? Effect.gen(function* () {
-                const made = yield* methods[key]!(self, args, site);
-                const missing = yield* host.decide(yield* host.equal(made, nothing, site), site);
-                return missing ? Value.none : Value.some(made);
-              })
-            : wrongArguments(site, `String.${name}`),
-        ),
-      );
+  const placed = (
+    name: string,
+    key: string,
+    nothing: V,
+    self: V | undefined,
+    args: ReadonlyArray<V>,
+    site: Site,
+  ): Eval<V> =>
+    self && Compare.textual(self)
+      ? Effect.gen(function* () {
+          const made = yield* methods[key]!(self, args, site);
+          const missing = yield* host.decide(yield* host.equal(made, nothing, site), site);
+          return missing ? Value.none : Value.some(made);
+        })
+      : wrongArguments(site, `String.${name}`);
+
+  const searchIndex = (name: "indexOf" | "lastIndexOf"): Model =>
+    textDual(name, 1, ([self, ...args], site) =>
+      placed(name, name, Value.num(-1), self, args, site),
+    );
+
+  /** `String.at(self, index)`, or `String.at(index)` then the string. */
+  const optionalDual = (name: string, key: string, nothing: V): Model =>
+    dual(`String.${name}`, 2, ([self, ...args], site) =>
+      placed(name, key, nothing, self, args, site),
+    );
 
   const first = (text: string, change: (head: string) => string): string =>
     text === "" ? text : change(text[0]!) + text.slice(1);
@@ -283,16 +619,16 @@ export const make = (kit: Kit) => {
     "effect/String:concat": dual("String.concat", 2, ([self, that], site) =>
       self && that ? methods.concat!(self, [that], site) : wrongArguments(site, "String.concat"),
     ),
-    "effect/String:startsWith": curried("startsWith"),
-    "effect/String:endsWith": curried("endsWith"),
-    "effect/String:includes": curried("includes"),
-    "effect/String:slice": curried("slice"),
-    "effect/String:substring": curried("substring"),
-    "effect/String:replace": curried("replace"),
-    "effect/String:replaceAll": curried("replaceAll"),
-    "effect/String:padStart": curried("padStart"),
-    "effect/String:padEnd": curried("padEnd"),
-    "effect/String:repeat": curried("repeat"),
+    "effect/String:startsWith": textDual("startsWith", 1, applyMethod("startsWith")),
+    "effect/String:endsWith": textDual("endsWith", 1, applyMethod("endsWith")),
+    "effect/String:includes": textDual("includes", 1, applyMethod("includes")),
+    "effect/String:slice": textDual("slice", 0, applyMethod("slice")),
+    "effect/String:substring": textDual("substring", 0, applyMethod("substring")),
+    "effect/String:replace": dual("String.replace", 3, applyMethod("replace")),
+    "effect/String:replaceAll": dual("String.replaceAll", 3, applyMethod("replaceAll")),
+    "effect/String:padStart": textDual("padStart", 0, applyMethod("padStart")),
+    "effect/String:padEnd": textDual("padEnd", 0, applyMethod("padEnd")),
+    "effect/String:repeat": dual("String.repeat", 2, applyMethod("repeat")),
     "effect/String:split": dual("String.split", 2, ([self, separator], site) =>
       self && separator
         ? methods.split!(self, [separator], site)
@@ -304,10 +640,10 @@ export const make = (kit: Kit) => {
         : wrongArguments(site, "String.takeLeft"),
     ),
     "effect/String:takeRight": dual("String.takeRight", 2, (args, site) => takeRight(args, site)),
-    "effect/String:charAt": optional("charAt", "charAt", Value.str("")),
-    "effect/String:at": optional("at", "at", Value.undef),
-    "effect/String:indexOf": optional("indexOf", "indexOf", Value.num(-1)),
-    "effect/String:lastIndexOf": optional("lastIndexOf", "lastIndexOf", Value.num(-1)),
+    "effect/String:charAt": optionalDual("charAt", "charAt", Value.str("")),
+    "effect/String:at": optionalDual("at", "at", Value.undef),
+    "effect/String:indexOf": searchIndex("indexOf"),
+    "effect/String:lastIndexOf": searchIndex("lastIndexOf"),
     "effect/String:trim": direct("trim"),
     "effect/String:trimStart": direct("trimStart"),
     "effect/String:trimEnd": direct("trimEnd"),
@@ -337,5 +673,5 @@ export const make = (kit: Kit) => {
 
   const values: Record<string, V> = { "effect/String:empty": Value.str("") };
 
-  return { models, values, member };
+  return { models, values, member, names: Object.keys(methods) };
 };

@@ -30,8 +30,14 @@ export interface Module {
 
 export type Declaration =
   | { readonly _tag: "Const"; readonly init: Node | undefined }
+  /** A name a pattern binds: `const { a, b: [c] } = made` declares `a` and `c`. */
+  | { readonly _tag: "Pattern"; readonly pattern: Node; readonly init: Node }
   | { readonly _tag: "Function"; readonly node: Node }
-  | { readonly _tag: "Class"; readonly node: Node };
+  | { readonly _tag: "Class"; readonly node: Node }
+  /** `enum Kind { Good, Gift }`: an object of its members, made where it is declared. */
+  | { readonly _tag: "Enum"; readonly node: Node }
+  /** `namespace Space { export const n = 1 }`: an object of what it exports. */
+  | { readonly _tag: "Space"; readonly node: Node };
 
 export interface Import {
   readonly specifier: string;
@@ -48,6 +54,8 @@ export interface Scope {
 export interface Env {
   readonly scope: Scope;
   readonly module: Module;
+  /** The label of the statement being run: `outer: for (...)`. */
+  readonly label?: string | undefined;
 }
 
 /** A domain class instance: an event, a rejection or a command. */
@@ -91,9 +99,17 @@ export interface Brand {
   readonly cls: unknown;
 }
 
-export type OpticStep =
-  | { readonly _tag: "Tag"; readonly tag: string }
-  | { readonly _tag: "Key"; readonly key: string };
+/** The kinds of the library's optics: what each finds, and how it puts a value back. */
+export type OpticKind = "Iso" | "Lens" | "Prism" | "Optional";
+/** What a step of an optic finds: nothing, where a Prism or an Optional misses. */
+export type OpticGot = { readonly ok: true; readonly value: V } | { readonly ok: false };
+/** A step of an optic: an Iso, a Lens, a Prism or an Optional. */
+export interface OpticStep {
+  readonly kind: OpticKind;
+  readonly get: (source: V, site: Site) => Eval<OpticGot>;
+  /** The value with the focus put back; an Iso and a Prism are given no source. */
+  readonly set: (value: V, source: V, site: Site) => Eval<OpticGot>;
+}
 
 /**
  * A value while the prover runs the code. Concrete values are computed as
@@ -133,6 +149,34 @@ export type V =
        * items, or no two keys, are equal.
        */
       readonly distinct?: "items" | "keys";
+      /**
+       * The list is what `split` gave of a string an input holds. Its first
+       * and last parts are known without counting the parts; looking at the
+       * rest gives it a number of parts, which the run chooses.
+       */
+      readonly split?: {
+        readonly self: V;
+        readonly separator: string;
+        readonly first: V;
+        /** `undefined` where the last part is not what follows the last separator. */
+        readonly last?: V;
+        readonly parts: (run: Run) => V;
+      };
+    }
+  /**
+   * A field of an input, before the code looks at it: whether an optional
+   * field is there, which member of a union it is. It is a field of an
+   * object, and what `??` or a function of `effect/Option` is given when it
+   * reads one, until that looks at it. Reading the field makes the choice,
+   * which the run takes each way; a field no code reads is never chosen, and
+   * one read only for a value or a default is one conditional value.
+   */
+  | {
+      readonly _tag: "Pending";
+      readonly name: string;
+      readonly ast: unknown;
+      /** Whether the field may be left out. */
+      readonly optional: boolean;
     }
   | {
       readonly _tag: "Fn";
@@ -153,6 +197,11 @@ export type V =
       readonly _tag: "Native";
       readonly name: string;
       readonly call: (args: ReadonlyArray<V>, site: Site) => Eval<V>;
+      /**
+       * What a function written both ways was given, before `pipe` gives it
+       * what it works on: `Option.getOrElse(() => 0)`.
+       */
+      readonly given?: ReadonlyArray<V>;
     }
   | { readonly _tag: "Optic"; readonly path: ReadonlyArray<OpticStep> }
   | {
@@ -199,10 +248,20 @@ export const term = (sort: Sort, text: string): V => ({ _tag: "Term", term: { so
 export const obj = (fields: Readonly<Record<string, V>>, brand?: Brand): V =>
   brand ? { _tag: "Obj", fields, brand } : { _tag: "Obj", fields };
 
+/** What a run keeps for an optional field it chose to leave out. */
+export const absent: V = { _tag: "Undef" };
+
 const OPTION: Brand = { kind: "Option", cls: undefined };
 
 /** `Option.none()`: there is one, as in the library. */
 export const none: V = obj({ _tag: str("None") }, OPTION);
+
+/**
+ * An error the library makes, such as a `NoSuchElementError`: its tag, and
+ * the mark the library gives its own, which `Cause.isNoSuchElementError` looks for.
+ */
+export const libraryError = (tag: string, fields: Record<string, V> = {}): V =>
+  obj({ [`~effect/Cause/${tag}`]: str(`~effect/Cause/${tag}`), _tag: str(tag), ...fields });
 /** `Option.some(value)`. */
 export const some = (value: V): V => obj({ _tag: str("Some"), value }, OPTION);
 
@@ -250,6 +309,8 @@ export const keyOf = (v: V): string => {
       return `(time ${v.millis.text})`;
     case "List":
       return `(list ${JSON.stringify(v.name)})`;
+    case "Pending":
+      return `(pending ${JSON.stringify(v.name)})`;
     case "Arr":
       return `[${v.items.map(keyOf).join(",")}]`;
     case "Obj":
@@ -279,6 +340,20 @@ export const applied = (
   key: `(call #${identityOf(call)} ${args.map(keyOf).join(" ")})`,
 });
 
+/** A part of what an opaque function returned: the real function's result, read the same way. */
+export const derived = (
+  from: V & { readonly _tag: "Applied" },
+  what: string,
+  part: (value: unknown) => unknown,
+): V & { readonly _tag: "Applied" } => ({
+  _tag: "Applied",
+  name: from.name,
+  call: (...args) => part(from.call(...args)),
+  args: from.args,
+  why: from.why,
+  key: `(${what} ${from.key})`,
+});
+
 /** Whether a value is a `bigint`. */
 export const isBig = (v: V): boolean => v._tag === "Big" || (v._tag === "Term" && v.big === true);
 
@@ -296,6 +371,11 @@ export class Rejected extends Data.TaggedError("Rejected")<{
   readonly rejection: V;
   /** The effect died: nothing that handles a failure handles it. */
   readonly defect?: boolean;
+  /**
+   * It came out of a `yield*`. The generator it was yielded in is left where
+   * it stands, so no `catch` and no `finally` of that generator sees it.
+   */
+  readonly yielded?: boolean;
 }> {}
 
 /** The prover met code it cannot turn into a formula. */
@@ -366,8 +446,15 @@ export class Run {
   readonly applications = new Map<string, Application>();
   /** The request contexts the code read, by key: each is an input, made once. */
   readonly contexts = new Map<string, { readonly tag: unknown; readonly value: V }>();
-  /** The lists the code looked at, by name, with the items this path gave each. */
+  /**
+   * The lists the code looked at, by name, with the items this path gave
+   * each; under `?name`, the fields it looked at, with what this path chose
+   * for each; and under `??name`, the fields read only for a value or a
+   * default, with the input that says whether each is there.
+   */
   readonly lists = new Map<string, V>();
+  /** Each object an input holds with every field chosen, as this run settled it. */
+  readonly settled = new WeakMap<object, V>();
   /** The lists tried only up to a length, by name: longer ones were not looked at. */
   readonly bounds = new Map<string, number>();
   /** The constants that are a `bigint`: they have no largest value. */
@@ -387,7 +474,15 @@ export class Run {
    * Each result of an opaque function the code tested, by the call's key:
    * whether it is truthy is an input, which the real function decides.
    */
-  readonly tests = new Map<string, { readonly term: Term; readonly applied: V }>();
+  readonly tests = new Map<
+    string,
+    {
+      readonly term: Term;
+      readonly applied: V;
+      /** What the real result says of the term: `undefined` when it is not of the kind the code took it for. */
+      readonly read: (value: unknown) => number | bigint | string | boolean | undefined;
+    }
+  >();
   /**
    * The command being run, when a run has several: a prefix on the name of
    * each request context it reads, so every command reads its own.
@@ -446,13 +541,21 @@ export class Run {
     if (condition !== "true") this.conditions.push(condition);
   }
 
-  /** Take one side of a condition, and remember which. */
-  branch(condition: string): boolean {
+  /** The side of a condition this path is on, where it has taken one. */
+  sideOf(condition: string): boolean | undefined {
     if (condition === "true") return true;
     if (condition === "false") return false;
-    const known = this.decided.get(condition);
+    return this.decided.get(condition);
+  }
+
+  /**
+   * Take one side of a condition, and remember which. Where only one side
+   * can occur, `only` is that side: it is taken, and no path is made for the other.
+   */
+  branch(condition: string, only?: boolean): boolean {
+    const known = this.sideOf(condition);
     if (known !== undefined) return known;
-    const taken = this.choose(2) === 0;
+    const taken = only ?? this.choose(2) === 0;
     this.decided.set(condition, taken);
     this.conditions.push(taken ? condition : Smt.not(condition));
     return taken;
@@ -460,10 +563,26 @@ export class Run {
 
   /** Whether what an opaque function returned is truthy: an input, the same for the same call. */
   truthy(applied: V & { readonly _tag: "Applied" }): Term {
-    const known = this.tests.get(applied.key);
+    return this.observe(applied, "is truthy", "Bool", Boolean);
+  }
+
+  /**
+   * Something the code reads of what an opaque function returned: the text
+   * it is, how many items it has, whether it is a `Some`. It is an input,
+   * the same for the same call, and the real function says what it is on
+   * the arguments the solver picks.
+   */
+  observe(
+    applied: V & { readonly _tag: "Applied" },
+    what: string,
+    sort: Sort,
+    read: (value: unknown) => number | bigint | string | boolean | undefined,
+  ): Term {
+    const key = `${what} ${applied.key}`;
+    const known = this.tests.get(key);
     if (known) return known.term;
-    const term = this.constant(`${applied.name} call ${this.tests.size + 1} is truthy`, "Bool");
-    this.tests.set(applied.key, { term, applied });
+    const term = this.constant(`${applied.name} call ${this.tests.size + 1} ${what}`, sort);
+    this.tests.set(key, { term, applied, read });
     return term;
   }
 

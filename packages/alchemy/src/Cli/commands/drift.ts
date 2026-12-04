@@ -19,6 +19,12 @@ import { renderPlanning } from "./render.ts";
  */
 export const EXIT_DRIFT_DETECTED = 2;
 
+/**
+ * Exit code when no drift was found but a resource could not be checked
+ * because an interrupted deploy left it mid-flight; `deploy` recovers it.
+ */
+export const EXIT_DRIFT_UNCHECKED = 3;
+
 const repairFlag = Flag.Boolean("repair").pipe(
   Flag.withDescription("Repair detected drift without prompting"),
   Flag.withDefault(false),
@@ -42,6 +48,10 @@ const routeDrift = Effect.fn(function* ({
   yes = false,
 }: SyncArgs) {
   const cli = yield* Cli;
+  const terminal = yield* Interaction.Interaction;
+  // Without --repair, --yes or a terminal to ask, the check only reads state:
+  // it needs only read access to the store and never blocks a deploy.
+  const readOnly = !repair && !yes && !terminal.terminal.input;
   const snapshot = yield* Alchemist.importStack(main).pipe(
     Effect.flatMap((stack) =>
       Alchemist.Drift.scan({
@@ -49,6 +59,7 @@ const routeDrift = Effect.fn(function* ({
         stage,
         profile,
         envFile: Option.getOrUndefined(envFile),
+        stateAccess: readOnly ? "read-only" : "read-write",
       }),
     ),
     renderPlanning({
@@ -59,13 +70,16 @@ const routeDrift = Effect.fn(function* ({
     }),
   );
   if (!Alchemist.Drift.hasDrift(snapshot)) {
-    return yield* cli.displayPlan(snapshot.native);
+    yield* cli.displayPlan(snapshot.native);
+    if (Alchemist.Drift.hasUnchecked(snapshot)) {
+      return yield* setExitCode(EXIT_DRIFT_UNCHECKED);
+    }
+    return;
   }
 
   // `--yes` answers the repair prompt, so it repairs like `--repair`.
   if (!repair && !yes) {
-    const terminal = yield* Interaction.Interaction;
-    if (!terminal.terminal.input) {
+    if (readOnly) {
       yield* cli.displayPlan(snapshot.native);
       return yield* setExitCode(EXIT_DRIFT_DETECTED);
     }
@@ -92,6 +106,8 @@ const routeDrift = Effect.fn(function* ({
   }
 
   yield* Alchemist.Drift.execute(snapshot).pipe(renderApply(snapshot.native));
+  // Repair never touches an interrupted deploy, so it is still unchecked.
+  if (Alchemist.Drift.hasUnchecked(snapshot)) yield* setExitCode(EXIT_DRIFT_UNCHECKED);
 });
 
 export const driftCommand = Command.make(

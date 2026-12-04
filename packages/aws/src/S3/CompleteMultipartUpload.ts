@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -44,7 +45,11 @@ export interface CompleteMultipartUpload extends Binding.Service<
   ) => Effect.Effect<
     (
       request: CompleteMultipartUploadRequest,
-    ) => Effect.Effect<S3.CompleteMultipartUploadOutput, S3.CompleteMultipartUploadError>
+    ) => Effect.Effect<
+      S3.CompleteMultipartUploadOutput,
+      S3.CompleteMultipartUploadError,
+      RuntimeContext
+    >
   >
 > {}
 

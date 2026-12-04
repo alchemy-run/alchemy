@@ -1,14 +1,15 @@
 import { CodeModeConvention, isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import type { JsonSchema } from "@alchemy.run/ai/Declarations";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import {
   isMcpServer,
   type AnyMcpServer,
   type McpServerClass,
   type McpServerService,
 } from "@alchemy.run/ai/McpServer";
+import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandboxes } from "@alchemy.run/ai/Sandbox";
-import type { AnySkill } from "@alchemy.run/ai/Skill";
+import { grantedEnv, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -17,6 +18,7 @@ import {
   defineDoc,
   GenerationTask,
   hook,
+  ProviderDoc,
   section,
   ToolTask,
   type Extension as PiExtension,
@@ -60,9 +62,8 @@ import { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import type { AnyExtension, ExtensionImpl, ExtensionRequirements } from "./Extension.ts";
 import { mcpExtensionName, mcpRegistrations, mcpToolName } from "./internal/mcp.ts";
 import { fromPi, messageOf } from "./internal/promise.ts";
-import { makeProvider } from "./internal/provider.ts";
+import { makeProvider, type RoundModel } from "./internal/provider.ts";
 import { makeEnvFor, sandboxKey } from "./Sandbox.ts";
-import { isSkill, toExtension, type SkillExtension } from "./Skill.ts";
 import { Storage } from "./Storage.ts";
 import {
   ENGINE,
@@ -92,7 +93,7 @@ export type Listed = AnyTool | AnyMcpServer | CodeModeGroup<ReadonlyArray<AnyToo
 export interface HarnessOptions<
   Models extends ReadonlyArray<AnyModel>,
   Tools extends ReadonlyArray<Listed>,
-  Extensions extends ReadonlyArray<AnyExtension | AnySkill> = readonly [],
+  Extensions extends ReadonlyArray<AnyExtension> = readonly [],
 > {
   /**
    * Distinguishes several harnesses in one Durable Object: each keeps its
@@ -112,12 +113,27 @@ export interface HarnessOptions<
    */
   readonly tools?: Tools;
   /**
-   * Every extension and skill a conversation may select. Extensions are
-   * selected by default; skills only where a conversation adds them.
+   * Every extension a conversation may select. Each is selected by default.
    */
   readonly extensions?: Extensions;
   /** Pi's run policy: retries, compaction, tool execution, queue modes. */
   readonly settings?: Omit<HarnessSettings, "extensions">;
+  /**
+   * What the session of each conversation acts as, by conversation id: what
+   * a model's middleware is answered with on each round.
+   *
+   * @internal
+   */
+  readonly acting?: (
+    conversationId: string,
+  ) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
+   * What the sandboxes of conversations are given, by the start of the
+   * conversation's name. `Pi.HarnessLive` sets it from the bindings each
+   * process mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
 
 /** What a conversation enables: a tool, an MCP server, or a code mode group of them. */
@@ -141,24 +157,31 @@ export interface AgentOptions {
       }
     | null;
   /**
-   * The extensions and skills the conversation selects: exactly these, or
+   * The extensions the conversation selects: exactly these, or
    * `add`/`remove` relative to the harness default. Adding one enables the
    * tools it brings.
    */
   readonly extensions?:
-    | ReadonlyArray<AnyExtension | AnySkill>
+    | ReadonlyArray<AnyExtension>
     | {
-        readonly add?: ReadonlyArray<AnyExtension | AnySkill>;
-        readonly remove?: ReadonlyArray<AnyExtension | AnySkill>;
+        readonly add?: ReadonlyArray<AnyExtension>;
+        readonly remove?: ReadonlyArray<AnyExtension>;
       }
     | null;
   /** Rendered after every other system prompt section. */
   readonly instructions?: string | null;
   /** The working directory tools start in. */
   readonly cwd?: string | null;
-  /** Tool rounds one run may take before it ends unanswered. */
+  /**
+   * Tool rounds one run may take before it ends unanswered. `null` is no
+   * limit: a model that keeps calling a tool that keeps failing never stops.
+   * @default 100
+   */
   readonly maxTurns?: number | null;
 }
+
+/** The tool rounds a run may take when nothing says otherwise. */
+const DEFAULT_MAX_TURNS = 100;
 
 /** A submission: an input, a passive write, or a continue. */
 export type SubmissionDraft =
@@ -202,6 +225,8 @@ export interface Conversation {
   /** Start a new context; older entries stay in storage. A handoff note becomes its first message. */
   readonly reset: (handoff?: string) => Effect.Effect<void, PiError, RuntimeContext>;
   readonly compact: (instructions?: string) => Effect.Effect<void, PiError, RuntimeContext>;
+  /** Withdraw one queued submission of this conversation. Does nothing once it was placed. */
+  readonly withdraw: (id: SubmissionId) => Effect.Effect<void, PiError, RuntimeContext>;
   /** Stop: withdraw queued inputs, abort running work, wait until idle. */
   readonly abort: (options?: {
     readonly background?: boolean;
@@ -217,6 +242,10 @@ export interface Conversation {
   readonly entries: (options?: {
     readonly limit?: number;
     readonly order?: "ascending" | "descending";
+    /** Only entries with an id above this one. */
+    readonly after?: EntryId;
+    /** Only entries with an id below this one. */
+    readonly before?: EntryId;
   }) => Effect.Effect<ReadonlyArray<EntryRecord>, PiError, RuntimeContext>;
   /** The conversation's live view: the newest entries, the running generation, the inbox. */
   readonly watch: (
@@ -281,6 +310,17 @@ export interface Harness {
   readonly removeSandbox: (
     name: string,
   ) => Effect.Effect<void, PiError | ConversationNotFound, RuntimeContext>;
+  /**
+   * Delete the named conversation and everything stored for it. It is
+   * stopped first, as `abort` does, background work included; its sandbox is
+   * removed; then its entries, tasks, submissions and documents are removed
+   * from the harness's storage (`InstanceStorage`'s `remove`), and its name
+   * is free again. Does nothing when no conversation has the name.
+   *
+   * Fails for a conversation another was forked from, which reads its
+   * entries: delete the fork first.
+   */
+  readonly deleteConversation: (name: string) => Effect.Effect<void, PiError, RuntimeContext>;
   /** Pi's reserved root conversation, created on first use. */
   readonly root: (
     options?: AgentOptions,
@@ -292,6 +332,8 @@ export interface Harness {
     RuntimeContext
   >;
   readonly usage: Effect.Effect<unknown, PiError, RuntimeContext>;
+  /** The tokens of context the model named `model` takes. `undefined` for one the harness does not list. */
+  readonly contextWindow: (model: string) => number | undefined;
   readonly inspect: Effect.Effect<HarnessInspection, PiError, RuntimeContext>;
   /** Resolve once no conversation has work in progress. */
   readonly waitForIdle: Effect.Effect<void, PiError, RuntimeContext>;
@@ -315,48 +357,6 @@ type ListedRequirements<T> =
 
 /** The extension the harness's own tools are installed in; always selected. */
 const BASE_EXTENSION = "alchemy";
-
-/**
- * `load_skill`: gives the model a selected skill's instructions and writes
- * its files into the conversation's environment.
- */
-const LOAD_SKILL = "load_skill";
-
-const loadSkill = (skills: ReadonlyMap<string, SkillExtension>): ToolRegistration =>
-  ({
-    name: LOAD_SKILL,
-    description:
-      "Load a skill listed in <skill> sections: returns its instructions and writes its files under .skills/<name>/.",
-    parameters: {
-      type: "object",
-      properties: { name: { type: "string", description: "The skill's name." } },
-      required: ["name"],
-    },
-    replay: "safe",
-    execute: async (args: { name: string }, api, context) => {
-      const skill = skills.get(args.name);
-      const agent = await api.agent(context);
-      if (
-        skill === undefined ||
-        !agent.extensions.some((extension) => extension.name === skill.extensionName)
-      ) {
-        return {
-          isError: true,
-          output: [{ type: "text", text: `No skill "${args.name}" is available here.` }],
-        };
-      }
-      const written: string[] = [];
-      for (const [file, content] of Object.entries(skill.skill.files ?? {})) {
-        if (api.env === undefined) break;
-        const path = `.skills/${skill.skillName}/${file}`;
-        const result = await api.env.writeFile(path, content, context);
-        if (result.ok) written.push(path);
-      }
-      const files =
-        written.length > 0 ? `\n\nFiles:\n${written.map((path) => `- ${path}`).join("\n")}` : "";
-      return { output: [{ type: "text", text: `${skill.skill.instructions}${files}` }] };
-    },
-  }) as ToolRegistration;
 
 /** How long one alarm keeps working before it hands off to the next. */
 const ALARM_SLICE = "10 minutes";
@@ -390,7 +390,7 @@ const ALARM_SLICE = "10 minutes";
 export const Harness = <
   const Models extends ReadonlyArray<AnyModel>,
   const Tools extends ReadonlyArray<Listed> = readonly [],
-  const Extensions extends ReadonlyArray<AnyExtension | AnySkill> = readonly [],
+  const Extensions extends ReadonlyArray<AnyExtension> = readonly [],
 >(
   options: HarnessOptions<Models, Tools, Extensions>,
 ): Effect.Effect<
@@ -515,33 +515,38 @@ export const Harness = <
     );
     /** Each server's tools, by name: known once an instance has opened and asked it. */
     const serverTools = new Map<string, ReadonlyArray<string>>();
-    const extensions = yield* Effect.forEach(
-      (options.extensions ?? []).map(toExtension),
-      (extension) =>
-        Effect.gen(function* () {
-          const impl: ExtensionImpl | undefined = extension.impl
-            ? yield* extension.impl
-            : isSkill(extension)
-              ? undefined
-              : Option.getOrUndefined(
-                  yield* Effect.serviceOption(
-                    extension as unknown as Context.Key<unknown, ExtensionImpl>,
-                  ),
-                );
-          return {
-            extension,
-            impl,
-            tools: yield* resolveTools(extension.spec.tools ?? []),
-          };
-        }),
-    );
-    const skills = new Map(
-      extensions.flatMap(({ extension }) =>
-        isSkill(extension) ? [[extension.skillName, extension] as const] : [],
-      ),
+    const extensions = yield* Effect.forEach(options.extensions ?? [], (extension) =>
+      Effect.gen(function* () {
+        const impl: ExtensionImpl | undefined = extension.impl
+          ? yield* extension.impl
+          : Option.getOrUndefined(
+              yield* Effect.serviceOption(
+                extension as unknown as Context.Key<unknown, ExtensionImpl>,
+              ),
+            );
+        return {
+          extension,
+          impl,
+          tools: yield* resolveTools(extension.spec.tools ?? []),
+        };
+      }),
     );
     const sandboxes = sandbox;
     const envFor = sandboxes === undefined ? undefined : makeEnvFor(sandboxes);
+    /**
+     * What a conversation's commands run with: what the bindings its process
+     * mentions give a sandbox. Pi asks for the environment before each tool
+     * call, so this is read again for each one.
+     */
+    const shellEnvOf = Effect.fn(function* (conversationId: number | string) {
+      const all = options.grants ?? [];
+      if (all.length === 0) return undefined;
+      // A conversation is its process's session, by name.
+      const harness = yield* Effect.promise(() => opened!);
+      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+      const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+      return name === undefined ? undefined : yield* grantedEnv(grantsOf(all, name), undefined);
+    });
     const captured = yield* Effect.context<never>();
 
     let opened: Promise<PiHarness> | undefined;
@@ -569,17 +574,11 @@ export const Harness = <
       ...(codemode !== undefined
         ? [[CODEMODE_TOOL, { toolName: CODEMODE_TOOL } as ToolRef] as const]
         : []),
-      ...(skills.size > 0 ? [[LOAD_SKILL, { toolName: LOAD_SKILL } as ToolRef] as const] : []),
     ]);
 
     /** The tools selecting these extensions enables: their own, and the one that drives them. */
-    const broughtBy = (selected: ReadonlyArray<AnyExtension | AnySkill>): ReadonlyArray<ToolRef> =>
-      selected
-        .map(toExtension)
-        .flatMap((extension) => [
-          ...flattenTools(extension.spec.tools ?? []),
-          ...(isSkill(extension) ? [{ toolName: LOAD_SKILL } as ToolRef] : []),
-        ]);
+    const broughtBy = (selected: ReadonlyArray<AnyExtension>): ReadonlyArray<ToolRef> =>
+      selected.flatMap((extension) => flattenTools(extension.spec.tools ?? []));
     const modelName = (model: AnyModel) => model.modelName;
 
     const open = Effect.gen(function* () {
@@ -590,13 +589,34 @@ export const Harness = <
         const base = Context.merge(captured, call).pipe(
           Context.omit(Scope.Scope),
         ) as Context.Context<RuntimeContext>;
-        const runModel = <A, E>(effect: Effect.Effect<A, E>, signal: AbortSignal | undefined) =>
-          Effect.runPromiseExitWith(base)(effect, signal ? { signal } : undefined);
+        const runModel = <A, E>(
+          effect: Effect.Effect<A, E, RuntimeContext>,
+          signal: AbortSignal | undefined,
+        ) => Effect.runPromiseExitWith(base)(effect, signal ? { signal } : undefined);
         const runTool: RunTool = (effect, services, signal) =>
           Effect.runPromiseExitWith(Context.merge(base, services) as Context.Context<any>)(
             Effect.scoped(effect),
             signal ? { signal } : undefined,
           ) as never;
+
+        // Pi names each conversation's model requests by a provider session
+        // id of its own; a round finds its session through it.
+        const conversationsBySession = new Map<string, string>();
+        const guardsRounds = models.some(({ model }) => model.middleware.length > 0);
+        const roundOf =
+          (service: ModelService): RoundModel =>
+          (sessionId) =>
+          <A, E>(effect: Effect.Effect<A, E>) => {
+            const conversation =
+              sessionId === undefined ? undefined : conversationsBySession.get(sessionId);
+            const acting = options.acting;
+            return Effect.flatMap(
+              conversation === undefined || acting === undefined
+                ? Effect.succeed(undefined)
+                : Effect.orDie(acting(conversation)),
+              (as) => service.round(as)(effect),
+            );
+          };
 
         // Each model's Layer is built once per instance, with the instance's
         // runtime context. Its scope is never closed: workerd has no
@@ -616,7 +636,8 @@ export const Harness = <
                 model.modelName,
                 Context.get(built, LanguageModel.LanguageModel),
                 runModel,
-                model.options,
+                languageModel.options,
+                model.middleware.length > 0 ? roundOf(languageModel) : undefined,
               ),
             );
           }
@@ -631,13 +652,26 @@ export const Harness = <
 
         const baseExtension: PiExtension = {
           name: BASE_EXTENSION,
-          tools: [
-            ...tools.map((entry) => ({
-              ...compile(entry),
-              ...callersOf("tools", entry.tool.toolName),
-            })),
-            ...(skills.size > 0 ? [loadSkill(skills)] : []),
-          ],
+          tools: tools.map((entry) => ({
+            ...compile(entry),
+            ...callersOf("tools", entry.tool.toolName),
+          })),
+          // Before each request, note which conversation its provider session id is.
+          ...(guardsRounds
+            ? {
+                hooks: [
+                  hook(GenerationTask, {
+                    beforeRequest: async (_request, api, context) => {
+                      const doc = await api.snapshot(ProviderDoc, api.conversationId, context);
+                      if (doc !== undefined) {
+                        conversationsBySession.set(doc.sessionId, String(api.conversationId));
+                      }
+                      return undefined;
+                    },
+                  }),
+                ],
+              }
+            : {}),
         };
         const piExtensions: PiExtension[] = extensions.map(({ extension, impl, tools }) => {
           const sections: PromptSection[] = [
@@ -778,11 +812,8 @@ export const Harness = <
                   ),
                 ];
               }).pipe(Effect.provideContext(base));
-        // Selected by default: the base and every extension; skills only where added.
-        const defaultExtensions = [
-          baseExtension,
-          ...piExtensions.filter((_, index) => !isSkill(extensions[index]!.extension)),
-        ];
+        // Selected by default: the base and every extension.
+        const defaultExtensions = [baseExtension, ...piExtensions];
 
         opened = Effect.runPromiseWith(base)(
           Effect.all([buildModels, storage.open(prefix), buildServers]).pipe(
@@ -818,9 +849,9 @@ export const Harness = <
                       : {
                           env: (target) =>
                             Effect.runPromiseWith(base)(
-                              envFor({ ...target, instanceId: storage.id }).pipe(
-                                Effect.catch((error) => Effect.die(new Error(error.message))),
-                              ),
+                              Effect.flatMap(shellEnvOf(target.conversationId), (shellEnv) =>
+                                envFor({ ...target, instanceId: storage.id }, shellEnv),
+                              ).pipe(Effect.catch((error) => Effect.die(new Error(error.message)))),
                             ),
                         }),
                     // With `onWake`, Pi arms no timers of its own: the
@@ -957,8 +988,8 @@ export const Harness = <
           const enabled = current ?? [...toolByName.keys()];
           tools = yield* exactly([...enabled, ...add].filter((name) => !remove.has(name)));
         }
-        const named = (extension: AnyExtension | AnySkill) =>
-          ({ name: toExtension(extension).extensionName }) as PiExtension;
+        const named = (extension: AnyExtension) =>
+          ({ name: extension.extensionName }) as PiExtension;
         let selected: AgentChange["extensions"];
         if (agent.extensions === null) selected = null;
         else if (agent.extensions === undefined) selected = undefined;
@@ -966,8 +997,8 @@ export const Harness = <
           selected = [{ name: BASE_EXTENSION } as PiExtension, ...agent.extensions.map(named)];
         else {
           const edit = agent.extensions as {
-            add?: ReadonlyArray<AnyExtension | AnySkill>;
-            remove?: ReadonlyArray<AnyExtension | AnySkill>;
+            add?: ReadonlyArray<AnyExtension>;
+            remove?: ReadonlyArray<AnyExtension>;
           };
           selected = {
             ...(edit.add ? { add: edit.add.map(named) } : {}),
@@ -996,10 +1027,12 @@ export const Harness = <
       });
 
     const defaultModel = models[0]?.model;
-    const withDefaults = (agent: AgentOptions): AgentOptions =>
-      agent.model === undefined && defaultModel !== undefined
-        ? { ...agent, model: defaultModel }
-        : agent;
+    const withDefaults = (agent: AgentOptions): AgentOptions => ({
+      ...agent,
+      ...(agent.model === undefined && defaultModel !== undefined ? { model: defaultModel } : {}),
+      // Pi's own default is no limit, and a run that never ends is resumed forever.
+      ...(agent.maxTurns === undefined ? { maxTurns: DEFAULT_MAX_TURNS } : {}),
+    });
 
     /** The tools a conversation has enabled now, by name. */
     const enabledTools = (conversation: PiConversation) =>
@@ -1080,6 +1113,10 @@ export const Harness = <
           on((conversation) =>
             Effect.asVoid(fromPi((context) => conversation.compact(instructions, context))),
           ),
+        withdraw: (submissionId) =>
+          on((_, harness) =>
+            Effect.asVoid(fromPi((context) => harness.abortSubmission(submissionId, context, id))),
+          ),
         abort: (abortOptions) =>
           on((conversation) => fromPi((context) => conversation.abort(context, abortOptions))),
         waitForIdle: on((conversation) => fromPi((context) => conversation.waitForIdle(context))),
@@ -1107,7 +1144,15 @@ export const Harness = <
           on((conversation) =>
             fromPi((context) =>
               conversation.entries(
-                { order: query.order ?? "ascending" },
+                {
+                  order: query.order ?? "ascending",
+                  ...(query.after === undefined
+                    ? {}
+                    : { minEntryId: (query.after + 1) as EntryId }),
+                  ...(query.before === undefined
+                    ? {}
+                    : { maxEntryId: (query.before - 1) as EntryId }),
+                },
                 query.limit ?? 100,
                 undefined,
                 context,
@@ -1121,7 +1166,9 @@ export const Harness = <
                 Effect.acquireRelease(
                   fromPi((context) => conversation.watch(context, window)).pipe(
                     Effect.tap((handle) =>
-                      Effect.sync(() =>
+                      Effect.sync(() => {
+                        // The handle holds the view as it is now; the listener gets each change.
+                        Queue.offerUnsafe(queue, handle.value);
                         handle.start(async (call) => {
                           if (call.kind === "value") Queue.offerUnsafe(queue, call.value);
                           else
@@ -1129,8 +1176,8 @@ export const Harness = <
                               queue,
                               Cause.fail(new PiError({ message: messageOf(call.error) })),
                             );
-                        }),
-                      ),
+                        });
+                      }),
                     ),
                   ),
                   (handle) => Effect.promise(() => handle.stop()),
@@ -1175,6 +1222,41 @@ export const Harness = <
         Effect.flatMap(conversationByName(name), (conversation) => conversation.suspendSandbox),
       removeSandbox: (name) =>
         Effect.flatMap(conversationByName(name), (conversation) => conversation.removeSandbox),
+      deleteConversation: (name) =>
+        Effect.flatMap(open, (harness) =>
+          Effect.gen(function* () {
+            const id = yield* namedId(harness, name);
+            if (id === undefined) return;
+            const conversation = conversationOf(id);
+            // A delete that stopped after the storage's part is run again: there is nothing left to stop.
+            if ((yield* fromPi((context) => harness.conversation(id, context))) !== undefined) {
+              yield* conversation.abort({ background: true });
+              yield* conversation.removeSandbox;
+            }
+            // Pi holds a document's newest changes in memory for a moment
+            // before storing them. They are stored now, and every document
+            // leaves memory, so nothing of the conversation is written later.
+            const unload = (harness as { unloadDocuments?: () => Promise<void> }).unloadDocuments;
+            if (unload === undefined) {
+              return yield* new PiError({
+                message:
+                  "This version of Pi Durable cannot unload its documents, so a conversation cannot be removed from under it.",
+              });
+            }
+            yield* fromPi(() => unload.call(harness));
+            yield* storage.remove(id);
+            // The name goes last: until the records are gone, the name still finds them.
+            yield* fromPi((context) =>
+              harness.commit(async (tx) => {
+                const names = (await tx.doc(ConversationNames)) as {
+                  names: Record<string, number>;
+                };
+                delete names.names[name];
+              }, context),
+            );
+            yield* arm(harness);
+          }),
+        ),
       createConversation: (createOptions = {}) =>
         withHarness((harness) =>
           Effect.gen(function* () {
@@ -1229,6 +1311,12 @@ export const Harness = <
         ),
       ),
       usage: Effect.flatMap(open, (harness) => fromPi((context) => harness.usage(context))),
+      contextWindow: (name) => {
+        const listed = models.find(({ model }) => model.modelName === name);
+        return listed === undefined
+          ? undefined
+          : (listed.languageModel.options.contextWindow ?? 128_000);
+      },
       inspect: Effect.flatMap(open, (harness) => fromPi((context) => harness.inspect(context))),
       waitForIdle: Effect.flatMap(open, (harness) =>
         fromPi((context) => harness.waitForIdle(context)),

@@ -341,6 +341,23 @@ it(
 );
 
 it(
+  "prints long stack output arrays and strings in full",
+  () => {
+    const output = formatStatic(
+      stackOutputsView({
+        items: [...Array.from({ length: 100 }, (_, index) => index), "last array item"],
+        text: `${"x".repeat(10_000)}last string characters`,
+      }),
+      { columns: 120 },
+    );
+
+    expect(output).toContain("last array item");
+    expect(output).toContain("last string characters");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
   "renders detailed plans as nested YAML",
   () => {
     const { service } = makeStatic();
@@ -2060,6 +2077,39 @@ it.effect(
       yield* Effect.sync(() => stdin.write("\x1b"));
       const failure = yield* Fiber.join(fiber);
       expect(failure).toBeInstanceOf(TerminalCancelled);
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "shows the authorization URL in the frame as one line the terminal wraps",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin });
+      // Longer than the 80-column terminal, so an indented or hard-wrapped
+      // render would split it with spaces or line breaks.
+      const url = `https://signin.aws.amazon.com/v1/authorize?client_id=${"x".repeat(120)}&state=abc`;
+
+      const fiber = yield* service.prompt
+        .screen(
+          browserLoginScreen({
+            message: "AWS authorization",
+            waitingLabel: "Waiting",
+            url,
+            allowManualInput: false,
+          }),
+        )
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      yield* Effect.promise(() => stdout.waitFor("AWS authorization"));
+
+      const output = stripVTControlCharacters(stdout.output);
+      // In the frame, below its heading, flush left and unbroken.
+      expect(output.slice(output.indexOf("AWS authorization")).split(/\r?\n/)).toContain(url);
+
+      yield* Effect.sync(() => stdin.write("\x1b"));
+      expect(yield* Fiber.join(fiber)).toBeInstanceOf(TerminalCancelled);
     }),
   { tags: ["unit", "local"] },
 );

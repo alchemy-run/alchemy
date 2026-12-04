@@ -16,6 +16,7 @@ import {
   mergeContainerCreateEnv,
   rewriteLoopbackHosts,
   toPullRef,
+  withCreatePlatform,
 } from "../Docker.ts";
 
 const PINNED =
@@ -175,6 +176,14 @@ describe("Docker", () => {
   });
 });
 
+const processExit = (exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>) => ({
+  exitCode,
+  exitStatus: Effect.map(exitCode, (code): ChildProcessSpawner.ExitStatus => ({
+    _tag: "Exited",
+    code,
+  })),
+});
+
 /** Records every spawned argv and pretends each command exited 0 with no output. */
 const spawned: Array<ReadonlyArray<string>> = [];
 const SpawnerStub = Layer.succeed(
@@ -186,7 +195,7 @@ const SpawnerStub = Layer.succeed(
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(0))),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -277,10 +286,11 @@ const makeInspectStub = (
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode:
+            ...processExit(
               isInspect && inspectExitCode
                 ? inspectExitCode
                 : Effect.succeed(ChildProcessSpawner.ExitCode(isInspect && stdout === "" ? 1 : 0)),
+            ),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -417,7 +427,7 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0)),
+          ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0))),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -431,6 +441,19 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       );
     }),
   );
+
+describe("withCreatePlatform", () => {
+  it("pins a create request to the platform", () => {
+    expect(withCreatePlatform("/v1.47/containers/create?name=app", "linux/amd64")).toBe(
+      "/v1.47/containers/create?name=app&platform=linux%2Famd64",
+    );
+  });
+  it("leaves the request alone without a platform", () => {
+    expect(withCreatePlatform("/containers/create?name=app", undefined)).toBe(
+      "/containers/create?name=app",
+    );
+  });
+});
 
 describe("buildFailureHint", () => {
   it("names the buildx plugin when docker only names the flag", () => {
@@ -532,7 +555,7 @@ const makePullStub = (pullExitCode: number, localId: string) => {
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(exitCode))),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,

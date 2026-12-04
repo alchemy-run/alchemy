@@ -50,8 +50,6 @@ function providersSidebarEntry() {
       { label: "Archil", link: "/archil" },
       { label: "Boat", link: "/boat" },
       { label: "AI", link: "/ai" },
-      { label: "Pi", link: "/pi" },
-      { label: "OpenCode", link: "/opencode" },
       { label: "Prisma", link: "/prisma" },
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
@@ -259,6 +257,7 @@ function markdownContentOverride(): StarlightPlugin {
 export default defineConfig({
   site: "https://alchemy.run",
   redirects: {
+    "/infrastructure-as-effects/sandbox-gateway": "/ai/sandbox-gateway",
     "/infrastructure-as-effects": "/what-is-alchemy",
     "/cli/login": "/cli/profile",
     "/drizzle": "/sql",
@@ -731,6 +730,7 @@ export default defineConfig({
                 },
                 { label: "Astro", link: "/cloudflare/frontend/astro" },
                 { label: "Foldkit", link: "/cloudflare/frontend/foldkit" },
+                { label: "Effect UI", link: "/cloudflare/frontend/effect-ui" },
                 {
                   label: "Full-stack RPC + Drizzle",
                   link: "/cloudflare/frontend/full-stack-tanstack-rpc-drizzle",
@@ -875,6 +875,7 @@ export default defineConfig({
               label: "Networking & edge",
               items: [
                 { label: "VPC & networking", link: "/aws/networking" },
+                { label: "EC2 at the edge", link: "/aws/networking/edge" },
                 {
                   label: "Custom domains",
                   link: "/aws/networking/custom-domains",
@@ -883,7 +884,20 @@ export default defineConfig({
             },
             {
               label: "Observability",
-              items: [{ label: "CloudWatch", link: "/aws/observability/cloudwatch" }],
+              items: [
+                { label: "Overview", link: "/aws/observability/overview" },
+                { label: "CloudWatch", link: "/aws/observability/cloudwatch" },
+                { label: "Logs", link: "/aws/observability/logs" },
+                { label: "OpenTelemetry", link: "/aws/observability/opentelemetry" },
+                { label: "Traces", link: "/aws/observability/traces" },
+                { label: "SLOs", link: "/aws/observability/slos" },
+                { label: "CloudWatch Omni", link: "/aws/observability/omni" },
+                {
+                  label: "Canaries & real-user monitoring",
+                  link: "/aws/observability/canaries-and-rum",
+                },
+                { label: "Prometheus & Grafana", link: "/aws/observability/prometheus-grafana" },
+              ],
             },
             {
               label: "Frontend",
@@ -894,6 +908,7 @@ export default defineConfig({
                 },
                 { label: "Astro", link: "/aws/frontend/astro" },
                 { label: "Foldkit", link: "/aws/frontend/foldkit" },
+                { label: "Effect UI", link: "/aws/frontend/effect-ui" },
                 {
                   label: "Full-stack RPC + Drizzle",
                   link: "/aws/frontend/full-stack-tanstack-rpc-drizzle",
@@ -1033,6 +1048,7 @@ export default defineConfig({
                 { label: "Overview", link: "/gcp/frontend/websites" },
                 { label: "Astro", link: "/gcp/frontend/astro" },
                 { label: "Foldkit", link: "/gcp/frontend/foldkit" },
+                { label: "Effect UI", link: "/gcp/frontend/effect-ui" },
                 { label: "Next.js", link: "/gcp/frontend/nextjs" },
                 { label: "Nuxt", link: "/gcp/frontend/nuxt" },
                 { label: "Octane", link: "/gcp/frontend/octane" },
@@ -1112,6 +1128,7 @@ export default defineConfig({
                 },
                 { label: "Astro", link: "/hetzner/frontend/astro" },
                 { label: "Foldkit", link: "/hetzner/frontend/foldkit" },
+                { label: "Effect UI", link: "/hetzner/frontend/effect-ui" },
                 { label: "Next.js", link: "/hetzner/frontend/nextjs" },
                 { label: "Vinext", link: "/hetzner/frontend/vinext" },
                 { label: "Nuxt", link: "/hetzner/frontend/nuxt" },
@@ -1205,6 +1222,7 @@ export default defineConfig({
                 },
                 { label: "Astro", link: "/fly/frontend/astro" },
                 { label: "Foldkit", link: "/fly/frontend/foldkit" },
+                { label: "Effect UI", link: "/fly/frontend/effect-ui" },
                 { label: "Next.js", link: "/fly/frontend/nextjs" },
                 { label: "Vinext", link: "/fly/frontend/vinext" },
                 { label: "Nuxt", link: "/fly/frontend/nuxt" },
@@ -1307,6 +1325,7 @@ export default defineConfig({
                 },
                 { label: "Astro", link: "/railway/frontend/astro" },
                 { label: "Foldkit", link: "/railway/frontend/foldkit" },
+                { label: "Effect UI", link: "/railway/frontend/effect-ui" },
                 { label: "Next.js", link: "/railway/frontend/nextjs" },
                 { label: "Vinext", link: "/railway/frontend/vinext" },
                 { label: "Nuxt", link: "/railway/frontend/nuxt" },
@@ -1416,6 +1435,7 @@ export default defineConfig({
                 { label: "Overview", link: "/digitalocean/frontend/websites" },
                 { label: "Astro", link: "/digitalocean/frontend/astro" },
                 { label: "Foldkit", link: "/digitalocean/frontend/foldkit" },
+                { label: "Effect UI", link: "/digitalocean/frontend/effect-ui" },
                 { label: "Next.js", link: "/digitalocean/frontend/nextjs" },
                 { label: "Nuxt", link: "/digitalocean/frontend/nuxt" },
                 { label: "Octane", link: "/digitalocean/frontend/octane" },
@@ -1854,6 +1874,7 @@ export default defineConfig({
                 { label: "Waku", link: "/neon/frontend/waku" },
                 { label: "Octane", link: "/neon/frontend/octane" },
                 { label: "Foldkit", link: "/neon/frontend/foldkit" },
+                { label: "Effect UI", link: "/neon/frontend/effect-ui" },
                 { label: "Vocs", link: "/neon/frontend/vocs" },
                 { label: "Static Site", link: "/neon/frontend/static-site" },
               ],
@@ -1910,6 +1931,7 @@ export default defineConfig({
                 { label: "Overview", link: "/prisma/frontend/websites" },
                 { label: "Astro", link: "/prisma/frontend/astro" },
                 { label: "Foldkit", link: "/prisma/frontend/foldkit" },
+                { label: "Effect UI", link: "/prisma/frontend/effect-ui" },
                 { label: "Next.js", link: "/prisma/frontend/nextjs" },
                 { label: "Vinext", link: "/prisma/frontend/vinext" },
                 { label: "Nuxt", link: "/prisma/frontend/nuxt" },
@@ -2043,6 +2065,9 @@ export default defineConfig({
                 { label: "Query", link: "/domain/query" },
                 { label: "Policy", link: "/domain/policy" },
                 { label: "Saga", link: "/domain/saga" },
+                { label: "Rewrite", link: "/domain/rewrite" },
+                { label: "Compaction", link: "/domain/compaction" },
+                { label: "Sealed Value", link: "/domain/sealed-value" },
                 { label: "External System", link: "/domain/external-system" },
                 { label: "Api", link: "/domain/api" },
                 { label: "Annotations", link: "/domain/annotations" },
@@ -2063,7 +2088,7 @@ export default defineConfig({
                 { label: "Story", link: "/domain/story" },
                 { label: "Testing a model", link: "/domain/testing-models" },
                 { label: "Verifying a model", link: "/domain/verifying-models" },
-                { label: "What the prover reads", link: "/domain/verifiable-code" },
+                { label: "What can be verified", link: "/domain/verifiable-code" },
                 { label: "Testing an Api", link: "/domain/testing-apis" },
               ],
             },
@@ -2078,7 +2103,9 @@ export default defineConfig({
             {
               label: "Frontends",
               items: [
-                { label: "Integrate with foldkit", link: "/domain/foldkit" },
+                { label: "Frontends", link: "/domain/frontends" },
+                { label: "Effect UI", link: "/domain/effect-ui" },
+                { label: "Foldkit", link: "/domain/foldkit" },
                 { label: "Optimistic updates", link: "/domain/optimistic-updates" },
                 { label: "Offline and local first", link: "/domain/local-first" },
               ],
@@ -2096,6 +2123,10 @@ export default defineConfig({
               items: [
                 { label: "Unique values", link: "/domain/unique-values" },
                 { label: "Deadlines", link: "/domain/deadlines" },
+                { label: "Correcting mistakes", link: "/domain/correcting-mistakes" },
+                { label: "Erasing personal data", link: "/domain/erasing-personal-data" },
+                { label: "Crypto-shredding", link: "/domain/crypto-shredding" },
+                { label: "Closing the books", link: "/domain/closing-the-books" },
               ],
             },
             {
@@ -2451,6 +2482,7 @@ export default defineConfig({
                 { label: "Kubernetes", link: "/cluster/kubernetes" },
                 { label: "Fly", link: "/cluster/fly" },
                 { label: "Hetzner", link: "/cluster/hetzner" },
+                { label: "Railway", link: "/cluster/railway" },
                 { label: "Cloudflare", link: "/cluster/cloudflare" },
               ],
             },
@@ -2502,100 +2534,62 @@ export default defineConfig({
           label: "AI",
           items: [
             { label: "Overview", link: "/ai" },
-            { label: "What is an agent harness?", link: "/ai/what-is-a-harness" },
+            { label: "What is Alchemy AI?", link: "/ai/what-is-alchemy-ai" },
+            { label: "Project layout", link: "/ai/project-layout" },
             {
-              label: "Models & tools",
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "ai/tutorial" } }],
+            },
+            {
+              label: "Concepts",
               items: [
-                { label: "Models", link: "/ai/models" },
-                { label: "Tools", link: "/ai/tools" },
+                { label: "Process", link: "/ai/processes" },
+                { label: "Process graph", link: "/ai/process-graphs" },
+                { label: "Model", link: "/ai/models" },
+                { label: "Tool", link: "/ai/tools" },
+                { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
-                { label: "MCP servers", link: "/ai/mcp-servers" },
+                { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
-                { label: "Skills", link: "/ai/skills" },
+                { label: "Harness", link: "/ai/harnesses" },
+                { label: "Session host", link: "/ai/hosting" },
+                { label: "Sandbox", link: "/ai/sandboxes" },
+              ],
+            },
+            {
+              label: "Harnesses",
+              items: [
+                { label: "Pi", link: "/ai/pi" },
+                { label: "OpenCode", link: "/ai/opencode" },
+              ],
+            },
+            {
+              label: "Platforms",
+              items: [
+                { label: "Cloudflare", link: "/ai/cloudflare" },
+                { label: "Rivet", link: "/ai/rivet" },
+                { label: "Effect Cluster", link: "/ai/effect-cluster" },
+                { label: "In memory", link: "/ai/in-memory" },
               ],
             },
             {
               label: "Sandboxes",
               items: [
-                { label: "Sandboxes", link: "/ai/sandboxes" },
-                { label: "Sandbox platforms", link: "/ai/sandbox-platforms" },
-                { label: "Build your own", link: "/ai/custom-sandboxes" },
-              ],
-            },
-          ],
-        },
-        {
-          label: "Pi",
-          items: [
-            { label: "Overview", link: "/pi" },
-            { label: "What is Pi?", link: "/pi/what-is-pi" },
-            { label: "Setup", link: "/pi/setup" },
-            {
-              label: "Tutorial",
-              items: [{ autogenerate: { directory: "pi/tutorial" } }],
-            },
-            {
-              label: "Conversations",
-              items: [
-                { label: "Conversations", link: "/pi/conversations" },
-                { label: "Surviving a crash", link: "/pi/durability" },
+                { label: "Boat", link: "/ai/boat" },
+                { label: "E2B", link: "/ai/e2b" },
+                { label: "Daytona", link: "/ai/daytona" },
+                { label: "Modal", link: "/ai/modal" },
+                { label: "Archil", link: "/ai/archil" },
+                { label: "Cloudflare Containers", link: "/ai/cloudflare-containers" },
+                { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
+                { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
             },
             {
-              label: "Tools",
+              label: "Integrations",
               items: [
-                { label: "Tools", link: "/pi/tools" },
-                { label: "MCP servers", link: "/pi/mcp-servers" },
-                { label: "Code mode", link: "/pi/code-mode" },
-              ],
-            },
-            {
-              label: "Extensions & skills",
-              items: [
-                { label: "Extensions", link: "/pi/extensions" },
-                { label: "Skills", link: "/pi/skills" },
-              ],
-            },
-            {
-              label: "Hosting",
-              items: [
-                { label: "Sandboxes", link: "/pi/sandboxes" },
-                { label: "Other hosts", link: "/pi/other-hosts" },
-              ],
-            },
-          ],
-        },
-        {
-          label: "OpenCode",
-          items: [
-            { label: "Overview", link: "/opencode" },
-            { label: "What is OpenCode?", link: "/opencode/what-is-opencode" },
-            { label: "Setup", link: "/opencode/setup" },
-            {
-              label: "Tutorial",
-              items: [{ autogenerate: { directory: "opencode/tutorial" } }],
-            },
-            {
-              label: "Sessions",
-              items: [
-                { label: "Sessions & prompts", link: "/opencode/sessions" },
-                { label: "Model requests", link: "/opencode/model-requests" },
-              ],
-            },
-            {
-              label: "Tools",
-              items: [
-                { label: "Tools", link: "/opencode/tools" },
-                { label: "MCP servers", link: "/opencode/mcp-servers" },
-                { label: "Code mode", link: "/opencode/code-mode" },
-                { label: "Skills", link: "/opencode/skills" },
-              ],
-            },
-            {
-              label: "Hosting",
-              items: [
-                { label: "The session's sandbox", link: "/opencode/sandbox" },
-                { label: "OpenCode's own API", link: "/opencode/api" },
+                { label: "Domain models", link: "/ai/domain" },
+                { label: "Front ends", link: "/ai/front-end" },
               ],
             },
           ],

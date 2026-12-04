@@ -6,11 +6,9 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import {
-  AWS_AUTH_PROVIDER_NAME,
-  LOCAL_ACCOUNT_ID,
-  type AwsResolvedCredentials,
-} from "./AuthProvider.ts";
+import { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
+import type { AwsResolvedCredentials } from "./AuthProvider.ts";
+import { LOCAL_ACCOUNT_ID } from "./Local/FlociConstants.ts";
 import { partitionOf, type Partition } from "./Partition.ts";
 
 export const AWS_PROFILE = Config.String("AWS_PROFILE").pipe(Config.withDefault("default"));
