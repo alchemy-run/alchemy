@@ -2158,10 +2158,22 @@ export default defineConfig({
               ],
             },
             {
+              label: "Relational databases",
+              items: [
+                { label: "Overview", link: "/ontology/relational-database" },
+                { label: "Neon", link: "/ontology/neon" },
+                { label: "PlanetScale", link: "/ontology/planetscale" },
+                { label: "Aurora DSQL", link: "/ontology/aurora-dsql" },
+                { label: "Cloudflare D1", link: "/ontology/cloudflare-d1" },
+                { label: "Durable Objects", link: "/ontology/durable-objects" },
+                { label: "Turso", link: "/ontology/turso" },
+                { label: "Cloud Spanner", link: "/ontology/cloud-spanner" },
+              ],
+            },
+            {
               label: "Data stores",
               items: [
                 { label: "In memory", link: "/ontology/in-memory" },
-                { label: "Relational database", link: "/ontology/relational-database" },
                 { label: "Data lake", link: "/ontology/data-lake" },
                 { label: "Data lake on AWS", link: "/ontology/data-lake-aws" },
                 { label: "Data lake on Cloudflare", link: "/ontology/data-lake-cloudflare" },

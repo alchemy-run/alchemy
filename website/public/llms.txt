@@ -1401,6 +1401,13 @@ Say what the words of a business mean: classes and properties defined over a Dom
 - [Reading and access rules](https://alchemy.run/ontology/reading) — Read an ontology on behalf of whoever is calling. A rule per kind of thing says which individuals a caller may read, and it is applied inside the query.
 - [In memory](https://alchemy.run/ontology/in-memory) — Keep an ontology's facts in memory. Ontology.MemoryStore evaluates every expression, needs no database, and is what tests run on.
 - [Relational database](https://alchemy.run/ontology/relational-database) — Keep an ontology's facts in Postgres, MySQL, SQLite or Cloud Spanner. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
+- [Neon](https://alchemy.run/ontology/neon) — Keep an ontology's facts in a Neon Postgres branch. The store makes its tables and views there, and each Neon branch keeps its own copy of the facts.
+- [PlanetScale](https://alchemy.run/ontology/planetscale) — Keep an ontology's facts in PlanetScale, in Postgres or in MySQL. The store speaks whichever the database does.
+- [Aurora DSQL](https://alchemy.run/ontology/aurora-dsql) — Keep an ontology's facts in Amazon Aurora DSQL. A Function signs in with its IAM identity, and the store asks for its indexes the way DSQL makes them.
+- [Cloudflare D1](https://alchemy.run/ontology/cloudflare-d1) — Keep an ontology's facts in Cloudflare D1, the SQLite a Worker reaches through a binding.
+- [Durable Objects](https://alchemy.run/ontology/durable-objects) — Keep an ontology's facts in a Durable Object's own SQLite, so each tenant, document or conversation has a store to itself.
+- [Turso](https://alchemy.run/ontology/turso) — Keep an ontology's facts in a Turso database, a SQLite reached over HTTP from a Worker, a Lambda or any other runtime.
+- [Cloud Spanner](https://alchemy.run/ontology/cloud-spanner) — Keep an ontology's facts in Google Cloud Spanner. The store keeps the same tables, columns and views, and makes them in one schema change.
 - [Data lake](https://alchemy.run/ontology/data-lake) — Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
 - [Data warehouse](https://alchemy.run/ontology/data-warehouse) — Keep an ontology's facts in a data warehouse. Every statement is a row of one table in BigQuery, Redshift, ClickHouse or Snowflake, and the same tables and class views are views the warehouse answers over it.
 - [Graph database](https://alchemy.run/ontology/graph-database) — Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
@@ -1414,4 +1421,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~300 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~301 KB) — only fetch it when you need to locate a specific resource's reference page.

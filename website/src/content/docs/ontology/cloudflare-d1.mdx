@@ -1,0 +1,40 @@
+---
+title: Cloudflare D1
+description: Keep an ontology's facts in Cloudflare D1, the SQLite a Worker reaches through a binding.
+---
+
+D1 is a SQLite database a Worker reaches through a binding, with no connection to open. An ontology's [relational store](/ontology/relational-database) speaks SQLite, so it runs on D1 as it is.
+
+## Declare the database
+
+```typescript title="alchemy.run.ts"
+export const Facts = Cloudflare.D1.Database("BankFacts");
+```
+
+## Provide the store
+
+`Cloudflare.D1.QueryDatabase` gives the Worker the binding, and `D1Layer` makes it a `SqlClient`:
+
+```typescript title="src/BankStore.ts"
+import * as D1 from "@alchemy.run/cloudflare/D1/SQL";
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+
+const d1 = yield* Cloudflare.D1.QueryDatabase(Facts);
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(D1.D1Layer(d1)),
+  Layer.provide(Cloudflare.D1.QueryDatabaseBinding),
+);
+```
+
+## Know the one write that is two statements
+
+D1 holds no transaction open for a Worker. One write of the store is two statements: giving a new value to a [functional property](/ontology/property#say-how-its-pairs-behave) whose class is computed, such as a limit on `Overdrawn`. On D1 the new value is written first and the old one deleted second.
+
+Between the two, a read finds both values. Every other write is one statement.
+
+## Count the statements
+
+Each statement is a request to D1. The store's first use in a Worker makes the tables and views, a statement each, so a large ontology is better [made in a migration](/ontology/relational-database#let-it-make-the-schema-or-use-migrations) with `setup: false`.
+
+See [how the ontology is laid out](/ontology/relational-database#know-how-the-ontology-is-laid-out).

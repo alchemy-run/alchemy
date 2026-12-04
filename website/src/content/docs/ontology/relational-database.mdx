@@ -7,7 +7,7 @@ import Records from "../../../components/diagrams/Records.astro";
 
 A relational database keeps an ontology's facts as they stand now: a row per individual, updated in place. `OntologySql.Store` keeps them there and answers every expression with a query.
 
-It speaks Postgres, MySQL and SQLite, and takes whichever the `SqlClient` it is given speaks. The same store runs on Neon, PlanetScale, Aurora DSQL, RDS, Cloud SQL, D1, Turso and a Durable Object.
+It speaks Postgres, MySQL and SQLite, and takes whichever the `SqlClient` it is given speaks.
 
 ## Provide the store
 
@@ -22,132 +22,19 @@ export const BankStore = OntologySql.Store(BankOntology).pipe(
 
 The same `Facts.Projection` that filled the in-memory store now fills tables.
 
-## Keep the facts in Postgres
+## Pick where to keep them
 
-Any Postgres takes the store as it is: Neon, PlanetScale Postgres, RDS, Cloud SQL, or one you run. Give it the connection the provider's resource has.
+Each has a page of its own:
 
-```typescript title="src/BankStore.ts"
-import * as SQL from "@alchemy.run/sql/Postgres";
+- [Neon](/ontology/neon), Postgres with a branch per stage.
+- [PlanetScale](/ontology/planetscale), in Postgres or MySQL.
+- [Aurora DSQL](/ontology/aurora-dsql), Postgres on AWS with no password.
+- [Cloudflare D1](/ontology/cloudflare-d1), the SQLite a Worker binds.
+- [Durable Objects](/ontology/durable-objects), a SQLite per tenant.
+- [Turso](/ontology/turso), SQLite over HTTP from any runtime.
+- [Cloud Spanner](/ontology/cloud-spanner), which has a Layer of its own.
 
-const project = yield* Neon.Project("Bank");
-const branch = yield* Neon.Branch("Main", { project });
-const db = yield* Neon.Connect(branch);
-
-export const BankStore = OntologySql.Store(BankOntology).pipe(
-  Layer.provide(SQL.PostgresLayer({ url: db.connectionString })),
-);
-```
-
-Aurora DSQL speaks Postgres too, and the store knows it: DSQL makes an index only in the background, so the store asks for its indexes that way.
-
-```typescript title="src/BankStore.ts"
-const cluster = yield* AWS.DSQL.Cluster("Bank", {});
-const connect = yield* AWS.DSQL.Connect(cluster, { admin: true });
-
-export const BankStore = OntologySql.Store(BankOntology).pipe(
-  Layer.provide(SQL.PostgresLayer({ url: Effect.map(connect, (info) => info.url) })),
-  Layer.provide(AWS.DSQL.ConnectHttp),
-);
-```
-
-## Keep the facts in MySQL
-
-A `SqlClient` that speaks MySQL gets MySQL's own statements: PlanetScale, RDS, Cloud SQL, or one you run. It needs MySQL 8 or later.
-
-```typescript title="src/BankStore.ts"
-import * as SQL from "@alchemy.run/sql/MySQL";
-
-const password = yield* Planetscale.MySQLPassword("BankPassword", {
-  database,
-  branch,
-  role: "admin",
-});
-const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("BankEdge", {
-  origin: password.origin,
-});
-const db = yield* Cloudflare.Hyperdrive.Connect(hyperdrive);
-
-export const BankStore = OntologySql.Store(BankOntology).pipe(
-  Layer.provide(SQL.MySQLLayer({ url: db.connectionString })),
-);
-```
-
-MySQL compares text without regard to case unless told otherwise, so the store's text columns compare bytes: `a-1` and `A-1` are two individuals, as they are everywhere else. A text that is a key or is indexed is a `VARCHAR(255)`, so an id is at most 255 characters there.
-
-## Keep the facts in SQLite
-
-D1 is a SQLite a Worker reaches through a binding:
-
-```typescript title="src/BankStore.ts"
-import * as D1 from "@alchemy.run/cloudflare/D1/SQL";
-
-const database = yield* Cloudflare.D1.Database("Bank");
-const d1 = yield* Cloudflare.D1.QueryDatabase(database);
-
-export const BankStore = OntologySql.Store(BankOntology).pipe(Layer.provide(D1.D1Layer(d1)));
-```
-
-D1 holds no transaction open for a client, so there the one write that is two statements, giving a new value to a [functional property](/ontology/property#say-how-its-pairs-behave) of a computed class, runs them one after the other, the new value first.
-
-Turso is a SQLite reached over HTTP, from any runtime:
-
-```typescript title="src/BankStore.ts"
-import * as SQL from "@alchemy.run/sql/SQLite";
-
-const connect = yield* Turso.Connect(database);
-
-export const BankStore = OntologySql.Store(BankOntology).pipe(
-  Layer.provide(SQL.LibSQLLayer(connect)),
-);
-```
-
-A Durable Object has a SQLite of its own, so each object can keep the facts of one tenant, or one conversation:
-
-```typescript title="src/Tenant.ts"
-import * as SqliteDoClient from "@effect/sql-sqlite-do/SqliteClient";
-
-export class Tenant extends Cloudflare.DurableObject<Tenant>()(
-  "Tenant",
-  Effect.gen(function* () {
-    const state = yield* Cloudflare.DurableObjectState;
-    return Effect.gen(function* () {
-      const store = yield* BankOntology.Store.pipe(
-        Effect.provide(
-          OntologySql.Store(BankOntology).pipe(
-            Layer.provide(SqliteDoClient.layer({ storage: state.raw.storage })),
-          ),
-        ),
-      );
-      return {
-        overdrawn: () => store.members(Overdrawn),
-      };
-    });
-  }),
-) {}
-```
-
-## Keep the facts in Cloud Spanner
-
-Spanner is reached through bindings, not a `SqlClient`, so it has a Layer of its own. The layout is the same: tables, columns and views.
-
-```typescript title="src/BankStore.ts"
-import * as OntologyGCP from "@alchemy.run/ontology/GCP";
-
-const instance = yield* GCP.Spanner.Instance("Bank", { processingUnits: 100 });
-const database = yield* GCP.Spanner.Database("BankFacts", { instance: instance.name });
-
-export const BankStore = OntologyGCP.SpannerStore(BankOntology, database).pipe(
-  Layer.provide([
-    GCP.Spanner.ExecuteSqlHttp,
-    GCP.Spanner.ExecuteDmlHttp,
-    GCP.Spanner.UpdateDdlHttp,
-  ]),
-);
-```
-
-The three Layers are the three ways Spanner is spoken to: a query, a write in a transaction, and a schema change. The Function is granted `roles/spanner.databaseUser` for the first two and `roles/spanner.databaseAdmin` for the third.
-
-On first use the store makes every table, index and view in one schema change. No name of Spanner starts with an underscore, so the store's own column `_declared` is `declared_` there.
+Any other Postgres, MySQL 8 or SQLite takes the same store: give it that database's `SqlClient`.
 
 ## Know how the ontology is laid out
 
@@ -207,10 +94,14 @@ export const BankStore = OntologySql.Store(BankOntology, { setup: false });
 
 A property added to the ontology is a column added to its table on first use. The rows already there have no value for it.
 
+## Know what differs in MySQL
+
+MySQL compares text without regard to case unless told otherwise, so the store's text columns compare bytes: `a-1` and `A-1` are two individuals, as they are everywhere else.
+
+A text that is a key or is indexed is a `VARCHAR(255)` in MySQL, so an id is at most 255 characters there.
+
 ## Know what SQL cannot state
 
 A schema check with no SQL form fails the read with a `StoreError` that names the check. Nothing is answered approximately. See [Datatype](/ontology/datatype#know-what-a-store-cannot-state).
 
 A `SqlClient` that speaks none of Postgres, MySQL and SQLite fails the Layer with `NotCompilable`.
-
-Spanner has no recursive query, so there an ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) fails the Layer with `NotCompilable`, which names the property.
