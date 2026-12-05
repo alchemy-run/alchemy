@@ -4542,6 +4542,52 @@ const rest: ReadonlyArray<Group> = [
     ],
   },
   {
+    // An instance of a class of `effect/Schema`, written through `Schema.toIso`, and the
+    // optics that focus on some fields of a record or on a value its checks allow.
+    name: "SchemaClasses",
+    ...numbers,
+    prelude: [
+      `export class Card extends Schema.TaggedClass()("Card", { points: Small, level: Small }) {}`,
+      `export class Tally extends Schema.Class("Tally")({ n: Schema.Int.check(Schema.isGreaterThan(0)) }) {}`,
+    ],
+    both: [
+      `Optic.id().pick(["n", "m"]).get({ n: a, m: b, k: 1 })`,
+      `Optic.id().omit(["n"]).replace({ m: b }, { n: a, m: 0, k: 1 })`,
+      `Optic.id().pick(["n"]).modify((s) => ({ n: s.n + b }))({ n: a, m: 1 })`,
+      `Optic.id().pick(["points"]).replace({ points: b }, new Card({ points: a, level: 0 }))`,
+      `Optic.id().check(Schema.isGreaterThan(0)).modify((n) => n + 1)(a)`,
+      `Optic.id().key("n").check(Schema.isLessThan(3)).replace(b, { n: a })`,
+      `Optic.makePrism((n) => (n > 0 ? Result.succeed(n) : Result.fail(new SchemaIssue.MissingKey(undefined))), (n) => n).modify((n) => n + b)(a)`,
+      `Schema.toIso(Card).get(new Card({ points: a, level: b }))`,
+      `Schema.toIso(Card).set({ _tag: "Card", points: a, level: b })`,
+      `Optic.id().key("card").compose(Schema.toIso(Card)).key("points").replace(b, { card: new Card({ points: a, level: 0 }) })`,
+      `Exit.hasDies(Effect.runSyncExit(Effect.sync(() => Schema.toIso(Tally).set({ n: a }))))`,
+      `Schema.toIso(Schema.Struct({ n: Schema.Number })).replace({ n: b }, { n: a })`,
+      `Schema.toIso(Schema.Struct({ n: Schema.Number })).modify((s) => ({ n: s.n + b }))({ n: a })`,
+      `Optic.makePrism((n) => (n > 0 ? Result.succeed(n) : Result.fail(flag ? new SchemaIssue.InvalidValue(Option.some(n)) : new SchemaIssue.Pointer(["n"], new SchemaIssue.MissingKey(undefined)))), (n) => n).modify((n) => n + b)(a)`,
+      `[new SchemaIssue.AnyOf(undefined, Option.some(a), []), new SchemaIssue.Composite(undefined, Option.some(a), []), new SchemaIssue.Encoding(undefined, Option.some(a), new SchemaIssue.MissingKey(undefined)), new SchemaIssue.Filter(a, undefined, new SchemaIssue.MissingKey(undefined)), new SchemaIssue.Forbidden(Option.some(a), undefined), new SchemaIssue.InvalidType(undefined, Option.some(a)), new SchemaIssue.OneOf(undefined, a, []), new SchemaIssue.UnexpectedKey(undefined, a)].length`,
+    ],
+    unread: [
+      [
+        `Optic.id().key("card").key("points").replace(a, { card: new Card({ points: 0, level: 0 }) })`,
+        /writes into an instance of a class, which throws when it runs: focus through Schema\.toIso\(Class\)/,
+      ],
+      [`Optic.id().pick(5)`, /is called in a way the prover has no model for/],
+      [`Optic.id().pick(["n"]).replace(a, { n: b })`, /\.pick puts back a/],
+      [`Optic.id().check(Schema.Number)`, /is called in a way the prover has no model for/],
+      [`Schema.toIso(5)`, /is called in a way the prover has no model for/],
+      [
+        `Schema.toIso(Card).get({ points: a })`,
+        /reads Schema\.toIso of a value that is not a Card/,
+      ],
+      [`Schema.toIso(Card).set(a)`, /with Schema\.toIso of a value that is not a record/],
+      [
+        `Schema.toIso(Schema.NumberFromString)`,
+        /calls Schema\.toIso with a schema that changes the value it reads/,
+      ],
+    ],
+  },
+  {
     name: "DecodesEffect",
     chunk: 3,
     ...numbers,

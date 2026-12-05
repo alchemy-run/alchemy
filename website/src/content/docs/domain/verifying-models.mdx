@@ -299,7 +299,7 @@ Assumed
   - whole numbers are exact: a number stays within ±2^53, and a bigint has no limit
   - a duration an input holds is a whole number of milliseconds
   - code between two waits takes no time: a time limit never stops a computation that does not wait
-  - a list, a hash set or a hash map an input holds has up to 2 items more than its schema asks for
+  - a list, a hash set or a hash map an input holds has up to 2 items more than its schema asks for, unless it is a list whose schema allows at most 6 more
   - an external system answers what its schema allows, and nothing else
   - middleware lets every caller in: who sends a command is anyone its request context allows
   - what a projection writes, and what a stream or a query gives, is not checked: only what a projection is given
@@ -658,7 +658,7 @@ decide: {
 },
 ```
 
-A loop runs once per item, so the prover has to know how many items there are. A list the code writes has a known length. A list that comes from the state or a command doesn't, so it's tried with every length up to two items more than its schema asks for.
+A loop runs once per item, so the prover has to know how many items there are. A list the code writes has a known length. A list that comes from the state or a command doesn't. When its schema sets a most length (`Schema.isMaxLength`) at most 6 above its least, it's tried at every length the schema allows, and a rule can still be proved. Any other list is tried with every length up to two items more than its schema asks for.
 
 ```typescript title="packages/domain/src/Basket.aggregate.ts"
 invariants: {
@@ -675,7 +675,7 @@ That isn't every list, so the rule is checked, not proved, and the report says w
 ```text
 Checked: in every sequence of up to 3 commands on a new instance
   ✓ TheTotalIsTheSumOfTheLines
-      not proved for AddLines: state.lines was tried with up to 2 items, command.lines was tried with up to 2 items
+      not proved for AddLines: state.lines was tried with up to 2 items, and its schema sets no most, command.lines was tried with up to 2 items, and its schema sets no most
 ```
 
 A schema's checks are supported where the solver has the words for them: whole numbers, bounds, multiples, the bounds of a decimal, and the length of a string or a list. Any other check is named in the report. A command that writes to a field with such a check is listed too, since nothing proves the new value passes it.

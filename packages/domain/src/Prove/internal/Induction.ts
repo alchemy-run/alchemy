@@ -82,7 +82,13 @@ export const within = (verdict: Verdict, run: Value.Run): Verdict =>
     : {
         _tag: "Bounded",
         reason: [...run.bounds]
-          .map(([name, most]) => `${name} was tried with up to ${most} items`)
+          .map(([name, { tried, most }]) =>
+            most === undefined
+              ? `${name} was tried with up to ${tried} items`
+              : Number.isFinite(most)
+                ? `${name} was tried with up to ${tried} items of the ${most} its schema allows`
+                : `${name} was tried with up to ${tried} items, and its schema sets no most`,
+          )
           .join(", "),
       };
 

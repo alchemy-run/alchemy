@@ -30,9 +30,13 @@ const sourceFree = (kind: OpticKind): boolean => kind === "Iso" || kind === "Pri
  * `effect/Optic`: a focus inside a value, read and replaced as the library
  * does it. An optic is a list of steps, each an Iso, a Lens, a Prism or an
  * Optional; what they make together, and how a value is put back, follow the
- * library's own rules for each kind.
+ * library's own rules for each kind. `checked` makes the step of
+ * `optic.check(...checks)`, which the schemas' model reads.
  */
-export const make = (kit: Kit) => {
+export const make = (
+  kit: Kit,
+  checked: (checks: ReadonlyArray<V>, site: Site) => Eval<OpticStep>,
+) => {
   const { host } = kit;
   const optic = (path: ReadonlyArray<OpticStep>): Optic => ({ _tag: "Optic", path });
   const isOptic = (v: V | undefined): v is Optic => v?._tag === "Optic";
@@ -116,6 +120,17 @@ export const make = (kit: Kit) => {
     source._tag === "Obj"
       ? Effect.succeed(source.fields as Record<string, V>)
       : unseen(site, `${name} focuses into a ${source._tag}`);
+  /**
+   * The fields of a record a step writes into. The library copies the record
+   * first, and an instance of a class refuses to be copied: the write throws.
+   */
+  const writable = (source: V, site: Site, name: string): Eval<Record<string, V>> =>
+    source._tag === "Obj" && source.brand?.kind === "Data"
+      ? unseen(
+          site,
+          `an optic's ${name} writes into an instance of a class, which throws when it runs: focus through Schema.toIso(Class)`,
+        )
+      : fieldsOf(source, site, name);
   /** A record, which a key's step has checked it is, with one field put back. */
   const withField = (record: V, key: string, value: V | undefined): V => {
     const source = record as V & { readonly _tag: "Obj" };
@@ -139,7 +154,7 @@ export const make = (kit: Kit) => {
         Effect.map(host.member(source, key, site), FOUND),
       ),
     set: (value, source, site) =>
-      Effect.map(fieldsOf(source, site, `.key("${key}")`), () =>
+      Effect.map(writable(source, site, `.key("${key}")`), () =>
         FOUND(withField(source, key, value)),
       ),
   });
@@ -150,7 +165,7 @@ export const make = (kit: Kit) => {
         FOUND(fields[key] ?? Value.undef),
       ),
     set: (value, source, site) =>
-      Effect.map(fieldsOf(source, site, `.optionalKey("${key}")`), () =>
+      Effect.map(writable(source, site, `.optionalKey("${key}")`), () =>
         FOUND(withField(source, key, value._tag === "Undef" ? undefined : value)),
       ),
   });
@@ -161,8 +176,39 @@ export const make = (kit: Kit) => {
         Object.hasOwn(fields, key) ? FOUND(fields[key]!) : MISSED,
       ),
     set: (value, source, site) =>
-      Effect.map(fieldsOf(source, site, `.at("${key}")`), (fields) =>
+      Effect.map(writable(source, site, `.at("${key}")`), (fields) =>
         Object.hasOwn(fields, key) ? FOUND(withField(source, key, value)) : MISSED,
+      ),
+  });
+  /**
+   * `.pick(keys)` and `.omit(keys)`: a Lens onto a record of the fields that
+   * are, or are not, among the keys. The library puts the focus back as a new
+   * record, `{ ...rest, ...focus }`, which is not an instance of any class.
+   */
+  const fieldsStep = (name: string, keys: ReadonlySet<string>, kept: boolean): OpticStep => ({
+    kind: "Lens",
+    get: (source, site) =>
+      Effect.map(fieldsOf(source, site, name), (fields) =>
+        FOUND(
+          Value.obj(
+            Object.fromEntries(Object.entries(fields).filter(([key]) => keys.has(key) === kept)),
+          ),
+        ),
+      ),
+    set: (value, source, site) =>
+      Effect.flatMap(fieldsOf(source, site, name), (fields) =>
+        value._tag === "Obj"
+          ? Effect.succeed(
+              FOUND(
+                Value.obj({
+                  ...Object.fromEntries(
+                    Object.entries(fields).filter(([key]) => keys.has(key) !== kept),
+                  ),
+                  ...value.fields,
+                }),
+              ),
+            )
+          : unseen(site, `${name} puts back a ${value._tag}`),
       ),
   });
   /** A focus that is the value itself, where a test of it holds: `.tag`, `.refine`, `.notUndefined`. */
@@ -343,6 +389,20 @@ export const make = (kit: Kit) => {
           isOptic(that)
             ? Effect.succeed<V>(optic([...path, ...that.path]))
             : wrongArguments(site, "optic.compose"),
+        );
+      case "pick":
+      case "omit":
+        return native(`optic.${key}`, ([keys], site) => {
+          const names = kit.itemsOf(keys)?.map((name) => str(name)) ?? [undefined];
+          return names.every((name): name is string => name !== undefined)
+            ? Effect.succeed<V>(
+                optic([...path, fieldsStep(`.${key}`, new Set(names), key === "pick")]),
+              )
+            : wrongArguments(site, `optic.${key}`);
+        });
+      case "check":
+        return native("optic.check", (checks, site) =>
+          Effect.map(checked(checks, site), (step) => optic([...path, step])),
         );
       case "get":
         return native("optic.get", ([source], site) =>
