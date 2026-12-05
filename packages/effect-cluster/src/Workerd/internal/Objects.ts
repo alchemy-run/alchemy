@@ -65,7 +65,27 @@ interface NativeStorage {
   readonly setAlarm: (at: number) => Promise<void>;
 }
 
-const objectName = (state: Workerd.DurableObjectState["Service"]) => state.id.name ?? "";
+/**
+ * The object's name. workerd gives an object its name when a call starts
+ * it, and none when its alarm does, as after its node was replaced. So the
+ * name is kept in the object's own storage the first time it is known.
+ */
+const objectName = (state: Workerd.DurableObjectState["Service"]) => {
+  const { sql } = state.raw.storage as unknown as NativeStorage;
+  sql.exec("CREATE TABLE IF NOT EXISTS cluster_object_name (name TEXT NOT NULL)");
+  const given = state.id.name;
+  if (given !== undefined && given !== "") {
+    sql.exec(
+      "INSERT INTO cluster_object_name (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM cluster_object_name)",
+      given,
+    );
+    return given;
+  }
+  const [kept] = sql.exec("SELECT name FROM cluster_object_name").toArray() as Array<{
+    name: string;
+  }>;
+  return kept?.name ?? "";
+};
 
 /**
  * The object's storage, called directly: a statement is one synchronous
