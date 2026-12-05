@@ -98,8 +98,12 @@ export default AgentSessionFunction.make(
 
         return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(
-        Effect.catchTag("ManagedAgentsError", (error) =>
-          HttpServerResponse.json({ error: { ...error, message: error.message } }, { status: 502 }),
+        // The API's typed error, by its tag.
+        Effect.catch((error) =>
+          HttpServerResponse.json(
+            { error: { tag: error._tag, message: String(error.message ?? "") } },
+            { status: 502 },
+          ),
         ),
         Effect.orDie,
       ),

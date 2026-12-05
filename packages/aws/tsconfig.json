@@ -20,6 +20,9 @@
     { "path": "../docker/tsconfig.json" },
     { "path": "../kubernetes/tsconfig.json" },
     {
+      "path": "../../submodules/distilled/packages/anthropic/tsconfig.json"
+    },
+    {
       "path": "../../submodules/distilled/packages/aws/tsconfig.json"
     }
   ]

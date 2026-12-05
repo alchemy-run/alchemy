@@ -1,3 +1,6 @@
+import * as Anthropic from "@distilled.cloud/anthropic/Credentials";
+import * as Agents from "@distilled.cloud/anthropic/unstable/beta_agents";
+import * as Sessions from "@distilled.cloud/anthropic/unstable/beta_sessions";
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
 import * as SigV4 from "@distilled.cloud/aws/SigV4";
@@ -9,7 +12,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { Runtime } from "../BedrockAgentCore/Runtime.ts";
@@ -17,8 +19,8 @@ import { AWSEnvironment } from "../Environment.ts";
 import { Role } from "../IAM/Role.ts";
 import { partitionOf } from "../Partition.ts";
 import {
+  AgentSessionStreamError,
   CreateAgentSession,
-  ManagedAgentsError,
   type AgentSessionClient,
   type ManagedAgent,
   type ManagedAgentEvent,
@@ -32,60 +34,45 @@ const HEADERS = {
   "anthropic-beta": "managed-agents-2026-04-01",
 };
 
+/** The beta every operation names. */
+const BETA = [HEADERS["anthropic-beta"]];
+
 const currentEnv = AWSEnvironment.current as unknown as Effect.Effect<{
   accountId: string;
   region: string;
 }>;
 
-interface Page<A> {
-  readonly data?: ReadonlyArray<A>;
-  readonly next_page?: string | null;
-}
-
-/** What one signed request gives back. */
-interface Sent {
-  readonly status: number;
-  readonly retry: boolean;
-  readonly json: unknown;
-}
-
-const failure = (sent: Sent): ManagedAgentsError => {
-  const error = (sent.json as { error?: { type?: unknown; message?: unknown } } | undefined)?.error;
-  return new ManagedAgentsError({
-    status: sent.status,
-    type: typeof error?.type === "string" ? error.type : "unknown_error",
-    message: typeof error?.message === "string" ? error.message : `HTTP ${sent.status}`,
-    retryable: sent.retry,
-  });
-};
-
 const transport = (cause: unknown) =>
-  new ManagedAgentsError({
+  new AgentSessionStreamError({
     status: 0,
-    type: "transport_error",
     message: String((cause as { message?: unknown })?.message ?? cause),
-    retryable: false,
   });
+
+/** What the generated operations run with. */
+type Api = Anthropic.Credentials | HttpClient.HttpClient;
 
 /**
- * The API over the host's credentials: every request is SigV4-signed for
- * `bedrock` in the host's region.
+ * The API over the host's credentials. The operations are distilled's own
+ * for Claude Managed Agents; on Bedrock every request is SigV4-signed for
+ * `bedrock` in the host's region, in place of an API key.
  */
 const api = Effect.gen(function* () {
   const credentials = yield* Credentials;
   const region = yield* Region;
   const http = yield* HttpClient.HttpClient;
 
-  const signed = Effect.fn(function* (method: string, path: string, body?: string) {
+  const signed = Effect.fn(function* (
+    method: string,
+    url: string,
+    headers: Readonly<Record<string, string>>,
+    body?: string,
+  ) {
     const key = yield* credentials;
     const name = yield* region;
     const request = yield* SigV4.sign({
       method,
-      url: `https://bedrock.${name}.amazonaws.com/anthropic/v1/${path}`,
-      headers: {
-        ...HEADERS,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
+      url,
+      headers: { ...headers },
       ...(body === undefined ? {} : { body }),
       accessKeyId: Redacted.value(key.accessKeyId),
       secretAccessKey: key.secretAccessKey,
@@ -96,65 +83,57 @@ const api = Effect.gen(function* () {
     const base = HttpClientRequest.make(method as "GET")(request.url).pipe(
       HttpClientRequest.setHeaders(request.headers),
     );
-    return yield* http.execute(body === undefined ? base : HttpClientRequest.bodyText(base, body));
+    return body === undefined
+      ? base
+      : HttpClientRequest.bodyText(base, body, headers["content-type"] ?? "application/json");
   });
 
-  /** One request, retried while the service says the same request may be sent again. */
-  const call = (
-    method: string,
-    path: string,
-    body?: unknown,
-  ): Effect.Effect<Sent, ManagedAgentsError> =>
-    Effect.gen(function* () {
-      const response = yield* signed(
-        method,
-        path,
-        body === undefined ? undefined : JSON.stringify(body),
-      );
-      const text = yield* response.text;
-      const sent: Sent = {
-        status: response.status,
-        // A create or a send may already be stored: only what the service marks is sent again.
-        retry: response.headers["x-should-retry"] === "true" || response.status === 429,
-        json: text === "" ? undefined : JSON.parse(text),
-      };
-      return sent;
-    }).pipe(
-      Effect.mapError(transport),
-      Effect.flatMap((sent) => (sent.retry ? Effect.fail(failure(sent)) : Effect.succeed(sent))),
-      Effect.retry({
-        while: (error) => error.retryable,
-        schedule: Schedule.exponential("1 second"),
-        times: 5,
-      }),
+  /** The same client, signing each request as it leaves. */
+  const signing = HttpClient.mapRequestEffect(http, (request) => {
+    const url = request.pipe(HttpClientRequest.toUrl, Option.getOrUndefined);
+    // The key header is the Claude API's own: Bedrock takes a signature.
+    const { "x-api-key": _key, ...headers } = request.headers as Record<string, string>;
+    const body =
+      request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : undefined;
+    // A host that cannot read its own role's credentials cannot go on.
+    return Effect.orDie(signed(request.method, url?.toString() ?? request.url, headers, body));
+  });
+
+  const config = Effect.orDie(
+    Effect.map(region, (name) => ({
+      // Never sent: the signature stands in for it.
+      apiKey: Redacted.make("sigv4"),
+      apiBaseUrl: `https://bedrock.${name}.amazonaws.com/anthropic`,
+      version: HEADERS["anthropic-version"],
+    })),
+  );
+
+  /** Run one of the generated operations as the host. */
+  const run = <A, E>(effect: Effect.Effect<A, E, Api>): Effect.Effect<A, E> =>
+    effect.pipe(
+      Effect.provideService(HttpClient.HttpClient, signing),
+      Effect.provideService(Anthropic.Credentials, config),
     );
 
-  const ok = (method: string, path: string, body?: unknown) =>
-    Effect.flatMap(call(method, path, body), (sent) =>
-      sent.status >= 200 && sent.status < 300
-        ? Effect.succeed(sent.json)
-        : Effect.fail(failure(sent)),
+  /** Every item of one of the generated lists, as the host. */
+  const items = <A, E>(stream: Stream.Stream<A, E, Api>): Stream.Stream<A, E> =>
+    stream.pipe(
+      Stream.provideService(HttpClient.HttpClient, signing),
+      Stream.provideService(Anthropic.Credentials, config),
     );
 
-  /** Every item of a paged list. */
-  const pages = <A>(path: string): Stream.Stream<A, ManagedAgentsError> =>
-    Stream.paginate(undefined as string | undefined, (page) =>
-      Effect.map(
-        ok(
-          "GET",
-          `${path}${path.includes("?") ? "&" : "?"}limit=100${page ? `&page=${encodeURIComponent(page)}` : ""}`,
-        ),
-        (json) => {
-          const { data, next_page } = (json ?? {}) as Page<A>;
-          return [
-            data ?? [],
-            next_page ? Option.some<string | undefined>(next_page) : Option.none(),
-          ] as const;
-        },
-      ),
+  /** A session's event stream: one request the generated operations do not model. */
+  const follow = Effect.fn(function* (id: string) {
+    const name = yield* region;
+    const request = yield* signed(
+      "GET",
+      `https://bedrock.${name}.amazonaws.com/anthropic/v1/sessions/${id}/events/stream`,
+      HEADERS,
     );
+    return yield* http.execute(request);
+  });
 
-  return { signed, call, ok, pages };
+  return { run, items, follow };
 });
 
 export const CreateAgentSessionHttp = Layer.effect(
@@ -261,27 +240,37 @@ export const CreateAgentSessionHttp = Layer.effect(
 
       const agents = Effect.fn(`${TAG}.agent`)(function* (agent: ManagedAgent) {
         const wanted = {
-          ...agent,
-          execution_identity: { type: "aws_role", role_arn: yield* RoleArn },
+          name: agent.name,
+          model: agent.model,
+          ...(agent.system === undefined ? {} : { system: agent.system }),
+          // Tool entries are passed through as the API takes them.
+          ...(agent.tools === undefined ? {} : { tools: agent.tools as never }),
+          ...(agent.metadata === undefined ? {} : { metadata: { ...agent.metadata } }),
+          execution_identity: { type: "aws_role" as const, role_arn: yield* RoleArn },
         };
-        const found = yield* client.pages<Record<string, unknown> & { id: string }>("agents").pipe(
+        const found = yield* client.items(Agents.listAgents.items({ anthropicBeta: BETA })).pipe(
           Stream.filter((existing) => existing.name === agent.name),
           Stream.runHead,
         );
         if (found._tag === "None") {
-          return ((yield* client.ok("POST", "agents", wanted)) as { id: string }).id;
+          const created = yield* client.run(Agents.createAgent({ anthropicBeta: BETA, ...wanted }));
+          return created.id;
         }
         // An agent outlives the stack that made it: one found by name may
         // hold a role or a configuration this deploy has replaced.
-        const same = (name: keyof typeof wanted) =>
-          JSON.stringify(found.value[name] ?? null) === JSON.stringify(wanted[name] ?? null);
-        const role = (found.value.execution_identity as { role_arn?: string } | undefined)
-          ?.role_arn;
+        const held = found.value as unknown as Record<string, unknown>;
+        const same = (name: "system" | "tools") =>
+          JSON.stringify(held[name] ?? null) === JSON.stringify(wanted[name] ?? null);
+        const role = (held.execution_identity as { role_arn?: string } | undefined)?.role_arn;
         if (role !== wanted.execution_identity.role_arn || !same("system") || !same("tools")) {
-          yield* client.ok("POST", `agents/${found.value.id}`, {
-            ...wanted,
-            version: found.value.version,
-          });
+          yield* client.run(
+            Agents.updateAgent({
+              anthropicBeta: BETA,
+              agent_id: found.value.id,
+              version: found.value.version,
+              ...wanted,
+            }),
+          );
         }
         return found.value.id;
       });
@@ -289,20 +278,24 @@ export const CreateAgentSessionHttp = Layer.effect(
       const session: AgentSessionClient = {
         agent: agents,
         create: Effect.fn(`${TAG}.create`)(function* (options) {
-          const created = (yield* client.ok("POST", "sessions", {
-            agent: options.agent,
-            environment_id: yield* RuntimeArn,
-            ...(options.title === undefined ? {} : { title: options.title }),
-            ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
-          })) as { id: string };
+          const created = yield* client.run(
+            Sessions.createSession({
+              anthropicBeta: BETA,
+              agent: options.agent,
+              environment_id: yield* RuntimeArn,
+              ...(options.title === undefined ? {} : { title: options.title }),
+              ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
+            }),
+          );
           return created.id;
         }),
         find: Effect.fn(`${TAG}.find`)(function* (options) {
           const found = yield* client
-            .pages<{ id: string; title?: string | null }>(
-              options.agent === undefined
-                ? "sessions"
-                : `sessions?agent_id=${encodeURIComponent(options.agent)}`,
+            .items(
+              Sessions.listSessions.items({
+                anthropicBeta: BETA,
+                ...(options.agent === undefined ? {} : { agent_id: options.agent }),
+              }),
             )
             .pipe(
               Stream.filter((existing) => existing.title === options.title),
@@ -310,31 +303,36 @@ export const CreateAgentSessionHttp = Layer.effect(
             );
           return found._tag === "Some" ? found.value.id : undefined;
         }),
-        status: Effect.fn(`${TAG}.status`)(function* (id) {
-          const sent = yield* client.call("GET", `sessions/${id}`);
-          if (sent.status === 404) return undefined;
-          if (sent.status >= 300) return yield* failure(sent);
-          return (sent.json as { status: string }).status;
-        }),
+        status: (id) =>
+          client.run(Sessions.getSession({ anthropicBeta: BETA, session_id: id })).pipe(
+            Effect.map((found): string | undefined => found.status),
+            Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+          ),
         send: Effect.fn(`${TAG}.send`)(function* (id, events) {
-          const stored = (yield* client.ok("POST", `sessions/${id}/events`, { events })) as
-            | { data?: ReadonlyArray<ManagedAgentEvent> }
-            | undefined;
-          return stored?.data ?? [];
+          const stored = yield* client.run(
+            Sessions.sendSessionEvents({
+              anthropicBeta: BETA,
+              session_id: id,
+              // Events are passed through as the API takes them.
+              events: events as never,
+            }),
+          );
+          return (stored.data ?? []) as unknown as ReadonlyArray<ManagedAgentEvent>;
         }),
-        list: (id) => client.pages<ManagedAgentEvent>(`sessions/${id}/events`),
+        list: (id) =>
+          client
+            .items(
+              Sessions.listSessionEvents.items({ anthropicBeta: BETA, session_id: id, limit: 100 }),
+            )
+            .pipe(Stream.map((event) => event as unknown as ManagedAgentEvent)),
         follow: (id) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              const response = yield* client.signed("GET", `sessions/${id}/events/stream`);
+              const response = yield* client.follow(id);
               if (response.status >= 300) {
                 const text = yield* response.text;
                 return Stream.fail(
-                  failure({
-                    status: response.status,
-                    retry: false,
-                    json: JSON.parse(text || "{}"),
-                  }),
+                  new AgentSessionStreamError({ status: response.status, message: text }),
                 );
               }
               return response.stream.pipe(
@@ -347,11 +345,11 @@ export const CreateAgentSessionHttp = Layer.effect(
               );
             }).pipe(Effect.mapError(transport)),
           ),
-        delete: Effect.fn(`${TAG}.delete`)(function* (id) {
-          const sent = yield* client.call("DELETE", `sessions/${id}`);
-          if (sent.status === 404 || sent.status < 300) return;
-          return yield* failure(sent);
-        }),
+        delete: (id) =>
+          client.run(Sessions.deleteSession({ anthropicBeta: BETA, session_id: id })).pipe(
+            Effect.asVoid,
+            Effect.catchTag("NotFound", () => Effect.void),
+          ),
       };
       return session;
     }) as (runtime: Runtime) => Effect.Effect<AgentSessionClient>;

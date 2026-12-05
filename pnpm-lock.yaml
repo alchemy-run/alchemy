@@ -9480,6 +9480,9 @@ importers:
       '@alchemy.run/sql':
         specifier: workspace:*
         version: link:../sql
+      '@distilled.cloud/anthropic':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/anthropic
       '@distilled.cloud/aws':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/aws

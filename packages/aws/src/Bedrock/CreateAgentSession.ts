@@ -1,3 +1,4 @@
+import type { AnthropicOpError } from "@distilled.cloud/anthropic/Protocol";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
@@ -5,16 +6,19 @@ import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { Runtime } from "../BedrockAgentCore/Runtime.ts";
 
-/** A call to Claude Managed Agents on Amazon Bedrock failed. */
-export class ManagedAgentsError extends Data.TaggedError("ManagedAgentsError")<{
+/** A session's event stream could not be opened, or broke. */
+export class AgentSessionStreamError extends Data.TaggedError("AgentSessionStreamError")<{
   /** The HTTP status, or 0 when no response arrived. */
   readonly status: number;
-  /** The service's error type, such as `rate_limit_error`. */
-  readonly type: string;
   readonly message: string;
-  /** Whether the service says the same request can be sent again. */
-  readonly retryable: boolean;
 }> {}
+
+/**
+ * What a call to Claude Managed Agents on Amazon Bedrock fails with: the
+ * API's own typed errors (`NotFound`, `TooManyRequests`, `Forbidden`, …),
+ * or a broken event stream.
+ */
+export type ManagedAgentsError = AnthropicOpError | AgentSessionStreamError;
 
 /** What an agent's sessions run with. Each change makes a new version. */
 export interface ManagedAgent {
