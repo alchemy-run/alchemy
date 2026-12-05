@@ -12,6 +12,7 @@ import {
   createGatewayName,
   readAgentCoreTags,
   retryWhileConflict,
+  retryWhileRoleDenied,
   retryWhileValidation,
   syncAgentCoreTags,
   unredact,
@@ -68,6 +69,15 @@ export interface GatewayProps {
    * changed, and is left as it is when the prop is removed. In preview.
    */
   workloadIdentityTemplateArn?: string;
+  /**
+   * The `AWS.BedrockAgentCore.PolicyEngine` that decides which tool calls
+   * the gateway lets through. `LOG_ONLY` records each decision and blocks
+   * nothing; `ENFORCE` refuses every call no policy permits. The gateway's
+   * role needs `bedrock-agentcore:GetPolicyEngine`, `AuthorizeAction` and
+   * `PartiallyAuthorizeActions` on the engine and on the gateway. Removing
+   * the prop detaches the engine.
+   */
+  policyEngineConfiguration?: control.GatewayPolicyEngineConfiguration;
   /**
    * Set to `DEBUG` to surface detailed exception traces to callers.
    */
@@ -308,12 +318,17 @@ export const GatewayProvider = () =>
                 authorizerType,
                 authorizerConfiguration: props.authorizerConfiguration,
                 kmsKeyArn: props.kmsKeyArn,
+                policyEngineConfiguration: props.policyEngineConfiguration,
                 exceptionLevel: props.exceptionLevel,
                 workloadIdentityTemplateArn: props.workloadIdentityTemplateArn,
                 tags: desiredTags,
               })
               .pipe(
                 retryWhileValidation,
+                // With an engine, the service checks the role it was just given.
+                props.policyEngineConfiguration === undefined
+                  ? (self) => self
+                  : retryWhileRoleDenied,
                 Effect.catchTag("ConflictException", () => findByName(name)),
               );
             gateway =
@@ -350,7 +365,9 @@ export const GatewayProvider = () =>
               JSON.stringify(gateway.protocolConfiguration ?? null) !==
                 JSON.stringify(props.protocolConfiguration)) ||
             (props.workloadIdentityTemplateArn !== undefined &&
-              gateway.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn);
+              gateway.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn) ||
+            gateway.policyEngineConfiguration?.arn !== props.policyEngineConfiguration?.arn ||
+            gateway.policyEngineConfiguration?.mode !== props.policyEngineConfiguration?.mode;
           if (drifted) {
             yield* control
               .updateGateway({
@@ -363,11 +380,17 @@ export const GatewayProvider = () =>
                 authorizerType,
                 authorizerConfiguration: props.authorizerConfiguration,
                 kmsKeyArn: props.kmsKeyArn,
+                policyEngineConfiguration: props.policyEngineConfiguration,
                 exceptionLevel: props.exceptionLevel,
                 workloadIdentityTemplateArn:
                   props.workloadIdentityTemplateArn ?? gateway.workloadIdentityTemplateArn,
               })
-              .pipe(retryWhileConflict);
+              .pipe(
+                retryWhileConflict,
+                props.policyEngineConfiguration === undefined
+                  ? (self) => self
+                  : retryWhileRoleDenied,
+              );
             gateway = (yield* waitForSettled(gateway.gatewayId)) ?? gateway;
           }
 

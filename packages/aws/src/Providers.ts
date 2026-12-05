@@ -399,6 +399,8 @@ export const providers = () =>
         BedrockAgentCore.Memory,
         BedrockAgentCore.OAuth2CredentialProvider,
         BedrockAgentCore.PaymentManager,
+        BedrockAgentCore.Policy,
+        BedrockAgentCore.PolicyEngine,
         BedrockAgentCore.Runtime,
         BedrockAgentCore.WorkloadIdentity,
         BedrockDataAutomation.Blueprint,
@@ -1733,6 +1735,8 @@ export const providers = () =>
           BedrockAgentCore.GatewayTargetProvider(),
           BedrockAgentCore.HarnessProvider(),
           BedrockAgentCore.OAuth2CredentialProviderProvider(),
+          BedrockAgentCore.PolicyProvider(),
+          BedrockAgentCore.PolicyEngineProvider(),
           BedrockAgentCore.WorkloadIdentityProvider(),
           flociDual(BedrockAgentCore.Memory, () => BedrockAgentCore.MemoryProvider()),
           flociDual(BedrockAgentCore.PaymentManager, () =>

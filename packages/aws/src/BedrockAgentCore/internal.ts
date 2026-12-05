@@ -106,6 +106,19 @@ export const retryWhileConflict = <A, E extends { readonly _tag: string }, R>(
   });
 
 /**
+ * Bounded retry through `AccessDeniedException` where the service acts as
+ * a role the same deploy just granted: a role's new policy takes a moment
+ * to reach it (IAM eventual consistency).
+ */
+export const retryWhileRoleDenied = <A, E extends { readonly _tag: string }, R>(
+  self: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.retry(self, {
+    while: (e) => e._tag === "AccessDeniedException",
+    schedule: Schedule.max([Schedule.fixed("4 seconds"), Schedule.recurs(10)]),
+  });
+
+/**
  * Bounded retry through `ValidationException` during create — a freshly
  * created IAM role referenced by `roleArn` is not instantly assumable by the
  * AgentCore service principal (IAM eventual consistency).
