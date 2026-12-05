@@ -1129,7 +1129,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
 );
 
 it.effect(
-  "a rule that reads a view is proved through what the view folds",
+  "a rule that reads a view, or a projection a view feeds, is proved through what the view folds",
   () =>
     Effect.gen(function* () {
       const pantry = (model: Model.Any, api: Api.Any, depth: number) =>
@@ -1166,6 +1166,17 @@ it.effect(
         "FillTin",
         "EmptyTin",
       ]);
+      // A projection that reads a view is given what the view emits. A view that says so
+      // each time a label is written feeds a slip for each: proved through the view's
+      // `emit`. One that says nothing of an emptying leaves the slips short.
+      expect(standings(yield* pantry(Pantries.Noted, Pantries.NotedApi, 1))).toEqual({
+        ASlipForEveryChange: "proved",
+      });
+      expect(standings(yield* pantry(Pantries.Unnoted, Pantries.UnnotedApi, 1))).toEqual({
+        ASlipForEveryChange: "checked",
+      });
+      const unnoted = yield* pantry(Pantries.Unnoted, Pantries.UnnotedApi, 3);
+      expect(steps(unnoted, "ASlipForEveryChange")).toEqual(["ShelveTin", "FillTin", "EmptyTin"]);
     }),
   60_000,
 );

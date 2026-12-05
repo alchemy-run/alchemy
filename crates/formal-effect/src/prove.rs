@@ -82,6 +82,19 @@ struct Row {
     after: S,
 }
 
+/// What a step comes to in the views and the projections that are built from it.
+#[derive(Clone, Default)]
+struct Folded {
+    rows: Vec<Row>,
+    /// The views the step is not followed through, by their place among the model's.
+    left: Vec<usize>,
+    /// Each row the step gave a projection that is not read off its instances, by the
+    /// projection's place among the model's.
+    given: Vec<(usize, S)>,
+    /// The projections the step is not followed into.
+    lost: Vec<usize>,
+}
+
 /// What the items of a list a step does not reach are.
 #[derive(Clone)]
 enum Other {
@@ -309,8 +322,8 @@ struct Run<'m> {
     loose: bool,
     /// The class of the rejection a handler last failed with.
     rejected: Option<Sym>,
-    /// The rows of the views a step is on, and the views that are left out of it.
-    rows: Option<(Vec<Row>, Vec<usize>)>,
+    /// The rows of the views a step is on, and what the step gave each projection.
+    rows: Option<Folded>,
     /// The model a rule is being given is the one after the step.
     late: bool,
     /// What every other item of a list is, by the name of the part: an instance of an
@@ -2821,7 +2834,36 @@ impl Run<'_> {
         // What each view holds: a row for each key the step is on, as it was before or as
         // it is after, and every other row a part that is not known. A view the step is not
         // followed through is left out, and a rule that reads it is not proved.
-        if let Some((rows, left)) = self.rows.clone() {
+        if let Some(Folded {
+            rows,
+            left,
+            given,
+            lost,
+        }) = self.rows.clone()
+        {
+            // What a projection that is not read off its instances was given: a row for
+            // each event the step sent it, and every row given before a part that is not known.
+            for (place, projection) in model.projections.iter().enumerate() {
+                if projection.plain || lost.contains(&place) {
+                    continue;
+                }
+                let name = names.text(projection.name).to_string();
+                let items = match self.late {
+                    true => given
+                        .iter()
+                        .filter(|(of, _)| *of == place)
+                        .map(|(_, row)| row.clone())
+                        .collect(),
+                    false => Vec::new(),
+                };
+                fields.push((
+                    projection.name,
+                    S::List(Arc::new(SList {
+                        items,
+                        rests: parts.iter().map(|part| format!("{name} rows{part}")).collect(),
+                    })),
+                ));
+            }
             for (place, view) in model.views.iter().enumerate() {
                 if left.contains(&place) {
                     continue;
@@ -2993,12 +3035,14 @@ impl Run<'_> {
     /// instance in hand, which holds anything before the step where the instance had
     /// recorded: a key nothing was folded into holds what a key starts with. `spared` is an
     /// aggregate whose events were changed: a view that folds it is left out.
-    fn rowed(&mut self, hand: &[InHand], spared: Option<Sym>) -> P<(Vec<Row>, Vec<usize>)> {
+    fn rowed(&mut self, hand: &[InHand], spared: Option<Sym>) -> P<Folded> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
         let mut rows = Vec::new();
         let mut left = Vec::new();
+        // What each view emitted: the view, its key, the event, and what the key held then.
+        let mut emitted: Vec<(usize, S, S, S)> = Vec::new();
         for (place, view) in model.views.iter().enumerate() {
             let Some(keyed) = followed(model, view) else {
                 left.push(place);
@@ -3011,6 +3055,7 @@ impl Run<'_> {
             let state_type = view.state.as_ref().ok_or(No::Unproved)?;
             let start = S::Val(view.initial.clone());
             let mut mine: Vec<Row> = Vec::new();
+            let mut sent: Vec<(usize, S, S, S)> = Vec::new();
             if let Keyed::One(key) = &keyed {
                 let held = self.any(state_type, "row", true)?;
                 mine.push(Row {
@@ -3057,6 +3102,13 @@ impl Run<'_> {
                             .cloned()
                     };
                     let Some(evolve) = pick(&view.evolve) else {
+                        // What it emits of an event it does not fold is not followed.
+                        if pick(&view.emit).is_some()
+                            || view.declared.as_ref().is_some_and(|tags| tags.contains(&tag))
+                        {
+                            lost = true;
+                            break 'hand;
+                        }
                         continue;
                     };
                     let at = self.name("at");
@@ -3120,32 +3172,205 @@ impl Run<'_> {
                         })),
                         None => key.clone(),
                     };
+                    let around = vec![
+                        (names.met("key"), keyed),
+                        (names.met("source"), source.clone()),
+                        (names.met("state"), S::Val(Value::Undef)),
+                        (names.met("envelope"), envelope),
+                        (names.met("at"), at),
+                    ];
                     let context = S::Obj(Arc::new(SObj {
                         class: None,
-                        fields: vec![
-                            (names.met("key"), keyed),
-                            (names.met("source"), source.clone()),
-                            (names.met("state"), S::Val(Value::Undef)),
-                            (names.met("envelope"), envelope),
-                            (names.met("at"), at),
-                        ],
+                        fields: around.clone(),
                     }));
                     let held = mine[row].after.clone();
-                    let made = self.call(&S::Val(evolve), vec![held, event.clone(), context], 0)?;
+                    let made = self.call(&S::Val(evolve), vec![held.clone(), event.clone(), context], 0)?;
                     // A key given nothing back is no longer held: it holds what one starts with.
-                    mine[row].after = match made {
-                        S::Val(Value::Null | Value::Undef) => start.clone(),
-                        made => made,
+                    let (after, now) = match made {
+                        S::Val(Value::Null | Value::Undef) => (start.clone(), S::Val(Value::Null)),
+                        made => (made.clone(), made),
                     };
+                    mine[row].after = after;
+                    // What it emits: each event it folds, where it declares none of its own.
+                    let out: Vec<S> = match (&view.declared, pick(&view.emit)) {
+                        (None, _) => vec![event.clone()],
+                        (Some(_), Some(emit)) => {
+                            let mut fields = around;
+                            fields.push((names.met("before"), held));
+                            fields.push((names.met("after"), now.clone()));
+                            let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                            match self.call(&S::Val(emit), vec![event.clone(), given], 0)? {
+                                S::Arr(several) => several.to_vec(),
+                                S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
+                                one => vec![one],
+                            }
+                        }
+                        (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
+                        (Some(_), None) => Vec::new(),
+                    };
+                    for out in out {
+                        match out {
+                            S::Val(Value::Undef) => {}
+                            out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
+                                sent.push((place, key.clone(), out, now.clone()));
+                            }
+                            _ => {
+                                lost = true;
+                                break 'hand;
+                            }
+                        }
+                    }
                 }
             }
             if lost {
                 left.push(place);
             } else {
                 rows.extend(mine);
+                emitted.extend(sent);
             }
         }
-        Ok((rows, left))
+        // What each projection that is not read off its instances is given: each event of an
+        // aggregate it reads, and each a view it reads emits, under the key it sends it to.
+        let mut given: Vec<(usize, S)> = Vec::new();
+        let mut lost: Vec<usize> = Vec::new();
+        for (place, projection) in model.projections.iter().enumerate() {
+            if projection.plain {
+                continue;
+            }
+            let reads_left = projection.from.iter().any(|from| {
+                model
+                    .views
+                    .iter()
+                    .position(|view| view.name == *from)
+                    .is_some_and(|view| left.contains(&view))
+            });
+            let routes = projection
+                .key_of
+                .fields
+                .iter()
+                .any(|(_, to)| matches!(to, Value::Obj(_)));
+            if reads_left || routes || spared.is_some_and(|of| projection.from.contains(&of)) {
+                lost.push(place);
+                continue;
+            }
+            // Each thing it could be given: where it came from, the instance or key it came
+            // from, the event, and what was held.
+            let mut inputs: Vec<(Sym, S, S, S)> = Vec::new();
+            for (of, id, state, _, recorded) in hand {
+                if state.is_none() || !projection.from.contains(of) {
+                    continue;
+                }
+                let source = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (names.met("aggregate"), S::Val(Value::str(names.text(*of)))),
+                        (program.id, id.clone()),
+                    ],
+                }));
+                for event in recorded {
+                    inputs.push((*of, source.clone(), event.clone(), S::Val(Value::Undef)));
+                }
+            }
+            for (view, key, event, held) in &emitted {
+                let view = &model.views[*view];
+                if !projection.from.contains(&view.name) {
+                    continue;
+                }
+                let source = match view.key {
+                    Some(of) => S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("aggregate"), S::Val(Value::str(names.text(of)))),
+                            (program.id, key.clone()),
+                        ],
+                    })),
+                    None => key.clone(),
+                };
+                inputs.push((view.name, source, event.clone(), held.clone()));
+            }
+            let mut mine: Vec<(usize, S)> = Vec::new();
+            let mut followed = true;
+            for (origin, source, event, held) in inputs {
+                let class = match &event {
+                    S::Obj(obj) => obj.class,
+                    S::Val(Value::Obj(obj)) => obj.class,
+                    _ => None,
+                };
+                if !class.is_some_and(|class| projection.on.contains(&class)) {
+                    continue;
+                }
+                let tag = match self.member(&event, program.tag)? {
+                    S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                    _ => return Err(No::Unproved),
+                };
+                let own = match &source {
+                    S::Obj(_) => self.member(&source, program.id)?,
+                    other => other.clone(),
+                };
+                let to = projection
+                    .key_of
+                    .get(tag)
+                    .or_else(|| projection.key_of.get(origin))
+                    .filter(|to| !matches!(to, Value::Undef))
+                    .cloned();
+                let key = match to {
+                    Some(to) => {
+                        let at = self.name("at");
+                        self.declared.push(format!("(declare-const {at} Int)"));
+                        let routing = S::Obj(Arc::new(SObj {
+                            class: None,
+                            fields: vec![
+                                (names.met("event"), event.clone()),
+                                (names.met("source"), source.clone()),
+                                (names.met("state"), held.clone()),
+                                (
+                                    names.met("envelope"),
+                                    S::Obj(Arc::new(SObj {
+                                        class: None,
+                                        fields: vec![
+                                            (program.id, own.clone()),
+                                            (names.met("at"), S::Num(at, true)),
+                                        ],
+                                    })),
+                                ),
+                            ],
+                        }));
+                        match self.call(&S::Val(to), vec![routing], 0)? {
+                            made @ (S::Str(_) | S::Val(Value::Str(_))) => made,
+                            made @ (S::Obj(_) | S::Val(Value::Obj(_))) => self.member(&made, program.id)?,
+                            _ => {
+                                followed = false;
+                                break;
+                            }
+                        }
+                    }
+                    None if projection.own.contains(&origin) => own,
+                    None => continue,
+                };
+                mine.push((
+                    place,
+                    S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (program.id, key),
+                            (names.met("event"), event),
+                            (names.met("state"), held),
+                        ],
+                    })),
+                ));
+            }
+            if followed {
+                given.extend(mine);
+            } else {
+                lost.push(place);
+            }
+        }
+        Ok(Folded {
+            rows,
+            left,
+            given,
+            lost,
+        })
     }
 
     /// A rule asked of a model nothing has recorded in, with a key of each view that is not
@@ -3168,13 +3393,7 @@ impl Run<'_> {
             }))
         };
         let mut fields: Vec<(Sym, S)> = model.aggregates.iter().map(|one| (one.name, empty())).collect();
-        fields.extend(
-            model
-                .projections
-                .iter()
-                .filter(|one| one.plain)
-                .map(|one| (one.name, empty())),
-        );
+        fields.extend(model.projections.iter().map(|one| (one.name, empty())));
         let mut apart: Vec<String> = Vec::new();
         for view in &model.views {
             let row = |key: S| {

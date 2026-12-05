@@ -1,4 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 const Count = Schema.Int.check(Schema.isGreaterThan(0));
@@ -156,6 +157,97 @@ export class Smudged extends Domain.Model("Smudged", {
 
 export class SmudgedApi extends Domain.Api("SmudgedApi", {
   model: Smudged,
+  commands: ["ShelveTin", "FillTin", "EmptyTin"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+export class LabelChanged extends Domain.Event("LabelChanged", { amount: Schema.Int }) {}
+
+/** A label that says so each time it is written. */
+export class Notes extends Domain.View("Notes", {
+  from: [Tin],
+  key: Tin,
+  state: Schema.Struct({ amount: Schema.Int }),
+  initial: { amount: 0 },
+  evolve: {
+    TinFilled: (label, event) => ({ amount: label.amount + event.amount }),
+    TinEmptied: (label, event) => ({ amount: label.amount - event.amount }),
+  },
+  events: [LabelChanged],
+  emit: {
+    TinFilled: (_, { after }) => (after ? new LabelChanged({ amount: after.amount }) : undefined),
+    TinEmptied: (_, { after }) => (after ? new LabelChanged({ amount: after.amount }) : undefined),
+  },
+}) {}
+
+/** A slip for each time a label was written, kept outside the model: it reads the view. */
+export class Slips extends Domain.Projection("Slips", {
+  from: [Notes],
+  key: Tin,
+  on: [LabelChanged],
+}) {}
+
+export const SlipsLive = Slips.toLayer(Effect.succeed(() => Effect.void));
+
+const changes = (tin: { readonly events: ReadonlyArray<{ readonly _tag: string }> }) =>
+  tin.events.filter((event) => event._tag === "TinFilled" || event._tag === "TinEmptied");
+
+/** A pantry whose labels are written down: there is a slip for every fill and every emptying. */
+export class Noted extends Domain.Model("Noted", {
+  aggregates: [Tin],
+  views: [Notes],
+  projections: [Slips],
+  invariants: {
+    ASlipForEveryChange: (m) => m.Slips.length === m.Tin.flatMap(changes).length,
+  },
+}) {}
+
+export class NotedApi extends Domain.Api("NotedApi", {
+  model: Noted,
+  commands: ["ShelveTin", "FillTin", "EmptyTin"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+/** A label that says so only when its tin is filled. */
+export class Mute extends Domain.View("Mute", {
+  from: [Tin],
+  key: Tin,
+  state: Schema.Struct({ amount: Schema.Int }),
+  initial: { amount: 0 },
+  evolve: {
+    TinFilled: (label, event) => ({ amount: label.amount + event.amount }),
+    TinEmptied: (label, event) => ({ amount: label.amount - event.amount }),
+  },
+  events: [LabelChanged],
+  emit: {
+    TinFilled: (_, { after }) => (after ? new LabelChanged({ amount: after.amount }) : undefined),
+  },
+}) {}
+
+export class Stubs extends Domain.Projection("Stubs", {
+  from: [Mute],
+  key: Tin,
+  on: [LabelChanged],
+}) {}
+
+export const StubsLive = Stubs.toLayer(Effect.succeed(() => Effect.void));
+
+/** The same, with no slip for an emptying. */
+export class Unnoted extends Domain.Model("Unnoted", {
+  aggregates: [Tin],
+  views: [Mute],
+  projections: [Stubs],
+  invariants: {
+    ASlipForEveryChange: (m) => m.Stubs.length === m.Tin.flatMap(changes).length,
+  },
+}) {}
+
+export class UnnotedApi extends Domain.Api("UnnotedApi", {
+  model: Unnoted,
   commands: ["ShelveTin", "FillTin", "EmptyTin"],
   views: [],
   streams: [],
