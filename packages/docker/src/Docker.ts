@@ -25,8 +25,8 @@ export interface RegistryCredentials {
   server: string;
   /** Registry authentication username. */
   username: string;
-  /** Registry password or access token. */
-  password: string | Redacted.Redacted<string>;
+  /** Registry password or access token. Use `Redacted.make(...)` or `Config.Redacted(...)`. */
+  password: Redacted.Redacted<string>;
 }
 
 const RegistryAuth = Schema.String.pipe(
@@ -815,10 +815,9 @@ const makeDocker = (options: DockerOptions) =>
             }),
           ),
           Effect.map((current) => {
-            const password = Redacted.isRedacted(credentials.password)
-              ? Redacted.value(credentials.password)
-              : credentials.password;
-            const auth = Base64.encode(`${credentials.username}:${password}`);
+            const auth = Base64.encode(
+              `${credentials.username}:${Redacted.value(credentials.password)}`,
+            );
             // Preserve Docker's file/helper fallback, contexts, and builders.
             return {
               DOCKER_AUTH_CONFIG: JSON.stringify({
@@ -918,10 +917,9 @@ const makeDocker = (options: DockerOptions) =>
         }
       }
       const config = yield* Effect.sync(() => {
-        const password = Redacted.isRedacted(credentials.password)
-          ? Redacted.value(credentials.password)
-          : credentials.password;
-        const auth = Buffer.from(`${credentials.username}:${password}`).toString("base64");
+        const auth = Buffer.from(
+          `${credentials.username}:${Redacted.value(credentials.password)}`,
+        ).toString("base64");
         return JSON.stringify({ auths: { [credentials.server]: { auth } } });
       });
       yield* fs.writeFileString(path.join(dir, "config.json"), config);
