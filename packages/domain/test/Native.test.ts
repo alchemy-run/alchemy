@@ -30,9 +30,9 @@ import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Generous, Safe, SafeApi } from "./fixtures/Safe.model.ts";
 import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
+import { RaisingApi, Slips, SlipsApi } from "./fixtures/Slips.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
 import { Burgled, BurgledApi, Strongroom, StrongroomApi } from "./fixtures/Strongroom.model.ts";
-import { RaisingApi, Tally, TallyApi } from "./fixtures/Tally.model.ts";
 import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
 import { Theatre, TheatreApi } from "./fixtures/Usher.model.ts";
 import {
@@ -1114,8 +1114,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const tally = (api: Api.Any, depth: number, proofs: boolean) =>
-        Native.check(Tally, {
-          source: new URL("./fixtures/Tally.model.ts", import.meta.url),
+        Native.check(Slips, {
+          source: new URL("./fixtures/Slips.model.ts", import.meta.url),
           apis: [api],
           depth,
           proofs,
@@ -1124,7 +1124,7 @@ it.effect(
       // No one command keeps it: the draw adds to one side and the payment to the other. A
       // slip asked, its draw and its payment are one step, since nothing a caller can send
       // changes a slip between them.
-      expect(yield* tally(TallyApi, 1, true)).toEqual({ PaidIsWhatWasDrawn: "proved" });
+      expect(yield* tally(SlipsApi, 1, true)).toEqual({ PaidIsWhatWasDrawn: "proved" });
       // Where a caller can raise what a slip asks between the draw and the payment, the slip
       // is paid more than was drawn: no proof is had, and a search finds it.
       expect(yield* tally(RaisingApi, 1, true)).toEqual({ PaidIsWhatWasDrawn: "checked" });
