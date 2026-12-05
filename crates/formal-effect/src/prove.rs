@@ -171,6 +171,19 @@ fn followed(model: &Model, view: &crate::model::View) -> Option<Keyed> {
     Some(Keyed::Each)
 }
 
+/// One thing a reaction did: a command sent, taken or refused with the rejection at this
+/// place among those it can be refused with, or a saga started under a key.
+enum Trailed {
+    Send(Sym, S, u32),
+    Start(Sym, S, S),
+    /// A saga's run given something under a name.
+    Signal(Sym, S, Arc<str>, S),
+    /// A saga waited under a name, and was given this.
+    Await(Arc<str>, Arc<str>),
+    /// A command sent some time from now.
+    Later(Sym, S),
+}
+
 /// What a saga's run registered to do when it ends.
 #[derive(Clone)]
 enum Final {
@@ -191,6 +204,8 @@ enum Awaits {
     Given(Arc<str>, S),
     /// Each way in turn: it waits for ever, or it is given some text.
     Either,
+    /// Each way in turn: it is given one of these. That it was is said in what it did.
+    Each(Vec<Arc<str>>),
 }
 
 /// A step an effect is piped through.
@@ -331,6 +346,15 @@ struct Run<'m> {
     others: Vec<(String, Other)>,
     /// One item that stands for every other of a list: none where there can be no other.
     generic: Vec<(String, Option<S>)>,
+    /// What was made of the items of a list that are known, beside each part that is not:
+    /// the part's name, and what the known items came to. Kept only where asked for.
+    noted: Option<Vec<(String, S)>>,
+    /// A reaction may read views: each key it has read, by view. What it reads of one is a
+    /// state named by its place here.
+    reading: Option<Vec<(Sym, Arc<str>)>>,
+    /// What a reaction did, in order: each command it sent with how that ended, and each
+    /// saga it started.
+    trail: Vec<Trailed>,
     /// A saga's body is being run: what it registered to do when it ends, in order.
     finals: Option<Vec<Final>>,
     /// What a saga is given where it waits.
@@ -855,6 +879,27 @@ impl<'m> Run<'m> {
                             let given = args.into_iter().next().ok_or(No::Unproved)?;
                             self.member(&given, self.program.names.met("execute"))
                         }
+                        // `Option.getOrUndefined(read)`: what was read, where anything was.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && matches!(
+                                    self.program.names.text(*member),
+                                    "getOrUndefined" | "getOrNull"
+                                ) =>
+                        {
+                            let nothing = match self.program.names.text(*member) {
+                                "getOrNull" => Value::Null,
+                                _ => Value::Undef,
+                            };
+                            let given = args.into_iter().next().ok_or(No::Unproved)?;
+                            match self.member(&given, self.program.tag)? {
+                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
+                                    self.member(&given, self.program.names.met("value"))
+                                }
+                                S::Val(Value::Str(tag)) if &*tag == "None" => Ok(S::Val(nothing)),
+                                _ => Err(No::Unproved),
+                            }
+                        }
                         // `Workflow.addFinalizer(run)`: run when the saga ends.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Workflow"
@@ -1105,9 +1150,60 @@ impl<'m> Run<'m> {
                 Lib::Effect(Effect::Finalizer(run)) => self.effect(&SEff::Finalizer(S::Val(run.clone()))),
                 Lib::Effect(Effect::Activity(_, execute)) => self.perform(S::Val(execute.clone())),
                 Lib::Effect(Effect::Await(name)) => self.awaited(name),
+                Lib::Effect(Effect::Read(view, key)) => self.read_row(*view, key),
+                // Piped through steps that change nothing here, it is what it was.
+                Lib::Effect(Effect::Piped { base, ops })
+                    if ops.iter().all(|op| matches!(&**op, Lib::Op(Op::Same))) =>
+                {
+                    self.perform(S::Val(base.clone()))
+                }
                 _ => Err(No::Unproved),
             },
             _ => Err(No::Unproved),
+        }
+    }
+
+    /// What a view holds under a key, read by a reaction before it sends anything: a state
+    /// that stands for any, or nothing, each a way of its own.
+    fn read_row(&mut self, view: Sym, key: &Value) -> P<S> {
+        let program = self.program;
+        let model = self.model;
+        if !self.trail.is_empty() {
+            return Err(No::Unproved);
+        }
+        let Value::Str(key) = key else {
+            return Err(No::Unproved);
+        };
+        let state_type = model
+            .views
+            .iter()
+            .find(|one| one.name == view)
+            .and_then(|one| one.state.as_ref())
+            .ok_or(No::Unproved)?;
+        let reads = self.reading.as_mut().ok_or(No::Unproved)?;
+        let at = match reads.iter().position(|(of, under)| *of == view && under == key) {
+            Some(at) => at,
+            None => {
+                reads.push((view, key.clone()));
+                reads.len() - 1
+            }
+        };
+        let st = format!("rd{at}");
+        let tagged = |tag: &str, value: Option<S>| {
+            let mut fields = vec![(program.tag, S::Val(Value::str(tag)))];
+            if let Some(value) = value {
+                fields.push((program.names.met("value"), value));
+            }
+            S::Obj(Arc::new(SObj { class: None, fields }))
+        };
+        if self.choose(2) == 0 {
+            self.path.push(format!("{st}.live"));
+            let (state, kinds) = self.stated_as(state_type, &st)?;
+            self.path.extend(kinds);
+            Ok(tagged("Some", Some(state)))
+        } else {
+            self.path.push(format!("(not {st}.live)"));
+            Ok(tagged("None", None))
         }
     }
 
@@ -1136,6 +1232,14 @@ impl<'m> Run<'m> {
                 let given = self.name("given");
                 self.declared.push(format!("(declare-const {given} String)"));
                 S::Str(given)
+            }
+            Awaits::Each(values) => {
+                if values.is_empty() {
+                    return Err(No::Unproved);
+                }
+                let value = values[self.choose(values.len() as u32) as usize].clone();
+                self.trail.push(Trailed::Await(name.clone(), value.clone()));
+                S::Val(Value::Str(value))
             }
         };
         self.given_waits.push((name.clone(), value.clone()));
@@ -1244,6 +1348,7 @@ impl<'m> Run<'m> {
                     return Err(No::Unproved);
                 }
                 self.started.push((*saga, key.clone(), input.clone()));
+                self.trail.push(Trailed::Start(*saga, key.clone(), input.clone()));
                 Ok(S::Val(Value::Undef))
             }
             SEff::Finalizer(run) => {
@@ -1261,6 +1366,8 @@ impl<'m> Run<'m> {
                 }
                 self.signals
                     .push((*saga, key.clone(), name.clone(), value.clone()));
+                self.trail
+                    .push(Trailed::Signal(*saga, key.clone(), name.clone(), value.clone()));
                 Ok(S::Val(Value::Undef))
             }
             // In a step whose commands land apart, one sent later lands as any other does:
@@ -1276,6 +1383,7 @@ impl<'m> Run<'m> {
                     return Err(No::Unproved);
                 }
                 self.scheduled.push((*aggregate, command.clone()));
+                self.trail.push(Trailed::Later(*aggregate, command.clone()));
                 Ok(S::Val(Value::Undef))
             }
             SEff::Send(aggregate, command) if self.chain.is_some() => {
@@ -1311,7 +1419,10 @@ impl<'m> Run<'m> {
                 if let Some(declared) = declared {
                     rejections.retain(|one| declared.contains(one));
                 }
-                match self.choose(rejections.len() as u32 + 1) as usize {
+                let picked = self.choose(rejections.len() as u32 + 1);
+                self.trail
+                    .push(Trailed::Send(*aggregate, command.clone(), picked));
+                match picked as usize {
                     0 => Ok(S::Val(Value::Undef)),
                     refused => Err(No::Refused(rejections[refused - 1])),
                 }
@@ -1656,7 +1767,14 @@ impl<'m> Run<'m> {
                             ))));
                         }
                     }
-                    if matches!(object, S::Eff(_)) && self.program.names.text(*name) == "pipe" {
+                    // An effect piped through steps: one a reaction makes, or one made of values
+                    // known whole.
+                    let effect = match &object {
+                        S::Eff(_) => true,
+                        S::Val(Value::Lib(inner)) => matches!(&**inner, Lib::Effect(_)),
+                        _ => false,
+                    };
+                    if effect && self.program.names.text(*name) == "pipe" {
                         return Ok(S::Eff(Arc::new(SEff::Piped(object, values))));
                     }
                     let callee = self.member(&object, *name)?;
@@ -2563,6 +2681,12 @@ impl Run<'_> {
     fn length(&mut self, list: &SList) -> P<S> {
         let mut terms = vec![format!("{}", list.items.len())];
         for rest in &list.rests {
+            if let Some(noted) = self.noted.as_mut() {
+                noted.push((
+                    format!("count {rest}"),
+                    S::Val(Value::Num(list.items.len() as f64)),
+                ));
+            }
             terms.push(self.taken("count", rest, "Int"));
         }
         Ok(match terms.len() {
@@ -2681,15 +2805,37 @@ impl Run<'_> {
                     _ => {
                         let every = method == "every";
                         let mut terms = Vec::new();
+                        let mut settled = None;
                         for item in &list.items {
                             let held = self.call(&function, vec![item.clone()], line)?;
                             match self.truth(&held) {
                                 Truth::Known(known) if known == every => {}
                                 // One that settles it: false of one is false of every, and
                                 // true of one is true of some.
-                                Truth::Known(known) => return Ok(S::Val(Value::Bool(known))),
+                                Truth::Known(known) => {
+                                    settled = Some(known);
+                                    break;
+                                }
                                 Truth::Term(term) => terms.push(term),
                             }
+                        }
+                        if let Some(noted) = self.noted.as_mut() {
+                            let known = match (settled, terms.len()) {
+                                (Some(known), _) => S::Val(Value::Bool(known)),
+                                (None, 0) => S::Val(Value::Bool(every)),
+                                (None, 1) => S::Bool(terms[0].clone()),
+                                (None, _) => S::Bool(format!(
+                                    "({} {})",
+                                    if every { "and" } else { "or" },
+                                    terms.join(" ")
+                                )),
+                            };
+                            for rest in &rests {
+                                noted.push((format!("holds {rest}"), known.clone()));
+                            }
+                        }
+                        if let Some(known) = settled {
+                            return Ok(S::Val(Value::Bool(known)));
                         }
                         for rest in &rests {
                             terms.push(self.taken("holds", rest, "Bool"));
@@ -2751,6 +2897,17 @@ impl Run<'_> {
                 let mut sum = args.remove(0);
                 for item in &list.items {
                     sum = self.binary(Binary::Add, sum, item.clone())?;
+                }
+                if self.noted.is_some() && !list.rests.is_empty() {
+                    let mut known = S::Val(Value::Num(0.0));
+                    for item in &list.items {
+                        known = self.binary(Binary::Add, known, item.clone())?;
+                    }
+                    for rest in &list.rests {
+                        if let Some(noted) = self.noted.as_mut() {
+                            noted.push((format!("sum {rest}"), known.clone()));
+                        }
+                    }
                 }
                 for rest in &list.rests {
                     let fresh = !self
@@ -7398,6 +7555,9 @@ fn every(
         chain: None,
         loose: false,
         rejected: None,
+        noted: None,
+        reading: None,
+        trail: Vec::new(),
         rows: None,
         late: false,
         others: Vec::new(),
@@ -7428,6 +7588,9 @@ fn every(
         run.chain = None;
         run.loose = false;
         run.rejected = None;
+        run.noted = None;
+        run.reading = None;
+        run.trail.clear();
         run.rows = None;
         run.late = false;
         run.others.clear();
@@ -7575,6 +7738,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         chain: None,
         loose: false,
         rejected: None,
+        noted: None,
+        reading: None,
+        trail: Vec::new(),
         rows: None,
         late: false,
         others: Vec::new(),
@@ -8581,22 +8747,41 @@ pub fn folds(
     Ok(made)
 }
 
+/// What a rule of the model comes to on one way through it.
+pub struct Said {
+    pub guard: Vec<String>,
+    pub holds: String,
+    /// Each thing it took of what an instance recorded, or of what a projection was given:
+    /// the name the terms know it by, and what it is.
+    pub taken: Vec<(String, String)>,
+    /// What the events and rows it was given came to, beside each such thing.
+    pub known: Vec<(String, String)>,
+}
+
 /// What a rule of the model comes to where exactly these instances and view keys are
 /// there, on every way through it: each is an aggregate or a view, an id, and the name its
 /// state goes by in the terms. `lists` is every aggregate and view the model is given with.
+/// What each instance recorded is a part that is not known, and so is what each projection
+/// was given: a rule that counts or adds over them takes each as a name. `recorded` is what
+/// one of the instances has just recorded, known whole: what the rule makes of that is said
+/// beside each name.
 pub fn said(
     model: &Model,
     rule: &Value,
     lists: &[Sym],
     there: &[(Sym, Arc<str>, String)],
-) -> Result<Vec<Holds>, ()> {
+    recorded: Option<(usize, &[Value])>,
+) -> Result<Vec<Said>, ()> {
     let program = &model.program;
+    let names = &program.names;
     let mut made = Vec::new();
     let mut unused = Vec::new();
     ways(model, &Given::default(), &mut unused, |run, _| {
+        run.loose = true;
+        run.noted = Some(Vec::new());
         let mut guard: Vec<String> = Vec::new();
         let mut fields: Vec<(Sym, Vec<S>)> = lists.iter().map(|name| (*name, Vec::new())).collect();
-        for (of, id, st) in there {
+        for (slot, (of, id, st)) in there.iter().enumerate() {
             let state_type = model
                 .aggregates
                 .iter()
@@ -8612,18 +8797,19 @@ pub fn said(
                 .ok_or(No::Unproved)?;
             let (state, kinds) = run.stated_as(state_type, st)?;
             guard.extend(kinds);
-            // What it recorded is not something the terms can say: a rule that reads it
-            // comes to something not known, and is left out below.
             let events = S::List(Arc::new(SList {
-                items: Vec::new(),
+                items: match recorded {
+                    Some((acting, events)) if acting == slot => events.iter().cloned().map(S::Val).collect(),
+                    _ => Vec::new(),
+                },
                 rests: vec![format!("{st} events")],
             }));
             let item = S::Obj(Arc::new(SObj {
                 class: None,
                 fields: vec![
                     (program.id, S::Val(Value::Str(id.clone()))),
-                    (program.names.met("state"), state),
-                    (program.names.met("events"), events),
+                    (names.met("state"), state),
+                    (names.met("events"), events),
                 ],
             }));
             match fields.iter_mut().find(|(name, _)| name == of) {
@@ -8631,35 +8817,331 @@ pub fn said(
                 None => return Err(No::Unproved),
             }
         }
+        let mut lists: Vec<(Sym, S)> = fields
+            .into_iter()
+            .map(|(name, items)| {
+                (
+                    name,
+                    S::List(Arc::new(SList {
+                        items,
+                        rests: Vec::new(),
+                    })),
+                )
+            })
+            .collect();
+        // What a projection read off its instances was given: a row for each event.
+        for projection in model.projections.iter().filter(|one| one.plain) {
+            let mut items = Vec::new();
+            if let Some((acting, events)) = recorded {
+                let (of, id, _) = &there[acting];
+                if projection.from.contains(of) {
+                    for event in events {
+                        let class = match event {
+                            Value::Obj(obj) => obj.class,
+                            _ => None,
+                        };
+                        if class.is_some_and(|class| projection.on.contains(&class)) {
+                            items.push(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (program.id, S::Val(Value::Str(id.clone()))),
+                                    (names.met("event"), S::Val(event.clone())),
+                                ],
+                            })));
+                        }
+                    }
+                }
+            }
+            lists.push((
+                projection.name,
+                S::List(Arc::new(SList {
+                    items,
+                    rests: vec![format!("{} rows", names.text(projection.name))],
+                })),
+            ));
+        }
+        // What any other projection was given: a row for each event an aggregate it reads
+        // records, and each a view it reads emits. What an instance has just recorded is
+        // folded through the views to say which rows that gave.
+        let mut given: Option<Folded> = None;
+        if let Some((acting, events)) = recorded {
+            let (of, id, st) = &there[acting];
+            let state_type = model
+                .aggregates
+                .iter()
+                .find(|one| one.name == *of)
+                .and_then(|one| one.state.as_ref())
+                .ok_or(No::Unproved)?;
+            let (state, _) = run.stated_as(state_type, st)?;
+            let hand = [(
+                *of,
+                S::Val(Value::Str(id.clone())),
+                Some(state),
+                true,
+                events.iter().cloned().map(S::Val).collect::<Vec<S>>(),
+            )];
+            given = Some(run.rowed(&hand, None)?);
+        }
+        for (place, projection) in model.projections.iter().enumerate() {
+            if projection.plain || given.as_ref().is_some_and(|given| given.lost.contains(&place)) {
+                continue;
+            }
+            let items = match &given {
+                Some(given) => given
+                    .given
+                    .iter()
+                    .filter(|(of, _)| *of == place)
+                    .map(|(_, row)| row.clone())
+                    .collect(),
+                None => Vec::new(),
+            };
+            lists.push((
+                projection.name,
+                S::List(Arc::new(SList {
+                    items,
+                    rests: vec![format!("{} rows", names.text(projection.name))],
+                })),
+            ));
+        }
+        // A view or a projection that is not written out is a part nothing is known of: a
+        // rule that takes anything of it is left out below.
+        let unwritten = model
+            .views
+            .iter()
+            .map(|one| one.name)
+            .chain(model.projections.iter().map(|one| one.name))
+            .filter(|name| !lists.iter().any(|(known, _)| known == name))
+            .collect::<Vec<Sym>>();
+        for name in unwritten {
+            lists.push((
+                name,
+                S::List(Arc::new(SList {
+                    items: Vec::new(),
+                    rests: vec!["!unwritten".to_string()],
+                })),
+            ));
+        }
         let world = S::Obj(Arc::new(SObj {
             class: None,
-            fields: fields
-                .into_iter()
-                .map(|(name, items)| {
-                    (
-                        name,
-                        S::List(Arc::new(SList {
-                            items,
-                            rests: Vec::new(),
-                        })),
-                    )
-                })
-                .collect(),
+            fields: lists,
         }));
         let held = run.held(rule, vec![world])?;
-        // Anything it took that is no state of these is not something this writes out.
-        if !run.declared.is_empty() {
+        // Anything it took that is no state of these, and nothing counted or added up of
+        // what was recorded, is not something this writes out.
+        // What just recorded is folded through views that hold anything: only what the rows
+        // come to is read of that, below.
+        if (recorded.is_none()
+            && run
+                .declared
+                .iter()
+                .any(|line| !line.starts_with("(declare-const rest!")))
+            || run.unknown.iter().any(|(key, _)| key.contains("!unwritten"))
+        {
             return Err(No::Unproved);
         }
         let holds = match run.truth(&held) {
-            Truth::Known(true) => return Ok(()),
+            Truth::Known(true) => "true".to_string(),
             Truth::Known(false) => "false".to_string(),
             Truth::Term(term) => term,
         };
         guard.extend(run.path.iter().cloned());
-        made.push(Holds { guard, holds });
+        let mut known = Vec::new();
+        for (key, value) in run.noted.take().unwrap_or_default() {
+            let text = match value {
+                S::Val(Value::Num(value)) => number(value).ok_or(No::Unproved)?.0,
+                S::Val(Value::Bool(value)) => value.to_string(),
+                S::Bool(term) | S::Num(term, _) => term,
+                _ => return Err(No::Unproved),
+            };
+            // What it comes to has to be said without a name for something not known.
+            if text.contains('!') {
+                return Err(No::Unproved);
+            }
+            known.push((key, text));
+        }
+        made.push(Said {
+            guard,
+            holds,
+            taken: run
+                .unknown
+                .iter()
+                .map(|(key, name)| (name.clone(), key.clone()))
+                .collect(),
+            known,
+        });
         Ok(())
     })
     .map_err(|_| ())?;
     Ok(made)
+}
+
+/// One thing a reaction did on one way through its handler.
+pub enum Sent {
+    /// A command sent to an aggregate: taken, or refused with the rejection at this place,
+    /// less one, among those it can be refused with.
+    Send(Sym, Value, u32),
+    /// A saga started under a key, with what it is given.
+    Start(Sym, Value, Value),
+    /// A saga's run under a key given a text under a name.
+    Signal(Sym, Arc<str>, Arc<str>, Arc<str>),
+    /// The saga waited under a name, and went on given this.
+    Await(Arc<str>, Arc<str>),
+    /// A command sent to an aggregate some time from now.
+    Later(Sym, Value),
+}
+
+/// Each text some Layer gives a saga's run: what a saga that waits can be given.
+fn signalled(model: &Model) -> Vec<Arc<str>> {
+    fn block(statements: &[Stmt], names: &Names, out: &mut Vec<Arc<str>>) {
+        for statement in statements {
+            match statement {
+                Stmt::Let(_, expr) | Stmt::Expr(expr) => given(expr, names, out),
+                Stmt::Return(expr) => {
+                    if let Some(expr) = expr {
+                        given(expr, names, out);
+                    }
+                }
+                Stmt::If(test, then, otherwise) => {
+                    given(test, names, out);
+                    block(then, names, out);
+                    block(otherwise, names, out);
+                }
+                Stmt::Switch(on, cases) => {
+                    given(on, names, out);
+                    for (test, body) in cases {
+                        if let Some(test) = test {
+                            given(test, names, out);
+                        }
+                        block(body, names, out);
+                    }
+                }
+                Stmt::Each(_, list, body) => {
+                    given(list, names, out);
+                    block(body, names, out);
+                }
+                Stmt::Break => {}
+            }
+        }
+    }
+    fn given(expr: &Expr, names: &Names, out: &mut Vec<Arc<str>>) {
+        match expr {
+            Expr::Lit(_) | Expr::Unread(..) | Expr::Var(..) => {}
+            Expr::New(_, args) => args.iter().for_each(|arg| given(arg, names, out)),
+            Expr::Member(object, _) => given(object, names, out),
+            Expr::Index(object, index) => {
+                given(object, names, out);
+                given(index, names, out);
+            }
+            Expr::Call(callee, args, _) => {
+                if let (Expr::Member(_, name), Some(Expr::Lit(Value::Str(text)))) = (&**callee, args.get(1)) {
+                    if names.text(*name) == "signal" && !out.contains(text) {
+                        out.push(text.clone());
+                    }
+                }
+                given(callee, names, out);
+                args.iter().for_each(|arg| given(arg, names, out));
+            }
+            Expr::Function(function) => match &function.body {
+                Body::Expr(expr) => given(expr, names, out),
+                Body::Block(statements) => block(statements, names, out),
+            },
+            Expr::Array(items) => items.iter().for_each(|item| match item {
+                Item::One(expr) | Item::Spread(expr) => given(expr, names, out),
+            }),
+            Expr::Object(fields) => fields.iter().for_each(|field| match field {
+                Field::One(_, expr) | Field::Spread(expr) => given(expr, names, out),
+                Field::Computed(key, expr) => {
+                    given(key, names, out);
+                    given(expr, names, out);
+                }
+            }),
+            Expr::Cond(test, then, otherwise) => {
+                given(test, names, out);
+                given(then, names, out);
+                given(otherwise, names, out);
+            }
+            Expr::Binary(_, left, right)
+            | Expr::And(left, right)
+            | Expr::Or(left, right)
+            | Expr::Coalesce(left, right) => {
+                given(left, names, out);
+                given(right, names, out);
+            }
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => given(inner, names, out),
+            Expr::Template(_, values) => values.iter().for_each(|value| given(value, names, out)),
+        }
+    }
+    let mut out = Vec::new();
+    for layer in model.program.module.layers.values() {
+        given(layer, &model.program.names, &mut out);
+    }
+    out
+}
+
+/// A reaction that reads views before it sends anything: each key it reads, and each way
+/// through its handler with what that way takes of what the keys hold. The terms name the
+/// state of the key in each place `rd0`, `rd1`, and so on.
+pub struct Gated {
+    pub reads: Vec<(Sym, Arc<str>)>,
+    pub ways: Vec<(Vec<String>, Vec<Sent>)>,
+}
+
+/// Every way through a reaction's handler, given what it reacts to, with each command it
+/// sends taken or refused and each view it reads holding anything.
+pub fn gated(model: &Model, handler: &Value, argument: &Value, saga: bool) -> Result<Gated, ()> {
+    let mut reads: Vec<(Sym, Arc<str>)> = Vec::new();
+    let mut found = Vec::new();
+    let mut unused = Vec::new();
+    ways(model, &Given::default(), &mut unused, |run, _| {
+        run.reading = Some(reads.clone());
+        run.sends = Some(Vec::new());
+        run.started.clear();
+        if saga {
+            // A saga is run through what undoes its steps and what it runs at its end. Where
+            // it waits it goes on given each text some Layer gives a run.
+            run.awaits = Awaits::Each(signalled(model));
+            let ended = run.saga(handler, S::Val(argument.clone()));
+            run.awaits = Awaits::Never;
+            if !matches!(ended, Ok(true)) {
+                return Err(No::Unproved);
+            }
+        } else {
+            let ended = match run.call(&S::Val(handler.clone()), vec![S::Val(argument.clone())], 0) {
+                Ok(made) => run.perform(made),
+                Err(no) => Err(no),
+            };
+            // It ended, or failed with what it did not catch: either way it does no more.
+            if !matches!(ended, Ok(_) | Err(No::Refused(_) | No::Rejected)) {
+                return Err(No::Unproved);
+            }
+        }
+        reads = run.reading.take().unwrap_or_default();
+        let mut sent = Vec::with_capacity(run.trail.len());
+        for one in &run.trail {
+            sent.push(match one {
+                Trailed::Send(aggregate, command, ended) => {
+                    Sent::Send(*aggregate, run.whole(command).ok_or(No::Unproved)?, *ended)
+                }
+                Trailed::Start(saga, key, input) => Sent::Start(
+                    *saga,
+                    run.whole(key).ok_or(No::Unproved)?,
+                    run.whole(input).ok_or(No::Unproved)?,
+                ),
+                Trailed::Signal(saga, key, name, value) => match (run.whole(key), run.whole(value)) {
+                    (Some(Value::Str(key)), Some(Value::Str(value))) => {
+                        Sent::Signal(*saga, key, name.clone(), value)
+                    }
+                    _ => return Err(No::Unproved),
+                },
+                Trailed::Await(name, value) => Sent::Await(name.clone(), value.clone()),
+                Trailed::Later(aggregate, command) => {
+                    Sent::Later(*aggregate, run.whole(command).ok_or(No::Unproved)?)
+                }
+            });
+        }
+        found.push((run.path.clone(), sent));
+        Ok(())
+    })
+    .map_err(|_| ())?;
+    Ok(Gated { reads, ways: found })
 }

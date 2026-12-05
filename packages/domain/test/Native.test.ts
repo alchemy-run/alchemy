@@ -29,6 +29,7 @@ import {
   StalledApi,
 } from "./fixtures/Errands.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
+import { Foyer, FoyerApi } from "./fixtures/Foyer.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
 import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
@@ -1030,9 +1031,13 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       expect(standings(jar)["Jar.NeverLosesAny"]).toBe("checked");
       expect(standings(jar)["Jar.SealedOnce"]).toBe("broken");
       expect(steps(jar, "Jar.SealedOnce")).toEqual(["SealJar", "SealJar"]);
-      // A sum over every instance and what each recorded it does not write out.
+      // What a rule counts or adds up of what each instance recorded is a variable of its
+      // own, which each action adds what it recorded to: a sum over every purse's events,
+      // and a count of them, stand as the built-in search finds them.
       const kitty = yield* checked("tla", Kitty, KittyApi, "Kitty");
-      expect(standings(kitty).PurseHoldsWhatCameIn).toBe("skipped");
+      const searchedKitty = yield* checked("explicit", Kitty, KittyApi, "Kitty");
+      expect(standings(kitty)).toEqual(standings(searchedKitty));
+      expect(Object.values(standings(kitty))).not.toContain("skipped");
       // A decision is one action over every instance it reads, taken where each is in a
       // state it decides on; and a relation is asked of every pair of instances, in every
       // state. Each club stands as the built-in search finds it, by the same commands.
@@ -1121,6 +1126,91 @@ it.effect.skipIf(!process.env.WARPSPEC)(
         "FillTin",
         "EmptyTin",
       ]);
+      // A policy that reads a view reads it as its first command lands, which is when it
+      // runs: each way through its handler is taken where what the view holds allows it.
+      // Two patrons counted before either is seen to are both turned away, by the same
+      // four steps the built-in search takes.
+      const foyer = (engine: "tla" | "explicit") =>
+        Native.check(Foyer, {
+          source: new URL("./fixtures/Foyer.model.ts", import.meta.url),
+          apis: [FoyerApi],
+          engine,
+          checker: process.env.WARPSPEC!,
+          proofs: false,
+          depth: 3,
+          scope: { ids: ["a", "b"], fields: { hall: ["h"] } },
+        });
+      const read = yield* foyer("tla");
+      expect(read.unread ?? []).toEqual([]);
+      expect(standings(read)).toEqual(standings(yield* foyer("explicit")));
+      expect(standings(read)).toEqual({
+        NoPatronIsLeftQueued: "checked",
+        NoHallSeatsTwo: "checked",
+        AHallThatHadPatronsSeatedOne: "broken",
+      });
+      expect(steps(read, "AHallThatHadPatronsSeatedOne")).toEqual([
+        "ComeIn",
+        "ComeIn",
+        "↳ Attendant",
+        "↳ Attendant",
+      ]);
+      // A saga is written out through what undoes its steps and what it runs at its end,
+      // where it waits for what a policy gives it, and with a command a policy sends for
+      // later landing whenever it does. What holds in the end is asked where nothing is
+      // sent for later either, and a sum over what the pockets recorded is a variable each
+      // action adds to. Every one of these stands as the built-in search finds it.
+      for (const [model, api] of [
+        [Remits.Remit, Remits.RemitApi],
+        [Remits.Bare, Remits.BareApi],
+        [Remits.Stuck, Remits.StuckApi],
+        [Remits.Rushed, Remits.RushedApi],
+        [Remits.Reopened, Remits.ReopenedApi],
+        [Remits.Unlapsed, Remits.UnlapsedApi],
+        [Remits.Hasty, Remits.HastyApi],
+        [Remits.Deaf, Remits.DeafApi],
+        [Remits.Forgetful, Remits.ForgetfulApi],
+      ] as const) {
+        const remit = (engine: "tla" | "explicit") =>
+          Native.check(model, {
+            source: new URL("./fixtures/Remit.model.ts", import.meta.url),
+            apis: [api],
+            engine,
+            checker: process.env.WARPSPEC!,
+            proofs: false,
+            depth: 3,
+            scope: { ids: ["a"], numbers: [1], fields: { id: ["a"], hold: [true, false] } },
+          });
+        const written = yield* remit("tla");
+        expect(written.unread ?? []).toEqual([]);
+        expect([model.name, standings(written)]).toEqual([
+          model.name,
+          standings(yield* remit("explicit")),
+        ]);
+        expect(Object.values(standings(written))).not.toContain("skipped");
+      }
+      // A projection a view feeds is counted the same way: a slip for each change.
+      for (const [model, api] of [
+        [Pantries.Noted, Pantries.NotedApi],
+        [Pantries.Unnoted, Pantries.UnnotedApi],
+      ] as const) {
+        const noted = (engine: "tla" | "explicit") =>
+          Native.check(model, {
+            source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
+            apis: [api],
+            engine,
+            checker: process.env.WARPSPEC!,
+            proofs: false,
+            depth: 3,
+            scope: { ids: ["a"], numbers: [1] },
+          });
+        const written = yield* noted("tla");
+        const searched = yield* noted("explicit");
+        expect(written.unread ?? []).toEqual([]);
+        expect(standings(written)).toEqual(standings(searched));
+        expect(steps(written, "ASlipForEveryChange")).toEqual(
+          steps(searched, "ASlipForEveryChange"),
+        );
+      }
       // What reacts is written out too. Each command a policy or a saga waits to send is an
       // action of its own, taken or refused by the state it lands on, so a caller's command
       // lands between any two; and a rule of the model is asked where none waits.

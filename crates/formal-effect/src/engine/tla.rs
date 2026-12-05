@@ -24,7 +24,7 @@ use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
 use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Report, RuleReport, Type};
-use crate::prove::{folds, holds, joint, moves, relates, said, Joint, Move, Tree, Way};
+use crate::prove::{folds, gated, holds, joint, moves, relates, said, Joint, Move, Sent, Tree, Way};
 use std::collections::BTreeMap;
 use std::process::Command as Process;
 use std::time::Instant;
@@ -37,6 +37,12 @@ pub struct Tla;
 enum Did {
     Send(Sym, Value, u32),
     Start(Sym, Value, Value),
+    /// A saga's run under a key given a text under a name.
+    Signal(Sym, std::sync::Arc<str>, std::sync::Arc<str>, std::sync::Arc<str>),
+    /// The saga waited under a name, and went on given this.
+    Await(std::sync::Arc<str>, std::sync::Arc<str>),
+    /// A command sent some time from now.
+    Later(Sym, Value),
 }
 
 /// Runs a handler with what each command it sends comes to already said: taken, or refused
@@ -46,6 +52,8 @@ struct Script<'m> {
     outcomes: &'m [u32],
     at: usize,
     did: Vec<Did>,
+    /// It registered something to run at its end, which this does not run.
+    ends: bool,
 }
 
 /// The rejections a command can be refused with: what it declares, or any the model has.
@@ -96,6 +104,10 @@ impl Host for Script<'_> {
         self.did.push(Did::Start(saga, key.clone(), input.clone()));
         Ok(Value::Undef)
     }
+
+    fn finalizer(&mut self, _run: Value) {
+        self.ends = true;
+    }
 }
 
 /// Every way through a reaction's handler: what it does on each, with each command it
@@ -113,6 +125,7 @@ fn ways_through(model: &Model, handler: &Value, argument: &Value) -> Result<Vec<
             outcomes: &outcomes,
             at: 0,
             did: Vec::new(),
+            ends: false,
         };
         let ended = {
             let mut host: Option<&mut dyn Host> = Some(&mut script);
@@ -123,6 +136,10 @@ fn ways_through(model: &Model, handler: &Value, argument: &Value) -> Result<Vec<
                     _ => Ok(made),
                 })
         };
+        // What it runs at its end, or to undo a step, is followed another way.
+        if script.ends {
+            return Err(());
+        }
         match ended {
             // It ended, or failed with what it did not catch: either way it does no more.
             Ok(_) | Err(Stop::Reject(_)) => done.push(script.did),
@@ -145,14 +162,42 @@ fn ways_through(model: &Model, handler: &Value, argument: &Value) -> Result<Vec<
 struct Edge {
     starts: Vec<usize>,
     to: Option<usize>,
+    /// Where the saga waits for something: the first command of each way it can go on,
+    /// all waiting at once.
+    alike: Vec<usize>,
+    /// What it gives sagas' runs on the way: the run's place among those given anything,
+    /// and the text.
+    signals: Vec<(usize, String)>,
+    /// The commands it sends some time from now: each lands whenever it does.
+    laters: Vec<usize>,
 }
 
 /// A command a reaction is waiting to send: where it goes on from, for each way it ends.
+/// One with no command is a reaction that sends nothing: it only has its say.
 struct Waiting {
     kind: usize,
     aggregate: Sym,
     command: Value,
     next: Vec<Edge>,
+    /// It is the first thing its reaction does, on one of several ways that turn on what
+    /// views hold.
+    gate: Option<Gate>,
+    /// It was sent for some time from now: nothing waits on it, and it lands whenever.
+    later: bool,
+}
+
+/// What a reaction that reads views takes of them on one way: read as its first command
+/// lands, which is when the reaction runs.
+struct Gate {
+    /// Each key read, by view: the terms name its state by its place here.
+    reads: Vec<(Sym, std::sync::Arc<str>)>,
+    guard: Vec<String>,
+    /// What a saga's run has to have been given for this way: written as the module writes it.
+    given: Vec<String>,
+    /// The first commands of the other ways: taking this way, none of them waits any more.
+    rivals: Vec<usize>,
+    /// The sagas the reaction starts before its first command.
+    starts: Vec<usize>,
 }
 
 /// One reaction to one thing: a policy's to an event of an instance, or a saga's run.
@@ -162,6 +207,8 @@ struct Reaction {
     argument: Value,
     saga: bool,
     root: Edge,
+    /// Where it reads views: the first command of each way through it, all waiting at once.
+    firsts: Vec<usize>,
 }
 
 /// Every reaction the model can come to, and each command one waits to send.
@@ -171,6 +218,8 @@ struct Reactions {
     nodes: Vec<Waiting>,
     /// The kinds whose handlers are not followed yet.
     unread: Vec<usize>,
+    /// Each thing a saga's run can be given: the saga, its key, and the name it waits under.
+    given: Vec<(Sym, String, std::sync::Arc<str>)>,
 }
 
 impl Reactions {
@@ -187,6 +236,7 @@ impl Reactions {
             argument,
             saga,
             root: Edge::default(),
+            firsts: Vec::new(),
         });
         self.unread.push(self.kinds.len() - 1);
         self.kinds.len() - 1
@@ -194,6 +244,19 @@ impl Reactions {
 
     /// What the ways through a handler share from here: they are one until a command ends
     /// one way or another.
+    /// The place of what a saga's run under a key is given under a name.
+    fn given(&mut self, saga: Sym, key: &str, name: &std::sync::Arc<str>) -> usize {
+        if let Some(at) = self
+            .given
+            .iter()
+            .position(|(of, under, named)| *of == saga && under == key && named == name)
+        {
+            return at;
+        }
+        self.given.push((saga, key.to_string(), name.clone()));
+        self.given.len() - 1
+    }
+
     fn edge(&mut self, model: &Model, kind: usize, ways: Vec<&[Did]>) -> Result<Edge, ()> {
         let names = &model.program.names;
         let mut ways = ways;
@@ -220,6 +283,94 @@ impl Reactions {
                     edge.starts.push(started);
                     ways = ways.into_iter().map(|way| &way[1..]).collect();
                 }
+                Did::Later(aggregate, command) => {
+                    let outcomes = refusals(model, aggregate, &command).len() + 1;
+                    self.nodes.push(Waiting {
+                        kind,
+                        aggregate,
+                        command,
+                        next: (0..outcomes).map(|_| Edge::default()).collect(),
+                        gate: None,
+                        later: true,
+                    });
+                    edge.laters.push(self.nodes.len() - 1);
+                    ways = ways.into_iter().map(|way| &way[1..]).collect();
+                }
+                Did::Signal(saga, key, name, value) => {
+                    let at = self.given(saga, &key, &name);
+                    edge.signals.push((at, value.to_string()));
+                    ways = ways.into_iter().map(|way| &way[1..]).collect();
+                }
+                // The saga waits: it goes on by the way of whatever it is given, once it is.
+                Did::Await(name, _) => {
+                    let by = self.kinds[kind].by;
+                    let saga = model
+                        .sagas
+                        .get(by.wrapping_sub(model.policies.len()))
+                        .ok_or(())?
+                        .name;
+                    let key = match &self.kinds[kind].argument {
+                        Value::Obj(given) => match given.get(names.met("key")) {
+                            Some(Value::Str(key)) => key.to_string(),
+                            _ => return Err(()),
+                        },
+                        _ => return Err(()),
+                    };
+                    let at = self.given(saga, &key, &name);
+                    let mut values: Vec<std::sync::Arc<str>> = Vec::new();
+                    for way in &ways {
+                        if let Some(Did::Await(_, value)) = way.first() {
+                            if !values.contains(value) {
+                                values.push(value.clone());
+                            }
+                        }
+                    }
+                    let mut firsts = Vec::with_capacity(values.len());
+                    for value in &values {
+                        let rest: Vec<&[Did]> = ways
+                            .iter()
+                            .filter(|way| matches!(way.first(), Some(Did::Await(_, given)) if given == value))
+                            .map(|way| &way[1..])
+                            .collect();
+                        let on = self.edge(model, kind, rest)?;
+                        // One that waits again at once, or gives something first, is not written out.
+                        if !on.alike.is_empty() || !on.signals.is_empty() || !on.laters.is_empty() {
+                            return Err(());
+                        }
+                        let first = match on.to {
+                            Some(first) => first,
+                            None => {
+                                self.nodes.push(Waiting {
+                                    kind,
+                                    aggregate: model.program.id,
+                                    command: Value::Undef,
+                                    next: vec![Edge::default()],
+                                    gate: None,
+                                    later: false,
+                                });
+                                self.nodes.len() - 1
+                            }
+                        };
+                        if self.nodes[first].gate.is_some() {
+                            return Err(());
+                        }
+                        self.nodes[first].gate = Some(Gate {
+                            reads: Vec::new(),
+                            guard: Vec::new(),
+                            given: vec![format!("d{at} = {}", quoted(value))],
+                            rivals: Vec::new(),
+                            starts: on.starts,
+                        });
+                        firsts.push(first);
+                    }
+                    for first in &firsts {
+                        if let Some(gate) = self.nodes[*first].gate.as_mut() {
+                            gate.rivals = firsts.iter().copied().filter(|other| other != first).collect();
+                        }
+                    }
+                    edge.alike = firsts;
+                    return Ok(edge);
+                }
                 Did::Send(aggregate, command, _) => {
                     let outcomes = refusals(model, aggregate, &command).len() + 1;
                     let at = self.nodes.len();
@@ -228,6 +379,8 @@ impl Reactions {
                         aggregate,
                         command,
                         next: Vec::new(),
+                        gate: None,
+                        later: false,
                     });
                     let mut next = Vec::with_capacity(outcomes);
                     for outcome in 0..outcomes as u32 {
@@ -261,9 +414,72 @@ impl Reactions {
                 return Err(());
             }
             let argument = self.kinds[kind].argument.clone();
-            let ways = ways_through(model, handler, &argument)?;
-            let root = self.edge(model, kind, ways.iter().map(|way| way.as_slice()).collect())?;
-            self.kinds[kind].root = root;
+            if let Ok(ways) = ways_through(model, handler, &argument) {
+                let root = self.edge(model, kind, ways.iter().map(|way| way.as_slice()).collect())?;
+                self.kinds[kind].root = root;
+                continue;
+            }
+            // A handler that reads views: each way through it, by what it takes of what
+            // they hold. The ways that take the same go on as one.
+            let read = gated(model, handler, &argument, self.kinds[kind].saga)?;
+            let mut groups: Vec<(Vec<String>, Vec<Vec<Did>>)> = Vec::new();
+            for (guard, sent) in read.ways {
+                let did: Vec<Did> = sent
+                    .into_iter()
+                    .map(|one| match one {
+                        Sent::Send(aggregate, command, ended) => Did::Send(aggregate, command, ended),
+                        Sent::Start(saga, key, input) => Did::Start(saga, key, input),
+                        Sent::Signal(saga, key, name, value) => Did::Signal(saga, key, name, value),
+                        Sent::Await(name, value) => Did::Await(name, value),
+                        Sent::Later(aggregate, command) => Did::Later(aggregate, command),
+                    })
+                    .collect();
+                match groups.iter_mut().find(|(known, _)| *known == guard) {
+                    Some((_, ways)) => ways.push(did),
+                    None => groups.push((guard, vec![did])),
+                }
+            }
+            let mut firsts = Vec::with_capacity(groups.len());
+            for (guard, ways) in groups {
+                let edge = self.edge(model, kind, ways.iter().map(|way| way.as_slice()).collect())?;
+                // Where no view is read there is one way, which is the reaction as it is.
+                if read.reads.is_empty() && guard.is_empty() && firsts.is_empty() {
+                    self.kinds[kind].root = edge;
+                    continue;
+                }
+                if !edge.alike.is_empty() || !edge.signals.is_empty() || !edge.laters.is_empty() {
+                    return Err(());
+                }
+                let first = match edge.to {
+                    Some(first) => first,
+                    // A way that sends nothing is still a say the reaction has.
+                    None => {
+                        self.nodes.push(Waiting {
+                            kind,
+                            aggregate: model.program.id,
+                            command: Value::Undef,
+                            next: vec![Edge::default()],
+                            gate: None,
+                            later: false,
+                        });
+                        self.nodes.len() - 1
+                    }
+                };
+                self.nodes[first].gate = Some(Gate {
+                    reads: read.reads.clone(),
+                    guard,
+                    given: Vec::new(),
+                    rivals: Vec::new(),
+                    starts: edge.starts,
+                });
+                firsts.push(first);
+            }
+            for first in &firsts {
+                if let Some(gate) = self.nodes[*first].gate.as_mut() {
+                    gate.rivals = firsts.iter().copied().filter(|other| other != first).collect();
+                }
+            }
+            self.kinds[kind].firsts = firsts;
         }
         Ok(())
     }
@@ -310,6 +526,8 @@ impl Reactions {
 struct Queued {
     added: BTreeMap<usize, Vec<String>>,
     started: Vec<usize>,
+    /// What it gives sagas' runs: the run's place among those given anything, and the text.
+    given: Vec<(usize, String)>,
 }
 
 impl Queued {
@@ -325,9 +543,19 @@ impl Queued {
             if !root.starts.is_empty() {
                 return Err(());
             }
+            // A run starts once under a key: started again, nothing more waits.
+            let once = format!("(IF s{started} THEN 0 ELSE 1)");
+            if !root.signals.is_empty() || !root.laters.is_empty() {
+                return Err(());
+            }
             if let Some(first) = root.to {
-                // A run starts once under a key: started again, nothing more waits.
-                self.add(first, &format!("(IF s{started} THEN 0 ELSE 1)"));
+                self.add(first, &once);
+            }
+            for first in &root.alike {
+                self.add(*first, &once);
+            }
+            for first in &reactions.kinds[*started].firsts {
+                self.add(*first, &once);
             }
             if !self.started.contains(started) {
                 self.started.push(*started);
@@ -336,11 +564,20 @@ impl Queued {
         if let Some(next) = edge.to {
             self.add(next, "1");
         }
+        for next in edge.alike.iter().chain(&edge.laters) {
+            self.add(*next, "1");
+        }
+        self.given.extend(edge.signals.iter().cloned());
         Ok(())
     }
 
     /// A reaction begins: a policy's, to an event.
     fn begin(&mut self, reactions: &Reactions, kind: usize) -> Result<(), ()> {
+        // Where it reads views, the first command of every way through it waits: the one
+        // whose way the views allow lands, and the others wait no more.
+        for first in &reactions.kinds[kind].firsts {
+            self.add(*first, "1");
+        }
         self.along(reactions, &reactions.kinds[kind].root)
     }
 }
@@ -946,13 +1183,39 @@ impl Engine for Tla {
                     (waiting.aggregate, waiting.command.clone(), waiting.kind)
                 };
                 let by = reactions.kinds[kind].by;
-                let label = format!(
-                    "  ↳ {}",
-                    names.text(match model.policies.get(by) {
-                        Some(policy) => policy.name,
-                        None => model.sagas[by - model.policies.len()].name,
-                    })
-                );
+                let label = match reactions.nodes[node].later {
+                    true => format!(
+                        "  ⏱ {}",
+                        model
+                            .program
+                            .tag_of(&command)
+                            .as_deref()
+                            .unwrap_or("a scheduled command")
+                    ),
+                    false => format!(
+                        "  ↳ {}",
+                        names.text(match model.policies.get(by) {
+                            Some(policy) => policy.name,
+                            None => model.sagas[by - model.policies.len()].name,
+                        })
+                    ),
+                };
+                if matches!(command, Value::Undef) {
+                    acts.push(Act {
+                        step: Step {
+                            label,
+                            reads: Vec::new(),
+                            guard: Vec::new(),
+                            after: Vec::new(),
+                            kept: Vec::new(),
+                            way: Way::Nothing,
+                            events: Vec::new(),
+                        },
+                        from: Some(node),
+                        queued: Queued::default(),
+                    });
+                    continue;
+                }
                 let Ok(made) = landings(&command, aggregate, &[], &label, &mut changes, &mut held) else {
                     unread.push(format!(
                         "{} sends something the tla engine does not write out",
@@ -993,6 +1256,18 @@ impl Engine for Tla {
                 match ended.and_then(|ended| waiting.next.get(ended)) {
                     Some(edge) => wrote &= queued.along(&reactions, edge).is_ok(),
                     None => wrote = false,
+                }
+                // The first command of a way that turns on what views hold: the other ways
+                // wait no more, and what the reaction starts before it is started now.
+                if let Some(gate) = &waiting.gate {
+                    for rival in &gate.rivals {
+                        queued.add(*rival, "(0 - 1)");
+                    }
+                    let before = Edge {
+                        starts: gate.starts.clone(),
+                        ..Edge::default()
+                    };
+                    wrote &= queued.along(&reactions, &before).is_ok();
                 }
             }
             for kind in begun {
@@ -1102,15 +1377,260 @@ impl Engine for Tla {
             }
         }
 
+        // What a reaction reads of a view is read of the view as it is written out.
+        for waiting in &reactions.nodes {
+            let Some(gate) = &waiting.gate else { continue };
+            for (view, key) in &gate.reads {
+                match seen.iter_mut().find(|one| one.name == *view) {
+                    Some(one) => {
+                        if !one.keys.contains(&key.to_string()) {
+                            one.keys.push(key.to_string());
+                        }
+                    }
+                    None => {
+                        unread.push(format!(
+                            "something reacts by reading {}, which the tla engine does not write out",
+                            names.text(*view)
+                        ));
+                        return report(rules, unread, 0, false);
+                    }
+                }
+            }
+        }
+
+        // A rule of the model that reads states and what views hold: said of each choice of
+        // which instances and keys are there. What it counts or adds up of what an instance
+        // recorded, or of what a projection was given, is a variable of its own, which
+        // each action adds what it recorded to. One that reads anything else, or a model
+        // with more to choose among than is written, is left out.
+        let mut things: Vec<(Sym, String, String)> = Vec::new();
+        for one in &held {
+            for id in &one.ids {
+                things.push((one.aggregate.name, one.name.clone(), id.clone()));
+            }
+        }
+        for one in &seen {
+            for key in &one.keys {
+                things.push((one.name, one.var.clone(), key.clone()));
+            }
+        }
+        let lists: Vec<Sym> = held
+            .iter()
+            .map(|one| one.aggregate.name)
+            .chain(seen.iter().map(|one| one.name))
+            .collect();
+        // Each thing counted or added up: its variable, what it is, what it starts as, and
+        // how what an action recorded is put with it.
+        let mut ghosts: Vec<(String, String, &'static str, &'static str)> = Vec::new();
+        let mut ghost_sets: Vec<Vec<(usize, String)>> = vec![Vec::new(); acts.len()];
+        let mut bodies: Vec<(usize, String)> = Vec::new();
+        let within_things = |text: &str| {
+            let mut text = text.to_string();
+            // The later names first: `it1` is the start of `it10`.
+            for (slot, (_, var, id)) in things.iter().enumerate().rev() {
+                text = text.replace(&format!("it{slot}."), &format!("{var}[{}].at.", quoted(id)));
+            }
+            text
+        };
+        let ruled: Vec<(usize, &Value)> = model
+            .rules
+            .iter()
+            .chain(&model.eventually)
+            .map(|(_, rule)| rule)
+            .enumerate()
+            .collect();
+        for (at, rule) in ruled {
+            if things.len() > 8 {
+                continue;
+            }
+            let before = ghosts.len();
+            let mut parts: Vec<String> = Vec::new();
+            let mut wrote = true;
+            'chosen: for chosen in 0..1u32 << things.len() {
+                let mut there = Vec::new();
+                let mut when: Vec<String> = Vec::with_capacity(things.len());
+                for (slot, (name, var, id)) in things.iter().enumerate() {
+                    let live = format!("{var}[{}].live", quoted(id));
+                    if chosen >> slot & 1 == 1 {
+                        there.push((*name, std::sync::Arc::from(id.as_str()), format!("it{slot}")));
+                        when.push(live);
+                    } else {
+                        when.push(format!("(~{live})"));
+                    }
+                }
+                let Ok(found) = said(model, rule, &lists, &there, None) else {
+                    wrote = false;
+                    break;
+                };
+                for way in found.iter().filter(|way| way.holds != "true") {
+                    // Each name it took, as the variable that holds it: the longest first.
+                    let mut renames: Vec<(String, String)> = Vec::new();
+                    for (name, key) in &way.taken {
+                        let place = match ghosts.iter().skip(before).position(|(_, known, ..)| known == key) {
+                            Some(place) => before + place,
+                            None => {
+                                let last = key.rsplit('|').next().unwrap_or("");
+                                let (starts, with) = if key.starts_with("count ") || key.starts_with("sum ") {
+                                    ("0", "+")
+                                } else if key.starts_with("holds ") && last.starts_with("every:") {
+                                    ("TRUE", "/\\")
+                                } else if key.starts_with("holds ") && last.starts_with("some:") {
+                                    ("FALSE", "\\/")
+                                } else {
+                                    wrote = false;
+                                    break 'chosen;
+                                };
+                                ghosts.push((
+                                    format!("g{at}_{}", ghosts.len() - before),
+                                    key.clone(),
+                                    starts,
+                                    with,
+                                ));
+                                ghosts.len() - 1
+                            }
+                        };
+                        renames.push((name.clone(), ghosts[place].0.clone()));
+                    }
+                    renames.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+                    let named = |text: &str| {
+                        let mut text = within_things(text);
+                        for (name, var) in &renames {
+                            text = text.replace(name, var);
+                        }
+                        text
+                    };
+                    let guard: Option<Vec<String>> = way.guard.iter().map(|part| term(part)).collect();
+                    match (guard, term(&way.holds)) {
+                        (Some(guard), Some(holds)) => {
+                            let mut all = when.clone();
+                            all.extend(guard.iter().map(|part| named(part)));
+                            parts.push(format!("(({}) => {})", all.join(" /\\ "), named(&holds)));
+                        }
+                        _ => {
+                            wrote = false;
+                            break 'chosen;
+                        }
+                    }
+                }
+            }
+            // What each action that records on an instance adds to each thing counted of it.
+            if wrote && ghosts.len() > before {
+                let everything: Vec<(Sym, std::sync::Arc<str>, String)> = things
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, (name, _, id))| {
+                        (*name, std::sync::Arc::from(id.as_str()), format!("it{slot}"))
+                    })
+                    .collect();
+                'acts: for (number, act) in acts.iter().enumerate() {
+                    if act.step.way != Way::Taken {
+                        continue;
+                    }
+                    for ((_, aggregate, id), events) in act.step.reads.iter().zip(&act.step.events) {
+                        let Some(slot) = things
+                            .iter()
+                            .position(|(name, _, known)| name == aggregate && known == id)
+                        else {
+                            continue;
+                        };
+                        // The things counted of this instance, and of the projections it feeds.
+                        let of_events = format!("it{slot} events");
+                        let fed: Vec<String> = model
+                            .projections
+                            .iter()
+                            .filter(|one| {
+                                one.from.contains(aggregate)
+                                    || model.views.iter().any(|view| {
+                                        one.from.contains(&view.name) && view.from.contains(aggregate)
+                                    })
+                            })
+                            .map(|one| format!("{} rows", names.text(one.name)))
+                            .collect();
+                        let mine: Vec<usize> = (before..ghosts.len())
+                            .filter(|place| {
+                                let part = ghosts[*place].1.split_once(' ').map_or("", |(_, part)| part);
+                                part.starts_with(&of_events) || fed.iter().any(|rows| part.starts_with(rows))
+                            })
+                            .collect();
+                        if mine.is_empty() {
+                            continue;
+                        }
+                        let Some(events) = events else {
+                            wrote = false;
+                            break 'acts;
+                        };
+                        if events.is_empty() {
+                            continue;
+                        }
+                        let Ok(found) = said(model, rule, &lists, &everything, Some((slot, events))) else {
+                            wrote = false;
+                            break 'acts;
+                        };
+                        for place in mine {
+                            let key = &ghosts[place].1;
+                            let mut added: Option<String> = None;
+                            for way in &found {
+                                for (known, value) in way.known.iter().filter(|(known, _)| known == key) {
+                                    let _ = known;
+                                    match &added {
+                                        None => added = Some(value.clone()),
+                                        Some(same) if same == value => {}
+                                        Some(_) => {
+                                            wrote = false;
+                                            break 'acts;
+                                        }
+                                    }
+                                }
+                            }
+                            let Some(added) = added.and_then(|added| term(&added)) else {
+                                wrote = false;
+                                break 'acts;
+                            };
+                            if ghost_sets[number].iter().any(|(known, _)| *known == place) {
+                                wrote = false;
+                                break 'acts;
+                            }
+                            ghost_sets[number].push((
+                                place,
+                                format!(
+                                    "({} {} {})",
+                                    ghosts[place].0,
+                                    ghosts[place].3,
+                                    within_things(&added)
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            if !wrote {
+                ghosts.truncate(before);
+                for set in &mut ghost_sets {
+                    set.retain(|(place, _)| *place < before);
+                }
+                continue;
+            }
+            bodies.push((
+                at,
+                if parts.is_empty() {
+                    "TRUE".to_string()
+                } else {
+                    parts.join(" /\\ ")
+                },
+            ));
+        }
+
         let mut module = String::from("---- MODULE Model ----\nEXTENDS Integers\n");
         let variables: Vec<String> = held
             .iter()
             .map(|one| one.name.clone())
             .chain(seen.iter().map(|one| one.var.clone()))
+            .chain(ghosts.iter().map(|(var, ..)| var.clone()))
             .chain(["sent".to_string()])
             .chain(changes.iter().map(|at| format!("t{at}")))
             .chain(waits.iter().cloned())
             .chain(runs.iter().map(|kind| format!("s{kind}")))
+            .chain((0..reactions.given.len()).map(|at| format!("d{at}")))
             .collect();
         module.push_str(&format!("VARIABLES {}\n", variables.join(", ")));
         let mut init = vec!["sent = 0".to_string()];
@@ -1118,6 +1638,7 @@ impl Engine for Tla {
         init.extend(changes.iter().map(|at| format!("t{at} = TRUE")));
         init.extend(waits.iter().map(|wait| format!("{wait} = 0")));
         init.extend(runs.iter().map(|kind| format!("s{kind} = FALSE")));
+        init.extend((0..reactions.given.len()).map(|at| format!("d{at} = \"\"")));
         for one in &held {
             let ids: Vec<String> = one.ids.iter().map(|id| quoted(id)).collect();
             module.push_str(&format!("Ids_{} == {{{}}}\n", one.name, ids.join(", ")));
@@ -1146,6 +1667,11 @@ impl Engine for Tla {
                 one.name, one.name
             ));
         }
+        init.extend(
+            ghosts
+                .iter()
+                .map(|(var, _, starts, _)| format!("{var} = {starts}")),
+        );
         for one in &seen {
             let keys: Vec<String> = one.keys.iter().map(|key| quoted(key)).collect();
             module.push_str(&format!("Keys_{} == {{{}}}\n", one.var, keys.join(", ")));
@@ -1222,7 +1748,32 @@ impl Engine for Tla {
                 None => vec![format!("sent < {}", model.depth), "sent' = sent + 1".to_string()],
                 Some(node) => {
                     unchanged.push("sent".to_string());
-                    vec![format!("q{node} > 0")]
+                    let mut waits = vec![format!("q{node} > 0")];
+                    // The way it is on is the one the views it reads allow, and the one a
+                    // saga that waited was given.
+                    if let Some(gate) = &reactions.nodes[node].gate {
+                        waits.extend(gate.given.iter().cloned());
+                        for part in &gate.guard {
+                            let Some(mut part) = term(part) else {
+                                unread.push(format!(
+                                    "{} reads a view in a way the tla engine does not write out",
+                                    action.label.trim()
+                                ));
+                                return report(rules, unread, 0, false);
+                            };
+                            for (place, (view, key)) in gate.reads.iter().enumerate().rev() {
+                                let Some(one) = seen.iter().find(|one| one.name == *view) else {
+                                    continue;
+                                };
+                                let key = quoted(key);
+                                part = part
+                                    .replace(&format!("rd{place}.live"), &format!("{}[{key}].live", one.var))
+                                    .replace(&format!("rd{place}."), &format!("{}[{key}].at.", one.var));
+                            }
+                            waits.push(part);
+                        }
+                    }
+                    waits
                 }
             };
             parts.extend(guard.iter().map(|part| within(part)));
@@ -1267,6 +1818,23 @@ impl Engine for Tla {
                     unchanged.push(format!("s{kind}"));
                 }
             }
+            // What a run is given first is what it has: given again, nothing changes.
+            for at in 0..reactions.given.len() {
+                match act.queued.given.iter().find(|(known, _)| *known == at) {
+                    Some((_, text)) => parts.push(format!(
+                        "d{at}' = (IF d{at} = \"\" THEN {} ELSE d{at})",
+                        quoted(text)
+                    )),
+                    None => unchanged.push(format!("d{at}")),
+                }
+            }
+            // What it records is put with each thing a rule counts or adds up.
+            for (place, (var, ..)) in ghosts.iter().enumerate() {
+                match ghost_sets[number].iter().find(|(known, _)| *known == place) {
+                    Some((_, becomes)) => parts.push(format!("{var}' = {becomes}")),
+                    None => unchanged.push(var.clone()),
+                }
+            }
             // What it records is folded into each view, a key inside the next.
             for one in &seen {
                 let set = &one.sets[number];
@@ -1292,12 +1860,33 @@ impl Engine for Tla {
             if waits.is_empty() {
                 "TRUE".to_string()
             } else {
+                // A saga that waits for what it has not been given is left to no one.
                 waits
                     .iter()
-                    .map(|wait| format!("{wait} = 0"))
+                    .enumerate()
+                    .map(|(node, wait)| match &reactions.nodes[node].gate {
+                        // What was sent for later is waited on by nothing.
+                        _ if reactions.nodes[node].later => "TRUE".to_string(),
+                        Some(gate) if !gate.given.is_empty() => {
+                            format!("({wait} = 0 \\/ ~({}))", gate.given.join(" /\\ "))
+                        }
+                        _ => format!("{wait} = 0"),
+                    })
                     .collect::<Vec<_>>()
                     .join(" /\\ ")
             }
+        ));
+        // Nothing is left to react, and nothing is sent for later either.
+        let pending: Vec<String> = (0..reactions.nodes.len())
+            .filter(|node| reactions.nodes[*node].later)
+            .map(|node| format!("q{node} = 0"))
+            .collect();
+        module.push_str(&format!(
+            "Settled == Quiet{}\n",
+            pending
+                .iter()
+                .map(|part| format!(" /\\ {part}"))
+                .collect::<String>()
         ));
         let next: Vec<String> = (0..labels.len()).map(|at| format!("A{at}")).collect();
         module.push_str(&format!(
@@ -1359,12 +1948,19 @@ impl Engine for Tla {
         types.extend(changes.iter().map(|at| format!("t{at} \\in BOOLEAN")));
         types.extend(waits.iter().map(|wait| format!("{wait} \\in 0..{most_waiting}")));
         types.extend(runs.iter().map(|kind| format!("s{kind} \\in BOOLEAN")));
+        types.extend((0..reactions.given.len()).map(|at| format!("d{at} \\in Texts")));
         for one in &held {
             types.push(format!(
                 "{} \\in [Ids_{} -> [live : BOOLEAN, at : {}]]",
                 one.name,
                 one.name,
                 typed(&Shape::Record(clone(&one.shape)))
+            ));
+        }
+        for (var, _, starts, _) in &ghosts {
+            types.push(format!(
+                "{var} \\in {}",
+                if *starts == "0" { "Int" } else { "BOOLEAN" }
             ));
         }
         for one in &seen {
@@ -1399,7 +1995,7 @@ impl Engine for Tla {
             asked.push((format!("R{at}"), place_of(*at)));
         }
         for (at, check) in model.checks.iter().enumerate() {
-            if check.transition || check.helper || check.eventual {
+            if check.transition || check.helper {
                 continue;
             }
             let Some(one) = held.iter().find(|one| one.aggregate.name == check.of) else {
@@ -1432,91 +2028,32 @@ impl Engine for Tla {
             let rule = format!("R{at}");
             // A rule of the model holds wherever nothing is left to react. What an aggregate
             // says of itself holds wherever it has recorded.
-            let when = if check.lifted.is_some() { "Quiet => " } else { "" };
+            let when = match (check.lifted.is_some(), check.eventual) {
+                (_, true) => "Settled => ",
+                (true, false) => "Quiet => ",
+                (false, false) => "",
+            };
             module.push_str(&format!(
                 "{rule} == {when}(\\A i \\in Ids_{} : {}[i].live => ({body}))\n",
                 one.name, one.name
             ));
             asked.push((rule, place_of(at)));
         }
-        // A rule of the model that reads states and what views hold: said of each choice of
-        // which instances and keys are there, wherever nothing is left to react. One that
-        // reads anything else, or a model with more to choose among than is written, is
-        // left out.
-        let mut things: Vec<(Sym, String, String)> = Vec::new();
-        for one in &held {
-            for id in &one.ids {
-                things.push((one.aggregate.name, one.name.clone(), id.clone()));
-            }
-        }
-        for one in &seen {
-            for key in &one.keys {
-                things.push((one.name, one.var.clone(), key.clone()));
-            }
-        }
-        let lists: Vec<Sym> = held
-            .iter()
-            .map(|one| one.aggregate.name)
-            .chain(seen.iter().map(|one| one.name))
-            .collect();
-        for (at, (_, rule)) in model.rules.iter().enumerate() {
-            if things.len() > 8 || asked.iter().any(|(_, place)| *place == at) {
-                continue;
-            }
-            let mut parts: Vec<String> = Vec::new();
-            let mut wrote = true;
-            for chosen in 0..1u32 << things.len() {
-                let mut there = Vec::new();
-                let mut when: Vec<String> = Vec::with_capacity(things.len());
-                for (slot, (name, var, id)) in things.iter().enumerate() {
-                    let live = format!("{var}[{}].live", quoted(id));
-                    if chosen >> slot & 1 == 1 {
-                        there.push((*name, std::sync::Arc::from(id.as_str()), format!("it{slot}")));
-                        when.push(live);
-                    } else {
-                        when.push(format!("(~{live})"));
-                    }
-                }
-                let within = |text: &str| {
-                    let mut text = text.to_string();
-                    // The later names first: `it1` is the start of `it10`.
-                    for (slot, (_, var, id)) in things.iter().enumerate().rev() {
-                        text = text.replace(&format!("it{slot}."), &format!("{var}[{}].at.", quoted(id)));
-                    }
-                    text
-                };
-                let Ok(found) = said(model, rule, &lists, &there) else {
-                    wrote = false;
-                    break;
-                };
-                for way in &found {
-                    let guard: Option<Vec<String>> = way.guard.iter().map(|part| term(part)).collect();
-                    match (guard, term(&way.holds)) {
-                        (Some(guard), Some(holds)) => {
-                            let mut all = when.clone();
-                            all.extend(guard.iter().map(|part| within(part)));
-                            parts.push(format!("(({}) => {})", all.join(" /\\ "), within(&holds)));
-                        }
-                        _ => wrote = false,
-                    }
-                }
-                if !wrote {
-                    break;
-                }
-            }
-            if !wrote {
+        // A rule of the model, written before the actions were: asked wherever nothing is
+        // left to react, unless it was asked as what each instance's state has to be.
+        for (at, body) in &bodies {
+            if asked.iter().any(|(_, place)| place == at) {
                 continue;
             }
             let name = format!("M{at}");
-            module.push_str(&format!(
-                "{name} == Quiet => ({})\n",
-                if parts.is_empty() {
-                    "TRUE".to_string()
-                } else {
-                    parts.join(" /\\ ")
-                }
-            ));
-            asked.push((name, at));
+            // What holds in the end is asked where nothing is sent for later either.
+            let when = if *at < model.rules.len() {
+                "Quiet"
+            } else {
+                "Settled"
+            };
+            module.push_str(&format!("{name} == {when} => ({body})\n"));
+            asked.push((name, *at));
         }
         // What a relation says of the instances it is over: of each one that has recorded,
         // in each place, no instance in two.
