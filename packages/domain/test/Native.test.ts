@@ -27,7 +27,7 @@ import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
 import { Redo, RedoApi } from "./fixtures/Redo.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
-import { Generous, Safe, SafeApi } from "./fixtures/Safe.model.ts";
+import { Generous, Mirrored, MirroredApi, Safe, SafeApi } from "./fixtures/Safe.model.ts";
 import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { RaisingApi, Slips, SlipsApi } from "./fixtures/Slips.model.ts";
@@ -1028,7 +1028,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
 );
 
 it.effect(
-  "a search runs what rewrites and rolls up an instance, where nothing is built from its events",
+  "a search runs what rewrites and rolls up an instance, and builds its views again",
   () =>
     Effect.gen(function* () {
       const coffers = (model: Model.Any, api: Api.Any) =>
@@ -1055,17 +1055,33 @@ it.effect(
         "Withdraw",
         "⟲ DropDeposits",
       ]);
-      // Where a projection is built from the events, the rewrite is not run, and it says so.
+      // Where a projection is given the events, a rewrite is run all the same: what the
+      // projection was given is what the events left would give it.
       const read = yield* Native.check(Tampering, {
         source: new URL("./fixtures/Vault.model.ts", import.meta.url),
         apis: [TamperingApi],
-        depth: 2,
+        depth: 3,
         proofs: false,
         scope: { ids: ["a"], numbers: [1] },
       });
-      expect(read.unread).toEqual([
-        "what rewrites and compacts Coffer is not run in a search: a view or a projection is built from its events",
-      ]);
+      expect(read.unread ?? []).toEqual([]);
+      expect(standings(read)["Coffer.NeverOverdrawn"]).toBe("broken");
+      expect(standings(read).AtLeastAsManyEventsAsSlips).toBe("checked");
+      // Where views are folded from the events, each is folded again from what every
+      // instance recorded once a rewrite has changed it: a coffer whose deposits were
+      // doubled, or dropped, and what its owner reads of it still say the same, and so do
+      // the reserves, which fold every coffer into one key.
+      const mirrored = yield* Native.check(Mirrored, {
+        source: new URL("./fixtures/Safe.model.ts", import.meta.url),
+        apis: [MirroredApi],
+        depth: 4,
+        proofs: false,
+        scope: { ids: ["a", "b"], numbers: [1, 2] },
+      });
+      expect(mirrored.unread ?? []).toEqual([]);
+      expect(standings(mirrored).AHoldingSaysTheBalance).toBe("checked");
+      expect(standings(mirrored).ReservesAreTheBalances).toBe("checked");
+      expect(standings(mirrored)["Coffer.NeverOverdrawn"]).toBe("broken");
     }),
   60_000,
 );

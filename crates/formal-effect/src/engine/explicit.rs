@@ -77,6 +77,9 @@ pub(super) struct State {
     /// What each projection was given that the instances do not show: under a key, an event
     /// and its source's state.
     fed: Vec<(Sym, Arc<str>, Value, Value)>,
+    /// What every instance recorded, in the order it was recorded, with the time it was:
+    /// kept where a rewrite is followed by building views again.
+    log: Vec<(Sym, Arc<str>, Value, u8)>,
     /// A saga's step was run again: one is, in a sequence.
     reran: bool,
     /// Which of the model's times it is.
@@ -533,6 +536,14 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
     if model.histories.contains(&aggregate) {
         Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
     }
+    if !model.replayed.is_empty() {
+        let clock = state.clock;
+        state.log.extend(
+            events
+                .iter()
+                .map(|event| (aggregate, id.clone(), event.clone(), clock)),
+        );
+    }
 
     let source = reference(model, Some(aggregate), id);
     for event in events {
@@ -765,6 +776,33 @@ fn deliver(
         }
     }
     Ok(())
+}
+
+/// What an instance records once something is run on what it recorded: nothing where it is
+/// removed. With it, what became of each event it had, and what the step is called.
+type Change = (Option<Vec<Value>>, Vec<Option<Value>>, String);
+
+/// Build every view and projection again from what the instances recorded, as the kernel
+/// does once a rewrite has changed it. What reacted to an event has reacted: nothing does again.
+fn rebuild(model: &Model, state: &mut State) -> Res<()> {
+    let tasks = std::mem::take(&mut state.tasks);
+    let clock = state.clock;
+    let log = std::mem::take(&mut state.log);
+    state.views.clear();
+    state.fed.clear();
+    let mut built = Ok(());
+    for (aggregate, id, event, at) in &log {
+        state.clock = *at;
+        let source = reference(model, Some(*aggregate), id);
+        built = deliver(model, state, *aggregate, &source, &Value::Undef, event);
+        if built.is_err() {
+            break;
+        }
+    }
+    state.log = log;
+    state.clock = clock;
+    state.tasks = tasks;
+    built
 }
 
 /// Decide a command on its instance, and record what it gives.
@@ -1713,7 +1751,9 @@ impl Search<'_> {
                 }
                 Ok(held)
             };
-            let mut changes: Vec<(Option<Vec<Value>>, String)> = Vec::new();
+            let replayed = model.replayed.contains(&instance.aggregate);
+            // What is recorded after each change, and what became of each event before it.
+            let mut changes: Vec<Change> = Vec::new();
             for rewrite in model.rewrites.iter().filter(|one| one.of == instance.aggregate) {
                 let mut inputs: Vec<Vec<(Sym, Value)>> = vec![Vec::new()];
                 for (name, values) in &rewrite.fields {
@@ -1738,20 +1778,20 @@ impl Search<'_> {
                         instance.id
                     );
                     if rewrite.delete {
-                        changes.push((None, label));
+                        changes.push((None, Vec::new(), label));
                         continue;
                     }
-                    let mut events = Vec::with_capacity(instance.events.len());
+                    let mut became = Vec::with_capacity(instance.events.len());
                     let mut ran = true;
                     for event in instance.events.iter() {
                         let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
                         match tag.and_then(|tag| rewrite.handlers.get(tag)) {
-                            None | Some(Value::Undef) => events.push(event.clone()),
+                            None | Some(Value::Undef) => became.push(Some(event.clone())),
                             Some(handler) => {
                                 match program.call(handler, vec![event.clone(), input.clone()], 0, &mut None)
                                 {
-                                    Ok(Value::Null) => {}
-                                    Ok(made) => events.push(made),
+                                    Ok(Value::Null) => became.push(None),
+                                    Ok(made) => became.push(Some(made)),
                                     Err(stop) => {
                                         note(stop, &mut out.unread);
                                         ran = false;
@@ -1760,27 +1800,54 @@ impl Search<'_> {
                             }
                         }
                     }
+                    let events: Vec<Value> = became.iter().flatten().cloned().collect();
                     if ran && events != **instance.events {
-                        changes.push((Some(events), label));
+                        changes.push((Some(events), became, label));
                     }
                 }
             }
             for (_, rollup) in model
                 .compactions
                 .iter()
-                .filter(|(of, _)| *of == instance.aggregate)
+                .filter(|(of, _)| *of == instance.aggregate && !replayed)
             {
                 let Some(rollup) = rollup else { continue };
                 match program.call(rollup, vec![instance.state.clone()], 0, &mut None) {
                     Ok(Value::Arr(events)) if *events != **instance.events => {
-                        changes.push((Some(events.to_vec()), format!("  ⟲ rolled up {}", instance.id)));
+                        changes.push((
+                            Some(events.to_vec()),
+                            Vec::new(),
+                            format!("  ⟲ rolled up {}", instance.id),
+                        ));
                     }
                     Ok(_) => {}
                     Err(stop) => note(stop, &mut out.unread),
                 }
             }
-            for (events, label) in changes {
+            for (events, became, label) in changes {
                 let mut next = state.clone();
+                // What was built from what it recorded is built again from what is left.
+                if replayed {
+                    let (aggregate, id) = (instance.aggregate, instance.id.clone());
+                    let mut became = became.into_iter();
+                    let gone = events.is_none();
+                    next.log = std::mem::take(&mut next.log)
+                        .into_iter()
+                        .filter_map(|(of, under, event, at)| {
+                            if of != aggregate || under != id {
+                                return Some((of, under, event, at));
+                            }
+                            if gone {
+                                return None;
+                            }
+                            became.next().flatten().map(|event| (of, under, event, at))
+                        })
+                        .collect();
+                    if let Err(stop) = rebuild(model, &mut next) {
+                        note(stop, &mut out.unread);
+                        continue;
+                    }
+                }
                 out.transitions += 1;
                 afresh();
                 match events {

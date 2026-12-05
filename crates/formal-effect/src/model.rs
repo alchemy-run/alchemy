@@ -410,6 +410,9 @@ pub struct Model {
     pub unread_rewrites: Vec<Sym>,
     /// The aggregates a search runs rewrites and compactions on.
     pub rewritten: Vec<Sym>,
+    /// Those of them a view or a projection is built from: a rewrite of one is followed by
+    /// building each again from what every instance recorded, and no compaction is run.
+    pub replayed: Vec<Sym>,
     /// What rolls an instance's events up into fewer: the aggregate, and what makes the
     /// events from its state. One the engine did not read has nothing to run.
     pub compactions: Vec<(Sym, Option<Value>)>,
@@ -1253,27 +1256,31 @@ impl Model {
                 Some((of, rollup))
             })
             .collect();
-        // A search runs a rewrite and a compaction where nothing was built from the events
-        // they change: a view or a projection of them would have to be built again.
+        // A search runs each rewrite and compaction. Where a view or a projection is built
+        // from the events a rewrite changes, each is built again from what every instance
+        // recorded, in the order it was recorded. A compaction there is not run: what was
+        // built stays as it was, and is no longer what the events left would build.
+        let built = |name: &Sym| {
+            views.iter().any(|one: &View| one.from.contains(name))
+                || projections.iter().any(|one: &Projection| one.from.contains(name))
+        };
         let rewritten: Vec<Sym> = named
             .iter()
             .copied()
             .filter(|name| {
                 request.run_rewrites
                     && (rewrites.iter().any(|one: &Rewrite| one.of == *name)
-                        || compactions
-                            .iter()
-                            .any(|(of, rollup): &(Sym, Option<Value>)| of == name && rollup.is_some()))
-                    && !views.iter().any(|one: &View| one.from.contains(name))
-                    && !projections.iter().any(|one: &Projection| one.from.contains(name))
+                        || (!built(name)
+                            && compactions
+                                .iter()
+                                .any(|(of, rollup): &(Sym, Option<Value>)| of == name && rollup.is_some())))
             })
             .collect();
+        let replayed: Vec<Sym> = rewritten.iter().copied().filter(|name| built(name)).collect();
         for name in &named {
-            let changed = rewrites.iter().any(|one: &Rewrite| one.of == *name)
-                || compactions.iter().any(|(of, _)| of == name);
-            if request.run_rewrites && changed && !rewritten.contains(name) {
+            if request.run_rewrites && built(name) && compactions.iter().any(|(of, _)| of == name) {
                 unbuilt.push(format!(
-                    "what rewrites and compacts {} is not run in a search: a view or a projection is built from its events",
+                    "what compacts {} is not run in a search: a view or a projection is built from its events",
                     program.names.text(*name)
                 ));
             }
@@ -1291,6 +1298,7 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            replayed,
             rewritten,
             checker: request.checker.clone().unwrap_or_else(|| "warpspec".to_string()),
             compactions,

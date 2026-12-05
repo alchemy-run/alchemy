@@ -104,3 +104,31 @@ export class Lossy extends Domain.Model("Lossy", {
 export const LossyLive = SumUp.toLayer(
   Effect.succeed(Effect.fn(function* (_batch: Domain.Compaction.Batch<typeof Coffer>) {})),
 );
+
+/** A coffer and what its owner reads say the same, through a rewrite that changes both. */
+export class Mirrored extends Domain.Model("Mirrored", {
+  aggregates: [Coffer],
+  views: [Holding, Reserves],
+  rewrites: [DoubleDeposits, DropDeposits],
+  invariants: {
+    /** What a coffer's owner reads is what the coffer holds. */
+    AHoldingSaysTheBalance: (safe) =>
+      safe.Holding.every((holding) =>
+        safe.Coffer.every(
+          (coffer) => coffer.id !== holding.id || coffer.state.balance === holding.state.balance,
+        ),
+      ),
+    /** The reserves are what every coffer holds between them. */
+    ReservesAreTheBalances: (safe) =>
+      safe.Reserves.every(
+        (reserves) =>
+          reserves.state.total ===
+          safe.Coffer.reduce((sum, coffer) => sum + coffer.state.balance, 0),
+      ),
+  },
+}) {}
+
+export class MirroredApi extends Domain.Api("MirroredApi", {
+  model: Mirrored,
+  commands: ["Open", "Deposit", "Withdraw"],
+}) {}
