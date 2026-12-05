@@ -3159,6 +3159,28 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 )
         })
         .collect();
+    // A helper is tried only where it runs: one the engine does not run on names for values
+    // would stop the proof of everything its aggregate declares.
+    assumed.retain(|at| {
+        let check = &model.checks[*at];
+        if !check.helper {
+            return true;
+        }
+        let Some(aggregate) = place(check.of).map(|at| &model.aggregates[at]) else {
+            return false;
+        };
+        questions(
+            model,
+            aggregate,
+            &Given {
+                provable: provable.clone(),
+                solver: solver.to_string(),
+                ..Given::default()
+            },
+            &[*at],
+        )
+        .is_ok()
+    });
     // What each rewrite can change of its aggregate's state. One that is not read, or not
     // followed, could leave anything.
     let mut rewrites: Vec<(usize, bool, Vec<Sym>)> = Vec::new();

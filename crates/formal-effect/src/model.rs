@@ -74,7 +74,7 @@ pub struct Request {
 }
 
 /// What a schema says a value is, as far as a proof reads it.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Type {
     String,
@@ -262,6 +262,9 @@ pub struct Check {
     /// It is no rule the aggregate declares: it is what one of the model's rules says of
     /// each of its instances, by that rule's place. Only a proof looks at it.
     pub lifted: Option<usize>,
+    /// Nobody declared it: it is a rule tried because it would carry another, kept only
+    /// where a proof shows it. Only a proof looks at it, and no report names it.
+    pub helper: bool,
 }
 
 pub struct Relation {
@@ -725,6 +728,7 @@ impl Model {
                             transition,
                             rule: rule.clone(),
                             lifted: None,
+                            helper: false,
                         });
                     }
                 }
@@ -823,6 +827,7 @@ impl Model {
                         transition: true,
                         rule: rule.clone(),
                         lifted: None,
+                        helper: false,
                     });
                 }
             }
@@ -1087,9 +1092,82 @@ impl Model {
                     transition: false,
                     rule: of_state,
                     lifted: Some(at),
+                    helper: false,
                 });
             }
         }
+        // What a rule says of one kind of state often holds because an earlier kind was so
+        // too: a done job asked for something because an asked one did. The same rule, said
+        // of each other kind that has what the rule reads, is tried beside it.
+        let tag = program.tag;
+        let mut helpers = Vec::new();
+        for check in checks.iter().filter(|check| !check.transition) {
+            let Some(aggregate) = aggregates.iter().find(|one: &&Aggregate| one.name == check.of) else {
+                continue;
+            };
+            let Some(Type::Union { of }) = &aggregate.state else {
+                continue;
+            };
+            let kinds: Vec<(&str, &BTreeMap<String, Type>)> = of
+                .iter()
+                .filter_map(|kind| match kind {
+                    Type::Struct { fields } => match fields.get("_tag") {
+                        Some(Type::Lit {
+                            value: serde_json::Value::String(name),
+                        }) => Some((name.as_str(), fields)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            for (said, has) in &kinds {
+                for (other, holds) in &kinds {
+                    let fits = said != other
+                        && has.len() > 1
+                        && has
+                            .iter()
+                            .all(|(key, ty)| key == "_tag" || holds.get(key) == Some(ty));
+                    if !fits {
+                        continue;
+                    }
+                    let state = program.names.met("a state");
+                    let given = Expr::Object(vec![
+                        Field::Spread(Expr::Var(state, 0)),
+                        Field::One(tag, Expr::Lit(Value::str(said))),
+                    ]);
+                    let body = Expr::Cond(
+                        Box::new(Expr::Binary(
+                            Binary::Ne,
+                            Box::new(Expr::Member(Box::new(Expr::Var(state, 0)), tag)),
+                            Box::new(Expr::Lit(Value::str(other))),
+                        )),
+                        Box::new(Expr::Lit(Value::Bool(true))),
+                        Box::new(Expr::Call(
+                            Box::new(Expr::Lit(check.rule.clone())),
+                            vec![given],
+                            0,
+                        )),
+                    );
+                    helpers.push(Check {
+                        name: format!("{} of {other}", check.name),
+                        of: check.of,
+                        transition: false,
+                        rule: Value::Fn(Arc::new(Closure {
+                            function: Arc::new(Function {
+                                params: vec![Pattern::Name(state)],
+                                body: Body::Expr(body),
+                                generator: false,
+                                written: 0,
+                            }),
+                            env: Env::default(),
+                        })),
+                        lifted: None,
+                        helper: true,
+                    });
+                }
+            }
+        }
+        checks.extend(helpers);
         // An instance keeps what it recorded only where a rule can read it, or a projection
         // is given it: a model that keeps every history never runs out of new ones.
         let named: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();

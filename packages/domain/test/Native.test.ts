@@ -17,6 +17,7 @@ import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Levers, LeversApi } from "./fixtures/Lever.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
+import { Redo, RedoApi } from "./fixtures/Redo.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Generous, Safe, SafeApi } from "./fixtures/Safe.model.ts";
 import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
@@ -900,6 +901,28 @@ it.effect(
         "Coffer.NeverOverdrawn": "checked",
         "Coffer.CountsItsDeposits": "checked",
       });
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rule of one kind of state is proved through the kind that comes before it",
+  () =>
+    Effect.gen(function* () {
+      // A done ticket asked for something because an asked one did, and nobody wrote that
+      // down: the same rule, said of an asked ticket, is tried beside it and kept.
+      const report = yield* Native.check(Redo, {
+        source: new URL("./fixtures/Redo.model.ts", import.meta.url),
+        apis: [RedoApi],
+        depth: 1,
+        scope,
+      });
+      const standing = standings(report);
+      expect(standing.TicketDoneAsksSomething).toBe("proved");
+      // No rule nobody declared is reported.
+      expect(report.rules.map((rule) => rule.name).filter((name) => name.includes(" of "))).toEqual(
+        [],
+      );
     }),
   60_000,
 );
