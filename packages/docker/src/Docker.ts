@@ -763,6 +763,11 @@ const makeDocker = (options: DockerOptions) =>
           if (stderr.match(/already exists/i)) {
             return systemError({ _tag: "AlreadyExists", args, description: stderr });
           }
+          // An image a container still refers to: a removed service's task
+          // can outlive it by a moment.
+          if (stderr.match(/is using its referenced image/i)) {
+            return systemError({ _tag: "Busy", args, description: stderr });
+          }
           return systemError({
             _tag: "Unknown",
             args,

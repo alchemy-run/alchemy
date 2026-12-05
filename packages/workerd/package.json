@@ -40,6 +40,7 @@
     "./KV": "./src/KV/index.ts",
     "./Queues": "./src/Queues/index.ts",
     "./R2": "./src/R2/index.ts",
+    "./Railway": "./src/Railway/index.ts",
     "./Workflows": "./src/Workflows/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
@@ -117,6 +118,12 @@
         "bun": "./src/R2/index.ts",
         "worker": "./src/R2/index.ts",
         "default": "./lib/R2/index.js"
+      },
+      "./Railway": {
+        "types": "./lib/Railway/index.d.ts",
+        "bun": "./src/Railway/index.ts",
+        "worker": "./src/Railway/index.ts",
+        "default": "./lib/Railway/index.js"
       },
       "./Workflows": {
         "types": "./lib/Workflows/index.d.ts",

@@ -54,7 +54,8 @@ const isPrivate = (address) => {
 // WORKERD_CLUSTER_ADVERTISE. Otherwise WORKERD_CLUSTER_DISCOVER names a DNS
 // record that lists every node (a Swarm service's tasks, a headless
 // Service): the one address of it this machine has is its own.
-// WORKERD_CLUSTER_NETWORK names the private network's IPv4 range instead.
+// WORKERD_CLUSTER_NETWORK names the private network's IPv4 range instead,
+// and WORKERD_CLUSTER_FAMILY=IPv6 a network that is IPv6 only.
 // Without any of them, it is the machine's first private address.
 const advertise = async () => {
   if (env.WORKERD_CLUSTER_ADVERTISE) return env.WORKERD_CLUSTER_ADVERTISE;
@@ -83,6 +84,16 @@ const advertise = async () => {
       await sleep(1000);
     }
     throw new Error("This machine has no address in " + env.WORKERD_CLUSTER_NETWORK);
+  }
+  // A host whose private network is IPv6 only (Railway's) says so: the
+  // machine's IPv4 address there doesn't reach the other nodes.
+  if (env.WORKERD_CLUSTER_FAMILY === "IPv6") {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const own = local().find((address) => address.family === "IPv6" && isPrivate(address));
+      if (own) return own.address;
+      await sleep(1000);
+    }
+    throw new Error("This machine has no private IPv6 address for the cluster to use");
   }
   const address = local().find(isPrivate);
   if (!address) throw new Error("This machine has no private address for the cluster to use");

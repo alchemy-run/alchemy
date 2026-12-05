@@ -79,10 +79,7 @@ Effect workflows run on the [Durable Object engine](/workerd/workflows). There i
 
 ## Where a pool can run
 
-A pool needs its instances to reach each other on port 7000 at a private address. That rules out two platforms the other providers support:
-
-- **Cloud Run** gives no way to reach one particular instance of a service.
-- **Railway** gives a service's port its public address only once the service is deployed, and a pool has to know each Worker's address before it builds the image its instances run.
+A pool needs its instances to reach each other on port 7000 at a private address. That rules out one platform the other providers support: **Cloud Run** gives no way to reach one particular instance of a service.
 
 ## Rollouts
 

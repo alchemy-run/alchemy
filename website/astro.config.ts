@@ -2515,6 +2515,7 @@ export default defineConfig({
                 { label: "GCP", link: "/workerd/gcp" },
                 { label: "Fly", link: "/workerd/fly" },
                 { label: "Hetzner", link: "/workerd/hetzner" },
+                { label: "Railway", link: "/workerd/railway" },
               ],
             },
             providerApiReferenceEntry("Workerd"),

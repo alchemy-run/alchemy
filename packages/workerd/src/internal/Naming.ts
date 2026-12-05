@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 const hashOf = (text: string) => Effect.sync(() => createHash("sha256").update(text).digest("hex"));
 
 /** `label` as a lowercase name of at most `max` characters, ending in a hash when shortened. */
-const shorten = Effect.fn(function* (label: string, max: number) {
+export const shorten = Effect.fn(function* (label: string, max: number) {
   const clean = label
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
