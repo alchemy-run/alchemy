@@ -301,6 +301,8 @@ first.version === retry.version; // true
 
 Both calls return the same receipt, and the money leaves the account once. Without a `commandId`, each send gets a fresh one.
 
+A rejection is kept the same way. A retry under its id fails with the same rejection, even if the account could pay by then, so a retry never does something the caller already saw refused. To try again, send the command under a new id.
+
 An id names one command. A send that reuses an id with another input fails with `CommandIdReused` and applies nothing:
 
 ```typescript title="packages/server/test/withdrawOnce.ts"
@@ -312,7 +314,7 @@ other._tag; // "CommandIdReused"
 
 A front end that restores old state can repeat an id it already sent. Send each new command under a new id.
 
-Commands sent by a [policy](/domain/policy) get ids derived from the event that caused them, so a policy that runs twice for the same event sends the same commands, and each takes effect once.
+Commands sent by a [policy](/domain/policy) get ids derived from the event that caused them, so a policy that runs twice for the same event sends the same commands, each takes effect once, and each gets the answer it got the first time.
 
 ## Send it later
 

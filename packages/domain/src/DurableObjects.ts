@@ -96,6 +96,8 @@ import {
   type SeedResult,
   type SendResult,
   reusedBy,
+  executed as executedResult,
+  storedRejection,
   sendResultOf,
   stampRevisions,
   type StoredEvent,
@@ -336,8 +338,8 @@ interface Armed {
  */
 export interface Retention {
   /**
-   * Receipts of accepted commands and committed decisions. A command or
-   * decision sent again after this time is decided again.
+   * Receipts of commands, accepted or rejected, and of committed decisions.
+   * A command or decision sent again after this time is decided again.
    * @default "30 days"
    */
   readonly receipts?: Duration.Input | "forever";
@@ -1368,7 +1370,23 @@ const aggregateObject = Effect.fn(function* (
       trace: meta.trace,
       link: meta.link,
     });
-    if (result._tag === "Rejected") return result as SendResult;
+    if (result._tag === "Rejected") {
+      // A resend answers it too, though the state may accept it by then.
+      const kept = yield* state.storage.transaction(
+        Effect.gen(function* () {
+          // Another copy decided since: decide again from what it wrote.
+          if (!(yield* stillAt(current.version))) return STALE;
+          if ((yield* state.storage.get(`receipt:${meta.commandId}`)) !== undefined) return STALE;
+          yield* state.storage.put<StoredResult>(
+            `receipt:${meta.commandId}`,
+            storedRejection(result.rejection, meta.fingerprint),
+          );
+          yield* receiptKept(`receipt:${meta.commandId}`);
+        }),
+      );
+      if (kept === STALE) return STALE;
+      return result as SendResult;
+    }
     const sent: SendResult = {
       _tag: "Accepted",
       receipt: {
@@ -2162,9 +2180,7 @@ const aggregateObject = Effect.fn(function* (
     return sent;
   });
   const executed = (commandId: string) =>
-    state.storage
-      .get<StoredResult>(`receipt:${commandId}`)
-      .pipe(Effect.map((receipt) => receipt !== undefined));
+    state.storage.get<StoredResult>(`receipt:${commandId}`).pipe(Effect.map(executedResult));
   // Scheduled commands: one durable callback job per name, run here when
   // due. `scheduled:<name>` holds the token of the job that may run, or
   // `CANCELLED` once it is cancelled, so a job cancelled or replaced after
