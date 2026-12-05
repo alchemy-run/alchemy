@@ -10,7 +10,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { WorkflowEngine } from "effect/workflow";
+import type * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 /**
  * Host a domain model (`@alchemy.run/domain`) on Rivet Durable Objects.
  *
