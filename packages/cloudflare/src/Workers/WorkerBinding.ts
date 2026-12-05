@@ -1,6 +1,7 @@
 import type * as workers from "@distilled.cloud/cloudflare/workers";
 import type * as Output from "alchemy/Output";
 import type { Rpc } from "alchemy/Rpc";
+import { unwrapRedacted } from "alchemy/Util/data";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import { SendEmail } from "../Email/SendEmail.ts";
 import type { App as FlagshipApp } from "../Flagship/App.ts";
 import type { Connection as Hyperdrive } from "../Hyperdrive/Connection.ts";
 import type { ImagesBinding } from "../Images/ImagesBinding.ts";
+import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Stream as K2Stream } from "../K2/Stream.ts";
 import type { InstantNamespace } from "../KV/InstantNamespace.ts";
 import type { Namespace } from "../KV/Namespace.ts";
@@ -168,20 +170,40 @@ export type ServiceWorkerBinding = Extract<DistilledWorkerBinding, { type: "serv
   props?: Record<string, unknown>;
 };
 
+type SecretKeyWireBinding = Extract<DistilledWorkerBinding, { type: "secret_key" }>;
+
+/** Worker state retains the redaction marker; older state may contain plain material. */
+type SecretKeyWorkerBinding = Omit<SecretKeyWireBinding, "keyBase64"> & {
+  keyBase64?: string | Redacted.Redacted<string>;
+};
+
+/** Reveal key material only for a Cloudflare upload or workerd configuration. */
+export const revealSecretKey = (binding: SecretKeyWorkerBinding): SecretKeyWireBinding => ({
+  ...binding,
+  keyBase64: revealOptional(binding.keyBase64),
+  keyJwk: unwrapRedacted(binding.keyJwk),
+});
+
 /**
  * The wire-shape binding union the Cloudflare API accepts — {@link WorkerBinding}
  * minus the alchemy-only members that must be lowered before upload.
  */
-export type WireWorkerBinding = Exclude<
-  WorkerBinding,
-  SelfUrlWorkerBinding | SelfServiceWorkerBinding | R2S3CredentialsWorkerBinding
->;
+export type WireWorkerBinding =
+  | Exclude<
+      WorkerBinding,
+      | SelfUrlWorkerBinding
+      | SelfServiceWorkerBinding
+      | R2S3CredentialsWorkerBinding
+      | SecretKeyWorkerBinding
+    >
+  | SecretKeyWireBinding;
 
 export type WorkerBinding =
   | Exclude<
       DistilledWorkerBinding,
-      { type: "durable_object_namespace" } | { type: "queue" } | { type: "service" }
+      { type: "durable_object_namespace" | "queue" | "service" | "secret_key" }
     >
+  | SecretKeyWorkerBinding
   | DurableObjectNamespaceWorkerBinding
   | QueueWorkerBinding
   | ServiceWorkerBinding
@@ -200,6 +222,12 @@ export const withoutDevOnlyBindings = <B extends WorkerBinding>(
   bindings.filter(
     (binding): binding is Exclude<B, R2S3CredentialsWorkerBinding> =>
       binding.type !== "r2_s3_credentials",
+  );
+
+/** Prepare resolved descriptors at the boundary shared by all three upload paths. */
+export const toUploadBindings = (bindings: readonly WorkerBinding[]) =>
+  withoutDevOnlyBindings(bindings).map((binding) =>
+    binding.type === "secret_key" ? revealSecretKey(binding) : binding,
   );
 
 export type WorkerSettingsBinding = Exclude<
