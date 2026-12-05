@@ -80,11 +80,20 @@ export interface EmailIdentity extends Resource<
     verificationStatus: sesv2.VerificationStatus | undefined;
     /**
      * The Easy DKIM CNAME tokens for a domain identity. Publish each token as
-     * `{token}._domainkey.{domain} CNAME {token}.dkim.amazonses.com` to
+     * `{token}._domainkey.{domain} CNAME {token}.{dkimSigningHostedZone}` to
      * complete verification. Empty for email-address identities.
      */
     dkimTokens: string[];
     dkimStatus: sesv2.DkimStatus | undefined;
+    /**
+     * The DNS zone the Easy DKIM CNAME records point into, e.g.
+     * `dkim.amazonses.com`, `dkim.eu-south-1.amazonses.com` or
+     * `dkim.eusc-de-east-1.amazonses.eu`. It differs by region and partition,
+     * so build each record's target as `{token}.{dkimSigningHostedZone}`
+     * rather than hardcoding a suffix. `undefined` for email-address
+     * identities and for domains signed with your own DKIM key (BYODKIM).
+     */
+    dkimSigningHostedZone: string | undefined;
     /**
      * Default configuration set, the declared DKIM, feedback-forwarding and
      * MAIL FROM settings, and the tags, as observed. Lets `alchemy drift`
@@ -120,8 +129,9 @@ export interface EmailIdentityLookup {
  *
  * Creating the identity starts verification: email-address identities receive
  * a verification email, and domain identities get Easy DKIM tokens (exposed
- * as the `dkimTokens` attribute) to publish as CNAME records. The identity
- * is usable for sending once `verificationStatus` is `SUCCESS`.
+ * as the `dkimTokens` attribute) to publish as CNAME records pointing into
+ * `dkimSigningHostedZone`. The identity is usable for sending once
+ * `verificationStatus` is `SUCCESS`.
  * ### Creating Identities
  * **Example:** Domain Identity
  * ```typescript
@@ -131,6 +141,29 @@ export interface EmailIdentityLookup {
  *   emailIdentity: "mail.example.com",
  * });
  * // publish identity.dkimTokens as CNAME records to verify
+ * ```
+ *
+ * **Example:** Publish the Easy DKIM CNAME Records
+ * ```typescript
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Output from "alchemy/Output";
+ *
+ * const domain = "mail.example.com";
+ * const identity = yield* SES.EmailIdentity("Sender", {
+ *   emailIdentity: domain,
+ * });
+ * // The target zone differs by region and partition, so read it from
+ * // dkimSigningHostedZone instead of hardcoding dkim.amazonses.com.
+ * const dkim = Output.all(identity.dkimTokens, identity.dkimSigningHostedZone);
+ * // SES always issues three Easy DKIM tokens.
+ * for (const index of [0, 1, 2]) {
+ *   yield* Cloudflare.DNS.Record(`Dkim${index}`, {
+ *     zoneId,
+ *     type: "CNAME",
+ *     name: dkim.pipe(Output.map(([tokens]) => `${tokens[index]}._domainkey.${domain}`)),
+ *     content: dkim.pipe(Output.map(([tokens, zone]) => `${tokens[index]}.${zone}`)),
+ *   });
+ * }
  * ```
  *
  * **Example:** Email Address Identity
@@ -240,6 +273,7 @@ const toAttributes = (
   verificationStatus: identity.VerificationStatus,
   dkimTokens: [...(identity.DkimAttributes?.Tokens ?? [])],
   dkimStatus: identity.DkimAttributes?.Status,
+  dkimSigningHostedZone: identity.DkimAttributes?.SigningHostedZone,
 });
 
 /**
