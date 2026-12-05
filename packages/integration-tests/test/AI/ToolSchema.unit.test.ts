@@ -21,16 +21,21 @@ class Add extends AI.Tool<Add>()("add", {
 }) {}
 
 describe("the schema a model is given for a tool", { tags: ["unit"] }, () => {
-  test("a number is a number, wherever it sits", () => {
-    expect(parametersJsonSchema(Add.spec)).toMatchObject({
+  test("asked for plain numbers, a number is a number, wherever it sits", () => {
+    const schema = parametersJsonSchema(Add.spec, { numbers: "plain" });
+    expect(schema).toMatchObject({
       properties: {
         a: { type: "number" },
         // An optional number may be left out or null, and is otherwise a number.
         more: { items: { properties: { b: { anyOf: [{ type: "number" }, { type: "null" }] } } } },
       },
     });
-    // No string is offered in a number's place: one would not decode.
-    expect(JSON.stringify(parametersJsonSchema(Add.spec))).not.toContain("NaN");
+    // No string is offered in a number's place: Claude would send one, and it would not decode.
+    expect(JSON.stringify(schema)).not.toContain("NaN");
+  });
+
+  test("otherwise the schema is Effect's own, which other models are steered by", () => {
+    expect(JSON.stringify(parametersJsonSchema(Add.spec))).toContain("NaN");
   });
 
   test.effect("what the schema offers is what the tool's arguments decode from", () =>

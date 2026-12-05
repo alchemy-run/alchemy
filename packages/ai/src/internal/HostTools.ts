@@ -179,7 +179,7 @@ export const resolveHostTools = (options: HostToolsOptions) =>
     const ownTool = (name: string, spec: ToolSpec, handler: ToolHandler<ToolSpec>): HostTool => ({
       name: nameOf(name),
       description: spec.description,
-      inputSchema: parametersJsonSchema(spec),
+      inputSchema: parametersJsonSchema(spec, { numbers: "plain" }),
       declared: {
         name,
         callAs: nameOf(name),

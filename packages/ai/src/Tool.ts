@@ -455,8 +455,8 @@ const isNumber = (schema: unknown): boolean =>
 
 /**
  * A tool's arguments are decoded with its schema as it is, where a number
- * is a number. Offered the strings too, a model sends `"2"` for `2`, which
- * does not decode: the model is told a number is a number.
+ * is a number. Offered the strings too, Claude sends `"2"` for `2`, which
+ * does not decode: there the model is told a number is a number.
  */
 const plainNumbers = (schema: unknown): unknown => {
   if (Array.isArray(schema)) return schema.map(plainNumbers);
@@ -473,9 +473,20 @@ const plainNumbers = (schema: unknown): unknown => {
   );
 };
 
-/** A tool's `parameters` as the JSON Schema a model is given. */
-export const parametersJsonSchema = (spec: ToolSpec): object =>
-  plainNumbers(AiTool.getJsonSchemaFromSchema(spec.parameters)) as object;
+/**
+ * A tool's `parameters` as the JSON Schema a model is given. With
+ * `numbers: "plain"`, a number is offered as a number only: for a harness
+ * whose model answers the strings Effect also accepts (`"NaN"`,
+ * `"Infinity"`) with any number as a string. Other models are steered the
+ * wrong way by it, so it is the harness's to ask for.
+ */
+export const parametersJsonSchema = (
+  spec: ToolSpec,
+  options?: { readonly numbers?: "plain" },
+): object => {
+  const schema = AiTool.getJsonSchemaFromSchema(spec.parameters);
+  return (options?.numbers === "plain" ? plainNumbers(schema) : schema) as object;
+};
 
 /** `value` without the object fields that are `null`, at any depth. */
 const withoutNulls = (value: unknown): unknown =>
