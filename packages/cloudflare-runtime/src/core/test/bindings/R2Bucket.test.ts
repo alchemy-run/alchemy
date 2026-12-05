@@ -39,6 +39,7 @@ import * as Internet from "../../globals/Internet.ts";
 import * as Storage from "../../globals/Storage.ts";
 import * as Paths from "../../internal/Paths.ts";
 import * as Plugin from "../../Plugin.ts";
+import * as SharedStorage from "../../registry/SharedStorage.ts";
 import * as Runtime from "../../Runtime.ts";
 import * as RuntimeServices from "../../RuntimeServices.ts";
 import * as Workerd from "../../workerd/Workerd.ts";
@@ -614,18 +615,15 @@ class R2TestWorker extends Context.Service<R2TestWorker, TestWorker>()("test/R2T
 // Raw binding to the `r2` service for the test bucket, used to send control
 // operations (fake timers, storage inspection) to its Durable Object. The
 // plugin doesn't export a hook for this; the designator is constructed
-// directly, relying on the `BUCKET` binding to make the services exist.
-const controlBinding = Effect.succeed({
-  name: "CONTROL",
-  service: {
-    name: R2Bucket.SERVICE_R2,
-    props: {
-      json: JSON.stringify({
-        bucketName: "bucket",
-      } satisfies R2Bucket.R2ServiceProps),
-    },
+// directly and routed to the storage owner like the `BUCKET` binding.
+const controlBinding = SharedStorage.route({
+  name: R2Bucket.SERVICE_R2,
+  props: {
+    json: JSON.stringify({
+      bucketName: "bucket",
+    } satisfies R2Bucket.R2ServiceProps),
   },
-});
+}).pipe(Effect.map((service) => ({ name: "CONTROL", service })));
 
 const R2TestWorkerLive = Layer.effect(
   R2TestWorker,

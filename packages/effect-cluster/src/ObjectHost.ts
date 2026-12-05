@@ -42,9 +42,11 @@ import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
 import { Rpc } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Socket from "effect/socket/Socket";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { WorkflowEngine } from "effect/workflow";
@@ -57,6 +59,7 @@ import {
 } from "./Entity.ts";
 import {
   HasNoPool,
+  InstanceDatabase,
   InstanceSockets,
   InstanceStorage,
   makeNamespace,
@@ -226,6 +229,12 @@ export const LIVE_METHOD = "~live";
 export const CONNECT_METHOD = "~connect";
 
 /**
+ * The method a stub gives the object what a live read's client sent, where
+ * the caller holds the socket: the object's `webSocketMessage` runs with it.
+ */
+export const TELL_METHOD = "~tell";
+
+/**
  * The socket the current `Connect` call carries: the instance's object
  * accepted it, and `accept` takes it.
  */
@@ -276,10 +285,13 @@ const rpcs = [
   // A live read: the object pushes each frame its socket sends, and ends
   // with how the socket closed.
   Rpc.make("Live", {
-    payload: { attachment: Schema.String },
+    // `socket` names the read, so what its client sends can be told to it.
+    payload: { attachment: Schema.String, socket: Schema.optional(Schema.String) },
     success: LiveFrame,
     stream: true,
   }),
+  // What the client of a live read sent, for the read named `socket`.
+  Rpc.make("Tell", { payload: { socket: Schema.String, text: Schema.String } }),
   // A live read whose WebSocket the instance's object holds: the instance
   // takes the socket the call carries, and answers the upgrade's status.
   Rpc.make("Connect", {
@@ -361,29 +373,129 @@ const remote =
         {
           get: (_, method) =>
             method === LIVE_METHOD
-              ? (attachment: string) =>
+              ? (attachment: string, socket?: string) =>
                   Stream.unwrap(
                     Effect.map(namespace.getByName(objectName(cls, key)), (client) =>
-                      client.Live({ attachment }),
+                      client.Live({ attachment, socket }),
                     ),
                   )
-              : method === CONNECT_METHOD
-                ? (request: Request, attachment: string) =>
-                    namespace.connect === undefined
-                      ? Effect.succeed(undefined)
-                      : namespace.connect(objectName(cls, key), request, {
-                          tag: "Connect",
-                          payload: { attachment },
-                        })
-                : (...args: ReadonlyArray<unknown>) =>
+              : method === TELL_METHOD
+                ? (socket: string, text: string) =>
                     Effect.flatMap(namespace.getByName(objectName(cls, key)), (client) =>
-                      client
-                        .Call({ method: String(method), args: encodeRpcArgs(args) })
-                        .pipe(Effect.map((result) => JSON.parse(result) as unknown)),
-                    ),
+                      client.Tell({ socket, text }),
+                    )
+                : method === CONNECT_METHOD
+                  ? (request: Request, attachment: string) =>
+                      namespace.connect === undefined
+                        ? Effect.succeed(undefined)
+                        : namespace.connect(objectName(cls, key), request, {
+                            tag: "Connect",
+                            payload: { attachment },
+                          })
+                  : (...args: ReadonlyArray<unknown>) =>
+                      Effect.flatMap(namespace.getByName(objectName(cls, key)), (client) =>
+                        client
+                          .Call({ method: String(method), args: encodeRpcArgs(args) })
+                          .pipe(Effect.map((result) => JSON.parse(result) as unknown)),
+                      ),
         },
       ) as never,
   });
+
+/**
+ * Serve a WebSocket (the current request) pushed from the object that owns
+ * `key`, carrying `attachment`. Where the instance has an object of its own
+ * (a Durable Object), that object holds the socket. Elsewhere the caller
+ * holds it: the object accepts over a `Live` call, each frame it sends is
+ * written to the socket here, and each message the client sends is told to
+ * the object.
+ */
+export const connectObject = (namespace: Namespace, key: string, attachment: string): HttpEffect =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const stub = namespace.getByName(key) as unknown as {
+      readonly [LIVE_METHOD]: (
+        attachment: string,
+        socket: string,
+      ) => Stream.Stream<LiveFrame, unknown>;
+      readonly [TELL_METHOD]: (socket: string, text: string) => Effect.Effect<void, unknown>;
+      readonly [CONNECT_METHOD]: (
+        request: Request,
+        attachment: string,
+      ) => Effect.Effect<Response | undefined, unknown>;
+    };
+    // Where the instance has an object of its own (a Durable Object), the
+    // object holds the socket, hibernating in between commits.
+    const upgrade = new Request(new URL(request.url, "http://instance/"), {
+      headers: request.headers as Record<string, string>,
+    });
+    const forwarded = yield* stub[CONNECT_METHOD](upgrade, attachment).pipe(
+      Effect.filterOrFail(
+        (response) => response === undefined || response.status === 101,
+        (response) => new Error(`The WebSocket upgrade answered ${response?.status}`),
+      ),
+      // An object still running the previous deploy's code cannot upgrade.
+      Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 5 }),
+    );
+    if (forwarded !== undefined) {
+      const webSocket = (forwarded as unknown as { readonly webSocket: unknown }).webSocket;
+      return HttpServerResponse.raw(
+        new Response(null, { status: 101, webSocket } as ResponseInit),
+        {
+          status: 101,
+        },
+      );
+    }
+    const name = `${yield* Random.nextInt}.${yield* Random.nextInt}`;
+    const frames = stub[LIVE_METHOD](attachment, name);
+    const socket = yield* request.upgrade;
+    const writer = yield* socket.writer;
+    // The object has the read once its first frame is here: it can be told then.
+    const accepted = yield* Deferred.make<void>();
+    // What the client sends is told to the object, which answers in its
+    // frames. The client closed: stop pushing.
+    const closed = Effect.scoped(
+      Effect.flatMap(socket.reader, ({ pull }) =>
+        Effect.forever(
+          Effect.flatMap(
+            Effect.tap(pull, () => Deferred.await(accepted)),
+            (messages) =>
+              Effect.forEach(
+                messages,
+                // A text frame arrives as bytes on some runtimes.
+                (message) =>
+                  Effect.ignoreCause(
+                    stub[TELL_METHOD](
+                      name,
+                      typeof message === "string" ? message : new TextDecoder().decode(message),
+                    ),
+                  ),
+                { discard: true },
+              ),
+          ),
+        ),
+      ),
+    ).pipe(Effect.ignore);
+    yield* Effect.raceFirst(
+      frames.pipe(
+        Stream.runForEach((frame) =>
+          Effect.andThen(
+            Deferred.succeed(accepted, undefined),
+            writer.write(
+              frame._tag === "Frame" ? frame.text : new Socket.CloseEvent(frame.code, frame.reason),
+            ),
+          ),
+        ),
+        Effect.catchCause(() =>
+          writer
+            .write(new Socket.CloseEvent(1011, "The socket's object failed"))
+            .pipe(Effect.ignore),
+        ),
+      ),
+      closed,
+    );
+    return HttpServerResponse.empty({ status: 101 });
+  }).pipe(Effect.scoped, Effect.orDie) as HttpEffect;
 
 /** Options for {@link layerObjectHost}. */
 export interface ObjectHostOptions<PoolReq> {
@@ -451,7 +563,7 @@ export class ClusterObjects extends Context.Service<
  *
  * It is the entrypoint of everything built on objects: provide it once, to
  * the Layer the module exports as its default. `DomainCluster.layerEntities()`
- * puts a Domain model on it, and `AI.layerObjects` a process's sessions.
+ * puts a Domain model on it, and `AI.ObjectSessions` a process's sessions.
  *
  * **Example:** A model and a process's sessions on one entity
  * ```typescript
@@ -469,7 +581,7 @@ export class ClusterObjects extends Context.Service<
  *
  * const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainCluster.layerEntities()));
  *
- * const TriageSessions = AI.layerObjects(
+ * const TriageSessions = AI.ObjectSessions(
  *   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
  * );
  *
@@ -502,7 +614,7 @@ export const layerObjectHost = <PoolReq>(
         storagePool,
       );
       const provide = (host: ObjectHost["Service"], runner: ClusterObjects["Service"]["runner"]) =>
-        Context.make(ObjectHost, { ...host, name }).pipe(
+        Context.make(ObjectHost, { ...host, name, connect: connectObject }).pipe(
           Context.add(ClusterObjects, { name, shardGroup, runner }),
         );
 
@@ -524,6 +636,7 @@ export const layerObjectHost = <PoolReq>(
             Call: () => Effect.die(notHosted),
             Live: () =>
               Stream.make({ _tag: "Close", code: 1011, reason: notHosted.message } as const),
+            Tell: () => Effect.die(notHosted),
             Connect: () => Effect.die(notHosted),
             Wake: () => Effect.void,
           });
@@ -537,9 +650,15 @@ export const layerObjectHost = <PoolReq>(
         // A Durable Object's storage has Cloudflare's input gate already, so it
         // doesn't go through this one: a transaction's callback runs in a
         // fiber of its own, which this gate would hold behind the transaction.
-        const storage: ObjectStorage = Option.isSome(native)
-          ? native.value
-          : objectStorage(yield* sql, `${name}/${id}`, gate);
+        const [storage, database] = Option.isSome(native)
+          ? ([native.value, undefined] as const)
+          : yield* Effect.map(sql, (client) => {
+              const object = `${name}/${id}`;
+              return [
+                objectStorage(client, object, gate),
+                { kind: "postgres", sql: client, object } as const,
+              ] as const;
+            });
         const instanceScope = yield* Scope.Scope;
         const wakes = yield* objects.client;
         const callbacks = storageCallbacks(storage, {
@@ -559,6 +678,8 @@ export const layerObjectHost = <PoolReq>(
         });
         // The live reads this instance pushes to, each the stream of a `Live` call.
         const open = new Map<ObjectSocket, Queue.Queue<LiveFrame, Cause.Done>>();
+        // Those of them a caller named, to tell them what their clients send.
+        const named = new Map<string, Queue.Queue<LiveFrame, Cause.Done>>();
         const state: ObjectStateShape = {
           storage,
           exclusive: (effect) => gate.exclusive(effect),
@@ -595,6 +716,10 @@ export const layerObjectHost = <PoolReq>(
         const record = yield* build.pipe(
           Effect.provideService(ObjectState, state),
           Effect.provide(callbacks.callbacks),
+          // The rows beside the instance's, where the pool gives it no object of its own.
+          database === undefined
+            ? (effect) => effect
+            : Effect.provideService(InstanceDatabase, database),
         );
         return objects.of({
           Call: ({ payload }) =>
@@ -647,14 +772,30 @@ export const layerObjectHost = <PoolReq>(
                     reason: `HTTP ${response.status}`,
                   } as const);
                 }
+                if (payload.socket !== undefined) named.set(payload.socket, queue);
                 return Stream.fromQueue(queue).pipe(
                   // The caller went away: stop pushing to it.
                   Stream.ensuring(
                     Effect.sync(() => {
                       for (const [socket, of] of open) if (of === queue) open.delete(socket);
+                      if (payload.socket !== undefined) named.delete(payload.socket);
                     }),
                   ),
                 );
+              }),
+            ),
+          // The object reads what a live read's client sent, as it would its own socket's message.
+          Tell: ({ payload }) =>
+            gate.call(
+              Effect.suspend(() => {
+                const queue = named.get(payload.socket);
+                const socket = [...open].find(([, of]) => of === queue)?.[0];
+                const told = record.webSocketMessage as
+                  | ((socket: ObjectSocket, message: string) => Effect.Effect<void>)
+                  | undefined;
+                return queue === undefined || socket === undefined || told === undefined
+                  ? Effect.void
+                  : told(socket, payload.text);
               }),
             ),
           // The object accepted the read's WebSocket; the instance takes it

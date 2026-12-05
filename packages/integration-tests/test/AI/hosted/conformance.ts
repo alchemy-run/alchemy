@@ -2,10 +2,15 @@
  * The cases every platform that hosts a process must pass, driven over HTTP
  * against a deployed front that serves `desk.ts`'s routes.
  */
+import type { SessionEvent } from "@alchemy.run/ai/Session";
+import * as SessionClient from "@alchemy.run/ai/SessionClient";
 import { expect } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import { SLOWLY } from "./desk.ts";
 
 type TestFn = (
   name: string,
@@ -52,7 +57,101 @@ interface Session {
   }>;
 }
 
+/** What a reader of one slow turn of the session `key` must have seen, however it read it. */
+const expectSlowTurn = (key: string, events: ReadonlyArray<SessionEvent>) => {
+  // Where the session stood when the reader arrived comes first: idle, or
+  // already working where the session was sent its message before the
+  // reader's object had it.
+  expect(events[0]?.type).toBe("status");
+  // It answered: the turn ended.
+  expect(events.at(-1)).toEqual({
+    type: "status",
+    status: "idle",
+    queued: [],
+    stopReason: "end_turn",
+  });
+  // The answer was shown before it was stored, then taken back once it was.
+  // A reader that arrives while nothing is in flight is told so first.
+  const live = events
+    .flatMap((event) => (event.type === "live" ? [event] : []))
+    .filter((event, index) => index > 0 || event.text !== "");
+  expect(live).toEqual([
+    { type: "live", text: `Closing ${key}`, tools: [] },
+    { type: "live", text: "", tools: [] },
+  ]);
+  const items = events.flatMap((event) => (event.type === "item" ? [event.item] : []));
+  expect(items).toEqual([
+    { type: "user", text: SLOWLY },
+    { type: "assistant", text: `Closed ${key}.`, toolCalls: [] },
+  ]);
+  // The draft comes before the answer's item, and `idle` after it.
+  const answer = events.findIndex(
+    (event) => event.type === "item" && event.item.type === "assistant",
+  );
+  expect(events.indexOf(live[0]!)).toBeLessThan(answer);
+  expect(answer).toBeLessThan(events.length - 1);
+};
+
 export const hosted = ({ test, url, timeout = 120_000 }: HostedOptions) => {
+  test(
+    "a session's events are followed from outside it, with what it has not stored yet",
+    Effect.gen(function* () {
+      const base = yield* url;
+      const key = fresh("follow");
+      const following = yield* Effect.forkChild(get<Array<SessionEvent>>(base, `/events/${key}`));
+      // The follower is reading before the session is sent anything.
+      yield* Effect.sleep("2 seconds");
+      yield* get(base, `/send/${key}?text=${SLOWLY}`);
+      expectSlowTurn(key, yield* Fiber.join(following));
+      // What it had not stored is read with where it stands, too.
+      expect((yield* get<Session>(base, `/session/${key}`)).status).toBe("idle");
+    }),
+    { timeout, tags: ["local"] },
+  );
+
+  test(
+    "a front end follows a session over a socket pushed from the session's object",
+    Effect.gen(function* () {
+      const base = yield* url;
+      const key = fresh("socket");
+      let worked = false;
+      const events = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const chat = yield* SessionClient.connect(`${base}/socket/${key}`);
+          const reading = yield* chat.events.pipe(
+            Stream.takeUntil((event) => {
+              if (event.type !== "status") return false;
+              if (event.status === "working") worked = true;
+              return worked && event.status === "idle";
+            }),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          // Through the socket: the session's object is asked by its front end.
+          yield* chat.send(SLOWLY);
+          return Array.from(yield* Fiber.join(reading));
+        }),
+      );
+      expectSlowTurn(key, events);
+
+      // One that connects after the turn, from the first item, is sent only the answer.
+      const late = yield* Effect.scoped(
+        Effect.flatMap(SessionClient.connect(`${base}/socket/${key}`, { after: 1 }), (chat) =>
+          chat.events.pipe(Stream.take(2), Stream.runCollect),
+        ),
+      );
+      expect(Array.from(late)).toEqual([
+        { type: "status", status: "idle", queued: [], stopReason: "end_turn" },
+        {
+          type: "item",
+          seq: 2,
+          item: { type: "assistant", text: `Closed ${key}.`, toolCalls: [] },
+        },
+      ]);
+    }),
+    { timeout, tags: ["local"] },
+  );
+
   test(
     "a caller asks a session, which runs in an instance of its own and answers",
     Effect.gen(function* () {
