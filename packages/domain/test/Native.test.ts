@@ -1086,3 +1086,26 @@ it.effect(
     }),
   60_000,
 );
+
+it.effect(
+  "a sum is proved through a rewrite that changes nothing the sum reads",
+  () =>
+    Effect.gen(function* () {
+      const vault = (model: Model.Any, api: Api.Any) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Vault.model.ts", import.meta.url),
+          apis: [api],
+          depth: 1,
+          scope: { ids: ["a"], numbers: [1] },
+        }).pipe(Effect.map(standings));
+      // The rewrite changes who a coffer belongs to. What a coffer holds is folded again
+      // from what the rewrite left, and is shown to differ in nothing but the owner; and
+      // the sum reads each rewritten event as it read the event it was.
+      expect((yield* vault(Forgetting, ForgettingApi)).HoldsWhatWasPaidIn).toBe("proved");
+      // Deposits taken away, or doubled, are not read the same: nothing is proved of it.
+      const tampering = yield* vault(Tampering, TamperingApi);
+      expect(tampering.AtLeastAsManyEventsAsSlips).toBe("checked");
+      expect(tampering.DepositsWereAllPositive).toBe("checked");
+    }),
+  60_000,
+);

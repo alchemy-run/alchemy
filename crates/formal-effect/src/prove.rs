@@ -168,6 +168,9 @@ struct Run<'m> {
     more: bool,
     /// Leave `<=` between two known numbers as a comparison, and do not work it out.
     spell: bool,
+    /// What the instance in hand recorded has been rewritten, by the rewrite at this place
+    /// among the model's: it is no longer what it was.
+    rewritten: Option<usize>,
     /// A reaction is being run: each command it sends, in order, with the aggregate it went
     /// to. `None` where nothing may send.
     sends: Option<Vec<(Sym, S)>>,
@@ -1736,6 +1739,69 @@ impl<'m> Run<'m> {
     }
 }
 
+/// Whether a function makes the same of each event a rewrite changes as of the event it
+/// was: asked once of each function and rewrite, of any event and any input.
+fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, function: &S) -> bool {
+    let key = format!("unmoved {by} {method} {named}");
+    if let Some((_, known)) = SETTLED.lock().unwrap().iter().find(|(known, _)| *known == key) {
+        return *known;
+    }
+    let settled = (|| {
+        let rewrite = model.rewrites.get(by)?;
+        if rewrite.delete {
+            return None;
+        }
+        let aggregate = model.aggregates.iter().find(|one| one.name == rewrite.of)?;
+        let mut queries = Vec::new();
+        for (class, tag, ty) in &aggregate.events {
+            let handler = match rewrite.handlers.get(*tag) {
+                None | Some(Value::Undef) => continue,
+                Some(handler) => handler,
+            };
+            if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
+                return None;
+            }
+            ways(model, given, &mut queries, |run, queries| {
+                let was = run.any(ty, "event", true)?;
+                let was = run.construct(*class, Some(was))?;
+                let input = match &rewrite.input {
+                    Some(input) => run.any(input, "input", true)?,
+                    None => S::Val(Value::Undef),
+                };
+                let is = run.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?;
+                // An event removed is not read the same by anything that reads it at all.
+                if matches!(is, S::Val(Value::Null | Value::Undef)) {
+                    return Err(No::Unproved);
+                }
+                let before = run.call(function, vec![was], 0)?;
+                let after = run.call(function, vec![is], 0)?;
+                // To `filter`, `every` and `some` the same is counting as true alike.
+                let held = if matches!(method, "filter" | "every" | "some") {
+                    match (run.truth(&before), run.truth(&after)) {
+                        (Truth::Known(a), Truth::Known(b)) => Truth::Known(a == b),
+                        (Truth::Known(known), Truth::Term(term))
+                        | (Truth::Term(term), Truth::Known(known)) => {
+                            Truth::Term(if known { term } else { format!("(not {term})") })
+                        }
+                        (Truth::Term(a), Truth::Term(b)) => Truth::Term(format!("(= {a} {b})")),
+                    }
+                } else {
+                    run.same(&before, &after)?
+                };
+                run.ask(0, held, queries);
+                Ok(())
+            })
+            .ok()?;
+        }
+        answers(&given.solver, &queries)
+            .filter(|answered| answered.iter().all(|no| *no))
+            .map(|_| ())
+    })()
+    .is_some();
+    SETTLED.lock().unwrap().push((key, settled));
+    settled
+}
+
 /// What was settled of each function a list of instances was given to: whether what it
 /// makes of an instance is never below nothing. A function is the same one for as long as
 /// the engine runs, so each is settled once.
@@ -2056,10 +2122,24 @@ impl Run<'_> {
                                 }
                             }
                         }
-                        list.rests
-                            .iter()
-                            .map(|rest| format!("{rest}|{method}:{named}"))
-                            .collect()
+                        let mut made = Vec::with_capacity(list.rests.len());
+                        for rest in &list.rests {
+                            // What a rewrite left of what was recorded is what was recorded, to a
+                            // function that makes the same of each event before and after.
+                            let same = match rest
+                                .rsplit_once('⟲')
+                                .and_then(|(base, by)| Some((base, by.parse::<usize>().ok()?)))
+                            {
+                                Some((base, by))
+                                    if unmoved(self.model, &self.given, by, &method, named, &function) =>
+                                {
+                                    Some(base.to_string())
+                                }
+                                _ => None,
+                            };
+                            made.push(format!("{}|{method}:{named}", same.as_deref().unwrap_or(rest)));
+                        }
+                        made
                     }
                 };
                 match method.as_str() {
@@ -2203,10 +2283,11 @@ impl Run<'_> {
                 };
                 let events = S::List(Arc::new(SList {
                     items: recorded.clone(),
-                    rests: if *existed {
-                        vec![format!("{name} events")]
-                    } else {
-                        Vec::new()
+                    rests: match (*existed, self.rewritten) {
+                        (false, _) => Vec::new(),
+                        (true, None) => vec![format!("{name} events")],
+                        // Rewritten, it is something else, until a rule is shown to read it the same.
+                        (true, Some(by)) => vec![format!("{name} events⟲{by}")],
                     },
                 }));
                 items.push(S::Obj(Arc::new(SObj {
@@ -2227,6 +2308,104 @@ impl Run<'_> {
             ));
         }
         S::Obj(Arc::new(SObj { class: None, fields }))
+    }
+
+    /// A rewrite or a compaction of one instance, as a rule of the model sees it: the rules
+    /// taken as holding held before, and each is asked about after.
+    fn stepped_over(
+        &mut self,
+        aggregate: &Aggregate,
+        rewrite: Option<(usize, bool, &Vec<Sym>)>,
+        rollup: Option<&Value>,
+        rules: &[usize],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate.name)
+            .ok_or(No::Unproved)?;
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let before = self.any(state_type, "state", trusted)?;
+        if trusted {
+            for at in self.given.assumed.clone() {
+                if model.checks[at].of != aggregate.name {
+                    continue;
+                }
+                let held = self.held(&model.checks[at].rule, vec![before.clone()])?;
+                match self.truth(&held) {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Ok(()),
+                    Truth::Term(term) => self.path.push(term),
+                }
+            }
+        }
+        let id = self.name("id");
+        self.declared.push(format!("(declare-const {id} String)"));
+        let id = S::Str(id);
+        let was = self.world(
+            &[(aggregate.name, id.clone(), Some(before.clone()), true, Vec::new())],
+            &[""],
+        );
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        let is = match (rewrite, rollup) {
+            // Removed, the instance is no longer one of the model's.
+            (Some((_, true, _)), _) => self.world(&[(aggregate.name, id, None, true, Vec::new())], &[""]),
+            (Some((by, false, fields)), _) => {
+                let after = self.replaced(&before, state_type, fields)?;
+                self.rewritten = Some(by);
+                let world = self.world(&[(aggregate.name, id, Some(after), true, Vec::new())], &[""]);
+                self.rewritten = None;
+                world
+            }
+            // Rolled up, it holds what its roll-up comes to, and recorded only that.
+            (None, Some(rollup)) => {
+                if matches!(rollup, Value::Fn(closure) if closure.function.params.len() > 1) {
+                    return Err(No::Unproved);
+                }
+                let events: Vec<S> = match self.call(&S::Val(rollup.clone()), vec![before], 0)? {
+                    S::Arr(events) => events.to_vec(),
+                    S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+                    _ => return Err(No::Unproved),
+                };
+                let now = self.name("at");
+                self.declared.push(format!("(declare-const {now} Int)"));
+                let mut after = S::Val(aggregate.initial.clone());
+                for event in &events {
+                    let tag = match self.member(event, program.tag)? {
+                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                        _ => return Err(No::Unproved),
+                    };
+                    if let Some(evolve) = aggregate.evolve.get(tag) {
+                        let clock = S::Obj(Arc::new(SObj {
+                            class: None,
+                            fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                        }));
+                        after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
+                    }
+                }
+                self.world(&[(aggregate.name, id, Some(after), false, events)], &[""])
+            }
+            (None, None) => return Ok(()),
+        };
+        // What every other instance comes to is what it was: the same parts, by the same names.
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
+            let held = self.truth(&held);
+            self.ask(whole_of(*at), held, queries);
+        }
+        Ok(())
     }
 
     /// One way through a decision, as a rule of the model sees it. `existed` says of each
@@ -3164,13 +3343,27 @@ fn kept_each(
 /// both sides. The rules assumed are the ones that are all kept together.
 fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str) -> Vec<usize> {
     let program = &model.program;
-    // A rewrite and a compaction change what instances recorded, and are not run here.
-    if !model.rewrites.is_empty()
-        || !model.unread_rewrites.is_empty()
-        || !model.compactions.is_empty()
+    // A rewrite that is not read could leave anything.
+    if !model.unread_rewrites.is_empty()
+        || model.compactions.iter().any(|(_, rollup)| rollup.is_none())
         || model.aggregates.iter().any(|aggregate| !aggregate.closed)
     {
         return Vec::new();
+    }
+    // What each rewrite can change of a state: one that is not followed could change anything.
+    let mut touched: Vec<Vec<Sym>> = Vec::with_capacity(model.rewrites.len());
+    for rewrite in &model.rewrites {
+        let Some(aggregate) = model.aggregates.iter().find(|one| one.name == rewrite.of) else {
+            return Vec::new();
+        };
+        if rewrite.delete {
+            touched.push(Vec::new());
+            continue;
+        }
+        match changed(model, aggregate, rewrite, solver) {
+            Ok(fields) => touched.push(fields),
+            Err(_) => return Vec::new(),
+        }
     }
     let empty = {
         let mut fields: Vec<(Sym, Value)> = model
@@ -3245,6 +3438,41 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                         return Vec::new();
                     }
                 }
+            }
+        }
+        // A rewrite and a compaction are steps too, on any instance at any time.
+        for (by, rewrite) in model.rewrites.iter().enumerate() {
+            let Some(aggregate) = model.aggregates.iter().find(|one| one.name == rewrite.of) else {
+                continue;
+            };
+            let ran = ways(model, &given, &mut queries, |run, queries| {
+                run.stepped_over(
+                    aggregate,
+                    Some((by, rewrite.delete, &touched[by])),
+                    None,
+                    &rules,
+                    queries,
+                )
+            });
+            if ran.is_err() {
+                note(&format!(
+                    "{} is not run for the model's rules",
+                    program.names.text(rewrite.name)
+                ));
+                return Vec::new();
+            }
+        }
+        for (of, rollup) in &model.compactions {
+            let (Some(aggregate), Some(rollup)) =
+                (model.aggregates.iter().find(|one| one.name == *of), rollup)
+            else {
+                continue;
+            };
+            let ran = ways(model, &given, &mut queries, |run, queries| {
+                run.stepped_over(aggregate, None, Some(rollup), &rules, queries)
+            });
+            if ran.is_err() {
+                return Vec::new();
             }
         }
         for decision in &model.decisions {
@@ -3936,6 +4164,7 @@ fn every(
         more: false,
         spell: false,
         sends: None,
+        rewritten: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -3950,6 +4179,7 @@ fn every(
         run.unknown.clear();
         run.mapped.clear();
         run.sends = None;
+        run.rewritten = None;
         way(&mut run, queries)?;
         taken += 1;
         // The next way: the last choice with another to make takes it.
@@ -4081,6 +4311,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         more: false,
         spell: false,
         sends: None,
+        rewritten: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
