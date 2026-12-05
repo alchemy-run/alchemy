@@ -15,6 +15,9 @@ import * as Redacted from "effect/Redacted";
 import { CLUSTER_PORT } from "../../internal/Naming.ts";
 import type { S3BucketShape } from "../S3Bucket.ts";
 
+/** How long a load balancer drains a node's connections before it stops. */
+export const DEREGISTRATION_DELAY_SECONDS = 30;
+
 export interface PoolNetwork {
   readonly vpcId: Input<string>;
   /** The subnets the tasks run in. */
@@ -116,6 +119,12 @@ export const declareRoute = (
       port: socket.port,
       protocol: "TCP",
       targetType,
+      attributes: {
+        // A node leaving the pool hands its objects to the others when it
+        // stops; the default 300 seconds of draining before it is stopped
+        // only delays that, and every deploy that replaces a node.
+        "deregistration_delay.timeout_seconds": String(DEREGISTRATION_DELAY_SECONDS),
+      },
     });
     const listener = yield* ELBv2.Listener(`${id}${socket.name}Listener`, {
       loadBalancerArn: balancer.loadBalancerArn,
