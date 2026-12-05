@@ -110,5 +110,45 @@ describe.skipIf(!!process.env.FAST)(
       }),
       { timeout: 120_000 },
     );
+
+    test(
+      "both instances answer through the Worker's front",
+      Effect.gen(function* () {
+        const nodes = new Set<string>();
+        // The front picks a listed instance for each request.
+        yield* getJson<{ node: string }>(`${baseUrl}/node`).pipe(
+          Effect.tap(({ node }) => Effect.sync(() => nodes.add(node))),
+          Effect.repeat({
+            schedule: Schedule.spaced("250 millis"),
+            until: () => nodes.size === 2,
+            times: 120,
+          }),
+        );
+        expect(nodes.size).toBe(2);
+      }),
+      { timeout: 120_000 },
+    );
+
+    test(
+      "a Durable Object holds a WebSocket opened through the front",
+      Effect.gen(function* () {
+        const messages = yield* Effect.callback<string[], Error>((resume) => {
+          const received: string[] = [];
+          const socket = new WebSocket(`${baseUrl.replace("https", "wss")}/socket/room`);
+          socket.addEventListener("message", (event) => {
+            received.push(String(event.data));
+            if (received.length === 1) socket.send("ping");
+            if (received.length === 2) {
+              socket.close();
+              resume(Effect.succeed(received));
+            }
+          });
+          socket.addEventListener("error", () => resume(Effect.fail(new Error("socket failed"))));
+          return Effect.sync(() => socket.close());
+        });
+        expect(messages).toEqual(["welcome", "echo ping"]);
+      }),
+      { timeout: 60_000 },
+    );
   },
 );
