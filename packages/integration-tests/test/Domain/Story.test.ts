@@ -278,6 +278,24 @@ const real = (...steps: ReadonlyArray<Step>) =>
 // @ts-expect-error Approval is not provided
 export const unprovided: Effect.Effect<void, unknown, never> = unstubbed();
 
+// A query that asks Approval: a query step runs it to its end, so its call is real or it fails.
+class Approved extends Domain.Query("Approved", {
+  input: { total: Schema.Number },
+  success: Schema.Boolean,
+}) {}
+const ApprovedLive = Approved.toLayer(
+  Effect.gen(function* () {
+    const approval = yield* Approval;
+    return Effect.fn(function* ({ total }) {
+      return yield* approval.check({ total }).pipe(
+        Effect.map(({ ok }) => ok),
+        Effect.catchTag("ApprovalUnavailable", () => Effect.succeed(false)),
+      );
+    });
+  }),
+);
+class Asks extends Domain.Model("Asks", { aggregates: [Counter], queries: [Approved] }) {}
+
 // Each step is checked against the last command: `rejected` takes only a
 // rejection it declares, `replied` only its reply type, and a command whose
 // middleware provides a service needs a `provide` step for it first.
@@ -595,6 +613,30 @@ describe("Domain Story", { tags: ["unit", "local"] }, () => {
         expect(String((failure as any).message)).toContain("unanswered external system calls"),
       ),
     ),
+  );
+
+  it.effect("a query step that calls a stubbed system fails, naming the call", () =>
+    Story.make(Asks, { layer: ApprovedLive, stub: [Approval] })(
+      Story.query(Approved, { total: 16 }, true),
+      Story.call(Approval.check, { total: 16 }),
+      Story.succeed(Approval.check, { ok: true }),
+    ).pipe(
+      Effect.flip,
+      Effect.map((failure) => {
+        expect(failure.step).toBe(1);
+        expect(failure.reason).toContain(
+          'Query: Approved calls Approval.check({"total":16}), which the story stubs',
+        );
+      }),
+    ),
+  );
+
+  it.effect("a query step's real call is asserted like a policy's", () =>
+    Story.make(Asks, { layer: ApprovedLive })(
+      Story.query(Approved, { total: 16 }, true),
+      Story.call(Approval.check, { total: 16 }),
+      Story.returned(Approval.check, { ok: true }),
+    ).pipe(Effect.provide(ApprovalAdapter)),
   );
 
   it.effect("routes one event to two keys, each with its own handlers", () =>
