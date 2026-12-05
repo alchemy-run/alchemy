@@ -735,6 +735,7 @@ const SECTIONS: Section[] = [
         "ai/modal",
         "ai/archil",
         "ai/cloudflare-containers",
+        "ai/workspaces",
         "ai/sandbox-gateway",
         "ai/custom-sandboxes",
         "ai/domain",

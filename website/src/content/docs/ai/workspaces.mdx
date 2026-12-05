@@ -1,0 +1,72 @@
+---
+title: Workspace
+description: Keep one directory of every sandbox in a store outside it with AI.Workspace, on any sandbox platform, so its files outlive the sandbox, a change of image and a change of platform.
+---
+
+A [sandbox](/ai/sandboxes) keeps its files for as long as its platform keeps the sandbox. A **workspace** is one directory that is also kept in a store outside the sandbox, so its files come back in the next one.
+
+## Keep a directory
+
+Provide `AI.Workspace` over a platform's sandboxes, and a store beneath both:
+
+```typescript title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", { app, image: "node:22-bookworm" });
+});
+
+export const Sandbox = AI.Workspace("/workspace").pipe(
+  Layer.provide(AIModal.Sandboxes(Base)),
+  Layer.provide(AICloudflare.DurableObjectWorkspaces),
+);
+```
+
+`Sandbox` is an `AI.Sandboxes` Layer like the one it wraps, so a harness takes it unchanged. Modal ends an idle sandbox and keeps nothing of it. With the workspace, the next sandbox opens with `/workspace` as the last command left it.
+
+## When files are copied
+
+What a command changed in the directory is copied to the store as the command ends, before its result returns. A sandbox that opens without the files is given them before its next command runs: a new sandbox, one its platform replaced, or one on another platform.
+
+The copy runs `find`, `stat`, `tar` and `split` from the image, so nothing is installed. Each command waits for one listing of the directory, which takes longer the more files it has.
+
+## What is left out
+
+What git ignores is not copied: in every repository under the directory, the copy takes the files git tracks or would add, and the repository's `.git`. Build output and a `.env` named in `.gitignore` stay on the sandbox's disk and are lost with it. This needs `git` in the image; without it, or with `gitignore: false`, every file is copied.
+
+Directories named in `exclude` are left out as well, in a repository or not. The default leaves out `node_modules`:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+export const Sandbox =
+-  AI.Workspace("/workspace").pipe(
++  AI.Workspace("/workspace", { exclude: ["node_modules", "dist", ".venv"] }).pipe(
+    Layer.provide(AIModal.Sandboxes(Base)),
+    Layer.provide(AICloudflare.DurableObjectWorkspaces),
+  );
+```
+
+A file over 32 MiB is left in the sandbox too.
+
+## Read files without a sandbox
+
+A tool that reads or writes a file in the directory uses the store when its session has not run a command yet, so no sandbox is started for it. What it writes there is given to the sandbox before the next command.
+
+## Where the files live
+
+`AICloudflare.DurableObjectWorkspaces` keeps them in the SQLite of the Durable Object the harness runs in, which holds 10 GB. Provide it where the harness is built: a Durable Object of your own, or [`AICloudflare.DurableObjectSessions`](/ai/cloudflare).
+
+A store is a Layer that provides `AI.WorkspaceStore`. It is the only store today.
+
+## What is not copied
+
+A command a harness runs through a channel of its own is not seen. Pi runs its shell through a daemon it starts in the sandbox, so those changes are copied when a command next goes through the sandbox itself, or on `suspend`.
+
+## On Cloudflare Containers
+
+[`AICloudflare.Sandboxes`](/ai/cloudflare-containers#keep-a-workspace-in-storage) has a `workspace` option of its own, kept in each sandbox's Durable Object. It runs the same copy from inside that object, and also reads the files while the container is stopped. Use it there, and `AI.Workspace` on the other platforms.
