@@ -92,6 +92,8 @@ export default class Api extends Docker.Service<Api>()(
 
 There the Layer deploys the entity and reaches it through the pool's gateway. See [Reach a session](/ai/hosting#reach-a-session) for what the client does.
 
+What the process's Layer binds and reads belongs to the runners: a model's credentials, a tool's bindings and each `Config` value are given to them, and the caller holds only the gateway's URL and token.
+
 ## Bring a harness
 
 A session needs a harness that keeps its conversation where the session runs. `PiCluster.EntityStorage` keeps a Pi harness's conversations in Pi's tables beside the entity: in the cluster's Postgres, or in the Durable Object's SQLite on a `DurableObjectPool`. They follow the session to whichever runner holds its shard:
