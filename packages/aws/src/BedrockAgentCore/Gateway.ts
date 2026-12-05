@@ -36,10 +36,13 @@ export interface GatewayProps {
    */
   roleArn: string;
   /**
-   * The protocol the gateway speaks to callers.
+   * The protocol the gateway speaks to callers: `MCP` serves its targets'
+   * tools as one MCP server, and `HTTP` forwards requests to HTTP and
+   * inference targets, which `AWS.BedrockAgentCore.GatewayRule`s route.
+   * Fixed when the gateway is created: changing it replaces the gateway.
    * @default "MCP"
    */
-  protocolType?: control.GatewayProtocolType;
+  protocolType?: "MCP" | "HTTP";
   /**
    * Protocol-specific configuration (MCP instructions, search, supported
    * versions). Passed through to the AgentCore API unchanged.
@@ -284,6 +287,9 @@ export const GatewayProvider = () =>
           if ((olds?.kmsKeyArn ?? undefined) !== (news?.kmsKeyArn ?? undefined)) {
             return { action: "replace" } as const;
           }
+          if ((olds?.protocolType ?? "MCP") !== (news?.protocolType ?? "MCP")) {
+            return { action: "replace" } as const;
+          }
           // description, role, authorizer, protocol config, and tags converge
           // via update.
         }),
@@ -293,7 +299,8 @@ export const GatewayProvider = () =>
           const name = output?.name ?? (yield* createName(id, props));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...props.tags, ...internalTags };
-          const protocolType = props.protocolType ?? "MCP";
+          // The API names only MCP: a gateway made without a protocol is an HTTP one.
+          const protocolType = props.protocolType === "HTTP" ? undefined : "MCP";
           const authorizerType = props.authorizerType ?? "AWS_IAM";
 
           // 1. OBSERVE
@@ -355,7 +362,6 @@ export const GatewayProvider = () =>
               (props.description ?? unredact(gateway.description)) ||
             gateway.roleArn !== props.roleArn ||
             gateway.authorizerType !== authorizerType ||
-            (gateway.protocolType ?? "MCP") !== protocolType ||
             (gateway.exceptionLevel ?? undefined) !== (props.exceptionLevel ?? undefined) ||
             JSON.stringify(gateway.authorizerConfiguration ?? null) !==
               JSON.stringify(
