@@ -20,7 +20,23 @@ class Add extends AI.Tool<Add>()("add", {
   success: Schema.Struct({ sum: Schema.Number }),
 }) {}
 
+class Ping extends AI.Tool<Ping>()("ping", {
+  description: "Takes nothing.",
+  parameters: Schema.Struct({}),
+  success: Schema.Struct({ ok: Schema.Boolean }),
+}) {}
+
 describe("the schema a model is given for a tool", { tags: ["unit"] }, () => {
+  test("a tool that takes nothing takes an object with no properties", () => {
+    // Effect describes a struct with no fields as anything that is not
+    // null, which Claude Managed Agents refuses for a tool.
+    expect(parametersJsonSchema(Ping.spec)).toEqual({ type: "object", properties: {} });
+    expect(parametersJsonSchema(Ping.spec, { numbers: "plain" })).toEqual({
+      type: "object",
+      properties: {},
+    });
+  });
+
   test("asked for plain numbers, a number is a number, wherever it sits", () => {
     const schema = parametersJsonSchema(Add.spec, { numbers: "plain" });
     expect(schema).toMatchObject({

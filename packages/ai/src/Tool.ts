@@ -478,13 +478,23 @@ const plainNumbers = (schema: unknown): unknown => {
  * `numbers: "plain"`, a number is offered as a number only: for a harness
  * whose model answers the strings Effect also accepts (`"NaN"`,
  * `"Infinity"`) with any number as a string. Other models are steered the
- * wrong way by it, so it is the harness's to ask for.
+ * wrong way by it, so it is the harness's to ask for. A tool that takes
+ * nothing is an object with no properties.
  */
 export const parametersJsonSchema = (
   spec: ToolSpec,
   options?: { readonly numbers?: "plain" },
 ): object => {
-  const schema = AiTool.getJsonSchemaFromSchema(spec.parameters);
+  const ast = spec.parameters.ast;
+  // A struct with no fields is described as anything that is not null,
+  // which a service that checks the schema (Claude Managed Agents) refuses:
+  // a tool that takes nothing takes an object with no properties.
+  const schema =
+    ast._tag === "Objects" &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0
+      ? { type: "object", properties: {} }
+      : AiTool.getJsonSchemaFromSchema(spec.parameters);
   return (options?.numbers === "plain" ? plainNumbers(schema) : schema) as object;
 };
 
