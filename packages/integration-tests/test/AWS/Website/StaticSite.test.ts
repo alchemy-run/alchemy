@@ -2,10 +2,13 @@ import { fileURLToPath } from "node:url";
 import * as AWS from "@alchemy.run/aws";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as acm from "@distilled.cloud/aws/acm";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
+import { Region } from "@distilled.cloud/aws/Region";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { expectDirectStatus, expectUrlContains } from "../../Cloudflare/Utils/Http.ts";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -26,6 +29,79 @@ const fixtureDir = fileURLToPath(new URL("../Website/fixtures/static-site", impo
 const INDEX_MARKER = "alchemy-aws-staticsite-index-marker";
 const ABOUT_MARKER = "alchemy-aws-staticsite-about-marker";
 const CSS_MARKER = "alchemy-aws-staticsite-css-marker";
+
+test.provider.skipIf(!runEmulated)(
+  "adds and removes a custom domain without replacing the distribution",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const domain = `${testName("static-site-domain")}.example.com`;
+      const hostedZone = AWS.Route53.HostedZone("DomainZone", {
+        name: domain,
+        forceDestroy: true,
+      });
+      const { id: hostedZoneId } = yield* stack.deploy(hostedZone);
+      const program = (custom: boolean) =>
+        Effect.gen(function* () {
+          yield* hostedZone;
+          return yield* AWS.Website.StaticSite("Site", {
+            path: fixtureDir,
+            forceDestroy: true,
+            domain: custom ? { name: domain, hostedZoneId } : undefined,
+          });
+        });
+
+      const initial = yield* stack.deploy(program(false));
+      const distributionId = initial.distribution!.distributionId;
+      const before = (yield* cloudfront.getDistributionConfig({ Id: distributionId }))
+        .DistributionConfig;
+      expect(before?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(true);
+
+      const attached = yield* stack.deploy(program(true));
+      expect(attached.distribution!.distributionId).toBe(distributionId);
+      expect(attached.url).toBe(`https://${domain}`);
+      const custom = (yield* cloudfront.getDistributionConfig({ Id: distributionId }))
+        .DistributionConfig;
+      expect(custom?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(false);
+      const certificateArn = custom?.ViewerCertificate?.ACMCertificateArn;
+      expect(certificateArn).toBeDefined();
+      expect(custom?.Aliases?.Items).toEqual([domain]);
+      const describeCertificate = acm
+        .describeCertificate({ CertificateArn: certificateArn! })
+        .pipe(Effect.provideService(Region, Effect.succeed("us-east-1" as const)));
+      expect((yield* describeCertificate).Certificate?.Status).toBe("ISSUED");
+
+      const restored = yield* stack.deploy(program(false));
+      expect(restored.distribution!.distributionId).toBe(distributionId);
+      expect(restored.url).toBe(restored.distribution!.url);
+      const current = (yield* cloudfront.getDistributionConfig({ Id: distributionId }))
+        .DistributionConfig;
+      expect(current?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(true);
+      expect(current?.ViewerCertificate?.ACMCertificateArn).toBeUndefined();
+      expect(current?.Aliases?.Quantity).toBe(0);
+      const certificateDeleted = yield* describeCertificate.pipe(
+        Effect.as(false),
+        Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(true)),
+      );
+      expect(certificateDeleted).toBe(true);
+      yield* expectUrlContains(`${restored.url}/`, INDEX_MARKER, {
+        label: "index after removing custom domain",
+      });
+
+      yield* stack.destroy();
+      yield* assertDistributionDeleted(distributionId);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: [
+      "provider:aws",
+      "provider:aws:cloudfront",
+      "provider:aws:website",
+      "provider:aws:acm",
+      "local",
+    ],
+    timeout: 180_000,
+  },
+);
 
 describe.skipIf(!runLive)(
   "AWS.Website.StaticSite",
