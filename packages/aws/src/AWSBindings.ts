@@ -243,7 +243,15 @@ type BindTarget = {
  * attached to that resource's role, so the host signs as the role it
  * already runs as and no key is created for it.
  */
-export class HostRole extends Context.Service<HostRole, ResourceLike>()("AWS.HostRole") {}
+export class HostRole extends Context.Service<
+  HostRole,
+  {
+    /** Whether `host` is one of the hosts that run on the resource. */
+    readonly runs: (host: ResourceLike) => boolean;
+    /** The resource's own `bind`: a binding's statements are attached to its role. */
+    readonly bind: (...args: unknown[]) => (data: unknown) => Effect.Effect<void>;
+  }
+>()("AWS.HostRole") {}
 
 /**
  * What a host that runs on a {@link HostRole} signs with, where its own
@@ -308,9 +316,9 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
 
       // The host runs on an AWS resource that has a role: grant that role.
       const runsOn = Option.getOrUndefined(yield* Effect.serviceOption(HostRole));
-      if (runsOn !== undefined) {
+      if (runsOn?.runs(host) === true) {
         if (data.policyStatements !== undefined && data.policyStatements.length > 0) {
-          yield* (runsOn as unknown as BindTarget).bind(
+          yield* runsOn.bind(
             labelled("Allow", label),
             host,
             ...args,

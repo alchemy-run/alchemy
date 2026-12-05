@@ -5,12 +5,14 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as lambda from "@distilled.cloud/aws/lambda";
+import * as s3 from "@distilled.cloud/aws/s3";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import ClaudeClusterFront from "./hosted/claude-cluster/front.ts";
+import { NotesBucket } from "./hosted/claude-cluster/notes.ts";
 
 const testOptions = { providers: Layer.mergeAll(AWS.providers(), Cluster.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -19,6 +21,7 @@ const sharedStack = Core.scratchStack(testOptions, "ClaudeCluster", import.meta.
 let baseUrl = "";
 let functionName = "";
 let roleName = "";
+let bucketName = "";
 
 const call = Effect.fn(function* (path: string, query: Record<string, string> = {}) {
   const response = yield* HttpClient.get(`${baseUrl}/${path}?${new URLSearchParams(query)}`);
@@ -52,7 +55,9 @@ describe.skipIf(!!process.env.FAST).sequential(
         const front = yield* sharedStack.deploy(
           Effect.gen(function* () {
             const front = yield* ClaudeClusterFront;
+            const bucket = yield* NotesBucket;
             return {
+              bucketName: bucket.bucketName,
               url: front.functionUrl,
               functionName: front.functionName,
               roleName: front.roleName,
@@ -62,6 +67,7 @@ describe.skipIf(!!process.env.FAST).sequential(
         baseUrl = String(front.url).replace(/\/+$/, "");
         functionName = front.functionName;
         roleName = front.roleName;
+        bucketName = front.bucketName;
         yield* call("ready/x").pipe(
           Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 60 }),
         );
@@ -87,6 +93,25 @@ describe.skipIf(!!process.env.FAST).sequential(
     );
 
     test(
+      "a plain entity's binding is the runners' too: it writes as their task role",
+      aws(
+        Effect.gen(function* () {
+          const answer = yield* call("note/first", { text: "written by a runner" }).pipe(
+            Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 12 }),
+          );
+          expect(answer.text).toBe("first");
+          const stored = yield* s3.getObject({ Bucket: bucketName, Key: "notes/first.txt" });
+          const body =
+            stored.Body === undefined
+              ? ""
+              : yield* stored.Body.pipe(Stream.decodeText(), Stream.mkString);
+          expect(body).toBe("written by a runner");
+        }),
+      ),
+      { timeout: 300_000 },
+    );
+
+    test(
       "the caller is granted nothing of the sessions it calls",
       aws(
         Effect.gen(function* () {
@@ -99,6 +124,7 @@ describe.skipIf(!!process.env.FAST).sequential(
             ),
           );
           expect(documents.join("\n")).not.toContain("bedrock");
+          expect(documents.join("\n")).not.toContain("s3:PutObject");
           // What the session's Layer binds is in no variable of the caller's.
           const configured = yield* lambda.getFunctionConfiguration({ FunctionName: functionName });
           const variables = Object.keys(configured.Environment?.Variables ?? {});

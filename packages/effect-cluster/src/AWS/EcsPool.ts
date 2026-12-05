@@ -6,6 +6,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import { GATEWAY_PORT, RUNNER_PORT } from "../internal/Gateway.ts";
 import { makePoolLayer, RUNNER_DOCKERFILE, type PoolSettings } from "../internal/PoolHost.ts";
@@ -201,7 +202,22 @@ const runnerSecret = Effect.fn(function* (
 export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) => {
   // The service the runners are tasks of, once the pool has declared it.
   let service: ECS.Service | undefined;
-  return makePoolLayer({
+  type Bind = (...args: unknown[]) => (data: unknown) => Effect.Effect<void>;
+  // What classes bound before then, to bind once it is declared: an
+  // entity's own Construction runs before its pool's service exists.
+  const waiting: Array<(bind: Bind) => Effect.Effect<void>> = [];
+  // The classes the pool hosts run in its tasks: a binding of theirs
+  // grants the tasks' own role.
+  const tasks: HostRole["Service"] = {
+    runs: (host) => host.Type.startsWith("Cluster."),
+    bind:
+      (...args) =>
+      (data) =>
+        service === undefined
+          ? Effect.sync(() => void waiting.push((bind) => bind(...args)(data)))
+          : (service as unknown as { bind: Bind }).bind(...args)(data),
+  };
+  const pool = makePoolLayer({
     label: "ClusterAWS.EcsPool",
     id,
     settings: options,
@@ -278,16 +294,20 @@ export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) 
             [SECRET_ENV]: secretEnv,
           },
         });
+        // What the pool's classes bound before the service was declared.
+        const declared = service as unknown as { bind: Bind };
+        for (const bind of waiting.splice(0)) yield* bind(declared.bind);
       }),
     hostServices: {
-      // A binding of a class the pool hosts grants the tasks' own role.
-      deploy: Effect.sync(() =>
-        service === undefined
-          ? (Context.empty() as Context.Context<never>)
-          : (Context.make(HostRole, service) as Context.Context<never>),
-      ),
+      deploy: Effect.succeed(Context.make(HostRole, tasks) as Context.Context<never>),
       // A runner signs as its task role, read from the container's credentials endpoint.
       runner: hostRoleCredentials(),
     },
   });
+  // The same goes for what a class's own Construction is provided: at
+  // deploy, what its bindings grant; on a runner, the task role's credentials.
+  const beside: Layer.Layer<never> = globalThis.__ALCHEMY_RUNTIME__
+    ? (Layer.orDie(hostRoleCredentials()) as unknown as Layer.Layer<never>)
+    : (Layer.succeed(HostRole, tasks) as unknown as Layer.Layer<never>);
+  return Layer.merge(pool, beside);
 };
