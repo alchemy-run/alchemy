@@ -272,11 +272,11 @@ Proved: for every state and every input, after any number of commands
   ✓ Bank.ARegisteredCustomerHoldsTheirName
 
 Checked: in every sequence of up to 2 commands through CustomerApi, SupportApi, with each event delivered twice, each reaction also run behind the others that wait, each step of a saga run twice, every answer FraudCheck can give
-20,138 sequences, 9,725 states
+10,876 sequences, 3,673 states, 25 not run further: each left the model as an earlier one did
   ✓ Bank.TransfersLoseNoMoney
   ✓ Bank.NoTransferLeftPending
   ✓ Bank.LedgerIsGivenEveryDeposit
-  ✓ Bank.EveryTransferEnds  holds at the end of the 6,158 sequences that ran their course
+  ✓ Bank.EveryTransferEnds  holds at the end of the 2,334 sequences that ran their course
 
 Reached: a sequence of commands gets there
   ✓ Bank.AnAccountHoldsMoney
@@ -309,6 +309,16 @@ Assumed
 **Proved** is the strong answer. It reads `decide`, `evolve` and the rule as logic, and asks a solver whether any state the rules allow and any input a command accepts lead to a state that breaks one. None does, so the rule holds after any number of commands, not only the ones that were run. An aggregate's invariants and transitions can be proved, because each is about one instance. A decision's transitions can too, because each is about one step. A rule of an aggregate is proved only when every command of its own and every decision that records on it keeps it. A relation is proved the same way, across every command and decision that records on any aggregate it names.
 
 **Checked** means no sequence that was run breaks the rule. A model's invariants are about many instances at once, which a solver can't decide in general, so they are searched: every sequence of a few commands, with everything that follows from each.
+
+One shape of model invariant is proved instead: one that says the same thing of each instance of one aggregate, from its id and state alone.
+
+```typescript title="packages/domain/src/Switches.model.ts"
+invariants: {
+  NoSwitchBreaks: (switches) => switches.Switch.every((held) => !held.state.broken),
+},
+```
+
+It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command. One that reads the events, another instance or a view is searched.
 
 **Reached** is the answer to a `sometimes` rule: the sequence that gets there, run on the real code.
 
@@ -569,7 +579,7 @@ Scoring twice is harmless. Refunding a payment twice is not: pass the vendor an 
 
 `depth` is the most commands callers send in a sequence. What policies, sagas and schedules do in reaction doesn't count, so two commands reach a long way. The default is 2.
 
-Each fault multiplies the sequences. On the example bank, the default run is 19,641 sequences, 200 walks and 144 stories, in about 45 seconds. Three commands with neither fault is 40,158 sequences in 75 seconds, and three with both is more than a test should wait for. Go deeper with the faults off:
+Each fault multiplies the sequences. On the example bank, the default run is 10,876 sequences and 200 walks, in about 12 seconds. Three commands with neither fault is 20,045 sequences in about 15 seconds, and three with every fault is 34,794 in about 25. To go deeper for less, turn the faults off:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 Verify.model(Bank, {
@@ -578,6 +588,16 @@ Verify.model(Bank, {
   faults: { redeliver: false, reorder: false, rerun: false },
 });
 ```
+
+Two sequences that leave the same model are followed by the same things, so only the first is run further. The report counts the others as not run further.
+
+A model with few states runs out of new ones before it runs out of commands. The search has then run the sequences of any length, and the report says so:
+
+```text
+Checked: in every sequence of any number of commands, on up to 2 of each aggregate, through SwitchesApi
+```
+
+The rules it kept hold however many commands callers send, for as many instances as the search made. `instances` sets how many that is. A model that counts or adds never runs out: each command leaves a state no sequence left before.
 
 `walks` sets how many longer sequences are sampled, how long each is, and the seed. More of them cost seconds, not minutes, and a sequence a walk finds isn't the shortest one that breaks the rule.
 

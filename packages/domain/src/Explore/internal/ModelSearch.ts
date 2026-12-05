@@ -1,3 +1,12 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import type { Model } from "@alchemy.run/formal-effect/Kit";
+import * as Plugin from "@alchemy.run/formal-effect/Plugin";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
+import type * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import type { Eval, Module, Node, Site, V } from "@alchemy.run/formal-effect/Value";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import { isContextOf } from "alchemy/RequestContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -15,16 +24,11 @@ import * as Implemented from "../../Implemented.ts";
 import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
+import * as Engine from "../../Prove/internal/Engine.ts";
 import * as Induction from "../../Prove/internal/Induction.ts";
-import type { Interpreter } from "../../Prove/internal/Interpreter.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
-import * as Smt from "../../Prove/internal/Smt.ts";
-import type * as Source from "../../Prove/internal/Source.ts";
 import * as Suggest from "../../Prove/internal/Suggest.ts";
-import * as Symbolic from "../../Prove/internal/Symbolic.ts";
-import type { Eval, Module, Node, Site, V } from "../../Prove/internal/Value.ts";
-import * as Value from "../../Prove/internal/Value.ts";
 import type { Move } from "./Search.ts";
 import { lift, stateTags, tagOf } from "./Search.ts";
 
@@ -123,6 +127,17 @@ export interface Found {
   readonly sequences: number;
   /** The states whose invariants were checked. */
   readonly states: number;
+  /**
+   * The sequences not run further, because each left the model as an earlier
+   * one of as many commands did: what follows one follows the other.
+   */
+  readonly merged: number;
+  /**
+   * No sequence was stopped for having the most commands: each one either changed
+   * nothing, or left the model as an earlier one did. What the search found then
+   * holds of the sequences of any length, with as many instances as it made.
+   */
+  readonly exhausted: boolean;
   readonly truncated: boolean;
   /** The most commands in a sequence for which every sequence was run. */
   readonly complete: number;
@@ -282,6 +297,8 @@ export interface Options {
   };
   /** Longer sequences to run after every short one: how many, of how many commands, from which seed. */
   readonly walks: { readonly count: number; readonly length: number; readonly seed: number };
+  /** Run a sequence no further when an earlier one of as many commands left the same model. */
+  readonly merge: boolean;
 }
 
 /** A model, as far as the explorer reads it. */
@@ -1072,6 +1089,25 @@ export const locate = Effect.fn(function* (
       real: relation.holds as unknown as Relations.Relation["real"],
     });
   }
+  // An invariant that says one thing of each instance of one aggregate is proved as a
+  // relation over that aggregate is: from any state the rules allow, through every command.
+  const each = new Set<string>();
+  for (const name of declared ? Paths.invariantNames(declared) : []) {
+    const said = Paths.eachOf(declared!, name);
+    const agg = said && aggregates.find((agg) => agg.name === said.aggregate);
+    const real = (model.invariants as Record<string, ((model: unknown) => boolean) | undefined>)?.[
+      name
+    ];
+    if (!agg || !real || relations.some((relation) => relation.name === name)) continue;
+    each.add(name);
+    relations.push({
+      name,
+      over: { each: { cls: agg.cls, definition: agg.definition, initial: agg.initial } },
+      aggs: [agg],
+      // The real invariant, on a model that holds the one instance.
+      real: (on) => real({ [agg.name]: [on.each] }),
+    });
+  }
   /** A relation on what a real model holds: every choice of instances, no two the same. */
   const everywhere =
     (relation: (typeof relations)[number]) =>
@@ -1093,12 +1129,14 @@ export const locate = Effect.fn(function* (
     definition: declared,
     names: [
       ...(declared ? Paths.invariantNames(declared) : []),
-      ...relations.map((relation) => relation.name),
+      ...relations.flatMap((relation) => (each.has(relation.name) ? [] : [relation.name])),
     ],
     relations,
+    /** The relations that are invariants about each instance of one aggregate. */
+    each,
     real: {
-      ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
       ...Object.fromEntries(relations.map((relation) => [relation.name, everywhere(relation)])),
+      ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
     },
     later: declared ? Paths.namesOf(declared, "eventually") : [],
     realLater: (model.eventually ?? {}) as unknown as Record<string, (model: unknown) => boolean>,
@@ -1173,10 +1211,43 @@ export type Located = Effect.Success<ReturnType<typeof locate>>;
  */
 export const search = Effect.fn(function* (
   solver: Smt.Solver,
-  interpreter: Interpreter,
+  proving: Interpreter,
+  loader: Source.Loader,
   located: Located,
   external: ReadonlyArray<unknown>,
   options: Options,
+) {
+  // What the code read of an instance's past after sequences that differ only in that
+  // were taken for one: every sequence is run again, told apart by it. Twice at most.
+  const history: History = { read: false, versions: false, late: false };
+  for (;;) {
+    history.late = false;
+    const found = yield* searchWith(solver, proving, loader, located, external, options, history);
+    if (!history.late) return found;
+  }
+});
+
+/**
+ * Whether a rule of the model has read the events an instance recorded. Until
+ * one does, two sequences that left the same states are one, whatever events
+ * led there: a rule that never reads them cannot tell.
+ */
+interface History {
+  read: boolean;
+  /** Whether any code has read how many events an instance holds: its version, or an event's place. */
+  versions: boolean;
+  /** One did only after sequences were merged without them: the search starts over. */
+  late: boolean;
+}
+
+const searchWith = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+  history: History,
 ) {
   const aggs = located.aggregates;
   const byClass = new Map<unknown, Agg>(aggs.map((agg) => [agg.cls, agg]));
@@ -1200,7 +1271,7 @@ export const search = Effect.fn(function* (
   // rules, and its own, from any states their schemas allow.
   const decisionRows = new Map<Decided, Induction.DecisionRow>();
   for (const decision of decisions) {
-    const row = yield* Induction.decisionRow(solver, interpreter, decision);
+    const row = yield* Induction.decisionRow(solver, proving, decision);
     decisionRows.set(decision, row);
     unkept.push(...Induction.unkept([row]));
     if (row.accepted === false) dead.push(decision.name);
@@ -1214,7 +1285,7 @@ export const search = Effect.fn(function* (
     const rows =
       agg.invariants.length === 0 && readers(agg).length === 0
         ? []
-        : yield* Induction.rows(solver, interpreter, agg.cls, agg.definition);
+        : yield* Induction.rows(solver, proving, agg.cls, agg.definition);
     ownRows.set(agg, rows);
     unkept.push(...Induction.unkept(rows).map((line) => `${agg.name}.${line}`));
     for (const row of rows) if (row.accepted === false) dead.push(`${agg.name}.${row.command}`);
@@ -1238,7 +1309,7 @@ export const search = Effect.fn(function* (
       )
         suggested.set(
           `${agg.name}.${name}`,
-          yield* Suggest.suggest(solver, interpreter, agg.cls, agg.definition, name),
+          yield* Suggest.suggest(solver, proving, agg.cls, agg.definition, name),
         );
   }
   /** The command a rule's proof fails on, and what it fails with. */
@@ -1303,7 +1374,7 @@ export const search = Effect.fn(function* (
       .every((name) => provedBy(agg.name, name));
   const relationRows =
     located.rules.relations.length > 0 && located.rules.definition
-      ? yield* Relations.rows(solver, interpreter, {
+      ? yield* Relations.rows(solver, proving, {
           model: located.rules.definition,
           relations: located.rules.relations,
           decisions,
@@ -1417,6 +1488,9 @@ export const search = Effect.fn(function* (
     const look = (name: string) => looked.set(name, (looked.get(name) ?? 0) + 1);
     let unsettled = 0;
     let sequences = 0;
+    let merged = 0;
+    /** A sequence could have gone on, and did not only because it had the most commands. */
+    let stoppedShort = false;
     let truncated = false;
 
     /**
@@ -1877,7 +1951,7 @@ export const search = Effect.fn(function* (
           agg.definition,
           command,
           instance.state,
-          Value.num(instance.version),
+          versionOf(instance.version),
           label,
           {
             id: instance.id,
@@ -2027,7 +2101,7 @@ export const search = Effect.fn(function* (
             definition: agg.definition,
             id: instance.id,
             state: instance.state,
-            version: Value.num(instance.version),
+            version: versionOf(instance.version),
           };
           return { index, slot };
         });
@@ -2252,7 +2326,7 @@ export const search = Effect.fn(function* (
         if (applied._tag === "Rejected")
           return yield* new Value.Rejected({ rejection: applied.rejection });
         return Value.obj({
-          version: Value.num(sequence.instances[index]!.version),
+          version: versionOf(sequence.instances[index]!.version),
           events: { _tag: "Arr", items: applied._tag === "Changed" ? applied.events : [] },
           reply: Value.undef,
         });
@@ -2496,7 +2570,10 @@ export const search = Effect.fn(function* (
       ]),
     );
 
-    interpreter.hooks.service = (host) => {
+    // What the explorer adds to the prover: clients of the model's aggregates, decisions and
+    // sagas, and the workflow functions a saga calls.
+    const models = new Map<string, Model>();
+    const services: NonNullable<Plugin.Plugin["services"]> = (host) => {
       const agg = byClass.get(host);
       if (agg) return clients.get(agg);
       const decision = decisions.find((decision) => decision.cls === host);
@@ -2519,7 +2596,7 @@ export const search = Effect.fn(function* (
     };
 
     // An activity runs once: a run that goes on after a signal reads what it gave.
-    interpreter.hooks.models.set("effect/workflow:Activity.make", ([given], site) => {
+    models.set("effect/workflow:Activity.make", ([given], site) => {
       const fields = given?._tag === "Obj" ? given.fields : undefined;
       const name = fields?.name;
       const execute = fields?.execute;
@@ -2603,7 +2680,7 @@ export const search = Effect.fn(function* (
         }),
       );
     });
-    interpreter.hooks.models.set("effect/workflow:DurableDeferred.await", ([deferred], site) => {
+    models.set("effect/workflow:DurableDeferred.await", ([deferred], site) => {
       const name = signalOf(deferred);
       if (name === undefined)
         return Effect.fail(
@@ -2622,7 +2699,7 @@ export const search = Effect.fn(function* (
         }),
       );
     });
-    interpreter.hooks.models.set("effect/workflow:Workflow.addFinalizer", ([finalizer], site) =>
+    models.set("effect/workflow:Workflow.addFinalizer", ([finalizer], site) =>
       Effect.succeed(
         effect(() => {
           if (!working || !finalizer)
@@ -2632,11 +2709,11 @@ export const search = Effect.fn(function* (
         }),
       ),
     );
-    interpreter.hooks.models.set("effect/Exit:isSuccess", ([exit]) =>
+    models.set("effect/Exit:isSuccess", ([exit]) =>
       Effect.succeed(Value.bool(exit !== undefined && tagOf(exit) === "Success")),
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
-    interpreter.hooks.host = (value, [compensate], site) => {
+    const calls: NonNullable<Plugin.Plugin["calls"]> = (value, [compensate], site) => {
       // `Maintainer.context(name)`: what a policy starts a session as. A session
       // told something changes nothing by itself, so the context is not followed.
       if (isContextOf(value)) return Effect.succeed(Value.undef);
@@ -2675,6 +2752,9 @@ export const search = Effect.fn(function* (
         }),
       );
     };
+    const interpreter = yield* Engine.interpreter(loader).pipe(
+      Effect.provide(Plugin.layer({ services, calls, models: Object.fromEntries(models) })),
+    );
 
     /** Run a saga from its first line: the activities that ran before give what they gave then. */
     const resume: (index: number) => Eval<void> = Effect.fnUntraced(function* (index: number) {
@@ -2863,7 +2943,7 @@ export const search = Effect.fn(function* (
     });
 
     /** The solver's values as real commands, run one after another on the real code. */
-    const replay = Effect.fn(function* (played: Sequence, run: Value.Run, model: Check.Model) {
+    const replay = Effect.fn(function* (played: Sequence, run: Value.Run, model: Solve.Model) {
       const build = (what: string, value: V) => {
         const built = Symbolic.concretize(value, model, run.lists);
         return "value" in built
@@ -3302,7 +3382,7 @@ export const search = Effect.fn(function* (
      * asked for first, where the sequence allows them.
      */
     const values = Effect.fn(function* (played: Sequence, run: Value.Run, condition: string) {
-      const answer = yield* Check.solve(solver, run, condition);
+      const answer = yield* Solve.solve(solver, run, condition);
       if (answer._tag !== "Sat") return answer;
       // A scheduled command is the one step that needs time to pass.
       const still = played.trail
@@ -3331,7 +3411,7 @@ export const search = Effect.fn(function* (
         ? [[...still, ...named, ...prompt], [...still, ...prompt], still]
         : [[...still, ...named], still]) {
         if (wishes.length === 0) continue;
-        const again = yield* Check.solve(
+        const again = yield* Solve.solve(
           solver,
           run,
           `(or ${condition} (not (and ${wishes.join(" ")})))`,
@@ -3341,7 +3421,7 @@ export const search = Effect.fn(function* (
       return answer;
     });
 
-    const attempt = (played: Sequence, run: Value.Run, model: Check.Model) =>
+    const attempt = (played: Sequence, run: Value.Run, model: Solve.Model) =>
       replay(played, run, model).pipe(
         Effect.catchTag("Disagreement", (error) =>
           Effect.sync(() => {
@@ -3418,7 +3498,7 @@ export const search = Effect.fn(function* (
       if (canGoOn || wants.length > 0) {
         const answer = yield* wants.length > 0
           ? values(played, run, "false")
-          : Check.solve(solver, run, "false");
+          : Solve.solve(solver, run, "false");
         if (answer._tag === "Unsat") feasible = false;
         if (answer._tag === "Unknown") gaveUp(answer.reason);
         if (answer._tag === "Sat" && wants.length > 0) {
@@ -3550,6 +3630,35 @@ export const search = Effect.fn(function* (
     });
 
     /** Every instance in a sequence, by aggregate, with its state and the events it recorded. */
+    /** The events one instance recorded, first to last. */
+    const recorded = (trail: ReadonlyArray<Entry>, index: number): ReadonlyArray<V> =>
+      trail.flatMap((entry) =>
+        entry.decided
+          ? entry.decided.parts.flatMap((part) => (part.instance === index ? part.events : []))
+          : entry.instance === index && entry.applied._tag === "Changed"
+            ? entry.applied.events
+            : [],
+      );
+
+    /**
+     * How many events an instance holds, for the code that reads it. Looking at it
+     * is what makes it part of what a sequence left.
+     */
+    const versionOf = (version: number): V =>
+      Object.defineProperties({} as { _tag: "Num"; value: number }, {
+        _tag: {
+          enumerable: true,
+          get: () => {
+            if (!history.versions) {
+              history.versions = true;
+              if (merged > 0) history.late = true;
+            }
+            return "Num";
+          },
+        },
+        value: { enumerable: true, value: version },
+      });
+
     const world = (played: Sequence): V =>
       Value.obj({
         ...Object.fromEntries(
@@ -3580,22 +3689,23 @@ export const search = Effect.fn(function* (
               items: played.instances.flatMap((instance, index) =>
                 instance.agg === agg
                   ? [
-                      Value.obj({
-                        id: instance.id,
-                        state: instance.state,
-                        events: {
-                          _tag: "Arr",
-                          items: played.trail.flatMap((entry) =>
-                            entry.decided
-                              ? entry.decided.parts.flatMap((part) =>
-                                  part.instance === index ? part.events : [],
-                                )
-                              : entry.instance === index && entry.applied._tag === "Changed"
-                                ? entry.applied.events
-                                : [],
-                          ),
-                        },
-                      }),
+                      Value.obj(
+                        Object.defineProperty(
+                          { id: instance.id, state: instance.state } as Record<string, V>,
+                          "events",
+                          {
+                            enumerable: true,
+                            // Reading it is what makes the events part of what a sequence left.
+                            get: (): V => {
+                              if (!history.read) {
+                                history.read = true;
+                                if (merged > 0) history.late = true;
+                              }
+                              return { _tag: "Arr", items: recorded(played.trail, index) };
+                            },
+                          },
+                        ),
+                      ),
                     ]
                   : [],
               ),
@@ -3603,6 +3713,283 @@ export const search = Effect.fn(function* (
           ]),
         ),
       });
+
+    /**
+     * What a sequence left, as text: two sequences with the same text left the
+     * same model, and whatever follows one follows the other. `undefined`
+     * where the text would not say everything, and the sequence is its own.
+     *
+     * It holds everything a later command can read: each instance with the
+     * events it recorded, the views, what projections were given, the answers
+     * of external systems, the sagas, the schedules, and what the path
+     * requires of the inputs those are made of. An input a state does not
+     * hold, and that nothing ties to one it holds, is left out: no later
+     * command can tell what it was.
+     */
+    const identities = new WeakMap<object, number>();
+    let known = 0;
+    const identity = (held: object): string => {
+      if (!identities.has(held)) identities.set(held, known++);
+      return `#${identities.get(held)}`;
+    };
+    const left = (next: Open): string | undefined => {
+      const run = next.run;
+      // A function the prover does not read is one symbol every use of it shares.
+      if (run.applications.size > 0 || run.tests.size > 0) return undefined;
+      for (const declaration of run.declarations.values())
+        if (!declaration.startsWith("(declare-const ")) return undefined;
+
+      // Two inputs a condition says are equal are one input: the later gives way to the earlier.
+      const order = new Map<string, number>();
+      for (const name of run.declarations.keys()) order.set(name, order.size);
+      const alias = new Map<string, string>();
+      const find = (name: string): string => {
+        let at = name;
+        for (let to = alias.get(at); to !== undefined; to = alias.get(at)) at = to;
+        return at;
+      };
+      const rest: Array<string> = [];
+      for (const written of run.conditions) {
+        // The side of a test that failed twice over is the test.
+        let condition = written;
+        while (condition.startsWith("(not (not ") && condition.endsWith("))"))
+          condition = condition.slice(10, -2);
+        const match = /^\(= (\|[^|]+\|) (\|[^|]+\|)\)$/.exec(condition);
+        const [a, b] = match ? [find(match[1]!), find(match[2]!)] : [undefined, undefined];
+        if (
+          a === undefined ||
+          b === undefined ||
+          !order.has(a) ||
+          !order.has(b) ||
+          run.bigs.has(a) !== run.bigs.has(b)
+        ) {
+          rest.push(condition);
+          continue;
+        }
+        if (a === b) continue;
+        const [early, late] = order.get(a)! < order.get(b)! ? [a, b] : [b, a];
+        alias.set(late, early);
+      }
+      // A formula with each input that gave way written as the one it gave way to. Text in quotes is a string.
+      const rewrite = (formula: string): string =>
+        alias.size === 0
+          ? formula
+          : formula.replace(/"(?:[^"]|"")*"|\|[^|]+\|/g, (token) =>
+              token.startsWith('"') ? token : find(token),
+            );
+
+      const within = new Set<object>();
+      const write = (held: unknown): string => {
+        if (held === null) return "null";
+        // Quoted as the solver quotes: text between quotes is never taken for an input.
+        if (typeof held === "string") return `"${held.replaceAll('"', '""')}"`;
+        if (typeof held === "bigint") return `${held}n`;
+        if (typeof held === "function") return identity(held);
+        if (typeof held === "symbol") return held.description ?? "";
+        if (typeof held !== "object") return `${held as number | boolean | undefined}`;
+        if (within.has(held)) throw new Error("a value that holds itself");
+        within.add(held);
+        try {
+          if (Array.isArray(held)) return `[${held.map(write).join(",")}]`;
+          if (held instanceof Map)
+            return `map(${[...held].map(([key, value]) => `${write(key)}=>${write(value)}`).join(",")})`;
+          if (held instanceof Set) return `set(${[...held].map(write).join(",")})`;
+          const proto = Object.getPrototypeOf(held);
+          // Anything that is not plain data is itself: a class, a schema, a node of the source.
+          if (proto !== Object.prototype && proto !== null) return identity(held);
+          const fields = held as Record<string, unknown>;
+          const keys = Object.keys(fields);
+          // A term of the solver.
+          if (
+            keys.length === 2 &&
+            typeof fields.sort === "string" &&
+            typeof fields.text === "string"
+          )
+            return `<${fields.sort} ${rewrite(fields.text)}>`;
+          return `{${keys
+            .filter((key) => fields[key] !== undefined)
+            .map((key) =>
+              // The schema of an input and the source it was read at are themselves.
+              (key === "ast" || key === "node" || key === "env" || key === "module") &&
+              typeof fields[key] === "object" &&
+              fields[key] !== null
+                ? `${key}:${identity(fields[key])}`
+                : // A time is held as the input it is.
+                  (key === "since" || key === "now") &&
+                    typeof fields[key] === "string" &&
+                    run.declarations.has(fields[key])
+                  ? `${key}:${find(fields[key])}`
+                  : `${key}:${write(fields[key])}`,
+            )
+            .join(",")}}`;
+        } finally {
+          within.delete(held);
+        }
+      };
+
+      const last = next.trail.at(-1);
+      let state: string;
+      try {
+        state = write({
+          instances: next.instances.map((instance, index) => ({
+            agg: instance.agg.name,
+            id: instance.id,
+            state: instance.state,
+            // How many events each holds, once any code has read it of any.
+            version: history.versions ? instance.version : undefined,
+            // What each instance recorded, once a rule of the model has read it of any.
+            events: history.read ? recorded(next.trail, index) : undefined,
+          })),
+          views: next.views.map((slot) => ({ view: slot.view, key: slot.key, state: slot.state })),
+          fed: next.fed,
+          calls: next.calls,
+          receipts: next.receipts,
+          armed: next.armed,
+          decisions: next.decisions,
+          sagas: next.sagas,
+          timers: next.timers,
+          // The time of the last command: the next is no earlier.
+          now: last ? Smt.symbol(`${last.label}now`) : "",
+          lists: run.lists,
+          bounds: run.bounds,
+          orders: run.orders,
+        });
+      } catch {
+        return undefined;
+      }
+
+      const symbols = (formula: string): ReadonlyArray<string> =>
+        (formula.match(/"(?:[^"]|"")*"|\|[^|]+\|/g) ?? []).filter((token) => token.startsWith("|"));
+      const held = new Set(symbols(state));
+      let conditions = [...new Set(rest.map(rewrite))];
+      // An input the state does not hold, that the path only puts between others, is
+      // left out with what it was put between: the time of an earlier command says
+      // only that the last one came no sooner. Some value for it is there exactly
+      // when each thing it is no less than is no more than each it is no more than.
+      const BOUND = /^\((>=|<=) (\|[^|]+\||\d+) (\|[^|]+\||\d+)\)$/;
+      for (let more = true; more;) {
+        more = false;
+        const about = new Map<string, Array<string>>();
+        for (const condition of conditions)
+          for (const name of new Set(symbols(condition))) {
+            const own = about.get(name);
+            if (own) own.push(condition);
+            else about.set(name, [condition]);
+          }
+        for (const [name, own] of about) {
+          // A whole number a `number` holds: so is each it is put between, or the
+          // limits of one would be lost with it.
+          if (
+            held.has(name) ||
+            run.bigs.has(name) ||
+            run.declarations.get(name) !== `(declare-const ${name} Int)`
+          )
+            continue;
+          const least: Array<string> = [];
+          const most: Array<string> = [];
+          let between = true;
+          for (const condition of own) {
+            const bound = BOUND.exec(condition);
+            if (!bound) {
+              between = false;
+              break;
+            }
+            const [high, low] = bound[1] === ">=" ? [bound[2]!, bound[3]!] : [bound[3]!, bound[2]!];
+            if (high === low) continue;
+            const other = high === name ? low : high;
+            if (
+              other.startsWith("|")
+                ? run.bigs.has(other) ||
+                  run.declarations.get(other) !== `(declare-const ${other} Int)`
+                : BigInt(other) > BigInt(Number.MAX_SAFE_INTEGER)
+            ) {
+              between = false;
+              break;
+            }
+            if (high === name) least.push(low);
+            else most.push(high);
+          }
+          if (!between) continue;
+          const made: Array<string> = [];
+          for (const low of least)
+            for (const high of most) {
+              if (low === high) continue;
+              const numbers = !low.startsWith("|") && !high.startsWith("|");
+              // Two numbers the wrong way round: no value is between them, and the path says so itself.
+              if (numbers && BigInt(high) < BigInt(low)) between = false;
+              if (!numbers) made.push(`(>= ${high} ${low})`);
+            }
+          if (!between) continue;
+          conditions = [
+            ...new Set([...conditions.filter((condition) => !own.includes(condition)), ...made]),
+          ];
+          more = true;
+          break;
+        }
+      }
+      // An input written as itself, where only its term would have been rewritten, is still tied to the one it gave way to.
+      for (const name of held) {
+        const to = find(name);
+        if (to !== name) conditions.push(`(= ${name} ${to})`);
+      }
+      // What the path requires of the inputs the state holds, and of any input tied to one of them.
+      const bearing = new Set<string>();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const condition of conditions) {
+          if (bearing.has(condition)) continue;
+          const names = symbols(condition);
+          if (!names.some((name) => held.has(name))) continue;
+          bearing.add(condition);
+          for (const name of names) held.add(name);
+          grew = true;
+        }
+      }
+      // An input is named by where the state first holds it, not by the command that
+      // brought it: two commands sent in either order to instances that have nothing
+      // to do with each other leave the same model. Each input gets a name of its own,
+      // so the same text is still the same model with its inputs renamed.
+      const names = new Map<string, string>();
+      const TOKEN = /"(?:[^"]|"")*"|\|[^|]+\|/g;
+      const rename = (text: string): string =>
+        text.replace(TOKEN, (token) => {
+          if (token.startsWith('"')) return token;
+          let name = names.get(token);
+          if (name === undefined) {
+            name = `|$${names.size}|`;
+            names.set(token, name);
+          }
+          return name;
+        });
+      const body = rename(state);
+      // Then by the conditions, in the order of their text with the inputs not yet named left out.
+      const masked = [...bearing].map(
+        (condition) =>
+          [
+            condition.replace(TOKEN, (token) =>
+              token.startsWith('"') ? token : (names.get(token) ?? "|?|"),
+            ),
+            condition,
+          ] as const,
+      );
+      masked.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      const required = masked.map(([, condition]) => rename(condition)).sort();
+      // What each input is: a text, a number, a bigint, which has no largest value.
+      const sorts = [...names].map(
+        ([name, renamed]) =>
+          `${renamed}:${run.declarations.get(name)?.slice(name.length + 16, -1) ?? "?"}${run.bigs.has(name) ? " big" : ""}`,
+      );
+      return `${body}\n${required.join("\n")}\n${sorts.join(" ")}`;
+    };
+    const lefts = new Set<string>();
+    /** Whether an earlier sequence left what this one did. */
+    const met = (next: Open): boolean => {
+      const text = left(next);
+      if (text === undefined) return false;
+      if (lefts.has(text)) return true;
+      lefts.add(text);
+      return false;
+    };
 
     /** Every way one move can go from a sequence, with the reactions to it. */
     const play: (
@@ -3628,13 +4015,14 @@ export const search = Effect.fn(function* (
     ) {
       let prefix: ReadonlyArray<number> | undefined = [];
       while (prefix) {
+        if (history.late) return;
         if (!pick && sequences >= options.budget) {
           truncated = true;
           return;
         }
         const run = from.run.fork(prefix, pick);
         interpreter.current.run = run;
-        interpreter.hooks.provided.clear();
+        interpreter.current.provided.clear();
         sequence = begin(from);
         reacting = undefined;
         delivering = undefined;
@@ -3649,11 +4037,13 @@ export const search = Effect.fn(function* (
           const error = ran.failure;
           if (error._tag === "NotTranslated") {
             // A path no input takes says nothing of the code: what stopped the prover on it is never met.
-            const reached = yield* Check.solve(solver, run, "false");
+            const reached = yield* Solve.solve(solver, run, "false");
             if (reached._tag === "Unsat") {
               sequences++;
               continue;
             }
+            // Code the search did not read: what follows it was not run.
+            stoppedShort = true;
             // Code of a policy's or saga's own, not of a command it sent: leave it out.
             if (reacting !== undefined && stopped !== error)
               return yield* new PolicyUnread({ policy: reacting, error });
@@ -3675,7 +4065,9 @@ export const search = Effect.fn(function* (
                 ];
                 // A relation that is not proved, on every choice of the instances there are.
                 for (const relation of located.rules.relations) {
-                  if (provedRelations.has(relation.name)) continue;
+                  // An invariant about each instance is looked at with the invariants, above.
+                  if (provedRelations.has(relation.name) || located.rules.each.has(relation.name))
+                    continue;
                   const names = Object.keys(relation.over);
                   /** Every choice of instances for its names, no two the same. */
                   const choices: Array<ReadonlyArray<Instance>> = [];
@@ -3747,6 +4139,7 @@ export const search = Effect.fn(function* (
             : Result.succeed([]);
         prefix = Value.nextPrefix(run.taken);
         if (Result.isFailure(rules) || Result.isFailure(later) || Result.isFailure(possible)) {
+          stoppedShort = true;
           sequences++;
           continue;
         }
@@ -3760,13 +4153,21 @@ export const search = Effect.fn(function* (
           : changed && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
         moving = from.length + 1;
         const feasible = yield* visit(run, played, from.trail.length, canGoOn);
+        if (
+          feasible &&
+          !ending &&
+          !pick &&
+          changed &&
+          (played.unsettled || from.length + 1 >= options.depth)
+        )
+          stoppedShort = true;
         const fresh =
           [...played.ran.policies].some((name) => !followed.has(name)) ||
           [...played.ran.sagas].some((name) => !started.has(name)) ||
           [...played.ran.systems].some((name) => !called.has(name)) ||
           [...played.ran.repeated].some((name) => !repeated.has(name));
         // Something ran here for the first time: it counts when the sequence can happen.
-        if (feasible && fresh && (yield* Check.solve(solver, run, "false"))._tag === "Sat") {
+        if (feasible && fresh && (yield* Solve.solve(solver, run, "false"))._tag === "Sat") {
           for (const name of played.ran.policies) followed.add(name);
           for (const name of played.ran.sagas) started.add(name);
           for (const name of played.ran.systems) called.add(name);
@@ -3786,7 +4187,10 @@ export const search = Effect.fn(function* (
           timers: played.timers,
           length: from.length + 1,
         };
-        if (feasible && canGoOn) longer.push(next);
+        // One that left the model as an earlier one did is not run further.
+        const again = options.merge && feasible && canGoOn && !ending && !pick && met(next);
+        if (again) merged++;
+        if (feasible && canGoOn && !again) longer.push(next);
         else sequences++;
         // What is still scheduled comes due, one after another, and the end is looked at.
         if (
@@ -3873,7 +4277,7 @@ export const search = Effect.fn(function* (
 
     let open: Array<Open> = [nothing];
     let complete = 0;
-    while (open.length > 0 && !truncated) {
+    while (open.length > 0 && !truncated && !history.late) {
       const longer: Array<Open> = [];
       for (const from of open) {
         yield* extend(from, longer);
@@ -3882,6 +4286,8 @@ export const search = Effect.fn(function* (
       if (!truncated) complete++;
       open = longer;
     }
+    // Nothing was left to run before the most commands were sent: the longer ones are run too.
+    if (!truncated && !stoppedShort && !history.late) complete = options.depth;
 
     // Past the sequences every one of which was run: walks, each a command picked at
     // random after another, as far as `length`. A rule that takes many commands to
@@ -3895,7 +4301,13 @@ export const search = Effect.fn(function* (
       longest: 0,
       stories: [] as Array<Story>,
     };
-    for (let walk = 0; walk < options.walks.count && !truncated; walk++) {
+    // A search that ran every sequence there is leaves a walk nothing to find.
+    const ranAll = !truncated && !stoppedShort;
+    for (
+      let walk = 0;
+      walk < options.walks.count && !truncated && !history.late && !ranAll;
+      walk++
+    ) {
       let at = nothing;
       let sent = 0;
       // A move that cannot happen, or that changes nothing, is not a step: another is tried.
@@ -3942,6 +4354,8 @@ export const search = Effect.fn(function* (
     const found: Found = {
       sequences,
       states,
+      merged,
+      exhausted: !truncated && !stoppedShort,
       truncated,
       complete,
       invariants: [...broken.values()].map((entry) => ({
@@ -3964,7 +4378,9 @@ export const search = Effect.fn(function* (
       decisions: decisions.map((decision) => decision.name),
       rules: [...ruled].map(([name, story]) => {
         const row = relationRows.find((row) => row.name === name);
-        const isRelation = located.rules.relations.some((relation) => relation.name === name);
+        const isRelation = located.rules.relations.some(
+          (relation) => relation.name === name && !located.rules.each.has(name),
+        );
         return {
           name,
           kind: isRelation ? ("relation" as const) : ("invariant" as const),

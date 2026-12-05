@@ -108,5 +108,6 @@ build:*
 
 # pkg pack output (CI artifact hand-off)
 .pkg
-# The Domain prover's conformance tests write each table as an aggregate while they run.
-packages/domain/test/conformance/*.generated.aggregate.ts
+# formal-effect's conformance tests write each table as a file of functions while they run.
+packages/formal-effect/test/conformance/*.generated.ts
+packages/domain/bench/latest.json

@@ -83,14 +83,13 @@
     "access": "public"
   },
   "scripts": {
+    "bench": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/run.ts",
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts",
-    "test": "vitest run",
-    "test:coverage": "MISUSE=1 vitest run --coverage"
+    "test": "vitest run"
   },
   "dependencies": {
-    "oxc-parser": "catalog:",
-    "z3-solver": "catalog:"
+    "@alchemy.run/formal-effect": "workspace:*"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
@@ -105,7 +104,6 @@
     "@effect/vitest": "catalog:",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
-    "@vitest/coverage-v8": "5.0.4",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:",

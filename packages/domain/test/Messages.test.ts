@@ -28,6 +28,7 @@ const sources = (dir: string): ReadonlyArray<string> =>
 
 /** Every message the prover's source writes, as the text between what it fills in. */
 const messages: ReadonlyArray<ReadonlyArray<string>> = [
+  ...sources(path.join(root, "packages/formal-effect/src")),
   ...sources(path.join(root, "packages/domain/src/Prove")),
   fs.readFileSync(path.join(root, "packages/domain/src/Prove.ts"), "utf8"),
 ]

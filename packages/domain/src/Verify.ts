@@ -1,3 +1,4 @@
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 /**
  * Verifies a model: one call that proves what can be proved, searches for a
  * sequence that breaks the rest, and runs every sequence it finds on the real
@@ -33,7 +34,6 @@ import * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
-import * as Symbolic from "./Prove/internal/Symbolic.ts";
 import { Story } from "./Story.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
 
@@ -1123,10 +1123,14 @@ export const render = (report: Report | AggregateReport): string => {
   const checked = report.rules.filter((rule) => rule.standing === "checked");
   if (checked.length > 0)
     out.push(
-      `Checked: in every sequence of up to ${explored.depth} ${explored.depth === 1 ? "command" : "commands"} through ${explored.apis.join(", ")}${
+      `Checked: in every sequence of ${Explore.reachOf(explored)} through ${explored.apis.join(", ")}${
         faults.length > 0 ? `, with ${faults.join(", ")}` : ""
       }`,
-      `${count(explored.sequences)} sequences, ${count(explored.states)} states`,
+      `${count(explored.sequences)} sequences, ${count(explored.states)} states${
+        explored.merged > 0
+          ? `, ${count(explored.merged)} not run further: each left the model as an earlier one did`
+          : ""
+      }`,
       ...checked.flatMap((rule) => {
         if (rule.kind === "eventually")
           return [

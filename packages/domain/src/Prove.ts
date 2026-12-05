@@ -1,3 +1,9 @@
+import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
+import * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 /**
  * Proves an aggregate's invariants: for every state the invariants allow and
  * every input a command accepts, the state after the command satisfies them
@@ -17,21 +23,16 @@ import type * as Aggregate from "./Aggregate.ts";
 import type * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
 import type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
-import * as Check from "./Prove/internal/Check.ts";
+import * as Engine from "./Prove/internal/Engine.ts";
 import * as History from "./Prove/internal/History.ts";
 import * as Induction from "./Prove/internal/Induction.ts";
-import * as Interpreter from "./Prove/internal/Interpreter.ts";
 import * as Paths from "./Prove/internal/Paths.ts";
-import * as Smt from "./Prove/internal/Smt.ts";
-import * as Source from "./Prove/internal/Source.ts";
 import * as Suggest from "./Prove/internal/Suggest.ts";
-import * as Symbolic from "./Prove/internal/Symbolic.ts";
-import * as Value from "./Prove/internal/Value.ts";
 import type * as Rewrite from "./Rewrite.ts";
 
 export type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
 export type { Suggestion } from "./Prove/internal/Suggest.ts";
-export type { Reading } from "./Prove/internal/Source.ts";
+export type { Reading } from "@alchemy.run/formal-effect/Source";
 
 export interface Options extends Source.Reading {
   /** The file the aggregate is declared in: `new URL("../src/Account.ts", import.meta.url)`, or a path. */
@@ -260,8 +261,8 @@ export const report = (
       (state: unknown) => boolean
     >;
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
-    interpreter.current.feasible = Check.feasible(solver);
+    const interpreter = yield* Engine.interpreter(loader);
+    interpreter.current.feasible = Solve.feasible(solver);
 
     const own = yield* Induction.rows(solver, interpreter, aggregate, definition);
     // Each decision that records on the aggregate is one more command its rules must survive.
@@ -636,11 +637,11 @@ export const decisionReport = (
   options: DecisionOptions,
 ): Effect.Effect<DecisionReport, ProveError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
-    const loader = yield* Source.loader(options);
+    const loader = yield* Engine.loader(options);
     loader.adopt(decision);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
-    interpreter.current.feasible = Check.feasible(solver);
+    const interpreter = yield* Engine.interpreter(loader);
+    interpreter.current.feasible = Solve.feasible(solver);
     const impl = yield* decisionAt(loader, interpreter, decision, options.source);
     const row = yield* Induction.decisionRow(solver, interpreter, impl);
     const aggregates = [...new Set(Object.values(impl.reads))].filter(
@@ -841,12 +842,12 @@ export const compactionReport = (
 ): Effect.Effect<CompactionReport, ProveError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const aggregate = compaction.definition.of;
-    const loader = yield* Source.loader(options);
+    const loader = yield* Engine.loader(options);
     loader.adopt(aggregate);
     loader.adopt(compaction);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
-    interpreter.current.feasible = Check.feasible(solver);
+    const interpreter = yield* Engine.interpreter(loader);
+    interpreter.current.feasible = Solve.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
     const written = History.compactionIn(modules, compaction);
@@ -1011,12 +1012,12 @@ export const rewriteReport = (
 ): Effect.Effect<RewriteReport, ProveError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const aggregate = rewrite.definition.of;
-    const loader = yield* Source.loader(options);
+    const loader = yield* Engine.loader(options);
     loader.adopt(aggregate);
     loader.adopt(rewrite);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
-    interpreter.current.feasible = Check.feasible(solver);
+    const interpreter = yield* Engine.interpreter(loader);
+    interpreter.current.feasible = Solve.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
     const written = History.rewriteIn(modules, rewrite);

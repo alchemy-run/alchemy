@@ -1,3 +1,6 @@
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Source from "@alchemy.run/formal-effect/Source";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 /**
  * Explores an aggregate: runs every sequence of its commands on a new
  * instance, up to a number of commands, and says which events, rejections and
@@ -25,12 +28,8 @@ import type { Found, Move, Story } from "./Explore/internal/Search.ts";
 import * as Search from "./Explore/internal/Search.ts";
 import type * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
-import * as Interpreter from "./Prove/internal/Interpreter.ts";
+import * as Engine from "./Prove/internal/Engine.ts";
 import * as Paths from "./Prove/internal/Paths.ts";
-import * as Smt from "./Prove/internal/Smt.ts";
-import * as Source from "./Prove/internal/Source.ts";
-import * as Symbolic from "./Prove/internal/Symbolic.ts";
-import * as Value from "./Prove/internal/Value.ts";
 
 export type { Move, Outcome, Story } from "./Explore/internal/Search.ts";
 export type { Asked, Ending, Skipped, Step } from "./Explore/internal/ModelSearch.ts";
@@ -128,6 +127,14 @@ export interface ModelOptions extends Source.Reading {
     /** @default 1 */
     readonly seed?: number;
   };
+  /**
+   * Run a sequence no further when an earlier one of as many commands left
+   * the same model: the same instances, views, sagas and schedules, with the
+   * same required of their inputs. What follows one follows the other, so
+   * nothing is missed. `false` runs every sequence on.
+   * @default true
+   */
+  readonly merge?: boolean;
   /** What `check` passes with, though it leaves part of the search undone. */
   readonly allow?: {
     /** Pass when the search stops at its budget before every sequence is run. */
@@ -165,6 +172,8 @@ export interface ModelReport extends ModelSearch.Found {
   readonly model: string;
   readonly apis: ReadonlyArray<string>;
   readonly depth: number;
+  /** The most instances of one aggregate a sequence addresses. */
+  readonly instances: number;
   /** The functions the explorer did not read, and took to be pure, by name. */
   readonly opaque: ReadonlyArray<string>;
 }
@@ -233,9 +242,9 @@ const reportModel = (
                 (error) => new ExploreError({ message: `${String(source)}: ${error.message}` }),
               ),
             );
-    const loader = yield* Source.loader(options);
+    const loader = yield* Engine.loader(options);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
+    const interpreter = yield* Engine.interpreter(loader);
     loader.adopt(model);
     const located = yield* ModelSearch.locate(
       loader,
@@ -256,6 +265,7 @@ const reportModel = (
     const found = yield* ModelSearch.search(
       solver,
       interpreter,
+      loader,
       located,
       options.apis.flatMap((api) => api.commands as ReadonlyArray<unknown>),
       {
@@ -272,12 +282,14 @@ const reportModel = (
           length: options.walks?.length ?? 12,
           seed: options.walks?.seed ?? 1,
         },
+        merge: options.merge ?? true,
       },
     );
     const made: ModelReport = {
       model: model.modelName,
       apis: options.apis.map((api) => api.apiName),
       depth,
+      instances: options.instances ?? 2,
       ...found,
       opaque: loader.opaques(),
     };
@@ -296,7 +308,7 @@ const reportAggregate = (
   Effect.gen(function* () {
     const { loader, definition } = yield* Paths.load(aggregate, options.source, options);
     const solver = yield* Smt.solver;
-    const interpreter = Interpreter.make(loader, new Value.Run([]));
+    const interpreter = yield* Engine.interpreter(loader);
     const depth = options.depth ?? 3;
     const found = yield* Search.search(solver, interpreter, aggregate, definition, {
       depth,
@@ -548,10 +560,23 @@ const modelLines = (story: ModelSearch.Story, indent: string): ReadonlyArray<str
   });
 };
 
+/**
+ * How far a search of a model went. One that ran out of sequences before it
+ * ran out of commands has run them all: a longer one only repeats a shorter.
+ */
+export const reachOf = (report: ModelReport): string =>
+  report.exhausted
+    ? `any number of commands, on up to ${report.instances} of each aggregate`
+    : `up to ${report.depth} ${report.depth === 1 ? "command" : "commands"}`;
+
 const renderModel = (report: ModelReport): string => {
   const out: Array<string> = [
-    `${report.model}: every sequence of up to ${report.depth} ${report.depth === 1 ? "command" : "commands"} through ${report.apis.join(", ")}, with the policies and sagas that react and the schedules that come due`,
+    `${report.model}: every sequence of ${reachOf(report)} through ${report.apis.join(", ")}, with the policies and sagas that react and the schedules that come due`,
     `${count(report.sequences)} sequences, ${count(report.states)} states${
+      report.merged > 0
+        ? `, ${count(report.merged)} not run further: each left the model as an earlier one did`
+        : ""
+    }${
       report.truncated
         ? ` (stopped at the budget: every sequence of up to ${report.complete} commands was run, and some of ${report.complete + 1})`
         : ""

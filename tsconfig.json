@@ -211,6 +211,12 @@
       "path": "./packages/domain/tsconfig.json"
     },
     {
+      "path": "./packages/formal-effect/tsconfig.json"
+    },
+    {
+      "path": "./packages/formal-effect/test/tsconfig.json"
+    },
+    {
       "path": "./packages/domain/test/types/tsconfig.json"
     },
     {

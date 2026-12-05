@@ -1,3 +1,4 @@
+import { runInstantly } from "@alchemy.run/formal-effect/Instant";
 import { CurrentActivity } from "alchemy/WorkflowEncoding";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -18,7 +19,6 @@ import {
   decidedAt,
   judge,
   NeverSettles,
-  runInstantly,
   settle,
   targetId as internalTargetId,
 } from "./internal.ts";

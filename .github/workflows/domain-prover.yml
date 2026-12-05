@@ -1,19 +1,22 @@
 name: Domain prover
 
 # The prover's own tests, with the gate that every function and branch of it is
-# run. Only a change to the Domain package, or to the example it is checked
+# run. Only a change to formal-effect, to the Domain package that reads
+# aggregates and decisions on top of it, or to the example they are checked
 # against, starts them.
 
 on:
   push:
     branches: [main]
     paths:
+      - "packages/formal-effect/**"
       - "packages/domain/**"
       - "examples/cloudflare-domain/packages/domain/**"
       - ".github/workflows/domain-prover.yml"
   pull_request:
     types: [opened, reopened, synchronize]
     paths:
+      - "packages/formal-effect/**"
       - "packages/domain/**"
       - "examples/cloudflare-domain/packages/domain/**"
       - ".github/workflows/domain-prover.yml"
@@ -27,9 +30,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The Domain prover's conformance, misuse and model tests, in four parts side
-  # by side. Each part keeps its coverage; `prover-coverage` merges them and
-  # holds the gate of every function and branch.
+  # formal-effect's conformance, misuse and model tests, in four parts side by
+  # side. Each part keeps its coverage; `prover-coverage` merges them and holds
+  # the gate of every function and branch. Part 1 also runs the Domain prover's
+  # own tests, which read aggregates and decisions on top of it.
   prover:
     name: Part ${{ matrix.part }}/4
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -56,12 +60,17 @@ jobs:
       - name: Build
         run: pnpm typecheck
 
-      - name: Run Domain prover tests
-        working-directory: packages/domain
+      - name: Run formal-effect tests
+        working-directory: packages/formal-effect
         run: pnpm exec vitest run --coverage --shard=${{ matrix.part }}/4 --reporter=default --reporter=blob
         env:
           MISUSE: "1"
           PROVER_PART: "1"
+
+      - name: Run the Domain prover's tests
+        if: matrix.part == 1
+        working-directory: packages/domain
+        run: pnpm exec vitest run
 
       - name: Run the bank example's domain tests
         if: matrix.part == 1
@@ -71,7 +80,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: prover-${{ matrix.part }}
-          path: packages/domain/.vitest/blob
+          path: packages/formal-effect/.vitest/blob
           include-hidden-files: true
           retention-days: 1
 
@@ -97,9 +106,9 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: prover-*
-          path: packages/domain/.vitest/blob
+          path: packages/formal-effect/.vitest/blob
           merge-multiple: true
 
       - name: Every function and branch of the prover is run
-        working-directory: packages/domain
+        working-directory: packages/formal-effect
         run: pnpm exec vitest --merge-reports --coverage

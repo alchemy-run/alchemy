@@ -1,14 +1,15 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import type * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import type * as Aggregate from "../../Aggregate.ts";
 import type * as Decision from "../../Decision.ts";
 import type { Verdict } from "./Check.ts";
 import * as Check from "./Check.ts";
-import type { Interpreter } from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import type * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import * as Value from "./Value.ts";
 
 /** What one command does to every invariant, from any state the schema allows. */
 export interface Row {
@@ -149,7 +150,7 @@ export const rows = Effect.fn(function* (
       }
       if (outcome._tag === "Stopped") {
         // A path no input takes says nothing of the code: what stopped the prover on it is never met.
-        const reached = yield* Check.solve(solver, taken.run, "false");
+        const reached = yield* Solve.solve(solver, taken.run, "false");
         if (reached._tag === "Unsat") continue;
         const unread = notRead(outcome.error);
         all(unread);
@@ -220,7 +221,7 @@ export const rows = Effect.fn(function* (
         unkept.add(`${command.tag} writes ${check.at}, which has to be ${check.check}`);
       if (accepted !== true) {
         // Any inputs at all that take this path: the command can record an event.
-        const taking = yield* Check.solve(solver, taken.run, "false");
+        const taking = yield* Solve.solve(solver, taken.run, "false");
         accepted = taking._tag === "Sat" ? true : taking._tag === "Unknown" ? undefined : accepted;
       }
     }
@@ -468,7 +469,7 @@ export const decisionRow = Effect.fn(function* (
     for (const check of taken.unread)
       unkept.add(`${tag} writes ${check.at}, which has to be ${check.check}`);
     if (accepted !== true) {
-      const taking = yield* Check.solve(solver, run, "false");
+      const taking = yield* Solve.solve(solver, run, "false");
       accepted = taking._tag === "Sat" ? true : taking._tag === "Unknown" ? undefined : accepted;
     }
   }

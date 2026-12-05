@@ -1,13 +1,13 @@
+import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
+import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Solve from "@alchemy.run/formal-effect/Solve";
+import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Value from "@alchemy.run/formal-effect/Value";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Aggregate from "../../Aggregate.ts";
-import * as Check from "./Check.ts";
-import type { Interpreter } from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import * as Value from "./Value.ts";
 
 type V = Value.V;
 
@@ -230,7 +230,7 @@ const pass = Effect.fn(function* (
         if (dropped.has(candidate)) continue;
         const formula = candidate.formula(taken.made.after);
         if (formula === "true") continue;
-        if (formula === undefined || (yield* Check.solve(solver, run, formula))._tag !== "Unsat")
+        if (formula === undefined || (yield* Solve.solve(solver, run, formula))._tag !== "Unsat")
           dropped.add(candidate);
       }
       const check = taken.made.checks.find((check) => check.name === target);
@@ -238,7 +238,7 @@ const pass = Effect.fn(function* (
       if (
         proved &&
         check.condition.success !== "true" &&
-        (yield* Check.solve(solver, run, check.condition.success))._tag !== "Unsat"
+        (yield* Solve.solve(solver, run, check.condition.success))._tag !== "Unsat"
       )
         proved = false;
     }

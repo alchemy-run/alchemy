@@ -1,0 +1,87 @@
+# How far the verifier gets
+
+`Verify.model` answers with two different mechanisms. One is a proof. The other is a search, and it has a limit. This file says which is which, what each costs, and how to measure both.
+
+```sh
+pnpm bench            # every model, against bench/baseline.json
+pnpm bench Bank Tills # some of them
+pnpm bench --keep     # record the result as the new baseline
+```
+
+## A proof holds for every sequence
+
+A rule that is **proved** holds whatever came before. The prover assumes the rule on any state the rules allow, reads one command on symbolic inputs, and asks the solver whether the rule can be false afterwards. It enumerates nothing, so it has no depth and takes about as long for the fourth command as for the first.
+
+It proves:
+
+- an aggregate's invariants and transitions;
+- a decision's transitions, across the instances it reads;
+- a relation between a few named instances;
+- a model invariant that says one thing of each instance of one aggregate, from its id and state alone.
+
+On the example bank that is 11 of 16 rules, in under two seconds.
+
+## A search holds up to a number of commands
+
+A rule that is **checked** was looked at on every sequence of up to `depth` commands callers can send, with the policies, sagas and schedules that react, and each fault: an event delivered twice, a reaction run behind the others, a saga step run twice. The inputs of each sequence are symbolic, so one sequence stands for every value they can take. The sequences themselves are counted out one by one.
+
+This is bounded model checking. It finds the shortest sequence that breaks a rule, and it says nothing of sequences longer than it ran. It is used for what the prover does not yet prove: a rule that sums over instances, reads the events an instance recorded, or holds only once every reaction has run.
+
+The count grows by about 18 times for each command on the bank:
+
+| Bank, every fault | Sequences | Time |
+| --- | --- | --- |
+| 2 commands (the default) | 2,688 | 2.5s |
+| 3 commands | 26,606 | 12s |
+| 4 commands | 472,498 | 4.6 min |
+
+`depth` is the length of a sequence, not the number of commands an aggregate has. A model of one aggregate with two or three commands searches ten deep in about a second.
+
+## A search that runs out is a proof, of a bounded model
+
+Two sequences that leave the same model are followed by the same things, so only the first is run further. A model with few states stops leaving new ones, and the search has then run the sequences of any length:
+
+```text
+Checked: in every sequence of any number of commands, on up to 2 of each aggregate, through SwitchesApi
+```
+
+What it kept holds for as many instances as the search made, which `instances` sets. A model that counts or adds never runs out: the bank's balances grow with every deposit.
+
+## What is measured
+
+For each of thirteen fixture models and the example bank:
+
+| Column | What it says |
+| --- | --- |
+| proved | The rules proved, of all it has. |
+| reach | The most commands every sequence was run for inside the time limit. A search that ran out reaches as far as is asked. |
+| breaks | The rules a search broke. A fixture breaks some on purpose, so this must not change. |
+| settled | The rules that hold of the sequences of any length: proved, or kept by a search that ran out. |
+| time | The seconds of each search both this run and the baseline made. |
+
+`BENCH_SECONDS` sets the limit of one search (60), and `BENCH_DEPTHS` the most commands (10). Each search runs in a process of its own. Counts are the same on any machine; times compare only on the machine that recorded the baseline.
+
+## Where it stands
+
+| | |
+| --- | --- |
+| Rules proved | 19 of 41 |
+| Rules settled | 25 of 41 |
+| Rules a search broke, as written to | 8 |
+| Rules true, and checked only to a depth | 5 |
+| Rules that say something can happen, which a search answers by getting there | 3 |
+| Reach | 129 of 140 |
+
+The five rules that are true and checked only to a depth are the gap. Four are the bank's: no transfer loses money, none is left pending, the ledger is given every deposit, and every transfer ends. The fifth is that the tills hold what was stocked. They are about many instances at once, and a deeper search will not close them: each needs a proof that assumes the rule on any model, applies one command with everything that reacts to it, and shows the rule still holds.
+
+## What keeps a merge honest
+
+Running a sequence no further because an earlier one left the same model is only sound when "the same" holds everything a later command can read. `test/Merge.test.ts` searches fifteen models with merging on and off and requires the same findings, and has a model for each thing left out of the comparison until the code reads it:
+
+| Left out until read | The model that reads it |
+| --- | --- |
+| The events an instance recorded | `Rope`: a rule reads them only after three pulls |
+| How many events an instance holds | `Dial`: it sticks on its fourth turn |
+| The time of a command | `Gate`: it fires only if armed early |
+
+`merge: false` runs every sequence on.

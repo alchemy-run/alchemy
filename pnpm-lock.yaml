@@ -10010,12 +10010,9 @@ importers:
 
   packages/domain:
     dependencies:
-      oxc-parser:
-        specifier: 'catalog:'
-        version: 0.141.0
-      z3-solver:
-        specifier: 'catalog:'
-        version: 5.3.3
+      '@alchemy.run/formal-effect':
+        specifier: workspace:*
+        version: link:../formal-effect
     devDependencies:
       '@alchemy.run/aws':
         specifier: workspace:*
@@ -10053,9 +10050,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
-      '@vitest/coverage-v8':
-        specifier: 5.0.4
-        version: 5.0.4(vitest@5.0.4)
       alchemy:
         specifier: workspace:*
         version: link:../alchemy
@@ -10252,6 +10246,37 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
+
+  packages/formal-effect:
+    dependencies:
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
+      z3-solver:
+        specifier: 'catalog:'
+        version: 5.3.3
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(vitest@5.0.4)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      '@vitest/coverage-v8':
+        specifier: 5.0.4
+        version: 5.0.4(vitest@5.0.4)
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+      vitest:
+        specifier: 'catalog:'
+        version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/frontend-frameworks:
     dependencies:
