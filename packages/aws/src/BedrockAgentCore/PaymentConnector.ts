@@ -36,7 +36,9 @@ export interface PaymentConnectorProps {
    * The provider's credentials, each an
    * `AWS.BedrockAgentCore.PaymentCredentialProvider` by ARN, passed
    * through to the AgentCore API unchanged. Leave it out for `AwsBilling`,
-   * which pays as the service's own role in the account.
+   * which pays as the account's AWS Marketplace service-linked role. The
+   * account needs that role first: `aws iam create-service-linked-role
+   * --aws-service-name agentcore-payments.marketplace.amazonaws.com`.
    */
   credentialProviderConfigurations?: control.CredentialsProviderConfiguration[];
   /**

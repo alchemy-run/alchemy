@@ -177,7 +177,15 @@ test.provider(
               { stripe: { credentialProviderArn: keys.credentialProviderArn } },
             ],
           });
-          return { payments, connector };
+          // AWS Billing takes no credentials: it pays as the account's AWS
+          // Marketplace service-linked role. Only the connector is declared.
+          // Nothing here starts a payment, so nothing is bought.
+          const billing = yield* PaymentConnector("AwsBilling", {
+            paymentManagerId: payments.paymentManagerId,
+            description,
+            type: "AwsBilling",
+          });
+          return { payments, connector, billing };
         });
 
       const first = yield* stack.deploy(program("first"));
@@ -188,9 +196,20 @@ test.provider(
       expect(stored.type).toBe("Stripe");
       expect(stored.description).toBe("first");
 
+      const billed = yield* control.getPaymentConnector({
+        paymentManagerId: first.payments.paymentManagerId,
+        paymentConnectorId: first.billing.paymentConnectorId,
+      });
+      expect(billed.type).toBe("AwsBilling");
+      // The service names the role it pays as on the connector.
+      expect(JSON.stringify(billed.credentialProviderConfigurations)).toContain(
+        "AWSServiceRoleForMarketplaceAgenticCommerce",
+      );
+
       // The same again changes nothing.
       const unchanged = yield* stack.plan(program("first"));
       expect(unchanged.resources.Billing?.action).toBe("noop");
+      expect(unchanged.resources.AwsBilling?.action).toBe("noop");
 
       // Another description is stored on the same connector.
       const second = yield* stack.deploy(program("second"));
@@ -200,6 +219,13 @@ test.provider(
         paymentConnectorId: first.connector.paymentConnectorId,
       });
       expect(changed.description).toBe("second");
+      expect(second.billing.paymentConnectorId).toBe(first.billing.paymentConnectorId);
+      expect(
+        (yield* control.getPaymentConnector({
+          paymentManagerId: first.payments.paymentManagerId,
+          paymentConnectorId: first.billing.paymentConnectorId,
+        })).description,
+      ).toBe("second");
 
       yield* stack.destroy();
       const gone = yield* Effect.flip(
