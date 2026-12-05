@@ -13,6 +13,21 @@ import * as Value from "../Value.ts";
 /** The key the library marks a `SchemaError` with. */
 const ERROR = "~effect/Schema/SchemaError";
 
+/** The classes of `effect/SchemaIssue`, each an issue the code may make with `new`. */
+export const ISSUES: ReadonlySet<string> = new Set([
+  "AnyOf",
+  "Composite",
+  "Encoding",
+  "Filter",
+  "Forbidden",
+  "InvalidType",
+  "InvalidValue",
+  "MissingKey",
+  "OneOf",
+  "Pointer",
+  "UnexpectedKey",
+]);
+
 /**
  * A schema used inside a handler: `Schema.is`, and the decodes and encodes.
  * A schema that only checks a value is read as the formula the prover has
@@ -199,42 +214,99 @@ export const make = (kit: Kit) => {
     string: Schema.String,
     bigint: Schema.BigInt,
   };
-  models["effect/Optic:fromChecks"] = (checks, site) => {
-    const real = checks.map(schemaOf);
-    if (real.length === 0 || real.some((check) => check !== undefined && Schema.isSchema(check)))
-      return wrongArguments(site, "Optic.fromChecks");
-    if (real.some((check) => check === undefined))
-      return Effect.fail(
-        Value.notTranslated(
-          site,
-          "calls Optic.fromChecks with a check of values the prover cannot see",
-        ),
-      );
-    const step: Value.OpticStep = {
-      kind: "Prism",
-      get: (source, at) => {
-        const kind = host.kind(source);
-        const base = kind === undefined ? undefined : BASES[kind];
-        if (!base)
-          return Effect.fail(
-            Value.notTranslated(
-              at,
-              "checks a value with Optic.fromChecks that the prover reads no checks of",
+  /** The step of `Optic.fromChecks(...checks)`, and of `optic.check(...checks)` by the name it is called. */
+  const checked =
+    (name: string) =>
+    (checks: ReadonlyArray<V>, site: Site): Eval<Value.OpticStep> => {
+      const real = checks.map(schemaOf);
+      if (real.length === 0 || real.some((check) => check !== undefined && Schema.isSchema(check)))
+        return wrongArguments(site, name);
+      if (real.some((check) => check === undefined))
+        return Effect.fail(
+          Value.notTranslated(site, `calls ${name} with a check of values the prover cannot see`),
+        );
+      const step: Value.OpticStep = {
+        kind: "Prism",
+        get: (source, at) => {
+          const kind = host.kind(source);
+          const base = kind === undefined ? undefined : BASES[kind];
+          if (!base)
+            return Effect.fail(
+              Value.notTranslated(
+                at,
+                `checks a value with ${name} that the prover reads no checks of`,
+              ),
+            );
+          const schema = (
+            base as { check: (...given: ReadonlyArray<unknown>) => Schema.Top }
+          ).check(...real);
+          return Effect.flatMap(read(name, undefined, at, schema), (ast) =>
+            Effect.map(passes(name, source, ast, at), (holds) =>
+              holds ? { ok: true as const, value: source } : { ok: false as const },
             ),
           );
-        const schema = (base as { check: (...given: ReadonlyArray<unknown>) => Schema.Top }).check(
-          ...real,
-        );
-        return Effect.flatMap(read("Optic.fromChecks", undefined, at, schema), (ast) =>
-          Effect.map(passes("Optic.fromChecks", source, ast, at), (holds) =>
-            holds ? { ok: true as const, value: source } : { ok: false as const },
-          ),
-        );
-      },
-      set: (value) => Effect.succeed({ ok: true, value }),
+        },
+        set: (value) => Effect.succeed({ ok: true, value }),
+      };
+      return Effect.succeed(step);
+    };
+  const fromChecks = checked("Optic.fromChecks");
+  models["effect/Optic:fromChecks"] = (checks, site) =>
+    Effect.map(fromChecks(checks, site), (step): V => ({ _tag: "Optic", path: [step] }));
+
+  // `new SchemaIssue.MissingKey(...)`: the failure a Prism or an Optional the code writes
+  // gives where it finds nothing. The prover does not look inside it.
+  for (const name of ISSUES)
+    models[`effect/SchemaIssue:${name}`] = () =>
+      Effect.succeed<V>({ _tag: "Opaque", what: `a SchemaIssue.${name}` });
+
+  /**
+   * `Schema.toIso(Class)`: an Iso from an instance of a class of
+   * `effect/Schema` to its fields, as a plain record, and back to a new
+   * instance, which the class's schema checks. For a schema that holds no
+   * class and gives back the value it is given, the value itself.
+   */
+  models["effect/Schema:toIso"] = ([given], site) => {
+    const schema = schemaOf(given);
+    if (!Schema.isSchema(schema)) return wrongArguments(site, "Schema.toIso");
+    const instance = Symbolic.classOf(schema.ast);
+    if (!instance)
+      return Effect.map(read("Schema.toIso", given, site), (): V => ({
+        _tag: "Optic",
+        path: [
+          {
+            kind: "Iso",
+            get: (source) => Effect.succeed({ ok: true, value: source }),
+            set: (value) => Effect.succeed({ ok: true, value }),
+          },
+        ],
+      }));
+    const brand = Value.dataBrand(instance.cls);
+    const step: Value.OpticStep = {
+      kind: "Iso",
+      get: (source, at) =>
+        source._tag === "Obj" && source.brand === brand
+          ? Effect.succeed({ ok: true, value: Value.obj(source.fields) })
+          : Effect.fail(
+              Value.notTranslated(
+                at,
+                `reads Schema.toIso of a value that is not a ${instance.cls.name}`,
+              ),
+            ),
+      set: (value, _, at) =>
+        value._tag === "Obj" && !value.brand
+          ? Effect.flatMap(passes("Schema.toIso", value, instance.fields, at), (fits) =>
+              fits ? Effect.succeed({ ok: true, value: Value.obj(value.fields, brand) }) : defect(),
+            )
+          : Effect.fail(
+              Value.notTranslated(
+                at,
+                `makes a ${instance.cls.name} with Schema.toIso of a value that is not a record`,
+              ),
+            ),
     };
     return Effect.succeed<V>({ _tag: "Optic", path: [step] });
   };
 
-  return { models };
+  return { models, checked: checked("optic.check") };
 };
