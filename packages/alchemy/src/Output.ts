@@ -915,6 +915,86 @@ export const evaluateAvailable = (
     return expr;
   });
 
+/**
+ * Where a value in a resource's props or binding data came from another
+ * resource. State records these beside the resolved value, so `drift` can
+ * resolve it again after that resource is recreated.
+ */
+export interface Reference {
+  /** Where the value sits in the props or binding data. */
+  readonly path: ReadonlyArray<string | number>;
+  /** The resource it came from. */
+  readonly fqn: string;
+  /** The attribute it reads, as a path into that resource's attributes (`[]` is all of them). */
+  readonly attr: ReadonlyArray<string | number>;
+  /**
+   * Set when the value is computed from the attribute (`Output.map`,
+   * `interpolate`) instead of being it. Only the program can compute it again.
+   */
+  readonly computed?: true;
+}
+
+type Attribute = Pick<Reference, "fqn" | "attr">;
+
+/** The attribute `expr` reads straight from a resource, if that is all it does. */
+const attributeOf = (expr: unknown): Attribute | undefined => {
+  if (isResource(expr)) return { fqn: expr.FQN, attr: [] };
+  if (isResourceExpr(expr)) return { fqn: expr.src.FQN, attr: [] };
+  if (isNamedExpr(expr)) return attributeOf(expr.expr);
+  if (isPropExpr(expr)) {
+    const source = attributeOf(expr.expr);
+    const identifier: unknown = expr.identifier;
+    return source !== undefined &&
+      (typeof identifier === "string" || typeof identifier === "number")
+      ? { fqn: source.fqn, attr: [...source.attr, identifier] }
+      : undefined;
+  }
+  return undefined;
+};
+
+/** The attributes a computed `expr` reads. */
+const attributesOf = (expr: any): Attribute[] => {
+  const attribute = attributeOf(expr);
+  if (attribute !== undefined) return [attribute];
+  if (isRefExpr(expr)) {
+    const target = refTarget(expr);
+    return target === undefined ? [] : [{ fqn: target.FQN, attr: [] }];
+  }
+  if (isAllExpr(expr)) return expr.outs.flatMap(attributesOf);
+  if (
+    isPropExpr(expr) ||
+    isEffectExpr(expr) ||
+    isApplyExpr(expr) ||
+    isFlatMapExpr(expr) ||
+    isNamedExpr(expr)
+  ) {
+    return attributesOf(expr.expr);
+  }
+  return [];
+};
+
+/** Every {@link Reference} in `value`: a resource's unresolved props or binding data. */
+export const references = (
+  value: unknown,
+  path: ReadonlyArray<string | number> = [],
+  ancestors: ReadonlySet<object> = new Set(),
+): Reference[] => {
+  if (isResource(value) || isOutput(value)) {
+    const attribute = attributeOf(value);
+    return attribute !== undefined
+      ? [{ path, ...attribute }]
+      : attributesOf(value).map((attribute) => ({ path, ...attribute, computed: true }));
+  }
+  if (isPlainData(value)) {
+    if (ancestors.has(value)) return [];
+    const nested = new Set(ancestors).add(value);
+    return Array.isArray(value)
+      ? value.flatMap((item, index) => references(item, [...path, index], nested))
+      : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
+  }
+  return [];
+};
+
 export const hasOutputs = (value: any): value is Output<any, any> =>
   Object.keys(upstreamAny(value)).length > 0;
 

@@ -10,6 +10,7 @@ import { Unowned } from "@/AdoptPolicy";
 import * as Drift from "@/Drift";
 import { onEvent, type ApplyEvent, type Event } from "@/Events.ts";
 import * as Namespace from "@/Namespace.ts";
+import * as Output from "@/Output.ts";
 import * as RemovalPolicy from "@/RemovalPolicy.ts";
 import { Stack } from "@/Stack";
 import { State, type ResourceState } from "@/State";
@@ -1950,8 +1951,9 @@ describe("observation", { tags: ["unit", "local"] }, () => {
 
 // Drift repairs from persisted, fully-resolved props: it has no stack
 // program to re-evaluate. When a recreated upstream comes back with a new
-// identity (an AWS-assigned ARN), dependents keep the old value until the
-// next deploy re-resolves their props.
+// identity (an AWS-assigned ARN), a dependent it repairs in the same run
+// reads the new value through the row's `refs` (#4080). A dependent that is
+// not drifted keeps the old value until the next deploy.
 describe("recreated identities", { tags: ["unit", "local"] }, () => {
   const program = Effect.gen(function* () {
     const topic = yield* DriftResource("Topic", {});
@@ -1981,24 +1983,132 @@ describe("recreated identities", { tags: ["unit", "local"] }, () => {
     }).pipe(withCloud(cloud));
   });
 
+  test.provider("a dependent recreated alongside its upstream gets its new identity", (stack) => {
+    const cloud = makeTestCloud();
+    return Effect.gen(function* () {
+      yield* stack.deploy(program);
+      cloud.resources.delete("Topic");
+      cloud.resources.delete("Subscription");
+
+      const result = yield* runDrift();
+      expect(result.resources).toMatchObject({
+        Topic: { action: "recreated", attr: { arn: "Topic#2" } },
+        Subscription: { action: "recreated", attr: { ref: "Topic#2" } },
+      });
+      expect(cloud.resources.get("Subscription")).toMatchObject({ ref: "Topic#2" });
+      expect((yield* getState("Subscription")).props).toEqual({ ref: "Topic#2" });
+
+      // The repair saved what the program resolves to: nothing is left to do.
+      cloud.calls.length = 0;
+      const after = yield* stack.deploy(program);
+      expect(after).toEqual({ topic: "Topic#2", subscription: "Topic#2" });
+      expect(reconcileCalls(cloud)).toEqual([]);
+    }).pipe(withCloud(cloud));
+  });
+
   test.provider(
-    "a dependent recreated alongside its upstream is corrected by the next deploy",
+    "a dependent drifted alongside its recreated upstream is repaired onto it",
     (stack) => {
       const cloud = makeTestCloud();
       return Effect.gen(function* () {
         yield* stack.deploy(program);
         cloud.resources.delete("Topic");
-        cloud.resources.delete("Subscription");
+        cloud.resources.set("Subscription", {
+          ...cloud.resources.get("Subscription")!,
+          ref: "elsewhere",
+        });
 
-        yield* runDrift();
-        // recreated from its persisted props
-        expect(cloud.resources.get("Subscription")).toMatchObject({ ref: "Topic#1" });
-
-        const after = yield* stack.deploy(program);
-        expect(after).toEqual({ topic: "Topic#2", subscription: "Topic#2" });
+        const result = yield* runDrift();
+        expect(result.resources).toMatchObject({
+          Topic: { action: "recreated", attr: { arn: "Topic#2" } },
+          Subscription: { action: "repaired", attr: { ref: "Topic#2" } },
+        });
       }).pipe(withCloud(cloud));
     },
   );
+
+  // Only the program can redo an `Output.map`, so the repair stops there
+  // instead of recreating the dependent from the old value.
+  test.provider("a value computed from a recreated upstream is left to a deploy", (stack) => {
+    const cloud = makeTestCloud();
+    const computed = Effect.gen(function* () {
+      const topic = yield* DriftResource("Topic", {});
+      const subscription = yield* DriftResource("Subscription", {
+        ref: topic.arn.pipe(Output.map((arn) => `${arn}/dlq`)),
+      });
+      return { subscription: subscription.ref };
+    });
+    return Effect.gen(function* () {
+      expect(yield* stack.deploy(computed)).toEqual({ subscription: "Topic#1/dlq" });
+      cloud.resources.delete("Topic");
+      cloud.resources.delete("Subscription");
+
+      const exit = yield* Effect.exit(runDrift());
+      expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toMatchObject({
+        _tag: "DriftStaleReferenceError",
+        fqn: "Subscription",
+        sources: ["Topic"],
+        message:
+          "'props.ref' is computed from 'Topic', which this repair changed. Run `alchemy deploy` to repair 'Subscription'.",
+      });
+      expect(cloud.resources.has("Subscription")).toBe(false);
+      expect(cloud.resources.get("Topic")).toMatchObject({ arn: "Topic#2" });
+
+      expect(yield* stack.deploy(computed)).toEqual({ subscription: "Topic#2/dlq" });
+    }).pipe(withCloud(cloud));
+  });
+
+  // A recreated resource keeps its deterministic attributes (an S3 bucket's
+  // ARN); a value computed from one of those is still right.
+  test.provider("a value computed from an attribute that did not change is repaired", (stack) => {
+    const cloud = makeTestCloud();
+    const computed = Effect.gen(function* () {
+      const topic = yield* DriftResource("Topic", {});
+      const subscription = yield* DriftResource("Subscription", {
+        ref: topic.id.pipe(Output.map((id) => `${id}/dlq`)),
+      });
+      return { subscription: subscription.ref };
+    });
+    return Effect.gen(function* () {
+      yield* stack.deploy(computed);
+      cloud.resources.delete("Topic");
+      cloud.resources.delete("Subscription");
+
+      const result = yield* runDrift();
+      expect(result.resources).toMatchObject({
+        Topic: { action: "recreated", attr: { arn: "Topic#2" } },
+        Subscription: { action: "recreated", attr: { ref: "Topic/dlq" } },
+      });
+    }).pipe(withCloud(cloud));
+  });
+
+  // Binding data holds resolved values too: an env var with an upstream's ARN.
+  test.provider("a binding of a recreated resource gets its upstream's new identity", (stack) => {
+    const cloud = makeTestCloud();
+    const bound = Effect.gen(function* () {
+      const topic = yield* DriftResource("Topic", {});
+      const consumer = yield* DriftResource("Consumer", {});
+      yield* consumer.bind("Topic", {
+        env: { TOPIC_ARN: topic.arn as Output.Output<string> },
+      });
+    });
+    return Effect.gen(function* () {
+      yield* stack.deploy(bound);
+      expect(cloud.resources.get("Consumer")!.env).toEqual({ TOPIC_ARN: "Topic#1" });
+      cloud.resources.delete("Topic");
+      cloud.resources.delete("Consumer");
+
+      yield* runDrift();
+      expect(cloud.resources.get("Consumer")!.env).toEqual({ TOPIC_ARN: "Topic#2" });
+      expect((yield* getState("Consumer")).bindings).toEqual([
+        { sid: "Topic", data: { env: { TOPIC_ARN: "Topic#2" } } },
+      ]);
+
+      cloud.calls.length = 0;
+      yield* stack.deploy(bound);
+      expect(reconcileCalls(cloud)).toEqual([]);
+    }).pipe(withCloud(cloud));
+  });
 });
 
 describe("unstable statuses", { tags: ["unit", "local"] }, () => {
