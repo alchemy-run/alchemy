@@ -155,23 +155,20 @@ export interface SmartDetectorAlertRule extends Resource<
  * deletes the old rule before it creates the new one.
  * :::
  *
- * :::caution[The watched component and the action group must exist]
- * Alchemy has no Application Insights component or action group resource
- * yet. Create the component (`Microsoft.Insights/components`) and the
- * action group (`Microsoft.Insights/actionGroups`) outside Alchemy and pass
- * their ARM IDs.
- * :::
- *
  * @see https://learn.microsoft.com/azure/azure-monitor/alerts/proactive-failure-diagnostics
  *
  * ### Failure Anomalies
  * **Example:** Notify an action group about failure anomalies of an app
  * ```typescript
- * // created outside Alchemy
- * const appInsightsId =
- *   "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app/providers/Microsoft.Insights/components/web";
- * const actionGroupId =
- *   "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
+ * const logs = yield* Azure.LogAnalytics.Workspace("logs", {});
+ * const insights = yield* Azure.ApplicationInsights.Component("web", {
+ *   workspace: logs.workspaceId,
+ * });
+ * const oncall = yield* Azure.Monitor.ActionGroup("oncall", {
+ *   emailReceivers: [{ name: "primary", emailAddress: "oncall@example.com" }],
+ * });
+ * const appInsightsId = insights.componentId;
+ * const actionGroupId = oncall.actionGroupId;
  *
  * const rule = yield* Azure.Monitor.SmartDetectorAlertRule("failures", {
  *   detector: { id: "FailureAnomaliesDetector" },

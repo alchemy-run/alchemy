@@ -1,20 +1,13 @@
 import * as Azure from "@alchemy.run/azure";
-import { ensureRegistered } from "@alchemy.run/azure/Arm";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as alertsmanagement from "@distilled.cloud/azure/alertsmanagement";
-import { armScopeFor, Credentials } from "@distilled.cloud/azure/Credentials";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
 const LOCATION = "eastus";
-const COMPONENT_NAME = "alchemy-sdar-appinsights";
-const ACTION_GROUP_NAME = "alchemy-sdar-actions";
 
 const getRule = (resourceGroupName: string, alertRuleName: string) =>
   Effect.gen(function* () {
@@ -39,101 +32,8 @@ const ruleGone = (resourceGroupName: string, ruleName: string) =>
     }),
   );
 
-/**
- * Application Insights components and action groups are prerequisites from
- * services Alchemy does not implement yet, and distilled has no SDK for
- * them; create them out of band in the stack's resource group with raw ARM
- * calls.
- */
-const armRequest = (
-  method: "GET" | "PUT" | "DELETE",
-  path: string,
-  apiVersion: string,
-  body?: unknown,
-) =>
-  Effect.gen(function* () {
-    const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    const credentials = yield* yield* Credentials;
-    const client = yield* HttpClient.HttpClient;
-    const url = `${credentials.apiBaseUrl}/subscriptions/${subscriptionId}${path}?api-version=${apiVersion}`;
-    let request = HttpClientRequest.make(method)(url).pipe(
-      HttpClientRequest.bearerToken(
-        Redacted.value(yield* credentials.token(armScopeFor(credentials.apiBaseUrl))),
-      ),
-    );
-    if (body !== undefined) {
-      request = request.pipe(HttpClientRequest.bodyJsonUnsafe(body));
-    }
-    const response = yield* client.execute(request);
-    const text = yield* response.text;
-    return {
-      status: response.status,
-      text,
-      json:
-        text.length > 0
-          ? (JSON.parse(text) as {
-              id?: string;
-              properties?: { provisioningState?: string };
-            })
-          : undefined,
-    };
-  });
-
-const componentPath = (rg: string) =>
-  `/resourceGroups/${rg}/providers/Microsoft.Insights/components/${COMPONENT_NAME}`;
-const actionGroupPath = (rg: string) =>
-  `/resourceGroups/${rg}/providers/Microsoft.Insights/actionGroups/${ACTION_GROUP_NAME}`;
-
-const ensurePrerequisites = (rg: string, logAnalyticsId: string) =>
-  Effect.gen(function* () {
-    const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-    yield* ensureRegistered(subscriptionId, "Microsoft.Insights");
-    const component = yield* armRequest("PUT", componentPath(rg), "2020-02-02", {
-      location: LOCATION,
-      kind: "web",
-      properties: {
-        Application_Type: "web",
-        WorkspaceResourceId: logAnalyticsId,
-      },
-    });
-    expect(`${component.status} ${component.text}`).toMatch(/^2\d\d /);
-    const ready = yield* armRequest("GET", componentPath(rg), "2020-02-02").pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("3 seconds"),
-        until: (res) => res.json?.properties?.provisioningState === "Succeeded",
-        times: 40,
-      }),
-    );
-    const actionGroup = yield* armRequest("PUT", actionGroupPath(rg), "2023-01-01", {
-      location: "global",
-      properties: { groupShortName: "alchemy", enabled: true },
-    });
-    expect(`${actionGroup.status} ${actionGroup.text}`).toMatch(/^2\d\d /);
-    return { componentId: ready.json!.id!, actionGroupId: actionGroup.json!.id! };
-  });
-
-const deletePrerequisites = (rg: string) =>
-  Effect.gen(function* () {
-    yield* armRequest("DELETE", actionGroupPath(rg), "2023-01-01");
-    yield* armRequest("DELETE", componentPath(rg), "2020-02-02");
-    const statuses = yield* Effect.all([
-      armRequest("GET", actionGroupPath(rg), "2023-01-01"),
-      armRequest("GET", componentPath(rg), "2020-02-02"),
-    ]).pipe(
-      Effect.map((responses) => responses.map((res) => res.status)),
-      Effect.repeat({
-        schedule: Schedule.spaced("3 seconds"),
-        until: (codes) => codes.every((code) => code === 404),
-        times: 20,
-      }),
-    );
-    return statuses.every((code) => code === 404) ? "gone" : "found";
-  });
-
 interface RuleProps {
   name?: string;
-  componentId: string;
-  actionGroupId: string;
   severity: Azure.Monitor.SmartDetectorSeverity;
   state: "Enabled" | "Disabled";
   description: string;
@@ -149,20 +49,29 @@ const program = (rule?: RuleProps) =>
       resourceGroup: group.resourceGroupName,
       location: LOCATION,
     });
-    if (rule === undefined) return { group, logs };
+    const insights = yield* Azure.ApplicationInsights.Component("Insights", {
+      resourceGroup: group.resourceGroupName,
+      location: LOCATION,
+      workspace: logs.workspaceId,
+    });
+    const actions = yield* Azure.Monitor.ActionGroup("Actions", {
+      resourceGroup: group.resourceGroupName,
+      shortName: "alchemy",
+    });
+    if (rule === undefined) return { group, insights, actions };
     const detector = yield* Azure.Monitor.SmartDetectorAlertRule("Failures", {
       resourceGroup: group.resourceGroupName,
       name: rule.name,
       detector: { id: "FailureAnomaliesDetector" },
-      scopes: [rule.componentId],
+      scopes: [insights.componentId],
       severity: rule.severity,
       state: rule.state,
       frequency: "PT1M",
       description: rule.description,
-      actionGroups: { groupIds: [rule.actionGroupId] },
+      actionGroups: { groupIds: [actions.actionGroupId] },
       tags: rule.tags,
     });
-    return { group, logs, detector };
+    return { group, insights, actions, detector };
   });
 
 // Free: smart detection rules carry no charge, the action group has no
@@ -176,10 +85,9 @@ test.provider(
 
       const base = yield* stack.deploy(program());
       const rg = base.group.resourceGroupName;
-      const { componentId, actionGroupId } = yield* ensurePrerequisites(rg, base.logs.workspaceId);
+      const componentId = base.insights.componentId;
+      const actionGroupId = base.actions.actionGroupId;
       const props = {
-        componentId,
-        actionGroupId,
         severity: "Sev3",
         state: "Enabled",
         description: "first",
@@ -229,7 +137,6 @@ test.provider(
       yield* stack.deploy(program());
       expect(yield* ruleGone(rg, "alchemy-sdar-renamed")).toEqual("gone");
 
-      expect(yield* deletePrerequisites(rg)).toEqual("gone");
       yield* stack.destroy();
     }),
   {

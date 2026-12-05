@@ -412,9 +412,10 @@ export interface ScheduledQueryRule extends Resource<
  * ### Routing Alerts
  * **Example:** Notify an action group with extra payload fields
  * ```typescript
- * // an action group created outside Alchemy
- * const oncallId =
- *   "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
+ * const oncall = yield* Azure.Monitor.ActionGroup("oncall", {
+ *   emailReceivers: [{ name: "primary", emailAddress: "oncall@example.com" }],
+ * });
+ * const oncallId = oncall.actionGroupId;
  * const errors = yield* Azure.Monitor.ScheduledQueryRule("errors", {
  *   scopes: [logs.workspaceId],
  *   severity: 1,

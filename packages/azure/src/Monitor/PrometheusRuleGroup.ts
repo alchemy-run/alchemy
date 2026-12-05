@@ -199,11 +199,6 @@ export interface PrometheusRuleGroup extends Resource<
  * first scope, and create the rule group in the workspace's region.
  * :::
  *
- * :::caution[Alert actions need an existing action group]
- * Alchemy has no action group resource yet. Create the action group
- * (`Microsoft.Insights/actionGroups`) outside Alchemy and pass its ARM ID.
- * :::
- *
  * @see https://learn.microsoft.com/azure/azure-monitor/essentials/prometheus-rule-groups
  *
  * ### Recording Rules
@@ -227,9 +222,10 @@ export interface PrometheusRuleGroup extends Resource<
  * ### Alerting Rules
  * **Example:** Alert on a down scrape target and notify an action group
  * ```typescript
- * // an action group created outside Alchemy
- * const oncallId =
- *   "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
+ * const oncall = yield* Azure.Monitor.ActionGroup("oncall", {
+ *   emailReceivers: [{ name: "primary", emailAddress: "oncall@example.com" }],
+ * });
+ * const oncallId = oncall.actionGroupId;
  * const metrics = yield* Azure.Monitor.Workspace("metrics");
  * const alerts = yield* Azure.Monitor.PrometheusRuleGroup("alerts", {
  *   location: metrics.location,

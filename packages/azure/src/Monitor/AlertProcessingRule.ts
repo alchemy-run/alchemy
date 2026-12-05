@@ -201,11 +201,6 @@ export interface AlertProcessingRule extends Resource<
  * Alchemy creates a new rule and deletes the old one.
  * :::
  *
- * :::caution[`AddActionGroups` needs an existing action group]
- * Alchemy has no action group resource yet. Create the action group
- * (`Microsoft.Insights/actionGroups`) outside Alchemy and pass its ARM ID.
- * :::
- *
  * @see https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-processing-rules
  *
  * ### Suppressing Notifications
@@ -245,9 +240,10 @@ export interface AlertProcessingRule extends Resource<
  * ### Routing Alerts
  * **Example:** Add an action group to every critical alert
  * ```typescript
- * // an action group created outside Alchemy
- * const oncallId =
- *   "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
+ * const oncall = yield* Azure.Monitor.ActionGroup("oncall", {
+ *   emailReceivers: [{ name: "primary", emailAddress: "oncall@example.com" }],
+ * });
+ * const oncallId = oncall.actionGroupId;
  * const group = yield* Azure.Resources.ResourceGroup("app");
  * const rule = yield* Azure.Monitor.AlertProcessingRule("page-oncall", {
  *   scopes: [group.resourceGroupId],

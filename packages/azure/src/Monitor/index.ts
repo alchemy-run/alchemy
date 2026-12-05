@@ -1,4 +1,6 @@
+export * from "./ActionGroup.ts";
 export * from "./AlertProcessingRule.ts";
+export * from "./DiagnosticSetting.ts";
 export * from "./MetricsContainer.ts";
 export * from "./PipelineGroup.ts";
 export * from "./PrometheusRuleGroup.ts";
