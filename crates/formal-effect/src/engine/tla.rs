@@ -405,19 +405,36 @@ impl Engine for Tla {
         }
         // Each way through each command a caller can send, as each caller.
         let mut actions: Vec<Move> = Vec::new();
+        let mut changes: Vec<usize> = (0..model.checks.len())
+            .filter(|at| {
+                model.checks[*at].transition
+                    && !model.checks[*at].helper
+                    && model.checks[*at].lifted.is_none()
+            })
+            .collect();
         for (to, command, label) in commands(model) {
             let To::Aggregate(of) = to else { continue };
             let Some(place) = held.iter().position(|one| one.aggregate.name == of) else {
                 continue;
             };
             for (contexts, who) in callers(model) {
-                match moves(
-                    model,
-                    held[place].aggregate,
-                    &command,
-                    &contexts,
-                    &format!("{label}{who}"),
-                ) {
+                let label = format!("{label}{who}");
+                let aggregate = held[place].aggregate;
+                // What the aggregate says of each change is written out with the action. Where
+                // one is not something this writes out, the actions are written without them.
+                let mine: Vec<usize> = changes
+                    .iter()
+                    .copied()
+                    .filter(|at| model.checks[*at].of == of)
+                    .collect();
+                let tried = match moves(model, aggregate, &command, &contexts, &label, &mine) {
+                    Err(()) if !mine.is_empty() => {
+                        changes.retain(|at| model.checks[*at].of != of);
+                        moves(model, aggregate, &command, &contexts, &label, &[])
+                    }
+                    tried => tried,
+                };
+                match tried {
                     Ok(made) => actions.extend(made),
                     Err(()) => {
                         unread.push(format!("{label} is not something the tla engine writes out"));
@@ -441,9 +458,12 @@ impl Engine for Tla {
             .iter()
             .map(|one| one.name.clone())
             .chain(["sent".to_string()])
+            .chain(changes.iter().map(|at| format!("t{at}")))
             .collect();
         module.push_str(&format!("VARIABLES {}\n", variables.join(", ")));
         let mut init = vec!["sent = 0".to_string()];
+        // A rule of a change holds until an action breaks it: each has a flag that stays so.
+        init.extend(changes.iter().map(|at| format!("t{at} = TRUE")));
         for one in &held {
             let ids: Vec<String> = one.ids.iter().map(|id| quoted(id)).collect();
             module.push_str(&format!("Ids_{} == {{{}}}\n", one.name, ids.join(", ")));
@@ -506,6 +526,25 @@ impl Engine for Tla {
                 one.name,
                 within(&after)
             ));
+            let mut unchanged = unchanged;
+            for at in &changes {
+                match action
+                    .kept
+                    .iter()
+                    .find(|(rule, _)| rule == at)
+                    .map(|(_, held)| term(held))
+                {
+                    Some(Some(held)) => parts.push(format!("t{at}' = (t{at} /\\ {})", within(&held))),
+                    Some(None) => {
+                        unread.push(format!(
+                            "{} breaks or keeps a rule in a way the tla engine does not write out",
+                            action.label
+                        ));
+                        return report(rules, unread, 0, false);
+                    }
+                    None => unchanged.push(format!("t{at}")),
+                }
+            }
             if !unchanged.is_empty() {
                 parts.push(format!("UNCHANGED <<{}>>", unchanged.join(", ")));
             }
@@ -569,6 +608,7 @@ impl Engine for Tla {
             texts.join(", ")
         ));
         let mut types = vec![format!("sent \\in 0..{}", model.depth)];
+        types.extend(changes.iter().map(|at| format!("t{at} \\in BOOLEAN")));
         for one in &held {
             types.push(format!(
                 "{} \\in [Ids_{} -> [live : BOOLEAN, at : {}]]",
@@ -582,6 +622,10 @@ impl Engine for Tla {
         // The rules that say one thing of a state: an aggregate's own, and the model's said
         // of each instance.
         let mut asked: Vec<(String, usize)> = Vec::new();
+        for at in &changes {
+            module.push_str(&format!("R{at} == t{at}\n"));
+            asked.push((format!("R{at}"), *at));
+        }
         for (at, check) in model.checks.iter().enumerate() {
             if check.transition || check.helper {
                 continue;

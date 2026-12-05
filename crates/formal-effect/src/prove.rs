@@ -3439,6 +3439,9 @@ pub struct Move {
     /// Each a term over `st`, the instance's state: all hold where the way is taken.
     pub guard: Vec<String>,
     pub after: Tree,
+    /// What each rule of a change comes to on this way, by the rule's place among the
+    /// model's: left out where it holds whatever the state.
+    pub kept: Vec<(usize, String)>,
 }
 
 /// What a rule comes to of a state of one kind, on one way through the rule.
@@ -3551,6 +3554,7 @@ pub fn moves(
     command: &Value,
     contexts: &[(Sym, Value)],
     label: &str,
+    changes: &[usize],
 ) -> Result<Vec<Move>, ()> {
     let program = &model.program;
     let state_type = aggregate.state.as_ref().ok_or(())?;
@@ -3610,7 +3614,7 @@ pub fn moves(
             if events.is_empty() {
                 return Ok(());
             }
-            let mut after = before;
+            let mut after = before.clone();
             for event in &events {
                 let tag = match run.member(event, program.tag)? {
                     S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or(No::Unproved)?,
@@ -3624,6 +3628,21 @@ pub fn moves(
                     )?;
                 }
             }
+            let mut kept = Vec::new();
+            for at in changes {
+                let fields = vec![
+                    (program.names.met("before"), before.clone()),
+                    (program.names.met("after"), after.clone()),
+                    (program.names.met("command"), S::Val(command.clone())),
+                ];
+                let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                let held = run.held(&model.checks[*at].rule, vec![given])?;
+                match run.truth(&held) {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => kept.push((*at, "false".to_string())),
+                    Truth::Term(term) => kept.push((*at, term)),
+                }
+            }
             guard.extend(run.path.iter().cloned());
             made.push(Move {
                 aggregate: aggregate.name,
@@ -3631,6 +3650,7 @@ pub fn moves(
                 label: label.to_string(),
                 guard,
                 after: run.tree(&after)?,
+                kept,
             });
             Ok(())
         })

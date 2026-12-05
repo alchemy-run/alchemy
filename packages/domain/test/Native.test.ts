@@ -999,8 +999,13 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       const jar = yield* checked("tla", Pantry, PantryApi, "Jar");
       expect(standings(jar)["Jar.NeverOverThree"]).toBe("broken");
       expect(steps(jar, "Jar.NeverOverThree")).toEqual(["FillJar", "FillJar"]);
-      // What an aggregate says of a change, and a sum over every instance, it does not write out.
-      expect(standings(jar)["Jar.NeverLosesAny"]).toBe("skipped");
+      // What an aggregate says of each change is a flag every action keeps or breaks.
+      expect(standings(jar)["Jar.NeverLosesAny"]).toBe("checked");
+      expect(standings(jar)["Jar.SealedOnce"]).toBe("broken");
+      expect(steps(jar, "Jar.SealedOnce")).toEqual(["SealJar", "SealJar"]);
+      // A sum over every instance and what each recorded it does not write out.
+      const kitty = yield* checked("tla", Kitty, KittyApi, "Kitty");
+      expect(standings(kitty).PurseHoldsWhatCameIn).toBe("skipped");
     }),
   120_000,
 );
