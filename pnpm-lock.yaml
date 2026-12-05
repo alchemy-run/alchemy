@@ -12356,6 +12356,9 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
+      workerd:
+        specifier: 1.20261117.1
+        version: 1.20261117.1
 
   scripts:
     devDependencies:

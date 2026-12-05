@@ -71,6 +71,7 @@ export interface ExternalBucketProps {
  */
 export const ExternalBucket = (props: ExternalBucketProps): Layer.Layer<ClusterBucket> =>
   Layer.succeed(ClusterBucket, {
+    publishable: true,
     url: props.url,
     environment: {
       ...(props.endpoint === undefined ? {} : { AWS_ENDPOINT_URL: props.endpoint }),

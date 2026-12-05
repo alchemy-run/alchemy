@@ -117,6 +117,19 @@ export interface WorkerProps extends PlatformProps {
     flags?: string[];
   };
   /**
+   * Publish the Worker to the cluster's bucket as a named deployment
+   * instead of building it into the node image. A change to its code then
+   * restarts the nodes without building a new image.
+   *
+   * The pool's bucket has to be one the deploy can reach with keys
+   * (`WorkerdCloudflare.R2Bucket`, `Workerd.ExternalBucket`), and the
+   * `workerd` package has to be installed where the deploy runs. A
+   * deployment can't read the node's environment, so the Worker can't have
+   * secrets, and it can't have static assets, Workflows or Hyperdrive.
+   * @default false
+   */
+  deployment?: boolean;
+  /**
    * What the Worker finds in `env`. A string is a text binding, a `Redacted`
    * is a secret the nodes read from their environment, and any other value
    * is a JSON binding.
@@ -176,6 +189,8 @@ export interface WorkerDescription {
   main: string | undefined;
   /** The Worker has no Effect implementation: `main` is bundled as it is. */
   external: boolean;
+  /** Published to the bucket as a named deployment, not built into the node image. */
+  deployment: boolean;
   compatibility: { date: string; flags: string[] };
   bindings: WorkerBinding[];
   /** The values of the Worker's secret bindings, by binding name. */
@@ -526,6 +541,27 @@ const descriptionOf = Effect.fn(function* (input: {
         ? { directory: news.assets }
         : news.assets;
 
+  if (news.deployment === true) {
+    // A deployment can't read the node's environment or define a disk.
+    const refused =
+      Object.keys(secrets).length > 0
+        ? "secrets"
+        : assets !== undefined
+          ? "static assets"
+          : workflows.size > 0
+            ? "Workflows"
+            : [...bindings.values()].some((binding) => binding.type === "hyperdrive")
+              ? "a Hyperdrive binding"
+              : undefined;
+    if (refused !== undefined) {
+      return yield* new InvalidWorker({
+        message:
+          `Workerd.Worker '${id}' is published as a named deployment and has ${refused}. ` +
+          `workerd serves a deployment without them: remove \`deployment\`, or what it can't have.`,
+      });
+    }
+  }
+
   const description: WorkerDescription = {
     id,
     name: placement.name,
@@ -533,6 +569,7 @@ const descriptionOf = Effect.fn(function* (input: {
     route: placement.route ?? {},
     main: news.main,
     external: news.isExternal === true,
+    deployment: news.deployment === true,
     compatibility: {
       date: news.compatibility?.date ?? DEFAULT_COMPATIBILITY_DATE,
       flags: [...new Set(["nodejs_compat", ...(news.compatibility?.flags ?? [])])].sort(),

@@ -16,6 +16,7 @@ import { Random } from "alchemy/Random";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
 import * as Shared from "alchemy/Workers/Workerd/Bundle";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,10 +37,12 @@ import {
   ADMIN_TOKEN_BINDING,
   ADMIN_WORKER,
 } from "./Admin.ts";
+import { WorkerDeployment } from "./Deployment.ts";
 import { LAUNCHER } from "./Launcher.ts";
 import { CLUSTER_PORT, portOf, stackDnsLabel } from "./Naming.ts";
 import {
   duplicateConsumers,
+  deploymentConfig,
   poolConfig,
   secretVariable,
   type WorkerModule,
@@ -232,6 +235,34 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
           });
           const pool = yield* Pool(options.id, { name });
           yield* pool.bind`${worker.LogicalId}`({ workers: [worker.description] });
+          // A Worker published as a named deployment: `workerd deploy` sends
+          // it to the bucket from here, and the nodes restart to serve it.
+          if ((worker.Props as { deployment?: boolean } | undefined)?.deployment === true) {
+            if (bucket.publishable !== true) {
+              return yield* Effect.die(
+                new DeploymentBucketUnreachable({
+                  message:
+                    `Workerd.Worker '${worker.LogicalId}' is published as a named deployment, and ` +
+                    `${options.label} '${options.id}' keeps its cluster in a bucket the deploy can't ` +
+                    `reach with keys. Give the pool a WorkerdCloudflare.R2Bucket or a ` +
+                    `Workerd.ExternalBucket, or remove \`deployment\`.`,
+                }),
+              );
+            }
+            const files = yield* bundleDeployment(options.id, worker);
+            const published = yield* WorkerDeployment(`${worker.LogicalId}Deployment`, {
+              name: socket.name,
+              dir: files.pipe(Output.map((each) => each.dir)),
+              hash: files.pipe(Output.map((each) => each.hash)),
+              bucket: output(bucket.url).pipe(
+                Output.map((url) => `${url.replace(/\/+$/, "")}/${name}`),
+              ),
+              environment: bucket.environment as Record<string, string>,
+            });
+            yield* pool.bind`${worker.LogicalId}Deployment`({
+              deployments: [{ name: socket.name, version: published.version as unknown as string }],
+            });
+          }
           const key = yield* Random(`${options.id}ClusterKey`, {
             bytes: 32,
           }) as unknown as Effect.Effect<Random, never, Providers>;
@@ -282,8 +313,17 @@ export const makePoolLayer = <Req, Ingress = void>(options: {
               admin,
               options.settings.tls?.certificate,
             ),
-            environment: Output.all(output(bucket.url), bucketEnv).pipe(
-              Output.map(([url, entries]) => ({
+            environment: Output.all(output(bucket.url), bucketEnv, pool.deployments).pipe(
+              Output.map(([url, entries, deployments]) => ({
+                // The versions of the Workers published to the bucket: a
+                // node reads them when it starts, so a new one restarts it.
+                ...(deployments.length === 0
+                  ? {}
+                  : {
+                      WORKERD_DEPLOYMENTS: deployments
+                        .map((each) => `${each.name}@${each.version}`)
+                        .join(","),
+                    }),
                 ...Object.fromEntries(
                   entries.filter(
                     (entry): entry is readonly [string, string] => typeof entry[1] === "string",
@@ -504,6 +544,86 @@ EXPOSE ${[CLUSTER_PORT, ...sockets].join(" ")}
 ENTRYPOINT ["node", "/app/launch.mjs"]
 `;
 
+/** A Worker is published as a named deployment on a pool whose bucket the deploy can't reach. */
+export class DeploymentBucketUnreachable extends Data.TaggedError(
+  "Workerd.DeploymentBucketUnreachable",
+)<{
+  readonly message: string;
+}> {}
+
+/**
+ * Bundle one Worker as a named deployment: its modules and a
+ * `deployment.capnp` that holds its service alone, in a directory of its
+ * own, with a hash of what was written.
+ */
+const bundleDeployment = Effect.fn(function* (id: string, worker: Worker) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stack = yield* Stack;
+  const root = path.resolve(
+    yield* dotAlchemyDirectory,
+    "workerd",
+    `${yield* stackDnsLabel(id)}-deployments`,
+  );
+  return Output.mapEffect((description: WorkerDescription) =>
+    Effect.gen(function* () {
+      const dir = path.join(root, description.name);
+      yield* fs.remove(dir, { recursive: true, force: true });
+      yield* fs.makeDirectory(dir, { recursive: true });
+      const bundler = yield* WorkerBundle;
+      const modules: WorkerModule[] = [];
+      const hashes: string[] = [];
+      if (description.main !== undefined) {
+        const bundle = yield* bundler.build({
+          id: description.id,
+          main: description.main,
+          compatibility: description.compatibility,
+          entry: { kind: description.external ? "external" : "effect" },
+          stack: { name: stack.name, stage: stack.stage },
+          extraOptions: description.build,
+          worker: description,
+        });
+        hashes.push(bundle.hash);
+        for (const file of bundle.files) {
+          const type = moduleType(file);
+          if (type === undefined) continue;
+          const relative = path.join("workers", description.name, file.path);
+          const target = path.join(dir, relative);
+          yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+          yield* typeof file.content === "string"
+            ? fs.writeFileString(target, file.content)
+            : fs.writeFile(target, file.content);
+          modules.push({ name: file.path, type, path: relative });
+        }
+      }
+      const config = deploymentConfig(
+        {
+          name: description.name,
+          port: description.port,
+          compatibilityDate: description.compatibility.date,
+          compatibilityFlags: description.compatibility.flags,
+          modules,
+          bindings: description.bindings,
+          durableObjects: description.durableObjects,
+          crons: description.crons,
+          tails: description.tails,
+          streamingTails: description.streamingTails,
+          outbound: description.outbound,
+          queueConsumers: description.queueConsumers,
+          workflows: description.workflows,
+        },
+        { dataDir: DATA_DIR, clustered: true },
+      );
+      yield* fs.writeFileString(path.join(dir, "deployment.capnp"), config);
+      hashes.push(config);
+      const hash = yield* Effect.sync(() =>
+        createHash("sha256").update(hashes.join("\n")).digest("hex").slice(0, 16),
+      );
+      return { dir, hash };
+    }).pipe(Effect.orDie),
+  )(worker.description as unknown as Output.Output<WorkerDescription>);
+});
+
 /**
  * Bundle every Worker the pool hosts and write the node image's build
  * context into a directory of its own, once the pool knows its Workers,
@@ -529,7 +649,9 @@ const bundleProgram = Effect.fn(function* (
       const specs: WorkerSpec[] = [];
       for (const worker of workers) {
         const modules: WorkerModule[] = [];
-        if (worker.main !== undefined) {
+        // A deployment's code is in the bucket: the image holds none of it,
+        // so a change to it builds no image.
+        if (worker.main !== undefined && !worker.deployment) {
           const bundle = yield* bundler.build({
             id: worker.id,
             main: worker.main,
@@ -586,6 +708,7 @@ const bundleProgram = Effect.fn(function* (
           outbound: worker.outbound,
           queueConsumers: worker.queueConsumers,
           workflows: worker.workflows,
+          deployment: worker.deployment,
           assets,
         });
       }

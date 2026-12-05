@@ -165,7 +165,8 @@
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "workerd": "catalog:"
   },
   "peerDependencies": {
     "@alchemy.run/aws": "workspace:*",
@@ -177,9 +178,13 @@
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/railway": "workspace:*",
     "alchemy": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "workerd": "catalog:"
   },
   "peerDependenciesMeta": {
+    "workerd": {
+      "optional": true
+    },
     "@alchemy.run/railway": {
       "optional": true
     },

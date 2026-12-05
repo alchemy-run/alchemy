@@ -42,6 +42,12 @@ export interface WorkerSpec {
   readonly outbound?: string | undefined;
   readonly queueConsumers: ReadonlyArray<QueueConsumer>;
   readonly workflows: ReadonlyArray<WorkflowSettings>;
+  /**
+   * The Worker's own service is published to the cluster's bucket as a
+   * named deployment: the pool's configuration keeps its socket and the
+   * services beside it, and leaves the Worker itself out.
+   */
+  readonly deployment?: boolean | undefined;
   /** Static assets, in a directory beside the config. */
   readonly assets?:
     | {
@@ -264,6 +270,55 @@ const RATELIMIT = "workerd:ratelimit";
 const has = (workers: ReadonlyArray<WorkerSpec>, type: WorkerBinding["type"]) =>
   workers.some((worker) => worker.bindings.some((binding) => binding.type === type));
 
+/** The disk service a Worker's Durable Objects are kept on. */
+const storageOf = (worker: WorkerSpec, options: PoolConfigOptions) =>
+  options.clustered ? CLUSTER_STORAGE : `${worker.name}-do-storage`;
+
+/** The Worker's own service: its modules, bindings and Durable Object classes. */
+const workerService = (worker: WorkerSpec, options: PoolConfigOptions): Service => {
+  const storage = storageOf(worker, options);
+  const stateful = worker.durableObjects.length > 0 || worker.workflows.length > 0;
+  return {
+    name: worker.name,
+    worker: {
+      modules: worker.modules.map(moduleOf),
+      compatibilityDate: worker.compatibilityDate,
+      compatibilityFlags: [...worker.compatibilityFlags],
+      bindings: worker.bindings.map((binding) => bindingOf(worker, binding)),
+      durableObjectNamespaces:
+        worker.durableObjects.length === 0
+          ? undefined
+          : worker.durableObjects.map((object) => ({
+              className: object.className,
+              // The key every object id of the class derives from: a Worker
+              // renamed, or a class moved to another Worker, starts empty.
+              uniqueKey: `${worker.name}-${object.className}`,
+              enableSql: object.sqlite,
+            })),
+      durableObjectStorage: stateful ? { localDisk: storage } : undefined,
+      cacheApiOutbound: `${worker.name}-cache`,
+      globalOutbound: worker.outbound,
+      tails: worker.tails?.length ? [...worker.tails] : undefined,
+      streamingTails: worker.streamingTails?.length ? [...worker.streamingTails] : undefined,
+      workflowsEngine:
+        worker.workflows.length === 0
+          ? undefined
+          : {
+              actorClass: { name: `${worker.name}-workflows`, entrypoint: "Engine" },
+              workflows: worker.workflows.map((workflow) => ({
+                className: workflow.className,
+                name: workflow.name,
+                bindingService: {
+                  name: `${worker.name}-workflows`,
+                  entrypoint: "WorkflowBinding",
+                  props: { json: json({ workflow: workflow.name }) },
+                },
+              })),
+            },
+    },
+  };
+};
+
 /** The services of one Worker, and the directories its disks need. */
 const servicesOf = (
   worker: WorkerSpec,
@@ -276,7 +331,7 @@ const servicesOf = (
     dirs.push(path);
     services.push(disk(name, path));
   };
-  const storage = options.clustered ? CLUSTER_STORAGE : `${worker.name}-do-storage`;
+  const storage = storageOf(worker, options);
   const stateful = worker.durableObjects.length > 0 || worker.workflows.length > 0;
 
   const flag = (name: string) => worker.compatibilityFlags.includes(name);
@@ -285,46 +340,9 @@ const servicesOf = (
     (worker.compatibilityDate >= "2026-05-14" &&
       !flag("workflows_replace_non_retryable_error_message"));
 
-  if (worker.modules.length > 0) {
-    services.push({
-      name: worker.name,
-      worker: {
-        modules: worker.modules.map(moduleOf),
-        compatibilityDate: worker.compatibilityDate,
-        compatibilityFlags: [...worker.compatibilityFlags],
-        bindings: worker.bindings.map((binding) => bindingOf(worker, binding)),
-        durableObjectNamespaces:
-          worker.durableObjects.length === 0
-            ? undefined
-            : worker.durableObjects.map((object) => ({
-                className: object.className,
-                // The key every object id of the class derives from: a Worker
-                // renamed, or a class moved to another Worker, starts empty.
-                uniqueKey: `${worker.name}-${object.className}`,
-                enableSql: object.sqlite,
-              })),
-        durableObjectStorage: stateful ? { localDisk: storage } : undefined,
-        cacheApiOutbound: `${worker.name}-cache`,
-        globalOutbound: worker.outbound,
-        tails: worker.tails?.length ? [...worker.tails] : undefined,
-        streamingTails: worker.streamingTails?.length ? [...worker.streamingTails] : undefined,
-        workflowsEngine:
-          worker.workflows.length === 0
-            ? undefined
-            : {
-                actorClass: { name: `${worker.name}-workflows`, entrypoint: "Engine" },
-                workflows: worker.workflows.map((workflow) => ({
-                  className: workflow.className,
-                  name: workflow.name,
-                  bindingService: {
-                    name: `${worker.name}-workflows`,
-                    entrypoint: "WorkflowBinding",
-                    props: { json: json({ workflow: workflow.name }) },
-                  },
-                })),
-              },
-      },
-    });
+  if (worker.modules.length > 0 || worker.deployment === true) {
+    // A deployment's own service is in the bucket, not in this configuration.
+    if (worker.deployment !== true) services.push(workerService(worker, options));
 
     if (!options.clustered && stateful) state(storage, `${root}/do`);
 
@@ -581,3 +599,13 @@ export const poolConfig = (
     dirs: [...new Set(built.flatMap((each) => each.dirs))].sort(),
   };
 };
+
+/**
+ * A Worker's own service as a named deployment: a configuration that holds
+ * that one service, which `workerd deploy` publishes to the cluster's
+ * bucket. It refers to the pool's other services by name.
+ */
+export const deploymentConfig = (worker: WorkerSpec, options: PoolConfigOptions): string =>
+  `using Workerd = import "/workerd/workerd.capnp";\n\nconst deployment :Workerd.Config = ${Capnp.encode(
+    { services: [workerService(worker, options)] },
+  )};\n`;

@@ -3,6 +3,7 @@ import { Random, RandomProvider } from "alchemy/Random";
 import * as Layer from "effect/Layer";
 import { Database, DatabaseProvider } from "./D1/Database.ts";
 import { DatabaseMigrations, DatabaseMigrationsProvider } from "./D1/Migrations.ts";
+import { WorkerDeployment, WorkerDeploymentProvider } from "./internal/Deployment.ts";
 import { Namespace, NamespaceProvider } from "./KV/Namespace.ts";
 import { Pool, PoolProvider } from "./Pool.ts";
 import { Queue, QueueProvider } from "./Queues/Queue.ts";
@@ -40,6 +41,7 @@ export const providers = () =>
       Queue,
       Random,
       Worker,
+      WorkerDeployment,
     ]),
   ).pipe(
     Layer.provide(
@@ -52,6 +54,7 @@ export const providers = () =>
         QueueProvider(),
         RandomProvider(),
         WorkerProvider(),
+        WorkerDeploymentProvider(),
       ),
     ),
     Layer.orDie,

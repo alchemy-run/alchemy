@@ -68,6 +68,12 @@ export interface ClusterBucketShape {
    * their own to be granted access.
    */
   readonly environment: Record<string, Input<string | Redacted.Redacted<string>>>;
+  /**
+   * Whether the machine running the deploy can reach the bucket with what
+   * `environment` holds: a public endpoint and keys. A Worker published as
+   * a named deployment needs it.
+   */
+  readonly publishable?: boolean | undefined;
 }
 
 /**

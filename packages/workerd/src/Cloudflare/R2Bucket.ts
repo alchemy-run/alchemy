@@ -56,6 +56,7 @@ export const declareR2Bucket = (id: string, props: R2BucketProps = {}) =>
       ],
     });
     return {
+      publishable: true,
       url: bucket.bucketName.pipe(Output.map((name) => `s3://${name}`)),
       environment: {
         AWS_ENDPOINT_URL: bucket.jurisdiction.pipe(

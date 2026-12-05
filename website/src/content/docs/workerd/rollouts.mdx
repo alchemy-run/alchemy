@@ -52,6 +52,28 @@ A call to an object stays in flight until its response body is read. Read or can
 
 Requests keep being answered. A WebSocket held by an instance that stops is closed, and its client connects again. A call that was on its way to an object as its instance stopped can fail once.
 
+## Change a Worker without building an image
+
+workerd can serve a Worker it reads from the cluster's bucket, a **named deployment**, beside the ones in its own configuration. Set `deployment` on a Worker and the pool publishes it there instead of building it into the node image:
+
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, deployment: true },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+A change to the Worker's code publishes a new version and restarts the instances on the image they already run, one after another, as any rollout does. No image is built or pushed. A change to anything else of the pool, like another Worker or a binding, still builds one.
+
+The deploy publishes with `workerd deploy`, so install the `workerd` package where it runs. It reaches the bucket with the bucket's own keys, so the pool's bucket has to be a `WorkerdCloudflare.R2Bucket` or a `Workerd.ExternalBucket`. A bucket the nodes reach as their own identity, or one inside the pool's network, fails the deploy.
+
+A deployment can't read an instance's environment, which is where a pool keeps secrets. So a Worker with `deployment` can't have secrets, static assets, Workflows or a Hyperdrive binding, and its deploy fails if it does.
+
+workerd has no way to remove a deployment. A Worker you stop publishing stays in the bucket, and the instances skip it once their own configuration has a Worker of that name.
+
 ## Rename a Worker with care
 
 A Worker's Durable Objects are stored under its name. A Worker deployed under another `name` starts with empty objects, and the old ones stay in the bucket.

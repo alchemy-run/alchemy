@@ -15,8 +15,15 @@ import type { WorkerDescription } from "./Worker.ts";
 export type PoolLayer<R = never> = Layer.Layer<PoolHost, never, R>;
 
 /** Data the Workers a pool hosts bind onto it. */
+/** A Worker published to the cluster's bucket, at the version its nodes should serve. */
+export interface PoolDeployment {
+  name: string;
+  version: string;
+}
+
 export interface PoolBindingContract {
   workers?: WorkerDescription[];
+  deployments?: PoolDeployment[];
 }
 
 export interface PoolProps {
@@ -29,6 +36,8 @@ export interface PoolAttributes {
   name: string;
   /** The Workers the pool's nodes serve, sorted by name. */
   workers: WorkerDescription[];
+  /** The Workers published to the cluster's bucket, with the version the nodes serve. */
+  deployments: PoolDeployment[];
 }
 
 export interface Pool extends Resource<
@@ -88,7 +97,15 @@ export const PoolProvider = () =>
             seen.set(worker[key], worker);
           }
         }
-        return { name: news.name, workers: all };
+        const deployments = new Map<string, PoolDeployment>();
+        for (const { data } of bindings) {
+          for (const each of data.deployments ?? []) deployments.set(each.name, each);
+        }
+        return {
+          name: news.name,
+          workers: all,
+          deployments: [...deployments.values()].sort((a, b) => a.name.localeCompare(b.name)),
+        };
       }),
     delete: () => Effect.void,
   });
