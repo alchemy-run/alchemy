@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Activity } from "effect/workflow";
 
 const Amount = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -127,6 +128,51 @@ export const ShirkerLive = Shirker.toLayer(
   }),
 );
 
+/** Runs one errand: takes what it asks for, and records on it how that went. */
+export class ErrandRun extends Domain.Saga("ErrandRun", {
+  key: Schema.String,
+  input: { errand: Schema.String, from: Schema.String, amount: Amount },
+}) {}
+
+export const ErrandRunLive = ErrandRun.toLayer(
+  Effect.gen(function* () {
+    const shelves = yield* Shelf;
+    const errands = yield* Errand;
+    return Effect.fn(function* ({ errand, from, amount }) {
+      const took = yield* Activity.make({
+        name: "take",
+        success: Schema.Boolean,
+        execute: shelves.send(new Take({ id: from, amount })).pipe(
+          Effect.map(() => true),
+          Effect.catchTag("Short", () => Effect.succeed(false)),
+        ),
+      });
+      yield* Activity.make({
+        name: "record",
+        execute: (took
+          ? errands.send(new FinishErrand({ id: errand }))
+          : errands.send(new DropErrand({ id: errand }))
+        ).pipe(
+          Effect.asVoid,
+          Effect.catchTag("NotAsked", () => Effect.void),
+        ),
+      });
+    });
+  }),
+);
+
+/** Hands each errand asked to a run of its own. */
+export class Starter extends Domain.Policy("Starter", { from: Errand, on: [ErrandAsked] }) {}
+
+export const StarterLive = Starter.toLayer(
+  Effect.gen(function* () {
+    const runs = yield* ErrandRun;
+    return Effect.fn(function* ({ source, event }) {
+      yield* runs.start(source, { errand: source.id, from: event.from, amount: event.amount });
+    });
+  }),
+);
+
 /** Every errand ends: its runner finishes it or drops it, whatever a caller does meanwhile. */
 export class Errands extends Domain.Model("Errands", {
   aggregates: [Shelf, Errand],
@@ -143,6 +189,24 @@ export class Stalled extends Domain.Model("Stalled", {
   invariants: {
     NoErrandLeftAsked: (m) => m.Errand.every((each) => each.state._tag !== "Asked"),
   },
+}) {}
+
+/** Every errand ends: the run it is handed to finishes it or drops it. */
+export class Handed extends Domain.Model("Handed", {
+  aggregates: [Shelf, Errand],
+  policies: [Starter],
+  sagas: [ErrandRun],
+  invariants: {
+    NoErrandLeftAsked: (m) => m.Errand.every((each) => each.state._tag !== "Asked"),
+  },
+}) {}
+
+export class HandedApi extends Domain.Api("HandedApi", {
+  model: Handed,
+  commands: ["Stock", "AskErrand", "FinishErrand"],
+  views: [],
+  streams: [],
+  queries: [],
 }) {}
 
 export class ErrandsApi extends Domain.Api("ErrandsApi", {

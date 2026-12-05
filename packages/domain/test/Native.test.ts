@@ -10,7 +10,14 @@ import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
 import { Careless, CarelessApi, Club, ClubApi, Vague, VagueApi } from "./fixtures/Club.model.ts";
-import { Errands, ErrandsApi, Stalled, StalledApi } from "./fixtures/Errands.model.ts";
+import {
+  Errands,
+  ErrandsApi,
+  Handed,
+  HandedApi,
+  Stalled,
+  StalledApi,
+} from "./fixtures/Errands.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
@@ -1083,6 +1090,19 @@ it.effect(
       // that leaves the errand asked: no proof is had, and a search finds it.
       expect(yield* errands(Stalled, StalledApi, false)).toEqual({ NoErrandLeftAsked: "checked" });
       expect(yield* errands(Stalled, StalledApi, true)).toEqual({ NoErrandLeftAsked: "broken" });
+      // A policy that hands the errand to a saga is followed into it: the saga's last word
+      // is the policy's. A saga runs once for a key, so it answers for an errand only
+      // because one asked once is never asked again.
+      expect(yield* errands(Handed, HandedApi, false)).toEqual({ NoErrandLeftAsked: "proved" });
+      expect(yield* errands(Handed, HandedApi, true)).toEqual({ NoErrandLeftAsked: "proved" });
+      // A ticket that can be asked again once dropped is asked with no run left to end it.
+      const redo = yield* Native.check(Redo, {
+        source: new URL("./fixtures/Redo.model.ts", import.meta.url),
+        apis: [RedoApi],
+        depth: 2,
+        scope: { ids: ["a"], numbers: [1] },
+      });
+      expect(standings(redo).NoTicketLeftAsked).toBe("broken");
     }),
   60_000,
 );

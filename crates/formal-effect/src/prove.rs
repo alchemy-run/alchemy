@@ -56,6 +56,8 @@ enum S {
 /// What a reaction does, with what it is given standing for any value.
 enum SEff {
     Send(Sym, S),
+    /// A saga started under a key, with what it is given.
+    Start(Sym, S, S),
     Piped(S, Vec<S>),
 }
 
@@ -174,6 +176,8 @@ struct Run<'m> {
     /// An instance of this aggregate was rolled up, or removed: what was built from what it
     /// recorded may not be what it was.
     rebuilt: Option<Sym>,
+    /// The sagas a reaction started, each with its key and what it was given.
+    started: Vec<(Sym, S, S)>,
     /// A reaction is being run: each command it sends, in order, with the aggregate it went
     /// to. `None` where nothing may send.
     sends: Option<Vec<(Sym, S)>>,
@@ -648,6 +652,25 @@ impl<'m> Run<'m> {
                         self.apply(&closure.function, &scope, args)
                     }
                     Value::Lib(inner) => match &**inner {
+                        // `runs.start(target, input)`: keyed by the target, or by its id.
+                        Lib::Start(saga) => {
+                            let mut args = args.into_iter();
+                            let target = args.next().ok_or(No::Unproved)?;
+                            let key = match &target {
+                                S::Obj(_) | S::Val(Value::Obj(_)) => self.member(&target, self.program.id)?,
+                                other => other.clone(),
+                            };
+                            let input = args.next().unwrap_or(S::Val(Value::Undef));
+                            Ok(S::Eff(Arc::new(SEff::Start(*saga, key, input))))
+                        }
+                        // A step of a saga is what it runs: `Activity.make({ name, execute })`.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Activity"
+                                && self.program.names.text(*member) == "make" =>
+                        {
+                            let given = args.into_iter().next().ok_or(No::Unproved)?;
+                            self.member(&given, self.program.names.met("execute"))
+                        }
                         // `client.send(command)`: sent where a reaction is run.
                         Lib::Send(aggregate) => {
                             let command = args.into_iter().next().ok_or(No::Unproved)?;
@@ -845,6 +868,13 @@ impl<'m> Run<'m> {
     fn effect(&mut self, effect: &SEff) -> P<S> {
         let program = self.program;
         match effect {
+            SEff::Start(saga, key, input) => {
+                if self.sends.is_none() {
+                    return Err(No::Unproved);
+                }
+                self.started.push((*saga, key.clone(), input.clone()));
+                Ok(S::Val(Value::Undef))
+            }
             SEff::Send(aggregate, command) => {
                 let Some(sends) = self.sends.as_mut() else {
                     return Err(No::Unproved);
@@ -900,6 +930,8 @@ impl<'m> Run<'m> {
                     };
                     result = match (step, named, result) {
                         (_, Some("asVoid"), Ok(_)) => Ok(S::Val(Value::Undef)),
+                        // Refused, there is nothing to make nothing of.
+                        (_, Some("asVoid"), refused) => refused,
                         (_, Some("orDie"), result) => result,
                         (_, Some("ignore"), Ok(_) | Err(No::Refused(_) | No::Rejected)) => {
                             Ok(S::Val(Value::Undef))
@@ -2814,8 +2846,75 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                 continue;
             }
             let mut queries = Vec::new();
-            // A command that leaves the rule broken records something the policy reacts to.
             let mut ran = true;
+            // The last command the policy sends the instance leaves the rule holding. A policy
+            // that starts a saga for the instance is followed into the saga.
+            let mut sagas: Vec<Sym> = Vec::new();
+            for class in &policy.on {
+                let Some((_, _, event)) = aggregate.events.iter().find(|(of, ..)| of == class) else {
+                    ran = false;
+                    continue;
+                };
+                for refused in [false, true] {
+                    ran &= ways(model, &given, &mut queries, |run, queries| {
+                        let (last, saga) = run.reacted(aggregate, policy, *class, event)?;
+                        if let Some(saga) = saga {
+                            if !sagas.contains(&saga) {
+                                sagas.push(saga);
+                            }
+                        }
+                        let Some(command) = last else {
+                            // It ends without a word to the instance: the rule is left as it was.
+                            if !refused {
+                                run.ask(0, Truth::Known(false), queries);
+                            }
+                            return Ok(());
+                        };
+                        // Whatever state the instance is in when it lands: taken, the state after
+                        // keeps the rule, and refused or changing nothing, the state it found does.
+                        if refused {
+                            return run.refused(aggregate, &command, &check.rule, queries);
+                        }
+                        let tag = match run.member(&command, program.tag)? {
+                            S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or(No::Unproved)?,
+                            _ => return Err(No::Unproved),
+                        };
+                        if !aggregate.decide.fields.iter().any(|(name, _)| *name == tag) {
+                            return Err(No::Unproved);
+                        }
+                        if let Some((_, after, _)) = run.landing(aggregate, &command, true)? {
+                            let held = run.held(&check.rule, vec![after])?;
+                            let held = run.truth(&held);
+                            run.ask(0, held, queries);
+                        }
+                        Ok(())
+                    })
+                    .is_ok();
+                }
+            }
+            // A saga runs once for each key. It answers for an instance only where nothing else
+            // starts it, and the instance comes to break the rule once: as it is made.
+            let once = !sagas.is_empty();
+            if sagas.iter().any(|saga| {
+                program
+                    .module
+                    .layers
+                    .iter()
+                    .any(|(of, layer)| *of != policy.name && mentions(layer, *saga))
+                    || program
+                        .module
+                        .consts
+                        .iter()
+                        .any(|(_, value)| mentions(value, *saga))
+            }) {
+                note(&format!(
+                    "{}: something else can start the saga {} starts",
+                    check.name,
+                    program.names.text(policy.name)
+                ));
+                continue;
+            }
+            // A command that leaves the rule broken records something the policy reacts to.
             for command in &aggregate.commands {
                 for existed in [true, false] {
                     ran &= ways(model, &given, &mut queries, |run, queries| {
@@ -2827,6 +2926,16 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                         let Some((before, after, events)) = run.landing(aggregate, &sent, existed)? else {
                             return Ok(());
                         };
+                        let start = S::Val(aggregate.initial.clone());
+                        // A saga runs once for a key. An instance it has run for is told from one
+                        // it has not by its state: once it reacts, it never again is as it began.
+                        let mut moved = false;
+                        if once {
+                            match run.same(&before, &start)? {
+                                Truth::Known(began) => moved = !began,
+                                Truth::Term(began) => moved = !run.branch(began),
+                            }
+                        }
                         // It is a command that finds the rule holding that has to answer for it.
                         if existed {
                             let held = run.held(&check.rule, vec![before])?;
@@ -2844,7 +2953,16 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                             };
                             class.is_some_and(|class| policy.on.contains(&class))
                         });
-                        if !reacted {
+                        if once && (reacted || moved) {
+                            let began = match run.same(&after, &start)? {
+                                Truth::Known(began) => Truth::Known(!began),
+                                Truth::Term(began) => Truth::Term(format!("(not {began})")),
+                            };
+                            run.ask(0, began, queries);
+                        }
+                        // Answered for by a saga, an instance it has run for cannot come to break
+                        // the rule again.
+                        if !reacted || moved {
                             let held = run.held(&check.rule, vec![after])?;
                             let held = run.truth(&held);
                             run.ask(0, held, queries);
@@ -2853,121 +2971,6 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                     })
                     .is_ok();
                 }
-            }
-            // The last command the policy sends the instance leaves the rule holding.
-            for class in &policy.on {
-                let Some((_, _, event)) = aggregate.events.iter().find(|(of, ..)| of == class) else {
-                    ran = false;
-                    continue;
-                };
-                ran &= ways(model, &given, &mut queries, |run, queries| {
-                    let names = &program.names;
-                    let id = run.name("source.id");
-                    run.declared.push(format!("(declare-const {id} String)"));
-                    let source = S::Obj(Arc::new(SObj {
-                        class: None,
-                        fields: vec![
-                            (names.met("aggregate"), S::Val(Value::str(names.text(check.of)))),
-                            (program.id, S::Str(id.clone())),
-                        ],
-                    }));
-                    let recorded = run.any(event, "event", true)?;
-                    let recorded = run.construct(*class, Some(recorded))?;
-                    let trigger = S::Obj(Arc::new(SObj {
-                        class: None,
-                        fields: vec![
-                            (names.met("source"), source.clone()),
-                            (names.met("key"), source),
-                            (names.met("event"), recorded),
-                        ],
-                    }));
-                    run.sends = Some(Vec::new());
-                    let made = run.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
-                    match run.perform(made) {
-                        // However it ended, it has ended: what it sent last is what stands.
-                        Ok(_) | Err(No::Refused(_) | No::Rejected) => {}
-                        Err(No::Unproved) => return Err(No::Unproved),
-                    }
-                    let sends = run.sends.take().unwrap_or_default();
-                    let mut last = None;
-                    for (to, command) in sends.iter().rev() {
-                        if *to != check.of {
-                            continue;
-                        }
-                        let key = run.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
-                        if matches!(&key, S::Str(term) if *term == id) {
-                            last = Some(command.clone());
-                            break;
-                        }
-                    }
-                    let Some(command) = last else {
-                        // It ends without a word to the instance: the rule is left as it was.
-                        run.ask(0, Truth::Known(false), queries);
-                        return Ok(());
-                    };
-                    // Whatever state the instance is in when it lands: taken, the state after
-                    // keeps the rule, and refused or changing nothing, the state it found does.
-                    let tag = match run.member(&command, program.tag)? {
-                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                        _ => return Err(No::Unproved),
-                    };
-                    if !aggregate.decide.fields.iter().any(|(name, _)| *name == tag) {
-                        return Err(No::Unproved);
-                    }
-                    // Refused, or nothing recorded, is asked below: of any state it is refused in.
-                    if let Some((_, after, _)) = run.landing(aggregate, &command, true)? {
-                        let held = run.held(&check.rule, vec![after])?;
-                        let held = run.truth(&held);
-                        run.ask(0, held, queries);
-                    }
-                    Ok(())
-                })
-                .is_ok();
-                // Where the last command is refused the state stays as it was found: the rule
-                // has to hold of every state the command is refused in.
-                ran &= ways(model, &given, &mut queries, |run, queries| {
-                    let names = &program.names;
-                    let id = run.name("source.id");
-                    run.declared.push(format!("(declare-const {id} String)"));
-                    let source = S::Obj(Arc::new(SObj {
-                        class: None,
-                        fields: vec![
-                            (names.met("aggregate"), S::Val(Value::str(names.text(check.of)))),
-                            (program.id, S::Str(id.clone())),
-                        ],
-                    }));
-                    let recorded = run.any(event, "event", true)?;
-                    let recorded = run.construct(*class, Some(recorded))?;
-                    let trigger = S::Obj(Arc::new(SObj {
-                        class: None,
-                        fields: vec![
-                            (names.met("source"), source.clone()),
-                            (names.met("key"), source),
-                            (names.met("event"), recorded),
-                        ],
-                    }));
-                    run.sends = Some(Vec::new());
-                    let made = run.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
-                    match run.perform(made) {
-                        Ok(_) | Err(No::Refused(_) | No::Rejected) => {}
-                        Err(No::Unproved) => return Err(No::Unproved),
-                    }
-                    let sends = run.sends.take().unwrap_or_default();
-                    let mut last = None;
-                    for (to, command) in sends.iter().rev() {
-                        if *to != check.of {
-                            continue;
-                        }
-                        let key = run.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
-                        if matches!(&key, S::Str(term) if *term == id) {
-                            last = Some(command.clone());
-                            break;
-                        }
-                    }
-                    let Some(command) = last else { return Ok(()) };
-                    run.refused(aggregate, &command, &check.rule, queries)
-                })
-                .is_ok();
             }
             if !ran {
                 note(&format!(
@@ -2999,7 +3002,149 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
     proved
 }
 
+/// Whether code names something: by the name it was declared with.
+fn mentions(expr: &Expr, name: Sym) -> bool {
+    fn block(statements: &[Stmt], name: Sym) -> bool {
+        statements.iter().any(|statement| match statement {
+            Stmt::Let(_, expr) | Stmt::Expr(expr) => mentions(expr, name),
+            Stmt::Return(expr) => expr.as_ref().is_some_and(|expr| mentions(expr, name)),
+            Stmt::If(test, then, otherwise) => {
+                mentions(test, name) || block(then, name) || block(otherwise, name)
+            }
+            Stmt::Switch(on, cases) => {
+                mentions(on, name)
+                    || cases.iter().any(|(test, body)| {
+                        test.as_ref().is_some_and(|test| mentions(test, name)) || block(body, name)
+                    })
+            }
+            Stmt::Break => false,
+        })
+    }
+    match expr {
+        Expr::Lit(_) | Expr::Unread(..) => false,
+        Expr::Var(named, _) => *named == name,
+        Expr::New(class, args) => *class == name || args.iter().any(|arg| mentions(arg, name)),
+        Expr::Member(object, _) => mentions(object, name),
+        Expr::Index(object, index) => mentions(object, name) || mentions(index, name),
+        Expr::Call(callee, args, _) => mentions(callee, name) || args.iter().any(|arg| mentions(arg, name)),
+        Expr::Function(function) => match &function.body {
+            Body::Expr(expr) => mentions(expr, name),
+            Body::Block(statements) => block(statements, name),
+        },
+        Expr::Array(items) => items.iter().any(|item| match item {
+            Item::One(expr) | Item::Spread(expr) => mentions(expr, name),
+        }),
+        Expr::Object(fields) => fields.iter().any(|field| match field {
+            Field::One(_, expr) | Field::Spread(expr) => mentions(expr, name),
+            Field::Computed(key, expr) => mentions(key, name) || mentions(expr, name),
+        }),
+        Expr::Cond(test, then, otherwise) => {
+            mentions(test, name) || mentions(then, name) || mentions(otherwise, name)
+        }
+        Expr::Binary(_, left, right)
+        | Expr::And(left, right)
+        | Expr::Or(left, right)
+        | Expr::Coalesce(left, right) => mentions(left, name) || mentions(right, name),
+        Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => mentions(inner, name),
+        Expr::Template(_, values) => values.iter().any(|value| mentions(value, name)),
+    }
+}
+
 impl Run<'_> {
+    /// One way through what reacts to an event of an instance: the policy's handler, and the
+    /// saga it starts for the instance where it starts one. It gives the last command sent
+    /// to the instance, and the saga that was followed.
+    fn reacted(
+        &mut self,
+        aggregate: &Aggregate,
+        policy: &crate::model::Reaction,
+        class: Sym,
+        event: &Type,
+    ) -> P<(Option<S>, Option<Sym>)> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let id = self.name("source.id");
+        self.declared.push(format!("(declare-const {id} String)"));
+        let source = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: vec![
+                (
+                    names.met("aggregate"),
+                    S::Val(Value::str(names.text(aggregate.name))),
+                ),
+                (program.id, S::Str(id.clone())),
+            ],
+        }));
+        let recorded = self.any(event, "event", true)?;
+        let recorded = self.construct(class, Some(recorded))?;
+        let trigger = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: vec![
+                (names.met("source"), source.clone()),
+                (names.met("key"), source),
+                (names.met("event"), recorded),
+            ],
+        }));
+        self.sends = Some(Vec::new());
+        self.started.clear();
+        let made = self.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
+        let ended = self.perform(made);
+        // However it ended, it has ended: what it sent last is what stands.
+        if matches!(ended, Err(No::Unproved)) {
+            note("a policy's handler is not run on names for values");
+            return Err(No::Unproved);
+        }
+        // A saga it started under the instance's id goes on from where the policy left off: it
+        // is waiting from the moment the policy starts it.
+        let mut followed = None;
+        let started = std::mem::take(&mut self.started);
+        if ended.is_ok() {
+            if let [(saga, key, input)] = started.as_slice() {
+                if !matches!(key, S::Str(term) if *term == id) {
+                    note("a saga is started under a key that is not the instance's id");
+                    return Err(No::Unproved);
+                }
+                let defined = model
+                    .sagas
+                    .iter()
+                    .find(|one| one.name == *saga)
+                    .ok_or(No::Unproved)?;
+                if matches!(defined.handler, Value::Undef) {
+                    return Err(No::Unproved);
+                }
+                let mut fields = self.fields(input).unwrap_or_default();
+                fields.push((names.met("key"), key.clone()));
+                let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                let made = self.call(&S::Val(defined.handler.clone()), vec![given], 0)?;
+                if matches!(self.perform(made), Err(No::Unproved)) {
+                    note("a saga's handler is not run on names for values");
+                    return Err(No::Unproved);
+                }
+                // A saga that starts another is not followed further.
+                if !self.started.is_empty() {
+                    return Err(No::Unproved);
+                }
+                followed = Some(*saga);
+            } else if !started.is_empty() {
+                return Err(No::Unproved);
+            }
+        } else if !started.is_empty() {
+            return Err(No::Unproved);
+        }
+        let sends = self.sends.take().unwrap_or_default();
+        for (to, command) in sends.iter().rev() {
+            if *to != aggregate.name {
+                continue;
+            }
+            let key = self.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
+            if matches!(&key, S::Str(term) if *term == id) {
+                return Ok((Some(command.clone()), followed));
+            }
+        }
+        Ok((None, followed))
+    }
+
     /// A command landing on any state it is refused in, or records nothing in: the state is
     /// left as it was, and a rule is asked of it.
     fn refused(&mut self, aggregate: &Aggregate, sent: &S, rule: &Value, queries: &mut Vec<Query>) -> P<()> {
@@ -4235,6 +4380,7 @@ fn every(
         more: false,
         spell: false,
         sends: None,
+        started: Vec::new(),
         rewritten: None,
         rebuilt: None,
         unknown: Vec::new(),
@@ -4251,6 +4397,7 @@ fn every(
         run.unknown.clear();
         run.mapped.clear();
         run.sends = None;
+        run.started.clear();
         run.rewritten = None;
         run.rebuilt = None;
         way(&mut run, queries)?;
@@ -4384,6 +4531,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         more: false,
         spell: false,
         sends: None,
+        started: Vec::new(),
         rewritten: None,
         rebuilt: None,
         unknown: Vec::new(),
