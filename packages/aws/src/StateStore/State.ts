@@ -4,7 +4,7 @@ import * as s3 from "@distilled.cloud/aws/s3";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { type BucketObjects, makeBucketState } from "alchemy/State/BucketState";
 import * as Provisioning from "alchemy/State/Provisioning";
-import { State, StateStoreError } from "alchemy/State/State";
+import { StateAccess, State, StateStoreError } from "alchemy/State/State";
 import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import { globalLogs } from "alchemy/Util/LogRecord";
@@ -113,7 +113,9 @@ export const withoutSdkDebugLogs = Effect.updateService(References.MinimumLogLev
  * object written with `If-None-Match` / `If-Match`. The second deploy
  * fails immediately instead of mixing rows. The holder refreshes the
  * lease until the store closes. A killed process stops refreshing, the
- * lease expires, and the next deploy can take it.
+ * lease expires, and the next deploy can take it. `alchemy plan` and a
+ * drift check read without the lease and never write, so they need only
+ * `s3:GetObject` and `s3:ListBucket` and never block a deploy.
  *
  * The bucket is created lazily on the first state operation if it does
  * not already exist — nothing touches AWS credentials at layer
@@ -279,26 +281,37 @@ export const makeS3State = (options: S3StateOptions = {}) =>
           configured: options.bucketName !== undefined,
         };
         // A bucket whose `encryption` names a customer-managed key seals
-        // secrets with that key too, unless a layer picks one.
-        const configuredKey =
-          Option.isNone(kmsKey) &&
-          options.encryption?.sseAlgorithm !== "AES256" &&
-          options.encryption?.kmsMasterKeyId !== undefined
-            ? yield* customerKeyArn(options.encryption.kmsMasterKeyId)
-            : undefined;
-        const keyArn = Option.isSome(kmsKey)
-          ? yield* kmsKey.value.arn
-          : (configuredKey ?? (yield* resolveStateKey({ name: options.name, store })));
-        const ensure = ensureStateBucket(bucketName, region, {
-          ...options,
-          encryption: options.encryption ?? stateBucketEncryption(keyArn),
-        });
-        // First use creates the bucket (except in CI); every use converges
-        // its settings.
+        // secrets with that key too, unless a layer picks one. Resolved
+        // only when used: a read-only run of an existing bucket never
+        // seals, so a store from before its key existed still reads.
+        const keyArn = yield* Effect.cached(
+          Effect.gen(function* () {
+            if (Option.isSome(kmsKey)) return yield* kmsKey.value.arn;
+            const configuredKey =
+              options.encryption?.sseAlgorithm !== "AES256" &&
+              options.encryption?.kmsMasterKeyId !== undefined
+                ? yield* customerKeyArn(options.encryption.kmsMasterKeyId)
+                : undefined;
+            return configuredKey ?? (yield* resolveStateKey({ name: options.name, store }));
+          }),
+        );
+        const ensure = Effect.flatMap(keyArn, (arn) =>
+          ensureStateBucket(bucketName, region, {
+            ...options,
+            encryption: options.encryption ?? stateBucketEncryption(arn),
+          }),
+        );
+        // First use creates the bucket (except in CI); every use but a
+        // read-only one converges its settings.
         yield* (yield* stateBucketExists(bucketName))
-          ? ensure
+          ? (yield* StateAccess) === "read-only"
+            ? Effect.void
+            : ensure
           : Provisioning.deployMissing(store, ensure);
-        return { objects: s3Objects(bucketName, run), keyArn };
+        return {
+          objects: s3Objects(bucketName, run),
+          keyArn: keyArn.pipe(Effect.provideContext(context), Effect.mapError(toError)),
+        };
       }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
     );
 
@@ -311,7 +324,7 @@ export const makeS3State = (options: S3StateOptions = {}) =>
       // and otherwise with data keys from the store's own KMS key.
       codec: makeSealingCodec(
         Option.getOrElse(encryption, () =>
-          kmsKeyring(resolved.pipe(Effect.map(({ keyArn }) => keyArn)), run),
+          kmsKeyring(resolved.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
         ),
       ),
     });
