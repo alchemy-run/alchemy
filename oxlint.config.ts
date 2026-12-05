@@ -239,6 +239,10 @@ export default defineConfig({
         "packages/gcp/src/HostContext.ts",
         "packages/git/src/BlobStoreS3.ts",
         "packages/rivet/src/**",
+        // The dashboard gives one error of its own for whatever the store's binding or its
+        // Durable Object stub fails with.
+        "packages/dashboard/src/Cloudflare.ts",
+        "packages/dashboard/src/internal/StateStore.ts",
       ],
       rules: { "effecttsgo/any-unknown-in-error-context": "off" },
     },

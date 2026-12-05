@@ -1,0 +1,123 @@
+---
+title: Dashboard
+description: Deploy a dashboard for the stacks in your Cloudflare state store — a Worker in your own account, behind Cloudflare Access, that draws each stage as a diagram of its resources.
+---
+
+`@alchemy.run/dashboard` is a Worker you deploy to your own Cloudflare
+account. It lists every stack and stage in the account's
+[Cloudflare state store](/state-store#cloudflare-state-store) and draws
+each stage as a diagram: every resource by name, with its addresses,
+schedules and status, and a line from each resource to the ones it uses.
+
+The page reads the store again while its tab is visible, so a deploy
+shows as it runs.
+
+State holds secrets, so the dashboard never returns a whole resource
+state or stage output. It returns a fixed list of fields, and only URLs
+without a query, fragment or credentials.
+
+## Deploy it
+
+The dashboard is a stack of its own, with two files. Install the
+packages:
+
+```sh
+pnpm add -D alchemy @alchemy.run/cloudflare @alchemy.run/dashboard effect @effect/platform-node
+```
+
+Add the two commands to `package.json`:
+
+```json title="package.json"
+{
+  "scripts": {
+    "deploy": "alchemy deploy --stage prod",
+    "destroy": "alchemy destroy --stage prod"
+  }
+}
+```
+
+The stack yields the Worker that the package exports:
+
+```typescript title="alchemy.run.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import Dashboard from "@alchemy.run/dashboard/Worker";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "alchemy-dashboard",
+  { providers: Cloudflare.providers(), state: Cloudflare.state() },
+  Effect.gen(function* () {
+    const dashboard = yield* Dashboard;
+    return { url: dashboard.url };
+  }),
+);
+```
+
+Deploy it:
+
+```sh
+pnpm run deploy
+```
+
+The command prints the dashboard's URL, on `workers.dev`. The dashboard
+reads the state store of the account the stack deploys to.
+
+The same stack is in the repository as
+[`examples/cloudflare-dashboard`](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-dashboard).
+
+## Who can sign in
+
+The Worker is behind [Cloudflare Access](/cloudflare/security/access).
+Only the members of your Cloudflare account get in, and they sign in
+with their Cloudflare account: the dashboard's address goes straight to
+the Cloudflare sign-in.
+
+The account needs three things:
+
+- Cloudflare Zero Trust, turned on once.
+- The **Cloudflare** login method in the Zero Trust organization.
+  Cloudflare adds it to a new organization. In an older one, add it under
+  **Zero Trust** > **Integrations** > **Identity providers**, with
+  **Restrict to account members** on.
+- A deploy credential that can write Access applications and read
+  identity providers. `alchemy login` has both. An API token needs
+  `Access: Apps and Policies Write` and `Access: Identity Providers Read`,
+  next to the permissions of the [CI guide](/environments/ci).
+
+In the first seconds after a first deploy, before Access is in front of
+the Worker, the page opens but `/api/*` answers `403` and gives no data.
+
+## Settings
+
+Four optional variables of the shell that deploys change the Worker:
+
+| Variable                     | What it sets                                         | Default                                                         |
+| ---------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
+| `DASHBOARD_NAME`             | The name of the Worker and of its Access application | `alchemy-dashboard` at `prod`, else `alchemy-dashboard-<stage>` |
+| `DASHBOARD_DOMAIN`           | A custom domain in a zone of the account             | `workers.dev`                                                   |
+| `ALCHEMY_STATE_STORE_WORKER` | The Worker name of the state store                   | `alchemy-state-store`                                           |
+| `ALCHEMY_SECRETS_STORE_NAME` | The name of the Secrets Store with the store's token | `default_secrets_store`                                         |
+
+Set `ALCHEMY_STATE_STORE_WORKER` when the stacks use a
+[named store](/state-store#more-than-one-store-per-account).
+
+## Serve it on your own domain
+
+Set `DASHBOARD_DOMAIN` to a hostname in one of the account's zones:
+
+```sh
+DASHBOARD_DOMAIN=dashboard.example.com pnpm run deploy
+```
+
+The Worker then answers on that hostname only, and Access stands in
+front of it there.
+
+## Remove it
+
+```sh
+pnpm run destroy
+```
+
+This removes the Worker, with the diagram layouts it saved, and its
+Access application. The state store and your stacks stay.

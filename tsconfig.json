@@ -217,6 +217,12 @@
       "path": "./packages/domain/test/tsconfig.json"
     },
     {
+      "path": "./packages/dashboard/tsconfig.json"
+    },
+    {
+      "path": "./packages/dashboard/tsconfig.test.json"
+    },
+    {
       "path": "./packages/docker/tsconfig.json"
     },
     {
@@ -471,6 +477,9 @@
     },
     {
       "path": "./examples/cloudflare-secrets-store/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-dashboard/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-website-astro/tsconfig.json"

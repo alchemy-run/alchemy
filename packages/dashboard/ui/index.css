@@ -1,0 +1,184 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* The colours, as HSL channels. */
+:root {
+  --background: 0 0% 100%;
+  --foreground: 20 14.3% 4.1%;
+  --muted: 60 4.8% 95.9%;
+  --muted-foreground: 25 5.3% 44.7%;
+  --border: 20 5.9% 90%;
+  --ring: 192.9 10.9% 25.1%;
+  --destructive: 0 72% 42%;
+  color-scheme: light;
+}
+
+.dark {
+  --background: 192.9 10.9% 25.1%;
+  --foreground: 60 9.1% 97.8%;
+  --muted: 12 6.5% 15.1%;
+  --muted-foreground: 24 5.4% 63.9%;
+  --border: 12 6.5% 15.1%;
+  --ring: 24 5.7% 82.9%;
+  --destructive: 0 84% 70%;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-border: hsl(var(--border));
+  --color-ring: hsl(var(--ring));
+  --color-destructive: hsl(var(--destructive));
+}
+
+/* A box of the diagram in progress pulses its border, and one that changed flashes once. */
+@theme {
+  --animate-live-pulse: live-pulse 2s ease-in-out infinite;
+  --animate-live-flash: live-flash 1s ease-out;
+  --animate-live-flash-pulse: live-flash 1s ease-out, live-pulse 2s ease-in-out infinite;
+
+  @keyframes live-pulse {
+    50% {
+      border-color: oklch(76.9% 0.188 70.08);
+    }
+  }
+
+  @keyframes live-flash {
+    from {
+      background-color: oklch(76.9% 0.188 70.08 / 0.35);
+    }
+  }
+}
+
+/* Names, URLs and titles hold no spaces: they break at any character and stop after N lines. */
+@utility max-lines-* {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: --value(integer);
+}
+
+@layer base {
+  *,
+  ::after,
+  ::before {
+    border-color: var(--color-border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  /*
+  The panes fill the page. Clipped, or Chrome on Android makes the row of panes the page's
+  scroller: no pull-to-refresh, and the row returns to its start when a pane is added.
+  */
+  #root {
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* The faces and the mark of the isometric resource icons of the Alchemy stack diagram. */
+.iso-compute {
+  --iso-top: #ffd493;
+  --iso-left: #ef9d54;
+  --iso-right: #c4672c;
+  --iso-ink: #95451d;
+}
+.iso-database {
+  --iso-top: #97d6f5;
+  --iso-left: #499bd6;
+  --iso-right: #316ea9;
+  --iso-ink: #244a75;
+}
+.iso-storage {
+  --iso-top: #97dbcb;
+  --iso-left: #48aa9e;
+  --iso-right: #317f7b;
+  --iso-ink: #245f58;
+}
+.iso-queue {
+  --iso-top: #d6c5f4;
+  --iso-left: #a28bd7;
+  --iso-right: #745aa7;
+  --iso-ink: #513985;
+}
+.iso-email {
+  --iso-top: #f5c4cf;
+  --iso-left: #d98a9d;
+  --iso-right: #a95b70;
+  --iso-ink: #7a3549;
+}
+.iso-other {
+  --iso-top: #aacef1;
+  --iso-left: #6195cb;
+  --iso-right: #416caa;
+  --iso-ink: #2b5087;
+}
+.dark .iso-compute {
+  --iso-top: #f0c27a;
+  --iso-left: #db8a45;
+  --iso-right: #b05a24;
+  --iso-ink: #7a3714;
+}
+.dark .iso-database {
+  --iso-top: #82c2e3;
+  --iso-left: #3f89c2;
+  --iso-right: #2a5f94;
+  --iso-ink: #1c3c61;
+}
+.dark .iso-storage {
+  --iso-top: #82c8b8;
+  --iso-left: #3e978c;
+  --iso-right: #2a6e6a;
+  --iso-ink: #1c4d47;
+}
+.dark .iso-queue {
+  --iso-top: #c3b1e6;
+  --iso-left: #8f78c6;
+  --iso-right: #644b94;
+  --iso-ink: #412c70;
+}
+.dark .iso-email {
+  --iso-top: #e6afbc;
+  --iso-left: #c7778a;
+  --iso-right: #944c60;
+  --iso-ink: #632838;
+}
+.dark .iso-other {
+  --iso-top: #94bde4;
+  --iso-left: #5384bb;
+  --iso-right: #375d97;
+  --iso-ink: #213f70;
+}
+/* Convex's yellow, red and purple, from light to dark like the faces of the other palettes. */
+.iso-convex {
+  --iso-top: #f3b01c;
+  --iso-left: #ee342f;
+  --iso-right: #8d2676;
+  --iso-ink: #5c1450;
+}
+.dark .iso-convex {
+  --iso-top: #dda01a;
+  --iso-left: #d92f2a;
+  --iso-right: #7a2066;
+  --iso-ink: #4a0f3f;
+}

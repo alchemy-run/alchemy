@@ -92,6 +92,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 
 - [State Store](https://alchemy.run/state-store) — How Alchemy persists resource state between deploys to compute diffs and track infrastructure.
 - [Custom State Store](https://alchemy.run/state-store/custom-state-store) — Build a Postgres-backed Alchemy state store step by step — implement the StateService interface, plug it into a stack, and test it end-to-end.
+- [Dashboard](https://alchemy.run/state-store/dashboard) — Deploy a dashboard for the stacks in your Cloudflare state store — a Worker in your own account, behind Cloudflare Access, that draws each stage as a diagram of its resources.
 
 ## Project structure
 

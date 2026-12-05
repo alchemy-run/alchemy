@@ -1,0 +1,93 @@
+{
+  "name": "@alchemy.run/dashboard",
+  "version": "2.0.0-beta.88",
+  "description": "A self-hosted dashboard for the stacks in a Cloudflare state store: a Worker behind Cloudflare Access that draws each stage as a diagram of its resources.",
+  "keywords": [
+    "alchemy",
+    "cloudflare",
+    "dashboard",
+    "effect",
+    "state-store"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/dashboard"
+  },
+  "files": [
+    "lib",
+    "src",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Cloudflare": "./src/Cloudflare.ts",
+    "./Worker": "./src/Worker.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "worker": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./Cloudflare": {
+        "types": "./lib/Cloudflare.d.ts",
+        "bun": "./src/Cloudflare.ts",
+        "worker": "./src/Cloudflare.ts",
+        "default": "./lib/Cloudflare.js"
+      },
+      "./Worker": {
+        "types": "./lib/Worker.d.ts",
+        "bun": "./src/Worker.ts",
+        "worker": "./src/Worker.ts",
+        "default": "./lib/Worker.js"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts",
+    "dev": "vite",
+    "resource-types:check": "node scripts/resource-types/check.ts",
+    "resource-types:generate": "node scripts/resource-types/generate.ts",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@dagrejs/dagre": "3.1.3",
+    "@effect/vitest": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "lucide": "0.577.0",
+    "oxc-parser": "catalog:",
+    "tailwindcss": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@alchemy.run/cloudflare": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    }
+  }
+}
