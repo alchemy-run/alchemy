@@ -4,8 +4,41 @@ description: Run processes on Claude Managed Agents for Amazon Bedrock, on an Ag
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
 
 Amazon Bedrock hosts models, and runs Claude's own agent loop as a service: Claude Managed Agents. Bedrock AgentCore Runtime starts a microVM for each session of an agent. `@alchemy.run/ai/AWS` uses the three as a [model](/ai/models), a [harness](/ai/harnesses) and [sandboxes](/ai/sandboxes). Each signs with the IAM role of the host it runs on, so there is no key to keep.
+
+Take one small app: an `Api` Lambda Function with an `Engineer` process and a session `pr-142`. The harness sends the session's messages to Claude Managed Agents, where Claude's loop runs. Claude's `bash` runs in that session's container on your tool runner. When Claude calls your `open_pr` tool, the service stops and hands the call back to the harness, which runs the tool in the Function.
+
+<Tree
+  nodes={[
+    {
+      id: "api", label: "Api", type: "Lambda Function", icon: "square-function",
+      areas: ["harness", "tool"], phoneAreas: ["tool", "harness"],
+    },
+    { id: "harness", label: "ClaudeHarness", type: "AI.Harness", parent: "api", tone: "accent", icon: "sparkles" },
+    { id: "tool", label: "open_pr", type: "your tool", parent: "api", icon: "wrench" },
+    { id: "bedrock", label: "Amazon Bedrock", type: "Claude Managed Agents", icon: "brand:aws" },
+    {
+      id: "session", label: "pr-142", type: "session", parent: "bedrock", icon: "messages-square",
+      specs: [["runs", "Claude"], ["keeps", "history"]],
+    },
+    { id: "runner", label: "MyTools", type: "AgentCore Runtime", icon: "server" },
+    {
+      id: "container", label: "pr-142", type: "container", parent: "runner", icon: "box",
+      specs: [["holds", "files"]],
+    },
+  ]}
+  areas={["api bedrock runner"]}
+  phoneAreas={["api", "bedrock", "runner"]}
+  colGap={4}
+  links={[
+    { from: "harness", to: "session", label: "sends" },
+    { from: "session", to: "container", label: "bash" },
+    { from: "harness", to: "tool", label: "calls" },
+  ]}
+  caption="The Api Function sends pr-142's messages to Claude Managed Agents, signed with its role. Claude's loop runs in Bedrock and its bash runs in the session's container on the MyTools runtime. A call of open_pr comes back to the harness, which runs the tool in the Function."
+/>
 
 ## Install
 
