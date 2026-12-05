@@ -1,6 +1,6 @@
 ---
-title: Networking
-description: Create a virtual network and subnets, filter traffic, put VMs and Container Apps in it, reach Storage and Key Vault over private endpoints, and give outbound traffic a fixed IP.
+title: Virtual networks
+description: Create a virtual network and subnets, filter traffic, put VMs and Container Apps in it, give outbound traffic a fixed IP, and peer two networks.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
@@ -9,26 +9,20 @@ Most Azure services your app uses, like Storage, Key Vault, Service Bus,
 and Cosmos DB, have public endpoints that check Microsoft Entra tokens.
 A Function needs no network setup to reach them. Create a virtual network
 when you need private IPs: a VM, a Container Apps environment in your own
-address space, or a service you close to the internet and reach over a
-private endpoint.
+address space, or a fixed outbound IP. To close a service to the internet
+and reach it over a private address, see
+[Private access](/azure/networking/private-access).
 
 <Tree
-  areas={["vnet vnet", ". vault"]}
-  phoneAreas={["vnet", "vault"]}
-  colGap={4}
   nodes={[
-    { id: "vnet", label: "Vnet", type: "10.0.0.0/16", icon: "globe", areas: ["vm ep"], phoneAreas: ["vm", "ep"], colGap: 5.5 },
-    { id: "vm", label: "Server", type: "VM · apps subnet", parent: "vnet", tone: "accent", icon: "server" },
-    { id: "ep", label: "VaultEndpoint", type: "private endpoint · 10.0.2.4", parent: "vnet", icon: "link" },
-    { id: "vault", label: "Vault", type: "Key Vault · public access off", icon: "lock" },
+    { id: "vnet", label: "Vnet", type: "10.0.0.0/16", icon: "globe", areas: ["app apps", "app apps"], phoneAreas: ["app", "apps"], colGap: 3 },
+    { id: "app", label: "App", type: "subnet · 10.0.1.0/24", parent: "vnet", icon: "network", dashed: true },
+    { id: "vm", label: "Server", type: "VM · 10.0.1.4", parent: "app", tone: "accent", icon: "server" },
+    { id: "apps", label: "Apps", type: "subnet · 10.0.2.0/23", parent: "vnet", icon: "network", dashed: true },
+    { id: "env", label: "Environment", type: "Container Apps", parent: "apps", icon: "container" },
   ]}
-  links={[
-    { from: "vm", to: "ep", label: "10.0.2.4" },
-    { from: "ep", to: "vault", label: "private link" },
-  ]}
-  caption="A private endpoint gives the vault an address in your network. The VM reaches it at 10.0.2.4, and the vault refuses everything from the internet."
+  caption="A virtual network is your own address space in one region, cut into subnets. Each subnet holds what you put in it: a VM's network interface, or a whole Container Apps environment."
 />
-
 ## Create a virtual network
 
 ```typescript
@@ -145,88 +139,6 @@ const env = yield* Azure.ContainerApps.ManagedEnvironment("Environment", {
 });
 ```
 
-## Reach a service privately
-
-A private endpoint gives a service a private IP in your subnet. A
-`privatelink.*` DNS zone makes the service's usual name resolve to it:
-
-```typescript
-// src/private-storage.ts
-import * as Azure from "@alchemy.run/azure";
-import * as Effect from "effect/Effect";
-import { AppSubnet, Vnet } from "./network.ts";
-
-export const Files = Azure.Storage.StorageAccount("Files", {
-  publicNetworkAccess: "Disabled",
-});
-
-export const BlobZone = Azure.PrivateDns.Zone("BlobZone", {
-  name: "privatelink.blob.core.windows.net",
-});
-
-export const FilesEndpoint = Effect.gen(function* () {
-  const vnet = yield* Vnet;
-  const subnet = yield* AppSubnet;
-  const account = yield* Files;
-  const zone = yield* BlobZone;
-
-  yield* Azure.PrivateDns.VirtualNetworkLink("BlobZoneLink", {
-    privateZoneName: zone.privateZoneName,
-    virtualNetworkId: vnet.virtualNetworkId,
-  });
-  const endpoint = yield* Azure.Network.PrivateEndpoint("FilesBlob", {
-    subnetId: subnet.subnetId,
-    privateLinkServiceConnections: [
-      { privateLinkServiceId: account.storageAccountId, groupIds: ["blob"] },
-    ],
-  });
-  yield* Azure.Network.PrivateDnsZoneGroup("FilesBlobDns", {
-    privateEndpoint: endpoint.privateEndpointName,
-    privateDnsZoneConfigs: [{ privateDnsZoneId: zone.privateZoneId }],
-  });
-  return endpoint;
-});
-```
-
-`<account>.blob.core.windows.net` now resolves to the endpoint's private
-IP inside `Vnet`. With `publicNetworkAccess: "Disabled"` the endpoint is
-the only way in. Use one endpoint per storage service (`blob`, `queue`,
-`table`, `file`).
-
-## Reach Key Vault privately
-
-Key Vault uses the `vault` group ID and the
-`privatelink.vaultcore.azure.net` zone:
-
-```typescript
-const vault = yield* Azure.KeyVault.Vault("Vault", { publicNetworkAccess: "Disabled" });
-const endpoint = yield* Azure.Network.PrivateEndpoint("VaultEndpoint", {
-  subnetId: subnet.subnetId,
-  privateLinkServiceConnections: [{ privateLinkServiceId: vault.vaultId, groupIds: ["vault"] }],
-});
-```
-
-Add a zone, a link, and a zone group as above.
-
-## Route a Web App through the network
-
-`Azure.Functions.Function` takes no subnet. Host code that must reach a
-private endpoint on a Web App, a Container App, or a VM. A Web App sends
-its outbound traffic through a subnet delegated to
-`Microsoft.Web/serverFarms`:
-
-```typescript
-const outbound = yield* Azure.Network.Subnet("WebOut", {
-  virtualNetwork: vnet.virtualNetworkName,
-  addressPrefix: "10.0.4.0/26",
-  delegations: [{ serviceName: "Microsoft.Web/serverFarms" }],
-});
-const api = yield* Azure.Web.WebApp("Api", {
-  main: "./src/api.ts",
-  virtualNetworkSubnetId: outbound.subnetId,
-});
-```
-
 ## Give outbound traffic a fixed IP
 
 A NAT gateway sends every outbound connection from its subnets through
@@ -266,37 +178,6 @@ yield* Azure.Network.VirtualNetworkPeering("SpokeToHub", {
 
 The address spaces must not overlap.
 
-## Name your own hosts
-
-A private DNS zone answers only inside the networks linked to it. With
-`registrationEnabled`, VMs add their own records:
-
-```typescript
-const zone = yield* Azure.PrivateDns.Zone("Internal", { name: "internal.contoso.com" });
-yield* Azure.PrivateDns.VirtualNetworkLink("VnetInternal", {
-  privateZoneName: zone.privateZoneName,
-  virtualNetworkId: vnet.virtualNetworkId,
-  registrationEnabled: true,
-});
-```
-
-## Host a public domain
-
-An `Azure.Dns.Zone` serves a domain from Azure's name servers:
-
-```typescript
-const zone = yield* Azure.Dns.Zone("Contoso", { name: "contoso.com" });
-yield* Azure.Dns.RecordSet("Www", {
-  zoneName: zone.zoneName,
-  recordType: "A",
-  name: "www",
-  aRecords: ["203.0.113.10"],
-});
-```
-
-Return `zone.nameServers` from your Stack and enter them at your
-registrar. The zone answers public queries only after that.
-
 ## The full toolkit
 
 The `Azure.Network` namespace also has load balancers, application
@@ -313,5 +194,6 @@ puts a VM behind a network security group in its own virtual network.
 - [Virtual machines](/azure/compute/vms) — a server in your network.
 - [Container Apps](/azure/compute/container-apps) — apps and jobs in an
   environment.
-- [Key Vault](/azure/security/key-vault) — a vault you can close to the
-  internet.
+- [Private access](/azure/networking/private-access) — reach Storage and
+  Key Vault over private endpoints.
+- [DNS & custom domains](/azure/networking/dns) — serve your own domain.

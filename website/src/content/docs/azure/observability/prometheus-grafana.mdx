@@ -1,0 +1,134 @@
+---
+title: Prometheus & Grafana
+description: Store Prometheus metrics in an Azure Monitor workspace, precompute series and alert with managed rule groups, and chart them in Azure Managed Grafana.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+An **Azure Monitor workspace** is a managed Prometheus store. Clients send
+it samples with Prometheus remote-write, and you query it with PromQL.
+Azure evaluates **rule groups** against it: recording rules that write
+precomputed series back, and alerting rules that fire Azure Monitor
+alerts. **Azure Managed Grafana** is a hosted Grafana that signs users in
+with Microsoft Entra ID and reads the workspace as a data source.
+
+<Tree
+  areas={["agent metrics", "grafana metrics"]}
+  phoneAreas={["agent", "metrics", "grafana"]}
+  colGap={4}
+  nodes={[
+    { id: "agent", label: "Collector", type: "Prometheus remote-write", icon: "server" },
+    { id: "metrics", label: "Metrics", type: "Azure Monitor workspace", tone: "accent", icon: "activity", areas: ["rules"] },
+    { id: "rules", label: "Alerts", type: "Prometheus rule group", parent: "metrics", icon: "bell" },
+    { id: "grafana", label: "Grafana", type: "Managed Grafana", icon: "chart-line" },
+  ]}
+  links={[
+    { from: "agent", to: "metrics", label: "writes" },
+    { from: "grafana", to: "metrics", label: "queries" },
+  ]}
+  caption="Samples arrive by remote-write, rule groups run against the workspace, and Grafana queries it with its own managed identity."
+/>
+
+## Create a workspace
+
+```typescript
+// src/metrics.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Metrics = Azure.Monitor.Workspace("Metrics");
+```
+
+`metrics.metricsIngestionEndpoint` is the remote-write target, and
+`metrics.prometheusQueryEndpoint` is the PromQL HTTP API. The workspace
+has no fixed charge: you pay per ingested sample and per query.
+
+Alchemy doesn't turn on AKS's managed Prometheus add-on yet. Point a
+Prometheus server or an OpenTelemetry collector's remote-write at the
+ingestion endpoint.
+
+:::caution[Changing `name` or `location` replaces the workspace]
+The new workspace is empty, and clients and Grafana data sources that use
+the old endpoints stop working until you update them.
+:::
+
+## Precompute a series
+
+A recording rule evaluates PromQL on an `interval` and writes the result
+as a new series:
+
+```typescript
+const metrics = yield* Metrics;
+yield* Azure.Monitor.PrometheusRuleGroup("Recording", {
+  location: metrics.location,
+  scopes: [metrics.workspaceId],
+  interval: "PT1M",
+  rules: [
+    {
+      record: "namespace:container_cpu:rate5m",
+      expression: "sum by (namespace) (rate(container_cpu_usage_seconds_total[5m]))",
+    },
+  ],
+});
+```
+
+Create the rule group in the workspace's region.
+
+## Alert on a metric
+
+An alerting rule fires when its expression has results for `for`:
+
+```typescript
+yield* Azure.Monitor.PrometheusRuleGroup("Alerts", {
+  location: metrics.location,
+  scopes: [metrics.workspaceId],
+  rules: [
+    {
+      alert: "TargetDown",
+      expression: "up == 0",
+      for: "PT5M",
+      severity: 2,
+      annotations: { summary: "Scrape target is down" },
+      actions: [{ actionGroupId: oncallId }],
+      resolveConfiguration: { autoResolved: true, timeToResolve: "PT10M" },
+    },
+  ],
+});
+```
+
+Alchemy has no action group resource yet, so `oncallId` is the ARM ID of
+a group you created outside Alchemy.
+
+## Chart it in Grafana
+
+```typescript
+const metrics = yield* Metrics;
+const grafana = yield* Azure.Grafana.Workspace("Grafana", {
+  identity: { type: "SystemAssigned" },
+  azureMonitorWorkspaceIntegrations: [metrics.workspaceId],
+});
+```
+
+`grafana.endpoint` is the Grafana URL. Users sign in with Entra ID. A
+Standard workspace bills hourly, about $0.07 an hour for the `X1` size,
+plus a fee per active user.
+
+## Add curated dashboards
+
+An integration fabric gives Grafana ready-made dashboards for a scenario
+over the workspace:
+
+```typescript
+yield* Azure.Grafana.IntegrationFabric("Aks", {
+  workspace: grafana.workspaceName,
+  dataSourceResourceId: metrics.workspaceId,
+  scenarios: ["aks", "istio"],
+});
+```
+
+## Where next
+
+- [Logs & queries](/azure/observability/monitor) — logs in a Log
+  Analytics workspace.
+- [Alerts](/azure/observability/alerts) — alert rules over logs.
+- [Monitor reference](/providers/azure/monitor#workspace) and
+  [Grafana reference](/providers/azure/grafana) — every prop.

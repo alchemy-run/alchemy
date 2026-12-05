@@ -2146,6 +2146,7 @@ export default defineConfig({
             { label: "Overview", link: "/azure" },
             { label: "What is Azure?", link: "/azure/what-is-azure" },
             { label: "Setup", link: "/azure/setup" },
+            { label: "Local development", link: "/azure/local-development" },
             {
               label: "Tutorial",
               items: [{ autogenerate: { directory: "azure/tutorial" } }],
@@ -2157,8 +2158,9 @@ export default defineConfig({
                   label: "Subscriptions and resource groups",
                   link: "/azure/subscriptions-and-resource-groups",
                 },
-                { label: "Identity & bindings", link: "/azure/security/identity" },
+                { label: "Managed identity & bindings", link: "/azure/security/identity" },
                 { label: "Key Vault", link: "/azure/security/key-vault" },
+                { label: "App Configuration", link: "/azure/security/app-configuration" },
               ],
             },
             {
@@ -2166,9 +2168,13 @@ export default defineConfig({
               items: [
                 { label: "Choosing a runtime", link: "/azure/compute/choosing-a-runtime" },
                 { label: "Azure Functions", link: "/azure/compute/functions" },
+                { label: "App Service", link: "/azure/compute/app-service" },
                 { label: "Container Apps", link: "/azure/compute/container-apps" },
+                { label: "Container Instances", link: "/azure/compute/container-instances" },
                 { label: "AKS", link: "/azure/compute/aks" },
                 { label: "Virtual machines", link: "/azure/compute/vms" },
+                { label: "Batch", link: "/azure/compute/batch" },
+                { label: "Container Registry", link: "/azure/compute/container-registry" },
                 { label: "Effect workflows", link: "/azure/compute/effect-workflows" },
               ],
             },
@@ -2193,18 +2199,15 @@ export default defineConfig({
               ]),
             },
             {
-              label: "Data",
+              label: "Storage & databases",
               items: [
                 { label: "Storage", link: "/azure/data/storage" },
                 { label: "Cosmos DB", link: "/azure/data/cosmos-db" },
                 { label: "PostgreSQL", link: "/azure/data/postgres" },
+                { label: "MySQL", link: "/azure/data/mysql" },
                 { label: "SQL Database", link: "/azure/data/sql" },
                 { label: "Redis", link: "/azure/data/redis" },
               ],
-            },
-            {
-              label: "AI",
-              items: [{ label: "Azure OpenAI", link: "/azure/ai/openai" }],
             },
             {
               label: "Messaging & events",
@@ -2213,17 +2216,60 @@ export default defineConfig({
                 { label: "Service Bus", link: "/azure/messaging/service-bus" },
                 { label: "Event Hubs", link: "/azure/messaging/event-hubs" },
                 { label: "Event Grid", link: "/azure/messaging/event-grid" },
+                { label: "IoT Hub", link: "/azure/messaging/iot-hub" },
+              ],
+            },
+            {
+              label: "APIs & realtime",
+              items: [
+                { label: "API Management", link: "/azure/apis/api-management" },
+                { label: "Web PubSub & SignalR", link: "/azure/apis/web-pubsub" },
+              ],
+            },
+            {
+              label: "AI",
+              items: [
+                { label: "Azure OpenAI", link: "/azure/ai/openai" },
+                { label: "Agents", link: "/azure/ai/agents" },
+                { label: "AI Search", link: "/azure/ai/search" },
+                { label: "Document Intelligence", link: "/azure/ai/document-intelligence" },
+                { label: "Content Safety", link: "/azure/ai/content-safety" },
+                { label: "Language, speech & vision", link: "/azure/ai/language-speech-vision" },
+                { label: "Machine Learning", link: "/azure/ai/machine-learning" },
+              ],
+            },
+            {
+              label: "Email & SMS",
+              items: [
+                { label: "Sending email", link: "/azure/email/email" },
+                { label: "SMS", link: "/azure/email/sms" },
+              ],
+            },
+            {
+              label: "Networking & edge",
+              items: [
+                { label: "Virtual networks", link: "/azure/networking" },
+                { label: "Private access", link: "/azure/networking/private-access" },
+                { label: "DNS & custom domains", link: "/azure/networking/dns" },
+                { label: "Front Door & CDN", link: "/azure/networking/front-door" },
               ],
             },
             {
               label: "Observability",
-              items: [{ label: "Azure Monitor", link: "/azure/observability/monitor" }],
+              items: [
+                { label: "Logs & queries", link: "/azure/observability/monitor" },
+                { label: "Alerts", link: "/azure/observability/alerts" },
+                { label: "Prometheus & Grafana", link: "/azure/observability/prometheus-grafana" },
+              ],
             },
             {
-              label: "Networking",
-              items: [{ label: "Virtual networks", link: "/azure/networking" }],
+              label: "Analytics",
+              items: [
+                { label: "Data Explorer", link: "/azure/analytics/data-explorer" },
+                { label: "Synapse & Data Factory", link: "/azure/analytics/synapse" },
+                { label: "Stream Analytics", link: "/azure/analytics/stream-analytics" },
+              ],
             },
-            { label: "Local development", link: "/azure/local-development" },
             providerResourcesEntry("Azure"),
           ],
         },

@@ -1,0 +1,159 @@
+---
+title: Machine Learning
+description: Declare an Azure Machine Learning workspace, training compute that scales to zero, managed online endpoints with blue-green deployments, and pay-per-token serverless endpoints for catalog models.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Machine Learning** trains and serves your own models. A
+**workspace** holds everything: compute, data, registered models, and
+experiment history. **Compute clusters** run training jobs and scale to
+zero between them. A **managed online endpoint** is a stable scoring URL
+in front of one or more **deployments**, each a model running on its own
+VMs, and the endpoint splits traffic between them.
+
+<Tree
+  areas={["client endpoint"]}
+  phoneAreas={["client", "endpoint"]}
+  colGap={3}
+  nodes={[
+    { id: "client", label: "your app", type: "POST /score", icon: "circle-user-round" },
+    {
+      id: "endpoint", label: "Scoring", type: "online endpoint · scoringUri", icon: "link",
+      areas: ["blue", "green"], phoneAreas: ["blue", "green"],
+    },
+    { id: "blue", label: "blue", type: "deployment · model v1", parent: "endpoint", tone: "accent", icon: "server", specs: [["traffic", "90%"], ["instances", "2 × Standard_DS3_v2"]] },
+    { id: "green", label: "green", type: "deployment · model v2", parent: "endpoint", icon: "server", specs: [["traffic", "10%"], ["instances", "1 × Standard_DS3_v2"]] },
+  ]}
+  links={[{ from: "client", to: "endpoint", label: "scores" }]}
+  caption="Clients only know the endpoint. Its traffic setting sends 90% of requests to blue and 10% to green, so a new model takes a little load before it takes it all."
+/>
+
+## Create a workspace
+
+A workspace stores its artifacts in a Storage account and its secrets in
+a Key Vault:
+
+```typescript
+// src/ml.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Ml = Effect.gen(function* () {
+  const storage = yield* Azure.Storage.StorageAccount("Artifacts");
+  const vault = yield* Azure.KeyVault.Vault("MlSecrets", { enableRbacAuthorization: false });
+  return yield* Azure.MachineLearning.Workspace("Ml", {
+    storageAccount: storage.storageAccountId,
+    keyVault: vault.vaultId,
+    applicationInsights: insightsId,
+  });
+});
+```
+
+A `Default` workspace also needs an Application Insights component.
+Alchemy has no resource for one yet, so pass the ARM ID of one you
+created outside Alchemy as `insightsId`. Destroying the workspace purges
+it, but leaves the storage account and vault.
+
+## Add training compute
+
+```typescript
+const workspace = yield* Ml;
+yield* Azure.MachineLearning.Compute("Cpu", {
+  workspace: workspace.workspaceName,
+  vmSize: "Standard_DS3_v2",
+  scaleSettings: { minNodeCount: 0, maxNodeCount: 4 },
+});
+```
+
+With `minNodeCount: 0` the cluster costs nothing while idle. Add
+`vmPriority: "LowPriority"` for cheaper nodes that Azure can take back.
+
+## Serve a model
+
+Create an endpoint, then a deployment behind it:
+
+```typescript
+const endpoint = yield* Azure.MachineLearning.OnlineEndpoint("Scoring", {
+  workspace: workspace.workspaceName,
+});
+yield* Azure.MachineLearning.OnlineDeployment("Blue", {
+  workspace: workspace.workspaceName,
+  endpoint: endpoint.endpointName,
+  name: "blue",
+  model: "azureml://registries/azureml/models/mlflow-model/versions/1",
+  instanceType: "Standard_DS3_v2",
+  instanceCount: 2,
+});
+```
+
+`endpoint.scoringUri` is the URL clients call. A deployment bills per
+instance-hour from the moment it's created, and needs VM quota for its
+instance type plus 20% for upgrades. An endpoint without deployments
+costs nothing.
+
+## Roll out a new model
+
+Add a second deployment, then move traffic to it on the endpoint:
+
+```typescript
+yield* Azure.MachineLearning.OnlineDeployment("Green", {
+  workspace: workspace.workspaceName,
+  endpoint: endpoint.endpointName,
+  name: "green",
+  model: "azureml://registries/azureml/models/mlflow-model/versions/2",
+  instanceType: "Standard_DS3_v2",
+  instanceCount: 1,
+});
+```
+
+```diff lang="typescript"
+const endpoint = yield* Azure.MachineLearning.OnlineEndpoint("Scoring", {
+  workspace: workspace.workspaceName,
++  traffic: { blue: 90, green: 10 },
+});
+```
+
+Set `traffic` once the deployments exist. A deployment with your own
+scoring script takes `codeConfiguration: { codeId, scoringScript }` and
+an `environmentId`.
+
+## Call a catalog model per token
+
+A **serverless endpoint** serves a model from the catalog, like Llama or
+Phi, with no compute to manage. It lives in an Azure AI Foundry project,
+a workspace of kind `Project` under a `Hub`:
+
+```typescript
+const hub = yield* Azure.MachineLearning.Workspace("Hub", {
+  kind: "Hub",
+  storageAccount: storage.storageAccountId,
+  keyVault: vault.vaultId,
+});
+const project = yield* Azure.MachineLearning.Workspace("Project", {
+  kind: "Project",
+  hubResourceId: hub.workspaceId,
+});
+yield* Azure.MachineLearning.ServerlessEndpoint("Llama", {
+  workspace: project.workspaceName,
+  modelId: "azureml://registries/azureml-meta/models/Llama-3.3-70B-Instruct",
+});
+```
+
+Models from other publishers need a marketplace subscription in the
+project first (`Azure.MachineLearning.MarketplaceSubscription`). For
+OpenAI models, deploy on an Azure AI services account instead; see
+[Azure OpenAI](/azure/ai/openai).
+
+## Start and stop compute from a runtime
+
+`StartCompute`, `StopCompute` and `RestartCompute` each assign a custom
+role with only their one action, on this compute, so a scheduled Function
+can stop a compute instance overnight.
+
+## Where next
+
+- [Azure OpenAI](/azure/ai/openai) — hosted OpenAI models, billed per
+  token.
+- [MachineLearning reference](/providers/azure/machinelearning) — every
+  resource, including datastores, registries and batch endpoints.

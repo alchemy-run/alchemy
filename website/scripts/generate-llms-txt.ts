@@ -418,7 +418,7 @@ const SECTIONS: Section[] = [
     pages: { directory: "azure/frontend" },
   },
   {
-    heading: "Azure — Data",
+    heading: "Azure — Storage & databases",
     pages: { directory: "azure/data" },
   },
   {
@@ -430,6 +430,14 @@ const SECTIONS: Section[] = [
     pages: { directory: "azure/messaging" },
   },
   {
+    heading: "Azure — APIs & realtime",
+    pages: { directory: "azure/apis" },
+  },
+  {
+    heading: "Azure — Email & SMS",
+    pages: { directory: "azure/email" },
+  },
+  {
     heading: "Azure — Accounts & access",
     pages: { directory: "azure/security" },
   },
@@ -438,8 +446,12 @@ const SECTIONS: Section[] = [
     pages: { directory: "azure/observability" },
   },
   {
-    heading: "Azure — Networking",
+    heading: "Azure — Networking & edge",
     pages: { directory: "azure/networking" },
+  },
+  {
+    heading: "Azure — Analytics",
+    pages: { directory: "azure/analytics" },
   },
   {
     heading: "Fly — start here",
