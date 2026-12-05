@@ -18,7 +18,7 @@ until you stop or change it.
       id: "group", label: "Api", type: "container group · public IP", icon: "box",
       areas: ["api cache"], phoneAreas: ["api", "cache"], colGap: 6,
     },
-    { id: "api", label: "Api", type: "your program · :3000", parent: "group", tone: "accent", icon: "square-function", specs: [["cpu", "1"], ["memory", "1.5 GB"]] },
+    { id: "api", label: "Api", type: "your program · :3000", parent: "group", tone: "accent", icon: "server", specs: [["cpu", "1"], ["memory", "1.5 GB"]] },
     { id: "cache", label: "cache", type: "redis · :6379", parent: "group", icon: "database", specs: [["cpu", "0.5"], ["memory", "0.5 GB"]] },
   ]}
   links={[{ from: "api", to: "cache", label: "localhost" }]}
