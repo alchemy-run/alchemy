@@ -35,6 +35,7 @@ import { Kitty, KittyApi } from "./fixtures/Kitty.model.ts";
 import { Levers, LeversApi } from "./fixtures/Lever.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
+import * as Pantries from "./fixtures/Pantry.model.ts";
 import { Redo, RedoApi } from "./fixtures/Redo.model.ts";
 import * as Remits from "./fixtures/Remit.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
@@ -1125,6 +1126,48 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       expect(steps(stalled, "NoErrandLeftAsked")).toEqual(["AskErrand", "↳ Shirker"]);
     }),
   120_000,
+);
+
+it.effect(
+  "a rule that reads a view is proved through what the view folds",
+  () =>
+    Effect.gen(function* () {
+      const pantry = (model: Model.Any, api: Api.Any, depth: number) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
+          apis: [api],
+          depth,
+          scope: { ids: ["a", "b"], numbers: [1, 2] },
+        });
+      // A label for each tin says what the tin holds, and one total says what every tin
+      // holds. Each command is followed through the view's own `evolve`: the label of the
+      // tin in hand and the one total are rows of their own, and every other tin and label
+      // is one that stands for any. No search could say this of every pantry.
+      const kept = yield* pantry(Pantries.Pantries, Pantries.PantriesApi, 1);
+      expect(kept.unread ?? []).toEqual([]);
+      expect(standings(kept)).toEqual({
+        ALabelSaysWhatItsTinHolds: "proved",
+        NoLabelIsBelowNothing: "proved",
+        TheStockroomHoldsEveryTin: "proved",
+      });
+      // A label that is not written as its tin is emptied, and a total that grows as tins
+      // are emptied: neither is proved, and three commands break both.
+      expect(standings(yield* pantry(Pantries.Smudged, Pantries.SmudgedApi, 1))).toEqual({
+        ALabelSaysWhatItsTinHolds: "checked",
+        TheStockroomHoldsEveryTin: "checked",
+      });
+      const smudged = yield* pantry(Pantries.Smudged, Pantries.SmudgedApi, 3);
+      expect(standings(smudged)).toEqual({
+        ALabelSaysWhatItsTinHolds: "broken",
+        TheStockroomHoldsEveryTin: "broken",
+      });
+      expect(steps(smudged, "ALabelSaysWhatItsTinHolds")).toEqual([
+        "ShelveTin",
+        "FillTin",
+        "EmptyTin",
+      ]);
+    }),
+  60_000,
 );
 
 it.effect(

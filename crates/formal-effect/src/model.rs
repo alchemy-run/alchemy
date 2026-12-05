@@ -159,6 +159,9 @@ pub struct ViewRequest {
     /// It keeps a state: one that does not only emits.
     #[serde(default = "yes")]
     pub stateful: bool,
+    /// What its schema says a key's state is.
+    #[serde(default)]
+    pub state: Option<Type>,
     /// The events it declares it emits, each by its tag: none where it emits what it folds.
     pub declared: Option<Vec<String>>,
 }
@@ -359,6 +362,7 @@ pub struct View {
     /// Those of them keyed as it is.
     pub own: Vec<Sym>,
     pub stateful: bool,
+    pub state: Option<Type>,
     pub initial: Value,
     pub evolve: Arc<Obj>,
     pub emit: Arc<Obj>,
@@ -957,6 +961,7 @@ impl Model {
                     .filter_map(|name| program.names.find(name))
                     .collect(),
                 stateful: requested.stateful,
+                state: requested.state.clone(),
                 initial: field(&program, &defined, "initial"),
                 evolve: part(&defined, "evolve"),
                 emit: part(&defined, "emit"),

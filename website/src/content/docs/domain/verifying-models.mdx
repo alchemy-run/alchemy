@@ -800,6 +800,8 @@ A rule a command breaks until a policy has reacted, such as "no order is left as
 
 A policy that hands the instance to a saga is followed into it, through what the saga undoes where it fails, what it runs at its end, and what it waits for. On the example bank that proves `NoTransferLeftPending`: the saga waits while a transfer awaits approval, goes on when it is approved, and completes it or fails it. `EveryTransferEnds` is proved too, since a transfer nobody approves is expired by the command its deadline schedules.
 
+A rule that reads a view is proved through the view's own `evolve`: "what a coffer's owner reads is what the coffer holds" is shown of the coffer a command lands on and its row, and of every other coffer and row at once.
+
 A sum that no one command keeps is proved across everything one reaction sends. The bank's `TransfersLoseNoMoney` holds because each transfer's saga credits or refunds exactly what it debited, wherever each of its commands lands.
 
 It needs `z3` on the path. `proofs: false` turns it off.

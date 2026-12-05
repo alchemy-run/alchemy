@@ -603,6 +603,9 @@ export const request = (model: Model.Any, options: Options) => {
       own: own(view.definition),
       ...keyOf(view.definition.key),
       stateful: view.definition.state !== undefined,
+      ...(view.definition.state === undefined
+        ? {}
+        : { state: typeOf((view.definition.state as { readonly ast?: unknown }).ast) }),
       ...(view.definition.events === undefined
         ? {}
         : { declared: view.definition.events.map((event) => event.tag) }),
