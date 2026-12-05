@@ -10,6 +10,7 @@ import {
   workerdBuildOptions,
 } from "alchemy/Workers/Workerd/WorkerBridge";
 import type { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { CloudflareEnvironment } from "../CloudflareEnvironmentService.ts";
@@ -55,9 +56,8 @@ export const makeWorkerBridge = (
     buildOptions,
     handlers: ExportedHandlerMethods,
     services: (ctx, env, built) =>
-      Layer.mergeAll(
-        Layer.succeed(WorkerExecutionContext, fromExecutionContext(ctx as any, env)),
-        Layer.succeed(RuntimeContext, built.runtimeContext),
+      Context.make(WorkerExecutionContext, fromExecutionContext(ctx as any, env)).pipe(
+        Context.add(RuntimeContext, built.runtimeContext),
       ),
   });
 
