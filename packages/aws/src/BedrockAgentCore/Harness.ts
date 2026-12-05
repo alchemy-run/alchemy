@@ -241,10 +241,16 @@ export const HarnessProvider = () =>
 
       /** Delete a harness, and wait until it is gone. */
       const remove = Effect.fn(function* (harnessId: string) {
-        yield* control.deleteHarness({ harnessId }).pipe(
-          retryWhileConflict,
-          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
-        );
+        // Look first: deleting a harness that is gone is refused as
+        // AccessDeniedException, not as a missing resource.
+        const found = yield* getOrUndefined(harnessId);
+        if (found === undefined) return;
+        if (found.status !== "DELETING") {
+          yield* control.deleteHarness({ harnessId }).pipe(
+            retryWhileConflict,
+            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+          );
+        }
         yield* getOrUndefined(harnessId).pipe(
           Effect.repeat({
             schedule: Schedule.fixed("5 seconds"),
