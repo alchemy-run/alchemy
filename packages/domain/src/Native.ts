@@ -93,7 +93,16 @@ export interface Options {
    * broken; what it does not find, these walks did not come across.
    * @default "explicit"
    */
-  readonly engine?: "explicit" | "walk" | (string & {});
+  readonly engine?: "explicit" | "walk" | "tla" | (string & {});
+  /**
+   * For the `tla` engine: the program of the TLA+ model checker it hands the
+   * model to. The engine writes the model out as a TLA+ module, each way
+   * through each command's handler as one action, and `warpspec` checks it
+   * on every core or on a GPU. It writes out a model of aggregates and the
+   * rules that say one thing of a state: every other rule stands `skipped`.
+   * @default "warpspec", on the path
+   */
+  readonly checker?: string;
   /**
    * For `walk`: how many sequences to run, and the seed they are picked from.
    * The same seed picks the same sequences.
@@ -158,13 +167,14 @@ export interface Rule {
    */
   readonly kind: "invariant" | "eventually" | "sometimes" | "relation" | "aggregate" | "transition";
   /**
+   * `skipped` where the engine asked did not look at it. Otherwise
    * `broken`, with a sequence that breaks it, or `checked`: it held in every
    * model reached. `proved` is more: it holds of every state the aggregate's
    * rules allow and every command, with no most to how many. A `sometimes`
    * rule is `reached`, with a sequence that makes it true, or `unreached` in
    * as many commands as were searched.
    */
-  readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached";
+  readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached" | "skipped";
   readonly trace?: ReadonlyArray<string>;
 }
 
@@ -553,6 +563,7 @@ export const request = (model: Model.Any, options: Options) => {
     })),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.solver === undefined ? {} : { solver: options.solver }),
+    ...(options.checker === undefined ? {} : { checker: options.checker }),
     decisions: definitions.definitions.decisions.map((decision) => ({
       name: decision.name,
       command: commandOf(decision.command),

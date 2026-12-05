@@ -33,6 +33,8 @@ An engine is given a model already read and lowered. `engine::all()` lists the o
 
 - `walk` keeps nothing. It follows one thing that can happen after another for as many commands as it is asked, many times over, from a seed that picks the same sequences again. It reaches sequences far longer than `explicit` has room for: what it finds broken is broken, and what it does not find, its walks did not come across.
 
+- `tla` hands the model to a TLA+ model checker. It writes a module and its configuration, and runs [`warpspec`](https://github.com/praveenperera/warpspec) on them: every core, or a GPU. The checker runs no TypeScript. `prove.rs` runs each handler once on a state that stands for any, and each way through becomes one action whose guard is what that way was taken on. It writes out a model of aggregates and their commands, and the rules that say one thing of a state. A model with a policy, a saga, a decision or a view it leaves to another engine, and every rule it did not check stands `skipped`. The request's `checker` says where the checker is: it is not part of this repository.
+
 An engine that hands the model to another checker is one more of these: it writes the lowered code out in that checker's language, runs it, and reads back what it found.
 
 ## What it runs

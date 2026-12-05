@@ -815,6 +815,17 @@ Verify.model(Bank, {
 
 What a walk finds broken is broken, by the sequence it shows. What it does not find, these walks did not come across.
 
+The `tla` engine hands the model to a TLA+ model checker. It writes the model out as a TLA+ module, each way through each command's handler as one action, and [warpspec](https://github.com/praveenperera/warpspec) checks it on every core or on a GPU:
+
+```typescript title="packages/domain/test/Switches.verify.test.ts"
+Verify.model(Switches, {
+  apis: [SwitchesApi],
+  native: { engine: "tla", checker: "/usr/local/bin/warpspec", depth: 6 },
+});
+```
+
+It writes out a model of aggregates and their commands, and the rules that say one thing of a state. A model with a policy, a saga, a decision or a view is left to the other engines, and the report marks each rule it did not look at as not looked at by this engine. The checker is not installed with Alchemy: `checker` says where it is.
+
 The engine is built from `crates/formal-effect` with `cargo build --release`. `Native.check` runs it on its own:
 
 ```typescript title="packages/domain/test/Bank.native.test.ts"

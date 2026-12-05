@@ -122,7 +122,7 @@ it.effect(
         apis: [KittyApi],
         engine: "abacus",
       }).pipe(Effect.flip);
-      expect(failed.reason).toBe("no engine is named abacus: there is explicit, walk");
+      expect(failed.reason).toBe("no engine is named abacus: there is explicit, walk, tla");
     }),
   60_000,
 );
@@ -925,4 +925,82 @@ it.effect(
       );
     }),
   60_000,
+);
+
+// The `tla` engine writes a model out as TLA+ and hands it to `warpspec`. The checker is
+// not part of this repository: the tests that run it need `WARPSPEC` to say where it is.
+
+it.effect(
+  "the tla engine says what it leaves out, and reports nothing of a rule it did not check",
+  () =>
+    Effect.gen(function* () {
+      // A model with a policy is left to another engine: every rule stands skipped.
+      const rush = yield* Native.check(Rush, {
+        source: new URL("./fixtures/Rush.model.ts", import.meta.url),
+        apis: [RushApi],
+        engine: "tla",
+        depth: 2,
+        scope,
+      });
+      expect(rush.engine).toBe("tla");
+      expect(new Set(rush.rules.map((rule) => rule.standing))).toEqual(new Set(["skipped"]));
+      expect(rush.unread).toEqual([
+        "the tla engine writes out aggregates and their commands: a model with a policy, a saga, a decision or a view is left to another engine",
+      ]);
+      // With no checker to hand the model to, nothing is checked, and it says so.
+      const jar = yield* Native.check(Pantry, {
+        source: new URL("./fixtures/Jar.model.ts", import.meta.url),
+        apis: [PantryApi],
+        engine: "tla",
+        checker: "/no/such/checker",
+        depth: 2,
+        scope: { ids: ["a"], numbers: [1, 2] },
+      });
+      expect(new Set(jar.rules.map((rule) => rule.standing))).toEqual(new Set(["skipped"]));
+      expect(jar.unread?.[0]).toContain("/no/such/checker could not be started");
+    }),
+  60_000,
+);
+
+it.effect.skipIf(!process.env.WARPSPEC)(
+  "the tla engine finds what the built-in search finds, by the same commands",
+  () =>
+    Effect.gen(function* () {
+      const checked = (engine: "tla" | "explicit", model: Model.Any, api: Api.Any, file: string) =>
+        Native.check(model, {
+          source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+          apis: [api],
+          engine,
+          checker: process.env.WARPSPEC!,
+          proofs: false,
+          depth: 3,
+          scope: { ids: ["a"], numbers: [1, 2] },
+        });
+      for (const [model, api, file] of [
+        [Pantry, PantryApi, "Jar"],
+        [Levers, LeversApi, "Lever"],
+        [Kitty, KittyApi, "Kitty"],
+      ] as const) {
+        const written = yield* checked("tla", model, api, file);
+        const searched = yield* checked("explicit", model, api, file);
+        expect(written.unread ?? []).toEqual([]);
+        const looked = written.rules.filter((rule) => rule.standing !== "skipped");
+        expect(looked.length).toBeGreaterThan(0);
+        for (const rule of looked) {
+          const other = searched.rules.find((one) => one.name === rule.name)!;
+          expect([rule.name, rule.standing]).toEqual([rule.name, other.standing]);
+          // The checker's trace is the same sequence of commands.
+          expect((rule.trace ?? []).map((step) => step.split(" ")[0])).toEqual(
+            (other.trace ?? []).map((step) => step.split(" ")[0]),
+          );
+        }
+      }
+      // A jar filled twice by two is over three: found by the checker, in two commands.
+      const jar = yield* checked("tla", Pantry, PantryApi, "Jar");
+      expect(standings(jar)["Jar.NeverOverThree"]).toBe("broken");
+      expect(steps(jar, "Jar.NeverOverThree")).toEqual(["FillJar", "FillJar"]);
+      // What an aggregate says of a change, and a sum over every instance, it does not write out.
+      expect(standings(jar)["Jar.NeverLosesAny"]).toBe("skipped");
+    }),
+  120_000,
 );

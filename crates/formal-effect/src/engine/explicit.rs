@@ -1030,7 +1030,7 @@ fn world(model: &Model, state: &State) -> Value {
 }
 
 /// Every way a caller can be who the request says a caller is: one value of each context.
-fn callers(model: &Model) -> Vec<(Vec<(Sym, Value)>, String)> {
+pub(super) fn callers(model: &Model) -> Vec<(Vec<(Sym, Value)>, String)> {
     let mut made: Vec<(Vec<(Sym, Value)>, String)> = vec![(Vec::new(), String::new())];
     for (context, values) in &model.contexts {
         made = made
@@ -1049,13 +1049,13 @@ fn callers(model: &Model) -> Vec<(Vec<(Sym, Value)>, String)> {
 
 /// What a caller sends: to an aggregate, or to a decision by its place among the model's.
 #[derive(Clone, Copy)]
-enum To {
+pub(super) enum To {
     Aggregate(Sym),
     Decision(usize),
 }
 
 /// Every command a caller can send, with every value the request gave for each field.
-fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
+pub(super) fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
     let program = &model.program;
     let mut made = Vec::new();
     let mut each = |to: To, command: &crate::model::Command| {

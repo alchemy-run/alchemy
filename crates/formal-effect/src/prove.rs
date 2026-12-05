@@ -3420,3 +3420,242 @@ pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>, Vec<usize>)
     }
     (proved, related, whole)
 }
+
+// What follows hands the same running of handlers to an engine that writes a model out for
+// another checker: each way through a command becomes a guard and a state after.
+
+/// A value as another checker is given it: known, a term over the state, or a record.
+pub enum Tree {
+    Lit(Value),
+    Term(String),
+    Rec(Vec<(String, Tree)>),
+}
+
+/// One way through one command on one instance: when it is taken, and the state it leaves.
+pub struct Move {
+    pub aggregate: Sym,
+    pub id: Arc<str>,
+    pub label: String,
+    /// Each a term over `st`, the instance's state: all hold where the way is taken.
+    pub guard: Vec<String>,
+    pub after: Tree,
+}
+
+/// What a rule comes to of a state of one kind, on one way through the rule.
+pub struct Holds {
+    pub guard: Vec<String>,
+    pub holds: String,
+}
+
+/// The time every command is handled at, in milliseconds: the first of January 2026.
+const AT: f64 = 1_767_225_600_000.0;
+
+impl Run<'_> {
+    /// A state of an aggregate as terms over `st`: of one kind where it has several, with
+    /// what says it is of that kind. `None` where a field is of a kind not written out.
+    fn stated(&mut self, ty: &Type) -> P<(S, Vec<String>)> {
+        fn fields_of(
+            run: &Run,
+            fields: &std::collections::BTreeMap<String, Type>,
+            at: &str,
+        ) -> P<Vec<(Sym, S)>> {
+            let mut made = Vec::with_capacity(fields.len());
+            for (key, ty) in fields {
+                let atom = format!("{at}.{}", if key == "_tag" { "tagOf" } else { key });
+                let value = match ty {
+                    Type::String => S::Str(atom),
+                    Type::Bool => S::Bool(atom),
+                    Type::Num { .. } => S::Num(atom, true),
+                    Type::Lit { value } => S::Val(match value {
+                        serde_json::Value::String(text) => Value::str(text),
+                        serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or(No::Unproved)?),
+                        serde_json::Value::Bool(value) => Value::Bool(*value),
+                        _ => return Err(No::Unproved),
+                    }),
+                    Type::Struct { fields } => S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: fields_of(run, fields, &atom)?,
+                    })),
+                    _ => return Err(No::Unproved),
+                };
+                made.push((run.program.names.met(key), value));
+            }
+            Ok(made)
+        }
+        match ty {
+            Type::Struct { fields } => {
+                let made = fields_of(self, fields, "st")?;
+                Ok((
+                    S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: made,
+                    })),
+                    Vec::new(),
+                ))
+            }
+            Type::Union { of } => {
+                let picked = self.choose(of.len() as u32) as usize;
+                let Type::Struct { fields } = &of[picked] else {
+                    return Err(No::Unproved);
+                };
+                let Some(Type::Lit {
+                    value: serde_json::Value::String(tag),
+                }) = fields.get("_tag")
+                else {
+                    return Err(No::Unproved);
+                };
+                let made = fields_of(self, fields, "st")?;
+                Ok((
+                    S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: made,
+                    })),
+                    vec![format!("(= st.tagOf {})", text(tag))],
+                ))
+            }
+            _ => Err(No::Unproved),
+        }
+    }
+
+    fn tree(&self, value: &S) -> P<Tree> {
+        Ok(match value {
+            S::Val(Value::Obj(obj)) => Tree::Rec(
+                obj.fields
+                    .iter()
+                    .map(|(key, value)| {
+                        Ok((
+                            self.program.names.text(*key).to_string(),
+                            self.tree(&S::Val(value.clone()))?,
+                        ))
+                    })
+                    .collect::<P<_>>()?,
+            ),
+            S::Val(value @ (Value::Num(_) | Value::Str(_) | Value::Bool(_))) => Tree::Lit(value.clone()),
+            S::Num(term, _) | S::Str(term) | S::Bool(term) => Tree::Term(term.clone()),
+            S::Obj(obj) => Tree::Rec(
+                obj.fields
+                    .iter()
+                    .map(|(key, value)| Ok((self.program.names.text(*key).to_string(), self.tree(value)?)))
+                    .collect::<P<_>>()?,
+            ),
+            _ => return Err(No::Unproved),
+        })
+    }
+}
+
+/// Every way through one command sent to its instance by one caller, where the instance has
+/// recorded something (`live`) or has not.
+pub fn moves(
+    model: &Model,
+    aggregate: &Aggregate,
+    command: &Value,
+    contexts: &[(Sym, Value)],
+    label: &str,
+) -> Result<Vec<Move>, ()> {
+    let program = &model.program;
+    let state_type = aggregate.state.as_ref().ok_or(())?;
+    let Ok(Value::Str(id)) = program.call(&aggregate.key_of, vec![command.clone()], 0, &mut None) else {
+        return Err(());
+    };
+    let tag = program
+        .tag_of(command)
+        .and_then(|tag| program.names.find(&tag))
+        .ok_or(())?;
+    let Some(decide) = aggregate.decide.get(tag) else {
+        return Ok(Vec::new());
+    };
+    let mut made = Vec::new();
+    let mut unused = Vec::new();
+    for live in [true, false] {
+        ways(model, &Given::default(), &mut unused, |run, _| {
+            run.contexts = contexts
+                .iter()
+                .map(|(class, value)| (*class, S::Val(value.clone())))
+                .collect();
+            let (before, mut guard) = if live {
+                let (state, mut guard) = run.stated(state_type)?;
+                guard.insert(0, "st.live".to_string());
+                (state, guard)
+            } else {
+                (
+                    S::Val(aggregate.initial.clone()),
+                    vec!["(not st.live)".to_string()],
+                )
+            };
+            let clock = |key: &str| {
+                let fields = vec![(program.names.met(key), Value::Num(AT))];
+                S::Val(Value::Obj(Arc::new(Obj { class: None, fields })))
+            };
+            let decided = run.call(
+                &S::Val(decide.clone()),
+                vec![before.clone(), S::Val(command.clone()), clock("now")],
+                0,
+            )?;
+            let decided = match decided {
+                effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match run.perform(effect) {
+                    Err(No::Rejected) => return Ok(()),
+                    made => made?,
+                },
+                value => value,
+            };
+            let rejects =
+                |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+            let events: Vec<S> = match &decided {
+                S::Arr(events) => events.to_vec(),
+                S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+                S::Obj(obj) if rejects(obj.class) => return Ok(()),
+                S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+                _ => return Err(No::Unproved),
+            };
+            if events.is_empty() {
+                return Ok(());
+            }
+            let mut after = before;
+            for event in &events {
+                let tag = match run.member(event, program.tag)? {
+                    S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or(No::Unproved)?,
+                    _ => return Err(No::Unproved),
+                };
+                if let Some(evolve) = aggregate.evolve.get(tag) {
+                    after = run.call(
+                        &S::Val(evolve.clone()),
+                        vec![after, event.clone(), clock("at")],
+                        0,
+                    )?;
+                }
+            }
+            guard.extend(run.path.iter().cloned());
+            made.push(Move {
+                aggregate: aggregate.name,
+                id: id.clone(),
+                label: label.to_string(),
+                guard,
+                after: run.tree(&after)?,
+            });
+            Ok(())
+        })
+        .map_err(|_| ())?;
+    }
+    Ok(made)
+}
+
+/// What a rule of one state comes to, on every way through it, of a state of each kind.
+pub fn holds(model: &Model, aggregate: &Aggregate, rule: &Value) -> Result<Vec<Holds>, ()> {
+    let state_type = aggregate.state.as_ref().ok_or(())?;
+    let mut made = Vec::new();
+    let mut unused = Vec::new();
+    ways(model, &Given::default(), &mut unused, |run, _| {
+        let (state, mut guard) = run.stated(state_type)?;
+        let held = run.held(rule, vec![state])?;
+        let holds = match run.truth(&held) {
+            Truth::Known(true) => return Ok(()),
+            Truth::Known(false) => "false".to_string(),
+            Truth::Term(term) => term,
+        };
+        guard.extend(run.path.iter().cloned());
+        made.push(Holds { guard, holds });
+        Ok(())
+    })
+    .map_err(|_| ())?;
+    Ok(made)
+}

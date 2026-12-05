@@ -1358,12 +1358,20 @@ export const render = (report: Report | AggregateReport): string => {
       `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
       ...native.rules.map(
         (rule) =>
-          `  ${rule.standing === "broken" ? "✗" : rule.standing === "unreached" ? "–" : "✓"} ${nativeName(report.model, rule)}${
-            rule.standing === "unreached"
-              ? ": not reached in this many commands"
-              : rule.standing === "proved"
-                ? ": proved, of every state and every command"
-                : ""
+          `  ${
+            rule.standing === "broken"
+              ? "✗"
+              : rule.standing === "unreached" || rule.standing === "skipped"
+                ? "–"
+                : "✓"
+          } ${nativeName(report.model, rule)}${
+            rule.standing === "skipped"
+              ? ": not looked at by this engine"
+              : rule.standing === "unreached"
+                ? ": not reached in this many commands"
+                : rule.standing === "proved"
+                  ? ": proved, of every state and every command"
+                  : ""
           }`,
       ),
       ...((native.unread ?? []).length > 0

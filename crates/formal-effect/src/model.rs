@@ -71,6 +71,8 @@ pub struct Request {
     pub proofs: bool,
     /// The solver's program: `z3` on the path, left out.
     pub solver: Option<String>,
+    /// The program of a checker an engine hands the model to: `warpspec` on the path, left out.
+    pub checker: Option<String>,
 }
 
 /// What a schema says a value is, as far as a proof reads it.
@@ -384,6 +386,8 @@ pub struct Model {
     pub faults: Faults,
     pub walks: usize,
     pub seed: u64,
+    /// The program of the checker an engine hands the model to.
+    pub checker: String,
     /// What each request context is, for a proof.
     pub context_types: Vec<(Sym, Type)>,
     /// What changes what instances recorded: a proof of an aggregate's rules runs each.
@@ -1223,6 +1227,7 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            checker: request.checker.clone().unwrap_or_else(|| "warpspec".to_string()),
             compactions,
             rewrites,
             unread_rewrites,
