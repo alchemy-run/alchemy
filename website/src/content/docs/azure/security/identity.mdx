@@ -1,8 +1,9 @@
 ---
 title: Managed identity & bindings
-description: See which identity an Azure binding assigns its role to, which role it assigns on which resource, how hosts outside Azure sign in, and how removing a binding revokes the role.
+description: See which identity an Azure binding assigns its role to, which role it assigns on which resource, how hosts on AWS, Google Cloud and Cloudflare sign in, and how removing a binding revokes the role.
 ---
 
+import Sequence from "../../../../components/diagrams/Sequence.astro";
 import Tree from "../../../../components/diagrams/Tree.astro";
 
 On Azure, giving code access to a resource takes three steps: turn on a
@@ -37,7 +38,7 @@ reach your code.
     { from: "mi", to: "files", label: "Contributor" },
     { from: "app", to: "files", label: "Reader" },
   ]}
-  caption="A host on Azure runs as its own managed identity and holds no secret. A host outside Azure gets an Entra application with a client secret. Either way, each binding assigns one role, here Storage Blob Data Contributor or Reader, on one resource."
+  caption="A host on Azure runs as its own managed identity and holds no secret. A host outside Azure gets an Entra application of its own. Either way, each binding assigns one role, here Storage Blob Data Contributor or Reader, on one resource."
 />
 
 ## Bind a resource to a Function
@@ -152,8 +153,8 @@ it holds.
 
 ## Bind from a host outside Azure
 
-The same bindings work in a Cloudflare Worker, an AWS Lambda, or a GKE
-pod. This Worker reads a Key Vault secret:
+The same bindings work in a Cloudflare Worker, an AWS Lambda, a Cloud Run
+service, or a GKE pod. This Worker reads a Key Vault secret:
 
 ```typescript
 // src/Worker.ts
@@ -191,9 +192,57 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
 ```
 
 A Worker has no Azure identity, so Alchemy creates one for it: a
-Microsoft Entra application (`<host>AzureIdentity`), its service
-principal, and a client secret. Each binding assigns its role to that
-service principal, as one `Azure.Authorization.RoleAssignment` per grant.
+Microsoft Entra application (`<host>AzureIdentity`) and its service
+principal. Each binding assigns its role to that service principal, as one
+`Azure.Authorization.RoleAssignment` per grant. A Worker can't prove who
+it is, so the application gets a client secret.
+
+## Hosts on AWS and Google Cloud
+
+An AWS Lambda or a Cloud Run service already has an identity its platform
+signs tokens for: the Lambda's IAM role, the service's Google service
+account. Alchemy gives the application a **federated identity credential**
+that trusts those tokens instead of a secret. At runtime the binding
+trades a fresh platform token for an Azure token:
+
+<Sequence
+  actors={[
+    { id: "fn", label: "Orders", type: "AWS Lambda", tone: "accent" },
+    { id: "sts", label: "AWS STS", type: "your account's issuer" },
+    { id: "entra", label: "Entra ID", type: "your tenant" },
+    { id: "blob", label: "Files", type: "Blob container" },
+  ]}
+  steps={[
+    { from: "fn", to: "sts", label: "GetWebIdentityToken" },
+    { from: "sts", to: "fn", label: "JWT · sub = role ARN", dashed: true },
+    { from: "fn", to: "entra", label: "client assertion" },
+    { note: "matches the federated credential", over: "entra" },
+    { from: "entra", to: "fn", label: "Azure token", dashed: true },
+    { from: "fn", to: "blob", label: "PUT blob" },
+  ]}
+  caption="The Lambda's role asks STS for a token naming the role. Entra accepts it because the application trusts that issuer and subject, and returns an Azure token for the service principal that holds the roles. Nothing secret is stored anywhere."
+/>
+
+The bindings are the same as on a Worker; only the stack changes. Merge
+the providers of both clouds:
+
+```typescript
+providers: Layer.mergeAll(Azure.providers(), AWS.providers()),
+```
+
+| Host | Token | Federated credential |
+| --- | --- | --- |
+| Lambda, ECS, EC2, App Runner, Batch, an EKS pod | `sts:GetWebIdentityToken` for the host's IAM role | issuer: the AWS account's outbound federation issuer, subject: the role ARN |
+| Cloud Run, Cloud Functions | a Google ID token from the metadata server | issuer: `https://accounts.google.com`, subject: the service account's unique ID |
+
+For an AWS host, Alchemy also turns on IAM outbound identity federation
+for the account (`AWS.IAM.OutboundWebIdentityFederation`) and lets the
+role call `sts:GetWebIdentityToken` for Entra only. Outbound federation is
+one setting for the whole account, so destroying the stack leaves it on.
+
+A Fly Machine's token names the Machine, not the App, and a federated
+credential must match its subject exactly, so a Fly Service gets a client
+secret like a Worker. So does a GKE pod, which has no ID token of its own.
 
 ## Deploy a mixed stack
 
@@ -235,9 +284,12 @@ The Worker gets three environment variables:
 | `ALCHEMY_AZURE_CLIENT_ID` | the application's client ID |
 | `ALCHEMY_AZURE_CLIENT_SECRET` | the client secret, redacted |
 
+A federated host gets `ALCHEMY_AZURE_TENANT_ID` and
+`ALCHEMY_AZURE_FEDERATED_CLIENT_ID`, and no secret.
+
 At runtime the binding signs in with them. Destroying the host deletes
-the application, the service principal, the secret, and every role
-assignment.
+the application, the service principal, its secret or federated
+credential, and every role assignment.
 
 ## Call your own services
 

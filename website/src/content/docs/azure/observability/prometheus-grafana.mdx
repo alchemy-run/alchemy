@@ -95,8 +95,8 @@ yield* Azure.Monitor.PrometheusRuleGroup("Alerts", {
 });
 ```
 
-Alchemy has no action group resource yet, so `oncallId` is the ARM ID of
-a group you created outside Alchemy.
+`oncallId` is the `actionGroupId` of an action group, like the one in
+[Alerts](/azure/observability/alerts#notify-someone).
 
 ## Chart it in Grafana
 

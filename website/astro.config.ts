@@ -2258,6 +2258,10 @@ export default defineConfig({
               label: "Observability",
               items: [
                 { label: "Logs & queries", link: "/azure/observability/monitor" },
+                {
+                  label: "Application Insights",
+                  link: "/azure/observability/application-insights",
+                },
                 { label: "Alerts", link: "/azure/observability/alerts" },
                 { label: "Prometheus & Grafana", link: "/azure/observability/prometheus-grafana" },
               ],

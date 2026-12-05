@@ -1,6 +1,6 @@
 ---
 title: Alerts
-description: Alert when a KQL query over your logs crosses a threshold, notify an action group, mute alerts on a schedule, and watch Application Insights with smart detectors.
+description: Alert when a KQL query over your logs crosses a threshold, notify people with an action group, mute alerts on a schedule, and watch Application Insights with smart detectors.
 ---
 
 import Timeline from "../../../../components/diagrams/Timeline.astro";
@@ -56,12 +56,25 @@ rows yet.
 
 ## Notify someone
 
-Pass the ARM ID of an action group in `actions`. Alchemy has no action
-group resource yet, so create the group outside Alchemy:
+An action group lists who an alert notifies:
 
 ```typescript
-const oncallId =
-  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
+const oncall = yield* Azure.Monitor.ActionGroup("OnCall", {
+  shortName: "oncall",
+  emailReceivers: [{ name: "primary", emailAddress: "oncall@example.com" }],
+});
+```
+
+`shortName` starts every SMS and voice call, up to 12 characters. A group
+can also POST to `webhookReceivers`, call `azureFunctionReceivers`, or
+email everyone with a role through `armRoleReceivers`. It costs nothing
+until it sends; email is free.
+
+## Route an alert to it
+
+Pass the group's ID in the rule's `actions`:
+
+```typescript
 yield* Azure.Monitor.ScheduledQueryRule("Errors", {
   scopes: [logs.workspaceId],
   severity: 1,
@@ -75,7 +88,7 @@ yield* Azure.Monitor.ScheduledQueryRule("Errors", {
       threshold: 10,
     },
   ],
-  actions: { actionGroups: [oncallId] },
+  actions: { actionGroups: [oncall.actionGroupId] },
 });
 ```
 
@@ -102,20 +115,20 @@ Alert processing rules cost nothing.
 ## Watch Application Insights
 
 A smart detector alert rule runs one of Application Insights' detectors,
-like failure anomalies, and notifies action groups when it finds one:
+like failure anomalies, on a component (see
+[Application Insights](/azure/observability/application-insights)), and
+notifies action groups when it finds one:
 
 ```typescript
+const insights = yield* Insights;
 yield* Azure.Monitor.SmartDetectorAlertRule("Failures", {
   detector: { id: "FailureAnomaliesDetector" },
-  scopes: [appInsightsId],
+  scopes: [insights.componentId],
   severity: "Sev3",
   frequency: "PT1M",
-  actionGroups: { groupIds: [oncallId] },
+  actionGroups: { groupIds: [oncall.actionGroupId] },
 });
 ```
-
-Alchemy has no Application Insights resource yet, so pass the ARM ID of a
-component you created outside Alchemy as `appInsightsId`.
 
 ## Alert on Prometheus metrics
 
@@ -126,5 +139,7 @@ workspace. See [Prometheus & Grafana](/azure/observability/prometheus-grafana#al
 
 - [Logs & queries](/azure/observability/monitor) — the workspace the
   rules query.
+- [Application Insights](/azure/observability/application-insights) —
+  the component smart detectors watch.
 - [Monitor reference](/providers/azure/monitor#scheduledqueryrule) — every
   prop.

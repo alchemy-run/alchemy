@@ -42,18 +42,21 @@ import * as Effect from "effect/Effect";
 export const Ml = Effect.gen(function* () {
   const storage = yield* Azure.Storage.StorageAccount("Artifacts");
   const vault = yield* Azure.KeyVault.Vault("MlSecrets", { enableRbacAuthorization: false });
+  const logs = yield* Azure.LogAnalytics.Workspace("MlLogs");
+  const insights = yield* Azure.ApplicationInsights.Component("MlInsights", {
+    workspace: logs.workspaceId,
+  });
   return yield* Azure.MachineLearning.Workspace("Ml", {
     storageAccount: storage.storageAccountId,
     keyVault: vault.vaultId,
-    applicationInsights: insightsId,
+    applicationInsights: insights.componentId,
   });
 });
 ```
 
-A `Default` workspace also needs an Application Insights component.
-Alchemy has no resource for one yet, so pass the ARM ID of one you
-created outside Alchemy as `insightsId`. Destroying the workspace purges
-it, but leaves the storage account and vault.
+A `Default` workspace also needs an Application Insights component,
+which stores its telemetry in a Log Analytics workspace. Destroying the
+workspace purges it, but leaves the storage account, vault and component.
 
 ## Add training compute
 

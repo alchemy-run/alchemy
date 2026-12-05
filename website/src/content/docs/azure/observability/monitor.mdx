@@ -1,6 +1,6 @@
 ---
 title: Logs & queries
-description: Declare a Log Analytics workspace and custom tables in the same Stack as your app, send Container Apps logs to it, then query logs, send rows, and read metrics from a Function.
+description: Declare a Log Analytics workspace and custom tables in the same Stack as your app, send Container Apps and resource logs to it, then query logs, send rows, and read metrics from a Function.
 ---
 
 import Records from "../../../../components/diagrams/Records.astro";
@@ -75,6 +75,28 @@ const env = yield* Azure.ContainerApps.ManagedEnvironment("Environment", {
   },
 });
 ```
+
+## Send a resource's logs to it
+
+Most Azure resources keep their platform logs nowhere you can query until
+a **diagnostic setting** sends them somewhere. This one sends every log
+of a Function App to the workspace:
+
+```typescript
+const logs = yield* Logs;
+const api = yield* Api;
+yield* Azure.Monitor.DiagnosticSetting("ApiLogs", {
+  resource: api.functionAppId,
+  workspace: logs.workspaceId,
+});
+```
+
+The default is `logs: [{ categoryGroup: "allLogs" }]`. Pick categories,
+add `metrics: [{ category: "AllMetrics" }]`, or archive to a
+`storageAccount` instead. Set `logAnalyticsDestinationType: "Dedicated"`
+to give each category its own table where the resource type supports it.
+A resource takes up to five settings, and only one of them may send a
+category to a given workspace.
 
 ## Add a custom table
 

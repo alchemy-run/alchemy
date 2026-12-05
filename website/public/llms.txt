@@ -582,12 +582,13 @@ Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosm
 
 - [App Configuration](https://alchemy.run/azure/security/app-configuration) — Keep settings and feature flags in an Azure App Configuration store — declare key-values per label, reference Key Vault secrets, snapshot a release, and read or change settings from a runtime with Entra ID.
 - [Key Vault](https://alchemy.run/azure/security/key-vault) — Keep secrets and keys in Azure Key Vault, read a secret on every request, rotate it from code, and encrypt and sign without ever holding key material.
-- [Managed identity & bindings](https://alchemy.run/azure/security/identity) — See which identity an Azure binding assigns its role to, which role it assigns on which resource, how hosts outside Azure sign in, and how removing a binding revokes the role.
+- [Managed identity & bindings](https://alchemy.run/azure/security/identity) — See which identity an Azure binding assigns its role to, which role it assigns on which resource, how hosts on AWS, Google Cloud and Cloudflare sign in, and how removing a binding revokes the role.
 
 ## Azure — Observability
 
-- [Alerts](https://alchemy.run/azure/observability/alerts) — Alert when a KQL query over your logs crosses a threshold, notify an action group, mute alerts on a schedule, and watch Application Insights with smart detectors.
-- [Logs & queries](https://alchemy.run/azure/observability/monitor) — Declare a Log Analytics workspace and custom tables in the same Stack as your app, send Container Apps logs to it, then query logs, send rows, and read metrics from a Function.
+- [Alerts](https://alchemy.run/azure/observability/alerts) — Alert when a KQL query over your logs crosses a threshold, notify people with an action group, mute alerts on a schedule, and watch Application Insights with smart detectors.
+- [Application Insights](https://alchemy.run/azure/observability/application-insights) — Trace your app with Application Insights — a component that stores telemetry in a Log Analytics workspace, a Function that sends it requests and traces, KQL over the App tables, and a smart detector that alerts on failure anomalies.
+- [Logs & queries](https://alchemy.run/azure/observability/monitor) — Declare a Log Analytics workspace and custom tables in the same Stack as your app, send Container Apps and resource logs to it, then query logs, send rows, and read metrics from a Function.
 - [Prometheus & Grafana](https://alchemy.run/azure/observability/prometheus-grafana) — Store Prometheus metrics in an Azure Monitor workspace, precompute series and alert with managed rule groups, and chart them in Azure Managed Grafana.
 
 ## Azure — Networking & edge
@@ -1504,4 +1505,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~335 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~336 KB) — only fetch it when you need to locate a specific resource's reference page.
