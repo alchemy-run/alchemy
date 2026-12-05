@@ -1687,6 +1687,137 @@ impl Search<'_> {
                 }
             }
         }
+        // What an operator runs on what an instance recorded: each rewrite, with each value it
+        // can be given, and each compaction, on each instance.
+        for at in 0..state.instances.len() {
+            let instance = &state.instances[at];
+            if !model.rewritten.contains(&instance.aggregate) {
+                continue;
+            }
+            let Some(defined) = model.aggregates.iter().find(|one| one.name == instance.aggregate) else {
+                continue;
+            };
+            // What the instance holds once it records these in place of what it did.
+            let refold = |events: &[Value]| -> Res<Value> {
+                let mut held = defined.initial.clone();
+                for event in events {
+                    let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+                    if let Some(evolve) = tag.and_then(|tag| defined.evolve.get(tag)) {
+                        held = program.call(
+                            evolve,
+                            vec![held, event.clone(), clock(model, state, "at")],
+                            0,
+                            &mut None,
+                        )?;
+                    }
+                }
+                Ok(held)
+            };
+            let mut changes: Vec<(Option<Vec<Value>>, String)> = Vec::new();
+            for rewrite in model.rewrites.iter().filter(|one| one.of == instance.aggregate) {
+                let mut inputs: Vec<Vec<(Sym, Value)>> = vec![Vec::new()];
+                for (name, values) in &rewrite.fields {
+                    inputs = inputs
+                        .into_iter()
+                        .flat_map(|input| {
+                            values.iter().map(move |value| {
+                                let mut input = input.clone();
+                                input.push((*name, value.clone()));
+                                input
+                            })
+                        })
+                        .collect();
+                }
+                for mut fields in inputs {
+                    fields.sort_by_key(|(name, _)| *name);
+                    let input = Value::Obj(Arc::new(Obj { class: None, fields }));
+                    let label = format!(
+                        "  ⟲ {} {} on {}",
+                        program.names.text(rewrite.name),
+                        input.json(&program.names),
+                        instance.id
+                    );
+                    if rewrite.delete {
+                        changes.push((None, label));
+                        continue;
+                    }
+                    let mut events = Vec::with_capacity(instance.events.len());
+                    let mut ran = true;
+                    for event in instance.events.iter() {
+                        let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+                        match tag.and_then(|tag| rewrite.handlers.get(tag)) {
+                            None | Some(Value::Undef) => events.push(event.clone()),
+                            Some(handler) => {
+                                match program.call(handler, vec![event.clone(), input.clone()], 0, &mut None)
+                                {
+                                    Ok(Value::Null) => {}
+                                    Ok(made) => events.push(made),
+                                    Err(stop) => {
+                                        note(stop, &mut out.unread);
+                                        ran = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if ran && events != **instance.events {
+                        changes.push((Some(events), label));
+                    }
+                }
+            }
+            for (_, rollup) in model
+                .compactions
+                .iter()
+                .filter(|(of, _)| *of == instance.aggregate)
+            {
+                let Some(rollup) = rollup else { continue };
+                match program.call(rollup, vec![instance.state.clone()], 0, &mut None) {
+                    Ok(Value::Arr(events)) if *events != **instance.events => {
+                        changes.push((Some(events.to_vec()), format!("  ⟲ rolled up {}", instance.id)));
+                    }
+                    Ok(_) => {}
+                    Err(stop) => note(stop, &mut out.unread),
+                }
+            }
+            for (events, label) in changes {
+                let mut next = state.clone();
+                out.transitions += 1;
+                afresh();
+                match events {
+                    // Removed, it is as if it never recorded anything.
+                    None => {
+                        next.instances.remove(at);
+                    }
+                    Some(events) => match refold(&events) {
+                        Ok(held) => {
+                            // What the aggregate says of each of its states holds of what is left.
+                            for (rule, check) in model.checks.iter().enumerate() {
+                                if check.of != instance.aggregate
+                                    || check.transition
+                                    || check.lifted.is_some()
+                                    || check.helper
+                                {
+                                    continue;
+                                }
+                                if let Ok(Ok(kept)) = decided(model, &check.rule, vec![held.clone()], &[]) {
+                                    if !kept.truthy() {
+                                        BROKE.with(|broke| broke.borrow_mut().push(rule));
+                                    }
+                                }
+                            }
+                            next.instances[at].state = held;
+                            next.instances[at].events = Arc::new(events);
+                        }
+                        Err(stop) => {
+                            note(stop, &mut out.unread);
+                            continue;
+                        }
+                    },
+                }
+                out.next.push((next, Arc::from(label), true));
+                taken(&mut out);
+            }
+        }
         out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
         out
     }

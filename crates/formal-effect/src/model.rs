@@ -66,6 +66,9 @@ pub struct Request {
     pub rewrites: Vec<RewriteRequest>,
     #[serde(default)]
     pub compactions: Vec<CompactionRequest>,
+    /// Whether a search runs rewrites and compactions: a proof runs them either way.
+    #[serde(default = "yes", rename = "runRewrites")]
+    pub run_rewrites: bool,
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
@@ -228,6 +231,9 @@ pub struct RewriteRequest {
     #[serde(default)]
     pub delete: bool,
     pub input: Option<Type>,
+    /// The values to try for each field of what a run of it is given.
+    #[serde(default)]
+    pub fields: BTreeMap<String, Vec<serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +303,8 @@ pub struct Rewrite {
     pub input: Option<Type>,
     /// What it makes of each event it changes, by the event's tag.
     pub handlers: Arc<Obj>,
+    /// The values a search tries for each field of what a run of it is given.
+    pub fields: Vec<(Sym, Vec<Value>)>,
 }
 
 pub struct Command {
@@ -395,6 +403,8 @@ pub struct Model {
     pub rewrites: Vec<Rewrite>,
     /// The rewrites the engine did not read, by the aggregate each is of.
     pub unread_rewrites: Vec<Sym>,
+    /// The aggregates a search runs rewrites and compactions on.
+    pub rewritten: Vec<Sym>,
     /// What rolls an instance's events up into fewer: the aggregate, and what makes the
     /// events from its state. One the engine did not read has nothing to run.
     pub compactions: Vec<(Sym, Option<Value>)>,
@@ -588,6 +598,12 @@ impl Model {
         }
         for values in request.contexts.values() {
             values.iter().for_each(|value| intern(value, &mut names));
+        }
+        for rewrite in &request.rewrites {
+            for (name, values) in &rewrite.fields {
+                names.of(name);
+                values.iter().for_each(|value| intern(value, &mut names));
+            }
         }
         for decision in &request.decisions {
             for (name, values) in &decision.command.fields {
@@ -1176,17 +1192,6 @@ impl Model {
         // is given it: a model that keeps every history never runs out of new ones.
         let named: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();
         let read = crate::reads::histories(&program.module, &named, &program.names);
-        let histories: Vec<Sym> = named
-            .iter()
-            .copied()
-            .filter(|name| {
-                read.all
-                    || read.read.contains(name)
-                    || projections
-                        .iter()
-                        .any(|one: &Projection| one.plain && one.from.contains(name))
-            })
-            .collect();
         let mut rewrites = Vec::new();
         let mut unread_rewrites = Vec::new();
         for requested in &request.rewrites {
@@ -1203,6 +1208,17 @@ impl Model {
                     of,
                     delete: requested.delete,
                     input: requested.input.clone(),
+                    fields: requested
+                        .fields
+                        .iter()
+                        .filter_map(|(name, values)| {
+                            let values = values
+                                .iter()
+                                .map(|value| value_of(value, &program.names))
+                                .collect();
+                            program.names.find(name).map(|name| (name, values))
+                        })
+                        .collect(),
                     handlers: match field(&program, &defined, "events") {
                         Value::Obj(handlers) => handlers,
                         _ => Arc::new(Obj {
@@ -1214,7 +1230,7 @@ impl Model {
                 None => unread_rewrites.push(of),
             }
         }
-        let compactions = request
+        let compactions: Vec<(Sym, Option<Value>)> = request
             .compactions
             .iter()
             .filter_map(|requested| {
@@ -1226,7 +1242,45 @@ impl Model {
                 Some((of, rollup))
             })
             .collect();
+        // A search runs a rewrite and a compaction where nothing was built from the events
+        // they change: a view or a projection of them would have to be built again.
+        let rewritten: Vec<Sym> = named
+            .iter()
+            .copied()
+            .filter(|name| {
+                request.run_rewrites
+                    && (rewrites.iter().any(|one: &Rewrite| one.of == *name)
+                        || compactions
+                            .iter()
+                            .any(|(of, rollup): &(Sym, Option<Value>)| of == name && rollup.is_some()))
+                    && !views.iter().any(|one: &View| one.from.contains(name))
+                    && !projections.iter().any(|one: &Projection| one.from.contains(name))
+            })
+            .collect();
+        for name in &named {
+            let changed = rewrites.iter().any(|one: &Rewrite| one.of == *name)
+                || compactions.iter().any(|(of, _)| of == name);
+            if request.run_rewrites && changed && !rewritten.contains(name) {
+                unbuilt.push(format!(
+                    "what rewrites and compacts {} is not run in a search: a view or a projection is built from its events",
+                    program.names.text(*name)
+                ));
+            }
+        }
+        let histories: Vec<Sym> = named
+            .iter()
+            .copied()
+            .filter(|name| {
+                rewritten.contains(name)
+                    || read.all
+                    || read.read.contains(name)
+                    || projections
+                        .iter()
+                        .any(|one: &Projection| one.plain && one.from.contains(name))
+            })
+            .collect();
         Ok(Model {
+            rewritten,
             checker: request.checker.clone().unwrap_or_else(|| "warpspec".to_string()),
             compactions,
             rewrites,

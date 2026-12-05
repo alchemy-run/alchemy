@@ -41,7 +41,7 @@ An engine that hands the model to another checker is one more of these: it write
 
 Aggregates, with `decide` written plainly or as an effect that yields its rejections, the caller's request context, the clock and optics. Decisions across several instances. Policies and sagas, with activities, compensation, finalizers, signals a saga waits for, and commands scheduled for later. Views, keyed by an aggregate's instances or by a value, with `keyOf` routes that send one event to several keys, what they emit, and the views, policies and projections that read them. A policy or a saga that reads a view. External systems, with every answer the request gave for each operation tried.
 
-A policy or a saga is stopped before each command it sends, so every order is reached. A scheduled command lands at any time from when it was scheduled. Time moves on to each of the request's `times`, at any point, in a model that reads it.
+A policy or a saga is stopped before each command it sends, so every order is reached. A rewrite, with each value it can be given, and a compaction are run on each instance as an operator would run them, where nothing is built from the instance's events. A scheduled command lands at any time from when it was scheduled. Time moves on to each of the request's `times`, at any point, in a model that reads it.
 
 Delivery goes wrong the two ways the kernel lets it. An event comes to a policy a second time where that can come to something else: its handler called an external system, or a command it sent was refused. A saga's step runs again, once in a sequence, as when the saga stopped before what the step gave was kept. Either way a command's id comes from the delivery or the step and its place in it, so an instance that took one does nothing the second time.
 
@@ -81,7 +81,8 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 
 ## What it does not do yet
 
-- Rewrites, compactions and `Domain.Vault`: a saga that uses one is left out, and the report says so.
+- A rewrite or a compaction of an aggregate a view or a projection is built from: what was built would have to be built again, and the report says it was not run.
+- `Domain.Vault`: a saga that uses it is left out, and the report says so.
 - An instance keeps the events it recorded wherever the code can read them, and `reads.rs` says "everywhere" where it cannot tell: such a model never runs out of new states.
 - It proves only the rules an aggregate declares of itself, and only where nothing but the aggregate's own commands records on it. Every other rule it reports as `checked`: it held in every model reached, in as many commands as it was asked to search.
 - Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.

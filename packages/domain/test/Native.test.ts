@@ -23,6 +23,7 @@ import { Generous, Safe, SafeApi } from "./fixtures/Safe.model.ts";
 import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
 import { Risk, Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Split, SplitApi } from "./fixtures/Split.model.ts";
+import { Burgled, BurgledApi, Strongroom, StrongroomApi } from "./fixtures/Strongroom.model.ts";
 import { Numbers, Tickets, TicketsApi } from "./fixtures/Ticket.model.ts";
 import { Theatre, TheatreApi } from "./fixtures/Usher.model.ts";
 import {
@@ -1014,4 +1015,47 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       expect(standings(kitty).PurseHoldsWhatCameIn).toBe("skipped");
     }),
   120_000,
+);
+
+it.effect(
+  "a search runs what rewrites and rolls up an instance, where nothing is built from its events",
+  () =>
+    Effect.gen(function* () {
+      const coffers = (model: Model.Any, api: Api.Any) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Strongroom.model.ts", import.meta.url),
+          apis: [api],
+          depth: 3,
+          proofs: false,
+          scope: { ids: ["a"], numbers: [1, 2] },
+        });
+      // A rewrite that changes an owner, one that removes a coffer, and a roll-up that
+      // carries the whole state: each is run on every coffer, and every rule is kept.
+      const kept = yield* coffers(Strongroom, StrongroomApi);
+      expect(kept.unread ?? []).toEqual([]);
+      expect(standings(kept)).toEqual({
+        "Coffer.NeverOverdrawn": "checked",
+        "Coffer.CountsItsDeposits": "checked",
+      });
+      // Deposits taken away after a withdrawal drew on them leave the coffer overdrawn.
+      const burgled = yield* coffers(Burgled, BurgledApi);
+      expect(standings(burgled)["Coffer.NeverOverdrawn"]).toBe("broken");
+      expect(steps(burgled, "Coffer.NeverOverdrawn")).toEqual([
+        "Deposit",
+        "Withdraw",
+        "⟲ DropDeposits",
+      ]);
+      // Where a projection is built from the events, the rewrite is not run, and it says so.
+      const read = yield* Native.check(Tampering, {
+        source: new URL("./fixtures/Vault.model.ts", import.meta.url),
+        apis: [TamperingApi],
+        depth: 2,
+        proofs: false,
+        scope: { ids: ["a"], numbers: [1] },
+      });
+      expect(read.unread).toEqual([
+        "what rewrites and compacts Coffer is not run in a search: a view or a projection is built from its events",
+      ]);
+    }),
+  60_000,
 );

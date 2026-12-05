@@ -63,7 +63,8 @@ it.effect(
         // of every state, every command and every caller: its commands, its decision and
         // its rewrites are each run as a writer.
         ["AClaimedNameBelongsToItsCustomer", "relation", "proved"],
-        ["ARegisteredCustomerHoldsTheirName", "relation", "proved"],
+        // Proved of every command and decision, and broken by a rewrite run by itself: see below.
+        ["ARegisteredCustomerHoldsTheirName", "relation", "broken"],
         ["UsernameClaim.AClaimedNameStaysWithItsHolder", "transition", "proved"],
         ["ContactDetails.AnAddressIsSealedForItsCustomer", "transition", "proved"],
         ["Account.NeverOverdrawn", "aggregate", "proved"],
@@ -74,10 +75,37 @@ it.effect(
         ["Registration.TheNameGoesToWhoRegistered", "transition", "proved"],
         ["Registration.OnlyAFreeNameIsClaimed", "transition", "proved"],
       ]);
+      // A name released while its customer is still registered goes to whoever asks next: the
+      // first customer is registered under a name that is now someone else's. The bank only
+      // releases a name from the saga that also deletes the customer, and a search runs each
+      // rewrite as an operator could, by itself.
+      const held = report.rules.find((rule) => rule.name === "ARegisteredCustomerHoldsTheirName")!;
+      expect((held.trace ?? []).map((step) => step.trim().split(" ")[0])).toEqual([
+        "RegisterCustomer",
+        "⟲",
+        "RegisterCustomer",
+      ]);
+      expect(held.trace?.[1]).toContain("ReleaseUsername");
+      // With its rewrites left to the saga that runs them together, the relation stands proved.
+      const together = yield* Native.check(Bank, {
+        source: new URL("../src/Bank.model.ts", import.meta.url),
+        apis: [CustomerApi, SupportApi],
+        externals: [FraudCheck, Payments],
+        requestContexts: [CurrentActor],
+        depth: 3,
+        scope,
+        contexts,
+        rewrites: false,
+      });
+      expect(
+        together.rules.find((rule) => rule.name === "ARegisteredCustomerHoldsTheirName")?.standing,
+      ).toBe("proved");
       // Every view and projection is folded, routed ones and those that read a view too. What
       // it does not run it says: the saga that rewrites what the customer recorded.
       expect(report.unread).toEqual([
         "EraseCustomer is left out: yield* Domain.Vault, which the engine has no model for",
+        "what rewrites and compacts Customer is not run in a search: a view or a projection is built from its events",
+        "what rewrites and compacts Account is not run in a search: a view or a projection is built from its events",
       ]);
     }),
   120_000,

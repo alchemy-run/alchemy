@@ -138,6 +138,15 @@ export interface Options {
     readonly rerun?: boolean;
   };
   /**
+   * Run the model's rewrites and compactions in a search, each on every
+   * instance at any point, as an operator can. A rewrite is tried with every
+   * value its input can take. One of an aggregate a view or a projection is
+   * built from is not run, and the report says so. A proof runs them
+   * whatever this says.
+   * @default true
+   */
+  readonly rewrites?: boolean;
+  /**
    * Prove what the engine can prove: a rule an aggregate declares of itself,
    * where nothing but the aggregate's own commands records on it. A rule it
    * proves stands `proved`, and holds of every state and every command.
@@ -560,7 +569,13 @@ export const request = (model: Model.Any, options: Options) => {
       of: rewrite.definition.of.aggregateName,
       delete: rewrite.definition.delete === true,
       input: shapeOf(rewrite.fields ?? {}),
+      fields: Object.fromEntries(
+        Object.entries(rewrite.fields ?? {})
+          .filter(([key]) => key !== "_tag")
+          .map(([key, schema]) => [key, scope.fields[key] ?? valuesOf(schema, scope)]),
+      ),
     })),
+    ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.solver === undefined ? {} : { solver: options.solver }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
