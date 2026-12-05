@@ -75,6 +75,8 @@ export * from "./RetrieveMemoryRecords.ts";
 export * from "./RetrieveMemoryRecordsHttp.ts";
 export * from "./Policy.ts";
 export * from "./PolicyEngine.ts";
+export * from "./Registry.ts";
+export * from "./RegistryRecord.ts";
 export * from "./Runtime.ts";
 export * from "./SaveBrowserSessionProfile.ts";
 export * from "./SaveBrowserSessionProfileHttp.ts";
