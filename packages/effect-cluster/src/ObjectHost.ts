@@ -62,6 +62,7 @@ import {
   RunnerHost,
   SOCKET_HEADER,
 } from "./Host.ts";
+import { LiveFrame, liveSocket } from "./internal/LiveSocket.ts";
 import { migrate, objectStorage, type Swept } from "./internal/ObjectStorage.ts";
 import type { PoolLayer } from "./Pool.ts";
 import type { Providers } from "./Providers.ts";
@@ -106,12 +107,7 @@ class Wake extends Schema.Class<Wake>("alchemy/Domain/Cluster/Wake")({
   }
 }
 
-/** What a live read's socket sends, crossing from the object to the caller that holds the socket. */
-export const LiveFrame = Schema.Union([
-  Schema.TaggedStruct("Frame", { text: Schema.String }),
-  Schema.TaggedStruct("Close", { code: Schema.Number, reason: Schema.String }),
-]);
-export type LiveFrame = typeof LiveFrame.Type;
+export { LIVE_BACKLOG_FRAMES, LiveFrame } from "./internal/LiveSocket.ts";
 
 /** The method a stub reaches a live read with, instead of a call. */
 export const LIVE_METHOD = "~live";
@@ -146,29 +142,6 @@ const LiveCall = Context.Reference<Queue.Queue<LiveFrame, Cause.Done> | undefine
 );
 
 /** A socket whose frames are the `Live` call's, kept by the instance while it is open. */
-const liveSocket = (
-  queue: Queue.Queue<LiveFrame, Cause.Done>,
-  open: Map<ObjectSocket, Queue.Queue<LiveFrame, Cause.Done>>,
-): ObjectSocket => {
-  let attachment: unknown = null;
-  const socket: ObjectSocket = {
-    send: (text) => Effect.asVoid(Queue.offer(queue, { _tag: "Frame", text })),
-    close: (code, reason) =>
-      Effect.gen(function* () {
-        open.delete(socket);
-        yield* Queue.offer(queue, { _tag: "Close", code, reason });
-        yield* Queue.end(queue);
-      }),
-    serializeAttachment: (value) => {
-      attachment = value === undefined ? null : structuredClone(value);
-    },
-    deserializeAttachment: <T>() =>
-      (attachment === null ? null : structuredClone(attachment)) as T | null,
-  };
-  open.set(socket, queue);
-  return socket;
-};
-
 const rpcs = [
   Rpc.make("Call", {
     // Arguments and results cross runners as JSON text, as fetch-RPC sends them.

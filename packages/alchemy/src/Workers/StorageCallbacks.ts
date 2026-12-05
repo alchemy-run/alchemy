@@ -1,4 +1,4 @@
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -63,7 +63,8 @@ const HOUR = 60 * 60 * 1000;
  * (Rivet, Effect Cluster, Domain's Durable Object hosts). Jobs are rows in the instance's storage; the alarm
  * is set for the soonest, and `fire` (the instance's alarm handler) runs the
  * due ones. A job whose handler dies is redelivered from 2 seconds doubling,
- * then hourly, and never dropped. Delivery is at least once.
+ * then hourly, and never dropped. A run cut off by an interrupt is no failed
+ * attempt: the job stays due. Delivery is at least once.
  *
  * Handlers run in Node processes here, not workerd, so `fire` keeps an
  * in-memory flag to run one pass at a time.
@@ -147,7 +148,14 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       // Not registered by this code: keep it for code that registers it.
       if (handler === undefined) continue;
       const exit = yield* Effect.exit(handler.run(job.payload));
-      if (exit._tag === "Failure" && alarm.storageFailed?.(exit.cause as Cause.Cause<never>)) {
+      // Cut off (the instance shutting down interrupts it) or refused by the
+      // storage: no failed attempt. The job stays as it was, due now, for
+      // the next pass, or the next instance, to run at once.
+      if (
+        exit._tag === "Failure" &&
+        (Cause.hasInterruptsOnly(exit.cause) ||
+          alarm.storageFailed?.(exit.cause as Cause.Cause<never>))
+      ) {
         return yield* Effect.failCause(exit.cause as Cause.Cause<never>);
       }
       const after = yield* storage.get<CallbackJob>(key);

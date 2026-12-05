@@ -270,6 +270,15 @@ export interface Push {
 }
 
 /**
+ * A frame as a client receives it: with the cursor it resumes from. A page
+ * of a longer push names its own; every other frame, the push's.
+ */
+export const withCursor = (message: Json, cursor: number): Json => {
+  const own = (message as { readonly cursor?: unknown }).cursor;
+  return { ...(message as object), cursor: typeof own === "number" ? own : cursor };
+};
+
+/**
  * Input to {@link AggregateKit.handle}.
  */
 export interface HandleInput {

@@ -111,6 +111,7 @@ import {
   type StoredEvent,
   storedDecisionReceipt,
   resultOfRow,
+  withCursor,
   resultRow,
   type StoredResult,
   type StoredResultRow,
@@ -760,7 +761,7 @@ const deliverPush = <R>(socket: ObjectSocket, key: string, push: Effect.Effect<P
         // Each frame carries the cursor a reconnecting client resumes from.
         const cursor = pushed.subscription.cursor;
         for (const message of pushed.messages) {
-          yield* socket.send(JSON.stringify({ ...(message as object), cursor }));
+          yield* socket.send(JSON.stringify(withCursor(message, cursor)));
         }
         if (pushed.done) return yield* socket.close(1000, "");
         yield* Effect.sync(() =>

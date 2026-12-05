@@ -90,6 +90,42 @@ export const liveFrame = (
     Effect.provide(Socket.layerWebSocketConstructorGlobal),
   );
 
+/**
+ * The frames an `events` live read receives, opened by hand at an Api's
+ * URL, until it has been sent `count` entries.
+ */
+export const liveFrames = (
+  api: string,
+  read: { readonly tag: string; readonly key: string; readonly cursor?: number },
+  count: number,
+) =>
+  Effect.gen(function* () {
+    const request = {
+      id: 1,
+      tag: read.tag,
+      payload: { key: read.key },
+      ...(read.cursor === undefined ? {} : { cursor: read.cursor }),
+    };
+    const socket = yield* Socket.makeWebSocket(
+      `${api.replace(/^http/, "ws")}?read=${encodeURIComponent(JSON.stringify(request))}`,
+    );
+    const pull = yield* Socket.readerString(socket);
+    const frames: Array<{
+      readonly _tag: string;
+      readonly cursor: number;
+      readonly values?: ReadonlyArray<{ readonly _tag?: string }>;
+    }> = [];
+    let entries = 0;
+    while (entries < count) {
+      const [text] = yield* pull;
+      if (text === undefined) continue;
+      const frame = JSON.parse(text) as (typeof frames)[number];
+      frames.push(frame);
+      entries += (frame.values ?? []).filter((value) => value._tag !== "CaughtUp").length;
+    }
+    return frames;
+  }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal));
+
 /** Inputs in the backlog case, each a second's work for one projection key. */
 const BACKLOG_INPUTS = 150;
 
@@ -254,6 +290,40 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
         expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(10).fill("Hidden"));
       }
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
+    options,
+  );
+
+  test(
+    "a live read's history arrives in pages, each with the cursor to resume from",
+    Effect.gen(function* () {
+      const id = fresh("pages");
+      const EVENTS = 250;
+      const { version } = yield* call<{ readonly version: number }>(`/import/${id}?n=${EVENTS}`);
+      expect(version).toBe(EVENTS);
+      const api = `${yield* url}/api`;
+      const frames = yield* liveFrames(api, { tag: "CounterTotal.events", key: id }, EVENTS).pipe(
+        Effect.timeout(within),
+      );
+      // No frame carries more than a page, and each names where its last entry leaves the read.
+      const chunks = frames.filter((frame) => frame._tag === "Chunk");
+      expect(chunks.length).toBeGreaterThanOrEqual(3);
+      for (const chunk of chunks) expect(chunk.values!.length).toBeLessThanOrEqual(100);
+      const cursors = chunks.map((chunk) => chunk.cursor);
+      expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
+      expect(cursors.at(-1)).toBe(EVENTS);
+      // A client cut off after a page resumes from its cursor, and is sent the rest once.
+      const from = chunks[0]!.cursor;
+      expect(from).toBeLessThan(EVENTS);
+      const rest = yield* liveFrames(
+        api,
+        { tag: "CounterTotal.events", key: id, cursor: from },
+        EVENTS - from,
+      ).pipe(Effect.timeout(within));
+      const sent = rest.flatMap((frame) =>
+        (frame.values ?? []).filter((value) => value._tag !== "CaughtUp"),
+      );
+      expect(sent).toHaveLength(EVENTS - from);
+    }),
     options,
   );
 
