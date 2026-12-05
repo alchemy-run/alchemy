@@ -1049,6 +1049,17 @@ interface PendingCall {
   expected: boolean;
 }
 
+/** Whether the running fiber is a `query` step's: a stubbed call there waits for a step that never starts. */
+const InQueryStep = Context.Reference<boolean>("alchemy/Domain/Story/InQueryStep", {
+  defaultValue: () => false,
+});
+
+/** A `query` step's handler called a stubbed system, which no later step can answer. */
+class StubbedCallInQuery extends Data.TaggedError("StubbedCallInQuery")<{
+  readonly system: string;
+  readonly call: string;
+}> {}
+
 interface ObservedCall {
   readonly system: string;
   readonly op: string;
@@ -1333,20 +1344,31 @@ const make = <
                       Object.keys(system.ops).map((op) => [
                         op,
                         (args: unknown) =>
-                          platform.control.suspended(
-                            Effect.gen(function* () {
-                              const deferred = yield* Deferred.make<unknown, unknown>();
-                              calls.push({
-                                system: system.systemName,
-                                op,
-                                args,
-                                deferred,
-                                tag: undefined,
-                                expected: false,
-                              });
-                              return yield* Deferred.await(deferred);
-                            }),
-                          ),
+                          Effect.gen(function* () {
+                            // A query step runs to its end before the next step starts.
+                            if (yield* InQueryStep) {
+                              return yield* Effect.die(
+                                new StubbedCallInQuery({
+                                  system: system.systemName,
+                                  call: `${system.systemName}.${op}(${show(args)})`,
+                                }),
+                              );
+                            }
+                            return yield* platform.control.suspended(
+                              Effect.gen(function* () {
+                                const deferred = yield* Deferred.make<unknown, unknown>();
+                                calls.push({
+                                  system: system.systemName,
+                                  op,
+                                  args,
+                                  deferred,
+                                  tag: undefined,
+                                  expected: false,
+                                });
+                                return yield* Deferred.await(deferred);
+                              }),
+                            );
+                          }),
                       ]),
                     ),
                   ),
@@ -1817,11 +1839,21 @@ const make = <
                 if (!host) return yield* fail(`${name} is not in the model's \`queries\``);
                 const exit = yield* host
                   .run(s.input, s.page ?? {})
-                  .pipe(Effect.provide(provided), Effect.exit);
+                  .pipe(
+                    Effect.provide(provided),
+                    Effect.provideService(InQueryStep, true),
+                    Effect.exit,
+                  );
                 if (Exit.isFailure(exit)) {
                   const error = Cause.findErrorOption(exit.cause);
                   if (Option.isNone(error)) {
-                    return yield* fail(`${name} died: ${String(Cause.squash(exit.cause))}`);
+                    const defect = Cause.squash(exit.cause);
+                    if (defect instanceof StubbedCallInQuery) {
+                      return yield* fail(
+                        `${name} calls ${defect.call}, which the story stubs. A query step runs to its end before the next step, so no step can answer the call: give ${defect.system} an adapter in the story's \`layer\` and assert the call with \`call\` and \`returned\``,
+                      );
+                    }
+                    return yield* fail(`${name} died: ${String(defect)}`);
                   }
                   const rejection = error.value as { readonly _tag: string };
                   if (s.expected !== undefined) {
@@ -2261,6 +2293,11 @@ const make = <
  * ```
  *
  * ### Queries
+ * A query step runs its handler to the end before the next step starts, so
+ * no step can answer a stubbed call the handler makes, and the step fails
+ * naming it. Give a system a query calls an adapter instead, and assert its
+ * calls with `call` and `returned`.
+ *
  * **Example:** Ask a query as a caller, and as one it refuses
  * ```typescript
  * Story.provide(CurrentActor, sam),
