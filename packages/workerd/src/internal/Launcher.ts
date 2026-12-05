@@ -57,8 +57,27 @@ const isPrivate = (address) => {
 // WORKERD_CLUSTER_NETWORK names the private network's IPv4 range instead,
 // and WORKERD_CLUSTER_FAMILY=IPv6 a network that is IPv6 only.
 // Without any of them, it is the machine's first private address.
+// Google Cloud's metadata server, which answers a Cloud Run instance too.
+const gcpMetadata = async (path) => {
+  const response = await fetch("http://metadata.google.internal/computeMetadata/v1/" + path, {
+    headers: { "Metadata-Flavor": "Google" },
+  });
+  if (!response.ok) throw new Error("The metadata server answered " + response.status + " for " + path);
+  return response.text();
+};
+
 const advertise = async () => {
   if (env.WORKERD_CLUSTER_ADVERTISE) return env.WORKERD_CLUSTER_ADVERTISE;
+  // A Cloud Run instance learns its address on the VPC network from the
+  // metadata server: its container doesn't see that interface.
+  if (env.WORKERD_CLUSTER_ADVERTISE_FROM === "gce-metadata") {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const own = await gcpMetadata("instance/network-interfaces/0/ip").catch(() => "");
+      if (own.trim()) return own.trim();
+      await sleep(1000);
+    }
+    throw new Error("The metadata server names no address for this instance");
+  }
   if (env.WORKERD_CLUSTER_DISCOVER) {
     for (let attempt = 0; attempt < 60; attempt++) {
       const mine = new Set(local().map((address) => address.address));
@@ -172,9 +191,11 @@ const serveInstanceRole = async () => {
 if (env.WORKERD_AWS_INSTANCE_ROLE === "1") await serveInstanceRole();
 
 const args = ["serve", "--experimental"];
+let nodeAddress;
 if (manifest.clustered) {
   if (env.WORKERD_CLUSTER_BUCKET_CREATE === "1") await createBucket();
   const address = await advertise();
+  nodeAddress = address;
   const host = address.includes(":") ? "[" + address + "]" : address;
   // An IPv6 private network (Fly, Railway) is listened on as IPv6.
   const any = address.includes(":") ? "[::]" : "0.0.0.0";
@@ -217,8 +238,48 @@ if (config.includes("@@WORKERD_ENV")) {
 }
 
 const child = spawn("workerd", args, { stdio: "inherit" });
+
+// A host with no load balancer that finds the nodes (Cloud Run) has each
+// node list itself: an object named by its address in a Cloud Storage
+// bucket, written again every few seconds while the node serves. Whatever
+// sends requests to the nodes reads the list and skips a stale entry.
+let unregister = async () => {};
+if (env.WORKERD_NODE_REGISTRY && nodeAddress) {
+  const slash = env.WORKERD_NODE_REGISTRY.indexOf("/");
+  const bucket = env.WORKERD_NODE_REGISTRY.slice(0, slash);
+  const object = encodeURIComponent(env.WORKERD_NODE_REGISTRY.slice(slash + 1) + "/" + nodeAddress);
+  const authorization = async () =>
+    "Bearer " + JSON.parse(await gcpMetadata("instance/service-accounts/default/token")).access_token;
+  let stopping = false;
+  const beat = async () => {
+    if (stopping) return;
+    // workerd answers here once it serves, and stops when told to stop.
+    const ready = await fetch("http://127.0.0.1:" + manifest.clusterPort + "/ready").catch(() => undefined);
+    if (!ready || !ready.ok) return;
+    const response = await fetch(
+      "https://storage.googleapis.com/upload/storage/v1/b/" + bucket + "/o?uploadType=media&name=" + object,
+      { method: "POST", headers: { authorization: await authorization(), "content-type": "text/plain" }, body: String(Date.now()) },
+    );
+    if (!response.ok) log("could not list this node: the registry answered " + response.status);
+  };
+  const timer = setInterval(() => beat().catch((error) => log("could not list this node: " + error)), 3000);
+  unregister = async () => {
+    stopping = true;
+    clearInterval(timer);
+    await fetch("https://storage.googleapis.com/storage/v1/b/" + bucket + "/o/" + object, {
+      method: "DELETE",
+      headers: { authorization: await authorization() },
+    }).catch(() => undefined);
+  };
+}
+
 // workerd hands its Durable Objects to its peers on SIGTERM; SIGINT stops
 // it at once, as a crash does. A supervisor that sends either means "stop".
-for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => child.kill("SIGTERM"));
+// The node leaves the list first, so no new request is sent to it.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    unregister().finally(() => child.kill("SIGTERM"));
+  });
+}
 child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 `;

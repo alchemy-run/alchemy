@@ -3,3 +3,4 @@
  */
 export * from "./GcsBucket.ts";
 export * from "./ComputeEnginePool.ts";
+export * from "./CloudRunPool.ts";

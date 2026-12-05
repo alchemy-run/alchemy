@@ -79,8 +79,8 @@ Effect workflows run on the [Durable Object engine](/workerd/workflows). There i
 
 ## Where a pool can run
 
-A pool needs its instances to reach each other on port 7000 at a private address. That rules out one platform the other providers support: **Cloud Run** gives no way to reach one particular instance of a service.
+A pool needs its instances to reach each other on port 7000 at a private address. A Cloud Run service can't give that, so the [Cloud Run pool](/workerd/gcp#cloud-run) runs its nodes as a worker pool, behind a front for each Worker.
 
 ## Rollouts
 
-workerd can publish a new configuration into the cluster's bucket for running instances to pick up. A pool doesn't use it: a configuration published that way can't read a value from the instance's environment, which is how a pool keeps secrets out of the node image. Each deploy builds a new image and replaces the instances with it.
+workerd can publish a Worker into the cluster's bucket as a named deployment, which every instance serves from its next start. A pool doesn't use it: a deployment can't read a value from the instance's environment, which is how a pool keeps secrets out of the node image, and the instances have to restart either way. Each deploy builds a new image and replaces the instances with it.

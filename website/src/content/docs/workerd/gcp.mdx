@@ -1,6 +1,6 @@
 ---
 title: GCP
-description: Run a workerd pool on Compute Engine — VMs behind a passthrough load balancer with one static address, the cluster's state in a Cloud Storage bucket the VMs reach as their service account.
+description: Run a workerd pool on Google Cloud — Compute Engine VMs behind a passthrough load balancer, or a Cloud Run worker pool with a public front per Worker, with the cluster's state in a Cloud Storage bucket the nodes reach as their service account.
 ---
 
 `WorkerdGCP.ComputeEnginePool` runs a pool as Compute Engine VMs. Each VM runs one workerd instance in Docker on Container-Optimized OS, behind a passthrough load balancer with one static address.
@@ -55,4 +55,31 @@ export const Default = WorkerdGCP.ComputeEnginePool("Default", {
 
 ## Cloud Run
 
-A workerd cluster can't run on Cloud Run. Each instance has to accept connections from the others on port 7000, and Cloud Run gives no way to reach one particular instance of a service.
+`WorkerdGCP.CloudRunPool` runs the nodes as a Cloud Run worker pool instead of VMs:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdGCP from "@alchemy.run/workerd/GCP";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdGCP.GcsBucket("State", { location: "us-central1" });
+
+export const Default = WorkerdGCP.CloudRunPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Each instance of the worker pool is one workerd instance on a VPC network of the pool's own, where the instances reach each other on port 7000. They sign in to the cluster's bucket as their service account, as the VMs do.
+
+### Where callers reach a Worker
+
+A worker pool has no public address, and its instances' addresses change with every rollout. So each instance lists its address in a small Cloud Storage bucket of the pool's own while it serves, and each Worker gets a **front**: a Cloud Run service that forwards requests to a listed instance over the network.
+
+A Worker's `url` is its front's `https://….run.app`, with TLS. A front holds no state and scales to zero when nothing calls the Worker.
+
+### Destroying the pool
+
+Cloud Run keeps the addresses it reserved in the pool's subnetwork for up to two hours after the worker pool and the fronts are deleted, and the subnetwork can't be deleted until it releases them. A destroy within that time removes everything else and fails on the subnetwork and its network. Run it again later to remove them.
+
+### What can't run there
+
+A Cloud Run *service* can't host the nodes: another instance has no way to reach one particular instance of a service, and a cluster needs that. The worker pool is what gives each instance an address on the network.
