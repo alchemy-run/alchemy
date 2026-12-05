@@ -138,6 +138,11 @@ export const simHost = (
     readonly inputGate?: boolean;
     /** Fail the puts it answers true for, inside or outside a transaction. */
     readonly failPut?: FailPut;
+    /**
+     * Each instance's storage, in place of the one in memory: a host's own,
+     * over a real database, behind the instance's input gate.
+     */
+    readonly storage?: (object: string, gate: InputGateShape) => DurableObjects.ObjectStorage;
   } = {},
 ) => {
   const disk = options.disk ?? { objects: new Map() };
@@ -150,11 +155,17 @@ export const simHost = (
     if (built === undefined) {
       const saved = disk.objects.get(id) ?? { data: new Map(), alarm: undefined, cls, name };
       disk.objects.set(id, saved);
-      const inputGate = options.inputGate ? Effect.runSync(makeInputGate) : undefined;
+      const inputGate =
+        options.inputGate || options.storage ? Effect.runSync(makeInputGate) : undefined;
       const asCall = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         inputGate === undefined ? effect : inputGate.call(effect);
       const stored = makeStorage(stats, saved.data, options.failPut);
-      const storage = inputGate === undefined ? stored : gatedStorage(stored, inputGate);
+      const storage =
+        options.storage !== undefined
+          ? options.storage(id, inputGate!)
+          : inputGate === undefined
+            ? stored
+            : gatedStorage(stored, inputGate);
       const gate = Semaphore.makeUnsafe(1);
       const scope = Scope.makeUnsafe();
       scopes.set(id, scope);
@@ -174,7 +185,7 @@ export const simHost = (
                   timer = undefined;
                   // Like Cloudflare's, the alarm stays until its handler returns: an object
                   // evicted while it runs gets it again.
-                  return callbacks.fire.pipe(
+                  return asCall(callbacks.fire).pipe(
                     Effect.tap(() =>
                       Effect.sync(() => {
                         if (saved.alarm === at) saved.alarm = undefined;
@@ -183,7 +194,16 @@ export const simHost = (
                   );
                 }),
               ),
-              Effect.forkIn(scope),
+              // A host's own storage is set inside its transaction: the alarm is an
+              // event of its own, as a host delivers it, and inherits none of that.
+              options.storage === undefined
+                ? Effect.forkIn(scope)
+                : (alarm) =>
+                    Effect.tap(
+                      // Started after `timer` is set below: a fiber run here starts at once.
+                      Effect.sync(() => Effect.runFork(Effect.andThen(Effect.yieldNow, alarm))),
+                      (forked) => Scope.addFinalizer(scope, Fiber.interrupt(forked)),
+                    ),
             );
             timer = { at, fiber };
             saved.alarm = at;
@@ -198,8 +218,14 @@ export const simHost = (
         return {
           state: {
             storage,
-            exclusive: (effect) => gate.withPermits(1)(effect),
+            // A host's own storage holds its transactions on the input gate, as the host does.
+            exclusive: (effect) =>
+              options.storage !== undefined
+                ? inputGate!.exclusive(effect)
+                : gate.withPermits(1)(effect),
             waitUntil: (effect) => Effect.asVoid(Effect.forkIn(effect, scope)),
+            // A host's own storage refuses a stale copy's writes, as that host says.
+            ...(options.storage === undefined ? {} : { drainsAlone: true }),
           } satisfies DurableObjects.ObjectStateShape,
           runtime: {
             Type: "Sim",

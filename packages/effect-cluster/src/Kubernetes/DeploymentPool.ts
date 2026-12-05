@@ -59,10 +59,10 @@ export interface DeploymentPoolOptions extends PoolSettings {
  * ```
  *
  * ### Sizing database connections
- * **Example:** At most 8 connections per runner
+ * **Example:** At most 4 connections per runner
  * ```typescript
- * // Each runner holds two pools to the database: Effect Cluster's own, and
- * // one its Domain models share. Each holds at most 4 connections.
+ * // Each runner holds one pool to the database, which Effect Cluster and
+ * // the storage of the runner's Domain models share.
  * export const Default = ClusterKubernetes.DeploymentPool("Default", {
  *   replicas: 2,
  *   databaseConnections: 4,
