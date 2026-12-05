@@ -7,6 +7,7 @@ import type * as Source from "@alchemy.run/formal-effect/Source";
 import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import type { Eval, Module, Node, Site, V } from "@alchemy.run/formal-effect/Value";
 import * as Value from "@alchemy.run/formal-effect/Value";
+import { isContextOf } from "alchemy/RequestContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -2713,6 +2714,9 @@ const searchWith = Effect.fn(function* (
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
     const calls: NonNullable<Plugin.Plugin["calls"]> = (value, [compensate], site) => {
+      // `Maintainer.context(name)`: what a policy starts a session as. A session
+      // told something changes nothing by itself, so the context is not followed.
+      if (isContextOf(value)) return Effect.succeed(Value.undef);
       // `Account.ref(id)`: the address of an instance, as a view's `keyOf` gives it.
       const addressed = aggs.find(
         (agg) => (agg.cls as unknown as { readonly ref?: unknown }).ref === value,

@@ -11,9 +11,9 @@ import {
 } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel } from "effect/ai";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -77,12 +77,19 @@ class Desk extends Domain.Model("Desk", {
   policies: [Handover],
 }) {}
 
-/** A Helper played by code: it closes its ticket, and says so. */
+/**
+ * A Helper played by code: it closes its ticket, and says so. Told
+ * `slowly`, it first shows `Closing` for a while.
+ */
 const HelperPlayed = AI.scripted(
   Helper,
   Effect.gen(function* () {
     const tickets = yield* Ticket;
-    return Effect.fn(function* ({ key }: AI.Turn) {
+    return Effect.fn(function* ({ key, text, say }: AI.Turn) {
+      if (text === "slowly") {
+        yield* say("Closing");
+        yield* Effect.sleep("2500 millis");
+      }
       yield* tickets.send(new CloseTicket({ ticketId: key, by: "helper" }));
       return "Closed.";
     }, Effect.orDie);
@@ -95,7 +102,7 @@ const HelperPlayed = AI.scripted(
  */
 const deskWith = <E, R>(helper: Layer.Layer<Helper, E, R>) => {
   const DeskLive = Desk.layer(HandoverLive).pipe(Layer.provide(InMemory));
-  const HelperHosted = AI.layerInMemory(helper.pipe(Layer.provide(DeskLive)));
+  const HelperHosted = AI.MemorySessions(helper.pipe(Layer.provide(DeskLive)));
   return DeskLive.pipe(Layer.provideMerge(HelperHosted));
 };
 
@@ -135,8 +142,89 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
       expect((yield* helper.get("t-2").history()).items).toHaveLength(2);
       expect((yield* helper.get("t-3").history()).items).toHaveLength(0);
       // Where each stands is read from outside it too.
-      expect(yield* helper.get("t-2").status).toEqual({ status: "idle", queued: [] });
+      // One answered, and says so; the other has had no turn.
+      expect(yield* helper.get("t-2").status).toEqual({
+        status: "idle",
+        queued: [],
+        stopReason: "end_turn",
+      });
       expect(yield* helper.get("t-3").status).toEqual({ status: "idle", queued: [] });
+    }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.live(
+    "a client follows a session's events from outside its instance, with what is in flight",
+    () =>
+      Effect.gen(function* () {
+        const helper = yield* Helper;
+        const session = helper.get("t-4");
+        let worked = false;
+        const following = yield* session.events().pipe(
+          Stream.takeUntil((event) => {
+            if (event.type !== "status") return false;
+            if (event.status === "working") worked = true;
+            return worked && event.status === "idle";
+          }),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.sleep("100 millis");
+        yield* Effect.forkChild(session.send("slowly"));
+
+        // Where it stands says what it has not stored yet, while it works.
+        const working = yield* session.status.pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("50 millis"),
+            until: (state) => state.live !== undefined,
+            times: 40,
+          }),
+        );
+        expect(working).toEqual({
+          status: "working",
+          queued: [],
+          live: { text: "Closing", tools: [] },
+        });
+        expect((yield* session.history()).items.map(({ item }) => item.type)).toEqual(["user"]);
+
+        expect(Array.from(yield* Fiber.join(following))).toEqual([
+          { type: "status", status: "idle", queued: [] },
+          // Nothing is in flight as the reader arrives: it is told so.
+          { type: "live", text: "", tools: [] },
+          { type: "item", seq: 1, item: { type: "user", text: "slowly" } },
+          { type: "live", text: "Closing", tools: [] },
+          { type: "status", status: "working", queued: [] },
+          // The answer is stored, then nothing is in flight, then it is idle.
+          { type: "item", seq: 2, item: { type: "assistant", text: "Closed.", toolCalls: [] } },
+          { type: "live", text: "", tools: [] },
+          { type: "status", status: "idle", queued: [], stopReason: "end_turn" },
+        ]);
+        expect(yield* session.status).toEqual({
+          status: "idle",
+          queued: [],
+          stopReason: "end_turn",
+        });
+
+        // Reading on from an item skips what came before it.
+        const after = yield* session.events({ after: 1 }).pipe(Stream.take(2), Stream.runCollect);
+        expect(Array.from(after)).toEqual([
+          { type: "status", status: "idle", queued: [], stopReason: "end_turn" },
+          { type: "item", seq: 2, item: { type: "assistant", text: "Closed.", toolCalls: [] } },
+        ]);
+      }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.effect("a session hosted in memory has no object to hold a socket", () =>
+    Effect.gen(function* () {
+      const helper = yield* Helper;
+      const response = yield* helper
+        .get("t-5")
+        .serve(
+          HttpServerRequest.fromWeb(
+            new Request("http://desk/sessions/t-5", { headers: { upgrade: "websocket" } }),
+          ),
+        )
+        .pipe(Effect.scoped);
+      expect(response.status).toBe(501);
     }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
   );
 
@@ -250,13 +338,5 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
           Effect.provideService(CapabilityGraph, graph),
         );
       }),
-  );
-
-  it.effect("a session's live events stay with its host: a client is told what to read", () =>
-    Effect.gen(function* () {
-      const helper = yield* Helper;
-      const exit = yield* Effect.exit(Stream.runDrain(helper.get("t-5").events()));
-      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain("history({ after })");
-    }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
   );
 });

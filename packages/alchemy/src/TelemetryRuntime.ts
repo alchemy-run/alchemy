@@ -1,8 +1,10 @@
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -119,7 +121,43 @@ const parseOtlpHeaders = (raw: string | undefined): Record<string, string> | und
 export interface ResolvedSignal {
   url: string;
   headers?: Record<string, string> | undefined;
+  /**
+   * Name of the {@link RequestSigner} that signs each export request, as
+   * registered with {@link registerSigner} in the running Function/Worker.
+   */
+  signer?: string | undefined;
 }
+
+/**
+ * Signs one export request after its url and headers are set, for
+ * destinations that authenticate each request (AWS SigV4) instead of with a
+ * fixed header.
+ */
+export type RequestSigner = (
+  request: HttpClientRequest.HttpClientRequest,
+) => Effect.Effect<HttpClientRequest.HttpClientRequest, unknown>;
+
+/**
+ * The signers registered in this process, by name. A signer closes over
+ * the running host's credentials, so it can't be bound at deploy like a
+ * header: the layer that names it registers it again when the
+ * Function/Worker starts.
+ */
+const signers = new Map<string, RequestSigner>();
+
+/**
+ * Register the {@link RequestSigner} a bound destination names in its
+ * `signer` field. Call it while the host's layers are built at runtime.
+ */
+export const registerSigner = (name: string, signer: RequestSigner): Effect.Effect<void> =>
+  Effect.sync(() => {
+    signers.set(name, signer);
+  });
+
+/** A bound destination names a signer that nothing registered at runtime. */
+export class TelemetrySignerNotRegistered extends Data.TaggedError("TelemetrySignerNotRegistered")<{
+  readonly signer: string;
+}> {}
 
 /**
  * One export destination in the bound list — the resolved form of one
@@ -207,15 +245,36 @@ const fanoutClient = (
         return Effect.gen(function* () {
           const results = yield* Effect.forEach(
             targets,
-            (target) =>
-              Effect.result(
-                base.execute(
-                  request.pipe(
-                    HttpClientRequest.setUrl(target.url),
-                    HttpClientRequest.setHeaders(target.headers ?? {}),
+            (target) => {
+              const outgoing = request.pipe(
+                HttpClientRequest.setUrl(target.url),
+                HttpClientRequest.setHeaders(target.headers ?? {}),
+              );
+              if (target.signer === undefined) {
+                return Effect.result(base.execute(outgoing));
+              }
+              const signer = signers.get(target.signer);
+              const signed =
+                signer === undefined
+                  ? Effect.fail(new TelemetrySignerNotRegistered({ signer: target.signer }))
+                  : signer(outgoing);
+              return Effect.result(
+                signed.pipe(
+                  // A request that can't be signed never leaves the host.
+                  Effect.mapError(
+                    (cause) =>
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.TransportError({
+                          request: outgoing,
+                          cause,
+                          description: "failed to sign the telemetry export request",
+                        }),
+                      }),
                   ),
+                  Effect.flatMap(base.execute),
                 ),
-              ),
+              );
+            },
             { concurrency: "unbounded" },
           );
           const healthy = results.find(

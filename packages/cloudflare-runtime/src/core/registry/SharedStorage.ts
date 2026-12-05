@@ -13,14 +13,17 @@
  * `workers-sdk/packages/miniflare/src/plugins/shared/index.ts`
  * `getStorageService`):
  *
- * - every runtime that binds shared storage registers as a candidate owner
- *   in the dev registry, and hosts every storage simulator, so it can take
- *   over when the owner stops;
- * - the oldest live candidate owns the directory;
+ * - each runtime layer that binds shared storage starts one storage host: a
+ *   workerd process of its own that hosts every storage simulator and
+ *   registers as a candidate owner in the dev registry. It lives as long as
+ *   the layer, so Workers starting, stopping and restarting never move
+ *   ownership and never drop another Worker's storage requests;
+ * - the oldest live candidate owns the directory, and another layer's host
+ *   takes over when the owning layer stops;
  * - storage bindings target the registry proxy's `ExternalStorage`
  *   entrypoint, which forwards to the simulator on the owner;
- * - runtimes hosting the simulators boot one at a time per directory, since
- *   workerd opens their `metadata.sqlite` files while it starts.
+ * - hosts boot one at a time per directory, since workerd opens the
+ *   simulators' `metadata.sqlite` files while it starts.
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -62,10 +65,22 @@ export class SharedStorage extends Plugin.Service<
       options?: RouteOptions,
     ) => Effect.Effect<WorkerdConfig.ServiceDesignator>;
     /**
-     * Whether this runtime is a candidate storage owner and so must host
-     * every storage simulator, bound or not. Final once binding hooks ran.
+     * Make this runtime its layer's storage host: it hosts every storage
+     * simulator and is a candidate owner of the storage directory. Must be
+     * called before binding hooks run.
      */
-    readonly hosting: Effect.Effect<boolean>;
+    readonly host: Effect.Effect<void>;
+    /**
+     * Whether this runtime reaches storage through an owner, so its layer
+     * must run a storage host. Final once binding hooks ran.
+     */
+    readonly routed: Effect.Effect<boolean>;
+    /**
+     * Whether this runtime must host a storage simulator: always on the
+     * storage host, and for a simulator it binds (`used`) when its storage
+     * is not shared. Final once binding hooks ran.
+     */
+    readonly hosts: (used: boolean) => Effect.Effect<boolean>;
   }
 >()("cloudflare-runtime/plugin/SharedStorage") {}
 
@@ -83,7 +98,8 @@ export const SharedStorageLive = Layer.effect(
     return SharedStorage.of(
       Effect.gen(function* () {
         const context = yield* PluginContext;
-        let hosting = false;
+        let routed = false;
+        let isHost = false;
         return {
           api: {
             route: (service, options) =>
@@ -101,16 +117,29 @@ export const SharedStorageLive = Layer.effect(
                     ),
                     Effect.tap(() =>
                       Effect.sync(() => {
-                        hosting = true;
+                        routed = true;
                       }),
                     ),
                     // No registry proxy in this runtime: storage stays local.
                     Effect.orElseSucceed(() => service),
                   ),
-            hosting: Effect.sync(() => hosting),
+            host:
+              scope === undefined
+                ? Effect.void
+                : context.get(RegistryProxy).pipe(
+                    Effect.flatMap((proxy) => proxy.api.hostStorage(scope)),
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        isHost = true;
+                      }),
+                    ),
+                    Effect.orElseSucceed(() => undefined),
+                  ),
+            routed: Effect.sync(() => routed),
+            hosts: (used) => Effect.sync(() => isHost || (used && !routed)),
           },
           defer: Effect.sync(() =>
-            hosting && scope !== undefined ? { startupLocks: [scope] } : {},
+            isHost && scope !== undefined ? { startupLocks: [scope] } : {},
           ),
         };
       }),
@@ -135,12 +164,13 @@ export const route = (
   );
 
 /**
- * Whether the current runtime hosts every storage simulator as a candidate
- * owner (see {@link SharedStorage}). Use from a plugin's `defer`.
+ * Whether the current runtime must host a storage simulator it binds when
+ * `used` (see {@link SharedStorage}). Use from a plugin's `defer`.
  */
-export const hosting: Effect.Effect<boolean, never, PluginContext> = PluginContext.use((context) =>
-  context.get(SharedStorage).pipe(
-    Effect.flatMap((plugin) => plugin.api.hosting),
-    Effect.orElseSucceed(() => false),
-  ),
-);
+export const hosts = (used: boolean): Effect.Effect<boolean, never, PluginContext> =>
+  PluginContext.use((context) =>
+    context.get(SharedStorage).pipe(
+      Effect.flatMap((plugin) => plugin.api.hosts(used)),
+      Effect.orElseSucceed(() => used),
+    ),
+  );

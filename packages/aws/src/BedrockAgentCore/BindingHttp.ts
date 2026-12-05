@@ -4,6 +4,7 @@ import * as AWSBindings from "../AWSBindings.ts";
 import type { BrowserCustom } from "./BrowserCustom.ts";
 import type { CodeInterpreter } from "./CodeInterpreter.ts";
 import type { Memory } from "./Memory.ts";
+import type { PaymentManager } from "./PaymentManager.ts";
 import type { Runtime } from "./Runtime.ts";
 
 /**
@@ -14,7 +15,7 @@ import type { Runtime } from "./Runtime.ts";
  * the builder below. Everything except the operation, the IAM action list,
  * the injected identifier, and the granted ARNs is boilerplate: the runtime
  * callable injects the bound resource's identifier (memory id, code
- * interpreter id, browser id, or agent runtime ARN) as `requestKey`, and the
+ * interpreter id, browser id, agent runtime ARN, or payment manager ARN) as `requestKey`, and the
  * deploy-time half grants `actions` on `arns`.
  *
  * Genuinely-different bindings (custom request shaping like the
@@ -23,7 +24,7 @@ import type { Runtime } from "./Runtime.ts";
  */
 
 /** The AgentCore resources data-plane bindings can scope to. */
-export type AgentCoreBindable = Memory | CodeInterpreter | BrowserCustom | Runtime;
+export type AgentCoreBindable = Memory | CodeInterpreter | BrowserCustom | Runtime | PaymentManager;
 
 /**
  * Build the impl Effect for a single-operation AgentCore data-plane binding.

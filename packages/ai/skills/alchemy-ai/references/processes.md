@@ -21,6 +21,23 @@ A mention can be a tool, a coding tool, an MCP server, `AI.CodeMode(...)`, a mod
 
 More: [Declare a process](https://alchemy.run/ai/processes#declare-a-process), [Mention a tool](https://alchemy.run/ai/processes#mention-a-tool).
 
+## Let the sandbox use a binding
+
+Mention a binding to let the session's sandbox use it with its own programs. The model runs `git` on the repository's GitHub URL; the token stays in a gateway.
+
+```typescript
+export class Engineer extends AI.Process<Engineer>()("Engineer", {
+  description: "Fix an issue and push a branch.",
+})`
+  Fix the issue with ${AI.CodingTools}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+` {}
+```
+
+Provide `GitHub.PushRepositoryHttp` over a `SandboxGateway` Layer, and an `AI.Sandboxes` Layer.
+
+More: [Mention a binding](https://alchemy.run/ai/processes#mention-a-binding), [An agent's sandbox](https://alchemy.run/ai/sandbox-gateway#an-agents-sandbox).
+
 ## Sessions
 
 A process has no inputs: a session is told what to do in its messages. `get` reaches one by a key you choose, and its first message makes it.
@@ -100,6 +117,6 @@ export const TriageLive = Triage.toLayer({
 `;
 ```
 
-A tagged process that mentions Domain commands behind a middleware lists what its sessions act as: `{ as: [CurrentActor] }`.
+A tagged process whose prose mentions a tool, command or model behind middleware that provides a request context lists what its sessions act as: `{ as: [CurrentActor] }`. `toLayer` rejects prose that needs more.
 
 More: [Separate the name from the prose](https://alchemy.run/ai/processes#separate-the-name-from-the-prose).

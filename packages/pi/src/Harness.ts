@@ -1,13 +1,15 @@
 import { CodeModeConvention, isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import type { JsonSchema } from "@alchemy.run/ai/Declarations";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import {
   isMcpServer,
   type AnyMcpServer,
   type McpServerClass,
   type McpServerService,
 } from "@alchemy.run/ai/McpServer";
+import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { grantedEnv, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -16,6 +18,7 @@ import {
   defineDoc,
   GenerationTask,
   hook,
+  ProviderDoc,
   section,
   ToolTask,
   type Extension as PiExtension,
@@ -59,7 +62,7 @@ import { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import type { AnyExtension, ExtensionImpl, ExtensionRequirements } from "./Extension.ts";
 import { mcpExtensionName, mcpRegistrations, mcpToolName } from "./internal/mcp.ts";
 import { fromPi, messageOf } from "./internal/promise.ts";
-import { makeProvider } from "./internal/provider.ts";
+import { makeProvider, type RoundModel } from "./internal/provider.ts";
 import { makeEnvFor, sandboxKey } from "./Sandbox.ts";
 import { Storage } from "./Storage.ts";
 import {
@@ -115,6 +118,22 @@ export interface HarnessOptions<
   readonly extensions?: Extensions;
   /** Pi's run policy: retries, compaction, tool execution, queue modes. */
   readonly settings?: Omit<HarnessSettings, "extensions">;
+  /**
+   * What the session of each conversation acts as, by conversation id: what
+   * a model's middleware is answered with on each round.
+   *
+   * @internal
+   */
+  readonly acting?: (
+    conversationId: string,
+  ) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
+   * What the sandboxes of conversations are given, by the start of the
+   * conversation's name. `Pi.HarnessLive` sets it from the bindings each
+   * process mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
 
 /** What a conversation enables: a tool, an MCP server, or a code mode group of them. */
@@ -313,6 +332,8 @@ export interface Harness {
     RuntimeContext
   >;
   readonly usage: Effect.Effect<unknown, PiError, RuntimeContext>;
+  /** The tokens of context the model named `model` takes. `undefined` for one the harness does not list. */
+  readonly contextWindow: (model: string) => number | undefined;
   readonly inspect: Effect.Effect<HarnessInspection, PiError, RuntimeContext>;
   /** Resolve once no conversation has work in progress. */
   readonly waitForIdle: Effect.Effect<void, PiError, RuntimeContext>;
@@ -512,6 +533,20 @@ export const Harness = <
     );
     const sandboxes = sandbox;
     const envFor = sandboxes === undefined ? undefined : makeEnvFor(sandboxes);
+    /**
+     * What a conversation's commands run with: what the bindings its process
+     * mentions give a sandbox. Pi asks for the environment before each tool
+     * call, so this is read again for each one.
+     */
+    const shellEnvOf = Effect.fn(function* (conversationId: number | string) {
+      const all = options.grants ?? [];
+      if (all.length === 0) return undefined;
+      // A conversation is its process's session, by name.
+      const harness = yield* Effect.promise(() => opened!);
+      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+      const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+      return name === undefined ? undefined : yield* grantedEnv(grantsOf(all, name), undefined);
+    });
     const captured = yield* Effect.context<never>();
 
     let opened: Promise<PiHarness> | undefined;
@@ -554,13 +589,34 @@ export const Harness = <
         const base = Context.merge(captured, call).pipe(
           Context.omit(Scope.Scope),
         ) as Context.Context<RuntimeContext>;
-        const runModel = <A, E>(effect: Effect.Effect<A, E>, signal: AbortSignal | undefined) =>
-          Effect.runPromiseExitWith(base)(effect, signal ? { signal } : undefined);
+        const runModel = <A, E>(
+          effect: Effect.Effect<A, E, RuntimeContext>,
+          signal: AbortSignal | undefined,
+        ) => Effect.runPromiseExitWith(base)(effect, signal ? { signal } : undefined);
         const runTool: RunTool = (effect, services, signal) =>
           Effect.runPromiseExitWith(Context.merge(base, services) as Context.Context<any>)(
             Effect.scoped(effect),
             signal ? { signal } : undefined,
           ) as never;
+
+        // Pi names each conversation's model requests by a provider session
+        // id of its own; a round finds its session through it.
+        const conversationsBySession = new Map<string, string>();
+        const guardsRounds = models.some(({ model }) => model.middleware.length > 0);
+        const roundOf =
+          (service: ModelService): RoundModel =>
+          (sessionId) =>
+          <A, E>(effect: Effect.Effect<A, E>) => {
+            const conversation =
+              sessionId === undefined ? undefined : conversationsBySession.get(sessionId);
+            const acting = options.acting;
+            return Effect.flatMap(
+              conversation === undefined || acting === undefined
+                ? Effect.succeed(undefined)
+                : Effect.orDie(acting(conversation)),
+              (as) => service.round(as)(effect),
+            );
+          };
 
         // Each model's Layer is built once per instance, with the instance's
         // runtime context. Its scope is never closed: workerd has no
@@ -581,6 +637,7 @@ export const Harness = <
                 Context.get(built, LanguageModel.LanguageModel),
                 runModel,
                 languageModel.options,
+                model.middleware.length > 0 ? roundOf(languageModel) : undefined,
               ),
             );
           }
@@ -599,6 +656,22 @@ export const Harness = <
             ...compile(entry),
             ...callersOf("tools", entry.tool.toolName),
           })),
+          // Before each request, note which conversation its provider session id is.
+          ...(guardsRounds
+            ? {
+                hooks: [
+                  hook(GenerationTask, {
+                    beforeRequest: async (_request, api, context) => {
+                      const doc = await api.snapshot(ProviderDoc, api.conversationId, context);
+                      if (doc !== undefined) {
+                        conversationsBySession.set(doc.sessionId, String(api.conversationId));
+                      }
+                      return undefined;
+                    },
+                  }),
+                ],
+              }
+            : {}),
         };
         const piExtensions: PiExtension[] = extensions.map(({ extension, impl, tools }) => {
           const sections: PromptSection[] = [
@@ -776,9 +849,9 @@ export const Harness = <
                       : {
                           env: (target) =>
                             Effect.runPromiseWith(base)(
-                              envFor({ ...target, instanceId: storage.id }).pipe(
-                                Effect.catch((error) => Effect.die(new Error(error.message))),
-                              ),
+                              Effect.flatMap(shellEnvOf(target.conversationId), (shellEnv) =>
+                                envFor({ ...target, instanceId: storage.id }, shellEnv),
+                              ).pipe(Effect.catch((error) => Effect.die(new Error(error.message)))),
                             ),
                         }),
                     // With `onWake`, Pi arms no timers of its own: the
@@ -1238,6 +1311,12 @@ export const Harness = <
         ),
       ),
       usage: Effect.flatMap(open, (harness) => fromPi((context) => harness.usage(context))),
+      contextWindow: (name) => {
+        const listed = models.find(({ model }) => model.modelName === name);
+        return listed === undefined
+          ? undefined
+          : (listed.languageModel.options.contextWindow ?? 128_000);
+      },
       inspect: Effect.flatMap(open, (harness) => fromPi((context) => harness.inspect(context))),
       waitForIdle: Effect.flatMap(open, (harness) =>
         fromPi((context) => harness.waitForIdle(context)),
