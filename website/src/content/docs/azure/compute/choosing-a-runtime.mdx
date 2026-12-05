@@ -1,6 +1,6 @@
 ---
 title: Choosing a runtime
-description: How Azure Functions, Container Apps, Container Apps jobs, AKS and virtual machines differ in how they run your code, scale and cost, and how to choose one for each part of an app.
+description: How Azure Functions, App Service, Container Apps, Container Instances, AKS and virtual machines differ in how they run your code, scale and cost, and how to choose one for each part of an app.
 ---
 
 import DAG from "../../../../components/DAG.astro";
@@ -14,17 +14,19 @@ Azure gives you several places to run code. They differ in one main way: how muc
   platform="Azure"
   columns={[
     { label: "Functions", type: "Flex Consumption" },
+    { label: "App Service", type: "a plan" },
     { label: "Container Apps", type: "apps and jobs" },
+    { label: "Container Instances", type: "a group" },
     { label: "AKS", type: "Kubernetes" },
     { label: "VM", type: "a machine" },
   ]}
   rows={[
-    { label: "your program", you: [true, true, true, true] },
-    { label: "scaling", you: [false, true, true, true] },
-    { label: "image & runtime", you: [false, true, true, true] },
-    { label: "orchestration", you: [false, false, true, true] },
-    { label: "OS & patching", you: [false, false, false, true] },
-    { label: "hardware", you: [false, false, false, false] },
+    { label: "your program", you: [true, true, true, true, true, true] },
+    { label: "scaling", you: [false, true, true, true, true, true] },
+    { label: "image & runtime", you: [false, false, true, true, true, true] },
+    { label: "orchestration", you: [false, false, false, false, true, true] },
+    { label: "OS & patching", you: [false, false, false, false, false, true] },
+    { label: "hardware", you: [false, false, false, false, false, false] },
   ]}
   caption="From left to right, Azure manages less and you decide more."
 />
@@ -54,7 +56,7 @@ export default class Api extends Azure.Functions.Function<Api>()(
 ) {}
 ```
 
-The same Effect, with its bindings and its `fetch`, runs as a Container App, on AKS or on a VM. Moving part of an app from one runtime to another changes its declaration, not its code.
+The same Effect, with its bindings and its `fetch`, runs as a Web App, a Container App, a container group, on AKS or on a VM. Moving part of an app from one runtime to another changes its declaration, not its code.
 
 ## Azure Functions: scale to zero
 
@@ -79,6 +81,31 @@ Choose it for APIs, event handlers and scheduled work.
   ]}
   legend={[{ tone: "accent", label: "request" }, { tone: "warn", label: "cold start" }]}
   caption="An instance serves requests side by side. Azure adds an instance when load rises, with a cold start, and removes instances when it falls."
+/>
+
+## App Service: an always-on server
+
+An [App Service](/azure/compute/app-service) Web App runs your program on
+a plan: workers of one size that you pay for by the hour. With `alwaysOn`
+the app never idles out, so there are no cold starts, and it can run
+loops beside `fetch`. You scale by resizing the plan or adding workers.
+
+Choose it for steady traffic, servers that keep state in memory, and teams
+that want a fixed monthly cost.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "w1", label: "worker 1" },
+    { id: "w2", label: "worker 2" },
+  ]}
+  bars={[
+    { lane: "w1", start: 0, end: 10, label: "running · always on", tone: "muted" },
+    { lane: "w1", start: 1, end: 3.6, label: "request" },
+    { lane: "w2", start: 0, end: 10, label: "running · always on", tone: "muted" },
+    { lane: "w2", start: 5, end: 7.6, label: "request" },
+  ]}
+  caption="Every worker of the plan runs the app all the time. Requests are served without a cold start, and you pay for the workers whether they're busy or not."
 />
 
 ## Container Apps: containers without a cluster
@@ -120,6 +147,25 @@ Choose it for batch work, scheduled reports and queue workers that drain and sto
     { lane: "job", start: 6, end: 8.4, label: "execution" },
   ]}
   caption="Each execution runs the container to completion. Between executions nothing runs and nothing is billed."
+/>
+
+## Container Instances: one container group
+
+[Container Instances](/azure/compute/container-instances) runs a
+container group, your program plus any sidecars, on one host with one
+address. There's nothing to create first and you pay per second while it
+runs, but it doesn't scale: it's the containers you list.
+
+Choose it for a single long-running service, a sidecar pattern, or a
+one-off task with `restartPolicy: "Never"`.
+
+<Tree
+  nodes={[
+    { id: "g", label: "Api", type: "container group", areas: ["p s"], phoneAreas: ["p", "s"], colGap: 2 },
+    { id: "p", label: "Api", type: "your program", parent: "g", tone: "accent" },
+    { id: "s", label: "cache", type: "sidecar", parent: "g" },
+  ]}
+  caption="A container group holds the containers you list, side by side on one host. They share a network, so the program reaches its sidecar on localhost."
 />
 
 ## AKS: Kubernetes
