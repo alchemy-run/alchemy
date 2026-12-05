@@ -44,6 +44,7 @@
     "./AppIntegrations": "./src/AppIntegrations/index.ts",
     "./ApplicationAutoScaling": "./src/ApplicationAutoScaling/index.ts",
     "./ApplicationSignals": "./src/ApplicationSignals/index.ts",
+    "./AppMonetization": "./src/AppMonetization/index.ts",
     "./AppRegistry": "./src/AppRegistry/index.ts",
     "./AppRunner": "./src/AppRunner/index.ts",
     "./AppSync": "./src/AppSync/index.ts",
@@ -332,6 +333,11 @@
         "types": "./lib/ApplicationSignals/index.d.ts",
         "bun": "./src/ApplicationSignals/index.ts",
         "default": "./lib/ApplicationSignals/index.js"
+      },
+      "./AppMonetization": {
+        "types": "./lib/AppMonetization/index.d.ts",
+        "bun": "./src/AppMonetization/index.ts",
+        "default": "./lib/AppMonetization/index.js"
       },
       "./AppRegistry": {
         "types": "./lib/AppRegistry/index.d.ts",

@@ -35,6 +35,7 @@ import * as AppFlow from "./AppFlow/index.ts";
 import * as AppIntegrations from "./AppIntegrations/index.ts";
 import * as ApplicationAutoScaling from "./ApplicationAutoScaling/index.ts";
 import * as ApplicationSignals from "./ApplicationSignals/index.ts";
+import * as AppMonetization from "./AppMonetization/index.ts";
 import * as AppRegistry from "./AppRegistry/index.ts";
 import * as AppRunner from "./AppRunner/index.ts";
 import * as AppSync from "./AppSync/index.ts";
@@ -335,6 +336,10 @@ export const providers = () =>
         AppIntegrations.Application,
         AppIntegrations.DataIntegration,
         AppIntegrations.EventIntegration,
+        AppMonetization.App,
+        AppMonetization.Metric,
+        AppMonetization.Offering,
+        AppMonetization.Plan,
         ApplicationAutoScaling.ScalableTarget,
         ApplicationAutoScaling.ScalingPolicy,
         ApplicationAutoScaling.ScheduledAction,
@@ -1075,6 +1080,10 @@ export const providers = () =>
           flociDual(AppIntegrations.EventIntegration, () =>
             AppIntegrations.EventIntegrationProvider(),
           ),
+          flociDual(AppMonetization.App, () => AppMonetization.AppProvider()),
+          flociDual(AppMonetization.Metric, () => AppMonetization.MetricProvider()),
+          flociDual(AppMonetization.Offering, () => AppMonetization.OfferingProvider()),
+          flociDual(AppMonetization.Plan, () => AppMonetization.PlanProvider()),
           flociDual(B2BI.Capability, () => B2BI.CapabilityProvider()),
           flociDual(B2BI.Partnership, () => B2BI.PartnershipProvider()),
           flociDual(B2BI.Profile, () => B2BI.ProfileProvider()),

@@ -21,6 +21,7 @@ export * as ApiGatewayV2 from "./ApiGatewayV2/index.ts";
 export * as AppConfig from "./AppConfig/index.ts";
 export * as AppFlow from "./AppFlow/index.ts";
 export * as AppIntegrations from "./AppIntegrations/index.ts";
+export * as AppMonetization from "./AppMonetization/index.ts";
 export * as ApplicationAutoScaling from "./ApplicationAutoScaling/index.ts";
 export * as ApplicationSignals from "./ApplicationSignals/index.ts";
 export * as AppRegistry from "./AppRegistry/index.ts";
