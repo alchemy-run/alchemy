@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import type * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { WorkflowEngine } from "effect/workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 import * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import * as CatchUp from "./CatchUp.ts";
