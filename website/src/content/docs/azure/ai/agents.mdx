@@ -18,7 +18,7 @@ Foundry **project** inside an Azure AI services account.
     { id: "progress", label: "in_progress", type: "calling the model", col: 1, row: 0, tone: "accent" },
     { id: "done", label: "completed", type: "reply on the thread", col: 2, row: 0, end: true },
     { id: "action", label: "requires_action", type: "your tool", col: 1, row: 1, tone: "warn" },
-    { id: "failed", label: "failed", col: 2, row: 1, end: true, tone: "danger" },
+    { id: "failed", label: "failed", col: 0, row: 1, end: true, tone: "danger" },
   ]}
   transitions={[
     { from: "queued", to: "progress", label: "picked up" },

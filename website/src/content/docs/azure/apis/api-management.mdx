@@ -18,10 +18,9 @@ limits, header rewrites and caching. A **product** bundles APIs, and a
   colGap={3}
   nodes={[
     { id: "client", label: "partner app", type: "caller · subscription key", icon: "circle-user-round" },
-    { id: "apim", label: "Gateway", type: "API Management service", icon: "braces", areas: ["product sub"], phoneAreas: ["product", "sub"], colGap: 2 },
+    { id: "apim", label: "Gateway", type: "API Management service", icon: "braces", areas: ["product"] },
     { id: "product", label: "Starter", type: "product", parent: "apim", icon: "package", dashed: true },
     { id: "api", label: "orders", type: "API · /orders", parent: "product", tone: "accent", icon: "route" },
-    { id: "sub", label: "Partner", type: "subscription · keys", parent: "apim", icon: "key-round" },
     { id: "backend", label: "Orders", type: "Azure Function", icon: "square-function" },
   ]}
   links={[

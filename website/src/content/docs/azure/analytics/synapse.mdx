@@ -14,9 +14,9 @@ with a serverless SQL endpoint, and you add **dedicated SQL pools** (a
 data warehouse) and **Spark pools** for heavier work.
 
 <Tree
-  areas={["etl lake", "ws lake"]}
-  phoneAreas={["etl", "lake", "ws"]}
-  colGap={4}
+  areas={["etl ws", "lake lake"]}
+  phoneAreas={["etl ws", "lake lake"]}
+  colGap={2}
   nodes={[
     { id: "etl", label: "Etl", type: "Data Factory", icon: "workflow", areas: ["pipeline"] },
     { id: "pipeline", label: "nightly", type: "pipeline · Copy", parent: "etl", tone: "accent", icon: "list-checks" },
@@ -27,8 +27,8 @@ data warehouse) and **Spark pools** for heavier work.
     { id: "spark", label: "Spark", type: "Spark pool", parent: "ws", icon: "zap" },
   ]}
   links={[
-    { from: "pipeline", to: "fs", label: "copies into" },
-    { from: "ws", to: "fs", label: "reads" },
+    { from: "etl", to: "lake", label: "copies into" },
+    { from: "ws", to: "lake", label: "reads" },
   ]}
   caption="Data Factory copies data into the lake every night, and Synapse queries it there: serverless SQL with no pool, or a dedicated pool and Spark for heavier work."
 />
