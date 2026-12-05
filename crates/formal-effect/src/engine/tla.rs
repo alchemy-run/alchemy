@@ -1266,7 +1266,7 @@ impl Engine for Tla {
             asked.push((format!("R{at}"), place_of(*at)));
         }
         for (at, check) in model.checks.iter().enumerate() {
-            if check.transition || check.helper {
+            if check.transition || check.helper || check.eventual {
                 continue;
             }
             let Some(one) = held.iter().find(|one| one.aggregate.name == check.of) else {

@@ -279,6 +279,9 @@ pub struct Check {
     /// Nobody declared it: it is a rule tried because it would carry another, kept only
     /// where a proof shows it. Only a proof looks at it, and no report names it.
     pub helper: bool,
+    /// What it is lifted from holds in the end: where nothing is left to react, and nothing
+    /// is scheduled either.
+    pub eventual: bool,
 }
 
 pub struct Relation {
@@ -770,6 +773,7 @@ impl Model {
                             rule: rule.clone(),
                             lifted: None,
                             helper: false,
+                            eventual: false,
                         });
                     }
                 }
@@ -895,6 +899,7 @@ impl Model {
                         rule: rule.clone(),
                         lifted: None,
                         helper: false,
+                        eventual: false,
                     });
                 }
             }
@@ -1160,6 +1165,23 @@ impl Model {
                     rule: of_state,
                     lifted: Some(at),
                     helper: false,
+                    eventual: false,
+                });
+            }
+        }
+        // What holds in the end, said of every instance's state, is lifted the same way: its
+        // place is past the rules that hold wherever nothing is left to react.
+        for (at, (name, rule)) in eventually.iter().enumerate() {
+            let known: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();
+            if let Some((aggregate, of_state)) = crate::reads::of_each(&program.names, rule, &known) {
+                checks.push(Check {
+                    name: name.clone(),
+                    of: aggregate,
+                    transition: false,
+                    rule: of_state,
+                    lifted: Some(rules.len() + at),
+                    helper: false,
+                    eventual: true,
                 });
             }
         }
@@ -1230,6 +1252,7 @@ impl Model {
                         })),
                         lifted: None,
                         helper: true,
+                        eventual: false,
                     });
                 }
             }

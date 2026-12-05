@@ -57,11 +57,17 @@ it.effect(
       expect(report.complete).toBe(true);
       expect(report.states).toBeGreaterThan(10_000);
       expect(report.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
-        ["TransfersLoseNoMoney", "invariant", "checked"],
-        ["NoTransferLeftPending", "invariant", "checked"],
+        // What the accounts were debited is what they were credited, refunded or left
+        // stranded: proved of everything one transfer's saga sends, wherever each command
+        // lands, through what undoes its debit and what it records at its end.
+        ["TransfersLoseNoMoney", "invariant", "proved"],
+        // The saga waits while a transfer awaits approval, goes on when it is approved, and
+        // completes it or fails it: proved of every kind of state a transfer can be in.
+        ["NoTransferLeftPending", "invariant", "proved"],
         // A row for each deposit, whatever else lands: proved of every command, decision and rewrite.
         ["LedgerIsGivenEveryDeposit", "invariant", "proved"],
-        ["EveryTransferEnds", "eventually", "checked"],
+        // And one nobody approves is expired by the command its deadline schedules.
+        ["EveryTransferEnds", "eventually", "proved"],
         ["AnAccountHoldsMoney", "sometimes", "reached"],
         // Everything an aggregate, a decision or a relation of the bank declares is proved,
         // of every state, every command and every caller: its commands, its decision and

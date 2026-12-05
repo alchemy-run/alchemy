@@ -36,6 +36,7 @@ import { Levers, LeversApi } from "./fixtures/Lever.model.ts";
 import { Mall, MallApi } from "./fixtures/Mall.model.ts";
 import { Meters, MetersApi } from "./fixtures/Meter.model.ts";
 import { Redo, RedoApi } from "./fixtures/Redo.model.ts";
+import * as Remits from "./fixtures/Remit.model.ts";
 import { Rush, RushApi } from "./fixtures/Rush.model.ts";
 import { Generous, Mirrored, MirroredApi, Safe, SafeApi } from "./fixtures/Safe.model.ts";
 import { Scale, ScaleApi } from "./fixtures/Scale.model.ts";
@@ -1122,6 +1123,84 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       const stalled = yield* reacting(Stalled, StalledApi);
       expect(standings(stalled)).toEqual({ NoErrandLeftAsked: "broken" });
       expect(steps(stalled, "NoErrandLeftAsked")).toEqual(["AskErrand", "↳ Shirker"]);
+    }),
+  120_000,
+);
+
+it.effect(
+  "what a saga's whole run adds up, and what it leaves once it has waited, is proved",
+  () =>
+    Effect.gen(function* () {
+      const remit = (
+        model: Model.Any,
+        api: Api.Any,
+        depth: number,
+        ids: ReadonlyArray<string> = ["a"],
+      ) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Remit.model.ts", import.meta.url),
+          apis: [api],
+          depth,
+          scope: { ids, numbers: [1], fields: { id: ids, hold: [true, false] } },
+        });
+      // A saga draws from one pocket and pays into another, and pays back what it drew
+      // where the pay is refused. No one command keeps what was drawn equal to what was
+      // given: everything one run sends does, wherever each command lands, and so does
+      // what it has sent where it waits. And no remittance is left moving: its run waits
+      // while it is held, goes on when it is released, and settles it or fails it. A held
+      // one ends too, by the command a policy schedules.
+      const kept = yield* remit(Remits.Remit, Remits.RemitApi, 1);
+      expect(kept.unread ?? []).toEqual([]);
+      expect(standings(kept)).toEqual({
+        NothingIsLost: "proved",
+        NoRemittanceLeftMoving: "proved",
+        EveryRemittanceEnds: "proved",
+      });
+      // A caller who can draw by hand, a run that pays nothing back, and a run that draws
+      // before it waits: none is proved, though one command finds nothing wrong, and a
+      // longer search finds each.
+      for (const [model, api] of [
+        [Remits.Bare, Remits.BareApi],
+        [Remits.Leaky, Remits.LeakyApi],
+        [Remits.Stuck, Remits.StuckApi],
+      ] as const) {
+        expect(standings(yield* remit(model, api, 1))).toEqual({ NothingIsLost: "checked" });
+      }
+      const bare = yield* remit(Remits.Bare, Remits.BareApi, 3);
+      expect(steps(bare, "NothingIsLost")).toEqual(["OpenPocket", "FillPocket", "Draw"]);
+      const stuck = yield* remit(Remits.Stuck, Remits.StuckApi, 3);
+      expect(standings(stuck)).toEqual({ NothingIsLost: "broken" });
+      const leaky = yield* remit(Remits.Leaky, Remits.LeakyApi, 3, ["a", "b"]);
+      expect(standings(leaky)).toEqual({ NothingIsLost: "broken" });
+      // A run that fails and tells nobody still loses no money, and leaves its remittance
+      // moving.
+      expect(standings(yield* remit(Remits.Forgetful, Remits.ForgetfulApi, 1))).toEqual({
+        NothingIsLost: "proved",
+        NoRemittanceLeftMoving: "broken",
+      });
+      // A remittance set moving again once its run is over, or behind its waiting run's
+      // back, and a run given a word it does not know: nothing answers for it.
+      for (const [model, api] of [
+        [Remits.Reopened, Remits.ReopenedApi],
+        [Remits.Rushed, Remits.RushedApi],
+        [Remits.Deaf, Remits.DeafApi],
+      ] as const) {
+        expect(standings(yield* remit(model, api, 1))).toEqual({
+          NoRemittanceLeftMoving: "checked",
+        });
+      }
+      const rushed = yield* remit(Remits.Rushed, Remits.RushedApi, 2);
+      expect(steps(rushed, "NoRemittanceLeftMoving").at(-1)).toBe("RushRemittance");
+      const deaf = yield* remit(Remits.Deaf, Remits.DeafApi, 2);
+      expect(steps(deaf, "NoRemittanceLeftMoving")).toContain("ReleaseRemittance");
+      // With nothing scheduled to lapse it, a held remittance never ends; and one is left
+      // held for as long as what is scheduled has not landed.
+      expect(standings(yield* remit(Remits.Unlapsed, Remits.UnlapsedApi, 1))).toEqual({
+        EveryRemittanceEnds: "broken",
+      });
+      expect(standings(yield* remit(Remits.Hasty, Remits.HastyApi, 1))).toEqual({
+        NoRemittanceLeftHeld: "broken",
+      });
     }),
   120_000,
 );
