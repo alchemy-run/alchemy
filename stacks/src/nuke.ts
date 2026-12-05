@@ -1,3 +1,4 @@
+import * as Anthropic from "@alchemy.run/anthropic";
 import * as Archil from "@alchemy.run/archil";
 import * as AWS from "@alchemy.run/aws";
 import * as Boat from "@alchemy.run/boat";
@@ -40,6 +41,7 @@ export default Alchemy.Stack(
       Archil.providers(),
       Modal.providers(),
       Boat.providers(),
+      Anthropic.providers(),
     ),
     state: Cloudflare.state(),
   },
