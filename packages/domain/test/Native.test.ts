@@ -919,6 +919,12 @@ it.effect(
       });
       const standing = standings(report);
       expect(standing.TicketDoneAsksSomething).toBe("proved");
+      // No ticket ends more often than it was asked. It holds of all tickets because it
+      // holds of each alone, and of each because an asked one has room for one more ending.
+      expect(standing.TicketEndsOnce).toBe("proved");
+      // What the tickets finished is what the vats drew only once a saga has run: no one
+      // ticket and no one vat keeps it alone, and it is not proved here.
+      expect(standing.TicketDoneIsWhatWasDrawn).toBe("checked");
       // No rule nobody declared is reported.
       expect(report.rules.map((rule) => rule.name).filter((name) => name.includes(" of "))).toEqual(
         [],

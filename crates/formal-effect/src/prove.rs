@@ -146,6 +146,8 @@ struct Run<'m> {
     given: Given,
     /// There is a pair of instances past the one in focus.
     more: bool,
+    /// Leave `<=` between two known numbers as a comparison, and do not work it out.
+    spell: bool,
     /// What is taken of the parts of lists that are not known: each by what it is of, and
     /// the name the solver knows it by.
     unknown: Vec<(String, String)>,
@@ -404,6 +406,15 @@ impl<'m> Run<'m> {
     }
 
     fn binary(&mut self, operator: Binary, left: S, right: S) -> P<S> {
+        // Asked to spell comparisons out, `1 <= 2` is left as the comparison it is: what it
+        // says with room to spare is then something that can be asked.
+        let spelled = self.spell
+            && operator == Binary::Le
+            && matches!((&left, &right), (S::Val(Value::Num(_)), S::Val(Value::Num(_))));
+        if spelled {
+            let (a, b, _) = self.numbers(&left, &right)?;
+            return Ok(S::Bool(format!("(<= {a} {b})")));
+        }
         if let (S::Val(a), S::Val(b)) = (&left, &right) {
             return Ok(S::Val(binary(operator, a, b)));
         }
@@ -1883,7 +1894,7 @@ impl Run<'_> {
     /// instance of each aggregate is a part that is not known. Each one in hand is an
     /// aggregate, an id, the state it is in, whether it had recorded anything before the
     /// step, and what the step added. One with no state is left out: it has recorded nothing.
-    fn world(&mut self, hand: &[InHand]) -> S {
+    fn world(&mut self, hand: &[InHand], parts: &[&str]) -> S {
         let model = self.model;
         let names = &self.program.names;
         let mut fields = Vec::with_capacity(model.aggregates.len());
@@ -1915,7 +1926,7 @@ impl Run<'_> {
                 aggregate.name,
                 S::List(Arc::new(SList {
                     items,
-                    rests: vec![name],
+                    rests: parts.iter().map(|part| format!("{name}{part}")).collect(),
                 })),
             ));
         }
@@ -2074,7 +2085,7 @@ impl Run<'_> {
                 added[slot].clone(),
             ));
         }
-        let was = self.world(&was);
+        let was = self.world(&was, &[""]);
         for at in rules {
             let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
             match self.truth(&held) {
@@ -2083,7 +2094,7 @@ impl Run<'_> {
                 Truth::Term(term) => self.path.push(term),
             }
         }
-        let is = self.world(&is);
+        let is = self.world(&is, &[""]);
         for at in rules {
             let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
             let held = self.truth(&held);
@@ -2186,13 +2197,16 @@ impl Run<'_> {
         }
         let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
         // Before the step: every rule taken as holding held of the model as it was.
-        let was = self.world(&[(
-            aggregate.name,
-            id.clone(),
-            existed.then(|| before.clone()),
-            existed,
-            Vec::new(),
-        )]);
+        let was = self.world(
+            &[(
+                aggregate.name,
+                id.clone(),
+                existed.then(|| before.clone()),
+                existed,
+                Vec::new(),
+            )],
+            &[""],
+        );
         for at in rules {
             let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
             match self.truth(&held) {
@@ -2201,7 +2215,7 @@ impl Run<'_> {
                 Truth::Term(term) => self.path.push(term),
             }
         }
-        let is = self.world(&[(aggregate.name, id, Some(after), existed, events)]);
+        let is = self.world(&[(aggregate.name, id, Some(after), existed, events)], &[""]);
         for at in rules {
             let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
             let held = self.truth(&held);
@@ -2209,6 +2223,340 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+/// The place of something tried of each instance alone, among what the solver is asked.
+fn alone_of(at: usize) -> usize {
+    usize::MAX / 16 + at
+}
+
+/// `(<= a b)` as `(< a b)`: what a rule says with room to spare. Nothing where the term is
+/// no such comparison.
+fn strictly(term: &str) -> Option<String> {
+    let inner = term.strip_prefix("(<= ")?.strip_suffix(')')?;
+    let mut depth = 0i32;
+    for (at, next) in inner.char_indices() {
+        match next {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ' ' if depth == 0 => return Some(format!("(< {} {})", &inner[..at], &inner[at + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Something tried of each instance of an aggregate alone: the rule itself, or the rule
+/// with room to spare while the instance is of one kind.
+#[derive(Clone, PartialEq)]
+struct Alone {
+    aggregate: usize,
+    strict: Option<String>,
+}
+
+impl Run<'_> {
+    /// What a rule comes to of one instance alone, as something tried of it.
+    fn alone(&mut self, rule: &Value, tried: &Alone, hand: InHand) -> P<Truth> {
+        if let Some(kind) = &tried.strict {
+            let state = hand.2.as_ref().ok_or(No::Unproved)?;
+            match self.member(state, self.program.tag)? {
+                S::Val(Value::Str(tag)) if *tag == **kind => {}
+                S::Val(_) => return Ok(Truth::Known(true)),
+                _ => return Err(No::Unproved),
+            }
+        }
+        let world = self.world(&[hand], &[]);
+        self.spell = tried.strict.is_some();
+        let held = self.held(rule, vec![world]);
+        self.spell = false;
+        let held = held?;
+        Ok(match (self.truth(&held), &tried.strict) {
+            (truth, None) => truth,
+            (Truth::Term(term), Some(_)) => Truth::Term(strictly(&term).ok_or(No::Unproved)?),
+            // With nothing to compare there is no room to speak of.
+            (Truth::Known(_), Some(_)) => return Err(No::Unproved),
+        })
+    }
+
+    /// One way through one command, as a rule sees the one instance alone: what is tried of
+    /// it held before, and each is asked about after.
+    fn stepped_alone(
+        &mut self,
+        aggregate: &Aggregate,
+        command: &crate::model::Command,
+        existed: bool,
+        rule: &Value,
+        tried: &[(usize, Alone)],
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
+            return Err(No::Unproved);
+        };
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate.name)
+            .ok_or(No::Unproved)?;
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let before = if existed {
+            let state = self.any(state_type, "state", trusted)?;
+            if trusted {
+                for at in self.given.assumed.clone() {
+                    if model.checks[at].of != aggregate.name {
+                        continue;
+                    }
+                    let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
+                    match self.truth(&held) {
+                        Truth::Known(true) => {}
+                        Truth::Known(false) => return Ok(()),
+                        Truth::Term(term) => self.path.push(term),
+                    }
+                }
+            }
+            state
+        } else {
+            S::Val(aggregate.initial.clone())
+        };
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(command.class, Some(given))?;
+        let Some(decide) = aggregate.decide.get(command.tag) else {
+            return Ok(());
+        };
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        let decided = self.call(
+            &S::Val(decide.clone()),
+            vec![before.clone(), sent.clone(), clock("now")],
+            0,
+        )?;
+        let decided = match decided {
+            effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
+                Err(No::Rejected) => return Ok(()),
+                made => made?,
+            },
+            value => value,
+        };
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let events: Vec<S> = match &decided {
+            S::Arr(events) => events.to_vec(),
+            S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+            S::Obj(obj) if rejects(obj.class) => return Ok(()),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+            _ => return Err(No::Unproved),
+        };
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut after = before.clone();
+        for event in &events {
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = aggregate.evolve.get(tag) {
+                after = self.call(
+                    &S::Val(evolve.clone()),
+                    vec![after, event.clone(), clock("at")],
+                    0,
+                )?;
+            }
+        }
+        let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
+        if existed {
+            for (_, one) in tried {
+                let was = (aggregate.name, id.clone(), Some(before.clone()), true, Vec::new());
+                match self.alone(rule, one, was)? {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Ok(()),
+                    Truth::Term(term) => self.path.push(term),
+                }
+            }
+        }
+        for (at, one) in tried {
+            let is = (
+                aggregate.name,
+                id.clone(),
+                Some(after.clone()),
+                existed,
+                events.clone(),
+            );
+            let held = self.alone(rule, one, is)?;
+            self.ask(alone_of(*at), held, queries);
+        }
+        Ok(())
+    }
+}
+
+/// The rules of the model that hold of every instance alone, and so of them all.
+///
+/// A rule that adds up what each instance comes to holds of any model where it holds of
+/// each instance alone, given that it holds of two groups together wherever it holds of
+/// each: the solver is asked that of the rule, with each group a part that is not known.
+/// That it holds of one instance alone is shown as any rule is, from where the instance
+/// starts and through each of its commands. It often needs room to spare while the
+/// instance is of some kind, as a job that is asked has not ended yet: the rule with room
+/// to spare is tried of each kind, and kept only where every command keeps it.
+fn kept_each(
+    model: &Model,
+    provable: &[bool],
+    assumed: &[usize],
+    solver: &str,
+    skip: &[usize],
+) -> Vec<usize> {
+    // Each of these changes instances in ways that are not run here.
+    if !model.decisions.is_empty()
+        || !model.rewrites.is_empty()
+        || !model.unread_rewrites.is_empty()
+        || !model.compactions.is_empty()
+    {
+        return Vec::new();
+    }
+    let given = Given {
+        provable: provable.to_vec(),
+        assumed: assumed.to_vec(),
+        related: Vec::new(),
+        focus: 0,
+        solver: solver.to_string(),
+    };
+    let mut proved = Vec::new();
+    'rules: for (at, (_, rule)) in model.rules.iter().enumerate() {
+        if skip.contains(&at) {
+            continue;
+        }
+        // It holds of two groups together wherever it holds of each, and of none.
+        let mut queries = Vec::new();
+        let together = ways(model, &given, &mut queries, |run, queries| {
+            for part in ["#one", "#other"] {
+                let world = run.world(&[], &[part]);
+                let held = run.held(rule, vec![world])?;
+                match run.truth(&held) {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Ok(()),
+                    Truth::Term(term) => run.path.push(term),
+                }
+            }
+            let world = run.world(&[], &["#one", "#other"]);
+            let held = run.held(rule, vec![world])?;
+            let held = run.truth(&held);
+            run.ask(alone_of(0), held, queries);
+            let none = run.world(&[], &[]);
+            let held = run.held(rule, vec![none])?;
+            let held = run.truth(&held);
+            run.ask(alone_of(0), held, queries);
+            Ok(())
+        });
+        if together.is_err() {
+            note(&format!("{} is not run of two groups", model.rules[at].0));
+            continue;
+        }
+        if !answers(solver, &queries).is_some_and(|answered| answered.iter().all(|no| *no)) {
+            note(&format!(
+                "{} does not hold of two groups together where it holds of each",
+                model.rules[at].0
+            ));
+            continue;
+        }
+        // What is tried of each instance: the rule, and the rule with room to spare of each kind.
+        let mut tried: Vec<(usize, Alone)> = Vec::new();
+        for (place, aggregate) in model.aggregates.iter().enumerate() {
+            tried.push((
+                tried.len(),
+                Alone {
+                    aggregate: place,
+                    strict: None,
+                },
+            ));
+            if let Some(Type::Union { of }) = &aggregate.state {
+                for kind in of {
+                    if let Type::Struct { fields } = kind {
+                        if let Some(Type::Lit {
+                            value: serde_json::Value::String(tag),
+                        }) = fields.get("_tag")
+                        {
+                            tried.push((
+                                tried.len(),
+                                Alone {
+                                    aggregate: place,
+                                    strict: Some(tag.clone()),
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let run_all = |tried: &[(usize, Alone)], queries: &mut Vec<Query>| -> P<()> {
+            for (place, aggregate) in model.aggregates.iter().enumerate() {
+                let mine: Vec<(usize, Alone)> = tried
+                    .iter()
+                    .filter(|(_, one)| one.aggregate == place)
+                    .cloned()
+                    .collect();
+                for command in &aggregate.commands {
+                    for existed in [true, false] {
+                        ways(model, &given, queries, |run, queries| {
+                            run.stepped_alone(aggregate, command, existed, rule, &mine, queries)
+                        })?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        // One that is not run is not tried: the rule itself has to be, of every aggregate.
+        tried.retain(|one| run_all(std::slice::from_ref(one), &mut Vec::new()).is_ok());
+        note(&format!(
+            "{}: {} things tried of each instance alone",
+            model.rules[at].0,
+            tried.len()
+        ));
+        loop {
+            if (0..model.aggregates.len()).any(|place| {
+                !tried
+                    .iter()
+                    .any(|(_, one)| one.aggregate == place && one.strict.is_none())
+            }) {
+                continue 'rules;
+            }
+            let mut queries = Vec::new();
+            if run_all(&tried, &mut queries).is_err() {
+                continue 'rules;
+            }
+            let Some(answered) = answers(solver, &queries) else {
+                continue 'rules;
+            };
+            let kept = |at: usize| {
+                queries
+                    .iter()
+                    .zip(&answered)
+                    .all(|(query, no)| query.check != alone_of(at) || *no)
+            };
+            for (query, no) in queries.iter().zip(&answered) {
+                if !*no {
+                    note(&format!(
+                        "alone, not kept: {}\n{}",
+                        query.check - alone_of(0),
+                        query.text
+                    ));
+                }
+            }
+            let before = tried.len();
+            tried.retain(|(at, _)| kept(*at));
+            if tried.len() == before {
+                break;
+            }
+        }
+        proved.push(at);
+    }
+    proved
 }
 
 /// The rules of the model that every command keeps, each by its place among the model's.
@@ -2991,6 +3339,7 @@ fn every(
         contexts: Vec::new(),
         given: given.clone(),
         more: false,
+        spell: false,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -3133,6 +3482,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         contexts: Vec::new(),
         given: Given::default(),
         more: false,
+        spell: false,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -3407,7 +3757,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
 pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>, Vec<usize>) {
     let mut proved = vec![false; model.checks.len()];
     let (held, related, provable, assumed) = proved_of(model, solver);
-    let whole = kept_whole(model, &provable, &assumed, solver);
+    let mut whole = kept_whole(model, &provable, &assumed, solver);
+    let each = kept_each(model, &provable, &assumed, solver, &whole);
+    whole.extend(each);
     for at in held {
         proved[at] = true;
     }
