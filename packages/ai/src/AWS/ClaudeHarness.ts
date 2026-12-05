@@ -30,6 +30,7 @@ import {
   type SessionEvent,
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
+import { throughModel } from "../internal/turn.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
 import {
   granting,
@@ -201,8 +202,11 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
 
     // Resolve every model and tool here, where their Layers are provided.
     const models = new Map<string, string>();
+    // Each model as it was provided, with the middleware it lists.
+    const guards = new Map<string, ModelService>();
     for (const model of options.models as ReadonlyArray<AnyModel>) {
       const service = yield* Effect.service(model as Context.Key<unknown, ModelService>);
+      guards.set(model.modelName, service);
       if (service.options.id === undefined) {
         return yield* Effect.die(
           new HarnessError({
@@ -491,9 +495,14 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
           // Sent before, perhaps by a host that is gone: its turn is followed from here.
           return driving.get(name) ?? (yield* follow(undefined));
         }
+        // The service calls the model for every round of the turn: the
+        // model's middleware runs here, around handing it the message.
         const stored = yield* sessions
           .send(id, [{ type: "user.message", content: [{ type: "text", text }] }])
-          .pipe(Effect.mapError(failed));
+          .pipe(
+            Effect.mapError(failed),
+            throughModel(guards.get((sent?.model ?? session.model).modelName), values, id),
+          );
         return yield* follow(stored.at(-1)?.id);
       });
 

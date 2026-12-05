@@ -10,6 +10,14 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import path from "pathe";
+import {
+  Metered,
+  MeterLive,
+  StandingLive,
+  TellerLive,
+  tellerRoutes,
+  WhoAmILive,
+} from "../acting.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
@@ -94,7 +102,7 @@ const PlannerLive = Planner.toLayer({
   out yourself, and they are correct.
 `;
 
-const Live = Layer.mergeAll(CoderLive, PlannerLive).pipe(
+const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive).pipe(
   Layer.provide(
     Layer.mergeAll(
       ClaudeCode.Harness(),
@@ -103,12 +111,19 @@ const Live = Layer.mergeAll(CoderLive, PlannerLive).pipe(
       AddLive,
       TripleLive,
       CountLinesLive,
+      WhoAmILive,
+      // The tool's check runs where the process does.
+      StandingLive,
       AI.DefaultModel(Fast),
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           AIAWS.Sandboxes(Base, { persistent: true }),
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
+          // The model's check and meter run where the model is provided.
+          AIAWS.Model(Metered, { model: "us.anthropic.claude-haiku-5-5" }).pipe(
+            Layer.provide(Layer.mergeAll(StandingLive, MeterLive)),
+          ),
         ),
       ),
     ),
@@ -129,12 +144,15 @@ export default ClaudeCodeFunction.make(
   },
   Effect.gen(function* () {
     const processes = { Coder: yield* Coder, Planner: yield* Planner };
+    const teller = yield* tellerRoutes;
 
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.originalUrl);
         if (url.pathname === "/ping") return yield* HttpServerResponse.json({ ok: true });
+        const told = yield* teller(url);
+        if (told !== undefined) return yield* HttpServerResponse.json(told);
         const [, name, action] = url.pathname.split("/");
         const process = processes[name as keyof typeof processes];
         if (process === undefined) return HttpServerResponse.text("not found", { status: 404 });

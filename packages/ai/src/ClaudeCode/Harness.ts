@@ -20,6 +20,7 @@ import {
   HarnessError,
   makeHarness,
   memoryValues,
+  type EngineValues,
   type Engine,
   type EngineOptions,
   type EngineSession,
@@ -27,6 +28,7 @@ import {
   type SessionEvent,
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
+import { throughModel } from "../internal/turn.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
 import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
@@ -242,8 +244,11 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
     const env = harness.env ?? { CLAUDE_CODE_USE_BEDROCK: "1" };
 
     const models = new Map<string, string>();
+    // Each model as it was provided, with the middleware it lists.
+    const guards = new Map<string, ModelService>();
     for (const model of options.models as ReadonlyArray<AnyModel>) {
       const service = yield* Effect.service(model as Context.Key<unknown, ModelService>);
+      guards.set(model.modelName, service);
       if (service.options.id === undefined) {
         return yield* Effect.die(
           new HarnessError({
@@ -273,6 +278,8 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       worker: Fiber.Fiber<void> | undefined;
       readonly requests: Map<string, Deferred.Deferred<string, HarnessError>>;
       started: boolean | undefined;
+      /** Whether the session was opened, with or without a message. */
+      opened: boolean;
     }
     const states = new Map<string, State>();
     // Names the messages that came without a request id.
@@ -286,10 +293,58 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           worker: undefined,
           requests: new Map(),
           started: undefined,
+          opened: false,
         };
         states.set(name, state);
       }
       return state;
+    };
+
+    /**
+     * What is kept about a session (what it acts as), beside its other
+     * files in its sandbox: a host that starts again still finds it. A
+     * value is a session's when its key ends in the session's id.
+     */
+    const kept: Array<{
+      readonly id: Effect.Effect<string>;
+      readonly run: (
+        line: string,
+      ) => Effect.Effect<{ readonly stdout: string }, HarnessError, RuntimeContext>;
+    }> = [];
+    const memory = memoryValues();
+    const valueFile = (key: string) =>
+      `"$CLAUDE_CONFIG_DIR/values/${key.replaceAll(/[^A-Za-z0-9_-]/g, "_")}"`;
+    const keeping = Effect.fn(function* (key: string) {
+      for (const each of kept) if (key.endsWith(`:${yield* each.id}`)) return each;
+      return undefined;
+    });
+    const values: EngineValues = {
+      get: (key) =>
+        Effect.gen(function* () {
+          const known = yield* memory.get(key);
+          if (known !== undefined) return known;
+          const store = yield* keeping(key);
+          if (store === undefined) return undefined;
+          const file = yield* store.run(`cat ${valueFile(key)} 2>/dev/null`);
+          if (file.stdout === "") return undefined;
+          yield* memory.put(key, file.stdout);
+          return file.stdout;
+        }),
+      put: (key, value) =>
+        Effect.gen(function* () {
+          yield* memory.put(key, value);
+          const store = yield* keeping(key);
+          if (store === undefined) return;
+          yield* store.run(
+            `mkdir -p "$CLAUDE_CONFIG_DIR/values" && ${writing(valueFile(key), value)}`,
+          );
+        }),
+      delete: (key) =>
+        Effect.gen(function* () {
+          yield* memory.delete(key);
+          const store = yield* keeping(key);
+          if (store !== undefined) yield* store.run(`rm -f ${valueFile(key)}`);
+        }),
     };
 
     const session = (name: string, session: Parameters<Engine["session"]>[1]): EngineSession => {
@@ -346,12 +401,32 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             .pipe(Effect.mapError(failed("Sandbox"))),
         );
 
+      kept.push({ id: Effect.map(Effect.flatten(identity), ({ id }) => id), run });
+
       const exists = Effect.gen(function* () {
         if (state.started !== undefined) return state.started;
         const { id } = yield* yield* identity;
         const found = yield* run(`ls ${transcript(id)} >/dev/null 2>&1`);
         state.started = found.exitCode === 0;
         return state.started;
+      });
+
+      // A session opened without a message has no transcript yet: a file
+      // beside Claude Code's own says it is there.
+      const opened = `"$CLAUDE_CONFIG_DIR"/opened`;
+      const made = Effect.gen(function* () {
+        if (state.opened || (yield* exists)) return true;
+        const found = yield* run(`test -e ${opened}`);
+        state.opened = found.exitCode === 0;
+        return state.opened;
+      });
+      const open = Effect.gen(function* () {
+        const { id } = yield* yield* identity;
+        if (!(yield* made)) {
+          yield* run(`mkdir -p "$CLAUDE_CONFIG_DIR" && touch ${opened}`);
+          state.opened = true;
+        }
+        return id;
       });
 
       /**
@@ -465,9 +540,11 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         ].join(" ");
         const asking = `${(yield* Clock.currentTimeMillis).toString(36)}${turns++}`;
         const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000);
-        const result = yield* hosted
-          ? Effect.scoped(Effect.raceFirst(working, serving(id, asking)))
-          : working;
+        // Claude Code calls the model itself: the model's middleware runs
+        // around the run the host starts.
+        const result = yield* (
+          hosted ? Effect.scoped(Effect.raceFirst(working, serving(id, asking))) : working
+        ).pipe(throughModel(guards.get((model ?? session.model).modelName), values, id));
         state.started = true;
         const answer = yield* Effect.try({
           try: () =>
@@ -538,8 +615,8 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       });
 
       return {
-        exists,
-        open: () => Effect.map(Effect.flatten(identity), ({ id }) => id),
+        exists: made,
+        open: () => open,
         send: (text, sent) => Effect.asVoid(submit(text, sent)),
         // Headless, Claude Code takes a message when its turn is over.
         steer: (text, sent) => Effect.asVoid(submit(text, sent)),
@@ -611,7 +688,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
 
     return {
       session,
-      values: memoryValues(),
+      values,
       toolName: (tool) =>
         hostTools.isNative(tool) ? hostTools.toolName(tool) : hostName(hostTools.toolName(tool)),
     } satisfies Engine;

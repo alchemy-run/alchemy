@@ -30,6 +30,7 @@ import {
   type SessionEvent,
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
+import { throughModel } from "../internal/turn.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
 import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
@@ -155,8 +156,11 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
     };
 
     const models = new Map<string, string>();
+    // Each model as it was provided, with the middleware it lists.
+    const guards = new Map<string, ModelService>();
     for (const model of options.models as ReadonlyArray<AnyModel>) {
       const service = yield* Effect.service(model as Context.Key<unknown, ModelService>);
+      guards.set(model.modelName, service);
       if (service.options.id === undefined) {
         return yield* Effect.die(
           new HarnessError({
@@ -380,7 +384,11 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
         let answer = "";
         // A turn stops for the host as often as the model calls its tools.
         for (let step = 0; step < 64; step++) {
-          const said = yield* ask(id, messages, modelId);
+          // The harness calls the model itself: the model's middleware
+          // runs around each request the host makes of it.
+          const said = yield* ask(id, messages, modelId).pipe(
+            throughModel(guards.get((model ?? session.model).modelName), values, id),
+          );
           const last = said.findLast((message) => message.role === "assistant");
           const spoken = (last?.blocks ?? [])
             .filter((block) => block.kind === "text")
@@ -487,7 +495,13 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
 
       return {
         exists: Effect.map(count, (stored) => stored !== undefined),
-        open: () => sessionId,
+        // A session is what the host has stored of it: an empty transcript
+        // is a session nothing has been said in.
+        open: () =>
+          Effect.gen(function* () {
+            if ((yield* count) === undefined) yield* storage.put(`${yield* prefix}/count`, "0");
+            return yield* sessionId;
+          }),
         send: (text, sent) => Effect.asVoid(submit(text, sent)),
         // A request of the harness runs to its end: a message waits for it.
         steer: (text, sent) => Effect.asVoid(submit(text, sent)),

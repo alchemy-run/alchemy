@@ -15,6 +15,14 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import path from "pathe";
+import {
+  Metered,
+  MeterLive,
+  StandingLive,
+  TellerLive,
+  tellerRoutes,
+  WhoAmILive,
+} from "../acting.ts";
 import ClaudeMcpFunctionLive, { ClaudeMcpFunction } from "./mcp.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -132,7 +140,7 @@ const Sessions = DynamoDB.Table("ClaudeSessions", {
   attributes: { pk: "S" },
 });
 
-const Live = Layer.mergeAll(WorkerLive, PlannerLive).pipe(
+const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive).pipe(
   Layer.provide(
     Layer.mergeAll(
       AIAWS.ClaudeCodingTools,
@@ -142,12 +150,19 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive).pipe(
       TripleLive,
       CountLinesLive,
       CodesLive,
+      WhoAmILive,
+      // The tool's check runs where the process does.
+      StandingLive,
       AI.DefaultModel(Fast),
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           AIAWS.ClaudeHarness(ToolRunner),
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
+          // The model's check and meter run where the model is provided.
+          AIAWS.Model(Metered, { model: "us.anthropic.claude-haiku-5-5" }).pipe(
+            Layer.provide(Layer.mergeAll(StandingLive, MeterLive)),
+          ),
         ),
       ),
     ),
@@ -170,12 +185,15 @@ export default ClaudeHarnessFunction.make(
   },
   Effect.gen(function* () {
     const processes = { Worker: yield* Worker, Planner: yield* Planner };
+    const teller = yield* tellerRoutes;
 
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.originalUrl);
         if (url.pathname === "/ping") return yield* HttpServerResponse.json({ ok: true });
+        const told = yield* teller(url);
+        if (told !== undefined) return yield* HttpServerResponse.json(told);
 
         const [, name, action] = url.pathname.split("/");
         const process = processes[name as keyof typeof processes];

@@ -6,6 +6,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import { actingCases, restartFunction } from "./acting.ts";
 import ClaudeCodeFunctionLive, { ClaudeCodeFunction } from "./fixtures/claude-code/handler";
 
 const testOptions = { providers: AWS.providers() };
@@ -13,6 +14,7 @@ const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "ClaudeCode");
 
 let baseUrl: string;
+let functionName: string;
 
 // A session is a sandbox of the runtime, not a resource of the stack: the
 // name is the same on every run, and the suite deletes it first and last.
@@ -42,13 +44,14 @@ describe.skipIf(!!process.env.FAST).sequential(
     beforeAll(
       Effect.gen(function* () {
         yield* sharedStack.destroy();
-        const { functionUrl } = yield* sharedStack.deploy(
+        const { functionUrl, functionName: deployed } = yield* sharedStack.deploy(
           Effect.gen(function* () {
             const fn = yield* ClaudeCodeFunction;
-            return { functionUrl: fn.functionUrl };
+            return { functionUrl: fn.functionUrl, functionName: fn.functionName };
           }).pipe(Effect.provide(ClaudeCodeFunctionLive)),
         );
         baseUrl = functionUrl!.replace(/\/+$/, "");
+        functionName = deployed;
         yield* call("ping").pipe(
           Effect.retry({ schedule: Schedule.fixed("2 seconds"), times: 20 }),
         );
@@ -57,6 +60,15 @@ describe.skipIf(!!process.env.FAST).sequential(
       }),
       { timeout: 1_200_000 },
     );
+
+    actingCases({
+      test,
+      provider: test.provider,
+      call: (path, query) => call(path, query),
+      restart: Effect.suspend(() => restartFunction(functionName, "ClaudeCode")),
+      // The same name on every run: each case deletes its session when it is done.
+      run: "acting",
+    });
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 600_000 });
 
