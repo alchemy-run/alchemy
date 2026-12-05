@@ -337,6 +337,46 @@ const cancelledAgain = (name: string) =>
   });
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
+  it.live(
+    "a receipt stored in its earlier form answers a resend, and refuses another input",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        const api = yield* LedgerApi.clientInProcess;
+        const first = yield* api.BookMany({ id: "older", count: 1 }, { commandId: "c-1" });
+        // As 2.0.0-beta.88 and earlier stored it: tagged, with a hex fingerprint.
+        let rewritten = 0;
+        for (const { data } of disk.objects.values()) {
+          const row = data.get("receipt:c-1") as
+            | { readonly v: number; readonly n: number; readonly f?: string }
+            | undefined;
+          if (row === undefined) continue;
+          expect(row.f).toHaveLength(43);
+          const hex = [...atob(row.f!.replaceAll("-", "+").replaceAll("_", "/"))]
+            .map((char) => char.charCodeAt(0).toString(16).padStart(2, "0"))
+            .join("");
+          data.set("receipt:c-1", {
+            _tag: "Accepted",
+            stored: { version: row.v, count: row.n, reply: null, fingerprint: hex },
+          });
+          rewritten += 1;
+        }
+        expect(rewritten).toBe(1);
+        expect(yield* api.BookMany({ id: "older", count: 1 }, { commandId: "c-1" })).toEqual(first);
+        const reused = yield* api
+          .BookMany({ id: "older", count: 5 }, { commandId: "c-1" })
+          .pipe(Effect.flip);
+        expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "c-1" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          importsOn(DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host)),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
+
   for (const [name, platform] of [
     ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
     ["the in-memory platform", () => InMemory],
