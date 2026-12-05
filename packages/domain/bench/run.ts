@@ -75,6 +75,8 @@ interface Proofs {
 interface Search {
   readonly depth: number;
   readonly millis: number;
+  /** The time the process worked: `undefined` in a baseline kept before it was measured. */
+  readonly cpu?: number;
   readonly sequences: number;
   readonly states: number;
   readonly complete: number;
@@ -250,6 +252,8 @@ for (const now of models) {
   );
 }
 
+// With workers the time worked is spread over processes this one does not count.
+const workers = Number(process.env.BENCH_WORKERS ?? 0) > 1;
 // The same search, now and then: the time is what changed.
 lines.push("", "Time of each search both runs made, in seconds:");
 let nowTotal = 0;
@@ -258,9 +262,11 @@ for (const now of models) {
   const then = baseline?.models.find((each) => each.model === now.model);
   const row = now.searches.map((search) => {
     const before = then?.searches.find((each) => each.depth === search.depth);
+    // The time worked, where both runs measured it: a busy machine stretches the clock.
     if (before) {
-      nowTotal += search.millis;
-      thenTotal += before.millis;
+      const worked = search.cpu !== undefined && before.cpu !== undefined && !workers;
+      nowTotal += worked ? search.cpu! : search.millis;
+      thenTotal += worked ? before.cpu! : before.millis;
     }
     const was = before ? `/${(before.millis / 1000).toFixed(1)}` : "";
     return `${search.depth}: ${(search.millis / 1000).toFixed(1)}${was}`;
@@ -295,8 +301,23 @@ lines.push(
       false,
     ),
 );
+// A rule a proof could be had of: not one a search broke, which is false, and not one that
+// says something can happen, which a sequence that gets there answers.
+const provableOf = (each: Measured): number =>
+  "failed" in each.proofs
+    ? 0
+    : each.proofs.rules -
+      (each.proofs.standing.reached ?? 0) -
+      (each.proofs.standing.unreached ?? 0) -
+      (each.breaks?.length ?? 0);
+const unprovedOf = (each: Measured): ReadonlyArray<string> =>
+  "failed" in each.proofs
+    ? []
+    : each.proofs.unproved.filter(
+        (name) => !each.breaks?.some((broken) => name.endsWith(`.${broken.name}`)),
+      );
 lines.push(
-  `  proved  ${total((each) => provedOf(each.proofs), models)} of ${total((each) => rulesOf(each.proofs), models)} rules` +
+  `  proved  ${total((each) => provedOf(each.proofs), models)} of the ${total(provableOf, models)} rules a proof could be had of (${total((each) => rulesOf(each.proofs), models)} rules in all: ${total((each) => each.breaks?.length ?? 0, models)} are false and a search breaks them, and ${total((each) => ("failed" in each.proofs ? 0 : (each.proofs.standing.reached ?? 0) + (each.proofs.standing.unreached ?? 0)), models)} say something can happen)` +
     change(
       total((each) => provedOf(each.proofs), models),
       baseline &&
@@ -329,6 +350,20 @@ lines.push(
       false,
     ),
 );
+// The rules a search stands in for a proof of, and has not run every sequence for:
+// what a proof over the whole model has to close.
+const open = models.flatMap((each) =>
+  "failed" in each.proofs || each.exhausted
+    ? []
+    : each.proofs.unproved.filter(
+        (name) => !each.breaks?.some((broken) => name.endsWith(`.${broken.name}`)),
+      ),
+);
+lines.push(
+  `  open    ${open.length} rules checked only to a depth${open.length > 0 ? `: ${open.join(", ")}` : ""}`,
+);
+const unproved = models.flatMap(unprovedOf);
+if (unproved.length > 0) lines.push(`  not proved: ${unproved.join(", ")}`);
 if (thenTotal > 0)
   lines.push(
     `  time    ${(nowTotal / 1000).toFixed(1)}s for the searches both runs made, was ${(thenTotal / 1000).toFixed(1)}s (${(thenTotal / nowTotal).toFixed(2)}x faster)`,

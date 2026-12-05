@@ -1,0 +1,462 @@
+//! What a model's code is lowered to: the same for every engine.
+//!
+//! The TypeScript is read once, with oxc, and each handler becomes a small
+//! tree of these. An engine never sees the source: one that runs states
+//! interprets the tree, one that hands the model to another checker writes
+//! it out in that checker's language.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+/// A name, as a number: two names are the same when their numbers are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct Sym(pub u32);
+
+#[derive(Default)]
+pub struct Names {
+    by_text: BTreeMap<Arc<str>, Sym>,
+    texts: Vec<Arc<str>>,
+    /// The names met while the model runs: a key that is computed, such as an id. They are
+    /// few, and are kept for as long as the engine runs.
+    late: std::sync::RwLock<(BTreeMap<&'static str, Sym>, Vec<&'static str>)>,
+}
+
+impl Names {
+    pub fn of(&mut self, text: &str) -> Sym {
+        if let Some(sym) = self.by_text.get(text) {
+            return *sym;
+        }
+        let sym = Sym(self.texts.len() as u32);
+        let text: Arc<str> = Arc::from(text);
+        self.texts.push(text.clone());
+        self.by_text.insert(text, sym);
+        sym
+    }
+    pub fn find(&self, text: &str) -> Option<Sym> {
+        match self.by_text.get(text) {
+            Some(sym) => Some(*sym),
+            None => self.late.read().unwrap().0.get(text).copied(),
+        }
+    }
+    pub fn text(&self, sym: Sym) -> &str {
+        match self.texts.get(sym.0 as usize) {
+            Some(text) => text,
+            None => self.late.read().unwrap().1[sym.0 as usize - self.texts.len()],
+        }
+    }
+    /// The name of a key that is computed while the model runs: every name the code wrote
+    /// was given its number before.
+    pub fn met(&self, text: &str) -> Sym {
+        if let Some(sym) = self.find(text) {
+            return sym;
+        }
+        let mut late = self.late.write().unwrap();
+        if let Some(sym) = late.0.get(text) {
+            return *sym;
+        }
+        let kept: &'static str = Box::leak(text.to_string().into_boxed_str());
+        let sym = Sym((self.texts.len() + late.1.len()) as u32);
+        late.1.push(kept);
+        late.0.insert(kept, sym);
+        sym
+    }
+}
+
+/// A value a handler holds while it runs.
+#[derive(Clone)]
+pub enum Value {
+    Undef,
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(Arc<str>),
+    Arr(Arc<Vec<Value>>),
+    Obj(Arc<Obj>),
+    Fn(Arc<Closure>),
+    /// Something of the library or the model that code calls or yields.
+    Lib(Arc<Lib>),
+}
+
+/// An object: its fields in the order they were written, and the class it was made with.
+pub struct Obj {
+    pub class: Option<Sym>,
+    pub fields: Vec<(Sym, Value)>,
+}
+
+impl Obj {
+    pub fn get(&self, key: Sym) -> Option<&Value> {
+        self.fields
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+    }
+}
+
+pub struct Closure {
+    pub function: Arc<Function>,
+    pub env: Env,
+}
+
+/// The variables in scope, innermost last.
+#[derive(Clone, Default)]
+pub struct Env(pub Option<Arc<Frame>>);
+
+pub struct Frame {
+    pub name: Sym,
+    pub value: Value,
+    pub parent: Env,
+}
+
+impl Env {
+    pub fn with(&self, name: Sym, value: Value) -> Env {
+        Env(Some(Arc::new(Frame {
+            name,
+            value,
+            parent: self.clone(),
+        })))
+    }
+    pub fn get(&self, name: Sym) -> Option<&Value> {
+        let mut at = &self.0;
+        while let Some(frame) = at {
+            if frame.name == name {
+                return Some(&frame.value);
+            }
+            at = &frame.parent.0;
+        }
+        None
+    }
+}
+
+/// What the library and the model give code to call: the engine says what each does.
+pub enum Lib {
+    /// `Effect`, `Schema`, `Activity` and the like, by name.
+    Module(Sym),
+    /// A member of one: `Effect.map`.
+    Member(Sym, Sym),
+    /// An aggregate, saga, event, command or rejection the model declares.
+    Class(Sym),
+    /// What `yield* Aggregate` gives: the way to send to it.
+    Client(Sym),
+    /// What `yield* Domain.Vault` gives: the keys what is sealed is sealed under.
+    Vault,
+    /// `client.send`, not yet called.
+    Send(Sym),
+    /// What `yield* Saga` gives, and its `start`.
+    Runs(Sym),
+    Start(Sym),
+    /// An effect, not yet run.
+    Effect(Effect),
+    /// A step of `pipe`: what to do with an effect.
+    Op(Op),
+    /// A method of a value, not yet called: `list.map`.
+    Method(Value, Sym),
+    /// An optic: the way into a part of a value.
+    Optic(Vec<Focus>),
+    /// `optic.modify(change)`: called with a value, it changes the part.
+    Modify(Vec<Focus>, Value),
+    /// What `yield* System` gives: each of its operations is called on it.
+    System(Sym),
+    /// `runs.get(target)`: one run of a saga, which can be signalled.
+    Handle(Sym, Value),
+    /// What `yield* View` gives: the way to read it.
+    Reads(Sym),
+    /// A stream of these values, and a step of one: `Stream.filter(f)` or `Stream.map(f)`.
+    Stream(Arc<Vec<Value>>),
+    StreamOp(bool, Value),
+    /// `slot.record` in a decision: which of the instances it reads.
+    Slot(u32),
+    /// What `DurableDeferred.make(name)` gives: something a saga waits for, by name.
+    Deferred(Arc<str>),
+}
+
+pub enum Effect {
+    Succeed(Value),
+    Fail(Value),
+    /// A command sent to an aggregate.
+    Send {
+        aggregate: Sym,
+        command: Value,
+    },
+    /// A saga started under a key.
+    Start {
+        saga: Sym,
+        key: Value,
+        input: Value,
+    },
+    /// A command sent to an aggregate some time from now.
+    Schedule {
+        aggregate: Sym,
+        command: Value,
+    },
+    /// An operation of an external system, called.
+    Call {
+        system: Sym,
+        operation: Sym,
+    },
+    /// A saga's run given what it waits for.
+    Signal {
+        saga: Sym,
+        key: Value,
+        name: Arc<str>,
+        value: Value,
+    },
+    /// A saga waiting for something to be given it.
+    Await(Arc<str>),
+    /// Something to run when the saga ends, given how it ended.
+    Finalizer(Value),
+    /// A step of a saga: its name, and what it runs.
+    Activity(Arc<str>, Value),
+    /// What a view holds under a key, read where the effect runs.
+    Read(Sym, Value),
+    /// The state of one instance of an aggregate, read where the effect runs.
+    Get(Sym, Value),
+    /// A rewrite run on what one instance recorded.
+    Rewrite {
+        aggregate: Sym,
+        id: Value,
+        rewrite: Value,
+    },
+    /// `Effect.all`: each of these, one after another, and what each gave.
+    All(Value),
+    /// `Effect.forEach(items, f)`: what `f` makes of each item, one after another.
+    Each(Arc<Vec<Value>>, Value),
+    /// `Effect.sync(f)`: what `f` gives when the effect runs.
+    Sync(Value),
+    /// A generator function, with its arguments: its body is run when the effect is.
+    Gen {
+        closure: Arc<Closure>,
+        args: Vec<Value>,
+    },
+    Piped {
+        base: Value,
+        ops: Vec<Arc<Lib>>,
+    },
+}
+
+/// One step into a value: its variant by tag, or a field.
+#[derive(Clone)]
+pub enum Focus {
+    Tag(Arc<str>),
+    Key(Sym),
+}
+
+pub enum Op {
+    /// A request context given to the effect: `Effect.provideService(CurrentActor, actor)`.
+    Provide(Sym, Value),
+    Map(Value),
+    FlatMap(Value),
+    AsVoid,
+    /// `Saga.withCompensation(undo)`: what undoes the step if the saga fails after it.
+    Compensate(Value),
+    /// A step that changes nothing here: `Effect.orDie`.
+    Same,
+    As(Value),
+    Ignore,
+    CatchTag(Vec<Sym>, Value),
+    CatchAll(Value),
+    /// `Effect.result`: how it ended, as a value.
+    Result,
+    /// `Effect.tap(f)`: run what `f` makes of the value, and keep the value.
+    Tap(Value),
+    /// `Effect.filterOrFail(keep, orFail)`.
+    FilterOrFail(Value, Value),
+    /// `Effect.orElseSucceed(f)`.
+    OrElseSucceed(Value),
+}
+
+pub struct Function {
+    pub params: Vec<Pattern>,
+    pub body: Body,
+    pub generator: bool,
+    /// What it was written as, as one number: two functions written the same are the same
+    /// number. Nothing where it was not written in the model's files.
+    pub written: u64,
+}
+
+pub enum Body {
+    Expr(Expr),
+    Block(Vec<Stmt>),
+}
+
+pub enum Pattern {
+    Name(Sym),
+    /// Each field it takes, and what takes the fields left over.
+    Object(Vec<(Key, Pattern)>, Option<Box<Pattern>>),
+    /// Each item it takes, in order, and what takes the items left over.
+    Array(Vec<Pattern>, Option<Box<Pattern>>),
+    Ignore,
+}
+
+pub enum Stmt {
+    Let(Pattern, Expr),
+    Expr(Expr),
+    Return(Option<Expr>),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    /// `switch`: what it turns on, and each case with what it is compared to (`None` for `default`).
+    Switch(Expr, Vec<(Option<Expr>, Vec<Stmt>)>),
+    /// `for (const item of list)`: the body, once for each.
+    Each(Pattern, Expr, Vec<Stmt>),
+    Break,
+}
+
+pub enum Expr {
+    Lit(Value),
+    Var(Sym, u32),
+    Array(Vec<Item>),
+    Object(Vec<Field>),
+    Member(Box<Expr>, Sym),
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Expr>, u32),
+    New(Sym, Vec<Expr>),
+    Function(Arc<Function>),
+    Cond(Box<Expr>, Box<Expr>, Box<Expr>),
+    Binary(Binary, Box<Expr>, Box<Expr>),
+    And(Box<Expr>, Box<Expr>),
+    Or(Box<Expr>, Box<Expr>),
+    Coalesce(Box<Expr>, Box<Expr>),
+    Not(Box<Expr>),
+    Neg(Box<Expr>),
+    /// `yield* effect`: run it, and go on with what it gives.
+    Yield(Box<Expr>),
+    /// A template: its texts, with a value written between each two.
+    Template(Vec<Arc<str>>, Vec<Expr>),
+    /// Code the engine does not run. It stops a run that gets to it, and only that:
+    /// a file may hold much that no handler the model runs ever reaches.
+    Unread(u32, Arc<str>),
+}
+
+pub enum Item {
+    One(Expr),
+    Spread(Expr),
+}
+
+/// The key of a field: written, or computed where the code runs.
+pub enum Key {
+    Named(Sym),
+    Computed(Expr),
+}
+
+pub enum Field {
+    One(Sym, Expr),
+    Computed(Expr, Expr),
+    Spread(Expr),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Binary {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Undef, Value::Undef) | (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Num(a), Value::Num(b)) => a.to_bits() == b.to_bits(),
+            (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Arr(a), Value::Arr(b)) => a == b,
+            (Value::Obj(a), Value::Obj(b)) => a.class == b.class && a.fields == b.fields,
+            (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b),
+            (Value::Lib(a), Value::Lib(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Value {}
+
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Value::Undef => 0u8.hash(state),
+            Value::Null => 1u8.hash(state),
+            Value::Bool(value) => (2u8, value).hash(state),
+            Value::Num(value) => (3u8, value.to_bits()).hash(state),
+            Value::Str(value) => (4u8, value).hash(state),
+            Value::Arr(items) => {
+                5u8.hash(state);
+                items.len().hash(state);
+                for item in items.iter() {
+                    item.hash(state);
+                }
+            }
+            Value::Obj(obj) => {
+                6u8.hash(state);
+                obj.class.hash(state);
+                obj.fields.len().hash(state);
+                for (name, value) in &obj.fields {
+                    name.hash(state);
+                    value.hash(state);
+                }
+            }
+            Value::Fn(closure) => (7u8, Arc::as_ptr(closure) as usize).hash(state),
+            Value::Lib(lib) => (8u8, Arc::as_ptr(lib) as usize).hash(state),
+        }
+    }
+}
+
+impl Value {
+    pub fn str(text: &str) -> Value {
+        Value::Str(Arc::from(text))
+    }
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Undef | Value::Null => false,
+            Value::Bool(value) => *value,
+            Value::Num(value) => *value != 0.0 && !value.is_nan(),
+            Value::Str(value) => !value.is_empty(),
+            _ => true,
+        }
+    }
+    /// As JSON, for a report: a class is written as its fields.
+    pub fn json(&self, names: &Names) -> serde_json::Value {
+        match self {
+            Value::Undef | Value::Null => serde_json::Value::Null,
+            Value::Bool(value) => serde_json::Value::Bool(*value),
+            Value::Num(value) => {
+                if value.fract() == 0.0 && value.abs() < 9.0e15 {
+                    serde_json::Value::from(*value as i64)
+                } else {
+                    serde_json::Value::from(*value)
+                }
+            }
+            Value::Str(value) => serde_json::Value::String(value.to_string()),
+            Value::Arr(items) => {
+                serde_json::Value::Array(items.iter().map(|item| item.json(names)).collect())
+            }
+            Value::Obj(obj) => serde_json::Value::Object(
+                obj.fields
+                    .iter()
+                    .map(|(name, value)| (names.text(*name).to_string(), value.json(names)))
+                    .collect(),
+            ),
+            Value::Fn(_) => serde_json::Value::String("<function>".into()),
+            Value::Lib(_) => serde_json::Value::String("<library>".into()),
+        }
+    }
+}
+
+/// Code an engine does not run: what it is, and where.
+#[derive(Debug, Clone)]
+pub struct Unread {
+    pub line: u32,
+    pub what: String,
+}
+
+impl fmt::Display for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.what)
+    }
+}

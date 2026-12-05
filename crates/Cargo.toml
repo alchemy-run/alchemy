@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["formal-effect"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = 1

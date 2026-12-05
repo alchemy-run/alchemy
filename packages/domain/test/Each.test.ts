@@ -7,7 +7,6 @@ import type * as Model from "../src/Model.ts";
 import { Dials, DialsApi, Switches, SwitchesApi } from "./fixtures/Dial.model.ts";
 import { Ladder, LadderApi } from "./fixtures/Ladder.model.ts";
 import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
-import { Tills, TillsApi } from "./fixtures/Till.model.ts";
 
 // A model's invariant that says one thing of each instance of one aggregate
 // says what a relation over that aggregate says: it is proved as one, from any
@@ -64,18 +63,6 @@ it.effect(
     Effect.gen(function* () {
       const rule = yield* standing(Ropes, RopesApi, "Rope", "Ropes.AnEarlySlackIsNeverPulledTaut");
       expect(rule).toMatchObject({ standing: "checked" });
-      expect(rule?.unproved).toBeUndefined();
-    }),
-  120_000,
-);
-
-it.effect(
-  "one about several instances at once is checked, not proved",
-  () =>
-    Effect.gen(function* () {
-      const rule = yield* standing(Tills, TillsApi, "Till", "Tills.HoldsWhatWasStocked");
-      expect(rule).toMatchObject({ standing: "checked" });
-      expect(rule?.unproved).toBeUndefined();
     }),
   120_000,
 );

@@ -2851,7 +2851,11 @@ export const makeUnsafe = (
       const [l, r] = Compare.promote(x, y);
       // A solver counts exactly, and JavaScript rounds: a tenth and two tenths are not
       // three tenths there. Whole numbers agree, and so does comparing any two numbers.
-      if (l.sort === "Real" && (operator === "+" || operator === "-" || operator === "*"))
+      // A whole number, though the solver has it as a real one.
+      const exact = (value: V, sort: string): boolean =>
+        sort === "Int" || (value._tag === "Term" && value.whole === true);
+      const whole = l.sort === "Real" && exact(a, x.sort) && exact(b, y.sort);
+      if (l.sort === "Real" && !whole && (operator === "+" || operator === "-" || operator === "*"))
         return fail(
           site,
           `applies ${operator} to numbers that may not be whole, which JavaScript rounds and the prover does not`,
@@ -2865,7 +2869,12 @@ export const makeUnsafe = (
       const text = `(${operator} ${l.text} ${r.text})`;
       return Effect.succeed<V>(
         operator === "+" || operator === "-" || operator === "*"
-          ? { _tag: "Term", term: { sort: l.sort, text }, ...(big ? { big: true as const } : {}) }
+          ? {
+              _tag: "Term",
+              term: { sort: l.sort, text },
+              ...(big ? { big: true as const } : {}),
+              ...(whole ? { whole: true as const } : {}),
+            }
           : Value.term("Bool", text),
       );
     }
@@ -2907,14 +2916,39 @@ export const makeUnsafe = (
     );
   };
 
-  const evaluate: Interpreter["evaluate"] = Effect.fnUntraced(function* (node: Node, env: Env) {
-    const site: Site = { module: env.module, node };
+  /**
+   * What code comes to. The plainest of it is answered at once: a number, a text or a truth
+   * as it is written, a function where it is written, and what stands in brackets or under
+   * a type. Everything else is read a step at a time.
+   */
+  const evaluate: Interpreter["evaluate"] = (node: Node, env: Env) => {
     switch (node.type) {
       case "Literal": {
         const value: unknown = node.value;
-        if (typeof value === "number") return Value.num(value);
-        if (typeof value === "string") return Value.str(value);
-        if (typeof value === "boolean") return Value.bool(value);
+        if (typeof value === "number") return Effect.succeed(Value.num(value));
+        if (typeof value === "string") return Effect.succeed(Value.str(value));
+        if (typeof value === "boolean") return Effect.succeed(Value.bool(value));
+        break;
+      }
+      case "ParenthesizedExpression":
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
+      case "TSNonNullExpression":
+      case "TSTypeAssertion":
+      case "TSInstantiationExpression":
+        return evaluate(node.expression, env);
+      case "ArrowFunctionExpression":
+      case "FunctionExpression":
+        return Effect.succeed({ _tag: "Fn", node, env, effectful: false } satisfies V);
+    }
+    return stepwise(node, env);
+  };
+
+  const stepwise: Interpreter["evaluate"] = Effect.fnUntraced(function* (node: Node, env: Env) {
+    const site: Site = { module: env.module, node };
+    switch (node.type) {
+      // A number, a text and a truth were answered before this was reached.
+      case "Literal": {
         if (typeof node.bigint === "string") return { _tag: "Big", value: BigInt(node.bigint) };
         // A regular expression: the language's own, made each time the code comes to it.
         if (node.regex)
@@ -2940,20 +2974,10 @@ export const makeUnsafe = (
       case "Identifier":
         // A name given a field of an input no code looked at: this use looks at it.
         return chosen(yield* lookup(node.name, env, site));
-      case "ParenthesizedExpression":
-      case "TSAsExpression":
-      case "TSSatisfiesExpression":
-      case "TSNonNullExpression":
-      case "TSTypeAssertion":
-      case "TSInstantiationExpression":
-        return yield* evaluate(node.expression, env);
       case "ChainExpression": {
         const made = yield* evaluate(node.expression, env);
         return made === SHORT ? Value.undef : made;
       }
-      case "ArrowFunctionExpression":
-      case "FunctionExpression":
-        return { _tag: "Fn", node, env, effectful: false };
       case "ClassExpression":
         return yield* classOf(node, env, node.id?.name ?? "a class");
       case "ThisExpression": {

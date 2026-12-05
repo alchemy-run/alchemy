@@ -268,15 +268,15 @@ Proved: for every state and every input, after any number of commands
   ✓ Account.OnlyAnAgentChangesTheOwner
   ✓ RegisterCustomer.TheNameGoesToWhoRegistered
   ✓ RegisterCustomer.OnlyAFreeNameIsClaimed
+  ✓ Bank.LedgerIsGivenEveryDeposit
   ✓ Bank.AClaimedNameBelongsToItsCustomer
   ✓ Bank.ARegisteredCustomerHoldsTheirName
 
 Checked: in every sequence of up to 2 commands through CustomerApi, SupportApi, with each event delivered twice, each reaction also run behind the others that wait, each step of a saga run twice, every answer FraudCheck can give
-10,876 sequences, 3,673 states, 25 not run further: each left the model as an earlier one did
+18,412 sequences, 16,386 states, 27 not run further: each left the model as an earlier one did
   ✓ Bank.TransfersLoseNoMoney
   ✓ Bank.NoTransferLeftPending
-  ✓ Bank.LedgerIsGivenEveryDeposit
-  ✓ Bank.EveryTransferEnds  holds at the end of the 2,334 sequences that ran their course
+  ✓ Bank.EveryTransferEnds  holds at the end of the sequences that ran their course
 
 Reached: a sequence of commands gets there
   ✓ Bank.AnAccountHoldsMoney
@@ -318,7 +318,79 @@ invariants: {
 },
 ```
 
-It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command. One that reads the events, another instance or a view is searched.
+It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command.
+
+So is one that counts or adds up over every instance, and over the events they recorded:
+
+```typescript title="packages/domain/src/Tills.model.ts"
+invariants: {
+  HoldsWhatWasStocked: (tills) =>
+    total(tills.Till.map((till) => till.state.balance)) ===
+    total(
+      tills.Till.flatMap((till) =>
+        till.events.flatMap((event) => (event._tag === "Stocked" ? [event.amount] : [])),
+      ),
+    ),
+},
+```
+
+The proof takes one step from any model the rules allow: a new instance, one command, or one decision. It looks at the instances the step touches. What all the others add up to is the same before the step and after it, so it cancels. A rule every step keeps holds after any number of them, on any number of instances.
+
+It reads `map`, `filter`, `flatMap`, `concat`, `every`, `some`, `length` and a `reduce` that adds.
+
+A view is followed: each key is folded from the events a step records, from any state its schema allows. A projection is a row for each event it was given. So a rule can say of every key of a view something of an instance, or the other way round:
+
+```typescript title="packages/domain/src/Mall.model.ts"
+invariants: {
+  EverySaleHasAReceipt: (mall) =>
+    mall.Sale.every(
+      (sale) =>
+        sale.state._tag === "New" ||
+        mall.Receipts.some((receipt) => receipt.id === sale.id && receipt.event._tag === "Sold"),
+    ),
+},
+```
+
+The rules of a model are proved together: each may take the others to hold before a step. A rule that is true and not kept by itself often needs one more beside it that says why. The report names the step that does not keep it.
+
+Where the model has policies and no saga, a step is a caller's command with everything that reacts to it. A command only a policy sends is then taken where the policy sends it: a rule that holds because only the policy holds an order, and only a big one, is proved.
+
+A rewrite and a compaction are steps too. A rewrite stands in a rule's way only where it changes what the rule reads of an event: the bank's `ForgetOwner` blanks a name, and a rule that counts deposits is proved across it. After either, the state is folded again, so a rule that reads the state is searched.
+
+A rule is also searched when it reads an item by its place, and when some step does not keep it by itself. A rule that holds only once a saga has finished is one: between the saga's debit and its credit, the money is in neither account. The report says which step, and what the proof could not follow:
+
+```text
+  ✓ Bank.TransfersLoseNoMoney
+      not proved for Account.DebitTransfer: it can break the rule from a model the rules allow
+```
+
+A reaction runs some time after the event it reacts to, and the commands it sends land some time apart. A caller's command can land anywhere between. So a rule is proved first with every command a step by itself, which holds wherever anything lands. One that only adds things up is then proved across a command and what reacts to it: each command adds what it adds wherever it lands, and an instance the step meets again is taken as changed where anything else could have changed it. Any other rule is proved that way only where all but one of the step's commands land on an instance nothing else can change meanwhile.
+
+A search does the same. It sends a caller's command before anything has reacted to the one before it, once in a sequence, and that is what breaks a rule that holds only if nothing lands in between.
+
+A rule about each instance of one aggregate has another way to be proved, where a saga or a policy is what keeps it. The bank's `NoTransferLeftPending` is one: requesting a transfer leaves it `Pending`, and it is the saga that completes or fails it.
+
+One transfer is then searched among any others. Callers send commands to it alone, and theirs land between its reactions and between its saga's steps. Every account its saga reaches is in any state the account's rules allow, and is any state again at the next command, so whatever the rest of the bank does to an account is covered. A model with few states stops leaving new ones, and what was seen of the one transfer is all any transfer does. The bank's transfer does not stop leaving new ones inside the 5,000 sequences that search runs, so its two rules about each transfer are checked and not proved.
+
+That stands for every transfer only where nothing but a transfer's own reactions writes to it. A policy that sends to the aggregate has to react to it, no decision may read it, and a reaction has to keep to the instance whose event started it. Where one does not, the rule is searched as before.
+
+To have such a rule proved, say where the money is between the steps. Each step is then a decision that moves it and records that it moved, together:
+
+```typescript title="packages/domain/src/Wires.model.ts"
+invariants: {
+  NoMoneyIsLostInFlight: (wires) =>
+    total(
+      wires.Purse.map((purse) => purse.state.balance).concat(
+        wires.Wire.map((wire) => (wire.state._tag === "InFlight" ? wire.state.amount : 0)),
+      ),
+    ) ===
+    total(
+      wires.Purse.flatMap((purse) =>
+        purse.events.flatMap((event) => (event._tag === "Funded" ? [event.amount] : [])),
+      ),
+    ),
+},
+```
 
 **Reached** is the answer to a `sometimes` rule: the sequence that gets there, run on the real code.
 
@@ -579,7 +651,7 @@ Scoring twice is harmless. Refunding a payment twice is not: pass the vendor an 
 
 `depth` is the most commands callers send in a sequence. What policies, sagas and schedules do in reaction doesn't count, so two commands reach a long way. The default is 2.
 
-Each fault multiplies the sequences. On the example bank, the default run is 10,876 sequences and 200 walks, in about 12 seconds. Three commands with neither fault is 20,045 sequences in about 15 seconds, and three with every fault is 34,794 in about 25. To go deeper for less, turn the faults off:
+Each fault multiplies the sequences, and a command landing before the last one was reacted to multiplies them most. On the example bank, the default run is 18,412 sequences and 200 walks, in about 40 seconds. To go deeper for less, turn the faults off:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 Verify.model(Bank, {
@@ -599,6 +671,24 @@ Checked: in every sequence of any number of commands, on up to 2 of each aggrega
 
 The rules it kept hold however many commands callers send, for as many instances as the search made. `instances` sets how many that is. A model that counts or adds never runs out: each command leaves a state no sequence left before.
 
+Nearly all of a search is its longest sequences, and nothing goes on from them. `workers` runs them in several processes at once:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  depth: 4,
+  workers: {
+    count: 8,
+    apis: [
+      new URL("../src/CustomerApi.api.ts", import.meta.url),
+      new URL("../src/SupportApi.api.ts", import.meta.url),
+    ],
+  },
+});
+```
+
+Each process loads the model and the Apis from their files, so it is given the file each Api is declared in. What the search finds is the same with any number of them. It needs Node and `@effect/platform-node`; where a process can't be started, the search runs the sequences itself.
+
 `walks` sets how many longer sequences are sampled, how long each is, and the seed. More of them cost seconds, not minutes, and a sequence a walk finds isn't the shortest one that breaks the rule.
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
@@ -616,6 +706,157 @@ Verify.model(Bank, {
   depth: 3,
   allow: { truncated: true, skipped: ["Notify"] },
 });
+```
+
+## Search natively
+
+`native` searches the model again with an engine written in Rust. It reads the model's file itself, and reaches every model a sequence of commands can leave, on the values its scope gives.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: {
+    depth: 4,
+    externals: [FraudCheck, Payments],
+    scope: {
+      ids: ["a", "b"],
+      numbers: [1, 2000],
+      fields: { transferId: ["t"], accountId: ["a-main", "b-main"] },
+    },
+    contexts: { CurrentActor: [{ _tag: "Customer", customerId: "a" }] },
+    rewrites: false,
+  },
+});
+```
+
+A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are about 75,000 models, in under a second.
+
+`scope` says which values a command's fields take. `ids` and `numbers` are tried for every text and number field, and `fields` names the values for one field. Every value multiplies the commands a caller can send, so give a field that names a transfer one id where an account needs two.
+
+`times` are the moments a command can be handled at. A sequence starts at the first and moves on to each in turn, at any point:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { scope: { times: ["0 millis", "1 day", "2 days"] } },
+});
+```
+
+The default is now and a day later, which is what a daily limit turns on. A model that never reads the time is searched at one.
+
+The search also runs what an operator runs: each rewrite and each compaction, on every instance at any point, and each saga no command starts, under every id. After a rewrite, every view and projection built from the events is built again. A rewrite that is only safe beside another shows up here: on the example bank, releasing a username while its customer is still registered lets someone else take the name. The bank's `EraseCustomer` once released the name before it deleted the customer, and the search found a second customer registering under it between the two steps.
+
+Every operator step multiplies the models, so search them a command shorter: three commands on the bank are about 740,000 models, in four seconds. `rewrites: false` leaves them out, and the report says which saga was then never started. A compaction of an aggregate a view is built from is not run, and the report says so.
+
+Events come twice and steps run again, as in [Delivery goes wrong](#delivery-goes-wrong). `faults` turns either off:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { faults: { redeliver: false, rerun: false } },
+});
+```
+
+The report lists each rule the engine looked at, and what it left out:
+
+```text
+Searched natively: every order of up to 4 commands and what reacts to them, on the values the scope gives
+74,553 models, in 0.8s
+  ✓ Bank.TransfersLoseNoMoney
+  ✓ Bank.AnAccountHoldsMoney
+  ✓ Account.NeverOverdrawn
+  It did not run:
+    - EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out
+```
+
+A rule it breaks fails the verification, with the commands that break it. A rule it keeps is checked, not proved: it held in every model reached, in as many commands as `depth` allows.
+
+A rule an aggregate declares of itself is proved where the engine can: it runs `decide` and `evolve` on any state and any command and asks z3 whether the rule can be false after. The report marks it:
+
+```text
+  ✓ Coffer.NeverOverdrawn: proved, of every state and every command
+```
+
+A rule of the model that says one thing of each instance's state, such as `tills.Till.every((till) => till.state.balance >= 0)`, is proved the same way. So is one that adds up or counts over every instance, in a model with no decision or rewrite: a command changes one instance, and what the rule makes of all the others is the same before and after.
+
+A decision is run the same way, as one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. A handler that reads a request context is proved for any caller once the engine is told what the context is:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { requestContexts: [CurrentActor] },
+});
+```
+
+A rewrite is run as a writer as well: the engine finds which fields of the state it can change, and the aggregate's rules have to hold whatever those become. On the example bank that proves every rule an aggregate, a decision or a relation declares.
+
+A compaction is a writer in the same way: what its events come to has to keep the aggregate's rules.
+
+A rule often holds only because something nobody wrote down holds too: a finished job asked for something because an asked one did. The engine tries the same rule of each other kind of state, and with room to spare, and keeps what every command keeps. A rule that adds up what each instance comes to is proved of one instance alone, and so of them all.
+
+A sum over every instance is proved through a rewrite too, where the rewrite changes nothing the sum reads.
+
+A rule a command breaks until a policy has reacted, such as "no order is left asked", is proved where the policy always has the last word: whatever it was refused, and whatever landed meanwhile, the last command it sends the instance leaves the rule holding.
+
+A policy that hands the instance to a saga is followed into it, through what the saga undoes where it fails, what it runs at its end, and what it waits for. On the example bank that proves `NoTransferLeftPending`: the saga waits while a transfer awaits approval, goes on when it is approved, and completes it or fails it. `EveryTransferEnds` is proved too, since a transfer nobody approves is expired by the command its deadline schedules.
+
+A rule that reads a view is proved through the view's own `evolve`: "what a coffer's owner reads is what the coffer holds" is shown of the coffer a command lands on and its row, and of every other coffer and row at once.
+
+A sum that no one command keeps is proved across everything one reaction sends. The bank's `TransfersLoseNoMoney` holds because each transfer's saga credits or refunds exactly what it debited, wherever each of its commands lands.
+
+It needs `z3` on the path. `proofs: false` turns it off.
+
+A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the scope's values:
+
+```typescript
+Verify.model(Switches, {
+  apis: [SwitchesApi],
+  native: { depth: "any" },
+});
+```
+
+```text
+Searched natively: every order of any number of commands and what reacts to them, on the values the scope gives
+```
+
+A model that counts or adds never runs out of new models, and the search stops at `limit`. The report then says it stopped at the most it holds.
+
+The `walk` engine goes far past where there is room to reach every model. It keeps nothing: it follows one thing that can happen after another for `depth` commands, many times over, from a seed that picks the same sequences again.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  native: { engine: "walk", depth: 30, walks: { count: 20_000, seed: 7 } },
+});
+```
+
+What a walk finds broken is broken, by the sequence it shows. What it does not find, these walks did not come across.
+
+The `tla` engine hands the model to a TLA+ model checker. It writes the model out as a TLA+ module, each way through each command's handler as one action, and [warpspec](https://github.com/praveenperera/warpspec) checks it on every core or on a GPU:
+
+```typescript title="packages/domain/test/Switches.verify.test.ts"
+Verify.model(Switches, {
+  apis: [SwitchesApi],
+  native: { engine: "tla", checker: "/usr/local/bin/warpspec", depth: 6 },
+});
+```
+
+It writes out aggregates and their commands, decisions, the policies and sagas that react to them, the rules that say one thing of a state, relations, and what an aggregate declares under `transitions`. A decision is one action over every instance it reads. Each command a policy or a saga waits to send is an action of its own, so a caller's command lands between any two. A view that folds aggregates is written out too, and so is a rule of the model that reads states, what views hold, and what it counts or adds up of the events an instance recorded. A policy can read a view, a saga can wait for a signal and undo its steps, and a scheduled command lands whenever it does. The report marks each rule it did not look at as not looked at by this engine. The checker is not installed with Alchemy: `checker` says where it is.
+
+The engine is built from `crates/formal-effect` with `cargo build --release`. `Native.check` runs it on its own:
+
+```typescript title="packages/domain/test/Bank.native.test.ts"
+import * as Native from "@alchemy.run/domain/Native";
+import * as Effect from "effect/Effect";
+import { Bank } from "../src/Bank.model.ts";
+import { CustomerApi } from "../src/CustomerApi.api.ts";
+import { SupportApi } from "../src/SupportApi.api.ts";
+
+export const searched = Native.check(Bank, {
+  source: new URL("../src/Bank.model.ts", import.meta.url),
+  apis: [CustomerApi, SupportApi],
+  depth: 4,
+}).pipe(Effect.map((report) => report.rules));
 ```
 
 ## Verify one aggregate
@@ -880,7 +1121,7 @@ Relations are proved together: each proof takes every relation to hold before th
 
 Arithmetic on numbers that may not be whole isn't proved. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. Code that adds, subtracts or multiplies such numbers is reported as not supported. Keep money in whole cents, which is exact.
 
-`eventually` is checked on the sequences that run their course, not proved for all of them.
+`eventually` is checked on the sequences that run their course. It is proved for all of them where the rule says one thing of each instance and one instance stands for every one. That is so where the model has no saga, decision or view and no policy sends or schedules a command for another instance than the one whose event it reacted to: one instance by itself is run until it has nothing new to do. It is also so where only an instance's own reactions write to it: one instance is run among any others, as an invariant is.
 
 What a projection writes isn't checked, nor what a stream or a query gives. A rule can say what a projection is given, and a story runs its handler, but nothing compares the table it writes with the model. Test that with [stories](/domain/testing-models).
 

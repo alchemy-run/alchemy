@@ -32,6 +32,7 @@ import type * as ModelSearch from "./Explore/internal/ModelSearch.ts";
 import * as Script from "./Explore/internal/Script.ts";
 import * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
+import * as Native from "./Native.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
@@ -70,6 +71,8 @@ export interface Options extends Prove.Reading {
   readonly instances?: number;
   /** The ways delivery goes wrong that every sequence is run with: both, unless turned off. */
   readonly faults?: Explore.ModelOptions["faults"];
+  /** Run the longest sequences in several processes at once: see `Explore.ModelOptions.workers`. */
+  readonly workers?: Explore.ModelOptions["workers"];
   /**
    * Longer sequences to run after every short one, each a walk of commands
    * picked at random: 200 of up to 12 commands, unless said otherwise. The
@@ -101,6 +104,20 @@ export interface Options extends Prove.Reading {
    * calls, or a URL. See `AggregateOptions.lock`.
    */
   readonly lock?: URL | string;
+  /**
+   * Search the model with the native engine too: every order of far more
+   * commands than the search above runs, on the values `scope` gives each
+   * field. A rule it breaks fails the verification.
+   *
+   * **Example:** Six commands, on two accounts
+   * ```typescript
+   * Verify.model(Bank, {
+   *   apis: [CustomerApi],
+   *   native: { depth: 6, scope: { fields: { accountId: ["a", "b"] } } },
+   * });
+   * ```
+   */
+  readonly native?: Omit<Native.Options, "source" | "apis">;
 }
 
 /** The rules a pass has to do more than check. */
@@ -375,6 +392,8 @@ export interface Report {
   readonly relocked: ReadonlyArray<string>;
   /** What the verification takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
+  /** What the native engine found, where `native` asked for it. */
+  readonly native?: Native.Report;
 }
 
 type Requirements = FileSystem.FileSystem | Path.Path;
@@ -509,7 +528,13 @@ const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<Rule> => [
   ...explored.eventually.map((rule): Rule => ({
     name: `${explored.model}.${rule.name}`,
     kind: "eventually",
-    standing: rule.broken ? "broken" : rule.states > 0 ? "checked" : "unseen",
+    standing: rule.broken
+      ? "broken"
+      : rule.proved
+        ? "proved"
+        : rule.states > 0
+          ? "checked"
+          : "unseen",
     seen: rule.states,
     story: rule.broken,
   })),
@@ -704,6 +729,7 @@ export const report = (
       ...(options.budget === undefined ? {} : { budget: options.budget }),
       ...(options.instances === undefined ? {} : { instances: options.instances }),
       ...(options.faults === undefined ? {} : { faults: options.faults }),
+      ...(options.workers === undefined ? {} : { workers: options.workers }),
       walks: options.walks ?? { count: 200 },
     }).pipe(Effect.mapError((error) => new VerifyError({ message: error.message })));
     const runs: Array<Run> = [];
@@ -773,7 +799,16 @@ export const report = (
             model: model.modelName,
             reading,
           });
+    // The native engine reads the same file, and searches it its own way.
+    const native = options.native
+      ? yield* Native.check(model, { ...options.native, source, apis: options.apis }).pipe(
+          Effect.mapError(
+            (error) => new VerifyError({ message: `the native engine: ${error.reason}` }),
+          ),
+        )
+      : undefined;
     const made: Report = {
+      ...(native ? { native } : {}),
       model: model.modelName,
       rules,
       changes,
@@ -784,6 +819,15 @@ export const report = (
       walked,
       unrun,
       undone: [
+        ...(native?.rules ?? []).flatMap((rule) =>
+          rule.standing === "broken"
+            ? [
+                `the native search breaks ${nativeName(model.modelName, rule)}: ${(rule.trace ?? [])
+                  .map((step) => step.trim())
+                  .join(", then ")}`,
+              ]
+            : [],
+        ),
         ...Explore.undone(explored, options.allow ?? {}),
         ...required(rules, options.require),
         ...unlocked.reasons,
@@ -924,6 +968,10 @@ export class AggregateNotVerified extends Data.TaggedError("NotVerified")<{
   readonly message: string;
   readonly report: AggregateReport;
 }> {}
+
+/** A rule as the native engine names it: the model's own behind the model's name. */
+const nativeName = (model: string, rule: Native.Rule): string =>
+  rule.kind === "aggregate" || rule.kind === "transition" ? rule.name : `${model}.${rule.name}`;
 
 const relockedLines = (relocked: ReadonlyArray<string>): ReadonlyArray<string> =>
   relocked.length === 0
@@ -1100,7 +1148,12 @@ export const render = (report: Report | AggregateReport): string => {
     ...some(explored.systems.length, "external system", "external systems"),
   ];
   const out: Array<string> = [`${report.model}: ${parts.join(", ")}`, ""];
-  const named = (rules: ReadonlyArray<Rule>) => rules.map((rule) => `  ✓ ${rule.name}`);
+  const named = (rules: ReadonlyArray<Rule>) =>
+    rules.map(
+      (rule) =>
+        // A rule about the end holds there, and not after each command.
+        `  ✓ ${rule.name}${rule.kind === "eventually" ? "  in the end, once nothing is left to come due" : ""}`,
+    );
 
   const proved = report.rules.filter((rule) => rule.standing === "proved");
   if (proved.length > 0)
@@ -1197,7 +1250,7 @@ export const render = (report: Report | AggregateReport): string => {
     out.push(Explore.describe(rule.story, "    "), "");
     if (Script.redelivers(rule.story))
       out.push(
-        "    It needs an event delivered twice, a step run twice or a schedule that runs late: a platform does each, and a story does not.",
+        "    It needs an event delivered twice, a step run twice, a schedule that runs late or a command that lands before the last one was reacted to: a platform does each, and a story does not.",
         "",
       );
     else
@@ -1224,7 +1277,7 @@ export const render = (report: Report | AggregateReport): string => {
         report.walked > 0 ? ` and ${count(report.walked)} walks of commands picked at random` : ""
       }, as stories${
         report.unrun > 0
-          ? ` (${count(report.unrun)} more need an event delivered twice, a step run twice or a schedule that runs late, which a story does not do)`
+          ? ` (${count(report.unrun)} more need an event delivered twice, a step run twice, a schedule that runs late or a command that lands before the last one was reacted to, which a story does not do)`
           : ""
       }`,
       failed.length === 0
@@ -1296,6 +1349,36 @@ export const render = (report: Report | AggregateReport): string => {
     out.push("Not done", ...report.undone.map((reason) => `  ✗ ${reason}`), "");
   out.push(...relockedLines(report.relocked));
 
+  const native = report.native;
+  if (native)
+    out.push(
+      `Searched natively: every order of ${
+        native.depth === "any" ? "any number of" : `up to ${count(native.depth)}`
+      } commands and what reacts to them, on the values the scope gives`,
+      `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
+      ...native.rules.map(
+        (rule) =>
+          `  ${
+            rule.standing === "broken"
+              ? "✗"
+              : rule.standing === "unreached" || rule.standing === "skipped"
+                ? "–"
+                : "✓"
+          } ${nativeName(report.model, rule)}${
+            rule.standing === "skipped"
+              ? ": not looked at by this engine"
+              : rule.standing === "unreached"
+                ? ": not reached in this many commands"
+                : rule.standing === "proved"
+                  ? ": proved, of every state and every command"
+                  : ""
+          }`,
+      ),
+      ...((native.unread ?? []).length > 0
+        ? ["  It did not run:", ...(native.unread ?? []).map((what) => `    - ${what}`)]
+        : []),
+      "",
+    );
   if (explored.disagreements.length > 0)
     out.push(
       "The real code does something else than was read",

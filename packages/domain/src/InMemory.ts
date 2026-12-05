@@ -88,6 +88,13 @@ export interface Options {
    * started is finished or waiting), with the streams it committed to.
    */
   readonly ran?: (label: string, wrote: ReadonlyArray<string>) => void;
+  /**
+   * With `manual`: each command a policy or a saga sends waits for its turn
+   * in the queue, as a saga's steps do. A handler that sends two commands is
+   * then two items, and something else can run between them: on a real
+   * platform the two are sent some time apart.
+   */
+  readonly apart?: boolean;
 }
 
 /**
@@ -99,6 +106,13 @@ export interface Control {
    * those it produces) until the queue is empty.
    */
   readonly drain: Effect.Effect<void>;
+  /**
+   * With `manual`: run one queued item, until every run it started is
+   * finished or waiting, and no more. `false` when nothing was queued. A
+   * command sent between two of these lands between an event and what reacts
+   * to it, or between two steps of a saga, as one can on a real platform.
+   */
+  readonly step: Effect.Effect<boolean>;
   /** `true` when nothing is queued and every running policy is suspended. */
   readonly idle: Effect.Effect<boolean>;
   /**
@@ -208,7 +222,12 @@ export const make = (
   };
   // This platform's runs, so a run of another platform never counts here.
   const runs = new WeakSet<Run>();
+  /** The same, by a name nothing below shadows. */
+  const reactions = runs;
   /** Count `effect` as a run from now until it ends; its waits count once for it. */
+  /** With `apart`: the lane each run's commands wait in, so they land in the order it sent them. */
+  const runLanes = new WeakMap<Run, string>();
+  let runLaneCount = 0;
   const tracked = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
     const run: Run = { waits: 0, polls: 0 };
     runs.add(run);
@@ -453,6 +472,35 @@ export const make = (
     ? drainManual
     : fireDue.pipe(Effect.andThen(deliverAll));
 
+  /** One queued item, as `drainManual` runs each. */
+  const step: Effect.Effect<boolean> = quiet.pipe(
+    Effect.andThen(fireDue),
+    Effect.andThen(quiet),
+    Effect.andThen(
+      Effect.suspend(() => {
+        const from = commits.length;
+        return startNext.pipe(
+          Effect.flatMap((label) =>
+            label === undefined
+              ? Effect.succeed(false)
+              : quiet.pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      options.ran?.(
+                        label,
+                        commits.slice(from).map(({ aggregate, id }) => `${aggregate}/${id}`),
+                      );
+                      notify();
+                      return true;
+                    }),
+                  ),
+                ),
+          ),
+        );
+      }),
+    ),
+  );
+
   const enqueueWork = (work: ReadonlyArray<Work>) =>
     Effect.suspend(() => {
       pending.push(...work);
@@ -549,6 +597,7 @@ export const make = (
 
   const control: Control = {
     drain,
+    step,
     idle: Effect.sync(
       () => pending.length === 0 && !draining && running === waitingRuns - pollingRuns,
     ),
@@ -1100,7 +1149,25 @@ export const make = (
               return record({ _tag: "Rewritten", changed: changes.length }, stamped.sent);
             });
           const send = (id: string, command: Json, meta: Aggregate.SendMeta) =>
-            lock.withPermits(1)(commit(id, command, meta));
+            options.manual && options.apart
+              ? Effect.flatMap(Effect.service(CurrentRun), (current) => {
+                  const sent = lock.withPermits(1)(commit(id, command, meta));
+                  // A caller's command lands when it is sent: only a reaction's waits.
+                  if (!current || !reactions.has(current)) return sent;
+                  const turn = Deferred.makeUnsafe<void>();
+                  let lane = runLanes.get(current);
+                  if (lane === undefined) {
+                    lane = `run:${runLaneCount++}`;
+                    runLanes.set(current, lane);
+                  }
+                  pending.push({
+                    run: Deferred.succeed(turn, undefined).pipe(Effect.asVoid),
+                    label: `${kit.name}/${id} ← ${String((command as { readonly _tag?: unknown })._tag)}`,
+                    lane,
+                  });
+                  return Deferred.await(turn).pipe(waiting, Effect.andThen(sent));
+                })
+              : lock.withPermits(1)(commit(id, command, meta));
           // Events decided elsewhere (seeded or imported): history to views, never to policies.
           // Callers hold `lock`.
           const append = (

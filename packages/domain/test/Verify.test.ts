@@ -32,8 +32,12 @@ it.effect(
         story: Story.make(Chores, { layer: Layer.mergeAll(ReminderLive, GiveUpLive) }),
       });
       expect(report.rules).toMatchObject([
-        { name: "Chores.EveryChoreIsDropped", kind: "eventually", standing: "checked" },
+        // One chore by itself runs out of things to do, and no chore reaches another.
+        { name: "Chores.EveryChoreIsDropped", kind: "eventually", standing: "proved" },
       ]);
+      expect(Verify.render(report)).toContain(
+        "✓ Chores.EveryChoreIsDropped  in the end, once nothing is left to come due",
+      );
       // Start, then the nudge an hour later, then the drop a day after that.
       expect(report.runs.length).toBeGreaterThan(0);
       expect(report.runs.filter((run) => run.failure !== undefined)).toEqual([]);
@@ -57,8 +61,10 @@ it.effect(
         failed.report.rules.map((rule) => [rule.name, rule.standing]),
       );
       expect(standing).toEqual({
-        "Shop.OnlyBigOrdersAreHeld": "checked",
-        "Shop.SpendIsTheTotal": "checked",
+        // Only the policy holds an order, and only one the view said was big.
+        "Shop.OnlyBigOrdersAreHeld": "proved",
+        // What the view holds of an order is the order's total: each command keeps the two level.
+        "Shop.SpendIsTheTotal": "proved",
         "Shop.NoOrderIsBig": "broken",
         "Shop.NoOrderIsHeld": "broken",
       });

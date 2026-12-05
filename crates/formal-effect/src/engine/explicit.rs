@@ -1,0 +1,2224 @@
+//! Reaches every model a sequence of commands can leave, one at a time.
+//!
+//! A caller sends a command with each value the request gave for its
+//! fields. What reacts to it is queued, and runs one command at a time: a
+//! policy or a saga is stopped before each command it sends, so a caller's
+//! next command, or another reaction's, lands between any two. Every order
+//! is reached. A rule is looked at wherever nothing is left to react.
+
+use super::Engine;
+use crate::eval::{Host, Res, Stop};
+use crate::ir::*;
+use crate::model::{Model, Report, RuleReport};
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub struct Explicit;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Instance {
+    aggregate: Sym,
+    id: Arc<str>,
+    state: Value,
+    events: Arc<Vec<Value>>,
+}
+
+/// What something a reaction did came to: kept, so that the reaction run again gets the same.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Outcome {
+    Accepted,
+    Rejected(Value),
+    /// Which of the answers an external system can give it gave.
+    Answered(u32),
+    /// A command was scheduled.
+    Armed,
+    /// What a saga's step read: a step run again reads what it read.
+    Read(Value),
+}
+
+/// A reaction that has not finished: what it reacts to, and what it has done so far.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Task {
+    /// The policy's place among the model's, or the saga's past them.
+    by: u32,
+    argument: Value,
+    journal: Arc<Vec<Outcome>>,
+    /// What a saga's run waits to be given, by name.
+    waiting: Option<Arc<str>>,
+    /// It runs something a second time: an event delivered again, or a step run again.
+    again: Option<Arc<Again>>,
+}
+
+/// What is run a second time, and which commands were taken the first: a command's id comes
+/// from the delivery or the step and its place in it, so the instance that took one then
+/// does nothing more now.
+#[derive(PartialEq, Eq, Hash)]
+struct Again {
+    /// The saga's step, or the whole of a policy's handler.
+    step: Option<Arc<str>>,
+    took: Took,
+}
+
+/// Which instance took each command something sent, in order: none for one that was refused.
+type Took = Vec<Option<(Sym, Arc<str>)>>;
+
+#[derive(Clone, PartialEq, Eq, Hash, Default)]
+pub(super) struct State {
+    /// By aggregate and id, in order: the same model is the same value however it was reached.
+    instances: Vec<Instance>,
+    tasks: Vec<Task>,
+    /// The saga runs that have started, each once.
+    started: Vec<(Sym, Arc<str>)>,
+    /// What each saga's run was given, by saga, key and name: the first of each stands.
+    signals: Vec<(Sym, Arc<str>, Arc<str>, Value)>,
+    /// The commands scheduled, each to land some time from now.
+    timers: Vec<(Sym, Value)>,
+    /// Each key of each view the engine folds, with what it holds.
+    views: Vec<(Sym, Arc<str>, Value)>,
+    /// What each projection was given that the instances do not show: under a key, an event
+    /// and its source's state.
+    fed: Vec<(Sym, Arc<str>, Value, Value)>,
+    /// What every instance recorded, in the order it was recorded, with the time it was:
+    /// kept where a rewrite is followed by building views again.
+    log: Vec<(Sym, Arc<str>, Value, u8)>,
+    /// A saga's step was run again: one is, in a sequence.
+    reran: bool,
+    /// Which of the model's times it is.
+    clock: u8,
+}
+
+struct Node {
+    parent: u32,
+    label: Arc<str>,
+    /// The commands callers sent to get here.
+    used: u32,
+}
+
+/// The time commands are handled at, in milliseconds: the first of January 2026.
+const NOW: f64 = 1_767_225_600_000.0;
+
+fn no(what: impl Into<String>) -> Stop {
+    Stop::Unread(Unread {
+        line: 0,
+        what: what.into(),
+    })
+}
+
+fn object(mut fields: Vec<(Sym, Value)>) -> Value {
+    fields.sort_by_key(|(name, _)| *name);
+    Value::Obj(Arc::new(Obj { class: None, fields }))
+}
+
+/// What a command is decided with: who sent it.
+struct Sent<'a> {
+    contexts: &'a [(Sym, Value)],
+}
+
+impl Host for Sent<'_> {
+    fn send(&mut self, _aggregate: Sym, _command: &Value) -> Res<Value> {
+        Err(no("a command sent from decide"))
+    }
+    fn start(&mut self, _saga: Sym, _key: &Value, _input: &Value) -> Res<Value> {
+        Err(no("a saga started from decide"))
+    }
+    fn context(&mut self, context: Sym) -> Option<Value> {
+        self.contexts
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == context)
+            .map(|(_, value)| value.clone())
+    }
+}
+
+/// One step of a reaction: what it did before is given what it came to then, the next
+/// command lands, and the one after stops it.
+struct Step<'m> {
+    model: &'m Model,
+    state: &'m mut State,
+    journal: Arc<Vec<Outcome>>,
+    at: usize,
+    landed: bool,
+    added: Vec<Outcome>,
+    /// The request contexts the reaction has given what it sends, innermost last.
+    given: Vec<(Sym, Value)>,
+    /// The answers picked for the external systems this step calls for the first time.
+    choices: &'m [u32],
+    chosen: usize,
+    /// What to run when the saga ends, in the order it was registered.
+    finalizers: Vec<Value>,
+    /// The saga's run this is a step of.
+    run: Option<(Sym, Arc<str>)>,
+    /// What this runs a second time, where it does.
+    again: Option<Arc<Again>>,
+    /// The saga's step being run: none in a policy's handler, which is one whole.
+    scope: Option<Arc<str>>,
+    /// Whether what is run can be run again at all: a policy's handler, or a saga's step.
+    scoped: bool,
+    /// Where in the journal the scope began.
+    began: usize,
+    /// How many commands the scope has sent.
+    ordinal: usize,
+    /// Which instance took each command the scope sent: none for one that was refused.
+    took: Vec<Option<(Sym, Arc<str>)>>,
+    /// Run again, the scope can come to something else: an external system answered, or a
+    /// command was refused.
+    differs: bool,
+    /// The scope did something in this step that it had not done before.
+    fresh: bool,
+    /// The step that was run again has ended: from here on the run is as any other.
+    settled: bool,
+    /// A step that ended in this one, to run again: where it began, its name, and what it took.
+    redo: Option<(usize, Arc<str>, Took)>,
+}
+
+impl Step<'_> {
+    /// What was done at this place before, where anything was.
+    fn before(&self) -> Option<Outcome> {
+        self.journal
+            .get(self.at)
+            .or_else(|| self.added.get(self.at - self.journal.len()))
+            .cloned()
+    }
+}
+
+impl Host for Step<'_> {
+    fn context(&mut self, context: Sym) -> Option<Value> {
+        self.given
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == context)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {
+        let before = self.context(context);
+        self.given.retain(|(name, _)| *name != context);
+        if let Some(value) = value {
+            self.given.push((context, value));
+        }
+        before
+    }
+
+    fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
+        let target = if self.scoped {
+            addressed(self.model, aggregate, command)
+        } else {
+            None
+        };
+        let ordinal = self.ordinal;
+        self.ordinal += 1;
+        let outcome = match self.before() {
+            Some(outcome) => outcome,
+            // The instance took this command the first time: it does nothing more.
+            None if target.is_some()
+                && self
+                    .again
+                    .as_ref()
+                    .filter(|again| again.step == self.scope)
+                    .and_then(|again| again.took.get(ordinal))
+                    == Some(&target) =>
+            {
+                self.added.push(Outcome::Accepted);
+                Outcome::Accepted
+            }
+            None if self.landed => return Err(Stop::Suspend),
+            None => {
+                self.landed = true;
+                self.fresh = true;
+                let outcome = apply(self.model, self.state, aggregate, command, &self.given)?;
+                self.added.push(outcome.clone());
+                outcome
+            }
+        };
+        self.at += 1;
+        match &outcome {
+            Outcome::Rejected(_) => {
+                self.differs = true;
+                self.took.push(None);
+            }
+            _ => self.took.push(target),
+        }
+        match outcome {
+            Outcome::Rejected(rejection) => Err(Stop::Reject(rejection)),
+            _ => Ok(Value::Undef),
+        }
+    }
+
+    fn read(&mut self, view: Sym, key: &Value) -> Res<Option<Value>> {
+        let names = &self.model.program.names;
+        if !self.model.views.iter().any(|one| one.name == view) {
+            return Err(no(format!(
+                "{}, a view the engine left out, read",
+                names.text(view)
+            )));
+        }
+        let Some(key) = id_of(self.model, key) else {
+            return Err(no(format!(
+                "{} read under a key that is no text",
+                names.text(view)
+            )));
+        };
+        // What a saga read it has read: it goes on from that, whatever is there by now.
+        if self.run.is_some() {
+            match self.before() {
+                Some(Outcome::Read(held)) => {
+                    self.at += 1;
+                    return Ok((!matches!(held, Value::Undef)).then_some(held));
+                }
+                Some(_) => return Err(no("a view read where something else was done before")),
+                None => {}
+            }
+        }
+        let held = self
+            .state
+            .views
+            .iter()
+            .find(|(of, under, _)| *of == view && *under == key)
+            .map(|(.., held)| held.clone());
+        if self.run.is_some() {
+            self.added
+                .push(Outcome::Read(held.clone().unwrap_or(Value::Undef)));
+            self.at += 1;
+        }
+        Ok(held)
+    }
+
+    fn get(&mut self, aggregate: Sym, key: &Value) -> Res<Value> {
+        let names = &self.model.program.names;
+        let Some(id) = id_of(self.model, key) else {
+            return Err(no(format!(
+                "{} read under a key that is no text",
+                names.text(aggregate)
+            )));
+        };
+        if self.run.is_some() {
+            match self.before() {
+                Some(Outcome::Read(held)) => {
+                    self.at += 1;
+                    return Ok(held);
+                }
+                Some(_) => return Err(no("an instance read where something else was done before")),
+                None => {}
+            }
+        }
+        let Some(defined) = self.model.aggregates.iter().find(|one| one.name == aggregate) else {
+            return Err(no(format!(
+                "{} is not one of the model's aggregates",
+                names.text(aggregate)
+            )));
+        };
+        let held = match self
+            .state
+            .instances
+            .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+        {
+            Ok(at) => self.state.instances[at].state.clone(),
+            Err(_) => defined.initial.clone(),
+        };
+        if self.run.is_some() {
+            self.added.push(Outcome::Read(held.clone()));
+            self.at += 1;
+        }
+        Ok(held)
+    }
+
+    fn rewrite(&mut self, aggregate: Sym, id: &Value, rewrite: &Value) -> Res<Value> {
+        let names = &self.model.program.names;
+        match self.before() {
+            Some(_) => {
+                self.at += 1;
+                return Ok(Value::Undef);
+            }
+            // It changes the model as a command does: the one after stops here.
+            None if self.landed => return Err(Stop::Suspend),
+            None => {}
+        }
+        let Some(id) = id_of(self.model, id) else {
+            return Err(no(format!(
+                "{} rewritten under a key that is no text",
+                names.text(aggregate)
+            )));
+        };
+        let class = match rewrite {
+            Value::Obj(obj) => obj.class,
+            _ => None,
+        };
+        let Some(defined) = self
+            .model
+            .rewrites
+            .iter()
+            .find(|one| Some(one.name) == class && one.of == aggregate)
+        else {
+            return Err(no(format!(
+                "a rewrite of {} the engine did not read",
+                names.text(aggregate)
+            )));
+        };
+        self.landed = true;
+        self.fresh = true;
+        rewrite_now(self.model, self.state, aggregate, &id, defined, rewrite)?;
+        self.added.push(Outcome::Accepted);
+        self.at += 1;
+        Ok(Value::Undef)
+    }
+
+    fn enter(&mut self, step: &Arc<str>) {
+        self.scope = Some(step.clone());
+        self.scoped = true;
+        self.began = self.at;
+        self.ordinal = 0;
+        self.took.clear();
+        self.differs = false;
+        self.fresh = false;
+    }
+
+    fn leave(&mut self, step: &Arc<str>, well: bool) -> Res<()> {
+        self.scope = None;
+        self.scoped = false;
+        if !(well && self.fresh) {
+            return Ok(());
+        }
+        // The step ran in this one. The saga's next step runs some time after: it stops here,
+        // and may have stopped before what the step gave was kept, which runs the step again.
+        let reran = self
+            .again
+            .as_ref()
+            .is_some_and(|again| again.step.as_ref() == Some(step));
+        self.settled = reran;
+        if self.model.faults.rerun && self.differs && !self.state.reran && !reran {
+            self.redo = Some((self.began, step.clone(), std::mem::take(&mut self.took)));
+        }
+        Err(Stop::Suspend)
+    }
+
+    fn schedule(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
+        if self.before().is_none() {
+            // Scheduled again by what runs a second time, it stays as it is.
+            if !self.again.as_ref().is_some_and(|again| again.step == self.scope) || !self.scoped {
+                self.state.timers.push((aggregate, command.clone()));
+            }
+            self.added.push(Outcome::Armed);
+        }
+        self.at += 1;
+        Ok(Value::Undef)
+    }
+
+    fn answer(&mut self, system: Sym, operation: Sym) -> Res<Value> {
+        let names = &self.model.program.names;
+        let Some((_, _, successes, errors)) = self
+            .model
+            .externals
+            .iter()
+            .find(|(of, named, ..)| *of == system && *named == operation)
+        else {
+            return Err(no(format!(
+                "{}.{}, which the request gives no answers for",
+                names.text(system),
+                names.text(operation)
+            )));
+        };
+        let picked = match self.before() {
+            Some(Outcome::Answered(picked)) => picked,
+            Some(_) => return Err(no("an external system called where a command was sent before")),
+            None => match self.choices.get(self.chosen) {
+                Some(picked) => {
+                    self.chosen += 1;
+                    self.fresh = true;
+                    self.added.push(Outcome::Answered(*picked));
+                    *picked
+                }
+                // Which answer it gives is the engine's to pick: every one is tried.
+                None => return Err(Stop::Choose(successes.len() + errors.len())),
+            },
+        };
+        self.at += 1;
+        self.differs = true;
+        match successes.get(picked as usize) {
+            Some(value) => Ok(value.clone()),
+            None => match errors.get(picked as usize - successes.len()) {
+                Some(error) => Err(Stop::Reject(error.clone())),
+                None => Err(no("an answer past the ones the request gave")),
+            },
+        }
+    }
+
+    fn signal(&mut self, saga: Sym, key: &Value, name: &Arc<str>, value: &Value) -> Res<Value> {
+        let Value::Str(key) = key else {
+            return Err(no("a saga signalled under a key that is no text"));
+        };
+        // A run takes the first it is given under a name: one that comes again changes nothing.
+        if !self
+            .state
+            .signals
+            .iter()
+            .any(|(of, at, named, _)| *of == saga && at == key && named == name)
+        {
+            self.state
+                .signals
+                .push((saga, key.clone(), name.clone(), value.clone()));
+        }
+        Ok(Value::Undef)
+    }
+
+    fn awaited(&mut self, name: &Arc<str>) -> Res<Value> {
+        let Some((saga, key)) = &self.run else {
+            return Err(no("a wait outside a saga"));
+        };
+        match self
+            .state
+            .signals
+            .iter()
+            .find(|(of, at, named, _)| of == saga && at == key && named == name)
+        {
+            Some((.., value)) => Ok(value.clone()),
+            None => Err(Stop::Wait(name.clone())),
+        }
+    }
+
+    fn finalizer(&mut self, run: Value) {
+        self.finalizers.push(run);
+    }
+
+    fn start(&mut self, saga: Sym, key: &Value, input: &Value) -> Res<Value> {
+        let Value::Str(key) = key else {
+            return Err(no("a saga started under a key that is no text"));
+        };
+        let run = (saga, key.clone());
+        if let Err(at) = self.state.started.binary_search(&run) {
+            self.state.started.insert(at, run);
+            let names = &self.model.program.names;
+            let mut fields = match input {
+                Value::Obj(obj) => obj.fields.clone(),
+                _ => Vec::new(),
+            };
+            fields.push((names.met("key"), Value::Str(key.clone())));
+            let by = self.model.policies.len()
+                + self
+                    .model
+                    .sagas
+                    .iter()
+                    .position(|one| one.name == saga)
+                    .ok_or_else(|| no(format!("{} is not one of the model's sagas", names.text(saga))))?;
+            self.state.tasks.push(Task {
+                by: by as u32,
+                argument: object(fields),
+                journal: Arc::new(Vec::new()),
+                waiting: None,
+                again: None,
+            });
+        }
+        Ok(Value::Undef)
+    }
+}
+
+/// The instance a command is sent to, where its `keyOf` says.
+fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc<str>)> {
+    let defined = model.aggregates.iter().find(|one| one.name == aggregate)?;
+    match model
+        .program
+        .call(&defined.key_of, vec![command.clone()], 0, &mut None)
+    {
+        Ok(Value::Str(id)) => Some((aggregate, id)),
+        _ => None,
+    }
+}
+
+/// `{ now }` and `{ at }`: the time a command is handled at. One, so that a model that reads it runs.
+fn clock(model: &Model, state: &State, key: &str) -> Value {
+    object(vec![(
+        model.program.names.met(key),
+        Value::Num(time(model, state)),
+    )])
+}
+
+/// The time it is in a model, in milliseconds.
+fn time(model: &Model, state: &State) -> f64 {
+    NOW + model.times.get(state.clock as usize).copied().unwrap_or(0.0)
+}
+
+/// Run a handler that may be an effect: what it gives, or the rejection it fails with.
+fn decided(
+    model: &Model,
+    handler: &Value,
+    args: Vec<Value>,
+    contexts: &[(Sym, Value)],
+) -> Res<Result<Value, Value>> {
+    let program = &model.program;
+    let mut sent = Sent { contexts };
+    let mut host: Option<&mut dyn Host> = Some(&mut sent);
+    match program
+        .call(handler, args, 0, &mut host)
+        .and_then(|made| match &made {
+            Value::Lib(_) => program.perform(&made, 0, &mut host),
+            _ => Ok(made),
+        }) {
+        Ok(value) => Ok(Ok(value)),
+        Err(Stop::Reject(rejection)) => Ok(Err(rejection)),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Queue each policy that reacts to an event: behind what was already waiting.
+fn react(model: &Model, state: &mut State, from: Sym, source: &Value, event: &Value, held: Option<&Value>) {
+    let names = &model.program.names;
+    let Value::Obj(recorded) = event else { return };
+    for (by, policy) in model.policies.iter().enumerate() {
+        if policy.from != from
+            || matches!(policy.handler, Value::Undef)
+            || !recorded.class.is_some_and(|class| policy.on.contains(&class))
+        {
+            continue;
+        }
+        let mut fields = vec![
+            (names.met("source"), source.clone()),
+            (names.met("key"), source.clone()),
+            (names.met("event"), event.clone()),
+        ];
+        if let Some(held) = held {
+            fields.push((names.met("state"), held.clone()));
+        }
+        state.tasks.push(Task {
+            by: by as u32,
+            argument: object(fields),
+            journal: Arc::new(Vec::new()),
+            waiting: None,
+            again: None,
+        });
+    }
+}
+
+/// Record events on an instance: fold them into its state, into the views that read it,
+/// and queue what reacts.
+fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, events: &[Value]) -> Res<()> {
+    let program = &model.program;
+    let names = &program.names;
+    let Some(defined) = model.aggregates.iter().find(|one| one.name == aggregate) else {
+        return Err(no(format!(
+            "{} is not one of the model's aggregates",
+            names.text(aggregate)
+        )));
+    };
+    let place = state
+        .instances
+        .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &**id)));
+    let at = match place {
+        Ok(at) => at,
+        Err(at) => {
+            state.instances.insert(
+                at,
+                Instance {
+                    aggregate,
+                    id: id.clone(),
+                    state: defined.initial.clone(),
+                    events: Arc::new(Vec::new()),
+                },
+            );
+            at
+        }
+    };
+    let mut next = state.instances[at].state.clone();
+    let tag_of = |event: &Value| program.tag_of(event).and_then(|tag| names.find(&tag));
+    for event in events {
+        if let Some(evolve) = tag_of(event).and_then(|tag| defined.evolve.get(tag)) {
+            next = program.call(
+                evolve,
+                vec![next, event.clone(), clock(model, state, "at")],
+                0,
+                &mut None,
+            )?;
+        }
+    }
+    let instance = &mut state.instances[at];
+    instance.state = next;
+    if model.histories.contains(&aggregate) {
+        Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
+    }
+    if !model.replayed.is_empty() {
+        let clock = state.clock;
+        state.log.extend(
+            events
+                .iter()
+                .map(|event| (aggregate, id.clone(), event.clone(), clock)),
+        );
+    }
+
+    let source = reference(model, Some(aggregate), id);
+    for event in events {
+        react(model, state, aggregate, &source, event, None);
+        deliver(model, state, aggregate, &source, &Value::Undef, event)?;
+    }
+    Ok(())
+}
+
+/// One instance, addressed: an aggregate's by its name and id, or the value that keys it.
+fn reference(model: &Model, aggregate: Option<Sym>, id: &Arc<str>) -> Value {
+    let names = &model.program.names;
+    match aggregate {
+        Some(aggregate) => object(vec![
+            (names.met("aggregate"), Value::str(names.text(aggregate))),
+            (model.program.id, Value::Str(id.clone())),
+        ]),
+        None => Value::Str(id.clone()),
+    }
+}
+
+/// The id a route gives: of the instance it addresses, or the value that is the key.
+fn id_of(model: &Model, made: &Value) -> Option<Arc<str>> {
+    match made {
+        Value::Str(id) => Some(id.clone()),
+        Value::Obj(obj) => match obj.get(model.program.id) {
+            Some(Value::Str(id)) => Some(id.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A handler for an input: by its tag or its source's name, and by route where it has routes.
+fn pick(handlers: &Obj, tag: Sym, origin: Sym, route: Option<Sym>) -> Option<&Value> {
+    match handlers.get(tag).or_else(|| handlers.get(origin))? {
+        Value::Obj(routes) => routes.get(route?),
+        Value::Undef => None,
+        handler => Some(handler),
+    }
+}
+
+/// The keys an input goes to, as the kernel routes it: each with the route that sent it there.
+#[allow(clippy::too_many_arguments)]
+fn routes(
+    model: &Model,
+    key_of: &Obj,
+    own: &[Sym],
+    tag: Sym,
+    origin: Sym,
+    source: &Value,
+    routing: &Value,
+) -> Res<Vec<(Option<Sym>, Arc<str>)>> {
+    let program = &model.program;
+    let mut made = Vec::new();
+    match key_of.get(tag).or_else(|| key_of.get(origin)) {
+        Some(Value::Obj(named)) => {
+            for (route, to) in &named.fields {
+                let given = program.call(to, vec![routing.clone()], 0, &mut None)?;
+                if let Some(id) = id_of(model, &given) {
+                    made.push((Some(*route), id));
+                }
+            }
+        }
+        Some(to) if !matches!(to, Value::Undef) => {
+            let given = program.call(to, vec![routing.clone()], 0, &mut None)?;
+            if let Some(id) = id_of(model, &given) {
+                made.push((None, id));
+            }
+        }
+        // The source is the key: an input goes to the key of the instance it came from.
+        _ => {
+            if own.contains(&origin) {
+                if let Some(id) = id_of(model, source) {
+                    made.push((None, id));
+                }
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// Give an event to each view and projection that reads its source, as the kernel does:
+/// route it to its keys, and for each `evolve`, then `emit` with the state before and after.
+/// What a view emits is reacted to, and read by the views that read it.
+fn deliver(
+    model: &Model,
+    state: &mut State,
+    origin: Sym,
+    source: &Value,
+    held: &Value,
+    event: &Value,
+) -> Res<()> {
+    let program = &model.program;
+    let names = &program.names;
+    let Value::Obj(recorded) = event else {
+        return Ok(());
+    };
+    let Some(tag) = program.tag_of(event).and_then(|tag| names.find(&tag)) else {
+        return Ok(());
+    };
+    let reads = |from: &[Sym]| from.contains(&origin);
+    if !model.views.iter().any(|view| reads(&view.from))
+        && !model
+            .projections
+            .iter()
+            .any(|projection| !projection.plain && reads(&projection.from))
+    {
+        return Ok(());
+    }
+    let at = Value::Num(time(model, state));
+    let envelope = object(vec![
+        (
+            program.id,
+            id_of(model, source).map(Value::Str).unwrap_or(Value::Undef),
+        ),
+        (names.met("at"), at.clone()),
+    ]);
+    let (key_name, source_name, state_name, envelope_name, event_name) = (
+        names.met("key"),
+        names.met("source"),
+        names.met("state"),
+        names.met("envelope"),
+        names.met("event"),
+    );
+    let routing = object(vec![
+        (event_name, event.clone()),
+        (source_name, source.clone()),
+        (state_name, held.clone()),
+        (envelope_name, envelope.clone()),
+    ]);
+    for projection in model
+        .projections
+        .iter()
+        .filter(|one| !one.plain && reads(&one.from))
+    {
+        if !recorded.class.is_some_and(|class| projection.on.contains(&class)) {
+            continue;
+        }
+        for (_, key) in routes(
+            model,
+            &projection.key_of,
+            &projection.own,
+            tag,
+            origin,
+            source,
+            &routing,
+        )? {
+            let at = state
+                .fed
+                .partition_point(|(name, under, ..)| (*name, &**under) <= (projection.name, &*key));
+            state
+                .fed
+                .insert(at, (projection.name, key, event.clone(), held.clone()));
+        }
+    }
+    for view in model.views.iter().filter(|view| reads(&view.from)) {
+        let declares = view.declared.as_ref().is_some_and(|tags| tags.contains(&tag));
+        let named = |handlers: &Obj| handlers.get(tag).or_else(|| handlers.get(origin)).is_some();
+        if !(named(&view.evolve) || named(&view.emit) || declares) {
+            continue;
+        }
+        for (route, key) in routes(model, &view.key_of, &view.own, tag, origin, source, &routing)? {
+            let keyed = reference(model, view.key, &key);
+            let context = |more: Vec<(Sym, Value)>| {
+                let mut fields = vec![
+                    (key_name, keyed.clone()),
+                    (source_name, source.clone()),
+                    (state_name, held.clone()),
+                    (envelope_name, envelope.clone()),
+                    (names.met("at"), at.clone()),
+                ];
+                fields.extend(more);
+                object(fields)
+            };
+            let place = state
+                .views
+                .binary_search_by(|(of, under, _)| (*of, &**under).cmp(&(view.name, &*key)));
+            let current = place.ok().map(|at| state.views[at].2.clone());
+            let before = match (&current, view.stateful) {
+                (_, false) => Value::Null,
+                (Some(current), _) => current.clone(),
+                (None, _) => view.initial.clone(),
+            };
+            let evolve = if view.stateful {
+                pick(&view.evolve, tag, origin, route)
+            } else {
+                None
+            };
+            let mut after = current;
+            if let Some(evolve) = evolve {
+                let made = program.call(
+                    evolve,
+                    vec![before.clone(), event.clone(), context(Vec::new())],
+                    0,
+                    &mut None,
+                )?;
+                // A view that gives nothing back for a key no longer holds it.
+                after = (!matches!(made, Value::Null | Value::Undef)).then_some(made);
+                match (place, &after) {
+                    (Ok(at), Some(next)) => state.views[at].2 = next.clone(),
+                    (Ok(at), None) => {
+                        state.views.remove(at);
+                    }
+                    (Err(at), Some(next)) => state.views.insert(at, (view.name, key.clone(), next.clone())),
+                    (Err(_), None) => {}
+                }
+            }
+            let now = after.clone().unwrap_or(Value::Null);
+            let emitted: Vec<Value> = match (&view.declared, pick(&view.emit, tag, origin, route)) {
+                // It declares no events: it emits each one it folds, unchanged.
+                (None, _) => evolve.map(|_| event.clone()).into_iter().collect(),
+                (Some(_), Some(emit)) => {
+                    let given = context(vec![
+                        (names.met("before"), before),
+                        (names.met("after"), now.clone()),
+                    ]);
+                    match program.call(emit, vec![event.clone(), given], 0, &mut None)? {
+                        Value::Arr(several) => several.to_vec(),
+                        one => vec![one],
+                    }
+                }
+                (Some(_), None) if declares => vec![event.clone()],
+                (Some(_), None) => Vec::new(),
+            };
+            for out in emitted.iter().filter(|out| !matches!(out, Value::Undef)) {
+                react(model, state, view.name, &keyed, out, Some(&now));
+                deliver(model, state, view.name, &keyed, &now, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What an instance records once something is run on what it recorded: nothing where it is
+/// removed. With it, what became of each event it had, and what the step is called.
+type Change = (Option<Vec<Value>>, Vec<Option<Value>>, String);
+
+/// Run a rewrite on what one instance recorded, as a saga does: what it holds is folded
+/// again from what is left, and so is everything built from it.
+fn rewrite_now(
+    model: &Model,
+    state: &mut State,
+    aggregate: Sym,
+    id: &Arc<str>,
+    rewrite: &crate::model::Rewrite,
+    input: &Value,
+) -> Res<()> {
+    let program = &model.program;
+    let Ok(at) = state
+        .instances
+        .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &**id)))
+    else {
+        return Ok(());
+    };
+    if !model.rewritten.contains(&aggregate) {
+        return Err(no(format!(
+            "a rewrite of {}, whose instances do not keep what they recorded",
+            program.names.text(aggregate)
+        )));
+    }
+    let Some(defined) = model.aggregates.iter().find(|one| one.name == aggregate) else {
+        return Ok(());
+    };
+    let became: Option<Vec<Option<Value>>> = if rewrite.delete {
+        None
+    } else {
+        let mut became = Vec::with_capacity(state.instances[at].events.len());
+        for event in state.instances[at].events.iter() {
+            let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+            became.push(match tag.and_then(|tag| rewrite.handlers.get(tag)) {
+                None | Some(Value::Undef) => Some(event.clone()),
+                Some(handler) => {
+                    match program.call(handler, vec![event.clone(), input.clone()], 0, &mut None)? {
+                        Value::Null => None,
+                        made => Some(made),
+                    }
+                }
+            });
+        }
+        Some(became)
+    };
+    match &became {
+        None => {
+            state.instances.remove(at);
+        }
+        Some(became) => {
+            let events: Vec<Value> = became.iter().flatten().cloned().collect();
+            let mut held = defined.initial.clone();
+            for event in &events {
+                let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+                if let Some(evolve) = tag.and_then(|tag| defined.evolve.get(tag)) {
+                    held = program.call(
+                        evolve,
+                        vec![held, event.clone(), clock(model, state, "at")],
+                        0,
+                        &mut None,
+                    )?;
+                }
+            }
+            state.instances[at].state = held;
+            state.instances[at].events = Arc::new(events);
+        }
+    }
+    if model.replayed.contains(&aggregate) {
+        let mut left = became.map(|became| became.into_iter());
+        state.log = std::mem::take(&mut state.log)
+            .into_iter()
+            .filter_map(|(of, under, event, at)| {
+                if of != aggregate || under != *id {
+                    return Some((of, under, event, at));
+                }
+                left.as_mut()?
+                    .next()
+                    .flatten()
+                    .map(|event| (of, under, event, at))
+            })
+            .collect();
+        rebuild(model, state)?;
+    }
+    Ok(())
+}
+
+/// Build every view and projection again from what the instances recorded, as the kernel
+/// does once a rewrite has changed it. What reacted to an event has reacted: nothing does again.
+fn rebuild(model: &Model, state: &mut State) -> Res<()> {
+    let tasks = std::mem::take(&mut state.tasks);
+    let clock = state.clock;
+    let log = std::mem::take(&mut state.log);
+    state.views.clear();
+    state.fed.clear();
+    let mut built = Ok(());
+    for (aggregate, id, event, at) in &log {
+        state.clock = *at;
+        let source = reference(model, Some(*aggregate), id);
+        built = deliver(model, state, *aggregate, &source, &Value::Undef, event);
+        if built.is_err() {
+            break;
+        }
+    }
+    state.log = log;
+    state.clock = clock;
+    state.tasks = tasks;
+    built
+}
+
+/// Decide a command on its instance, and record what it gives.
+fn apply(
+    model: &Model,
+    state: &mut State,
+    aggregate: Sym,
+    command: &Value,
+    contexts: &[(Sym, Value)],
+) -> Res<Outcome> {
+    let program = &model.program;
+    let Some(defined) = model.aggregates.iter().find(|one| one.name == aggregate) else {
+        return Err(no(format!(
+            "{} is not one of the model's aggregates",
+            program.names.text(aggregate)
+        )));
+    };
+    let Value::Str(id) = program.call(&defined.key_of, vec![command.clone()], 0, &mut None)? else {
+        return Err(no("keyOf gives something that is no text"));
+    };
+    let current = match state
+        .instances
+        .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+    {
+        Ok(at) => state.instances[at].state.clone(),
+        Err(_) => defined.initial.clone(),
+    };
+    let Some(tag) = program.tag_of(command).and_then(|tag| program.names.find(&tag)) else {
+        return Err(no("a command with no _tag"));
+    };
+    let Some(decide) = defined.decide.get(tag) else {
+        return Err(no(format!(
+            "{} has no decide for {}",
+            program.names.text(aggregate),
+            program.names.text(tag)
+        )));
+    };
+    let events = match decided(
+        model,
+        decide,
+        vec![current.clone(), command.clone(), clock(model, state, "now")],
+        contexts,
+    )? {
+        Err(rejection) => return Ok(Outcome::Rejected(rejection)),
+        Ok(Value::Arr(events)) => events,
+        // A rejection is returned, not thrown: nothing is recorded.
+        Ok(rejection @ Value::Obj(_)) => return Ok(Outcome::Rejected(rejection)),
+        Ok(_) => {
+            return Err(no(
+                "decide gives something that is no list of events and no rejection",
+            ))
+        }
+    };
+    if !events.is_empty() {
+        commit(model, state, aggregate, &id, &events)?;
+        if !model.checks.is_empty() {
+            if let Ok(at) = state
+                .instances
+                .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+            {
+                let after = state.instances[at].state.clone();
+                look(model, aggregate, &current, &after, command, contexts);
+            }
+        }
+    }
+    Ok(Outcome::Accepted)
+}
+
+/// Decide a command against several instances at once, and record on each what it gives.
+fn apply_decision(
+    model: &Model,
+    state: &mut State,
+    at: usize,
+    command: &Value,
+    contexts: &[(Sym, Value)],
+) -> Res<Outcome> {
+    let program = &model.program;
+    let names = &program.names;
+    let decision = &model.decisions[at];
+    let Value::Obj(keys) = program.call(&decision.key_of, vec![command.clone()], 0, &mut None)? else {
+        return Err(no("a decision's keyOf gives something that is no record of ids"));
+    };
+    let mut ids: Vec<Arc<str>> = Vec::new();
+    let mut read: Vec<(Sym, Value)> = Vec::new();
+    let mut before: Vec<(Sym, Value)> = Vec::new();
+    for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
+        let Some(Value::Str(id)) = keys.get(*name) else {
+            return Err(no(format!(
+                "a decision's keyOf gives no id for {}",
+                names.text(*name)
+            )));
+        };
+        let held = match state
+            .instances
+            .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(*aggregate, &**id)))
+        {
+            Ok(at) => state.instances[at].state.clone(),
+            Err(_) => model
+                .aggregates
+                .iter()
+                .find(|one| one.name == *aggregate)
+                .map(|one| one.initial.clone())
+                .ok_or_else(|| no("a decision reads an aggregate the request did not give"))?,
+        };
+        before.push((*name, held.clone()));
+        read.push((
+            *name,
+            object(vec![
+                (program.id, Value::Str(id.clone())),
+                (names.met("state"), held),
+                (names.met("record"), Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
+            ]),
+        ));
+        ids.push(id.clone());
+    }
+    let args = vec![object(read), command.clone(), clock(model, state, "now")];
+    let recorded = match decided(model, &decision.decide, args, contexts)? {
+        Err(rejection) => return Ok(Outcome::Rejected(rejection)),
+        Ok(Value::Arr(recorded)) => recorded,
+        Ok(rejection @ Value::Obj(_)) => return Ok(Outcome::Rejected(rejection)),
+        Ok(_) => {
+            return Err(no(
+                "a decision gives something that is no list of what it records and no rejection",
+            ))
+        }
+    };
+    // What it recorded on each instance, in the order it recorded: all of it, or none.
+    for (slot, (_, aggregate)) in decision.reads.iter().enumerate() {
+        let events: Vec<Value> = recorded
+            .iter()
+            .filter_map(|one| match one {
+                Value::Arr(pair) => match (&pair[0], &pair[1]) {
+                    (Value::Num(of), event) if *of as usize == slot => Some(event.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        if !events.is_empty() {
+            commit(model, state, *aggregate, &ids[slot], &events)?;
+        }
+    }
+    if !model.checks.is_empty() && !recorded.is_empty() {
+        let mut after: Vec<(Sym, Value)> = Vec::new();
+        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
+            let held = match state
+                .instances
+                .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(*aggregate, &*ids[slot])))
+            {
+                Ok(at) => state.instances[at].state.clone(),
+                Err(_) => before[slot].1.clone(),
+            };
+            // What an aggregate says of each of its states holds of what a decision records too,
+            // and what it says of each change holds of the instances the decision recorded on.
+            let wrote = recorded.iter().any(|one| match one {
+                Value::Arr(pair) => matches!(&pair[0], Value::Num(of) if *of as usize == slot),
+                _ => false,
+            });
+            for (at, check) in model.checks.iter().enumerate() {
+                if check.of != *aggregate
+                    || (check.lifted.is_some() || check.helper)
+                    || (check.transition && !wrote)
+                {
+                    continue;
+                }
+                let given = if check.transition {
+                    object(vec![
+                        (names.met("before"), before[slot].1.clone()),
+                        (names.met("after"), held.clone()),
+                        (names.met("command"), command.clone()),
+                    ])
+                } else {
+                    held.clone()
+                };
+                if let Ok(Ok(kept)) = decided(model, &check.rule, vec![given], contexts) {
+                    if !kept.truthy() {
+                        BROKE.with(|broke| broke.borrow_mut().push(at));
+                    }
+                }
+            }
+            after.push((*name, held));
+        }
+        look(
+            model,
+            decision.name,
+            &object(before),
+            &object(after),
+            command,
+            contexts,
+        );
+    }
+    Ok(Outcome::Accepted)
+}
+
+/// The model as a rule is given it: each aggregate's instances with what each recorded,
+/// each view's keys, and what each projection was given.
+fn world(model: &Model, state: &State) -> Value {
+    let names = &model.program.names;
+    let (id, held, events, event) = (
+        model.program.id,
+        names.met("state"),
+        names.met("events"),
+        names.met("event"),
+    );
+    let mut fields: Vec<(Sym, Value)> = Vec::new();
+    for aggregate in &model.aggregates {
+        let instances = state
+            .instances
+            .iter()
+            .filter(|one| one.aggregate == aggregate.name)
+            .map(|one| {
+                object(vec![
+                    (id, Value::Str(one.id.clone())),
+                    (held, one.state.clone()),
+                    (events, Value::Arr(one.events.clone())),
+                ])
+            })
+            .collect();
+        fields.push((aggregate.name, Value::Arr(Arc::new(instances))));
+    }
+    for view in &model.views {
+        let keys = state
+            .views
+            .iter()
+            .filter(|(of, ..)| *of == view.name)
+            .map(|(_, key, value)| object(vec![(id, Value::Str(key.clone())), (held, value.clone())]))
+            .collect();
+        fields.push((view.name, Value::Arr(Arc::new(keys))));
+    }
+    for projection in model.projections.iter().filter(|one| !one.plain) {
+        let rows = state
+            .fed
+            .iter()
+            .filter(|(name, ..)| *name == projection.name)
+            .map(|(_, key, given, with)| {
+                object(vec![
+                    (id, Value::Str(key.clone())),
+                    (event, given.clone()),
+                    (held, with.clone()),
+                ])
+            })
+            .collect();
+        fields.push((projection.name, Value::Arr(Arc::new(rows))));
+    }
+    for projection in model.projections.iter().filter(|one| one.plain) {
+        let rows = state
+            .instances
+            .iter()
+            .filter(|one| projection.from.contains(&one.aggregate))
+            .flat_map(|one| {
+                one.events
+                    .iter()
+                    .filter(|recorded| match recorded {
+                        Value::Obj(obj) => obj.class.is_some_and(|class| projection.on.contains(&class)),
+                        _ => false,
+                    })
+                    .map(|recorded| object(vec![(id, Value::Str(one.id.clone())), (event, recorded.clone())]))
+            })
+            .collect();
+        fields.push((projection.name, Value::Arr(Arc::new(rows))));
+    }
+    object(fields)
+}
+
+/// Every way a caller can be who the request says a caller is: one value of each context.
+pub(super) fn callers(model: &Model) -> Vec<(Vec<(Sym, Value)>, String)> {
+    let mut made: Vec<(Vec<(Sym, Value)>, String)> = vec![(Vec::new(), String::new())];
+    for (context, values) in &model.contexts {
+        made = made
+            .into_iter()
+            .flat_map(|(given, label)| {
+                values.iter().map(move |value| {
+                    let mut given = given.clone();
+                    given.push((*context, value.clone()));
+                    (given, format!("{label} as {}", value.json(&model.program.names)))
+                })
+            })
+            .collect();
+    }
+    made
+}
+
+/// What a caller sends: to an aggregate, or to a decision by its place among the model's.
+#[derive(Clone, Copy)]
+pub(super) enum To {
+    Aggregate(Sym),
+    Decision(usize),
+}
+
+/// Every command a caller can send, with every value the request gave for each field.
+pub(super) fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
+    let program = &model.program;
+    let mut made = Vec::new();
+    let mut each = |to: To, command: &crate::model::Command| {
+        let mut inputs: Vec<Vec<(Sym, Value)>> = vec![Vec::new()];
+        for (name, values) in &command.fields {
+            inputs = inputs
+                .into_iter()
+                .flat_map(|input| {
+                    values.iter().map(move |value| {
+                        let mut input = input.clone();
+                        input.push((*name, value.clone()));
+                        input
+                    })
+                })
+                .collect();
+        }
+        for mut fields in inputs {
+            fields.push((program.tag, Value::str(program.names.text(command.tag))));
+            fields.sort_by_key(|(name, _)| *name);
+            let value = Value::Obj(Arc::new(Obj {
+                class: Some(command.class),
+                fields,
+            }));
+            let label = format!(
+                "{} {}",
+                program.names.text(command.tag),
+                value.json(&program.names)
+            );
+            made.push((to, value, Arc::from(label)));
+        }
+    };
+    for aggregate in &model.aggregates {
+        for command in aggregate.commands.iter().filter(|one| one.caller) {
+            each(To::Aggregate(aggregate.name), command);
+        }
+    }
+    for (at, decision) in model
+        .decisions
+        .iter()
+        .enumerate()
+        .filter(|(_, one)| one.command.caller)
+    {
+        each(To::Decision(at), &decision.command);
+    }
+    made
+}
+
+/// The key a saga's run is under: what it was started for.
+fn key_of(model: &Model, task: &Task) -> Option<Arc<str>> {
+    match &task.argument {
+        Value::Obj(obj) => match obj.get(model.program.names.met("key")) {
+            Some(Value::Str(key)) => Some(key.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a reaction can take a step: one that waits can once it has been given what it waits for.
+fn ready(model: &Model, state: &State, task: &Task) -> bool {
+    let Some(waiting) = &task.waiting else { return true };
+    let Some(saga) = (task.by as usize)
+        .checked_sub(model.policies.len())
+        .and_then(|at| model.sagas.get(at))
+    else {
+        return true;
+    };
+    let key = key_of(model, task);
+    state
+        .signals
+        .iter()
+        .any(|(of, at, named, _)| *of == saga.name && Some(at) == key.as_ref() && named == waiting)
+}
+
+thread_local! {
+    /// The aggregate rules the command being applied broke, each by its place among the model's.
+    static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Look at each rule an aggregate declares of itself, on what one of its instances just recorded.
+fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, contexts: &[(Sym, Value)]) {
+    let names = &model.program.names;
+    for (at, check) in model
+        .checks
+        .iter()
+        .enumerate()
+        .filter(|(_, check)| check.of == of && (check.lifted.is_none() && !check.helper))
+    {
+        let given = if check.transition {
+            object(vec![
+                (names.met("before"), before.clone()),
+                (names.met("after"), after.clone()),
+                (names.met("command"), command.clone()),
+            ])
+        } else {
+            after.clone()
+        };
+        // A rule the engine does not run is not passed off as broken.
+        if let Ok(Ok(held)) = decided(model, &check.rule, vec![given], contexts) {
+            if !held.truthy() {
+                BROKE.with(|broke| broke.borrow_mut().push(at));
+            }
+        }
+    }
+}
+
+/// Forget what the last command broke: before another is applied.
+fn afresh() {
+    BROKE.with(|broke| broke.borrow_mut().clear());
+}
+
+/// What the command that made the last of `next` broke.
+fn taken(out: &mut Expanded) {
+    let at = out.next.len() - 1;
+    BROKE.with(|broke| {
+        out.broke
+            .extend(broke.borrow_mut().drain(..).map(|rule| (rule, at)))
+    });
+}
+
+/// A length of time, as a person says it.
+fn span(millis: f64) -> String {
+    let units = [
+        (86_400_000.0, "day"),
+        (3_600_000.0, "hour"),
+        (60_000.0, "minute"),
+        (1_000.0, "second"),
+    ];
+    for (size, name) in units {
+        if millis >= size && millis % size == 0.0 {
+            let count = millis / size;
+            return if count == 1.0 {
+                format!("a {name} passes")
+            } else {
+                format!("{count} {name}s pass")
+            };
+        }
+    }
+    format!("{millis} milliseconds pass")
+}
+
+/// How many models of a level are gone on from at once.
+const PART: usize = 16_384;
+
+/// How one step of a reaction ended.
+enum Stepped {
+    /// The model it left, and the one it left where a step of a saga runs again.
+    Moved(Box<State>, Option<Box<State>>),
+    /// It called an external system for the first time: this many answers to try.
+    Choose(usize),
+    Unread(Stop),
+}
+
+/// One step of a reaction, with these answers picked for the external systems it calls.
+fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped {
+    let program = &model.program;
+    let names = &program.names;
+    let task = &state.tasks[index];
+    let by = task.by as usize;
+    let (handler, run) = match model.policies.get(by) {
+        Some(policy) => (&policy.handler, None),
+        None => {
+            let saga = &model.sagas[by - model.policies.len()];
+            (&saga.handler, key_of(model, task).map(|key| (saga.name, key)))
+        }
+    };
+    let mut next = state.clone();
+    let mut host = Step {
+        model,
+        state: &mut next,
+        journal: task.journal.clone(),
+        at: 0,
+        landed: false,
+        added: Vec::new(),
+        given: Vec::new(),
+        choices,
+        chosen: 0,
+        finalizers: Vec::new(),
+        run,
+        again: task.again.clone(),
+        scope: None,
+        // A policy's handler is one whole: delivered again, it is all run again.
+        scoped: by < model.policies.len(),
+        began: 0,
+        ordinal: 0,
+        took: Vec::new(),
+        differs: false,
+        fresh: false,
+        settled: false,
+        redo: None,
+    };
+    let mut ran = {
+        let mut held: Option<&mut dyn Host> = Some(&mut host);
+        program
+            .call(handler, vec![task.argument.clone()], 0, &mut held)
+            .and_then(|effect| program.perform(&effect, 0, &mut held))
+    };
+    // The body ended: what it registered to run at its end runs now, last registered first,
+    // given how it ended. What undoes a step runs only where the saga failed.
+    if matches!(ran, Ok(_) | Err(Stop::Reject(_))) {
+        let exit = match &ran {
+            Ok(value) => object(vec![
+                (program.tag, Value::str("Success")),
+                (names.met("value"), value.clone()),
+            ]),
+            Err(Stop::Reject(error)) => object(vec![
+                (program.tag, Value::str("Failure")),
+                (
+                    names.met("cause"),
+                    object(vec![(
+                        names.met("reasons"),
+                        Value::Arr(Arc::new(vec![object(vec![
+                            (program.tag, Value::str("Fail")),
+                            (names.met("error"), error.clone()),
+                        ])])),
+                    )]),
+                ),
+            ]),
+            Err(_) => Value::Undef,
+        };
+        let failed = ran.is_err();
+        let cause = match &exit {
+            Value::Obj(obj) => obj.get(names.met("cause")).cloned().unwrap_or(Value::Undef),
+            _ => Value::Undef,
+        };
+        let finalizers = std::mem::take(&mut host.finalizers);
+        for finalizer in finalizers.iter().rev() {
+            let mut held: Option<&mut dyn Host> = Some(&mut host);
+            let undo = match finalizer {
+                Value::Lib(inner) => match &**inner {
+                    Lib::Op(Op::Compensate(Value::Arr(pair))) => Some(pair.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let made = match undo {
+                Some(pair) if failed => {
+                    program.call(&pair[0], vec![pair[1].clone(), cause.clone()], 0, &mut held)
+                }
+                Some(_) => continue,
+                None => program.call(finalizer, vec![exit.clone()], 0, &mut held),
+            };
+            match made.and_then(|effect| program.perform(&effect, 0, &mut held)) {
+                // What a finalizer fails with is nobody's to handle: the saga ends as it did.
+                Ok(_) | Err(Stop::Reject(_)) => {}
+                Err(stop) => {
+                    ran = Err(stop);
+                    break;
+                }
+            }
+        }
+    }
+    let (redo, differs, took) = (host.redo.take(), host.differs, std::mem::take(&mut host.took));
+    let settled = host.settled;
+    let added = host.added;
+    // The step ran, and the saga stopped before what it gave was kept: it runs again from
+    // where the step began, and every instance that took a command of it does nothing more.
+    let other = match (&ran, redo) {
+        (Err(Stop::Suspend), Some((began, step, took))) => {
+            let mut other = next.clone();
+            let mut journal = task.journal.as_ref().clone();
+            journal.extend(added.iter().cloned());
+            journal.truncate(began);
+            other.tasks[index].journal = Arc::new(journal);
+            other.tasks[index].waiting = None;
+            other.tasks[index].again = Some(Arc::new(Again {
+                step: Some(step),
+                took,
+            }));
+            other.reran = true;
+            Some(other)
+        }
+        _ => None,
+    };
+    let extended = |next: &mut State, waiting: Option<Arc<str>>| {
+        let mut journal = task.journal.as_ref().clone();
+        journal.extend(added.iter().cloned());
+        next.tasks[index].journal = Arc::new(journal);
+        next.tasks[index].waiting = waiting;
+        if settled {
+            next.tasks[index].again = None;
+        }
+    };
+    match ran {
+        Err(Stop::Suspend) => extended(&mut next, None),
+        Err(Stop::Wait(name)) => extended(&mut next, Some(name)),
+        Err(Stop::Choose(of)) => return Stepped::Choose(of),
+        // It ran to its end, or failed: either way it has nothing more to do.
+        Ok(_) | Err(Stop::Reject(_)) => {
+            let done = next.tasks.remove(index);
+            // Delivery is at least once: the event comes again. The handler sends the same
+            // commands under the same ids, and every instance that took one does nothing
+            // more. What can change is what an external system answers, and a command that
+            // was refused the first time.
+            if model.faults.redeliver && by < model.policies.len() && done.again.is_none() && differs {
+                next.tasks.push(Task {
+                    journal: Arc::new(Vec::new()),
+                    waiting: None,
+                    again: Some(Arc::new(Again { step: None, took })),
+                    ..done
+                });
+            }
+        }
+        Err(stop) => return Stepped::Unread(stop),
+    }
+    Stepped::Moved(Box::new(next), other.map(Box::new))
+}
+
+/// A model, as two numbers: two models are taken for the same when both agree. A search
+/// keeps these in place of the models it has reached, which is what lets it reach many.
+fn print_of(state: &State) -> u128 {
+    use std::hash::{Hash, Hasher};
+    let mut first = rustc_hash::FxHasher::default();
+    state.hash(&mut first);
+    let mut second = std::collections::hash_map::DefaultHasher::new();
+    state.hash(&mut second);
+    (u128::from(first.finish()) << 64) | u128::from(second.finish())
+}
+
+/// What one model leads to: the rules it breaks, and each model one step on.
+pub(super) struct Expanded {
+    pub(super) settled: bool,
+    pub(super) broken: Vec<usize>,
+    /// Each model reached, what led there, and whether a caller's command did.
+    pub(super) next: Vec<(State, Arc<str>, bool)>,
+    /// The print of each, in the same order: taken where the model was made, on its own core.
+    prints: Vec<u128>,
+    /// The aggregate rules broken on the way to each: the rule, and the model's place in `next`.
+    pub(super) broke: Vec<(usize, usize)>,
+    pub(super) transitions: usize,
+    pub(super) unread: Vec<String>,
+}
+
+/// When a rule of the model is looked at, and what is looked for.
+#[derive(Clone, Copy)]
+pub(super) enum Rule<'m> {
+    /// It holds wherever nothing is left to react.
+    Invariant,
+    /// It holds once nothing is scheduled either.
+    Eventually,
+    /// It can come true: a model where nothing is left to react and it holds is looked for.
+    Sometimes,
+    /// It holds of every choice of instances, in every model.
+    Relation(&'m [(Sym, Sym)]),
+}
+
+/// Whether a relation holds of every choice of one instance for each of its names, no
+/// instance chosen twice.
+fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> Res<bool> {
+    let names = &model.program.names;
+    let held = names.met("state");
+    let mut chosen: Vec<usize> = Vec::with_capacity(over.len());
+    fn choose(
+        model: &Model,
+        state: &State,
+        over: &[(Sym, Sym)],
+        holds: &Value,
+        held: Sym,
+        chosen: &mut Vec<usize>,
+    ) -> Res<bool> {
+        if chosen.len() == over.len() {
+            let given = object(
+                over.iter()
+                    .zip(chosen.iter())
+                    .map(|((name, _), at)| {
+                        let one = &state.instances[*at];
+                        (
+                            *name,
+                            object(vec![
+                                (model.program.id, Value::Str(one.id.clone())),
+                                (held, one.state.clone()),
+                            ]),
+                        )
+                    })
+                    .collect(),
+            );
+            return Ok(model.program.call(holds, vec![given], 0, &mut None)?.truthy());
+        }
+        let aggregate = over[chosen.len()].1;
+        for at in 0..state.instances.len() {
+            if state.instances[at].aggregate != aggregate || chosen.contains(&at) {
+                continue;
+            }
+            chosen.push(at);
+            let kept = choose(model, state, over, holds, held, chosen)?;
+            chosen.pop();
+            if !kept {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    choose(model, state, over, holds, held, &mut chosen)
+}
+
+pub(super) struct Search<'m> {
+    model: &'m Model,
+    commands: Vec<(To, Value, Arc<str>)>,
+    callers: Vec<(Vec<(Sym, Value)>, String)>,
+    pub(super) rules: Vec<(&'m String, &'m Value, Rule<'m>)>,
+}
+
+impl<'m> Search<'m> {
+    /// What is searched: the commands callers can send, who they can be, and the rules.
+    pub(super) fn new(model: &'m Model) -> Self {
+        Search {
+            model,
+            commands: commands(model),
+            callers: callers(model),
+            rules: model
+                .rules
+                .iter()
+                .map(|(name, rule)| (name, rule, Rule::Invariant))
+                .chain(
+                    model
+                        .eventually
+                        .iter()
+                        .map(|(name, rule)| (name, rule, Rule::Eventually)),
+                )
+                .chain(
+                    model
+                        .sometimes
+                        .iter()
+                        .map(|(name, rule)| (name, rule, Rule::Sometimes)),
+                )
+                .chain(
+                    model
+                        .relations
+                        .iter()
+                        .map(|one| (&one.name, &one.holds, Rule::Relation(&one.over))),
+                )
+                .collect(),
+        }
+    }
+
+    /// How each rule stands: where one was found is given as a place, and `trace` says how
+    /// that place was reached.
+    pub(super) fn reports<At: Copy>(
+        &self,
+        broken: &[Option<At>],
+        strayed: &[Option<At>],
+        trace: &dyn Fn(At) -> Vec<String>,
+    ) -> Vec<RuleReport> {
+        self.rules
+            .iter()
+            .zip(broken)
+            .map(|((name, _, kind), at)| RuleReport {
+                name: (*name).clone(),
+                kind: match kind {
+                    Rule::Invariant => "invariant",
+                    Rule::Eventually => "eventually",
+                    Rule::Sometimes => "sometimes",
+                    Rule::Relation(_) => "relation",
+                },
+                standing: match (kind, at.is_some()) {
+                    (Rule::Sometimes, true) => "reached",
+                    (Rule::Sometimes, false) => "unreached",
+                    (_, true) => "broken",
+                    (_, false) => "checked",
+                },
+                trace: at.map(trace).unwrap_or_default(),
+            })
+            .chain(
+                self.model
+                    .checks
+                    .iter()
+                    .zip(strayed)
+                    .filter(|(check, _)| check.lifted.is_none() && !check.helper)
+                    .map(|(check, at)| RuleReport {
+                        name: check.name.clone(),
+                        kind: if check.transition {
+                            "transition"
+                        } else {
+                            "aggregate"
+                        },
+                        standing: if at.is_some() { "broken" } else { "checked" },
+                        trace: at.map(trace).unwrap_or_default(),
+                    }),
+            )
+            .collect()
+    }
+}
+
+impl Search<'_> {
+    /// Everything one model leads to. It reads the model and nothing else, so many are done at once.
+    pub(super) fn expand(&self, state: &State, used: u32, skip: &[bool]) -> Expanded {
+        let model = self.model;
+        let program = &model.program;
+        let mut out = Expanded {
+            settled: false,
+            broken: Vec::new(),
+            next: Vec::new(),
+            prints: Vec::new(),
+            broke: Vec::new(),
+            transitions: 0,
+            unread: Vec::new(),
+        };
+        let note = |stop: Stop, unread: &mut Vec<String>| {
+            if let Stop::Unread(what) = stop {
+                let text = program.place(&what);
+                if !unread.contains(&text) {
+                    unread.push(text);
+                }
+            }
+        };
+        let waiting: Vec<bool> = state
+            .tasks
+            .iter()
+            .map(|task| !ready(model, state, task))
+            .collect();
+        if waiting.iter().all(|waits| *waits) {
+            out.settled = true;
+            let given = world(model, state);
+            // What holds in the end is looked at where nothing is scheduled either.
+            let ended = state.timers.is_empty();
+            for (index, (_, rule, kind)) in self.rules.iter().enumerate() {
+                if skip[index]
+                    || (matches!(kind, Rule::Eventually) && !ended)
+                    || matches!(kind, Rule::Relation(_))
+                {
+                    continue;
+                }
+                // What can come true is found where it holds: what never is, where it does not.
+                let found = matches!(kind, Rule::Sometimes);
+                match program.call(rule, vec![given.clone()], 0, &mut None) {
+                    Ok(held) if held.truthy() != found => {}
+                    Ok(_) => out.broken.push(index),
+                    Err(stop) => note(stop, &mut out.unread),
+                }
+            }
+        }
+        for (index, (_, holds, kind)) in self.rules.iter().enumerate() {
+            let Rule::Relation(over) = kind else { continue };
+            if skip[index] {
+                continue;
+            }
+            match related(model, state, over, holds) {
+                Ok(true) => {}
+                Ok(false) => out.broken.push(index),
+                Err(stop) => note(stop, &mut out.unread),
+            }
+        }
+        // Any reaction that can takes its next step, with each answer an external system can give.
+        for index in 0..state.tasks.len() {
+            if waiting[index] {
+                continue;
+            }
+            let by = state.tasks[index].by as usize;
+            let name = match model.policies.get(by) {
+                Some(policy) => policy.name,
+                None => model.sagas[by - model.policies.len()].name,
+            };
+            let name = match state.tasks[index].again.as_deref() {
+                None => program.names.text(name).to_string(),
+                Some(Again { step: None, .. }) => {
+                    format!("{}, handling its event again", program.names.text(name))
+                }
+                Some(Again { step: Some(step), .. }) => {
+                    format!("{}, running its step {step} again", program.names.text(name))
+                }
+            };
+            let mut trying: Vec<Vec<u32>> = vec![Vec::new()];
+            while let Some(choices) = trying.pop() {
+                out.transitions += 1;
+                afresh();
+                match step(model, state, index, &choices) {
+                    Stepped::Moved(next, other) => {
+                        out.next.push((*next, Arc::from(format!("  ↳ {name}")), false));
+                        taken(&mut out);
+                        if let Some(other) = other {
+                            let label = format!("  ↳ {name}, which stops before what its step gave is kept");
+                            out.next.push((*other, Arc::from(label), false));
+                        }
+                    }
+                    Stepped::Choose(of) => trying.extend((0..of as u32).map(|picked| {
+                        let mut longer = choices.clone();
+                        longer.push(picked);
+                        longer
+                    })),
+                    Stepped::Unread(stop) => note(stop, &mut out.unread),
+                }
+            }
+        }
+        // Time passes: to the next of the model's times, at any point.
+        if (state.clock as usize) + 1 < model.times.len() {
+            let mut next = state.clone();
+            next.clock += 1;
+            out.transitions += 1;
+            let passed = model.times[next.clock as usize] - model.times[state.clock as usize];
+            out.next
+                .push((next, Arc::from(format!("  ⏲ {}", span(passed))), false));
+        }
+        // A command that was scheduled lands, at any time from now.
+        for index in 0..state.timers.len() {
+            let mut next = state.clone();
+            let (aggregate, command) = next.timers.remove(index);
+            out.transitions += 1;
+            afresh();
+            match apply(model, &mut next, aggregate, &command, &[]) {
+                Ok(_) => {
+                    let tag = program.tag_of(&command);
+                    let label = format!("  ⏱ {}", tag.as_deref().unwrap_or("a scheduled command"));
+                    out.next.push((next, Arc::from(label), false));
+                    taken(&mut out);
+                }
+                Err(stop) => note(stop, &mut out.unread),
+            }
+        }
+        if used >= model.depth {
+            out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
+            return out;
+        }
+        for (to, command, label) in &self.commands {
+            for (contexts, who) in &self.callers {
+                let mut next = state.clone();
+                out.transitions += 1;
+                afresh();
+                let applied = match to {
+                    To::Aggregate(aggregate) => apply(model, &mut next, *aggregate, command, contexts),
+                    To::Decision(at) => apply_decision(model, &mut next, *at, command, contexts),
+                };
+                match applied {
+                    Ok(Outcome::Rejected(_)) => {}
+                    Ok(_) => {
+                        out.next.push((next, Arc::from(format!("{label}{who}")), true));
+                        taken(&mut out);
+                    }
+                    Err(stop) => note(stop, &mut out.unread),
+                }
+            }
+        }
+        // What an operator runs on what an instance recorded: each rewrite, with each value it
+        // can be given, and each compaction, on each instance.
+        // A saga nothing in the model starts is started by an operator, under each key, once.
+        for (at, saga) in model.sagas.iter().enumerate() {
+            for key in &saga.starts {
+                let run = (saga.name, key.clone());
+                let Err(place) = state.started.binary_search(&run) else {
+                    continue;
+                };
+                let mut next = state.clone();
+                out.transitions += 1;
+                afresh();
+                next.started.insert(place, run);
+                next.tasks.push(Task {
+                    by: (model.policies.len() + at) as u32,
+                    argument: object(vec![(program.names.met("key"), Value::Str(key.clone()))]),
+                    journal: Arc::new(Vec::new()),
+                    waiting: None,
+                    again: None,
+                });
+                out.next.push((
+                    next,
+                    Arc::from(format!("  ▶ {} on {key}", program.names.text(saga.name))),
+                    true,
+                ));
+                taken(&mut out);
+            }
+        }
+        for at in 0..state.instances.len() {
+            let instance = &state.instances[at];
+            if !model.run_rewrites || !model.rewritten.contains(&instance.aggregate) {
+                continue;
+            }
+            let Some(defined) = model.aggregates.iter().find(|one| one.name == instance.aggregate) else {
+                continue;
+            };
+            // What the instance holds once it records these in place of what it did.
+            let refold = |events: &[Value]| -> Res<Value> {
+                let mut held = defined.initial.clone();
+                for event in events {
+                    let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+                    if let Some(evolve) = tag.and_then(|tag| defined.evolve.get(tag)) {
+                        held = program.call(
+                            evolve,
+                            vec![held, event.clone(), clock(model, state, "at")],
+                            0,
+                            &mut None,
+                        )?;
+                    }
+                }
+                Ok(held)
+            };
+            let replayed = model.replayed.contains(&instance.aggregate);
+            // What is recorded after each change, and what became of each event before it.
+            let mut changes: Vec<Change> = Vec::new();
+            for rewrite in model.rewrites.iter().filter(|one| one.of == instance.aggregate) {
+                let mut inputs: Vec<Vec<(Sym, Value)>> = vec![Vec::new()];
+                for (name, values) in &rewrite.fields {
+                    inputs = inputs
+                        .into_iter()
+                        .flat_map(|input| {
+                            values.iter().map(move |value| {
+                                let mut input = input.clone();
+                                input.push((*name, value.clone()));
+                                input
+                            })
+                        })
+                        .collect();
+                }
+                for mut fields in inputs {
+                    fields.sort_by_key(|(name, _)| *name);
+                    let input = Value::Obj(Arc::new(Obj { class: None, fields }));
+                    let label = format!(
+                        "  ⟲ {} {} on {}",
+                        program.names.text(rewrite.name),
+                        input.json(&program.names),
+                        instance.id
+                    );
+                    if rewrite.delete {
+                        changes.push((None, Vec::new(), label));
+                        continue;
+                    }
+                    let mut became = Vec::with_capacity(instance.events.len());
+                    let mut ran = true;
+                    for event in instance.events.iter() {
+                        let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+                        match tag.and_then(|tag| rewrite.handlers.get(tag)) {
+                            None | Some(Value::Undef) => became.push(Some(event.clone())),
+                            Some(handler) => {
+                                match program.call(handler, vec![event.clone(), input.clone()], 0, &mut None)
+                                {
+                                    Ok(Value::Null) => became.push(None),
+                                    Ok(made) => became.push(Some(made)),
+                                    Err(stop) => {
+                                        note(stop, &mut out.unread);
+                                        ran = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let events: Vec<Value> = became.iter().flatten().cloned().collect();
+                    if ran && events != **instance.events {
+                        changes.push((Some(events), became, label));
+                    }
+                }
+            }
+            for (_, rollup) in model
+                .compactions
+                .iter()
+                .filter(|(of, _)| *of == instance.aggregate && !replayed)
+            {
+                let Some(rollup) = rollup else { continue };
+                match program.call(rollup, vec![instance.state.clone()], 0, &mut None) {
+                    Ok(Value::Arr(events)) if *events != **instance.events => {
+                        changes.push((
+                            Some(events.to_vec()),
+                            Vec::new(),
+                            format!("  ⟲ rolled up {}", instance.id),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(stop) => note(stop, &mut out.unread),
+                }
+            }
+            for (events, became, label) in changes {
+                let mut next = state.clone();
+                // What was built from what it recorded is built again from what is left.
+                if replayed {
+                    let (aggregate, id) = (instance.aggregate, instance.id.clone());
+                    let mut became = became.into_iter();
+                    let gone = events.is_none();
+                    next.log = std::mem::take(&mut next.log)
+                        .into_iter()
+                        .filter_map(|(of, under, event, at)| {
+                            if of != aggregate || under != id {
+                                return Some((of, under, event, at));
+                            }
+                            if gone {
+                                return None;
+                            }
+                            became.next().flatten().map(|event| (of, under, event, at))
+                        })
+                        .collect();
+                    if let Err(stop) = rebuild(model, &mut next) {
+                        note(stop, &mut out.unread);
+                        continue;
+                    }
+                }
+                out.transitions += 1;
+                afresh();
+                match events {
+                    // Removed, it is as if it never recorded anything.
+                    None => {
+                        next.instances.remove(at);
+                    }
+                    Some(events) => match refold(&events) {
+                        Ok(held) => {
+                            // What the aggregate says of each of its states holds of what is left.
+                            for (rule, check) in model.checks.iter().enumerate() {
+                                if check.of != instance.aggregate
+                                    || check.transition
+                                    || check.lifted.is_some()
+                                    || check.helper
+                                {
+                                    continue;
+                                }
+                                if let Ok(Ok(kept)) = decided(model, &check.rule, vec![held.clone()], &[]) {
+                                    if !kept.truthy() {
+                                        BROKE.with(|broke| broke.borrow_mut().push(rule));
+                                    }
+                                }
+                            }
+                            next.instances[at].state = held;
+                            next.instances[at].events = Arc::new(events);
+                        }
+                        Err(stop) => {
+                            note(stop, &mut out.unread);
+                            continue;
+                        }
+                    },
+                }
+                out.next.push((next, Arc::from(label), true));
+                taken(&mut out);
+            }
+        }
+        out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
+        out
+    }
+}
+
+impl Engine for Explicit {
+    fn name(&self) -> &'static str {
+        "explicit"
+    }
+
+    fn check(&self, model: &Model) -> Report {
+        use rayon::prelude::*;
+        let began = Instant::now();
+        let search = Search::new(model);
+        let mut seen: FxHashMap<u128, u32> = FxHashMap::default();
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut broken: Vec<Option<u32>> = search.rules.iter().map(|_| None).collect();
+        // Where each rule an aggregate declares of itself was first broken.
+        let mut strayed: Vec<Option<u32>> = model.checks.iter().map(|_| None).collect();
+        let mut unread: Vec<String> = model.unbuilt.clone();
+        let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
+
+        let start = State::default();
+        seen.insert(print_of(&start), 0);
+        nodes.push(Node {
+            parent: u32::MAX,
+            label: Arc::from(""),
+            used: 0,
+        });
+        // The models reached with as many commands as the ones being gone on from, and the
+        // ones that took one more: a model is first reached with the fewest commands it takes.
+        let mut level: Vec<(State, u32)> = vec![(start, 0)];
+        let mut deeper: Vec<(State, u32)> = Vec::new();
+        'search: loop {
+            while !level.is_empty() {
+                let skip: Vec<bool> = broken.iter().map(Option::is_some).collect();
+                let batch = std::mem::take(&mut level);
+                // A part of the level at a time: what each model leads to is held only until
+                // it has been put with the rest.
+                for part in batch.chunks(PART) {
+                    let expanded: Vec<Expanded> = part
+                        .par_iter()
+                        .map(|(state, at)| search.expand(state, nodes[*at as usize].used, &skip))
+                        .collect();
+                    for ((_, at), found) in part.iter().zip(expanded) {
+                        let used = nodes[*at as usize].used;
+                        settled += usize::from(found.settled);
+                        transitions += found.transitions;
+                        for index in found.broken {
+                            broken[index].get_or_insert(*at);
+                        }
+                        for text in found.unread {
+                            if !unread.contains(&text) {
+                                unread.push(text);
+                            }
+                        }
+                        let made = found.next.into_iter().zip(found.prints).enumerate();
+                        for (place, ((next, label, costs), print)) in made {
+                            let known = seen.contains_key(&print);
+                            // A model reached before is still the end of a new way to break a rule.
+                            let news = found
+                                .broke
+                                .iter()
+                                .any(|(rule, of)| *of == place && strayed[*rule].is_none());
+                            if known && !news {
+                                continue;
+                            }
+                            let index = nodes.len() as u32;
+                            nodes.push(Node {
+                                parent: *at,
+                                label,
+                                used: used + u32::from(costs),
+                            });
+                            for (rule, of) in &found.broke {
+                                if *of == place {
+                                    strayed[*rule].get_or_insert(index);
+                                }
+                            }
+                            if known {
+                                continue;
+                            }
+                            seen.insert(print, index);
+                            if costs {
+                                deeper.push((next, index))
+                            } else {
+                                level.push((next, index))
+                            }
+                        }
+                    }
+                    if !(broken.is_empty() && strayed.is_empty())
+                        && broken.iter().chain(&strayed).all(Option::is_some)
+                    {
+                        break 'search;
+                    }
+                    if seen.len() >= model.limit {
+                        complete = false;
+                        break 'search;
+                    }
+                }
+            }
+            if deeper.is_empty() {
+                break;
+            }
+            level = std::mem::take(&mut deeper);
+        }
+
+        let trace = |mut at: u32| {
+            let mut labels = Vec::new();
+            while at != u32::MAX && at != 0 {
+                labels.push(nodes[at as usize].label.to_string());
+                at = nodes[at as usize].parent;
+            }
+            labels.reverse();
+            labels
+        };
+        Report {
+            engine: self.name().to_string(),
+            depth: model.depth,
+            millis: began.elapsed().as_millis() as u64,
+            states: seen.len(),
+            settled,
+            transitions,
+            complete,
+            rules: search.reports(&broken, &strayed, &trace),
+            unread,
+        }
+    }
+}

@@ -18,6 +18,7 @@ import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as Aggregate from "./Aggregate.ts";
@@ -65,6 +66,29 @@ export interface ModelOptions extends Source.Reading {
    * it, they are looked for in the files the model's file imports.
    */
   readonly implemented?: Implemented.Sites;
+  /**
+   * Run the longest sequences in this many processes at once. Nearly all of a
+   * search is its longest sequences, and nothing goes on from them, so each
+   * process takes a share. A process loads the model from `source` and the
+   * Apis from `apis`: the file each Api is declared in, in any order.
+   *
+   * It needs Node, and is left out, with the search run here, where a process
+   * cannot be started, where `opaque` names functions, and where a share
+   * reads the model otherwise than the search that started it.
+   */
+  readonly workers?: {
+    readonly count: number;
+    readonly apis: ReadonlyArray<URL | string>;
+  };
+  /**
+   * Look at each rule in every sequence though it is proved. A proof holds
+   * of every sequence, so this finds nothing unless the proof is wrong: a
+   * sequence that breaks a proved rule is reported in `disagreements`.
+   * @default false
+   */
+  readonly recheck?: boolean;
+  /** @internal One share of a search: what a worker is started with. */
+  readonly share?: ModelSearch.Options["share"];
   /**
    * The most commands callers send in a sequence. What the policies send in
    * reaction does not count.
@@ -225,6 +249,85 @@ export function report(
     : reportAggregate(target, options);
 }
 
+/** Where the worker's own file is, beside this one: as source here, and built where the package is. */
+const WORKER = new URL(
+  `./Explore/internal/Worker${import.meta.url.endsWith(".ts") ? ".ts" : ".js"}`,
+  import.meta.url,
+);
+
+/** Start a process for each share of the longest sequences, and wait for what each came to. */
+const dispatch = (
+  model: Model.Any,
+  file: string,
+  options: ModelOptions,
+  depth: number,
+): Effect.Effect<ReadonlyArray<ModelSearch.Shared> | undefined, never, Path.Path> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const workers = options.workers!;
+    const apis: Array<string> = [];
+    for (const api of workers.apis)
+      apis.push(typeof api === "string" ? path.resolve(api) : yield* path.fromFileUrl(api));
+    const input = (index: number) =>
+      JSON.stringify({
+        source: file,
+        model: model.modelName,
+        apis,
+        names: options.apis.map((api) => api.apiName),
+        implemented: options.implemented ? [...options.implemented] : undefined,
+        options: {
+          depth,
+          budget: options.budget ?? 100_000,
+          instances: options.instances ?? 2,
+          faults: {
+            redeliver: options.faults?.redeliver ?? true,
+            reorder: options.faults?.reorder ?? true,
+            rerun: options.faults?.rerun ?? true,
+          },
+          merge: options.merge ?? true,
+        },
+        share: { index, of: workers.count },
+      });
+    const entry = yield* path.fromFileUrl(WORKER);
+    const { spawn } = yield* Effect.promise(() => import("node:child_process"));
+    const one = (index: number) =>
+      Effect.callback<ModelSearch.Shared | undefined>((resume) => {
+        const child = spawn(
+          process.execPath,
+          [
+            ...(entry.endsWith(".ts")
+              ? ["--experimental-transform-types", "--disable-warning=ExperimentalWarning"]
+              : []),
+            "--max-old-space-size=8192",
+            entry,
+            input(index),
+          ],
+          { stdio: ["ignore", "pipe", "ignore"] },
+        );
+        let out = "";
+        child.stdout.on("data", (chunk) => (out += String(chunk)));
+        child.on("error", () => resume(Effect.succeed(undefined)));
+        child.on("close", (code) => {
+          const line = out.trim().split("\n").at(-1) ?? "";
+          resume(
+            Effect.sync(() =>
+              code === 0 && line.startsWith("{")
+                ? (JSON.parse(line) as ModelSearch.Shared)
+                : undefined,
+            ),
+          );
+        });
+        return Effect.sync(() => void child.kill());
+      });
+    const shares = yield* Effect.all(
+      Array.from({ length: workers.count }, (_, index) => one(index)),
+      { concurrency: "unbounded" },
+    );
+    return shares.every((share) => share !== undefined)
+      ? (shares as ReadonlyArray<ModelSearch.Shared>)
+      : undefined;
+  }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
 const reportModel = (
   model: Model.Any,
   options: ModelOptions,
@@ -262,6 +365,18 @@ const reportModel = (
         message: `the explorer does not find the invariants ${located.unread.join(", ")} in the source: each must be written in its definition, as a property`,
       });
     const depth = options.depth ?? 2;
+    // The processes start now, beside the search: each runs the shorter sequences as it
+    // does, and has its share of the longest ready by the time the search comes to them.
+    const shares =
+      options.workers &&
+      options.workers.count > 1 &&
+      !options.share &&
+      (options.opaque?.length ?? 0) === 0
+        ? yield* dispatch(model, file, options, depth).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.forkScoped,
+          )
+        : undefined;
     const found = yield* ModelSearch.search(
       solver,
       interpreter,
@@ -283,6 +398,9 @@ const reportModel = (
           seed: options.walks?.seed ?? 1,
         },
         merge: options.merge ?? true,
+        ...(options.recheck ? { recheck: true } : {}),
+        ...(options.share ? { share: options.share } : {}),
+        ...(shares ? { dispatch: () => Fiber.join(shares) } : {}),
       },
     );
     const made: ModelReport = {

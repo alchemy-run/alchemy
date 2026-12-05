@@ -4,6 +4,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Counting, WritingCard } from "./fixtures/Card.decision.ts";
 import { Charge, Move, Overdraw, Payout, Purse, Skim } from "./fixtures/Purse.decision.ts";
 import { Capped, Tipping } from "./fixtures/Slip.decision.ts";
 import { Leaky, LeakyApi, Tills, TillsApi, TitheLive } from "./fixtures/Till.model.ts";
@@ -200,7 +201,8 @@ it.effect(
       expect(standing).toEqual({
         "Till.NeverNegative": "proved",
         "MoveMoney.MoneyIsConserved": "proved",
-        "Tills.HoldsWhatWasStocked": "checked",
+        // The tills together: each command and the decision keep it from any tills.
+        "Tills.HoldsWhatWasStocked": "proved",
       });
       expect(report.explored.decisions).toEqual(["MoveMoney"]);
       // The policy sends the decision's command: stocking a till moves a cent to the house.
@@ -269,4 +271,41 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+// https://github.com/alchemy-run/alchemy/issues/3858: an id `keyOf` builds from the command
+// is something the prover computes, not an input. What the solver answers is run on the real
+// code, and that has to be on the stream the real `keyOf` names.
+
+const cards = new URL("./fixtures/Card.decision.ts", import.meta.url);
+
+it.effect(
+  "a rule a decision breaks is violated where keyOf builds the id from two fields",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Prove.decisionReport(WritingCard, { source: cards });
+      const rule = report.rules.find((each) => each.name === "Card.ACardKeepsItsAuthor")!;
+      // The state it breaks from is one somebody had written: the replay put it on the
+      // stream the real `keyOf` reads, and the real code wrote over it.
+      expect(rule.verdict).toMatchObject({
+        _tag: "Violated",
+        counterexample: {
+          state: { card: { by: "A" } },
+          command: { _tag: "WriteCard", by: "B" },
+          events: [{ _tag: "CardWritten", by: "B" }],
+          after: { card: { by: "B" } },
+        },
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a decision that is right is proved where keyOf puts a prefix before the id",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Prove.decision(Counting, { source: cards });
+      expect(report.rules.every((rule) => rule.verdict._tag === "Proved")).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );

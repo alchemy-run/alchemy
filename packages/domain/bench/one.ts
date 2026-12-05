@@ -41,6 +41,12 @@ if (apis.length === 0) throw new Error(`${file} exports no Api of ${name}`);
 const meter = Smt.meter();
 const layer = Layer.merge(NodeServices.layer, Layer.succeed(Smt.Metered, meter));
 const began = performance.now();
+// The time this process worked, in milliseconds: what a busy machine changes far less than
+// the time that passed. It leaves out what workers did, so a run with them is told by the clock.
+const cpu = (): number => {
+  const used = process.cpuUsage();
+  return Math.round((used.user + used.system) / 1000);
+};
 
 if (depth === 0) {
   const verified = await Effect.runPromise(
@@ -57,6 +63,7 @@ if (depth === 0) {
   console.log(
     JSON.stringify({
       millis: Math.round(performance.now() - began),
+      cpu: cpu(),
       rules: verified.rules.length,
       standing,
       // The rules a search has to stand in for a proof of, by name.
@@ -81,6 +88,15 @@ const report = await Effect.runPromise(
     depth,
     budget: 10_000_000,
     faults: { redeliver: faults, reorder: faults, rerun: faults },
+    // `BENCH_WORKERS=8` runs the longest sequences in as many processes.
+    ...(Number(process.env.BENCH_WORKERS ?? 0) > 1
+      ? {
+          workers: {
+            count: Number(process.env.BENCH_WORKERS),
+            apis: [file!, ...process.argv.slice(6)],
+          },
+        }
+      : {}),
   }).pipe(Effect.provide(layer)),
 );
 const millis = performance.now() - began;
@@ -88,6 +104,7 @@ const millis = performance.now() - began;
 console.log(
   JSON.stringify({
     millis: Math.round(millis),
+    cpu: cpu(),
     sequences: report.sequences,
     states: report.states,
     merged: report.merged,

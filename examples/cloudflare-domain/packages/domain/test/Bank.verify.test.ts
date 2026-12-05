@@ -58,11 +58,16 @@ it.effect(
         "ContactDetails.AnAddressIsSealedForItsCustomer": "proved",
         "RegisterCustomer.TheNameGoesToWhoRegistered": "proved",
         "RegisterCustomer.OnlyAFreeNameIsClaimed": "proved",
-        // These are about several instances: no sequence of two commands breaks them.
+        // This is about several instances: no sequence of two commands breaks it.
         "Bank.TransfersLoseNoMoney": "checked",
+        // No command keeps this by itself: a transfer is requested, and the saga ends it. One
+        // transfer among accounts in any state their rules allow is searched for it, with a
+        // caller's commands landing between the saga's steps as they can. That search does
+        // not run out of new states inside its budget, so the rule is checked and not proved.
         "Bank.NoTransferLeftPending": "checked",
-        // What the Ledger projection is given, against what the accounts recorded.
-        "Bank.LedgerIsGivenEveryDeposit": "checked",
+        // What the Ledger projection is given, against what the accounts recorded: every
+        // command keeps the two counts level, and the rewrite leaves a deposit a deposit.
+        "Bank.LedgerIsGivenEveryDeposit": "proved",
         "Bank.AClaimedNameBelongsToItsCustomer": "proved",
         "Bank.ARegisteredCustomerHoldsTheirName": "proved",
         "Bank.EveryTransferEnds": "checked",

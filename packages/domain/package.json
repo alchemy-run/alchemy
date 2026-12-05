@@ -84,6 +84,7 @@
   },
   "scripts": {
     "bench": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/run.ts",
+    "bench:corpus": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/corpus/run.ts",
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts",
     "test": "vitest run"
@@ -117,6 +118,7 @@
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
@@ -139,6 +141,9 @@
       "optional": true
     },
     "@distilled.cloud/cloudflare": {
+      "optional": true
+    },
+    "@effect/platform-node": {
       "optional": true
     },
     "@effect/sql-pg": {

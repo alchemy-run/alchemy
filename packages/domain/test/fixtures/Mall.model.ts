@@ -114,6 +114,17 @@ export class Mall extends Domain.Model("Mall", {
             0,
           ),
       ),
+    /**
+     * Each sale that stands was counted: its shop has takings. Without it the
+     * rule above is true and not kept by a step from any model the rules
+     * allow, where a shop with a sale has no takings to add the next to.
+     */
+    AShopWithASaleHasTakings: (mall) =>
+      mall.Sale.every(
+        (sale) =>
+          sale.state._tag !== "Sold" ||
+          mall.Takings.some((takings) => takings.id === (sale.state as { shop: string }).shop),
+      ),
     BestIsAtLeastNow: (mall) =>
       mall.Takings.every((takings) =>
         mall.Best.some((best) => best.id === takings.id && best.state.best >= takings.state.total),
