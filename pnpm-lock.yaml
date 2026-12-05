@@ -226,6 +226,9 @@ catalogs:
     '@cloudflare/vitest-plugin':
       specifier: ^1.4.0
       version: 1.4.0
+    '@distilled.cloud/daytona-v2':
+      specifier: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4
+      version: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4
     '@effect/ai-anthropic':
       specifier: ~4.2.0
       version: 4.2.0
@@ -793,6 +796,7 @@ catalogs:
       version: 6.0.3
 
 overrides:
+  '@distilled.cloud/daytona-v2>@distilled.cloud/core': workspace:*
   '@cloudflare/workers-types': 5.20261117.1
   workerd: 1.20261117.1
   effect: 4.2.0
@@ -9934,6 +9938,37 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  packages/daytona-v2:
+    dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../docker
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+      '@distilled.cloud/daytona-v2':
+        specifier: 'catalog:'
+        version: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4(effect@4.2.0)
+      rolldown:
+        specifier: 1.2.16
+        version: 1.2.16
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/digitalocean:
     dependencies:
       '@alchemy.run/docker':
@@ -11274,6 +11309,9 @@ importers:
       '@alchemy.run/daytona':
         specifier: workspace:*
         version: link:../daytona
+      '@alchemy.run/daytona-v2':
+        specifier: workspace:*
+        version: link:../daytona-v2
       '@alchemy.run/digitalocean':
         specifier: workspace:*
         version: link:../digitalocean
@@ -11394,6 +11432,9 @@ importers:
       '@distilled.cloud/daytona':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/daytona
+      '@distilled.cloud/daytona-v2':
+        specifier: 'catalog:'
+        version: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4(effect@4.2.0)
       '@distilled.cloud/digitalocean':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/digitalocean
@@ -12292,6 +12333,9 @@ importers:
       '@alchemy.run/daytona':
         specifier: workspace:*
         version: link:../packages/daytona
+      '@alchemy.run/daytona-v2':
+        specifier: workspace:*
+        version: link:../packages/daytona-v2
       '@alchemy.run/e2b':
         specifier: workspace:*
         version: link:../packages/e2b
@@ -16436,6 +16480,12 @@ packages:
 
   '@distilled.cloud/core@1.0.0-rc.6':
     resolution: {integrity: sha512-nNKbsNmlRNMgXaXZdPGBqMrKLFpql2CGW7mWcGR5M3csA4WpdRJnwG5mkDcI+uw1VqxRrzOM1Ijiab0AzQCrLg==}
+    peerDependencies:
+      effect: 4.2.0
+
+  '@distilled.cloud/daytona-v2@https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4':
+    resolution: {integrity: sha512-ROdngoPcpmEVk1MQn9jFqLxKYg1DcnMkN+G2bmJdfrRM+2kjGRsTyADuvxtQ2vHIwDEQPtHC++LIwQyYAUuE+Q==, tarball: https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/-/4a8cbb9b6e3833a4e2088434fb7130408e0136221df5bea7149f1c57594b2b5b.tgz}
+    version: 1.0.0-rc.22
     peerDependencies:
       effect: 4.2.0
 
@@ -34863,6 +34913,11 @@ snapshots:
 
   '@distilled.cloud/core@1.0.0-rc.6(effect@4.2.0)':
     dependencies:
+      effect: 4.2.0
+
+  '@distilled.cloud/daytona-v2@https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4(effect@4.2.0)':
+    dependencies:
+      '@distilled.cloud/core': link:submodules/distilled/packages/core
       effect: 4.2.0
 
   '@distilled.cloud/fly-io@1.0.0-rc.6(effect@4.2.0)':

@@ -67,6 +67,7 @@ catalog:
   "@cloudflare/unenv-preset": "^2.16.2"
   "@cloudflare/vitest-plugin": "^1.4.0"
   "@cloudflare/workers-types": "5.20261117.1"
+  "@distilled.cloud/daytona-v2": "https://pkg.distilled.cloud/@distilled.cloud/daytona-v2/pr:2047:820d9b4"
   "@effect/ai-anthropic": "~4.2.0"
   "@effect/ai-openai": "~4.2.0"
   "@effect/atom-react": "~4.2.0"
@@ -302,6 +303,8 @@ catalogs:
     "@vitejs/plugin-react": "^5.1.4"
 
 overrides:
+  # The daytona-v2 preview tarball pins core by URL; use the workspace core.
+  "@distilled.cloud/daytona-v2>@distilled.cloud/core": "workspace:*"
   "@cloudflare/workers-types": 5.20261117.1
   workerd: 1.20261117.1
   effect: 4.2.0

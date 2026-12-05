@@ -105,6 +105,7 @@ build:*
 !packages/neon/src/globals.d.ts
 !packages/railway/src/globals.d.ts
 !packages/daytona/src/globals.d.ts
+!packages/daytona-v2/src/globals.d.ts
 
 # pkg pack output (CI artifact hand-off)
 .pkg

@@ -1605,7 +1605,7 @@ export default defineConfig({
                 { label: "Telemetry, webhooks & audit", link: "/daytona/observability/telemetry" },
               ],
             },
-            providerResourcesEntry("Daytona"),
+            providerResourcesEntry("Daytona", "DaytonaV2"),
           ],
         },
         {
