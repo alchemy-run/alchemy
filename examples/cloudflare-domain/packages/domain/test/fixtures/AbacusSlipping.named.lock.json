@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "rules": {
+    "AbacusSlipping": {
+      "ACountIsNeverNegative": {
+        "kind": "invariant",
+        "source": "(abacus) => abacus.count >= 0"
+      },
+      "ACountNeverFalls": {
+        "kind": "transition",
+        "source": "ACountNeverFalls"
+      }
+    }
+  }
+}
