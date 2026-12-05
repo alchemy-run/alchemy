@@ -566,11 +566,16 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             const status = state.working || waiting.length > 0 ? "working" : "idle";
             const signature = JSON.stringify([status, waiting]);
             const out: Array<SessionEvent> = [];
-            if (signature !== last) out.push({ type: "status", status, queued: waiting });
-            last = signature;
+            const turned = signature !== last;
+            // A stream opens with the status. After that, a session is idle
+            // once everything its turn said has been reported.
+            const after = turned && last !== undefined && status === "idle";
+            if (turned && !after) out.push({ type: "status", status, queued: waiting });
             for (const entry of all) {
               if (entry.seq > emitted) out.push({ type: "item", ...entry });
             }
+            if (after) out.push({ type: "status", status, queued: waiting });
+            last = signature;
             emitted = Math.max(emitted, all.at(-1)?.seq ?? emitted);
             return out;
           });

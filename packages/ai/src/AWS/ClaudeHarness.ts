@@ -540,9 +540,14 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
                 const now = statusOf(events);
                 const fresh = entries(events).filter((entry) => entry.seq > emitted);
                 const out: Array<SessionEvent> = [];
-                if (status !== now) out.push({ type: "status", status: now, queued: [] });
-                status = now;
+                const turned = status !== now;
+                // A stream opens with the status. After that, a session is
+                // idle once everything its turn said has been reported.
+                const after = turned && status !== undefined && now === "idle";
+                if (turned && !after) out.push({ type: "status", status: now, queued: [] });
                 for (const entry of fresh) out.push({ type: "item", ...entry });
+                if (after) out.push({ type: "status", status: now, queued: [] });
+                status = now;
                 emitted = Math.max(emitted, fresh.at(-1)?.seq ?? emitted);
                 return out;
               });

@@ -213,6 +213,8 @@ describe.skipIf(!!process.env.FAST).sequential(
         // waits for a tool of the host's has not stopped.
         const statuses = events.flatMap((event) => (event.type === "status" ? [event.status] : []));
         expect(statuses.slice(statuses.indexOf("working"))).toEqual(["working", "idle"]);
+        // Idle is said last: everything the turn said came before it.
+        expect(events.at(-1)).toEqual({ type: "status", status: "idle", queued: [] });
         expect(yield* call("Worker/delete", key)).toEqual({ items: [] });
       }),
       { timeout: 300_000 },
