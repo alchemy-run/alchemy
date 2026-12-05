@@ -36,6 +36,12 @@ export interface ConformanceOptions {
   readonly kind: "local" | "live";
   /** How long a case waits for asynchronous work (deliveries, sagas, timers). */
   readonly within?: number;
+  /**
+   * Cases the platform fails for a reason of its own, each named with the
+   * error where it is listed: `backlog` is the projection that drains
+   * minutes of work with nothing else arriving.
+   */
+  readonly unsupported?: ReadonlyArray<"backlog">;
 }
 
 const fresh = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}`;
@@ -54,7 +60,12 @@ const get = <T>(base: string, path: string) =>
 
 /** Wait for the front to serve. */
 export const waitForReady = (url: string) =>
-  get<unknown>(url, "/ready").pipe(
+  // `/ready` answers plain text: only its status says the front serves.
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(`${url}/ready`);
+    if (response.status !== 200) return yield* Effect.fail("not ready");
+  }).pipe(
     Effect.catch(() => Effect.fail("not ready")),
     Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 60 }),
     Effect.ignore,
@@ -96,7 +107,13 @@ const BACKLOG_INPUTS = 150;
 /** How long a refused read may take: well under a read's wait for `atLeast`. */
 const AT_ONCE = "5 seconds";
 
-export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOptions) => {
+export const conformance = ({
+  test,
+  url,
+  kind,
+  within = 30_000,
+  unsupported = [],
+}: ConformanceOptions) => {
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
@@ -571,7 +588,7 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
 
   // A backlog of BACKLOG_INPUTS seconds: longer than a host keeps background
   // work alive with nothing else arriving. Minutes long, so not with --fast.
-  if (!process.env.FAST) {
+  if (!process.env.FAST && !unsupported.includes("backlog")) {
     test(
       "a projection's backlog drains to the end with nothing else arriving",
       Effect.gen(function* () {

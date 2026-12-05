@@ -9190,6 +9190,51 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/workerd-bindings:
+    dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../../packages/docker
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../../packages/workerd
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
+  examples/workerd-effect-workflows:
+    dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../../packages/docker
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../../packages/workerd
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
+  examples/workerd-rooms:
+    dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../../packages/docker
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../../packages/workerd
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
   packages/1password:
     dependencies:
       '@1password/sdk':
@@ -10032,6 +10077,9 @@ importers:
       '@alchemy.run/rivet':
         specifier: workspace:*
         version: link:../rivet
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../workerd
       '@distilled.cloud/cloudflare':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/cloudflare
@@ -10200,6 +10248,9 @@ importers:
       '@alchemy.run/railway':
         specifier: workspace:*
         version: link:../railway
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../workerd
       alchemy:
         specifier: workspace:*
         version: link:../alchemy
@@ -11355,6 +11406,9 @@ importers:
       '@alchemy.run/turso':
         specifier: workspace:*
         version: link:../turso
+      '@alchemy.run/workerd':
+        specifier: workspace:*
+        version: link:../workerd
       '@cloudflare/containers':
         specifier: 'catalog:'
         version: 0.3.7
@@ -12161,6 +12215,12 @@ importers:
 
   packages/sql:
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 5.20261117.1
+        version: 5.20261117.1
+      '@effect/sql-d1':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)
       '@effect/sql-libsql':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
@@ -12244,6 +12304,61 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
+
+  packages/workerd:
+    dependencies:
+      '@alchemy.run/cloudflare-runtime':
+        specifier: workspace:*
+        version: link:../cloudflare-runtime
+      '@alchemy.run/sql':
+        specifier: workspace:*
+        version: link:../sql
+      '@cloudflare/workers-types':
+        specifier: 5.20261117.1
+        version: 5.20261117.1
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+    devDependencies:
+      '@alchemy.run/aws':
+        specifier: workspace:*
+        version: link:../aws
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../cloudflare
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../docker
+      '@alchemy.run/fly':
+        specifier: workspace:*
+        version: link:../fly
+      '@alchemy.run/gcp':
+        specifier: workspace:*
+        version: link:../gcp
+      '@alchemy.run/hetzner':
+        specifier: workspace:*
+        version: link:../hetzner
+      '@alchemy.run/kubernetes':
+        specifier: workspace:*
+        version: link:../kubernetes
+      '@alchemy.run/railway':
+        specifier: workspace:*
+        version: link:../railway
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+      workerd:
+        specifier: 1.20261117.1
+        version: 1.20261117.1
 
   scripts:
     devDependencies:
