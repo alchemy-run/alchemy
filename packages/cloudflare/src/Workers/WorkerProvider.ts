@@ -3312,44 +3312,27 @@ export const LiveWorkerProvider = () =>
         );
         const hostedClasses = getDurableObjectBindings(bindings, parentName);
         const classNames = [...new Set(hostedClasses.map((c) => c.className))];
-        let migrations: unknown = undefined;
-        if (classNames.length > 0) {
-          const latest = yield* workers
-            .getPreviewDeployment({
-              accountId,
-              workerId: parentName,
-              previewId: previewResource.id,
-              deploymentId: "latest",
-            })
-            .pipe(
-              Effect.catchTag(
-                ["PreviewNotFound", "PreviewDeploymentNotFound"],
-                () => Effect.undefined,
-              ),
-            );
-          const oldTag = latest?.migrationTag ?? undefined;
-          const previous = output?.previewDoClasses ?? [];
-          if (oldTag === undefined) {
-            migrations = { new_tag: "alchemy:v1", new_sqlite_classes: classNames };
-          } else {
-            const added = classNames.filter((c) => !previous.includes(c));
-            const deleted = previous.filter((c) => !classNames.includes(c));
-            // Classes are deleted only by the deployment below; refuse first.
-            if (protectedFromDeletion && deleted.length > 0) {
-              return yield* new ProtectedDurableObjectClassDeletion({
-                scriptName: previewResource.name ?? parentName,
-                classNames: [...deleted].sort(),
-              });
-            }
-            if (added.length > 0 || deleted.length > 0) {
-              migrations = {
-                old_tag: oldTag,
-                new_tag: bumpMigrationTagVersion(oldTag) ?? "alchemy:v1",
-                ...(added.length > 0 ? { new_sqlite_classes: added } : {}),
-                ...(deleted.length > 0 ? { deleted_classes: deleted } : {}),
-              };
-            }
-          }
+        // Declare the Preview's classes in `exports`, as the script path does.
+        // Cloudflare refuses a deployment that leaves out a class the Preview
+        // hosts once its latest deployment used `exports`, and `exports` needs
+        // no migration for a class an adopted Preview already hosts. A class
+        // bound before and no longer bound becomes a `deleted` tombstone; one
+        // the Preview hosts that Alchemy never bound is left out, so Cloudflare
+        // refuses the deploy rather than deleting it.
+        const deleted = (output?.previewDoClasses ?? []).filter((c) => !classNames.includes(c));
+        // Classes are deleted only by the deployment below; refuse first.
+        if (protectedFromDeletion && deleted.length > 0) {
+          return yield* new ProtectedDurableObjectClassDeletion({
+            scriptName: previewResource.name ?? parentName,
+            classNames: [...deleted].sort(),
+          });
+        }
+        const doExports: Record<string, workers.PutScriptMetadataExport> = {};
+        for (const c of hostedClasses) {
+          doExports[c.className] = { type: "durable-object", storage: c.storage ?? "sqlite" };
+        }
+        for (const className of deleted) {
+          doExports[className] = { type: "durable-object", state: "deleted" };
         }
 
         let metadataAssets: workers.CreatePreviewDeploymentMetadata["assets"] | undefined;
@@ -3396,13 +3379,13 @@ export const LiveWorkerProvider = () =>
             compatibilityFlags: compatibility.flags,
             cacheOptions: news.cache ?? getCacheBinding(bindings),
             annotations,
-            migrations,
             containers: containers.length > 0 ? containers : undefined,
             limits: news.limits,
             placement: news.placement,
-            exports: nonEmptyExports(
-              yield* workerEntrypointExports(parentName, news.entrypoints, classNames),
-            ),
+            exports: nonEmptyExports({
+              ...doExports,
+              ...(yield* workerEntrypointExports(parentName, news.entrypoints, classNames)),
+            }),
             env: bindingsToPreviewEnv(metadataBindings),
           },
           files: bundle.files,
@@ -6637,13 +6620,6 @@ const normalizeTransferSources = (
   (value === undefined ? [] : Array.isArray(value) ? value : [value as string]).filter(
     (source) => source !== selfScriptName,
   );
-
-function bumpMigrationTagVersion(oldTag: string | undefined): string | undefined {
-  if (!oldTag) return undefined;
-  const version = oldTag.match(/^(alchemy:)?v(\d+)$/)?.[2];
-  if (!version) return "alchemy:v1";
-  return `alchemy:v${parseInt(version, 10) + 1}`;
-}
 
 /**
  * The script `precreate` uploads to break a dependency cycle: it only has to
