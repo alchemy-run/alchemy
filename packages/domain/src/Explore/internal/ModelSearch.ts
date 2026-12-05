@@ -1414,14 +1414,16 @@ export const search = Effect.fn(function* (
     )
       return found;
     const { dispatch: _, ...rest } = options;
-    const one = yield* searchAll(solver, proving, loader, located, external, {
-      ...rest,
-      alone: true,
-      depth: ALONE_DEPTH,
-      instances: 1,
-      budget: Math.min(options.budget, ALONE_BUDGET),
-      walks: { ...options.walks, count: 0 },
-    });
+    const one = yield* asFarAsItGoes(options.budget, (budget) =>
+      searchAll(solver, proving, loader, located, external, {
+        ...rest,
+        alone: true,
+        depth: ALONE_DEPTH,
+        instances: 1,
+        budget,
+        walks: { ...options.walks, count: 0 },
+      }),
+    );
     return {
       ...found,
       eventually: found.eventually.map((rule) => ({
@@ -1483,13 +1485,15 @@ const amongOthers = Effect.fn(function* (
   const eventually = new Set<string>();
   const { dispatch: _, ...rest } = options;
   for (const aggregate of open.keys()) {
-    const one = yield* searchAll(solver, proving, loader, located, external, {
-      ...rest,
-      focus: aggregate,
-      depth: ALONE_DEPTH,
-      budget: Math.min(options.budget, ALONE_BUDGET),
-      walks: { ...options.walks, count: 0 },
-    });
+    const one = yield* asFarAsItGoes(options.budget, (budget) =>
+      searchAll(solver, proving, loader, located, external, {
+        ...rest,
+        focus: aggregate,
+        depth: ALONE_DEPTH,
+        budget,
+        walks: { ...options.walks, count: 0 },
+      }),
+    );
     for (const name of one.focused?.rules ?? []) rules.add(name);
     for (const name of one.focused?.eventually ?? []) eventually.add(name);
   }
@@ -1510,6 +1514,27 @@ const ALONE_DEPTH = 64;
 
 /** The most sequences that search runs before it is given up. */
 const ALONE_BUDGET = 5_000;
+
+/** The sequences it is given first: several times what any search that ran out has taken. */
+const ALONE_FIRST = 1_000;
+
+/**
+ * A search of one instance, given few sequences first. One that runs out does so by
+ * leaving models it has left before, more and more often: where the first sequences
+ * mostly left new ones, the rest would too, and it is given up there. A search that is
+ * running out is run again with all it may have.
+ */
+const asFarAsItGoes = Effect.fn(function* <E, R>(
+  most: number,
+  search: (budget: number) => Effect.Effect<Found, E, R>,
+) {
+  const all = Math.min(most, ALONE_BUDGET);
+  const first = Math.min(all, ALONE_FIRST);
+  const tried = yield* search(first);
+  const runningOut = tried.merged * 3 >= tried.sequences;
+  if (first === all || tried.exhausted || tried.sequences < first || !runningOut) return tried;
+  return yield* search(all);
+});
 
 /**
  * Whether a rule of the model has read the events an instance recorded. Until

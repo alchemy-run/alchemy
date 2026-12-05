@@ -25,7 +25,7 @@ It proves:
 
 A model's invariants are proved together, each with the others, and each step has to keep them.
 
-The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. A caller's commands land between its reactions, and between a saga's steps, as they can. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. On the bank it does not run out inside its 5,000 sequences, which take about ten seconds: the bank's two rules about each transfer are checked, and not proved.
+The last of these is a search, of one instance among any others: callers send to it alone, and every other instance its reactions reach is in any state its rules allow, anew at each command. A caller's commands land between its reactions, and between a saga's steps, as they can. It counts as a proof where it runs out of new states and nothing but the one's own reactions writes to it. It is given 1,000 sequences first, and the rest of its 5,000 only where it is running out: where at least a third of those left a model it had left before. On the bank it leaves mostly new ones and is given up there, after about a second: the bank's two rules about each transfer are checked by this prover, and proved by the native engine.
 
 On the example bank 12 of 16 rules are proved.
 
@@ -39,10 +39,10 @@ Each sequence is also run with a caller's command landing before anything has re
 
 | Bank, every fault | Sequences | Time |
 | --- | --- | --- |
-| 1 command | 130 | 16s |
-| 2 commands (the default) | 18,412 | 34s |
+| 1 command | 130 | 12s |
+| 2 commands (the default) | 18,412 | 26s |
 
-About ten seconds of each is the search of one transfer among any accounts, which stops at its 5,000 sequences without running out. Before commands landed in between, two commands were 2,688 sequences and 2.5s, and four were 4.6 min in one process and 1 min 26 s in eight: `workers` runs the longest sequences in several, and `BENCH_WORKERS=8 pnpm bench` measures with them. Those have not been measured again.
+About a second of each is the search of one transfer among any accounts, which is given up at its first 1,000 sequences. Most of the rest is the faults: an event delivered twice runs each handler again, with every answer an external system can give the second time, and at one command that is seven of the twelve seconds for the same sequences. Before commands landed in between, two commands were 2,688 sequences and 2.5s, and four were 4.6 min in one process and 1 min 26 s in eight: `workers` runs the longest sequences in several, and `BENCH_WORKERS=8 pnpm bench` measures with them. Those have not been measured again.
 
 `depth` is the length of a sequence, not the number of commands an aggregate has. A model of one aggregate with two or three commands searches ten deep in about a second.
 

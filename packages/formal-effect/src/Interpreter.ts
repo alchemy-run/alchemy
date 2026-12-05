@@ -2916,7 +2916,35 @@ export const makeUnsafe = (
     );
   };
 
-  const evaluate: Interpreter["evaluate"] = Effect.fnUntraced(function* (node: Node, env: Env) {
+  /**
+   * What code comes to. The plainest of it is answered at once: a number, a text or a truth
+   * as it is written, a function where it is written, and what stands in brackets or under
+   * a type. Everything else is read a step at a time.
+   */
+  const evaluate: Interpreter["evaluate"] = (node: Node, env: Env) => {
+    switch (node.type) {
+      case "Literal": {
+        const value: unknown = node.value;
+        if (typeof value === "number") return Effect.succeed(Value.num(value));
+        if (typeof value === "string") return Effect.succeed(Value.str(value));
+        if (typeof value === "boolean") return Effect.succeed(Value.bool(value));
+        break;
+      }
+      case "ParenthesizedExpression":
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
+      case "TSNonNullExpression":
+      case "TSTypeAssertion":
+      case "TSInstantiationExpression":
+        return evaluate(node.expression, env);
+      case "ArrowFunctionExpression":
+      case "FunctionExpression":
+        return Effect.succeed({ _tag: "Fn", node, env, effectful: false } satisfies V);
+    }
+    return stepwise(node, env);
+  };
+
+  const stepwise: Interpreter["evaluate"] = Effect.fnUntraced(function* (node: Node, env: Env) {
     const site: Site = { module: env.module, node };
     switch (node.type) {
       case "Literal": {

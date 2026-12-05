@@ -16,10 +16,21 @@ export interface Term {
 export const symbol = (name: string): string =>
   `|${name.replaceAll("|", "_").replaceAll("\\", "_")}|`;
 
-const digits = (n: number): string =>
-  Number.isInteger(n)
-    ? BigInt(n).toString()
-    : n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
+/** Each number that is not whole, as it was written out: the same few come again and again. */
+const written = new Map<number, string>();
+
+const digits = (n: number): string => {
+  // A whole number a `number` holds exactly prints as its digits.
+  if (Number.isSafeInteger(n)) return String(n);
+  if (Number.isInteger(n)) return BigInt(n).toString();
+  let text = written.get(n);
+  if (text === undefined) {
+    text = n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
+    if (written.size >= REMEMBERED) written.clear();
+    written.set(n, text);
+  }
+  return text;
+};
 
 export const int = (n: number): Term => ({
   sort: "Int",
@@ -230,6 +241,49 @@ const TOKEN = /"(?:[^"]|"")*"|\|[^|]+\|/g;
 /** The symbol a declaration declares. */
 const DECLARED = /^\(declare-(?:const|fun) (\|[^|]+\|) /;
 
+/** How many pieces of text are remembered before the memory starts again. */
+const REMEMBERED = 50_000;
+
+/**
+ * A formula as the text between its symbols and the symbols themselves, in turn: it starts
+ * and ends with text. A path asks about the same formulas in question after question, so
+ * each is taken apart once.
+ */
+const taken = new Map<string, ReadonlyArray<string>>();
+
+const apart = (text: string): ReadonlyArray<string> => {
+  const known = taken.get(text);
+  if (known !== undefined) return known;
+  const pieces: Array<string> = [];
+  let from = 0;
+  for (const match of text.matchAll(TOKEN)) {
+    // A string is text like any other: only a quoted symbol is a piece of its own.
+    if (!match[0].startsWith("|")) continue;
+    pieces.push(text.slice(from, match.index), match[0]);
+    from = match.index + match[0].length;
+  }
+  pieces.push(text.slice(from));
+  if (taken.size >= REMEMBERED) taken.clear();
+  taken.set(text, pieces);
+  return pieces;
+};
+
+/** What a declaration declares, where it is of one quoted symbol: its name, and its sort where it is an input. */
+const declared = new Map<
+  string,
+  { readonly name: string; readonly sort: string | undefined } | null
+>();
+
+const declaring = (declaration: string) => {
+  const known = declared.get(declaration);
+  if (known !== undefined) return known;
+  const name = DECLARED.exec(declaration)?.[1];
+  const made = name === undefined ? null : { name, sort: INPUT.exec(declaration)?.[2] };
+  if (declared.size >= REMEMBERED) declared.clear();
+  declared.set(declaration, made);
+  return made;
+};
+
 /** A part of a question, and where each value it reads back stands in the whole. */
 interface Part {
   readonly query: Query;
@@ -263,8 +317,9 @@ export const split = (query: Query): ReadonlyArray<Part> => {
   /** The symbols of a formula as one, named by the first. Text with none shares the empty name. */
   const join = (text: string): string => {
     let first: string | undefined;
-    for (const token of text.match(TOKEN) ?? []) {
-      if (!token.startsWith("|")) continue;
+    const pieces = apart(text);
+    for (let at = 1; at < pieces.length; at += 2) {
+      const token = pieces[at]!;
       if (first === undefined) first = find(token);
       else parent.set(find(token), first);
     }
@@ -272,7 +327,7 @@ export const split = (query: Query): ReadonlyArray<Part> => {
   };
   const names: Array<string> = [];
   for (const declaration of query.declarations) {
-    const name = DECLARED.exec(declaration)?.[1];
+    const name = declaring(declaration)?.name;
     if (name === undefined) return whole;
     names.push(name);
   }
@@ -329,21 +384,26 @@ const INPUT = /^\(declare-const (\|[^|]+\|) ([A-Za-z]+)\)$/;
 const renamed = (query: Query): Query => {
   const sorts = new Map<string, string>();
   for (const declaration of query.declarations) {
-    const input = INPUT.exec(declaration);
-    if (!input) return query;
-    sorts.set(input[1]!, input[2]!);
+    const input = declaring(declaration);
+    if (!input || input.sort === undefined) return query;
+    sorts.set(input.name, input.sort);
   }
   const names = new Map<string, string>();
-  const rename = (text: string): string =>
-    text.replace(TOKEN, (token) => {
-      if (!token.startsWith("|")) return token;
+  const rename = (text: string): string => {
+    const pieces = apart(text);
+    if (pieces.length === 1) return text;
+    let out = pieces[0]!;
+    for (let at = 1; at < pieces.length; at += 2) {
+      const token = pieces[at]!;
       let name = names.get(token);
       if (name === undefined) {
         name = `|$${names.size}|`;
         names.set(token, name);
       }
-      return name;
-    });
+      out += name + pieces[at + 1]!;
+    }
+    return out;
+  };
   const assertions = query.assertions.map(rename);
   const values = query.values.map(rename);
   const declarations: Array<string> = [];
@@ -463,7 +523,9 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
   const metered = yield* Effect.service(Metered);
 
   const one = Effect.fn(function* (query: Query) {
-    const sorts = sortsOf(query.declarations);
+    // Only a value read back needs the sort of what it reads.
+    const sorts =
+      query.values.length === 0 ? new Map<string, string>() : sortsOf(query.declarations);
     const reads: Array<string> = [];
     for (const [index, value] of query.values.entries()) {
       const sort = sorts.get(headOf(value) ?? "");
