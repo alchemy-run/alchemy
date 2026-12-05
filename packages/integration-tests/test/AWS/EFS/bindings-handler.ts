@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import path from "pathe";
 
@@ -37,6 +38,7 @@ export default EfsBindingsFunction.make(
     const createAccessPoint = yield* EFS.CreateAccessPoint(files);
     const deleteAccessPoint = yield* EFS.DeleteAccessPoint();
     const describeReplicationConfigurations = yield* EFS.DescribeReplicationConfigurations(files);
+    const createMountSession = yield* EFS.CreateMountSession(files);
 
     const bound = {
       describeFileSystem,
@@ -49,6 +51,7 @@ export default EfsBindingsFunction.make(
       createAccessPoint,
       deleteAccessPoint,
       describeReplicationConfigurations,
+      createMountSession,
     };
 
     // A put racing a still-transitioning previous change surfaces the typed
@@ -199,6 +202,28 @@ export default EfsBindingsFunction.make(
           return yield* HttpServerResponse.json({ hasReplication });
         }
 
+        if (request.method === "POST" && pathname === "/mount-session") {
+          // The mount token is a credential: report only that one came back.
+          const networkOrigin = url.searchParams.get("networkOrigin") ?? undefined;
+          const session = yield* createMountSession({ NetworkOrigin: networkOrigin });
+          return yield* HttpServerResponse.json({
+            fileSystemId: session.FileSystemId,
+            endpoints: (session.Endpoints ?? []).map((endpoint) => ({
+              availabilityZoneId: endpoint.AvailabilityZoneId,
+              ipv4Address: endpoint.Ipv4Address,
+              ipv6Address: endpoint.Ipv6Address,
+              port: endpoint.Port,
+              issuedAt: endpoint.IssuedAt?.toISOString(),
+              mountTokenLength:
+                endpoint.MountToken === undefined
+                  ? 0
+                  : Redacted.isRedacted(endpoint.MountToken)
+                    ? Redacted.value(endpoint.MountToken).length
+                    : endpoint.MountToken.length,
+            })),
+          });
+        }
+
         return yield* HttpServerResponse.json(
           { error: "Not found", method: request.method, pathname },
           { status: 404 },
@@ -218,6 +243,7 @@ export default EfsBindingsFunction.make(
         EFS.CreateAccessPointHttp,
         EFS.DeleteAccessPointHttp,
         EFS.DescribeReplicationConfigurationsHttp,
+        EFS.CreateMountSessionHttp,
       ),
     ),
   ),
