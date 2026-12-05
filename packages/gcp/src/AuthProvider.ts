@@ -181,8 +181,9 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
 
     const runGcloud = Effect.fn(function* (args: ReadonlyArray<string>) {
       const env = yield* gcloudEnv;
+      const [command, commandArgs] = gcloudCommand(args);
       return yield* exec(
-        ChildProcess.make("gcloud", [...args], {
+        ChildProcess.make(command, commandArgs, {
           env: { ...env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" },
           extendEnv: true,
         }),
@@ -782,6 +783,20 @@ const ConfigHelperOutput = Schema.Struct({
   }),
 });
 
+/**
+ * Build the executable and argument list for invoking `gcloud`.
+ *
+ * On Windows, Google Cloud CLI installs a POSIX `gcloud` shell script beside
+ * `gcloud.cmd`, so spawning `"gcloud"` directly with `shell: false` fails with
+ * `ENOENT`. Invoking `cmd.exe /d /s /c gcloud ...` resolves `gcloud.cmd`
+ * without enabling Node's `shell: true` (avoiding `DEP0190`).
+ */
+export const gcloudCommand = (
+  args: ReadonlyArray<string>,
+  platform: NodeJS.Platform = process.platform,
+): readonly [command: string, args: Array<string>] =>
+  platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", "gcloud", ...args]] : ["gcloud", [...args]];
+
 /** The authorization URL in gcloud's login prompt. */
 export const parseGcloudLoginOutput = (output: string): string | undefined =>
   output.match(/https:\/\/accounts\.google\.com\/[^\s]+/)?.[0];
@@ -796,7 +811,8 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
   const interaction = yield* Interaction.Interaction;
   const authorizationUrl = yield* Deferred.make<string>();
   const stderr = yield* Ref.make("");
-  const handle = yield* ChildProcess.make("gcloud", [...args], {
+  const [command, commandArgs] = gcloudCommand(args);
+  const handle = yield* ChildProcess.make(command, commandArgs, {
     shell: false,
     stdin: "ignore",
     stdout: "pipe",
