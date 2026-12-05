@@ -153,6 +153,8 @@ export interface ApplyNodeBase<
   renamedFrom?: string[] | undefined;
   /** Preserve the FQN-reuse exclusion across generations and state transitions. */
   adoptionBlocked?: "migrated-fqn";
+  /** The effective adoption setting (`adopt(...)`, else `--adopt`), handed to `reconcile`. */
+  adopt?: boolean;
 }
 
 export interface Create<R extends ResourceLike = ResourceLike> extends ApplyNodeBase<R> {
@@ -954,6 +956,7 @@ const makePlan = <A>(
                 output: oldState.attr,
                 oldBindings,
                 newBindings,
+                adopt: resource.Adopt ?? (yield* shouldAdopt),
               })
               .pipe(providePlanScope(resource, oldState.instanceId))
           : Effect.undefined;
@@ -1881,6 +1884,7 @@ const makePlan = <A>(
           mode,
           renamedFrom,
           adoptionBlocked: reusesMigratedFqn ? "migrated-fqn" : undefined,
+          adopt: adoptThis,
           deferredAdoption:
             (provider.read || provider.observe) &&
             !reusesMigratedFqn &&
@@ -2020,6 +2024,7 @@ const makePlan = <A>(
                 news,
                 oldBindings,
                 newBindings,
+                adopt: resource.Adopt ?? (yield* shouldAdopt),
               })
               .pipe(providePlanScope(resource, oldState.instanceId)),
           ).pipe(

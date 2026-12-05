@@ -6,6 +6,7 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as SNS from "@distilled.cloud/aws/sns";
 import * as SQS from "@distilled.cloud/aws/sqs";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
 import { isResourceState, State } from "alchemy/State";
@@ -552,6 +553,85 @@ test.provider(
       expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
       yield* stack.deploy(definition(false));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(foreign));
+      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      yield* stack.destroy();
+      yield* Effect.all(
+        [assertBucketDeleted(bucket.bucketName), assertQueueDeleted(queue.queueUrl)],
+        { concurrency: 2 },
+      );
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:s3", "provider:aws:sqs", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
+  "adopt(true) claims matching foreign queue targets and EventBridge, leaving unrelated ones",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const definition = (enabled: boolean, adopting: boolean) =>
+        Effect.gen(function* () {
+          const bucket = yield* AWS.S3.Bucket("Bucket", {}).pipe(adopt(adopting));
+          const queue = yield* notificationQueue("Queue", bucket);
+          if (enabled) {
+            yield* bucket.bind("MatchingNotifications", {
+              notificationConfiguration: {
+                QueueConfigurations: [
+                  {
+                    QueueArn: queue.queueArn,
+                    Events: ["s3:ObjectCreated:Put"],
+                    Filter: filter("shared/"),
+                  },
+                ],
+                EventBridgeConfiguration: {},
+              },
+            });
+          }
+          return { bucket, queue };
+        });
+      const { bucket, queue } = yield* stack.deploy(definition(false, false));
+      const unrelated = {
+        Id: "external-unrelated-target",
+        QueueArn: queue.queueArn,
+        Events: ["s3:ObjectRemoved:*"] satisfies S3.Event[],
+        Filter: filter("other/"),
+      };
+      yield* S3.putBucketNotificationConfiguration({
+        Bucket: bucket.bucketName,
+        NotificationConfiguration: {
+          QueueConfigurations: [
+            {
+              Id: "external-identical-target",
+              QueueArn: queue.queueArn,
+              Events: ["s3:ObjectCreated:Put"],
+              Filter: filter("shared/"),
+            },
+            unrelated,
+          ],
+          EventBridgeConfiguration: {},
+        },
+      });
+
+      // The bucket is already tracked: the diff alone must schedule the claim.
+      yield* stack.deploy(definition(true, true));
+      const claimed = yield* readNotifications(bucket.bucketName);
+      const ids = (claimed.QueueConfigurations ?? []).map((target) => target.Id);
+      expect(ids).toHaveLength(2);
+      expect(ids).toContain(unrelated.Id);
+      expect(ids).not.toContain("external-identical-target");
+      expect(ids.find((id) => id !== unrelated.Id)).toMatch(/^alchemy-notification-/);
+      expect(claimed.EventBridgeConfiguration).toBeDefined();
+      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeTruthy();
+      const plan = yield* stack.plan(definition(true, true));
+      expect(plan.resources.Bucket?.action).toBe("noop");
+
+      // Removing the binding removes what was claimed, never the unrelated target.
+      yield* stack.deploy(definition(false, true));
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(
+        canonical({ QueueConfigurations: [unrelated] }),
+      );
       expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
       yield* stack.destroy();
       yield* Effect.all(

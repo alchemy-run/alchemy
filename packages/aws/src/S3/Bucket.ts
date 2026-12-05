@@ -578,6 +578,26 @@ export interface BucketLookup {
  * configurations, including identical pre-existing targets. EventBridge ownership
  * is recorded in a reserved bucket tag so interrupted deployments can recover.
  *
+ * Under `--adopt` (or `adopt(true)` on the bucket), Alchemy takes over external
+ * targets that match a binding and an already-enabled EventBridge switch the
+ * bindings declare, so migrating a bucket from Terraform or CloudFormation
+ * brings its notifications along. Unmatched external targets stay untouched.
+ *
+ * **Example:** Take over a bucket's existing notifications
+ * ```typescript
+ * const bucket = yield* AWS.S3.Bucket("Uploads", {
+ *   bucketName: "my-existing-bucket",
+ * }).pipe(adopt(true));
+ *
+ * yield* bucket.bind("UploadEvents", {
+ *   notificationConfiguration: {
+ *     TopicConfigurations: [
+ *       { TopicArn: topic.topicArn, Events: ["s3:ObjectCreated:*"] },
+ *     ],
+ *   },
+ * });
+ * ```
+ *
  * **Example:** Process object creation events
  * ```typescript
  * // init
@@ -1087,6 +1107,11 @@ export const BucketProvider = () =>
         previous: s3.NotificationConfiguration | undefined,
         owner: string,
         ownsEventBridge: boolean,
+        /**
+         * Under `--adopt` / `adopt(true)`, claim external targets that match a
+         * declared one: they are replaced by Alchemy's owner-prefixed target.
+         */
+        adopt = false,
       ): s3.NotificationConfiguration => {
         const targets = <T extends NotificationTarget>(
           observed: T[] = [],
@@ -1094,11 +1119,14 @@ export const BucketProvider = () =>
           managed: T[] = [],
         ): T[] => {
           const managedIds = new Set(managed.flatMap((target) => (target.Id ? [target.Id] : [])));
+          const claimed = new Set(adopt ? wanted.map(notificationTargetKey) : []);
           const external = observed.filter(
             (target) =>
               !(
                 target.Id?.startsWith(owner) && /^[0-9a-f]{64}$/.test(target.Id.slice(owner.length))
-              ) && !managedIds.has(target.Id ?? ""),
+              ) &&
+              !managedIds.has(target.Id ?? "") &&
+              !claimed.has(notificationTargetKey(target)),
           );
           const satisfied = new Set(external.map(notificationTargetKey));
           return [
@@ -1184,12 +1212,15 @@ export const BucketProvider = () =>
         previous,
         session,
         operation,
+        adopt,
       }: {
         bucketName: string;
         session: ScopedPlanStatusSession;
         bindings: ResourceBinding<Bucket["Binding"]>[];
         previous: s3.NotificationConfiguration | undefined;
         operation: "create" | "update";
+        /** Claim matching external targets and an enabled EventBridge switch. */
+        adopt: boolean;
       }) {
         const owner = yield* notificationOwner(bucketName);
         const desired = yield* desiredNotifications(bindings, owner);
@@ -1200,10 +1231,11 @@ export const BucketProvider = () =>
         let ownsEventBridge = tags[eventBridgeOwnerTag] === owner;
         if (
           desired.EventBridgeConfiguration !== undefined &&
-          existing.EventBridgeConfiguration === undefined &&
+          (existing.EventBridgeConfiguration === undefined || adopt) &&
           !ownsEventBridge
         ) {
-          // Record ownership before enabling so interrupted writes remain recoverable.
+          // Record ownership before enabling so interrupted writes remain
+          // recoverable. Under adoption, this claims an already-enabled switch.
           yield* s3.putBucketTagging({
             Bucket: bucketName,
             Tagging: {
@@ -1215,7 +1247,7 @@ export const BucketProvider = () =>
           });
           ownsEventBridge = true;
         }
-        const next = mergeNotifications(existing, desired, previous, owner, ownsEventBridge);
+        const next = mergeNotifications(existing, desired, previous, owner, ownsEventBridge, adopt);
         if (notificationKey(existing) !== notificationKey(next)) {
           yield* Effect.logInfo(
             `S3 Bucket ${operation}: applying notification configuration to ${bucketName}`,
@@ -2090,6 +2122,7 @@ export const BucketProvider = () =>
           olds = {},
           output,
           newBindings,
+          adopt = false,
         }) {
           if (!isResolved(news)) return undefined;
           const oldBucketName = yield* createBucketName(id, olds);
@@ -2137,10 +2170,12 @@ export const BucketProvider = () =>
               const tags: Record<string, string> = notifications
                 ? yield* fetchBucketTags(output.bucketName)
                 : {};
+              const ownsEventBridge = tags[eventBridgeOwnerTag] === owner;
               if (
                 notifications &&
-                ((desired.EventBridgeConfiguration === undefined &&
-                  tags[eventBridgeOwnerTag] === owner) ||
+                ((desired.EventBridgeConfiguration === undefined && ownsEventBridge) ||
+                  // Under adoption, an enabled switch we don't own yet is claimed.
+                  (adopt && desired.EventBridgeConfiguration !== undefined && !ownsEventBridge) ||
                   notificationKey(notifications) !==
                     notificationKey(
                       mergeNotifications(
@@ -2148,7 +2183,8 @@ export const BucketProvider = () =>
                         desired,
                         previous,
                         owner,
-                        tags[eventBridgeOwnerTag] === owner,
+                        ownsEventBridge,
+                        adopt,
                       ),
                     ))
               ) {
@@ -2167,6 +2203,7 @@ export const BucketProvider = () =>
           output,
           session,
           bindings,
+          adopt = false,
         }) {
           const operation = output === undefined ? "create" : "update";
           const resolved = output ?? (yield* ensureBucketExists({ id, news }));
@@ -2310,6 +2347,7 @@ export const BucketProvider = () =>
             previous: yield* readManagedNotifications(fqn, instanceId, output),
             session,
             operation,
+            adopt,
           });
 
           if (operation === "create") {
