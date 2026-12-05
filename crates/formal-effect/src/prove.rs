@@ -5763,6 +5763,11 @@ impl Run<'_> {
     /// A state of an aggregate as terms over `st`: of one kind where it has several, with
     /// what says it is of that kind. `None` where a field is of a kind not written out.
     fn stated(&mut self, ty: &Type) -> P<(S, Vec<String>)> {
+        self.stated_as(ty, "st")
+    }
+
+    /// The same, over a name of the caller's: one for each of several instances.
+    fn stated_as(&mut self, ty: &Type, st: &str) -> P<(S, Vec<String>)> {
         fn fields_of(
             run: &Run,
             fields: &std::collections::BTreeMap<String, Type>,
@@ -5793,7 +5798,7 @@ impl Run<'_> {
         }
         match ty {
             Type::Struct { fields } => {
-                let made = fields_of(self, fields, "st")?;
+                let made = fields_of(self, fields, st)?;
                 Ok((
                     S::Obj(Arc::new(SObj {
                         class: None,
@@ -5813,13 +5818,13 @@ impl Run<'_> {
                 else {
                     return Err(No::Unproved);
                 };
-                let made = fields_of(self, fields, "st")?;
+                let made = fields_of(self, fields, st)?;
                 Ok((
                     S::Obj(Arc::new(SObj {
                         class: None,
                         fields: made,
                     })),
-                    vec![format!("(= st.tagOf {})", text(tag))],
+                    vec![format!("(= {st}.tagOf {})", text(tag))],
                 ))
             }
             _ => Err(No::Unproved),
@@ -6001,6 +6006,253 @@ pub fn holds(model: &Model, aggregate: &Aggregate, rule: &Value) -> Result<Vec<H
     ways(model, &Given::default(), &mut unused, |run, _| {
         let (state, mut guard) = run.stated(state_type)?;
         let held = run.held(rule, vec![state])?;
+        let holds = match run.truth(&held) {
+            Truth::Known(true) => return Ok(()),
+            Truth::Known(false) => "false".to_string(),
+            Truth::Term(term) => term,
+        };
+        guard.extend(run.path.iter().cloned());
+        made.push(Holds { guard, holds });
+        Ok(())
+    })
+    .map_err(|_| ())?;
+    Ok(made)
+}
+
+/// One way through a decision a caller's command is taken on: the instances it reads, when
+/// it is taken, and the state it leaves each it records on. The terms name the state of the
+/// instance in each place `sl0`, `sl1`, and so on.
+pub struct Joint {
+    pub label: String,
+    /// Each instance it reads: its aggregate and its id.
+    pub slots: Vec<(Sym, Arc<str>)>,
+    pub guard: Vec<String>,
+    /// What each instance is left holding: none where nothing was recorded on it.
+    pub after: Vec<Option<Tree>>,
+    /// What each rule of a change comes to on this way: one rule can be said of several.
+    pub kept: Vec<(usize, String)>,
+    /// What was recorded on each instance, where every event is known whole.
+    pub events: Vec<Option<Vec<Value>>>,
+}
+
+/// Every way through a decision that records something, of one command.
+pub fn joint(
+    model: &Model,
+    decision: &crate::model::Decision,
+    command: &Value,
+    contexts: &[(Sym, Value)],
+    label: &str,
+    changes: &[usize],
+) -> Result<Vec<Joint>, ()> {
+    let program = &model.program;
+    let names = &program.names;
+    let Ok(Value::Obj(keys)) = program.call(&decision.key_of, vec![command.clone()], 0, &mut None) else {
+        return Err(());
+    };
+    let mut slots: Vec<(Sym, Arc<str>)> = Vec::new();
+    let mut defined: Vec<&Aggregate> = Vec::new();
+    for (name, aggregate) in &decision.reads {
+        let Some(Value::Str(id)) = keys.get(*name) else {
+            return Err(());
+        };
+        let one = model
+            .aggregates
+            .iter()
+            .find(|one| one.name == *aggregate)
+            .ok_or(())?;
+        // Two names for one instance read one state: that is not written out.
+        if slots.iter().any(|(of, known)| of == aggregate && known == id) {
+            return Err(());
+        }
+        slots.push((*aggregate, id.clone()));
+        defined.push(one);
+    }
+    let mut made = Vec::new();
+    let mut unused = Vec::new();
+    for lives in 0..1u32 << slots.len() {
+        ways(model, &Given::default(), &mut unused, |run, _| {
+            run.contexts = contexts
+                .iter()
+                .map(|(class, value)| (*class, S::Val(value.clone())))
+                .collect();
+            let mut guard: Vec<String> = Vec::new();
+            let mut before: Vec<(Sym, S)> = Vec::new();
+            let mut read: Vec<(Sym, S)> = Vec::new();
+            for (slot, one) in defined.iter().enumerate() {
+                let st = format!("sl{slot}");
+                let state = if lives >> slot & 1 == 1 {
+                    let (state, kinds) = run.stated_as(one.state.as_ref().ok_or(No::Unproved)?, &st)?;
+                    guard.push(format!("{st}.live"));
+                    guard.extend(kinds);
+                    state
+                } else {
+                    guard.push(format!("(not {st}.live)"));
+                    S::Val(one.initial.clone())
+                };
+                let name = decision.reads[slot].0;
+                read.push((
+                    name,
+                    S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (program.id, S::Val(Value::Str(slots[slot].1.clone()))),
+                            (names.met("state"), state.clone()),
+                            (
+                                names.met("record"),
+                                S::Val(Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
+                            ),
+                        ],
+                    })),
+                ));
+                before.push((name, state));
+            }
+            let clock = |key: &str| {
+                let fields = vec![(names.met(key), Value::Num(AT))];
+                S::Val(Value::Obj(Arc::new(Obj { class: None, fields })))
+            };
+            let reads = S::Obj(Arc::new(SObj {
+                class: None,
+                fields: read,
+            }));
+            let decided = run.call(
+                &S::Val(decision.decide.clone()),
+                vec![reads, S::Val(command.clone()), clock("now")],
+                0,
+            )?;
+            let decided = match decided {
+                effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match run.perform(effect) {
+                    Err(No::Rejected) => return Ok(()),
+                    made => made?,
+                },
+                value => value,
+            };
+            let rejects =
+                |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+            let recorded: Vec<S> = match &decided {
+                S::Arr(recorded) => recorded.to_vec(),
+                S::Val(Value::Arr(recorded)) => recorded.iter().cloned().map(S::Val).collect(),
+                S::Obj(obj) if rejects(obj.class) => return Ok(()),
+                S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+                _ => return Err(No::Unproved),
+            };
+            if recorded.is_empty() {
+                return Ok(());
+            }
+            let mut after = before.clone();
+            let mut events: Vec<Option<Vec<Value>>> = vec![Some(Vec::new()); slots.len()];
+            let mut wrote = vec![false; slots.len()];
+            for one in &recorded {
+                let pair: Vec<S> = match one {
+                    S::Arr(pair) => pair.to_vec(),
+                    S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
+                    _ => return Err(No::Unproved),
+                };
+                let (Some(S::Val(Value::Num(slot))), Some(event)) = (pair.first(), pair.get(1)) else {
+                    return Err(No::Unproved);
+                };
+                let slot = *slot as usize;
+                let aggregate = defined.get(slot).ok_or(No::Unproved)?;
+                wrote[slot] = true;
+                match (run.whole(event), &mut events[slot]) {
+                    (Some(event), Some(known)) => known.push(event),
+                    _ => events[slot] = None,
+                }
+                let tag = match run.member(event, program.tag)? {
+                    S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                    _ => return Err(No::Unproved),
+                };
+                if let Some(evolve) = aggregate.evolve.get(tag) {
+                    let held = after[slot].1.clone();
+                    after[slot].1 =
+                        run.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+                }
+            }
+            let record = |fields: &[(Sym, S)]| {
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: fields.to_vec(),
+                }))
+            };
+            let mut kept = Vec::new();
+            for at in changes {
+                let check = &model.checks[*at];
+                // What the decision says of each change, and what an aggregate says of each
+                // change to an instance the decision recorded on.
+                let mut said: Vec<(S, S)> = Vec::new();
+                if check.of == decision.name {
+                    said.push((record(&before), record(&after)));
+                }
+                for (slot, one) in defined.iter().enumerate() {
+                    if check.of == one.name && wrote[slot] {
+                        said.push((before[slot].1.clone(), after[slot].1.clone()));
+                    }
+                }
+                for (was, is) in said {
+                    let fields = vec![
+                        (names.met("before"), was),
+                        (names.met("after"), is),
+                        (names.met("command"), S::Val(command.clone())),
+                    ];
+                    let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                    let held = run.held(&check.rule, vec![given])?;
+                    match run.truth(&held) {
+                        Truth::Known(true) => {}
+                        Truth::Known(false) => kept.push((*at, "false".to_string())),
+                        Truth::Term(term) => kept.push((*at, term)),
+                    }
+                }
+            }
+            guard.extend(run.path.iter().cloned());
+            let mut left = Vec::with_capacity(slots.len());
+            for (slot, (_, state)) in after.iter().enumerate() {
+                left.push(if wrote[slot] { Some(run.tree(state)?) } else { None });
+            }
+            made.push(Joint {
+                label: label.to_string(),
+                slots: slots.clone(),
+                guard,
+                after: left,
+                kept,
+                events,
+            });
+            Ok(())
+        })
+        .map_err(|_| ())?;
+    }
+    Ok(made)
+}
+
+/// What a relation comes to of one instance in each place, on every way through it: the
+/// terms name the state of each `sl0`, `sl1`, and so on.
+pub fn relates(model: &Model, relation: &crate::model::Relation, ids: &[Arc<str>]) -> Result<Vec<Holds>, ()> {
+    let program = &model.program;
+    let mut made = Vec::new();
+    let mut unused = Vec::new();
+    ways(model, &Given::default(), &mut unused, |run, _| {
+        let mut guard: Vec<String> = Vec::new();
+        let mut fields: Vec<(Sym, S)> = Vec::new();
+        for (slot, (name, aggregate)) in relation.over.iter().enumerate() {
+            let one = model
+                .aggregates
+                .iter()
+                .find(|one| one.name == *aggregate)
+                .ok_or(No::Unproved)?;
+            let (state, kinds) =
+                run.stated_as(one.state.as_ref().ok_or(No::Unproved)?, &format!("sl{slot}"))?;
+            guard.extend(kinds);
+            fields.push((
+                *name,
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (program.id, S::Val(Value::Str(ids[slot].clone()))),
+                        (program.names.met("state"), state),
+                    ],
+                })),
+            ));
+        }
+        let given = S::Obj(Arc::new(SObj { class: None, fields }));
+        let held = run.held(&relation.holds, vec![given])?;
         let holds = match run.truth(&held) {
             Truth::Known(true) => return Ok(()),
             Truth::Known(false) => "false".to_string(),

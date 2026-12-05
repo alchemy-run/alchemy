@@ -6,12 +6,15 @@
 //! conditions the way was taken on as its guard, so the checker never runs
 //! any TypeScript: it is given what the handlers come to.
 //!
-//! It writes out aggregates, each command of each, the policies and sagas that
-//! react, and the rules that say one thing of a state. A reaction's handler is
-//! run with each command it sends taken or refused, every way; each command it
-//! waits to send is an action of its own, with a count of how many wait. A
-//! model with a decision or a view, and any other rule, is said to be left out:
-//! nothing is reported of what was not checked.
+//! It writes out aggregates, each command of each, each decision, the policies
+//! and sagas that react, the rules that say one thing of a state, and the
+//! relations between instances. A decision is one action over every instance it
+//! reads. A reaction's handler is run with each command it sends taken or
+//! refused, every way; each command it waits to send is an action of its own,
+//! with a count of how many wait. A view or a projection changes no aggregate,
+//! so the aggregates are written out without it. A reaction that reads a view,
+//! and any other rule, is said to be left out: nothing is reported of what was
+//! not checked.
 
 use super::explicit::{callers, commands, To};
 use super::Engine;
@@ -19,7 +22,7 @@ use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
 use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Report, RuleReport, Type};
-use crate::prove::{holds, moves, Move, Tree, Way};
+use crate::prove::{holds, joint, moves, relates, Joint, Move, Tree, Way};
 use std::collections::BTreeMap;
 use std::process::Command as Process;
 use std::time::Instant;
@@ -340,9 +343,56 @@ impl Queued {
     }
 }
 
+/// One way through a command, on every instance it reads.
+struct Step {
+    label: String,
+    /// Each instance read: the name its state goes by in the terms, its aggregate, its id.
+    reads: Vec<(String, Sym, String)>,
+    guard: Vec<String>,
+    /// What each is left holding: none where nothing was recorded on it.
+    after: Vec<Option<Tree>>,
+    kept: Vec<(usize, String)>,
+    way: Way,
+    /// What was recorded on each, where every event is known whole.
+    events: Vec<Option<Vec<Value>>>,
+}
+
+impl From<Move> for Step {
+    fn from(mv: Move) -> Step {
+        Step {
+            label: mv.label,
+            reads: vec![("st".to_string(), mv.aggregate, mv.id.to_string())],
+            guard: mv.guard,
+            after: vec![(mv.way == Way::Taken).then_some(mv.after)],
+            kept: mv.kept,
+            way: mv.way,
+            events: vec![mv.events],
+        }
+    }
+}
+
+impl From<Joint> for Step {
+    fn from(one: Joint) -> Step {
+        Step {
+            label: one.label,
+            reads: one
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(slot, (aggregate, id))| (format!("sl{slot}"), *aggregate, id.to_string()))
+                .collect(),
+            guard: one.guard,
+            after: one.after,
+            kept: one.kept,
+            way: Way::Taken,
+            events: one.events,
+        }
+    }
+}
+
 /// One action of the module: a way through a command, and what it does to what waits.
 struct Act {
-    mv: Move,
+    step: Step,
     /// The command a reaction was waiting to send, where this is one landing.
     from: Option<usize>,
     queued: Queued,
@@ -699,8 +749,18 @@ impl Engine for Tla {
             rules,
             unread,
         };
-        if !model.decisions.is_empty() || !model.views.is_empty() || !model.projections.is_empty() {
-            unread.push("the tla engine writes out aggregates, their commands and what reacts to them: a model with a decision, a view or a projection is left to another engine".to_string());
+        // A view or a projection is built from what the aggregates record and changes none of
+        // them, so the aggregates are written out without it: a rule that reads one is left
+        // out. What reacts to a view's events, or reads a view, is not written out.
+        if let Some(policy) = model
+            .policies
+            .iter()
+            .find(|policy| !model.aggregates.iter().any(|one| one.name == policy.from))
+        {
+            unread.push(format!(
+                "{} reacts to what a view emits, which the tla engine does not write out",
+                names.text(policy.name)
+            ));
             return report(rules, unread, 0, false);
         }
         if model.times.len() > 1 {
@@ -742,7 +802,7 @@ impl Engine for Tla {
                         label: &str,
                         changes: &mut Vec<usize>,
                         held: &mut Vec<Held>|
-         -> Result<Vec<Move>, ()> {
+         -> Result<Vec<Step>, ()> {
             let place = held.iter().position(|one| one.aggregate.name == of).ok_or(())?;
             let aggregate = held[place].aggregate;
             let mine: Vec<usize> = changes
@@ -768,8 +828,50 @@ impl Engine for Tla {
                     held[place].ids.push(id.to_string());
                 }
             }
-            tried
+            tried.map(|made| made.into_iter().map(Step::from).collect())
         };
+        // Each way through each decision: one action over every instance it reads.
+        for (to, command, label) in commands(model) {
+            let To::Decision(at) = to else { continue };
+            let decision = &model.decisions[at];
+            for (contexts, who) in callers(model) {
+                let label = format!("{label}{who}");
+                let mine: Vec<usize> = changes
+                    .iter()
+                    .copied()
+                    .filter(|at| {
+                        let of = model.checks[*at].of;
+                        of == decision.name || decision.reads.iter().any(|(_, read)| *read == of)
+                    })
+                    .collect();
+                let tried = match joint(model, decision, &command, &contexts, &label, &mine) {
+                    Err(()) if !mine.is_empty() => {
+                        changes.retain(|at| !mine.contains(at));
+                        joint(model, decision, &command, &contexts, &label, &[])
+                    }
+                    tried => tried,
+                };
+                let Ok(made) = tried else {
+                    unread.push(format!("{label} is not something the tla engine writes out"));
+                    return report(rules, unread, 0, false);
+                };
+                for one in made {
+                    for (aggregate, id) in &one.slots {
+                        if let Some(known) = held.iter_mut().find(|known| known.aggregate.name == *aggregate)
+                        {
+                            if !known.ids.iter().any(|other| **other == **id) {
+                                known.ids.push(id.to_string());
+                            }
+                        }
+                    }
+                    acts.push(Act {
+                        step: one.into(),
+                        from: None,
+                        queued: Queued::default(),
+                    });
+                }
+            }
+        }
         for (to, command, label) in commands(model) {
             let To::Aggregate(of) = to else { continue };
             for (contexts, who) in callers(model) {
@@ -782,8 +884,8 @@ impl Engine for Tla {
                 acts.extend(
                     made.into_iter()
                         .filter(|one| one.way == Way::Taken)
-                        .map(|mv| Act {
-                            mv,
+                        .map(|step| Act {
+                            step,
                             from: None,
                             queued: Queued::default(),
                         }),
@@ -796,18 +898,25 @@ impl Engine for Tla {
         let mut landed = 0;
         loop {
             for act in &mut acts[followed..] {
-                if act.mv.way != Way::Taken {
+                if act.step.way != Way::Taken {
                     continue;
                 }
-                let Some(events) = &act.mv.events else {
-                    unread.push(format!(
-                        "{} records something only the state says, which the tla engine does not write out for what reacts",
-                        act.mv.label
-                    ));
-                    return report(rules, unread, 0, false);
-                };
-                for kind in reactions.triggered(model, act.mv.aggregate, &act.mv.id, events) {
-                    act.queued.started.push(usize::MAX - kind);
+                for (place, events) in act.step.events.iter().enumerate() {
+                    let (_, aggregate, id) = &act.step.reads[place];
+                    let Some(events) = events else {
+                        // Where nothing reacts to the aggregate, what it recorded is not needed.
+                        if !model.policies.iter().any(|policy| policy.from == *aggregate) {
+                            continue;
+                        }
+                        unread.push(format!(
+                            "{} records something only the state says, which the tla engine does not write out for what reacts",
+                            act.step.label
+                        ));
+                        return report(rules, unread, 0, false);
+                    };
+                    for kind in reactions.triggered(model, *aggregate, id, events) {
+                        act.queued.started.push(usize::MAX - kind);
+                    }
                 }
             }
             followed = acts.len();
@@ -838,8 +947,8 @@ impl Engine for Tla {
                     ));
                     return report(rules, unread, 0, false);
                 };
-                acts.extend(made.into_iter().map(|mv| Act {
-                    mv,
+                acts.extend(made.into_iter().map(|step| Act {
+                    step,
                     from: Some(node),
                     queued: Queued::default(),
                 }));
@@ -860,7 +969,7 @@ impl Engine for Tla {
             if let Some(node) = act.from {
                 queued.add(node, "(0 - 1)");
                 let waiting = &reactions.nodes[node];
-                let ended = match act.mv.way {
+                let ended = match act.step.way {
                     Way::Taken | Way::Nothing => Some(0),
                     Way::Refused(Some(class)) => refusals(model, waiting.aggregate, &waiting.command)
                         .iter()
@@ -879,7 +988,7 @@ impl Engine for Tla {
             if !wrote {
                 unread.push(format!(
                     "{} ends in a way the tla engine does not write out",
-                    act.mv.label.trim()
+                    act.step.label.trim()
                 ));
                 return report(rules, unread, 0, false);
             }
@@ -940,18 +1049,51 @@ impl Engine for Tla {
         // The most of one command that can wait: more than a sequence comes to.
         let most_waiting = 8 * (i64::from(model.depth.min(64)) + 1);
         for act in &acts {
-            let action = &act.mv;
-            let Some(one) = held.iter().find(|one| one.aggregate.name == action.aggregate) else {
+            let action = &act.step;
+            // Each instance read: the name its state goes by, where it is held, and its id.
+            let mut reads: Vec<(&str, &Held, String)> = Vec::with_capacity(action.reads.len());
+            for (st, aggregate, id) in &action.reads {
+                if let Some(one) = held.iter().find(|one| one.aggregate.name == *aggregate) {
+                    reads.push((st.as_str(), one, quoted(id)));
+                }
+            }
+            if reads.len() != action.reads.len() {
                 continue;
-            };
-            let taken = action.way == Way::Taken;
-            let after = if taken {
-                written(&action.after, &Shape::Record(clone(&one.shape)))
-            } else {
-                Some(String::new())
+            }
+            // `st` is a state, and `st.live` whether the instance has recorded anything.
+            let within = |text: &str| {
+                let mut text = text.to_string();
+                for (st, one, id) in &reads {
+                    text = text
+                        .replace(&format!("{st}.live"), &format!("{}[{id}].live", one.name))
+                        .replace(&format!("{st}."), &format!("{}[{id}].at.", one.name));
+                }
+                text
             };
             let guard: Option<Vec<String>> = action.guard.iter().map(|part| term(part)).collect();
-            let (Some(after), Some(guard)) = (after, guard) else {
+            // What each aggregate holds after: each instance recorded on, one inside the next.
+            let mut left: Vec<(&str, String)> = Vec::new();
+            let mut wrote = guard.is_some();
+            for (place, after) in action.after.iter().enumerate() {
+                let Some(after) = after else { continue };
+                let (_, one, id) = &reads[place];
+                let Some(after) = written(after, &Shape::Record(clone(&one.shape))) else {
+                    wrote = false;
+                    break;
+                };
+                let was = match left.iter().position(|(name, _)| *name == one.name) {
+                    Some(at) => left.remove(at).1,
+                    None => one.name.clone(),
+                };
+                left.push((
+                    one.name.as_str(),
+                    format!(
+                        "[{was} EXCEPT ![{id}] = [live |-> TRUE, at |-> {}]]",
+                        within(&after)
+                    ),
+                ));
+            }
+            let (true, Some(guard)) = (wrote, guard) else {
                 unread.push(format!(
                     "{} leaves a state the tla engine does not write out",
                     action.label
@@ -960,15 +1102,9 @@ impl Engine for Tla {
             };
             let mut unchanged: Vec<String> = held
                 .iter()
-                .filter(|other| other.name != one.name || !taken)
+                .filter(|other| !left.iter().any(|(name, _)| *name == other.name))
                 .map(|other| other.name.clone())
                 .collect();
-            let id = quoted(&action.id);
-            // `st` is the state, and `st.live` whether the instance has recorded anything.
-            let within = |text: &str| {
-                text.replace("st.live", &format!("{}[{id}].live", one.name))
-                    .replace("st.", &format!("{}[{id}].at.", one.name))
-            };
             let mut parts = match act.from {
                 // A caller's command is one of the sequence's. What a reaction sends is not.
                 None => vec![format!("sent < {}", model.depth), "sent' = sent + 1".to_string()],
@@ -978,31 +1114,29 @@ impl Engine for Tla {
                 }
             };
             parts.extend(guard.iter().map(|part| within(part)));
-            if taken {
-                parts.push(format!(
-                    "{}' = [{} EXCEPT ![{id}] = [live |-> TRUE, at |-> {}]]",
-                    one.name,
-                    one.name,
-                    within(&after)
-                ));
+            for (name, after) in &left {
+                parts.push(format!("{name}' = {after}"));
             }
             for at in &changes {
-                match action
+                let said: Vec<Option<String>> = action
                     .kept
                     .iter()
-                    .find(|(rule, _)| rule == at)
+                    .filter(|(rule, _)| rule == at)
                     .map(|(_, held)| term(held))
-                {
-                    Some(Some(held)) => parts.push(format!("t{at}' = (t{at} /\\ {})", within(&held))),
-                    Some(None) => {
-                        unread.push(format!(
-                            "{} breaks or keeps a rule in a way the tla engine does not write out",
-                            action.label
-                        ));
-                        return report(rules, unread, 0, false);
-                    }
-                    None => unchanged.push(format!("t{at}")),
+                    .collect();
+                if said.is_empty() {
+                    unchanged.push(format!("t{at}"));
+                    continue;
                 }
+                let Some(said) = said.into_iter().collect::<Option<Vec<String>>>() else {
+                    unread.push(format!(
+                        "{} breaks or keeps a rule in a way the tla engine does not write out",
+                        action.label
+                    ));
+                    return report(rules, unread, 0, false);
+                };
+                let said: Vec<String> = said.iter().map(|held| within(held)).collect();
+                parts.push(format!("t{at}' = (t{at} /\\ {})", said.join(" /\\ ")));
             }
             for node in 0..reactions.nodes.len() {
                 match act.queued.added.get(&node) {
@@ -1113,9 +1247,23 @@ impl Engine for Tla {
         // The rules that say one thing of a state: an aggregate's own, and the model's said
         // of each instance.
         let mut asked: Vec<(String, usize)> = Vec::new();
+        // Where a rule an aggregate or the model declares stands among the report's.
+        let place_of = |at: usize| {
+            let check = &model.checks[at];
+            match check.lifted {
+                Some(of) => of,
+                None => {
+                    first
+                        + declared
+                            .iter()
+                            .position(|one| std::ptr::eq(*one, check))
+                            .unwrap_or(0)
+                }
+            }
+        };
         for at in &changes {
             module.push_str(&format!("R{at} == t{at}\n"));
-            asked.push((format!("R{at}"), *at));
+            asked.push((format!("R{at}"), place_of(*at)));
         }
         for (at, check) in model.checks.iter().enumerate() {
             if check.transition || check.helper {
@@ -1156,7 +1304,91 @@ impl Engine for Tla {
                 "{rule} == {when}(\\A i \\in Ids_{} : {}[i].live => ({body}))\n",
                 one.name, one.name
             ));
-            asked.push((rule, at));
+            asked.push((rule, place_of(at)));
+        }
+        // What a relation says of the instances it is over: of each one that has recorded,
+        // in each place, no instance in two.
+        let before_relations = model.rules.len() + model.eventually.len() + model.sometimes.len();
+        for (place, relation) in model.relations.iter().enumerate() {
+            let over: Option<Vec<&Held>> = relation
+                .over
+                .iter()
+                .map(|(_, aggregate)| held.iter().find(|one| one.aggregate.name == *aggregate))
+                .collect();
+            let Some(over) = over else { continue };
+            let mut parts: Vec<String> = Vec::new();
+            let mut wrote = true;
+            let mut chosen = vec![0usize; over.len()];
+            let mut more = over.iter().all(|one| !one.ids.is_empty());
+            while more && wrote {
+                let apart = (0..over.len())
+                    .all(|a| (0..a).all(|b| over[a].name != over[b].name || chosen[a] != chosen[b]));
+                if apart {
+                    let ids: Vec<std::sync::Arc<str>> = over
+                        .iter()
+                        .zip(&chosen)
+                        .map(|(one, at)| std::sync::Arc::from(one.ids[*at].as_str()))
+                        .collect();
+                    let within = |text: &str| {
+                        let mut text = text.to_string();
+                        for (slot, one) in over.iter().enumerate() {
+                            text = text.replace(
+                                &format!("sl{slot}."),
+                                &format!("{}[{}].at.", one.name, quoted(&ids[slot])),
+                            );
+                        }
+                        text
+                    };
+                    match relates(model, relation, &ids) {
+                        Ok(found) => {
+                            for way in &found {
+                                let mut when: Vec<String> = over
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(slot, one)| format!("{}[{}].live", one.name, quoted(&ids[slot])))
+                                    .collect();
+                                let guard: Option<Vec<String>> =
+                                    way.guard.iter().map(|part| term(part)).collect();
+                                match (guard, term(&way.holds)) {
+                                    (Some(guard), Some(holds)) => {
+                                        when.extend(guard.iter().map(|part| within(part)));
+                                        parts.push(format!(
+                                            "(({}) => {})",
+                                            when.join(" /\\ "),
+                                            within(&holds)
+                                        ));
+                                    }
+                                    _ => wrote = false,
+                                }
+                            }
+                        }
+                        Err(()) => wrote = false,
+                    }
+                }
+                // The next choice of an instance for each place.
+                more = false;
+                for slot in (0..over.len()).rev() {
+                    if chosen[slot] + 1 < over[slot].ids.len() {
+                        chosen[slot] += 1;
+                        more = true;
+                        break;
+                    }
+                    chosen[slot] = 0;
+                }
+            }
+            if !wrote {
+                continue;
+            }
+            let rule = format!("L{place}");
+            module.push_str(&format!(
+                "{rule} == {}\n",
+                if parts.is_empty() {
+                    "TRUE".to_string()
+                } else {
+                    parts.join(" /\\ ")
+                }
+            ));
+            asked.push((rule, before_relations + place));
         }
         module.push_str("====\n");
 
@@ -1200,18 +1432,8 @@ impl Engine for Tla {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
-        for (rule, at) in &asked {
-            let check = &model.checks[*at];
-            let place = match check.lifted {
-                Some(of) => of,
-                None => {
-                    first
-                        + declared
-                            .iter()
-                            .position(|one| std::ptr::eq(*one, check))
-                            .unwrap_or(0)
-                }
-            };
+        for (rule, place) in &asked {
+            let place = *place;
             match broken.iter().find(|(name, _)| name == rule) {
                 Some((_, trace)) => {
                     rules[place].standing = "broken";

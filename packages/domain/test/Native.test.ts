@@ -9,7 +9,16 @@ import * as Effect from "effect/Effect";
 import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
-import { Careless, CarelessApi, Club, ClubApi, Vague, VagueApi } from "./fixtures/Club.model.ts";
+import {
+  Careless,
+  CarelessApi,
+  Club,
+  ClubApi,
+  Park,
+  ParkApi,
+  Vague,
+  VagueApi,
+} from "./fixtures/Club.model.ts";
 import { Emptied, EmptiedApi } from "./fixtures/Emptied.model.ts";
 import {
   Errands,
@@ -952,19 +961,17 @@ it.effect(
   "the tla engine says what it leaves out, and reports nothing of a rule it did not check",
   () =>
     Effect.gen(function* () {
-      // A model with a decision is left to another engine: every rule stands skipped.
-      const club = yield* Native.check(Club, {
-        source: new URL("./fixtures/Club.model.ts", import.meta.url),
-        apis: [ClubApi],
+      // A state with a field that can be null is not written out: every rule stands skipped.
+      const theatre = yield* Native.check(Theatre, {
+        source: new URL("./fixtures/Usher.model.ts", import.meta.url),
+        apis: [TheatreApi],
         engine: "tla",
         depth: 2,
         scope,
       });
-      expect(club.engine).toBe("tla");
-      expect(new Set(club.rules.map((rule) => rule.standing))).toEqual(new Set(["skipped"]));
-      expect(club.unread).toEqual([
-        "the tla engine writes out aggregates, their commands and what reacts to them: a model with a decision, a view or a projection is left to another engine",
-      ]);
+      expect(theatre.engine).toBe("tla");
+      expect(new Set(theatre.rules.map((rule) => rule.standing))).toEqual(new Set(["skipped"]));
+      expect(theatre.unread).toEqual(["Guest holds a state the tla engine does not write out"]);
       // With no checker to hand the model to, nothing is checked, and it says so.
       const jar = yield* Native.check(Pantry, {
         source: new URL("./fixtures/Jar.model.ts", import.meta.url),
@@ -1024,6 +1031,70 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       // A sum over every instance and what each recorded it does not write out.
       const kitty = yield* checked("tla", Kitty, KittyApi, "Kitty");
       expect(standings(kitty).PurseHoldsWhatCameIn).toBe("skipped");
+      // A decision is one action over every instance it reads, taken where each is in a
+      // state it decides on; and a relation is asked of every pair of instances, in every
+      // state. Each club stands as the built-in search finds it, by the same commands.
+      for (const [model, api] of [
+        [Club, ClubApi],
+        [Vague, VagueApi],
+        [Careless, CarelessApi],
+        [Park, ParkApi],
+      ] as const) {
+        const club = (engine: "tla" | "explicit") =>
+          Native.check(model, {
+            source: new URL("./fixtures/Club.model.ts", import.meta.url),
+            apis: [api],
+            engine,
+            checker: process.env.WARPSPEC!,
+            proofs: false,
+            depth: 3,
+            scope: { ids: ["a", "b"] },
+          });
+        const written = yield* club("tla");
+        const searched = yield* club("explicit");
+        expect(written.unread ?? []).toEqual([]);
+        expect(standings(written)).toEqual(standings(searched));
+        for (const rule of written.rules) {
+          expect((rule.trace ?? []).length).toBe(
+            (searched.rules.find((one) => one.name === rule.name)?.trace ?? []).length,
+          );
+        }
+      }
+      const careless = yield* Native.check(Careless, {
+        source: new URL("./fixtures/Club.model.ts", import.meta.url),
+        apis: [CarelessApi],
+        engine: "tla",
+        checker: process.env.WARPSPEC!,
+        proofs: false,
+        depth: 3,
+        scope: { ids: ["a", "b"] },
+      });
+      expect(standings(careless)).toEqual({ AMemberIsInTheirSeat: "broken" });
+      expect(steps(careless, "AMemberIsInTheirSeat")).toEqual(["JoinClub", "ClearSeat"]);
+      // A view changes no aggregate, so a model with views is written out without them:
+      // what an aggregate says of itself is checked, and a rule that reads a view is left out.
+      const mirrored = (engine: "tla" | "explicit") =>
+        Native.check(Mirrored, {
+          source: new URL("./fixtures/Safe.model.ts", import.meta.url),
+          apis: [MirroredApi],
+          engine,
+          checker: process.env.WARPSPEC!,
+          proofs: false,
+          rewrites: false,
+          depth: 3,
+          scope: { ids: ["a"], numbers: [1, 2] },
+        });
+      const safe = yield* mirrored("tla");
+      const safely = yield* mirrored("explicit");
+      expect(safe.unread ?? []).toEqual([]);
+      expect(standings(safe).AHoldingSaysTheBalance).toBe("skipped");
+      const own = safe.rules.filter(
+        (rule) => rule.kind === "aggregate" || rule.kind === "transition",
+      );
+      expect(own.length).toBeGreaterThan(0);
+      for (const rule of own) {
+        expect([rule.name, rule.standing]).toEqual([rule.name, standings(safely)[rule.name]]);
+      }
       // What reacts is written out too. Each command a policy or a saga waits to send is an
       // action of its own, taken or refused by the state it lands on, so a caller's command
       // lands between any two; and a rule of the model is asked where none waits.
