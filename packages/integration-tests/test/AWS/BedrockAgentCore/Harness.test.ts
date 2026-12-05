@@ -40,7 +40,13 @@ describe("AWS.BedrockAgentCore.Harness", { tags }, () => {
           Effect.gen(function* () {
             const fn = yield* HarnessFunction;
             const harness = yield* HarnessUnderTest;
-            return { url: fn.functionUrl, harness };
+            // Callers of this endpoint stay on the first version.
+            const endpoint = yield* AWS.BedrockAgentCore.HarnessEndpoint("Stable", {
+              harnessId: harness.harnessId,
+              targetVersion: "1",
+              description: codeword,
+            });
+            return { url: fn.functionUrl, harness, endpoint };
           }).pipe(
             Effect.provide(HarnessFunctionLive),
             Effect.provide(
@@ -102,7 +108,18 @@ describe("AWS.BedrockAgentCore.Harness", { tags }, () => {
         expect((yield* stack.plan(program("PLUM-4417"))).resources.Codeword?.action).toBe("noop");
 
         // Instructions change in place: the same harness, a new version.
+        expect(first.endpoint.status).toBe("READY");
+        expect(first.endpoint.liveVersion).toBe("1");
+
         const second = yield* stack.deploy(program("FIG-9920"));
+        // The harness moved on; the endpoint was changed in place and still names the first version.
+        expect(second.endpoint.harnessEndpointArn).toBe(first.endpoint.harnessEndpointArn);
+        const pinned = (yield* control.getHarnessEndpoint({
+          harnessId: first.harness.harnessId,
+          endpointName: first.endpoint.name,
+        })).endpoint;
+        expect(pinned.liveVersion).toBe("1");
+        expect(pinned.description).toBe("FIG-9920");
         expect(second.harness.harnessId).toBe(first.harness.harnessId);
         expect(second.harness.harnessVersion).not.toBe(first.harness.harnessVersion);
         const again = yield* ask(second.url!, `${session}-b`);

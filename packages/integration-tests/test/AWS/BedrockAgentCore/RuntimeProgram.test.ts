@@ -1,4 +1,5 @@
 import * as AWS from "@alchemy.run/aws";
+import { RuntimeEndpoint } from "@alchemy.run/aws/BedrockAgentCore";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as control from "@distilled.cloud/aws/bedrock-agentcore-control";
@@ -25,9 +26,15 @@ test.provider.skipIf(!!process.env.FAST)(
         const notes = yield* Notes;
         const runtime = yield* ProgramRuntime;
         const caller = yield* ProgramCaller;
+        // Callers of this endpoint stay on the first version.
+        const endpoint = yield* RuntimeEndpoint("Stable", {
+          agentRuntimeId: runtime.agentRuntimeId,
+          agentRuntimeVersion: "1",
+        });
         return {
           bucketName: notes.bucketName,
           runtime,
+          endpoint,
           url: caller.functionUrl,
         };
       }).pipe(Effect.provide(Layer.mergeAll(ProgramRuntimeLive, ProgramCallerLive)));
@@ -98,6 +105,14 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(Number(second.runtime.agentRuntimeVersion)).toBeGreaterThan(
         Number(first.runtime.agentRuntimeVersion),
       );
+      // The runtime moved on; the endpoint still serves the version it names.
+      const pinned = yield* control.getAgentRuntimeEndpoint({
+        agentRuntimeId: first.runtime.agentRuntimeId,
+        endpointName: first.endpoint.name,
+      });
+      expect(pinned.liveVersion).toBe("1");
+      expect(pinned.status).toBe("READY");
+
       // A session keeps the version it started on: a new one runs the new program.
       yield* invoke(base, "2", "beta", "second");
       expect(yield* stored(first.bucketName, "beta")).toBe("second:beta");

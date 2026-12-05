@@ -1,5 +1,10 @@
 import * as AWS from "@alchemy.run/aws";
-import { Gateway, GatewayRule, GatewayTarget } from "@alchemy.run/aws/BedrockAgentCore";
+import {
+  Gateway,
+  GatewayRateLimit,
+  GatewayRule,
+  GatewayTarget,
+} from "@alchemy.run/aws/BedrockAgentCore";
 import { Role } from "@alchemy.run/aws/IAM/Role";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -58,7 +63,19 @@ test.provider(
             conditions: [{ matchPaths: { anyOf: [Output.interpolate`/${target.name}/*`] } }],
             actions: [{ routeToTarget: { staticRoute: { targetName: target.name } } }],
           });
-          return { gateway, target, rule };
+          // What one target may be sent in a period.
+          const limit = yield* GatewayRateLimit("PerTarget", {
+            gatewayIdentifier: gateway.gatewayId,
+            description: options.note,
+            dimensionKeys: ["targetName"],
+            entries: [
+              {
+                dimensions: { targetName: target.name },
+                requests: [{ rate: options.priority, period: "second" }],
+              },
+            ],
+          });
+          return { gateway, target, rule, limit };
         });
 
       const first = yield* stack.deploy(program({ priority: 10, note: "first" }));
@@ -70,9 +87,16 @@ test.provider(
       expect(stored.priority).toBe(10);
       expect(stored.conditions).toEqual([{ matchPaths: { anyOf: [`/${first.target.name}/*`] } }]);
 
+      const limited = yield* control.getGatewayRateLimit({
+        gatewayIdentifier: first.gateway.gatewayId,
+        rateLimitId: first.limit.rateLimitId,
+      });
+      expect(limited.entries[0]?.requests).toEqual([{ rate: 10, period: "second" }]);
+
       // The same again changes nothing.
       const unchanged = yield* stack.plan(program({ priority: 10, note: "first" }));
       expect(unchanged.resources.Beta?.action).toBe("noop");
+      expect(unchanged.resources.PerTarget?.action).toBe("noop");
 
       // Another priority and description are stored on the same rule.
       const second = yield* stack.deploy(program({ priority: 20, note: "second" }));
@@ -84,6 +108,14 @@ test.provider(
       expect(changed.priority).toBe(20);
       expect(changed.conditions).toEqual([{ matchPaths: { anyOf: [`/${first.target.name}/*`] } }]);
       expect(changed.description).toBe("second");
+      // Another rate is stored on the same limit.
+      expect(second.limit.rateLimitId).toBe(first.limit.rateLimitId);
+      const relimited = yield* control.getGatewayRateLimit({
+        gatewayIdentifier: first.gateway.gatewayId,
+        rateLimitId: first.limit.rateLimitId,
+      });
+      expect(relimited.entries[0]?.requests).toEqual([{ rate: 20, period: "second" }]);
+      expect(relimited.description).toBe("second");
 
       yield* stack.destroy();
       const rule = yield* Effect.flip(

@@ -871,10 +871,15 @@ await bootstrap(entrypoint);
         // A runtime with live endpoints rejects deletion with a
         // ConflictException until they are gone.
         delete: Effect.fn(function* ({ output }) {
-          yield* control.deleteAgentRuntime({ agentRuntimeId: output.agentRuntimeId }).pipe(
-            retryWhileConflict,
-            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
-          );
+          // Look first: deleting a runtime that is gone is refused as
+          // AccessDeniedException, not as a missing resource.
+          const found = yield* getRuntimeOrUndefined(output.agentRuntimeId);
+          if (found !== undefined && found.status !== "DELETING") {
+            yield* control.deleteAgentRuntime({ agentRuntimeId: output.agentRuntimeId }).pipe(
+              retryWhileConflict,
+              Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+            );
+          }
           yield* control.getAgentRuntime({ agentRuntimeId: output.agentRuntimeId }).pipe(
             Effect.map((r) => r.status as string),
             Effect.catchTag("ResourceNotFoundException", () => Effect.succeed("GONE" as string)),
