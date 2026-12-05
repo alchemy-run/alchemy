@@ -78,6 +78,7 @@ export interface KvEntries extends Resource<
 export const KvEntries = Resource<KvEntries>("AWS.CloudFront.KvEntries");
 
 const BATCH_SIZE = 50;
+const LIST_PAGE_SIZE = 50;
 type ResolvedEntries = {
   [key: string]: Input.Resolve<KvEntriesProps["entries"][string]>;
 };
@@ -99,6 +100,7 @@ export const KvEntriesProvider = () =>
           const resp = yield* kvs.listKeys({
             KvsARN: store,
             NextToken: nextToken,
+            MaxResults: LIST_PAGE_SIZE,
           });
           for (const item of resp.Items ?? []) {
             keys.push({
@@ -164,20 +166,31 @@ export const KvEntriesProvider = () =>
         }
       });
 
-      const upload = Effect.fn(function* (
+      const sync = Effect.fn(function* (
         store: string,
         namespace: string,
         entries: ResolvedEntries,
-        oldEntries: ResolvedEntries | undefined,
+        purgeStale: boolean,
       ) {
+        const prefix = `${namespace}:`;
+        const live = new Map<string, string>();
+        for (const item of yield* collectAllKeys(store)) {
+          if (item.Key.startsWith(prefix)) live.set(item.Key.slice(prefix.length), item.Value);
+        }
         const puts: kvs.PutKeyRequestListItem[] = [];
         for (const [key, value] of Object.entries(entries)) {
-          if (oldEntries === undefined || oldEntries[key] !== value) {
-            puts.push({ Key: `${namespace}:${key}`, Value: value as any });
+          if (live.get(key) !== value) {
+            puts.push({ Key: `${prefix}${key}`, Value: value as any });
           }
         }
-        if (puts.length > 0) {
-          yield* batchUpdateKeys(store, undefined, puts, []);
+        const deletes: kvs.DeleteKeyRequestListItem[] = [];
+        if (purgeStale) {
+          for (const key of live.keys()) {
+            if (!(key in entries)) deletes.push({ Key: `${prefix}${key}` });
+          }
+        }
+        if (puts.length > 0 || deletes.length > 0) {
+          yield* batchUpdateKeys(store, undefined, puts, deletes);
         }
       });
 
@@ -262,24 +275,12 @@ export const KvEntriesProvider = () =>
               Effect.gen(function* () {
                 const entries = resolveEntries(news.entries);
 
-                // Observe — diff against the live entries so we only `Put`
-                // keys whose values actually differ.
-                const priorEntries = yield* observeEntries(
-                  news.store,
-                  news.namespace,
-                  entries,
-                  false,
-                );
-
-                // Sync entries — push the changed keys.
-                yield* upload(news.store, news.namespace, entries, priorEntries);
-
-                // Sync stale keys — when `purge` is set, list every key
-                // under the namespace and delete anything not in the
-                // desired set. This converges adopted/drifted state.
-                if (news.purge) {
-                  yield* purge(news.store, news.namespace, entries);
-                }
+                // One listing drives both halves of the sync: `Put` only the
+                // keys whose live value differs and, with `purge`, delete
+                // namespace keys outside the desired set. Puts and deletes
+                // share UpdateKeys batches, so a deploy that changes N keys
+                // costs one listing, one ETag read and ceil(N / 50) writes.
+                yield* sync(news.store, news.namespace, entries, news.purge ?? false);
 
                 return {
                   store: news.store,
