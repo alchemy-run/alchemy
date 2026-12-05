@@ -38,13 +38,13 @@ export const actingCases = (options: {
   readonly test: (
     name: string,
     body: Effect.Effect<void, any, any>,
-    options: { readonly timeout: number },
+    options: { readonly timeout: number; readonly tags: ReadonlyArray<string> },
   ) => void;
   /** The suite's `test.provider`: its bodies may call the cloud. */
   readonly provider: (
     name: string,
     body: () => Effect.Effect<void, any, any>,
-    options: { readonly timeout: number },
+    options: { readonly timeout: number; readonly tags: ReadonlyArray<string> },
   ) => void;
   /** GET a route of the fixture with `session` and the rest of `query`. */
   readonly call: (path: string, query: Record<string, string>) => Effect.Effect<unknown, any, any>;
@@ -74,7 +74,7 @@ export const actingCases = (options: {
       expect(asked.metered.length).toBeGreaterThan(0);
       expect(new Set(asked.metered)).toEqual(new Set(["ada"]));
     }),
-    { timeout: 300_000 },
+    { timeout: 300_000, tags: ["live"] },
   );
 
   provider(
@@ -88,7 +88,7 @@ export const actingCases = (options: {
         expect(new Set(asked.metered)).toEqual(new Set(["ada"]));
         yield* call("Teller/forget", { session });
       }),
-    { timeout: 300_000 },
+    { timeout: 300_000, tags: ["live"] },
   );
 
   test(
@@ -108,6 +108,6 @@ export const actingCases = (options: {
       expect(said.items.filter((entry) => entry.item.type === "assistant")).toEqual([]);
       yield* call("Teller/forget", { session });
     }),
-    { timeout: 300_000 },
+    { timeout: 300_000, tags: ["live"] },
   );
 };
