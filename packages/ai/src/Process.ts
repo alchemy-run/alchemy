@@ -1317,7 +1317,8 @@ const hostedAs = (name: string): Hosted => {
               (options?.as === undefined
                 ? undefined
                 : yield* (
-                    (local() as ProcessService<any>)["~stored"]?.(options.as) ??
+                    // A caller of sessions that run elsewhere has no Layer to store with.
+                    (local() as ProcessService<any> | undefined)?.["~stored"]?.(options.as) ??
                     Effect.succeed(undefined)
                   ));
             yield* sure(

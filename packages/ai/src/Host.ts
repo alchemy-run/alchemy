@@ -151,11 +151,17 @@ export const make = <A, E, R, R2>(
   layer: Layer.Layer<A, E, R>,
   /** Keep the instances of the process named `name`, each built by `instance`. */
   declare: (name: string, instance: MakeInstance) => Effect.Effect<Instances, never, R2>,
+  /** Set where the instances run in another resource than the one building this Layer. */
+  elsewhere?: Effect.Effect<ObjectHost["Service"]["elsewhere"], never, R2>,
 ): Layer.Layer<A, E, Exclude<R, A> | R2> =>
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the build is given what `R` names, but for the processes this provides
   Layer.effectContext(
     Effect.gen(function* () {
-      const given = Context.omit(Scope.Scope)(yield* Effect.context<never>());
+      const ambient = Context.omit(Scope.Scope)(yield* Effect.context<never>());
+      // What the Layer binds and reads belongs to whatever runs its instances.
+      const remote = elsewhere === undefined ? undefined : yield* elsewhere;
+      const given =
+        remote?.services === undefined ? ambient : Context.merge(ambient, remote.services);
       const scope = yield* Effect.scope;
       const memoMap = yield* Layer.CurrentMemoMap;
       const instances = new Map<string, Instances>();
@@ -183,7 +189,10 @@ export const make = <A, E, R, R2>(
                 return instances.get(process.processName)?.connect;
               },
             },
-            () => Context.getUnsafe(local!, process as Context.Key<unknown, unknown>),
+            () =>
+              local === undefined
+                ? undefined
+                : Context.getUnsafe(local, process as Context.Key<unknown, unknown>),
           ) as never,
         );
       }
@@ -191,13 +200,25 @@ export const make = <A, E, R, R2>(
       // Built once here too, with the Layers around it: what it binds at
       // deploy is bound, and a model it is given is the one everything else
       // is given.
-      const built = (yield* Layer.buildWithMemoMap(layer, memoMap, scope).pipe(
-        Effect.provideContext(services),
-      )) as Context.Context<unknown>;
+      // A caller of instances that run elsewhere holds nothing the Layer
+      // needs, so it does not build it: its deploy recorded what it provides.
+      const calls = remote !== undefined && remote.services === undefined;
+      const built = calls
+        ? undefined
+        : ((yield* Layer.buildWithMemoMap(layer, memoMap, scope).pipe(
+            Effect.provideContext(services),
+          )) as Context.Context<unknown>);
       local = built;
+      const names =
+        built === undefined
+          ? []
+          : [...declared.values()]
+              .filter((process) => Option.isSome(Context.getOption(built, process)))
+              .map((process) => process.processName);
+      const hosts = new Set(remote === undefined ? names : yield* remote.provides(names));
       let provided = Context.empty() as Context.Context<never>;
       for (const process of declared.values()) {
-        if (Option.isNone(Context.getOption(built, process))) continue;
+        if (!hosts.has(process.processName)) continue;
         const hosted = yield* declare(
           process.processName,
           instanceOf(process, layer, services, () => local!),
@@ -298,27 +319,32 @@ export const MemorySessions = <A, E, R>(
 export const ObjectSessions = <A, E, R>(
   layer: Layer.Layer<A, E, R>,
 ): Layer.Layer<A, E, Exclude<R, A> | ObjectHost> =>
-  make(layer, (name, instance) =>
-    Effect.gen(function* () {
-      const objects = yield* ObjectHost;
-      const binding = `${name}Process`.replace(/[^A-Za-z0-9_]/g, "_");
-      const namespace = yield* objects.declare(
-        binding,
-        // Each object builds the process for itself: a harness opens on its storage.
-        Effect.flatMap(instance({ apart: true }), (instance) =>
-          Effect.map(socketsOf(instance), (sockets) => ({ call: instance.call, ...sockets })),
-        ),
-      );
-      const connect = objects.connect;
-      return {
-        binding,
-        call: (key, method, args) =>
-          unwrapDefects(namespace.getByName(key).call!(key, method, args)),
-        ...(connect === undefined
-          ? {}
-          : { connect: (key: string, attachment: string) => connect(namespace, key, attachment) }),
-      } satisfies Instances;
-    }),
+  make(
+    layer,
+    (name, instance) =>
+      Effect.gen(function* () {
+        const objects = yield* ObjectHost;
+        const binding = `${name}Process`.replace(/[^A-Za-z0-9_]/g, "_");
+        const namespace = yield* objects.declare(
+          binding,
+          // Each object builds the process for itself: a harness opens on its storage.
+          Effect.flatMap(instance({ apart: true }), (instance) =>
+            Effect.map(socketsOf(instance), (sockets) => ({ call: instance.call, ...sockets })),
+          ),
+        );
+        const connect = objects.connect;
+        return {
+          binding,
+          call: (key, method, args) =>
+            unwrapDefects(namespace.getByName(key).call!(key, method, args)),
+          ...(connect === undefined
+            ? {}
+            : {
+                connect: (key: string, attachment: string) => connect(namespace, key, attachment),
+              }),
+        } satisfies Instances;
+      }),
+    Effect.map(ObjectHost, (objects) => objects.elsewhere),
   );
 
 // ---------------------------------------------------------------- sockets

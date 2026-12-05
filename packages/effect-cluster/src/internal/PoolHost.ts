@@ -246,11 +246,11 @@ export const makePoolLayer = <
             bytes: 32,
           }) as unknown as Effect.Effect<Random, never, Providers>;
           // The hosting runners route the entity to its own shard group.
-          yield* pool.bind`${hosted.name}`({
-            entities: [hosted],
-            env:
-              hosted.program === undefined ? { ...env, [shardGroupKey(hosted.name)]: group } : env,
-          });
+          // The same record the class's runtime context keeps: what is set
+          // on it after this, by a Layer built for the class, still reaches
+          // the runners.
+          if (hosted.program === undefined) env[shardGroupKey(hosted.name)] = group;
+          yield* pool.bind`${hosted.name}`({ entities: [hosted], env });
           // Alchemy entities live in the pool's own shard group; an
           // external program keeps the groups its entities use.
           const groups =
