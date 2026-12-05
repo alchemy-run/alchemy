@@ -157,6 +157,7 @@ export const runsAsRole = (host: ResourceLike): boolean => {
     case "AWS.AutoScaling.LaunchTemplate":
     case "AWS.AppRunner.Service":
     case "AWS.Batch.JobDefinition":
+    case "AWS.BedrockAgentCore.Runtime":
       return true;
     case "Kubernetes.Deployment":
     case "Kubernetes.Job":
