@@ -201,7 +201,7 @@ export const NamespaceProvider = () =>
       const toName = (id: string, props: Partial<NamespaceProps>) =>
         props.namespaceName
           ? Effect.succeed(props.namespaceName)
-          : createPhysicalName({ id, maxLength: 64 });
+          : createPhysicalName({ id, maxLength: 64, lowercase: true });
 
       const readNamespace = Effect.fn(function* (name: string) {
         const response = yield* redshiftserverless

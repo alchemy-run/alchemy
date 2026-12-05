@@ -1,0 +1,149 @@
+import * as Ontology from "@alchemy.run/ontology";
+import * as Lake from "@alchemy.run/ontology/Lake";
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import { describe, expect, it } from "@alchemy.run/test";
+import { LibsqlClient } from "@effect/sql-libsql";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import {
+  Account,
+  account,
+  Balance,
+  Bank,
+  CheckingAccount,
+  Customer,
+  customer,
+  type CustomerId,
+  HeldBy,
+  Negative,
+  Overdrawn,
+  PremiumCustomer,
+  SavingsAccount,
+  SentBy,
+  terms,
+  Transfer,
+  transfer,
+  TransferFrom,
+} from "./bank.ts";
+import { kim, sam, sorted, type StoreOf, storeCases } from "./storeCases.ts";
+
+/** A SQLite database of its own for each case, in memory. */
+const sqlite: StoreOf = (ontology) =>
+  OntologySql.Store(ontology).pipe(Layer.provide(LibsqlClient.layer({ url: ":memory:" })));
+
+/** The same, with every statement kept as a row and the tables as views over them. */
+const lake: StoreOf = (ontology) =>
+  Lake.Store(ontology).pipe(Layer.provide(LibsqlClient.layer({ url: ":memory:" })));
+
+describe("Ontology store", { tags: ["unit"] }, () => {
+  describe("in memory", () => {
+    for (const [name, run] of Object.entries(storeCases)) {
+      it.effect(name, () => run(Ontology.MemoryStore));
+    }
+  });
+
+  describe("in SQLite", () => {
+    for (const [name, run] of Object.entries(storeCases)) {
+      it.effect(name, () => run(sqlite));
+    }
+  });
+
+  describe("in a lake's layout", () => {
+    for (const [name, run] of Object.entries(storeCases)) {
+      it.effect(name, () => run(lake));
+    }
+  });
+});
+
+// ------------------------------------------------------------ who may read
+
+type Actor =
+  | { readonly _tag: "Customer"; readonly customerId: CustomerId }
+  | { readonly _tag: "Agent" };
+class CurrentActor extends Context.Service<CurrentActor, Actor>()("Test/CurrentActor") {}
+
+/** A customer reads what they hold, and themselves; an agent reads anything. */
+class Guarded extends Ontology.Graph("GuardedBank", {
+  ...terms,
+  readable: [
+    Ontology.readable(
+      Account,
+      Effect.gen(function* () {
+        const actor = yield* CurrentActor;
+        return actor._tag === "Customer" ? Ontology.value(HeldBy, actor.customerId) : Account;
+      }),
+    ),
+    Ontology.readable(
+      Customer,
+      Effect.gen(function* () {
+        const actor = yield* CurrentActor;
+        return actor._tag === "Customer" ? Ontology.oneOf(actor.customerId) : Customer;
+      }),
+    ),
+  ],
+}) {}
+
+const as = (actor: Actor) =>
+  Layer.mergeAll(Ontology.MemoryStore(Guarded), Layer.succeed(CurrentActor, actor));
+
+const seedGuarded = Effect.gen(function* () {
+  const store = yield* Guarded.Store;
+  yield* store.assert(HeldBy, account("a-1"), sam);
+  yield* store.assert(HeldBy, account("a-2"), sam);
+  yield* store.assert(HeldBy, account("a-4"), kim);
+  yield* store.assert(Balance, account("a-2"), -20);
+  yield* store.assert(Balance, account("a-4"), -5);
+  yield* store.assert(TransferFrom, transfer("t-1"), account("a-2"));
+});
+
+describe("Ontology reads on behalf of a caller", { tags: ["unit"] }, () => {
+  it.effect("a set holds only what the caller may read", () =>
+    Effect.gen(function* () {
+      yield* seedGuarded;
+      expect(yield* Ontology.members(Overdrawn, Guarded)).toEqual([account("a-2")]);
+      expect(yield* Overdrawn.pipe(Ontology.members(Guarded))).toEqual([account("a-2")]);
+    }).pipe(Effect.provide(as({ _tag: "Customer", customerId: sam }))),
+  );
+
+  it.effect("the same read gives an agent everything", () =>
+    Effect.gen(function* () {
+      yield* seedGuarded;
+      expect(sorted(yield* Ontology.members(Overdrawn, Guarded))).toEqual(["a-2", "a-4"]);
+    }).pipe(Effect.provide(as({ _tag: "Agent" }))),
+  );
+
+  it.effect("asking about someone else's thing is refused, not answered no", () =>
+    Effect.gen(function* () {
+      yield* seedGuarded;
+      expect(yield* Ontology.has(Overdrawn, account("a-2"), Guarded)).toBe(true);
+      const refused = yield* Ontology.has(Overdrawn, account("a-4"), Guarded).pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "NotReadable", kind: "Account" });
+      const values = yield* Ontology.values(HeldBy, account("a-4"), Guarded).pipe(Effect.flip);
+      expect(values._tag).toBe("NotReadable");
+    }).pipe(Effect.provide(as({ _tag: "Customer", customerId: sam }))),
+  );
+
+  it.effect("following a property returns only what may be read at the other end", () =>
+    Effect.gen(function* () {
+      yield* seedGuarded;
+      expect(yield* Ontology.values(HeldBy, account("a-1"), Guarded)).toEqual([sam]);
+      expect(sorted(yield* Ontology.subjects(HeldBy, sam, Guarded))).toEqual(["a-1", "a-2"]);
+      // Kim's accounts are not Sam's to list.
+      expect(yield* Ontology.subjects(HeldBy, kim, Guarded)).toEqual([]);
+      expect(yield* Ontology.values(Balance, account("a-2"), Guarded)).toEqual([-20]);
+    }).pipe(Effect.provide(as({ _tag: "Customer", customerId: sam }))),
+  );
+
+  it.effect("a kind with no rule is read by nobody", () =>
+    Effect.gen(function* () {
+      yield* seedGuarded;
+      const refused = yield* Ontology.members(Transfer, Guarded).pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "NotReadable", kind: "Transfer" });
+      // The store's own reads are the system's: no rule applies.
+      const store = yield* Guarded.Store;
+      expect(yield* store.members(Ontology.toClass(Transfer))).toEqual([transfer("t-1")]);
+    }).pipe(Effect.provide(as({ _tag: "Agent" }))),
+  );
+});

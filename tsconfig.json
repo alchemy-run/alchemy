@@ -211,6 +211,9 @@
       "path": "./packages/domain/tsconfig.json"
     },
     {
+      "path": "./packages/ontology/tsconfig.json"
+    },
+    {
       "path": "./packages/domain/test/types/tsconfig.json"
     },
     {

@@ -1,0 +1,29 @@
+---
+title: ClickHouse
+description: "Keep an ontology's facts in ClickHouse, over its HTTP interface: ClickHouse Cloud, or a server you run."
+---
+
+ClickHouse is a column-oriented database for analytics. An ontology is kept in it as in any [data warehouse](/ontology/data-warehouse), as one table of statements with views over it.
+
+## Provide the store
+
+`OntologyClickHouse.Engine` is the engine on a ClickHouse server, over its HTTP interface: ClickHouse Cloud, or one you run.
+
+```typescript title="src/BankStore.ts"
+import * as OntologyClickHouse from "@alchemy.run/ontology/ClickHouse";
+
+export const BankStore = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(
+    OntologyClickHouse.Engine({
+      url: "https://abc123.us-east-1.aws.clickhouse.cloud:8443",
+      password: Config.Redacted("CLICKHOUSE_PASSWORD"),
+    }),
+  ),
+);
+```
+
+It needs ClickHouse 26.11 or later: the views read their outer row from inside a subquery, which earlier versions refuse.
+
+## Know what ClickHouse cannot answer
+
+ClickHouse takes a recursive query only at the top of a statement. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its store is built, with a `NotCompilable` that names the property.

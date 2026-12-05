@@ -103,6 +103,7 @@
     { "path": "../docker/tsconfig.json" },
     { "path": "../kubernetes/tsconfig.json" },
     { "path": "../domain/tsconfig.json" },
+    { "path": "../ontology/tsconfig.json" },
     { "path": "../aws/tsconfig.json" },
     { "path": "../gcp/tsconfig.json" },
     { "path": "../alchemy-test/tsconfig.json" },
