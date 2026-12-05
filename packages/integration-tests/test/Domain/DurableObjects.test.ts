@@ -1131,6 +1131,10 @@ const countingSim = (
     readonly inputGate?: boolean;
     /** Answers true for a call between objects that should fail, by its method. */
     readonly failCall?: (method: string) => boolean;
+    /** Runs before a call between objects, by its method: holds it until something else happened. */
+    readonly beforeCall?: (method: string) => Effect.Effect<void>;
+    /** Runs once a call between objects has returned, by its method. */
+    readonly afterCall?: (method: string) => Effect.Effect<void>;
   } = {},
 ) => {
   const stats: Stats = { rowsRead: 0, bytesWritten: 0 };
@@ -1143,7 +1147,12 @@ const countingSim = (
         received.push(call.args[1] as Record<string, unknown>);
       }
       if (options.failCall?.(call.method)) return Effect.die(new Error(`${call.method} failed`));
-      return run;
+      const before = options.beforeCall?.(call.method) ?? Effect.void;
+      const after = options.afterCall?.(call.method) ?? Effect.void;
+      return before.pipe(
+        Effect.andThen(run),
+        Effect.tap(() => after),
+      );
     },
   });
   const handled: Array<string> = [];
@@ -1272,8 +1281,21 @@ describe("a projection key's first input", { tags: ["unit"] }, () => {
     "is handled once the run reaches a key it could not tell at first",
     () => {
       const failing = { left: 1 };
+      // A run that lists its sources before the first one is registered has
+      // nothing to wait for: it answers the key at once, and never has to
+      // tell it. The run's listing is held until the source is registered,
+      // so the key asks a run that is still before its barrier.
+      const registered = Deferred.makeUnsafe<void>();
       const t = countingSim({
         failCall: (method) => method === "bfConsumerReady" && failing.left-- > 0,
+        beforeCall: (method) =>
+          method === "list"
+            ? Effect.asVoid(Deferred.await(registered).pipe(Effect.timeoutOption("5 seconds")))
+            : Effect.void,
+        afterCall: (method) =>
+          method === "register"
+            ? Effect.sync(() => void Deferred.doneUnsafe(registered, Effect.void))
+            : Effect.void,
       });
       return Effect.gen(function* () {
         const receipt = yield* (yield* Counter).send(new Count({ id: "a" }));

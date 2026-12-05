@@ -1,6 +1,7 @@
 import { type BuildCacheOptions, imageBuildCacheOptions } from "@alchemy.run/docker/BuildCache";
 import { hashDockerBuildInputs, resolveDockerBuildPaths } from "@alchemy.run/docker/BuildHash";
 import { Docker } from "@alchemy.run/docker/Docker";
+import { isInlineDockerfile, type InlineDockerfile } from "@alchemy.run/docker/Dockerfile";
 import * as ecr from "@distilled.cloud/aws/ecr";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -9,6 +10,8 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -121,12 +124,13 @@ export interface ImageProps {
    * same hash is reused; missing images are rebuilt and pushed to the desired
    * repository.
    */
-  context: string;
+  context?: string;
   /**
-   * Path to the Dockerfile, relative to `context` unless absolute.
+   * Path to the Dockerfile, relative to `context` unless absolute, or its
+   * content (`Dockerfile.inline`), which is built in an empty context.
    * @default "Dockerfile"
    */
-  dockerfile?: string;
+  dockerfile?: string | InlineDockerfile;
   /**
    * Target platform for the image build. Fargate defaults to X86_64, so the
    * default pins `linux/amd64` — without it an image built on an ARM64 host
@@ -326,15 +330,43 @@ export const ImageProvider = () =>
       // the target platform, and the build args. Absolute paths deliberately
       // do NOT participate, so relocating an identical context (e.g. a temp
       // dir) produces the same tag.
+      /**
+       * The build's context and Dockerfile on disk. Inline content is
+       * written to a directory of its own, which is its whole context.
+       */
+      const withBuildPaths = <A, E, R>(
+        props: ImageProps,
+        use: (paths: { context: string; dockerfile: string }) => Effect.Effect<A, E, R>,
+      ) =>
+        props.dockerfile !== undefined && isInlineDockerfile(props.dockerfile)
+          ? Effect.scoped(
+              Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const path = yield* Path.Path;
+                const context = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-ecr-image-" });
+                const dockerfile = path.join(context, "Dockerfile");
+                yield* fs.writeFileString(
+                  dockerfile,
+                  (props.dockerfile as InlineDockerfile).content as string,
+                );
+                return yield* use({ context, dockerfile });
+              }),
+            )
+          : use({
+              context: props.context ?? ".",
+              dockerfile: (props.dockerfile as string | undefined) ?? "Dockerfile",
+            });
+
       const hashBuildInputs = (props: ImageProps) =>
-        hashDockerBuildInputs(
-          {
-            context: props.context,
-            dockerfile: props.dockerfile ?? "Dockerfile",
-            platform: props.platform ?? "linux/amd64",
-            buildArgs: props.buildArgs,
-          },
-          "effective",
+        withBuildPaths(props, (paths) =>
+          hashDockerBuildInputs(
+            {
+              ...paths,
+              platform: props.platform ?? "linux/amd64",
+              buildArgs: props.buildArgs,
+            },
+            "effective",
+          ),
         );
 
       // Observe the pushed image in ECR. Missing repository or tag → undefined.
@@ -440,10 +472,6 @@ export const ImageProvider = () =>
           });
           const { repositoryName, repositoryUri, ownsRepository } = yield* resolveRepository;
 
-          const { context, dockerfile } = yield* resolveDockerBuildPaths({
-            context: news.context,
-            dockerfile: news.dockerfile ?? "Dockerfile",
-          });
           const imageTag = yield* hashBuildInputs(news);
           const imageUri = `${repositoryUri}:${imageTag}`;
 
@@ -464,19 +492,23 @@ export const ImageProvider = () =>
           }
 
           yield* session.note(`building ${imageUri}`);
-          yield* buildAndPushEcrImage(docker, {
-            imageUri,
-            context,
-            dockerfile,
-            platform: news.platform ?? "linux/amd64",
-            buildArgs: news.buildArgs,
-            cache: news.cache,
-            // Engines using the containerd image store attach provenance
-            // attestations by default, turning the pushed tag into an OCI
-            // image index — which Lambda (a valid consumer of these images)
-            // rejects. Disable: single-manifest pushes work everywhere.
-            args: ["--provenance=false"],
-          });
+          yield* withBuildPaths(news, (paths) =>
+            Effect.flatMap(resolveDockerBuildPaths(paths), ({ context, dockerfile }) =>
+              buildAndPushEcrImage(docker, {
+                imageUri,
+                context,
+                dockerfile,
+                platform: news.platform ?? "linux/amd64",
+                buildArgs: news.buildArgs,
+                cache: news.cache,
+                // Engines using the containerd image store attach provenance
+                // attestations by default, turning the pushed tag into an OCI
+                // image index — which Lambda (a valid consumer of these images)
+                // rejects. Disable: single-manifest pushes work everywhere.
+                args: ["--provenance=false"],
+              }),
+            ),
+          );
 
           const pushed = yield* describeImage(repositoryName, imageTag);
           if (!pushed?.imageDigest) {

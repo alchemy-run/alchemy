@@ -1,6 +1,7 @@
 import * as AWS from "@alchemy.run/aws";
 import { Image, type ImageProps } from "@alchemy.run/aws/ECR/Image";
 import { Repository } from "@alchemy.run/aws/ECR/Repository";
+import * as Dockerfile from "@alchemy.run/docker/Dockerfile";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ecr from "@distilled.cloud/aws/ecr";
@@ -358,3 +359,42 @@ const assertRepositoryDeleted = Effect.fn(function* (repositoryName: string) {
     Effect.catchTag("RepositoryNotFoundException", () => Effect.void),
   );
 });
+
+test.provider(
+  "builds from inline Dockerfile content, in an empty context",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // One file made by the build itself: nothing is read from a context.
+      // ECR refuses an image with no layer.
+      const program = (label: string) =>
+        Image("InlineImage", {
+          dockerfile: Dockerfile.inline`FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/busybox:1.36 AS made
+RUN echo ${label} > /label.txt
+
+FROM scratch
+COPY --from=made /label.txt /label.txt
+`,
+        });
+
+      const image = yield* stack.deploy(program("one"));
+      expect(image.ownsRepository).toBe(true);
+      expect(image.digest).toMatch(/^sha256:/);
+      const described = yield* ecr.describeImages({
+        repositoryName: image.repositoryName,
+        imageIds: [{ imageTag: image.imageTag }],
+      });
+      expect(described.imageDetails?.[0]?.imageDigest).toBe(image.digest);
+
+      // The content is the image's identity: unchanged plans nothing, changed rebuilds.
+      expect((yield* stack.plan(program("one"))).resources.InlineImage?.action).toBe("noop");
+      const changed = yield* stack.deploy(program("two"));
+      expect(changed.imageTag).not.toBe(image.imageTag);
+      expect(changed.repositoryUri).toBe(image.repositoryUri);
+
+      yield* stack.destroy();
+      yield* assertRepositoryDeleted(image.repositoryName);
+    }),
+  { tags: ["provider:aws", "provider:aws:ecr", "live"], timeout: 120_000 },
+);

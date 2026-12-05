@@ -48,6 +48,15 @@ export interface PodIdentityAssociationProps {
    */
   policy?: string;
   /**
+   * The ARN of an `AWS.IAM.WorkloadIdentityTemplate` that names the pods of
+   * this service account. With one, every AWS call a pod makes with the
+   * role carries its own identity, which a policy can match
+   * (`aws:OriginIdentity/Subject`) and CloudTrail records. The cluster
+   * needs the EKS Pod Identity Agent add-on, `v1.5.0-eksbuild.3` or later.
+   * Removing the prop turns the identity off. In preview.
+   */
+  workloadIdentityTemplateArn?: Input<string>;
+  /**
    * User-defined tags to apply to the association.
    */
   tags?: Record<string, string>;
@@ -79,6 +88,8 @@ export interface PodIdentityAssociation extends Resource<
     ownerArn: string | undefined;
     /** The inline policy document attached to the generated role, if any. */
     policy: string | undefined;
+    /** The ARN of the workload identity template that names the pods, if any. */
+    workloadIdentityTemplateArn: string | undefined;
     /** The tags applied to the association. */
     tags: Record<string, string>;
   },
@@ -192,6 +203,7 @@ export const PodIdentityAssociationProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const random = yield* SecureRandom.SecureRandom;
           const clusterName = news.clusterName as string;
+          const desiredTemplateArn = news.workloadIdentityTemplateArn as string | undefined;
           const desiredTags = {
             ...(yield* createInternalTags(id)),
             ...news.tags,
@@ -223,6 +235,9 @@ export const PodIdentityAssociationProvider = () =>
                 disableSessionTags: news.disableSessionTags,
                 targetRoleArn: news.targetRoleArn as string | undefined,
                 policy: news.policy,
+                ...(desiredTemplateArn === undefined
+                  ? {}
+                  : { workloadIdentityConfig: { enabled: true, templateArn: desiredTemplateArn } }),
                 tags: desiredTags,
                 clientRequestToken: yield* random.uuidV4(),
               })
@@ -250,7 +265,8 @@ export const PodIdentityAssociationProvider = () =>
             state.roleArn !== desiredRoleArn ||
             state.disableSessionTags !== desiredDisableSessionTags ||
             state.targetRoleArn !== desiredTargetRoleArn ||
-            state.policy !== news.policy
+            state.policy !== news.policy ||
+            state.workloadIdentityTemplateArn !== desiredTemplateArn
           ) {
             yield* eks.updatePodIdentityAssociation({
               clusterName,
@@ -259,6 +275,10 @@ export const PodIdentityAssociationProvider = () =>
               disableSessionTags: news.disableSessionTags,
               targetRoleArn: desiredTargetRoleArn,
               policy: news.policy,
+              workloadIdentityConfig:
+                desiredTemplateArn === undefined
+                  ? { enabled: false }
+                  : { enabled: true, templateArn: desiredTemplateArn },
               clientRequestToken: yield* random.uuidV4(),
             });
           }
@@ -321,6 +341,10 @@ const mapAssociation = (association: eks.PodIdentityAssociation) => ({
   externalId: association.externalId,
   ownerArn: association.ownerArn,
   policy: association.policy,
+  workloadIdentityTemplateArn:
+    association.workloadIdentityConfig?.enabled === false
+      ? undefined
+      : association.workloadIdentityConfig?.templateArn,
   tags: normalizeTags(association.tags),
 });
 
@@ -377,6 +401,7 @@ const findAssociation = Effect.fn(function* ({
     externalId: string | undefined;
     ownerArn: string | undefined;
     policy: string | undefined;
+    workloadIdentityTemplateArn: string | undefined;
     tags: Record<string, string>;
   };
   let firstMatch: Association | undefined;

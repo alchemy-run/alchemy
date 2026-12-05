@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { BrowserCustom } from "./BrowserCustom.ts";
 import type { CodeInterpreter } from "./CodeInterpreter.ts";
+import type { Harness } from "./Harness.ts";
 import type { Memory } from "./Memory.ts";
 import type { PaymentManager } from "./PaymentManager.ts";
 import type { Runtime } from "./Runtime.ts";
@@ -24,7 +25,13 @@ import type { Runtime } from "./Runtime.ts";
  */
 
 /** The AgentCore resources data-plane bindings can scope to. */
-export type AgentCoreBindable = Memory | CodeInterpreter | BrowserCustom | Runtime | PaymentManager;
+export type AgentCoreBindable =
+  | Memory
+  | CodeInterpreter
+  | BrowserCustom
+  | Runtime
+  | Harness
+  | PaymentManager;
 
 /**
  * Build the impl Effect for a single-operation AgentCore data-plane binding.
