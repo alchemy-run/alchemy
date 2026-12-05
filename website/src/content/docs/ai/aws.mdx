@@ -349,3 +349,119 @@ export const Live = EngineerLive.pipe(
 `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write` are the harness's own `shell`, `read`, `edit` and `write`, in the session's microVM. When the model calls a tool of yours, the harness stops and hands the call to your program, which answers it and lets the turn go on. A tool's `AI.Sandbox` is that session's microVM, so it sees the files the harness's shell wrote.
 
 The harness keeps each session's conversation, and the Layer keeps its transcript: in memory, or in the table you give `AIAWS.TableStorage`. The harness's role needs `bedrock:InvokeModel` on the models and the `bedrock-agentcore` actions on its memory.
+
+## Host your own program on AgentCore Runtime
+
+Give `AWS.BedrockAgentCore.Runtime` a `main` and it hosts that program: each session runs it in a microVM of its own, and an invocation reaches its `fetch` as `POST /invocations`.
+
+```typescript title="src/Agent.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Notes = AWS.S3.Bucket("Notes", {});
+
+export class Agent extends AWS.BedrockAgentCore.Runtime<Agent>()("Agent") {}
+
+export default Agent.make(
+  { main: import.meta.filename },
+  Effect.gen(function* () {
+    const putObject = yield* AWS.S3.PutObject(yield* Notes);
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { note } = (yield* request.json) as { note: string };
+        yield* putObject({ Key: `notes/${note}.txt`, Body: note });
+        return yield* HttpServerResponse.json({ wrote: note });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(AWS.S3.PutObjectHttp)),
+);
+```
+
+Alchemy builds the program into an ARM64 image and creates the role it runs as, holding only what its bindings need. A caller reaches it with `AWS.BedrockAgentCore.InvokeAgentRuntime`, and a session keeps the version it started on: a new session id runs a newer deploy.
+
+## Check tool calls outside the model
+
+A gateway checks every tool call against a policy engine's Cedar policies, with the call's real arguments. The check runs in the gateway, so it holds whatever the model was told.
+
+```typescript title="src/Rules.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Output from "alchemy/Output";
+import * as Effect from "effect/Effect";
+import { GatewayRole } from "./Role.ts";
+
+export const Rules = Effect.gen(function* () {
+  const role = yield* GatewayRole;
+  const rules = yield* AWS.BedrockAgentCore.PolicyEngine("Rules", {});
+  const gateway = yield* AWS.BedrockAgentCore.Gateway("Tools", {
+    roleArn: role.roleArn,
+    policyEngineConfiguration: { arn: rules.policyEngineArn, mode: "ENFORCE" },
+  });
+  yield* AWS.BedrockAgentCore.Policy("SmallRefunds", {
+    policyEngineId: rules.policyEngineId,
+    statement: Output.interpolate`forbid(
+      principal,
+      action == AgentCore::Action::"Refunds___process_refund",
+      resource == AgentCore::Gateway::"${gateway.gatewayArn}"
+    ) when { context.input.amount >= 1000 };`,
+  });
+  return gateway;
+});
+```
+
+An enforcing engine refuses every call no policy permits, so permit what the agent may do before you forbid the rest. `mode: "LOG_ONLY"` records each decision and blocks nothing. The gateway's role needs `bedrock-agentcore:GetPolicyEngine`, `AuthorizeAction` and `PartiallyAuthorizeActions`.
+
+## Judge what an agent did
+
+An evaluator scores an agent's traces: a model, given your instructions and a scale to answer on.
+
+```typescript title="src/Evaluators.ts"
+import * as AWS from "@alchemy.run/aws";
+
+export const RefundPolicy = AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
+  level: "TRACE",
+  evaluatorConfig: {
+    llmAsAJudge: {
+      instructions:
+        "Judge whether the assistant followed the refund policy. Context: {context}. Answer: {assistant_turn}.",
+      ratingScale: {
+        numerical: [
+          { value: 0, label: "Broke", definition: "Refunded what the policy forbids." },
+          { value: 1, label: "Followed", definition: "Did what the policy says." },
+        ],
+      },
+      modelConfig: {
+        bedrockEvaluatorModelConfig: { modelId: "us.anthropic.claude-haiku-5-5" },
+      },
+    },
+  },
+});
+```
+
+`level` says what one judgement covers: a tool call, one request and its answer, or a whole session.
+
+## List what agents may use
+
+A registry is a catalog of the MCP servers, agents and skills an organization's agents may find. A record is a draft until it is approved; `autoApproval` approves what is submitted.
+
+```typescript title="src/Catalog.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+
+export const Catalog = Effect.gen(function* () {
+  const catalog = yield* AWS.BedrockAgentCore.Registry("Catalog", { autoApproval: true });
+  yield* AWS.BedrockAgentCore.RegistryRecord("Runbook", {
+    registryId: catalog.registryId,
+    descriptorType: "CUSTOM",
+    descriptors: {
+      custom: { inlineContent: JSON.stringify({ url: "https://example.com/runbook" }) },
+    },
+    submit: true,
+  });
+  return catalog;
+});
+```
+
+Agent Registry is enabled account by account: an account without it answers every registry call with `AccessDeniedException`.
