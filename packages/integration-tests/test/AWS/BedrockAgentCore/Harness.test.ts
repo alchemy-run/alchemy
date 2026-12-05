@@ -132,6 +132,6 @@ describe("AWS.BedrockAgentCore.Harness", { tags }, () => {
         );
         expect(gone).toBe("gone");
       }),
-    { timeout: 1_500_000 },
+    { timeout: 2_400_000 },
   );
 });
