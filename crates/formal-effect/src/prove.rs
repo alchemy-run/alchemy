@@ -25,6 +25,8 @@ enum No {
     Rejected,
     /// A command a reaction sent was refused, with a rejection of this class.
     Refused(Sym),
+    /// This way through a step goes no further: there is nothing more to ask of it.
+    Stop,
 }
 type P<T> = Result<T, No>;
 
@@ -181,12 +183,38 @@ struct Run<'m> {
     /// A reaction is being run: each command it sends, in order, with the aggregate it went
     /// to. `None` where nothing may send.
     sends: Option<Vec<(Sym, S)>>,
+    /// A command and what reacts to it are run as one step: the instances it has reached.
+    chain: Option<Chain>,
+    /// Nothing is taken of a part that is not known: not that a count is no fewer than none.
+    loose: bool,
+    /// The class of the rejection a handler last failed with.
+    rejected: Option<Sym>,
     /// What is taken of the parts of lists that are not known: each by what it is of, and
     /// the name the solver knows it by.
     unknown: Vec<(String, String)>,
     /// What was made of each of an aggregate's other instances, by the name of the part:
     /// the aggregate, and the function each instance was given to.
     mapped: Vec<(String, Sym, S)>,
+}
+
+/// An instance a step has reached: what it was before the step, and what it is now.
+struct Met {
+    aggregate: Sym,
+    id: S,
+    before: Option<S>,
+    state: S,
+    existed: bool,
+    events: Vec<S>,
+}
+
+/// A caller's command with what reacts to it, as one step. The first instance is the one
+/// the command landed on.
+struct Chain {
+    hand: Vec<Met>,
+    /// Something else could change the first instance between two commands of the step.
+    broke: bool,
+    /// How deep in reactions to what a reaction's own commands recorded this is.
+    nested: u32,
 }
 
 /// What is taken as holding while the rules of every aggregate are proved together.
@@ -812,8 +840,14 @@ impl<'m> Run<'m> {
             {
                 Ok(S::Val(Value::Undef))
             }
-            S::Obj(obj) if rejects(obj.class) => Err(No::Rejected),
-            S::Val(Value::Obj(obj)) if rejects(obj.class) => Err(No::Rejected),
+            S::Obj(obj) if rejects(obj.class) => {
+                self.rejected = obj.class;
+                Err(No::Rejected)
+            }
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => {
+                self.rejected = obj.class;
+                Err(No::Rejected)
+            }
             S::Val(Value::Lib(inner)) => match &*inner {
                 // Who is calling: any value its schema allows, and the same one each time it is read.
                 Lib::Class(class) if program.kind(*class) == Kind::Context => {
@@ -832,7 +866,13 @@ impl<'m> Run<'m> {
                     Ok(read)
                 }
                 Lib::Effect(Effect::Succeed(value)) => Ok(S::Val(value.clone())),
-                Lib::Effect(Effect::Fail(_)) => Err(No::Rejected),
+                Lib::Effect(Effect::Fail(failed)) => {
+                    self.rejected = match failed {
+                        Value::Obj(obj) => obj.class,
+                        _ => None,
+                    };
+                    Err(No::Rejected)
+                }
                 Lib::Effect(Effect::Gen { closure, args }) => {
                     let scope = Scope {
                         local: None,
@@ -869,11 +909,18 @@ impl<'m> Run<'m> {
         let program = self.program;
         match effect {
             SEff::Start(saga, key, input) => {
+                // A saga started by a reaction to what a reaction did is not followed.
+                if self.chain.as_ref().is_some_and(|chain| chain.nested > 0) {
+                    return Err(No::Unproved);
+                }
                 if self.sends.is_none() {
                     return Err(No::Unproved);
                 }
                 self.started.push((*saga, key.clone(), input.clone()));
                 Ok(S::Val(Value::Undef))
+            }
+            SEff::Send(aggregate, command) if self.chain.is_some() => {
+                self.chained(*aggregate, command.clone())
             }
             SEff::Send(aggregate, command) => {
                 let Some(sends) = self.sends.as_mut() else {
@@ -913,7 +960,7 @@ impl<'m> Run<'m> {
             SEff::Piped(base, steps) => {
                 let mut result = self.perform(base.clone());
                 for step in steps {
-                    if matches!(result, Err(No::Unproved)) {
+                    if matches!(result, Err(No::Unproved | No::Stop)) {
                         return result;
                     }
                     // A step named and not called: `Effect.asVoid`.
@@ -2097,7 +2144,7 @@ impl Run<'_> {
         let name = format!("rest!{}", self.unknown.len());
         self.declared.push(format!("(declare-const {name} {sort})"));
         // However many there are of something, there are not fewer than none.
-        if what == "count" {
+        if what == "count" && !self.loose {
             self.path.push(format!("(>= {name} 0)"));
         }
         self.unknown.push((key, name.clone()));
@@ -2274,7 +2321,7 @@ impl Run<'_> {
                     if fresh {
                         let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
                         if let Some((_, of, function)) = made {
-                            if none_below(self.model, &self.given, rest, of, &function) {
+                            if !self.loose && none_below(self.model, &self.given, rest, of, &function) {
                                 self.path.push(format!("(>= {name} 0)"));
                             }
                         }
@@ -2800,6 +2847,823 @@ impl Run<'_> {
             self.ask(whole_of(*at), held, queries);
         }
         Ok(())
+    }
+}
+
+/// The place of what a step of a command and its reactions has to have, whatever the rule.
+const CHAINED: usize = usize::MAX / 8 + 7;
+
+/// Whether what a Layer does is a reaction to an aggregate's own events: a policy that reacts
+/// to them, or a saga only such policies start.
+fn owned(model: &Model, name: Sym, aggregate: Sym) -> bool {
+    let module = &model.program.module;
+    if let Some(policy) = model.policies.iter().find(|policy| policy.name == name) {
+        return policy.from == aggregate;
+    }
+    let mut starters = module
+        .layers
+        .iter()
+        .filter(|(other, starter)| **other != name && mentions(starter, name))
+        .map(|(other, _)| model.policies.iter().find(|policy| policy.name == *other));
+    let mut any = false;
+    let all = starters.all(|policy| {
+        any = true;
+        policy.is_some_and(|policy| policy.from == aggregate)
+    });
+    any && all
+}
+
+/// The commands something other than a reaction to an aggregate's own events could send:
+/// each one written where a policy reacts to another aggregate, in a saga such a policy
+/// starts, or outside any reaction.
+fn foreign(model: &Model, aggregate: Sym) -> Vec<Sym> {
+    let module = &model.program.module;
+    let own = |name: Sym, _: &Expr| owned(model, name, aggregate);
+    let mut classes = Vec::new();
+    for one in model.aggregates.iter().filter(|one| one.name == aggregate) {
+        for command in &one.commands {
+            let elsewhere = module
+                .layers
+                .iter()
+                .any(|(name, layer)| mentions(layer, command.class) && !own(*name, layer))
+                || module
+                    .consts
+                    .iter()
+                    .any(|(_, value)| mentions(value, command.class));
+            if elsewhere {
+                classes.push(command.class);
+            }
+        }
+    }
+    classes
+}
+
+/// Whether what a rule comes to is one comparison of what is added up, and nothing else.
+fn adds(term: &str) -> bool {
+    ["(= ", "(<= ", "(>= ", "(< ", "(> "]
+        .iter()
+        .any(|start| term.starts_with(start))
+        && !["(and ", "(or ", "(not ", "(ite ", "(=> ", "(distinct "]
+            .iter()
+            .any(|inner| term.contains(inner))
+}
+
+/// The state after a command and what it recorded, or the rejection it was refused with.
+type Landed = Result<(S, Vec<S>), Option<Sym>>;
+
+impl Run<'_> {
+    /// A command landing on an instance in a state: the state after and what was recorded,
+    /// or the class of the rejection it was refused with, none where it recorded nothing.
+    fn lands(&mut self, aggregate: &Aggregate, before: &S, sent: &S) -> P<Landed> {
+        let program = self.program;
+        let names = &program.names;
+        let tag = match self.member(sent, program.tag)? {
+            S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+            _ => return Err(No::Unproved),
+        };
+        let Some(decide) = aggregate.decide.get(tag) else {
+            return Err(No::Unproved);
+        };
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        // Deciding sends nothing, and is no part of what reacts.
+        let sends = self.sends.take();
+        let chain = self.chain.take();
+        self.rejected = None;
+        let decided = self.call(
+            &S::Val(decide.clone()),
+            vec![before.clone(), sent.clone(), clock("now")],
+            0,
+        );
+        let decided = match decided {
+            Ok(effect @ (S::Effect(..) | S::Val(Value::Lib(_)))) => self.perform(effect),
+            other => other,
+        };
+        self.sends = sends;
+        self.chain = chain;
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let events: Vec<S> = match decided {
+            Err(No::Rejected) => return Ok(Err(Some(self.rejected.ok_or(No::Unproved)?))),
+            Err(other) => return Err(other),
+            Ok(S::Arr(events)) => events.to_vec(),
+            Ok(S::Val(Value::Arr(events))) => events.iter().cloned().map(S::Val).collect(),
+            Ok(S::Obj(obj)) if rejects(obj.class) => return Ok(Err(obj.class)),
+            Ok(S::Val(Value::Obj(obj))) if rejects(obj.class) => return Ok(Err(obj.class)),
+            Ok(_) => return Err(No::Unproved),
+        };
+        if events.is_empty() {
+            return Ok(Err(None));
+        }
+        let mut after = before.clone();
+        for event in &events {
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = aggregate.evolve.get(tag) {
+                after = self.call(
+                    &S::Val(evolve.clone()),
+                    vec![after, event.clone(), clock("at")],
+                    0,
+                )?;
+            }
+        }
+        Ok(Ok((after, events)))
+    }
+
+    /// Any state of an aggregate its proved rules allow. `None` where no state is one.
+    fn allowed(&mut self, aggregate: &Aggregate) -> P<Option<S>> {
+        let model = self.model;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate.name)
+            .ok_or(No::Unproved)?;
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let state = self.any(state_type, "state", trusted)?;
+        if trusted {
+            for at in self.given.assumed.clone() {
+                if model.checks[at].of != aggregate.name {
+                    continue;
+                }
+                let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
+                match self.truth(&held) {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Ok(None),
+                    Truth::Term(term) => self.path.push(term),
+                }
+            }
+        }
+        Ok(Some(state))
+    }
+
+    /// Whether any of what was recorded is something a policy reacts to.
+    fn reacts(&self, aggregate: Sym, events: &[S]) -> bool {
+        events.iter().any(|event| {
+            let class = match event {
+                S::Obj(obj) => obj.class,
+                S::Val(Value::Obj(obj)) => obj.class,
+                _ => None,
+            };
+            class.is_some_and(|class| {
+                self.model
+                    .policies
+                    .iter()
+                    .any(|policy| policy.from == aggregate && policy.on.contains(&class))
+            })
+        })
+    }
+
+    /// A command a reaction sends, in a step that is a caller's command and what reacts to
+    /// it. One sent back to the instance the step began on finds it as the step left it,
+    /// where nothing else can change it meanwhile: each command anything else could send it
+    /// is tried on the state it was left in, and has to record nothing. One sent anywhere
+    /// else finds an instance in any state, whatever was sent there before.
+    fn chained(&mut self, to: Sym, command: S) -> P<S> {
+        let model = self.model;
+        // A saga goes on by itself once it is started: what the policy sends after is not
+        // known to land before or after what the saga sends.
+        if !self.started.is_empty() {
+            return Err(No::Unproved);
+        }
+        let aggregate = model
+            .aggregates
+            .iter()
+            .find(|one| one.name == to)
+            .ok_or(No::Unproved)?;
+        let key = self.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
+        let (root, id, state) = {
+            let first = &self.chain.as_ref().ok_or(No::Unproved)?.hand[0];
+            (first.aggregate, first.id.clone(), first.state.clone())
+        };
+        let nested = self.chain.as_ref().map_or(0, |chain| chain.nested);
+        let landed = if to == root {
+            // A reaction to what the step's own commands recorded runs beside the rest of the
+            // step: what it sends the first instance lands in no order that is known.
+            if nested > 0 || !matches!((&key, &id), (S::Str(sent), S::Str(began)) if sent == began) {
+                return Err(No::Unproved);
+            }
+            // What a caller can send, and what a reaction to some other aggregate could.
+            let foreign = foreign(model, to);
+            let others: Vec<&crate::model::Command> = aggregate
+                .commands
+                .iter()
+                .filter(|other| other.caller || foreign.contains(&other.class))
+                .collect();
+            let pick = self.choose(others.len() as u32 + 1) as usize;
+            if pick > 0 {
+                let other = others[pick - 1];
+                let input = other.input.as_ref().ok_or(No::Unproved)?;
+                let given = self.any(input, "other", true)?;
+                let sent = self.construct(other.class, Some(given))?;
+                if self.lands(aggregate, &state, &sent)?.is_ok() {
+                    if let Some(chain) = self.chain.as_mut() {
+                        chain.broke = true;
+                    }
+                }
+                return Err(No::Stop);
+            }
+            let landed = self.lands(aggregate, &state, &command)?;
+            if let Ok((after, events)) = &landed {
+                if let Some(chain) = self.chain.as_mut() {
+                    chain.hand[0].state = after.clone();
+                    chain.hand[0].events.extend(events.iter().cloned());
+                }
+            }
+            landed
+        } else {
+            let existed = self.choose(2) == 0;
+            let before = if existed {
+                match self.allowed(aggregate)? {
+                    Some(state) => state,
+                    None => return Err(No::Stop),
+                }
+            } else {
+                S::Val(aggregate.initial.clone())
+            };
+            let landed = self.lands(aggregate, &before, &command)?;
+            if let Ok((after, events)) = &landed {
+                if let Some(chain) = self.chain.as_mut() {
+                    chain.hand.push(Met {
+                        aggregate: to,
+                        id: key.clone(),
+                        before: existed.then_some(before),
+                        state: after.clone(),
+                        existed,
+                        events: events.clone(),
+                    });
+                }
+            }
+            landed
+        };
+        match landed {
+            // What the first instance records again is reacted to in turn, which is not followed.
+            Ok((_, events)) if to == root && self.reacts(to, &events) => Err(No::Unproved),
+            // What another instance records is reacted to beside the rest of the step. Each
+            // command of that reaction lands on an instance in any state, so when it lands
+            // is nothing to the step.
+            Ok((_, events)) => {
+                if self.reacts(to, &events) {
+                    if nested >= 3 {
+                        return Err(No::Unproved);
+                    }
+                    self.react(aggregate, &key, &events, nested)?;
+                }
+                Ok(S::Val(Value::Undef))
+            }
+            Err(None) => Ok(S::Val(Value::Undef)),
+            Err(Some(class)) => Err(No::Refused(class)),
+        }
+    }
+
+    /// Each policy that reacts to what a command of a step recorded on another instance, run
+    /// where the command landed.
+    fn react(&mut self, aggregate: &Aggregate, id: &S, events: &[S], nested: u32) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        for event in events {
+            let class = match event {
+                S::Obj(obj) => obj.class,
+                S::Val(Value::Obj(obj)) => obj.class,
+                _ => None,
+            };
+            for policy in &model.policies {
+                if policy.from != aggregate.name || !class.is_some_and(|class| policy.on.contains(&class)) {
+                    continue;
+                }
+                if matches!(policy.handler, Value::Undef) {
+                    return Err(No::Unproved);
+                }
+                let source = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (
+                            names.met("aggregate"),
+                            S::Val(Value::str(names.text(aggregate.name))),
+                        ),
+                        (program.id, id.clone()),
+                    ],
+                }));
+                let trigger = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (names.met("source"), source.clone()),
+                        (names.met("key"), source),
+                        (names.met("event"), event.clone()),
+                    ],
+                }));
+                if let Some(chain) = self.chain.as_mut() {
+                    chain.nested = nested + 1;
+                }
+                let ended = match self.call(&S::Val(policy.handler.clone()), vec![trigger], 0) {
+                    Ok(made) => self.perform(made),
+                    Err(no) => Err(no),
+                };
+                if let Some(chain) = self.chain.as_mut() {
+                    chain.nested = nested;
+                }
+                match ended {
+                    Ok(_) => {}
+                    Err(No::Stop) => return Err(No::Stop),
+                    Err(_) => return Err(No::Unproved),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A caller's command with the policy that reacts to it and the saga that policy starts,
+    /// as one step: each rule taken as holding held before it, and is asked about after it.
+    /// `sagas` is given each saga a step started.
+    #[allow(clippy::too_many_arguments)]
+    fn stepped_chain(
+        &mut self,
+        aggregate: &Aggregate,
+        command: &crate::model::Command,
+        existed: bool,
+        alone: bool,
+        rules: &[usize],
+        sagas: &mut Vec<Sym>,
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        self.loose = true;
+        let input = command.input.as_ref().ok_or(No::Unproved)?;
+        let start = S::Val(aggregate.initial.clone());
+        let before = if existed {
+            match self.allowed(aggregate)? {
+                Some(state) => state,
+                None => return Ok(()),
+            }
+        } else {
+            start.clone()
+        };
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(command.class, Some(given))?;
+        if aggregate.decide.get(command.tag).is_none() {
+            return Ok(());
+        }
+        let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent.clone()], 0)?;
+        let Ok((after, events)) = self.lands(aggregate, &before, &sent)? else {
+            return Ok(());
+        };
+        // A saga runs once for a key: an instance that is no longer as it began has had its run.
+        let moved = match self.same(&before, &start)? {
+            Truth::Known(began) => !began,
+            Truth::Term(began) => !self.branch(began),
+        };
+        let mut triggers = Vec::new();
+        for event in &events {
+            let class = match event {
+                S::Obj(obj) => obj.class,
+                S::Val(Value::Obj(obj)) => obj.class,
+                _ => None,
+            };
+            for policy in &model.policies {
+                if policy.from == aggregate.name && class.is_some_and(|class| policy.on.contains(&class)) {
+                    triggers.push((policy, event.clone()));
+                }
+            }
+        }
+        self.chain = Some(Chain {
+            hand: vec![Met {
+                aggregate: aggregate.name,
+                id: id.clone(),
+                before: existed.then(|| before.clone()),
+                state: after,
+                existed,
+                events,
+            }],
+            broke: false,
+            nested: 0,
+        });
+        // Where something else can change the instance between the command and what reacts to
+        // it, each command of the reaction is a step of its own, on any state.
+        if alone {
+            triggers.clear();
+        }
+        // Two reactions to one command land in no order that is known.
+        if triggers.len() > 1 {
+            return Err(No::Unproved);
+        }
+        if let Some((policy, event)) = triggers.pop() {
+            if matches!(policy.handler, Value::Undef) {
+                return Err(No::Unproved);
+            }
+            let source = S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![
+                    (
+                        names.met("aggregate"),
+                        S::Val(Value::str(names.text(aggregate.name))),
+                    ),
+                    (program.id, id.clone()),
+                ],
+            }));
+            let trigger = S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![
+                    (names.met("source"), source.clone()),
+                    (names.met("key"), source),
+                    (names.met("event"), event),
+                ],
+            }));
+            self.sends = Some(Vec::new());
+            self.started.clear();
+            let ended = match self.call(&S::Val(policy.handler.clone()), vec![trigger], 0) {
+                Ok(made) => self.perform(made),
+                Err(no) => Err(no),
+            };
+            match ended {
+                Ok(_) => {}
+                Err(No::Stop) => return self.stopped(queries),
+                // A reaction that fails is run again, which is not followed.
+                Err(_) => return Err(No::Unproved),
+            }
+            let started = std::mem::take(&mut self.started);
+            match started.as_slice() {
+                [] => {}
+                [(saga, key, input)] => {
+                    if !matches!((key, &id), (S::Str(under), S::Str(began)) if under == began) {
+                        return Err(No::Unproved);
+                    }
+                    if !sagas.contains(saga) {
+                        sagas.push(*saga);
+                    }
+                    if !moved {
+                        let defined = model
+                            .sagas
+                            .iter()
+                            .find(|one| one.name == *saga)
+                            .ok_or(No::Unproved)?;
+                        if matches!(defined.handler, Value::Undef) {
+                            return Err(No::Unproved);
+                        }
+                        let mut fields = self.fields(input).unwrap_or_default();
+                        fields.push((names.met("key"), key.clone()));
+                        let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                        let ended = match self.call(&S::Val(defined.handler.clone()), vec![given], 0) {
+                            Ok(made) => self.perform(made),
+                            Err(no) => Err(no),
+                        };
+                        match ended {
+                            Ok(_) => {}
+                            Err(No::Stop) => return self.stopped(queries),
+                            Err(_) => return Err(No::Unproved),
+                        }
+                        if !self.started.is_empty() {
+                            return Err(No::Unproved);
+                        }
+                    }
+                }
+                _ => return Err(No::Unproved),
+            }
+            self.sends = None;
+        }
+        let chain = self.chain.take().ok_or(No::Unproved)?;
+        let was: Vec<InHand> = chain
+            .hand
+            .iter()
+            .map(|met| {
+                (
+                    met.aggregate,
+                    met.id.clone(),
+                    met.before.clone(),
+                    met.existed,
+                    Vec::new(),
+                )
+            })
+            .collect();
+        let is: Vec<InHand> = chain
+            .hand
+            .iter()
+            .map(|met| {
+                (
+                    met.aggregate,
+                    met.id.clone(),
+                    Some(met.state.clone()),
+                    met.existed,
+                    met.events.clone(),
+                )
+            })
+            .collect();
+        let was = self.world(&was, &[""]);
+        let is = self.world(&is, &[""]);
+        // The step's commands land some time apart, with anything between them. A rule that
+        // only compares what is added up is kept all the same: each command adds what it adds
+        // wherever it lands. Any other rule is not one this proves.
+        let mut dropped = Vec::new();
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(()),
+                Truth::Term(term) if adds(&term) => self.path.push(term),
+                Truth::Term(_) => dropped.push(*at),
+            }
+        }
+        let mut asked = Vec::new();
+        for at in rules {
+            let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
+            let held = match self.truth(&held) {
+                Truth::Term(term) if !adds(&term) || dropped.contains(at) => Truth::Known(false),
+                held if dropped.contains(at) => {
+                    let _ = held;
+                    Truth::Known(false)
+                }
+                held => held,
+            };
+            asked.push((*at, held));
+        }
+        // What a rule takes of the parts it does not know is a number added up, and nothing else.
+        let counted = self
+            .declared
+            .iter()
+            .filter(|line| line.starts_with("(declare-const rest!"))
+            .all(|line| line.ends_with(" Int)") || line.ends_with(" Real)"));
+        for (at, held) in asked {
+            let held = if counted { held } else { Truth::Known(false) };
+            self.ask(whole_of(at), held, queries);
+        }
+        Ok(())
+    }
+
+    /// A way that stopped where something else was tried on the instance a step began on.
+    fn stopped(&mut self, queries: &mut Vec<Query>) -> P<()> {
+        let broke = self.chain.take().is_some_and(|chain| chain.broke);
+        if broke {
+            self.ask(CHAINED, Truth::Known(false), queries);
+        }
+        Ok(())
+    }
+
+    /// What lets a saga's one run answer for an instance: an instance that reacts is never
+    /// again as it began, so one that is as it began has had no run.
+    fn once(
+        &mut self,
+        aggregate: &Aggregate,
+        command: &crate::model::Command,
+        existed: bool,
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let input = command.input.as_ref().ok_or(No::Unproved)?;
+        let start = S::Val(aggregate.initial.clone());
+        let before = if existed {
+            match self.allowed(aggregate)? {
+                Some(state) => state,
+                None => return Ok(()),
+            }
+        } else {
+            start.clone()
+        };
+        let given = self.any(input, "command", true)?;
+        let sent = self.construct(command.class, Some(given))?;
+        if aggregate.decide.get(command.tag).is_none() {
+            return Ok(());
+        }
+        let Ok((after, events)) = self.lands(aggregate, &before, &sent)? else {
+            return Ok(());
+        };
+        let moved = match self.same(&before, &start)? {
+            Truth::Known(began) => !began,
+            Truth::Term(began) => !self.branch(began),
+        };
+        if moved || self.reacts(aggregate.name, &events) {
+            let held = match self.same(&after, &start)? {
+                Truth::Known(began) => Truth::Known(!began),
+                Truth::Term(began) => Truth::Term(format!("(not {began})")),
+            };
+            self.ask(CHAINED, held, queries);
+        }
+        Ok(())
+    }
+}
+
+/// The rules of the model that only compare what is added up, and that a caller's command
+/// keeps together with what reacts to it, though no one command does: each by its place
+/// among the model's rules. `skip` is what is proved already.
+///
+/// A step is a caller's command, the policy that reacts to it and the saga that policy
+/// starts. Its commands land some time apart. One sent back to the instance the step began
+/// on finds it as the step left it, because every command anything else could send that
+/// instance is shown to record nothing in that state. One sent anywhere else finds any
+/// state. So what each command adds to each sum in a real run is what it adds in some step
+/// taken at once, and what all the commands have added once nothing is left to react is
+/// what the steps add, one after another. Nothing is taken of the parts a rule adds up
+/// that the step does not reach, since between two steps taken so they are not what a run
+/// was ever in.
+fn kept_across(
+    model: &Model,
+    provable: &[bool],
+    assumed: &[usize],
+    solver: &str,
+    skip: &[usize],
+) -> Vec<usize> {
+    let program = &model.program;
+    if model.policies.is_empty()
+        || !model.decisions.is_empty()
+        || !model.rewrites.is_empty()
+        || !model.unread_rewrites.is_empty()
+        || !model.compactions.is_empty()
+        || model.aggregates.iter().any(|aggregate| !aggregate.closed)
+    {
+        return Vec::new();
+    }
+    let empty = {
+        let mut fields: Vec<(Sym, Value)> = model
+            .aggregates
+            .iter()
+            .map(|one| (one.name, Value::Arr(Arc::new(Vec::new()))))
+            .collect();
+        fields.extend(
+            model
+                .views
+                .iter()
+                .map(|one| (one.name, Value::Arr(Arc::new(Vec::new())))),
+        );
+        fields.extend(
+            model
+                .projections
+                .iter()
+                .map(|one| (one.name, Value::Arr(Arc::new(Vec::new())))),
+        );
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    };
+    let given = Given {
+        provable: provable.to_vec(),
+        assumed: assumed.to_vec(),
+        related: Vec::new(),
+        focus: 0,
+        solver: solver.to_string(),
+    };
+    let mut sagas: Vec<Sym> = Vec::new();
+    // An aggregate whose instances something else can change between a command and what
+    // reacts to it: its reactions are not one step with the command.
+    let mut open: Vec<Sym> = Vec::new();
+    let mut steps: Vec<(&Aggregate, &crate::model::Command, bool, bool)>;
+    loop {
+        steps = Vec::new();
+        for aggregate in &model.aggregates {
+            for command in &aggregate.commands {
+                // What a reaction that is no one step with its command sends, or anything
+                // that is no reaction, is a step by itself wherever it is written.
+                let sent = program
+                    .module
+                    .consts
+                    .iter()
+                    .any(|(_, value)| mentions(value, command.class))
+                    || program.module.layers.iter().any(|(name, layer)| {
+                        mentions(layer, command.class) && open.iter().any(|of| owned(model, *name, *of))
+                    });
+                if command.caller || sent {
+                    let alone = open.contains(&aggregate.name);
+                    steps.push((aggregate, command, true, alone));
+                    steps.push((aggregate, command, false, alone));
+                }
+            }
+        }
+        let mut opened = false;
+        for aggregate in &model.aggregates {
+            if open.contains(&aggregate.name) {
+                continue;
+            }
+            let mut queries = Vec::new();
+            for (of, command, existed, _) in steps.iter().filter(|(of, ..)| of.name == aggregate.name) {
+                let ran = ways(model, &given, &mut queries, |run, queries| {
+                    run.stepped_chain(of, command, *existed, false, &[], &mut sagas, queries)
+                });
+                if ran.is_err() {
+                    note(&format!(
+                        "{} and what reacts to it are not run as one step",
+                        program.names.text(command.class)
+                    ));
+                    return Vec::new();
+                }
+            }
+            match answers(solver, &queries) {
+                Some(answered) if answered.iter().all(|no| *no) => {}
+                Some(_) => {
+                    open.push(aggregate.name);
+                    opened = true;
+                }
+                None => return Vec::new(),
+            }
+        }
+        if !opened {
+            break;
+        }
+    }
+    // Each rule alone first: one the steps are not run for, or that is more than a
+    // comparison of what is added up, is left out.
+    let mut rules: Vec<usize> = (0..model.rules.len())
+        .filter(|at| !skip.contains(at))
+        .filter(|at| matches!(program.call(&model.rules[*at].1, vec![empty.clone()], 0, &mut None), Ok(held) if held.truthy()))
+        .collect();
+    rules.retain(|at| {
+        let mut queries = Vec::new();
+        let ran = steps.iter().all(|(aggregate, command, existed, alone)| {
+            ways(model, &given, &mut queries, |run, queries| {
+                run.stepped_chain(aggregate, command, *existed, *alone, &[*at], &mut sagas, queries)
+            })
+            .is_ok()
+        });
+        if !ran {
+            note(&format!(
+                "{}: a command and what reacts to it are not run as one step",
+                model.rules[*at].0
+            ));
+            return false;
+        }
+        let kept = answers(solver, &queries).is_some_and(|answered| answered.iter().all(|no| *no));
+        if !kept {
+            note(&format!(
+                "{}: not kept by a command and what reacts to it",
+                model.rules[*at].0
+            ));
+        }
+        kept
+    });
+    if rules.is_empty() {
+        return rules;
+    }
+    // A saga runs once for a key. Its run answers for an instance only where one policy
+    // starts it, and an instance that has reacted is never again as it began.
+    let mut owed = Vec::new();
+    for saga in &sagas {
+        let starts = program
+            .module
+            .layers
+            .iter()
+            .filter(|(_, layer)| mentions(layer, *saga))
+            .count();
+        if starts != 1
+            || program
+                .module
+                .consts
+                .iter()
+                .any(|(_, value)| mentions(value, *saga))
+        {
+            note("a saga is started from more than one place");
+            return Vec::new();
+        }
+    }
+    if !sagas.is_empty() {
+        for policy in &model.policies {
+            let Some(aggregate) = model.aggregates.iter().find(|one| one.name == policy.from) else {
+                return Vec::new();
+            };
+            for command in &aggregate.commands {
+                for existed in [true, false] {
+                    let ran = ways(model, &given, &mut owed, |run, queries| {
+                        run.once(aggregate, command, existed, queries)
+                    });
+                    if ran.is_err() {
+                        return Vec::new();
+                    }
+                }
+            }
+        }
+    }
+    loop {
+        let mut queries = Vec::new();
+        for (aggregate, command, existed, alone) in &steps {
+            let ran = ways(model, &given, &mut queries, |run, queries| {
+                run.stepped_chain(aggregate, command, *existed, *alone, &rules, &mut sagas, queries)
+            });
+            if ran.is_err() {
+                return Vec::new();
+            }
+        }
+        queries.append(&mut owed);
+        let Some(answered) = answers(solver, &queries) else {
+            return Vec::new();
+        };
+        let kept = |at: usize| {
+            queries
+                .iter()
+                .zip(&answered)
+                .all(|(query, no)| query.check != at || *no)
+        };
+        if !kept(CHAINED) {
+            note("something else can change an instance between a command and what reacts to it");
+            return Vec::new();
+        }
+        let before = rules.len();
+        rules.retain(|at| kept(whole_of(*at)));
+        if rules.len() == before || rules.is_empty() {
+            return rules;
+        }
     }
 }
 
@@ -4383,6 +5247,9 @@ fn every(
         started: Vec::new(),
         rewritten: None,
         rebuilt: None,
+        chain: None,
+        loose: false,
+        rejected: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -4400,6 +5267,9 @@ fn every(
         run.started.clear();
         run.rewritten = None;
         run.rebuilt = None;
+        run.chain = None;
+        run.loose = false;
+        run.rejected = None;
         way(&mut run, queries)?;
         taken += 1;
         // The next way: the last choice with another to make takes it.
@@ -4534,6 +5404,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         started: Vec::new(),
         rewritten: None,
         rebuilt: None,
+        chain: None,
+        loose: false,
+        rejected: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -4811,6 +5684,8 @@ pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>, Vec<usize>)
     let mut whole = kept_whole(model, &provable, &assumed, solver);
     let each = kept_each(model, &provable, &assumed, solver, &whole);
     whole.extend(each);
+    let across = kept_across(model, &provable, &assumed, solver, &whole);
+    whole.extend(across);
     for at in held {
         proved[at] = true;
     }

@@ -1,101 +1,181 @@
+// What the slips paid is what the tills gave out: true of no one command, and only once a
+// saga has finished what a command began.
 import * as Domain from "@alchemy.run/domain";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { Activity } from "effect/workflow";
 
-export class RoundOpened extends Domain.Event("RoundOpened", {}) {}
+const Amount = Schema.Int.check(Schema.isGreaterThan(0));
+const total = (amounts: ReadonlyArray<number>) => amounts.reduce((sum, amount) => sum + amount, 0);
 
-export class AlreadyOpen extends Domain.Rejection("AlreadyOpen", {}) {}
+export class TillFunded extends Domain.Event("TillFunded", { amount: Amount }) {}
+export class TillDrawn extends Domain.Event("TillDrawn", { amount: Amount }) {}
+export class TillShort extends Domain.Rejection("TillShort", {}) {}
 
-export class OpenRound extends Domain.Command("OpenRound", {
-  input: { id: Schema.String },
-  events: [RoundOpened],
-  rejects: [AlreadyOpen],
+export class FundTill extends Domain.Command("FundTill", {
+  input: { id: Schema.String, amount: Amount },
+  events: [TillFunded],
+  rejects: [],
+}) {}
+export class DrawTill extends Domain.Command("DrawTill", {
+  input: { id: Schema.String, amount: Amount },
+  events: [TillDrawn],
+  rejects: [TillShort],
 }) {}
 
-export class Round extends Domain.Aggregate("Round", {
+/** A till that gives out what it holds and no more. */
+export class Till extends Domain.Aggregate("Till", {
   id: Schema.String,
-  state: Schema.Struct({ open: Schema.Boolean }),
-  initial: { open: false },
-  commands: [OpenRound],
+  state: Schema.Struct({ held: Schema.Int }),
+  initial: { held: 0 },
+  commands: [FundTill, DrawTill],
   keyOf: (cmd) => cmd.id,
   decide: {
-    OpenRound: (round) => (round.open ? new AlreadyOpen() : [new RoundOpened({})]),
-  },
-  evolve: { RoundOpened: () => ({ open: true }) },
-}) {}
-
-export class OneAdded extends Domain.Event("OneAdded", {}) {}
-
-export class Doubled extends Domain.Event("Doubled", {}) {}
-
-export class AddOne extends Domain.Command("AddOne", {
-  input: { id: Schema.String },
-  events: [OneAdded],
-}) {}
-
-export class Double extends Domain.Command("Double", {
-  input: { id: Schema.String },
-  events: [Doubled],
-}) {}
-
-/** A round's score, kept under the round's id. */
-export class Score extends Domain.Aggregate("Score", {
-  id: Schema.String,
-  state: Schema.Struct({ points: Schema.Int }),
-  initial: { points: 0 },
-  commands: [AddOne, Double],
-  keyOf: (cmd) => cmd.id,
-  decide: {
-    AddOne: () => [new OneAdded({})],
-    Double: () => [new Doubled({})],
+    FundTill: (_, cmd) => [new TillFunded({ amount: cmd.amount })],
+    DrawTill: (till, cmd) =>
+      cmd.amount <= till.held ? [new TillDrawn({ amount: cmd.amount })] : new TillShort(),
   },
   evolve: {
-    OneAdded: (score) => ({ points: score.points + 1 }),
-    Doubled: (score) => ({ points: score.points * 2 }),
+    TillFunded: (till, event) => ({ held: till.held + event.amount }),
+    TillDrawn: (till, event) => ({ held: till.held - event.amount }),
   },
 }) {}
 
-/** Whenever a round opens, give it a point. */
-export class Award extends Domain.Policy("Award", { from: Round, on: [RoundOpened] }) {}
+export class SlipAsked extends Domain.Event("SlipAsked", { from: Schema.String, amount: Amount }) {}
+export class SlipRaised extends Domain.Event("SlipRaised", { amount: Amount }) {}
+export class SlipPaid extends Domain.Event("SlipPaid", {}) {}
+export class SlipVoided extends Domain.Event("SlipVoided", {}) {}
+export class SlipRefused extends Domain.Rejection("SlipRefused", {}) {}
 
-export const AwardLive = Award.toLayer(
+export class AskSlip extends Domain.Command("AskSlip", {
+  input: { id: Schema.String, from: Schema.String, amount: Amount },
+  events: [SlipAsked],
+  rejects: [SlipRefused],
+}) {}
+export class RaiseSlip extends Domain.Command("RaiseSlip", {
+  input: { id: Schema.String, amount: Amount },
+  events: [SlipRaised],
+  rejects: [SlipRefused],
+}) {}
+export class PaySlip extends Domain.Command("PaySlip", {
+  input: { id: Schema.String },
+  events: [SlipPaid],
+  rejects: [SlipRefused],
+}) {}
+export class VoidSlip extends Domain.Command("VoidSlip", {
+  input: { id: Schema.String },
+  events: [SlipVoided],
+  rejects: [SlipRefused],
+}) {}
+
+/** Something asked of a till, until it is paid or voided. What it asks can be raised meanwhile. */
+export class Slip extends Domain.Aggregate("Slip", {
+  id: Schema.String,
+  state: Schema.Union([
+    Schema.TaggedStruct("New", {}),
+    Schema.TaggedStruct("Asked", { from: Schema.String, amount: Schema.Int }),
+    Schema.TaggedStruct("Paid", { amount: Schema.Int }),
+    Schema.TaggedStruct("Void", {}),
+  ]),
+  initial: { _tag: "New" },
+  commands: [AskSlip, RaiseSlip, PaySlip, VoidSlip],
+  keyOf: (cmd) => cmd.id,
+  decide: {
+    AskSlip: (slip, cmd) =>
+      slip._tag === "New"
+        ? [new SlipAsked({ from: cmd.from, amount: cmd.amount })]
+        : new SlipRefused(),
+    RaiseSlip: (slip, cmd) =>
+      slip._tag === "Asked" ? [new SlipRaised({ amount: cmd.amount })] : new SlipRefused(),
+    PaySlip: (slip) => (slip._tag === "Asked" ? [new SlipPaid({})] : new SlipRefused()),
+    VoidSlip: (slip) => (slip._tag === "Asked" ? [new SlipVoided({})] : new SlipRefused()),
+  },
+  evolve: {
+    SlipAsked: (_, event) => ({ _tag: "Asked" as const, from: event.from, amount: event.amount }),
+    SlipRaised: (slip, event) =>
+      slip._tag === "Asked" ? { ...slip, amount: slip.amount + event.amount } : slip,
+    SlipPaid: (slip) =>
+      slip._tag === "Asked" ? { _tag: "Paid" as const, amount: slip.amount } : slip,
+    SlipVoided: () => ({ _tag: "Void" as const }),
+  },
+}) {}
+
+/** Runs one slip: draws what it asked for, and pays it or voids it. */
+export class SlipRun extends Domain.Saga("SlipRun", {
+  key: Schema.String,
+  input: { slip: Schema.String, from: Schema.String, amount: Amount },
+}) {}
+
+export const SlipRunLive = SlipRun.toLayer(
   Effect.gen(function* () {
-    const scores = yield* Score;
-    return Effect.fn(function* ({ source }) {
-      yield* scores.send(new AddOne({ id: source.id }));
+    const tills = yield* Till;
+    const slips = yield* Slip;
+    return Effect.fn(function* ({ slip, from, amount }) {
+      const drew = yield* Activity.make({
+        name: "draw",
+        success: Schema.Boolean,
+        execute: tills.send(new DrawTill({ id: from, amount })).pipe(
+          Effect.map(() => true),
+          Effect.catchTag("TillShort", () => Effect.succeed(false)),
+        ),
+      });
+      yield* Activity.make({
+        name: "record",
+        execute: (drew
+          ? slips.send(new PaySlip({ id: slip }))
+          : slips.send(new VoidSlip({ id: slip }))
+        ).pipe(
+          Effect.asVoid,
+          Effect.catchTag("SlipRefused", () => Effect.void),
+        ),
+      });
     });
   }),
 );
 
-/** Whenever a round opens, double its score. */
-export class Bonus extends Domain.Policy("Bonus", { from: Round, on: [RoundOpened] }) {}
+export class SlipRunner extends Domain.Policy("SlipRunner", { from: Slip, on: [SlipAsked] }) {}
 
-export const BonusLive = Bonus.toLayer(
+export const SlipRunnerLive = SlipRunner.toLayer(
   Effect.gen(function* () {
-    const scores = yield* Score;
-    return Effect.fn(function* ({ source }) {
-      yield* scores.send(new Double({ id: source.id }));
+    const runs = yield* SlipRun;
+    return Effect.fn(function* ({ source, event }) {
+      yield* runs.start(source, { slip: source.id, from: event.from, amount: event.amount });
     });
   }),
 );
 
-/**
- * Two policies react to the same event and write the same score. Award is
- * listed first, so a reader expects a point, then the bonus: two points. The
- * kernel promises no such order.
- */
 export class Tally extends Domain.Model("Tally", {
-  aggregates: [Round, Score],
-  policies: [Award, Bonus],
+  aggregates: [Till, Slip],
+  policies: [SlipRunner],
+  sagas: [SlipRun],
   invariants: {
-    AnOpenRoundScoresTwo: (tally) => tally.Score.every((score) => score.state.points === 2),
+    PaidIsWhatWasDrawn: (m) =>
+      total(m.Slip.map((each) => (each.state._tag === "Paid" ? each.state.amount : 0))) ===
+      total(
+        m.Till.flatMap((each) =>
+          each.events.flatMap((event) => (event._tag === "TillDrawn" ? [event.amount] : [])),
+        ),
+      ),
   },
 }) {}
 
+/** Callers fund tills and ask slips: nothing but its run touches a slip once it is asked. */
 export class TallyApi extends Domain.Api("TallyApi", {
   model: Tally,
-  commands: ["OpenRound"],
+  commands: ["FundTill", "AskSlip"],
   views: [],
   streams: [],
   queries: [],
 }) {}
+
+/** Callers can also raise what a slip asks, between the draw and the payment. */
+export class RaisingApi extends Domain.Api("RaisingApi", {
+  model: Tally,
+  commands: ["FundTill", "AskSlip", "RaiseSlip"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+export const Live = Layer.mergeAll(SlipRunLive, SlipRunnerLive);
