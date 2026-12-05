@@ -247,6 +247,9 @@ pub struct CommandRequest {
     pub fields: BTreeMap<String, Vec<serde_json::Value>>,
     /// What its schema says its input is.
     pub input: Option<Type>,
+    /// The rejections it declares it can be refused with, each by its class's name: none
+    /// said where the request does not say.
+    pub rejects: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -311,6 +314,8 @@ pub struct Command {
     pub class: Sym,
     pub tag: Sym,
     pub input: Option<Type>,
+    /// The rejections it can be refused with: any the model declares, where it was not said.
+    pub rejects: Option<Vec<Sym>>,
     pub caller: bool,
     pub fields: Vec<(Sym, Vec<Value>)>,
 }
@@ -474,6 +479,12 @@ fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Resu
         class,
         tag: declared.tag,
         input: command.input.clone(),
+        rejects: command.rejects.as_ref().map(|rejects| {
+            rejects
+                .iter()
+                .filter_map(|name| program.names.find(name))
+                .collect()
+        }),
         caller: command.caller,
         fields: command
             .fields

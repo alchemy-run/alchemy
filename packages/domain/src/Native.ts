@@ -355,6 +355,7 @@ interface Keyed {
 interface Named {
   readonly name: string;
   readonly tag: string;
+  readonly rejects?: ReadonlyArray<{ readonly name: string }>;
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
@@ -516,6 +517,8 @@ export const request = (model: Model.Any, options: Options) => {
   const commandOf = (command: Named) => ({
     name: command.name,
     caller: callers.has(command.tag),
+    // What a reaction that sends it can be refused with: a proof follows each.
+    ...(command.rejects === undefined ? {} : { rejects: command.rejects.map((one) => one.name) }),
     input: {
       t: "struct" as const,
       fields: Object.fromEntries(

@@ -23,6 +23,8 @@ use std::sync::Arc;
 enum No {
     Unproved,
     Rejected,
+    /// A command a reaction sent was refused, with a rejection of this class.
+    Refused(Sym),
 }
 type P<T> = Result<T, No>;
 
@@ -46,6 +48,24 @@ enum S {
     Modify(Vec<Focus>, Box<S>),
     /// A list only part of which is known: the model's instances, or what one recorded.
     List(Arc<SList>),
+    /// Something a reaction does, not yet done, and a step given to `pipe`.
+    Eff(Arc<SEff>),
+    Op(Arc<SOp>),
+}
+
+/// What a reaction does, with what it is given standing for any value.
+enum SEff {
+    Send(Sym, S),
+    Piped(S, Vec<S>),
+}
+
+/// A step an effect is piped through.
+enum SOp {
+    Map(S),
+    FlatMap(S),
+    As(S),
+    CatchTag(Vec<String>, S),
+    CatchAll(S),
 }
 
 /// A list a rule of the model is given. A step touches one instance: that one is known,
@@ -148,6 +168,9 @@ struct Run<'m> {
     more: bool,
     /// Leave `<=` between two known numbers as a comparison, and do not work it out.
     spell: bool,
+    /// A reaction is being run: each command it sends, in order, with the aggregate it went
+    /// to. `None` where nothing may send.
+    sends: Option<Vec<(Sym, S)>>,
     /// What is taken of the parts of lists that are not known: each by what it is of, and
     /// the name the solver knows it by.
     unknown: Vec<(String, String)>,
@@ -331,9 +354,14 @@ impl<'m> Run<'m> {
             S::Bool(term) => Truth::Term(term.clone()),
             S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
-            S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::List(_) => {
-                Truth::Known(true)
-            }
+            S::Obj(_)
+            | S::Arr(_)
+            | S::Fn(..)
+            | S::Effect(..)
+            | S::Modify(..)
+            | S::List(_)
+            | S::Eff(_)
+            | S::Op(_) => Truth::Known(true),
         }
     }
 
@@ -369,7 +397,7 @@ impl<'m> Run<'m> {
             // Something made is never nothing, a text, a number or a truth. Whether it is another
             // thing made is whether they are one and the same, which is not followed.
             (
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..),
+                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
                 S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
                 | S::Bool(_)
                 | S::Num(..)
@@ -380,10 +408,30 @@ impl<'m> Run<'m> {
                 | S::Bool(_)
                 | S::Num(..)
                 | S::Str(_),
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..),
+                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
             ) => S::Val(Value::Bool(false)),
-            (S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::List(_), _)
-            | (_, S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::List(_)) => {
+            (
+                S::Obj(_)
+                | S::Arr(_)
+                | S::Fn(..)
+                | S::Effect(..)
+                | S::Modify(..)
+                | S::List(_)
+                | S::Eff(_)
+                | S::Op(_),
+                _,
+            )
+            | (
+                _,
+                S::Obj(_)
+                | S::Arr(_)
+                | S::Fn(..)
+                | S::Effect(..)
+                | S::Modify(..)
+                | S::List(_)
+                | S::Eff(_)
+                | S::Op(_),
+            ) => {
                 return Err(No::Unproved);
             }
             (S::Num(..), S::Num(..))
@@ -594,6 +642,48 @@ impl<'m> Run<'m> {
                         self.apply(&closure.function, &scope, args)
                     }
                     Value::Lib(inner) => match &**inner {
+                        // `client.send(command)`: sent where a reaction is run.
+                        Lib::Send(aggregate) => {
+                            let command = args.into_iter().next().ok_or(No::Unproved)?;
+                            Ok(S::Eff(Arc::new(SEff::Send(*aggregate, command))))
+                        }
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Effect"
+                                && matches!(
+                                    self.program.names.text(*member),
+                                    "map"
+                                        | "flatMap"
+                                        | "andThen"
+                                        | "as"
+                                        | "catchTag"
+                                        | "catch"
+                                        | "catchAll"
+                                        | "orElse"
+                                ) =>
+                        {
+                            let mut args = args.into_iter();
+                            let first = args.next().ok_or(No::Unproved)?;
+                            Ok(S::Op(Arc::new(match self.program.names.text(*member) {
+                                "map" => SOp::Map(first),
+                                "flatMap" | "andThen" => SOp::FlatMap(first),
+                                "as" => SOp::As(first),
+                                "catchTag" => {
+                                    let tags = match &first {
+                                        S::Val(Value::Str(tag)) => vec![tag.to_string()],
+                                        S::Val(Value::Arr(tags)) => tags
+                                            .iter()
+                                            .filter_map(|tag| match tag {
+                                                Value::Str(tag) => Some(tag.to_string()),
+                                                _ => None,
+                                            })
+                                            .collect(),
+                                        _ => return Err(No::Unproved),
+                                    };
+                                    SOp::CatchTag(tags, args.next().ok_or(No::Unproved)?)
+                                }
+                                _ => SOp::CatchAll(first),
+                            })))
+                        }
                         Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
                             match &**of {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
@@ -686,6 +776,13 @@ impl<'m> Run<'m> {
         let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
         match effect {
             S::Effect(function, scope, args) => self.apply(&function, &scope, args),
+            S::Eff(effect) => self.effect(&effect),
+            S::Val(Value::Lib(inner))
+                if matches!(&*inner, Lib::Member(module, member)
+                    if program.names.text(*module) == "Effect" && program.names.text(*member) == "void") =>
+            {
+                Ok(S::Val(Value::Undef))
+            }
             S::Obj(obj) if rejects(obj.class) => Err(No::Rejected),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => Err(No::Rejected),
             S::Val(Value::Lib(inner)) => match &*inner {
@@ -734,6 +831,202 @@ impl<'m> Run<'m> {
             },
             value => Ok(value),
         }
+    }
+
+    /// Do what a reaction does. A command it sends is taken or refused: which is not known
+    /// here, since anything can land before it does, so each is a way of its own, refused
+    /// with any rejection the model declares.
+    fn effect(&mut self, effect: &SEff) -> P<S> {
+        let program = self.program;
+        match effect {
+            SEff::Send(aggregate, command) => {
+                let Some(sends) = self.sends.as_mut() else {
+                    return Err(No::Unproved);
+                };
+                sends.push((*aggregate, command.clone()));
+                let mut rejections: Vec<Sym> = program
+                    .module
+                    .classes
+                    .iter()
+                    .filter(|(_, declared)| declared.kind == Kind::Rejection)
+                    .map(|(class, _)| *class)
+                    .collect();
+                rejections.sort();
+                // What the command says it can be refused with, where it says.
+                let class = match command {
+                    S::Obj(obj) => obj.class,
+                    S::Val(Value::Obj(obj)) => obj.class,
+                    _ => None,
+                };
+                let declared = self
+                    .model
+                    .aggregates
+                    .iter()
+                    .filter(|one| one.name == *aggregate)
+                    .flat_map(|one| &one.commands)
+                    .find(|one| Some(one.class) == class)
+                    .and_then(|one| one.rejects.clone());
+                if let Some(declared) = declared {
+                    rejections.retain(|one| declared.contains(one));
+                }
+                match self.choose(rejections.len() as u32 + 1) as usize {
+                    0 => Ok(S::Val(Value::Undef)),
+                    refused => Err(No::Refused(rejections[refused - 1])),
+                }
+            }
+            SEff::Piped(base, steps) => {
+                let mut result = self.perform(base.clone());
+                for step in steps {
+                    if matches!(result, Err(No::Unproved)) {
+                        return result;
+                    }
+                    // A step named and not called: `Effect.asVoid`.
+                    let named = match step {
+                        S::Val(Value::Lib(inner)) => match &**inner {
+                            Lib::Member(_, member) => Some(program.names.text(*member)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let after = |run: &mut Self, made: S| match made {
+                        effect @ (S::Eff(_) | S::Effect(..) | S::Val(Value::Lib(_))) => run.perform(effect),
+                        value => Ok(value),
+                    };
+                    result = match (step, named, result) {
+                        (_, Some("asVoid"), Ok(_)) => Ok(S::Val(Value::Undef)),
+                        (_, Some("orDie"), result) => result,
+                        (_, Some("ignore"), Ok(_) | Err(No::Refused(_) | No::Rejected)) => {
+                            Ok(S::Val(Value::Undef))
+                        }
+                        (_, Some(_), _) => return Err(No::Unproved),
+                        (S::Op(op), _, result) => match (&**op, result) {
+                            (SOp::Map(function), Ok(value)) => self.call(function, vec![value], 0),
+                            (SOp::FlatMap(function), Ok(value)) => match function {
+                                S::Fn(..) | S::Val(Value::Fn(_)) => {
+                                    let made = self.call(function, vec![value], 0)?;
+                                    after(self, made)
+                                }
+                                effect => after(self, effect.clone()),
+                            },
+                            (SOp::As(value), Ok(_)) => Ok(value.clone()),
+                            (SOp::CatchTag(tags, handler), Err(No::Refused(class))) => {
+                                let tag = program
+                                    .module
+                                    .classes
+                                    .get(&class)
+                                    .map(|declared| program.names.text(declared.tag));
+                                if tag.is_some_and(|tag| tags.iter().any(|one| one == tag)) {
+                                    let made =
+                                        self.call(handler, vec![S::Val(program.make(class, None))], 0)?;
+                                    after(self, made)
+                                } else {
+                                    Err(No::Refused(class))
+                                }
+                            }
+                            (SOp::CatchAll(handler), Err(No::Refused(class))) => {
+                                let made = self.call(handler, vec![S::Val(program.make(class, None))], 0)?;
+                                after(self, made)
+                            }
+                            (_, other) => other,
+                        },
+                        _ => return Err(No::Unproved),
+                    };
+                }
+                result
+            }
+        }
+    }
+
+    /// One command landing on one instance: the state before, the state after and what was
+    /// recorded. `None` where it was refused or recorded nothing. `existed` says whether the
+    /// instance had recorded anything: one that had not starts where every instance starts.
+    fn landing(&mut self, aggregate: &Aggregate, sent: &S, existed: bool) -> P<Option<(S, S, Vec<S>)>> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate.name)
+            .ok_or(No::Unproved)?;
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let before = if existed {
+            let state = self.any(state_type, "state", trusted)?;
+            if trusted {
+                for at in self.given.assumed.clone() {
+                    if model.checks[at].of != aggregate.name {
+                        continue;
+                    }
+                    let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
+                    match self.truth(&held) {
+                        Truth::Known(true) => {}
+                        Truth::Known(false) => return Ok(None),
+                        Truth::Term(term) => self.path.push(term),
+                    }
+                }
+            }
+            state
+        } else {
+            S::Val(aggregate.initial.clone())
+        };
+        let tag = match self.member(sent, program.tag)? {
+            S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+            _ => return Err(No::Unproved),
+        };
+        let Some(decide) = aggregate.decide.get(tag) else {
+            return Ok(None);
+        };
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = |key: &str| {
+            S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+            }))
+        };
+        // Deciding sends nothing: a reaction's sends are not what is being run here.
+        let sends = self.sends.take();
+        let decided = self.call(
+            &S::Val(decide.clone()),
+            vec![before.clone(), sent.clone(), clock("now")],
+            0,
+        );
+        let decided = match decided {
+            Ok(effect @ (S::Effect(..) | S::Val(Value::Lib(_)))) => self.perform(effect),
+            other => other,
+        };
+        self.sends = sends;
+        let decided = match decided {
+            Err(No::Rejected) => return Ok(None),
+            made => made?,
+        };
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let events: Vec<S> = match &decided {
+            S::Arr(events) => events.to_vec(),
+            S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
+            S::Obj(obj) if rejects(obj.class) => return Ok(None),
+            S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(None),
+            _ => return Err(No::Unproved),
+        };
+        if events.is_empty() {
+            return Ok(None);
+        }
+        let mut after = before.clone();
+        for event in &events {
+            let tag = match self.member(event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            if let Some(evolve) = aggregate.evolve.get(tag) {
+                after = self.call(
+                    &S::Val(evolve.clone()),
+                    vec![after, event.clone(), clock("at")],
+                    0,
+                )?;
+            }
+        }
+        Ok(Some((before, after, events)))
     }
 
     fn block(&mut self, statements: &[Stmt], scope: &mut Scope) -> P<Flow> {
@@ -875,6 +1168,9 @@ impl<'m> Run<'m> {
                     }
                     if let S::List(list) = &object {
                         return self.listed(&list.clone(), *name, values, *line);
+                    }
+                    if matches!(object, S::Eff(_)) && self.program.names.text(*name) == "pipe" {
+                        return Ok(S::Eff(Arc::new(SEff::Piped(object, values))));
                     }
                     let callee = self.member(&object, *name)?;
                     return self.call(&callee, values, *line);
@@ -2225,6 +2521,305 @@ impl Run<'_> {
     }
 }
 
+/// The rules of one state that hold wherever nothing is left to react, though a command can
+/// leave an instance without them: each by its place among the model's checks.
+///
+/// Such a rule holds once a policy has had its say. It is shown in two parts. Every command
+/// that takes an instance from where the rule holds to where it does not records an event
+/// the policy reacts to, so a reaction is waiting for as long as the rule is broken. And on
+/// every way through the policy's handler, whatever was taken and whatever was refused, the
+/// last command it sends that instance leaves the rule holding, of any state the instance is
+/// in by then: anything can land before it. A rule broken has a reaction waiting, and where
+/// none waits, the rule holds.
+fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, skip: &[bool]) -> Vec<usize> {
+    let program = &model.program;
+    let given = Given {
+        provable: provable.to_vec(),
+        assumed: assumed.to_vec(),
+        related: Vec::new(),
+        focus: 0,
+        solver: solver.to_string(),
+    };
+    let mut proved = Vec::new();
+    for (at, check) in model.checks.iter().enumerate() {
+        if skip[at] || check.lifted.is_none() || check.transition || check.helper {
+            continue;
+        }
+        let Some(aggregate) = model.aggregates.iter().find(|one| one.name == check.of) else {
+            continue;
+        };
+        // Something else that changes its instances is not a command, and is not followed here.
+        let other = model
+            .decisions
+            .iter()
+            .any(|one| one.reads.iter().any(|(_, of)| *of == check.of))
+            || model.rewrites.iter().any(|one| one.of == check.of)
+            || model.unread_rewrites.contains(&check.of)
+            || model.compactions.iter().any(|(of, _)| *of == check.of);
+        if other {
+            continue;
+        }
+        for policy in &model.policies {
+            if policy.from != check.of || matches!(policy.handler, Value::Undef) {
+                continue;
+            }
+            let mut queries = Vec::new();
+            // A command that leaves the rule broken records something the policy reacts to.
+            let mut ran = true;
+            for command in &aggregate.commands {
+                for existed in [true, false] {
+                    ran &= ways(model, &given, &mut queries, |run, queries| {
+                        let Some(input) = &command.input else {
+                            return Err(No::Unproved);
+                        };
+                        let sent = run.any(input, "command", true)?;
+                        let sent = run.construct(command.class, Some(sent))?;
+                        let Some((before, after, events)) = run.landing(aggregate, &sent, existed)? else {
+                            return Ok(());
+                        };
+                        // It is a command that finds the rule holding that has to answer for it.
+                        if existed {
+                            let held = run.held(&check.rule, vec![before])?;
+                            match run.truth(&held) {
+                                Truth::Known(true) => {}
+                                Truth::Known(false) => return Ok(()),
+                                Truth::Term(term) => run.path.push(term),
+                            }
+                        }
+                        let reacted = events.iter().any(|event| {
+                            let class = match event {
+                                S::Obj(obj) => obj.class,
+                                S::Val(Value::Obj(obj)) => obj.class,
+                                _ => None,
+                            };
+                            class.is_some_and(|class| policy.on.contains(&class))
+                        });
+                        if !reacted {
+                            let held = run.held(&check.rule, vec![after])?;
+                            let held = run.truth(&held);
+                            run.ask(0, held, queries);
+                        }
+                        Ok(())
+                    })
+                    .is_ok();
+                }
+            }
+            // The last command the policy sends the instance leaves the rule holding.
+            for class in &policy.on {
+                let Some((_, _, event)) = aggregate.events.iter().find(|(of, ..)| of == class) else {
+                    ran = false;
+                    continue;
+                };
+                ran &= ways(model, &given, &mut queries, |run, queries| {
+                    let names = &program.names;
+                    let id = run.name("source.id");
+                    run.declared.push(format!("(declare-const {id} String)"));
+                    let source = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("aggregate"), S::Val(Value::str(names.text(check.of)))),
+                            (program.id, S::Str(id.clone())),
+                        ],
+                    }));
+                    let recorded = run.any(event, "event", true)?;
+                    let recorded = run.construct(*class, Some(recorded))?;
+                    let trigger = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("source"), source.clone()),
+                            (names.met("key"), source),
+                            (names.met("event"), recorded),
+                        ],
+                    }));
+                    run.sends = Some(Vec::new());
+                    let made = run.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
+                    match run.perform(made) {
+                        // However it ended, it has ended: what it sent last is what stands.
+                        Ok(_) | Err(No::Refused(_) | No::Rejected) => {}
+                        Err(No::Unproved) => return Err(No::Unproved),
+                    }
+                    let sends = run.sends.take().unwrap_or_default();
+                    let mut last = None;
+                    for (to, command) in sends.iter().rev() {
+                        if *to != check.of {
+                            continue;
+                        }
+                        let key = run.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
+                        if matches!(&key, S::Str(term) if *term == id) {
+                            last = Some(command.clone());
+                            break;
+                        }
+                    }
+                    let Some(command) = last else {
+                        // It ends without a word to the instance: the rule is left as it was.
+                        run.ask(0, Truth::Known(false), queries);
+                        return Ok(());
+                    };
+                    // Whatever state the instance is in when it lands: taken, the state after
+                    // keeps the rule, and refused or changing nothing, the state it found does.
+                    let tag = match run.member(&command, program.tag)? {
+                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                        _ => return Err(No::Unproved),
+                    };
+                    if !aggregate.decide.fields.iter().any(|(name, _)| *name == tag) {
+                        return Err(No::Unproved);
+                    }
+                    // Refused, or nothing recorded, is asked below: of any state it is refused in.
+                    if let Some((_, after, _)) = run.landing(aggregate, &command, true)? {
+                        let held = run.held(&check.rule, vec![after])?;
+                        let held = run.truth(&held);
+                        run.ask(0, held, queries);
+                    }
+                    Ok(())
+                })
+                .is_ok();
+                // Where the last command is refused the state stays as it was found: the rule
+                // has to hold of every state the command is refused in.
+                ran &= ways(model, &given, &mut queries, |run, queries| {
+                    let names = &program.names;
+                    let id = run.name("source.id");
+                    run.declared.push(format!("(declare-const {id} String)"));
+                    let source = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("aggregate"), S::Val(Value::str(names.text(check.of)))),
+                            (program.id, S::Str(id.clone())),
+                        ],
+                    }));
+                    let recorded = run.any(event, "event", true)?;
+                    let recorded = run.construct(*class, Some(recorded))?;
+                    let trigger = S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("source"), source.clone()),
+                            (names.met("key"), source),
+                            (names.met("event"), recorded),
+                        ],
+                    }));
+                    run.sends = Some(Vec::new());
+                    let made = run.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
+                    match run.perform(made) {
+                        Ok(_) | Err(No::Refused(_) | No::Rejected) => {}
+                        Err(No::Unproved) => return Err(No::Unproved),
+                    }
+                    let sends = run.sends.take().unwrap_or_default();
+                    let mut last = None;
+                    for (to, command) in sends.iter().rev() {
+                        if *to != check.of {
+                            continue;
+                        }
+                        let key = run.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
+                        if matches!(&key, S::Str(term) if *term == id) {
+                            last = Some(command.clone());
+                            break;
+                        }
+                    }
+                    let Some(command) = last else { return Ok(()) };
+                    run.refused(aggregate, &command, &check.rule, queries)
+                })
+                .is_ok();
+            }
+            if !ran {
+                note(&format!(
+                    "{}: {} is not run on names for values",
+                    check.name,
+                    program.names.text(policy.name)
+                ));
+                continue;
+            }
+            let answered = answers(solver, &queries);
+            if let Some(answered) = &answered {
+                for (query, no) in queries.iter().zip(answered) {
+                    if !*no {
+                        note(&format!(
+                            "{} is not settled by {}:\n{}",
+                            check.name,
+                            program.names.text(policy.name),
+                            query.text
+                        ));
+                    }
+                }
+            }
+            if answered.is_some_and(|answered| answered.iter().all(|no| *no)) {
+                proved.push(at);
+                break;
+            }
+        }
+    }
+    proved
+}
+
+impl Run<'_> {
+    /// A command landing on any state it is refused in, or records nothing in: the state is
+    /// left as it was, and a rule is asked of it.
+    fn refused(&mut self, aggregate: &Aggregate, sent: &S, rule: &Value, queries: &mut Vec<Query>) -> P<()> {
+        let program = self.program;
+        let model = self.model;
+        let names = &program.names;
+        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let place = model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate.name)
+            .ok_or(No::Unproved)?;
+        let trusted = self.given.provable.get(place).copied().unwrap_or(false);
+        let before = self.any(state_type, "state", trusted)?;
+        if trusted {
+            for at in self.given.assumed.clone() {
+                if model.checks[at].of != aggregate.name {
+                    continue;
+                }
+                let held = self.held(&model.checks[at].rule, vec![before.clone()])?;
+                match self.truth(&held) {
+                    Truth::Known(true) => {}
+                    Truth::Known(false) => return Ok(()),
+                    Truth::Term(term) => self.path.push(term),
+                }
+            }
+        }
+        let tag = match self.member(sent, program.tag)? {
+            S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+            _ => return Err(No::Unproved),
+        };
+        let Some(decide) = aggregate.decide.get(tag) else {
+            return Err(No::Unproved);
+        };
+        let now = self.name("now");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        let clock = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: vec![(names.met("now"), S::Num(now, true))],
+        }));
+        let sends = self.sends.take();
+        let decided = self.call(
+            &S::Val(decide.clone()),
+            vec![before.clone(), sent.clone(), clock],
+            0,
+        );
+        let decided = match decided {
+            Ok(effect @ (S::Effect(..) | S::Val(Value::Lib(_)))) => self.perform(effect),
+            other => other,
+        };
+        self.sends = sends;
+        let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
+        let nothing = match decided {
+            Err(No::Rejected) => true,
+            Err(other) => return Err(other),
+            Ok(S::Arr(events)) => events.is_empty(),
+            Ok(S::Val(Value::Arr(events))) => events.is_empty(),
+            Ok(S::Obj(obj)) if rejects(obj.class) => true,
+            Ok(S::Val(Value::Obj(obj))) if rejects(obj.class) => true,
+            Ok(_) => return Err(No::Unproved),
+        };
+        if nothing {
+            let held = self.held(rule, vec![before])?;
+            let held = self.truth(&held);
+            self.ask(0, held, queries);
+        }
+        Ok(())
+    }
+}
+
 /// The place of something tried of each instance alone, among what the solver is asked.
 fn alone_of(at: usize) -> usize {
     usize::MAX / 16 + at
@@ -3340,6 +3935,7 @@ fn every(
         given: given.clone(),
         more: false,
         spell: false,
+        sends: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -3353,6 +3949,7 @@ fn every(
         run.contexts.clear();
         run.unknown.clear();
         run.mapped.clear();
+        run.sends = None;
         way(&mut run, queries)?;
         taken += 1;
         // The next way: the last choice with another to make takes it.
@@ -3483,6 +4080,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         given: Given::default(),
         more: false,
         spell: false,
+        sends: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -3761,6 +4359,9 @@ pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>, Vec<usize>)
     let each = kept_each(model, &provable, &assumed, solver, &whole);
     whole.extend(each);
     for at in held {
+        proved[at] = true;
+    }
+    for at in settled(model, &provable, &assumed, solver, &proved) {
         proved[at] = true;
     }
     for decision in &model.decisions {

@@ -10,6 +10,7 @@ import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
 import { Careless, CarelessApi, Club, ClubApi, Vague, VagueApi } from "./fixtures/Club.model.ts";
+import { Errands, ErrandsApi, Stalled, StalledApi } from "./fixtures/Errands.model.ts";
 import { Fleet, FleetApi } from "./fixtures/Fleet.model.ts";
 import { Pantry, PantryApi } from "./fixtures/Jar.model.ts";
 import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
@@ -1056,6 +1057,32 @@ it.effect(
       expect(read.unread).toEqual([
         "what rewrites and compacts Coffer is not run in a search: a view or a projection is built from its events",
       ]);
+    }),
+  60_000,
+);
+
+it.effect(
+  "a rule a command breaks is proved where a policy always has the last word",
+  () =>
+    Effect.gen(function* () {
+      const errands = (model: Model.Any, api: Api.Any, searched: boolean) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Errands.model.ts", import.meta.url),
+          apis: [api],
+          depth: 2,
+          scope: { ids: ["a"], numbers: [1] },
+          // With no walks nothing is searched: what stands is what the proof alone says.
+          ...(searched ? {} : { engine: "walk" as const, walks: { count: 0 } }),
+        }).pipe(Effect.map(standings));
+      // Asking an errand leaves it asked, and a runner is waiting for as long as it is. On
+      // every way through the runner, whatever it was refused, the last command it sends
+      // the errand leaves it done or dropped, whatever a caller did to it meanwhile.
+      expect(yield* errands(Errands, ErrandsApi, false)).toEqual({ NoErrandLeftAsked: "proved" });
+      expect(yield* errands(Errands, ErrandsApi, true)).toEqual({ NoErrandLeftAsked: "proved" });
+      // A policy that says nothing to an errand whose shelf was short has one way through
+      // that leaves the errand asked: no proof is had, and a search finds it.
+      expect(yield* errands(Stalled, StalledApi, false)).toEqual({ NoErrandLeftAsked: "checked" });
+      expect(yield* errands(Stalled, StalledApi, true)).toEqual({ NoErrandLeftAsked: "broken" });
     }),
   60_000,
 );
