@@ -1,8 +1,10 @@
+import { HostRole, hostRoleCredentials } from "@alchemy.run/aws/AWSBindings";
 import * as EC2 from "@alchemy.run/aws/EC2";
 import * as ECS from "@alchemy.run/aws/ECS";
 import * as SecretsManager from "@alchemy.run/aws/SecretsManager";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { GATEWAY_PORT, RUNNER_PORT } from "../internal/Gateway.ts";
@@ -196,8 +198,10 @@ const runnerSecret = Effect.fn(function* (
  *
  * @primitive
  */
-export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) =>
-  makePoolLayer({
+export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) => {
+  // The service the runners are tasks of, once the pool has declared it.
+  let service: ECS.Service | undefined;
+  return makePoolLayer({
     label: "ClusterAWS.EcsPool",
     id,
     settings: options,
@@ -238,7 +242,7 @@ export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) 
           `${id}SecretEnv`,
           secrets.pipe(Output.map((s) => s[SECRET_ENV])),
         );
-        yield* ECS.Service(`${id}Pool`, {
+        service = yield* ECS.Service(`${id}Pool`, {
           cluster,
           context: program.pipe(Output.map((p) => p.dir)) as unknown as string,
           // Other runners reach the runner port; the load balancer, the gateway.
@@ -275,4 +279,15 @@ export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) 
           },
         });
       }),
+    hostServices: {
+      // A binding of a class the pool hosts grants the tasks' own role.
+      deploy: Effect.sync(() =>
+        service === undefined
+          ? (Context.empty() as Context.Context<never>)
+          : (Context.make(HostRole, service) as Context.Context<never>),
+      ),
+      // A runner signs as its task role, read from the container's credentials endpoint.
+      runner: hostRoleCredentials(),
+    },
   });
+};

@@ -68,6 +68,7 @@ import {
   RunnerHost,
   SOCKET_HEADER,
 } from "./Host.ts";
+import { PoolHost } from "./internal/PoolHostService.ts";
 import type { PoolLayer } from "./Pool.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -832,8 +833,16 @@ export const layerObjectHost = <PoolReq>(
         });
       });
 
-      // The entity's own services, once its Construction has run.
+      // The entity's own services, once its Construction has run, and the
+      // pool it runs on.
       let constructed: Context.Context<never> | undefined;
+      let pool: PoolHost["Service"] | undefined;
+      /** What a Layer built for the objects is built with: the entity's, and the platform's. */
+      const hostServices = Effect.gen(function* () {
+        if (constructed === undefined) return undefined;
+        const platform = pool?.services === undefined ? Context.empty() : yield* pool.services;
+        return Context.merge(platform, constructed) as Context.Context<never>;
+      });
       const Objects = (Entity as any)()(
         objects,
         {
@@ -855,6 +864,7 @@ export const layerObjectHost = <PoolReq>(
             services = Context.add(services, RuntimeContext, runtime.value);
           if (Option.isSome(self)) services = Context.add(services, entrypointTag, self.value);
           constructed = services;
+          pool = Option.getOrUndefined(yield* Effect.serviceOption(PoolHost));
           return instance;
         }).pipe(Effect.provide(options.pool)),
       );
@@ -907,7 +917,10 @@ export const layerObjectHost = <PoolReq>(
               }),
             lookup: self,
             // A runner: the entity's own services, and what it builds is what it hosts.
-            elsewhere: { services: constructed, provides: (built) => Effect.succeed(built) },
+            elsewhere: {
+              services: yield* hostServices,
+              provides: (built) => Effect.succeed(built),
+            },
           },
           {
             joined: Deferred.await(joined),
@@ -919,6 +932,7 @@ export const layerObjectHost = <PoolReq>(
 
       // A caller: deploy the entity, and reach it through the gateway.
       const self = remote((yield* Objects) as EntityNamespace<ObjectRpcs>);
+      const deployed = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* hostServices;
       // What the entity's Layers provide, kept in this caller's environment.
       const caller = yield* CurrentRuntimeContext;
       const key = `CLUSTER_OBJECTS_${name.replaceAll(/[^A-Za-z0-9]/g, "_")}`;
@@ -936,7 +950,7 @@ export const layerObjectHost = <PoolReq>(
                   ),
               }
             : {
-                services: constructed,
+                services: deployed,
                 provides: (built) =>
                   Effect.gen(function* () {
                     for (const each of built) recorded.add(each);

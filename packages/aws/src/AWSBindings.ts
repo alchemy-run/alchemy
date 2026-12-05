@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import * as DistilledCredentials from "@distilled.cloud/aws/Credentials";
 import { fromWebToken, type ResolvedCredentials } from "@distilled.cloud/aws/Credentials";
 import * as Endpoint from "@distilled.cloud/aws/Endpoint";
+import * as DistilledRegion from "@distilled.cloud/aws/Region";
 import { Region, type RegionName } from "@distilled.cloud/aws/Region";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
@@ -15,6 +17,7 @@ import {
   OidcTokenError,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -233,6 +236,23 @@ type BindTarget = {
   bind: (...args: unknown[]) => (data: unknown) => Effect.Effect<void>;
 };
 
+/**
+ * The AWS resource a host's code runs on, when the host is not itself an
+ * AWS resource: an Effect Cluster entity on an ECS pool runs in the pool's
+ * tasks. Whoever runs the host provides it, and a binding's statements are
+ * attached to that resource's role, so the host signs as the role it
+ * already runs as and no key is created for it.
+ */
+export class HostRole extends Context.Service<HostRole, ResourceLike>()("AWS.HostRole") {}
+
+/**
+ * What a host that runs on a {@link HostRole} signs with, where its own
+ * runtime provides no AWS credentials: the role's, read from the
+ * container's credentials endpoint, in the region the container runs in.
+ */
+export const hostRoleCredentials = () =>
+  Layer.mergeAll(DistilledCredentials.fromChain(), DistilledRegion.fromEnv());
+
 const toOutput = (value: unknown) => (Output.isOutput(value) ? value : Output.literal(value));
 
 /**
@@ -284,6 +304,23 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
           host,
           ...args,
         )(data);
+      }
+
+      // The host runs on an AWS resource that has a role: grant that role.
+      const runsOn = Option.getOrUndefined(yield* Effect.serviceOption(HostRole));
+      if (runsOn !== undefined) {
+        if (data.policyStatements !== undefined && data.policyStatements.length > 0) {
+          yield* (runsOn as unknown as BindTarget).bind(
+            labelled("Allow", label),
+            host,
+            ...args,
+          )({ policyStatements: data.policyStatements });
+        }
+        const context = yield* CurrentRuntimeContext;
+        for (const [key, value] of Object.entries(data.env ?? {})) {
+          yield* context?.set(key, toOutput(value)) ?? Effect.void;
+        }
+        return;
       }
 
       const id = host.LogicalId;

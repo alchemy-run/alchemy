@@ -103,6 +103,11 @@ describe.skipIf(!!process.env.FAST).sequential(
           const configured = yield* lambda.getFunctionConfiguration({ FunctionName: functionName });
           const variables = Object.keys(configured.Environment?.Variables ?? {});
           expect(variables.filter((name) => name.startsWith("BEDROCK_AGENT_SESSION"))).toEqual([]);
+          // A runner signs as its task role: no user and no key was made for it.
+          const users = yield* iam.listUsers.items({}).pipe(Stream.runCollect);
+          expect(
+            Array.from(users).filter((user) => user.UserName.includes("ClaudeCluster")),
+          ).toEqual([]);
         }),
       ),
       { timeout: 120_000 },

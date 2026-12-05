@@ -16,6 +16,7 @@ import { Random } from "alchemy/Random";
 import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -195,6 +196,16 @@ export const makePoolLayer = <
   /** Where callers reach the gateway, declaring what it needs; before the pool's service. */
   readonly gateway: (name: string, network: Network) => Effect.Effect<Gateway, never, Req>;
   readonly nodes: (nodes: PoolNodes<Network, Gateway>) => Effect.Effect<void, never, Req>;
+  /**
+   * What the platform gives the Layers built for the classes the pool
+   * hosts. `deploy` is read after `nodes` has run: what the runners run as,
+   * so a binding grants that. `runner` is built on a runner: the
+   * platform's own credentials.
+   */
+  readonly hostServices?: {
+    readonly deploy?: Effect.Effect<Context.Context<never>>;
+    readonly runner?: Layer.Layer<any, any>;
+  };
 }): Layer.Layer<PoolHost, never, Database | Stack | Providers | Req | OwnReq> =>
   Layer.effect(
     PoolHost,
@@ -207,9 +218,17 @@ export const makePoolLayer = <
       const hostsSelf = self !== undefined && HOSTED_TYPES.has(self.Type);
       if (globalThis.__ALCHEMY_RUNTIME__) {
         if (hostsSelf) yield* (self as unknown as HostedClass).provideServices(services);
+        const scope = yield* Effect.scope;
+        const runner = options.hostServices?.runner;
         return {
           host: (hosted) => hosted.provideServices(services),
           deployExternal: () => Effect.void,
+          services:
+            runner === undefined
+              ? Effect.succeed(Context.empty() as Context.Context<never>)
+              : (Layer.buildWithScope(runner, scope).pipe(Effect.orDie) as Effect.Effect<
+                  Context.Context<never>
+                >),
         } satisfies PoolHost["Service"];
       }
       const network =
@@ -346,6 +365,8 @@ export const makePoolLayer = <
 
       return {
         host,
+        services:
+          options.hostServices?.deploy ?? Effect.succeed(Context.empty() as Context.Context<never>),
         deployExternal: ({ type, main, handler, program, resource }) =>
           // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- `bind` is typed `any`; what it needs is the providers in `context`
           deploy(
