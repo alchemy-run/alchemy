@@ -7,11 +7,12 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
 import * as management from "@distilled.cloud/convex/management";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import { isActionState, State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import { onDeployment, testName } from "./support.ts";
+import { onDeployment, projectsNamed, testName } from "./support.ts";
 
 const { test } = Test.make({ providers: Convex.providers() });
 const options = {
@@ -38,6 +39,12 @@ const on = (url: string, token: Redacted.Redacted<string>) =>
 const variables = (url: string, token: Redacted.Redacted<string>) =>
   deployments.listEnvironmentVariables({}).pipe(
     on(url, token),
+    Effect.map((result) => result.environmentVariables),
+  );
+
+/** The variables on a deployment, read with the test token. */
+const live = (url: string) =>
+  onDeployment(url, deployments.listEnvironmentVariables({})).pipe(
     Effect.map((result) => result.environmentVariables),
   );
 
@@ -80,6 +87,105 @@ test.provider(
       expect(yield* variables(first.deployment.url, first.key.value)).toEqual({ HAND: "kept" });
 
       yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a move to another deployment leaves that deployment's own variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("env-move");
+      const moved = (target: "A" | "B", env: Record<string, string>) =>
+        Effect.gen(function* () {
+          const project = yield* Convex.Project("App", { name }).pipe(RemovalPolicy.destroy());
+          const a = yield* Convex.Deployment("A", { project, type: "dev" });
+          const b = yield* Convex.Deployment("B", { project, type: "dev" });
+          const keyA = yield* Convex.DeployKey("KeyA", { deployment: a });
+          // The key of the new target is made by the deploy that moves.
+          const key = target === "A" ? keyA : yield* Convex.DeployKey("KeyB", { deployment: b });
+          yield* EnvironmentVariables("Env", {
+            url: target === "A" ? a.url : b.url,
+            token: key.value,
+            env,
+          });
+          return { a, b };
+        });
+
+      const { a, b } = yield* stack.deploy(moved("A", { OLD: "a", KEPT: "1" }));
+      yield* onDeployment(
+        b.url,
+        deployments.updateEnvironmentVariables({ changes: [{ name: "OLD", value: "by hand" }] }),
+      );
+
+      yield* stack.deploy(moved("B", { KEPT: "1" }));
+      expect(yield* live(b.url)).toEqual({ KEPT: "1", OLD: "by hand" });
+      expect(yield* live(a.url)).toEqual({ KEPT: "1", OLD: "a" });
+
+      yield* stack.destroy();
+      expect(yield* projectsNamed(name)).toEqual([]);
+    }),
+  options,
+);
+
+test.provider(
+  "a move to a deployment made by the same deploy leaves the variables it started with",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("env-move-new");
+      const moved = (target: "A" | "B", env: Record<string, string>) =>
+        Effect.gen(function* () {
+          const project = yield* Convex.Project("App", { name }).pipe(RemovalPolicy.destroy());
+          const a = yield* Convex.Deployment("A", { project, type: "dev" });
+          const deployment =
+            target === "A" ? a : yield* Convex.Deployment("B", { project, type: "dev" });
+          const key = yield* Convex.DeployKey(`Key${target}`, { deployment });
+          yield* EnvironmentVariables("Env", { url: deployment.url, token: key.value, env });
+          return deployment;
+        });
+
+      const a = yield* stack.deploy(moved("A", { OLD: "a", KEPT: "1" }));
+      // A new dev deployment starts with the project's defaults.
+      yield* management.updateDefaultEnvironmentVariables({
+        projectId: a.projectId,
+        changes: [{ name: "OLD", deploymentType: "dev", value: "default" }],
+      });
+
+      const b = yield* stack.deploy(moved("B", { KEPT: "1" }));
+      expect(yield* live(b.url)).toEqual({ KEPT: "1", OLD: "default" });
+
+      yield* stack.destroy();
+      expect(yield* projectsNamed(name)).toEqual([]);
+    }),
+  options,
+);
+
+test.provider(
+  "state saved before the target was recorded still removes its variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("env-no-target");
+      const { deployment } = yield* stack.deploy(app(name, { A: "1", B: "2" }));
+
+      yield* Effect.gen(function* () {
+        const state = yield* yield* State;
+        const address = { stack: stack.name, stage: stack.stage, fqn: "Env" };
+        const stored = yield* state.get(address);
+        if (!stored || isActionState(stored) || !("attr" in stored) || !stored.attr) {
+          return yield* Effect.die(new Error("Expected a variables row with attributes"));
+        }
+        const { url: _, ...attr } = stored.attr;
+        yield* state.set({ ...address, value: { ...stored, attr } });
+      }).pipe(Effect.provide(stack.state));
+
+      yield* stack.deploy(app(name, { A: "1" }));
+      expect(yield* live(deployment.url)).toEqual({ A: "1" });
+
+      yield* stack.destroy();
+      expect(yield* projectsNamed(name)).toEqual([]);
     }),
   options,
 );

@@ -1,9 +1,11 @@
 import * as Convex from "@alchemy.run/convex";
 import { team } from "@alchemy.run/convex/Credentials";
+import { ownershipTag } from "@alchemy.run/convex/internal/tags";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as management from "@distilled.cloud/convex/management";
 import { adopt } from "alchemy/AdoptPolicy";
+import * as Provider from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { isActionState, State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
@@ -15,6 +17,19 @@ const options = { tags: ["provider:convex", "provider:convex:project", "live"], 
 
 const App = (props: Convex.ProjectProps) =>
   Convex.Project("App", props).pipe(RemovalPolicy.destroy());
+
+/** A project made outside the stack, deleted when the scope closes. */
+const foreignProject = (name: string) =>
+  Effect.acquireRelease(
+    Effect.gen(function* () {
+      return yield* management.createProject({ teamId: yield* team, projectName: name });
+    }),
+    ({ projectId }) =>
+      management.deleteProject({ projectId }).pipe(
+        Effect.catchTag("ProjectNotFound", () => Effect.void),
+        Effect.orDie,
+      ),
+  );
 
 test.provider(
   "creates a project with no deployments",
@@ -127,6 +142,91 @@ test.provider(
       expect(adopted.projectId).toBe(foreign.projectId);
 
       yield* stack.destroy();
+      expect(yield* projectsNamed(name)).toEqual([]);
+    }),
+  options,
+);
+
+test.provider(
+  "adopt refuses to pick one of two projects with the same name",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("project-twins");
+      const tag = ownershipTag(stack.name, stack.stage, "App");
+      const retag = (projectId: number, tags: string[]) =>
+        management.updateProject({ projectId, tags });
+      const refused = Effect.gen(function* () {
+        const result = yield* stack.deploy(App({ name }).pipe(adopt(true))).pipe(Effect.result);
+        expect(Result.isFailure(result)).toBe(true);
+        return Result.isFailure(result) ? result.failure : undefined;
+      });
+
+      yield* Effect.gen(function* () {
+        const a = yield* foreignProject(name);
+        const b = yield* foreignProject(name);
+        const ids = [a.projectId, b.projectId];
+
+        expect(yield* refused).toMatchObject({
+          _tag: "AmbiguousProjectName",
+          projectIds: expect.arrayContaining(ids),
+        });
+        const left = yield* projectsNamed(name);
+        expect(left.flatMap((project) => project.tags ?? [])).toEqual([]);
+
+        // Two that carry this resource's tag are no clearer.
+        yield* retag(a.projectId, [tag]);
+        yield* retag(b.projectId, [tag]);
+        expect(yield* refused).toMatchObject({
+          _tag: "AmbiguousProjectName",
+          projectIds: expect.arrayContaining(ids),
+        });
+
+        // One of them does: that one is this resource's.
+        yield* retag(b.projectId, []);
+        const found = yield* stack.deploy(App({ name }));
+        expect(found.projectId).toBe(a.projectId);
+        expect((yield* management.getProject({ projectId: b.projectId })).tags ?? []).toEqual([]);
+
+        yield* stack.destroy();
+        expect((yield* projectsNamed(name)).map((project) => project.id)).toEqual([b.projectId]);
+      }).pipe(Effect.scoped);
+      expect(yield* projectsNamed(name)).toEqual([]);
+    }),
+  options,
+);
+
+test.provider(
+  "a project that appears after the plan isn't taken",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("project-late");
+      const plan = yield* stack.plan(App({ name }));
+      expect(plan.resources.App.action).toBe("create");
+
+      yield* Effect.gen(function* () {
+        const late = yield* foreignProject(name);
+        // What apply runs for that plan: the plan's read found no project.
+        const provider = yield* Provider.findProvider(Convex.Project);
+        const refused = yield* provider
+          .reconcile({
+            id: "App",
+            fqn: "App",
+            instanceId: "late-project",
+            bindings: [],
+            session: { note: () => Effect.void },
+            news: { name },
+            olds: undefined,
+            output: undefined,
+          })
+          .pipe(Effect.result);
+        expect(Result.isFailure(refused)).toBe(true);
+        if (Result.isFailure(refused)) expect(refused.failure._tag).toBe("OwnedBySomeoneElse");
+        expect((yield* management.getProject({ projectId: late.projectId })).tags ?? []).toEqual(
+          [],
+        );
+      }).pipe(Effect.scoped);
       expect(yield* projectsNamed(name)).toEqual([]);
     }),
   options,
