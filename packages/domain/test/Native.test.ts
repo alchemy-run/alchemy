@@ -952,18 +952,18 @@ it.effect(
   "the tla engine says what it leaves out, and reports nothing of a rule it did not check",
   () =>
     Effect.gen(function* () {
-      // A model with a policy is left to another engine: every rule stands skipped.
-      const rush = yield* Native.check(Rush, {
-        source: new URL("./fixtures/Rush.model.ts", import.meta.url),
-        apis: [RushApi],
+      // A model with a decision is left to another engine: every rule stands skipped.
+      const club = yield* Native.check(Club, {
+        source: new URL("./fixtures/Club.model.ts", import.meta.url),
+        apis: [ClubApi],
         engine: "tla",
         depth: 2,
         scope,
       });
-      expect(rush.engine).toBe("tla");
-      expect(new Set(rush.rules.map((rule) => rule.standing))).toEqual(new Set(["skipped"]));
-      expect(rush.unread).toEqual([
-        "the tla engine writes out aggregates and their commands: a model with a policy, a saga, a decision or a view is left to another engine",
+      expect(club.engine).toBe("tla");
+      expect(new Set(club.rules.map((rule) => rule.standing))).toEqual(new Set(["skipped"]));
+      expect(club.unread).toEqual([
+        "the tla engine writes out aggregates, their commands and what reacts to them: a model with a decision, a view or a projection is left to another engine",
       ]);
       // With no checker to hand the model to, nothing is checked, and it says so.
       const jar = yield* Native.check(Pantry, {
@@ -1024,6 +1024,33 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       // A sum over every instance and what each recorded it does not write out.
       const kitty = yield* checked("tla", Kitty, KittyApi, "Kitty");
       expect(standings(kitty).PurseHoldsWhatCameIn).toBe("skipped");
+      // What reacts is written out too. Each command a policy or a saga waits to send is an
+      // action of its own, taken or refused by the state it lands on, so a caller's command
+      // lands between any two; and a rule of the model is asked where none waits.
+      const reacting = (model: Model.Any, api: Api.Any) =>
+        Native.check(model, {
+          source: new URL("./fixtures/Errands.model.ts", import.meta.url),
+          apis: [api],
+          engine: "tla",
+          checker: process.env.WARPSPEC!,
+          proofs: false,
+          depth: 3,
+          scope: { ids: ["a"], numbers: [1] },
+        });
+      // A runner that finishes or drops every errand it is asked: kept, by a policy and by
+      // the saga a policy starts.
+      for (const [model, api] of [
+        [Errands, ErrandsApi],
+        [Handed, HandedApi],
+      ] as const) {
+        const kept = yield* reacting(model, api);
+        expect(kept.unread ?? []).toEqual([]);
+        expect(standings(kept)).toEqual({ NoErrandLeftAsked: "checked" });
+      }
+      // A policy that says nothing to an errand whose shelf was short leaves it asked.
+      const stalled = yield* reacting(Stalled, StalledApi);
+      expect(standings(stalled)).toEqual({ NoErrandLeftAsked: "broken" });
+      expect(steps(stalled, "NoErrandLeftAsked")).toEqual(["AskErrand", "↳ Shirker"]);
     }),
   120_000,
 );

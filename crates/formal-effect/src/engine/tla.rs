@@ -6,21 +6,347 @@
 //! conditions the way was taken on as its guard, so the checker never runs
 //! any TypeScript: it is given what the handlers come to.
 //!
-//! It writes out a model of aggregates, each command of each, and the rules
-//! that say one thing of a state. A model with anything that reacts, and any
-//! other rule, is said to be left out: nothing is reported of what was not
-//! checked.
+//! It writes out aggregates, each command of each, the policies and sagas that
+//! react, and the rules that say one thing of a state. A reaction's handler is
+//! run with each command it sends taken or refused, every way; each command it
+//! waits to send is an action of its own, with a count of how many wait. A
+//! model with a decision or a view, and any other rule, is said to be left out:
+//! nothing is reported of what was not checked.
 
 use super::explicit::{callers, commands, To};
 use super::Engine;
+use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
+use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Report, RuleReport, Type};
-use crate::prove::{holds, moves, Move, Tree};
+use crate::prove::{holds, moves, Move, Tree, Way};
 use std::collections::BTreeMap;
 use std::process::Command as Process;
 use std::time::Instant;
 
 pub struct Tla;
+
+/// One thing a reaction did on one way through its handler: a command it sent, with how
+/// that ended, or a saga it started under a key.
+#[derive(Clone)]
+enum Did {
+    Send(Sym, Value, u32),
+    Start(Sym, Value, Value),
+}
+
+/// Runs a handler with what each command it sends comes to already said: taken, or refused
+/// with one of the rejections the command declares. Past what was said, it asks.
+struct Script<'m> {
+    model: &'m Model,
+    outcomes: &'m [u32],
+    at: usize,
+    did: Vec<Did>,
+}
+
+/// The rejections a command can be refused with: what it declares, or any the model has.
+fn refusals(model: &Model, aggregate: Sym, command: &Value) -> Vec<Sym> {
+    let program = &model.program;
+    let class = match command {
+        Value::Obj(obj) => obj.class,
+        _ => None,
+    };
+    let declared = model
+        .aggregates
+        .iter()
+        .filter(|one| one.name == aggregate)
+        .flat_map(|one| &one.commands)
+        .find(|one| Some(one.class) == class)
+        .and_then(|one| one.rejects.clone());
+    let mut all: Vec<Sym> = program
+        .module
+        .classes
+        .iter()
+        .filter(|(_, declared)| declared.kind == Kind::Rejection)
+        .map(|(class, _)| *class)
+        .collect();
+    all.sort();
+    if let Some(declared) = declared {
+        all.retain(|one| declared.contains(one));
+    }
+    all
+}
+
+impl Host for Script<'_> {
+    fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
+        let options = refusals(self.model, aggregate, command);
+        let Some(pick) = self.outcomes.get(self.at).copied() else {
+            return Err(Stop::Choose(options.len() + 1));
+        };
+        self.at += 1;
+        self.did.push(Did::Send(aggregate, command.clone(), pick));
+        match pick {
+            0 => Ok(Value::Undef),
+            refused => Err(Stop::Reject(
+                self.model.program.make(options[refused as usize - 1], None),
+            )),
+        }
+    }
+
+    fn start(&mut self, saga: Sym, key: &Value, input: &Value) -> Res<Value> {
+        self.did.push(Did::Start(saga, key.clone(), input.clone()));
+        Ok(Value::Undef)
+    }
+}
+
+/// Every way through a reaction's handler: what it does on each, with each command it
+/// sends taken or refused.
+fn ways_through(model: &Model, handler: &Value, argument: &Value) -> Result<Vec<Vec<Did>>, ()> {
+    let program = &model.program;
+    let mut done = Vec::new();
+    let mut left: Vec<Vec<u32>> = vec![Vec::new()];
+    while let Some(outcomes) = left.pop() {
+        if done.len() + left.len() > 256 {
+            return Err(());
+        }
+        let mut script = Script {
+            model,
+            outcomes: &outcomes,
+            at: 0,
+            did: Vec::new(),
+        };
+        let ended = {
+            let mut host: Option<&mut dyn Host> = Some(&mut script);
+            program
+                .call(handler, vec![argument.clone()], 0, &mut host)
+                .and_then(|made| match &made {
+                    Value::Lib(_) => program.perform(&made, 0, &mut host),
+                    _ => Ok(made),
+                })
+        };
+        match ended {
+            // It ended, or failed with what it did not catch: either way it does no more.
+            Ok(_) | Err(Stop::Reject(_)) => done.push(script.did),
+            Err(Stop::Choose(of)) => {
+                for pick in (0..of).rev() {
+                    let mut next = outcomes.clone();
+                    next.push(pick as u32);
+                    left.push(next);
+                }
+            }
+            Err(_) => return Err(()),
+        }
+    }
+    Ok(done)
+}
+
+/// Where a reaction goes on from a point: the sagas it starts on the way, and the command
+/// it sends next, where it sends another.
+#[derive(Default)]
+struct Edge {
+    starts: Vec<usize>,
+    to: Option<usize>,
+}
+
+/// A command a reaction is waiting to send: where it goes on from, for each way it ends.
+struct Waiting {
+    kind: usize,
+    aggregate: Sym,
+    command: Value,
+    next: Vec<Edge>,
+}
+
+/// One reaction to one thing: a policy's to an event of an instance, or a saga's run.
+struct Reaction {
+    /// The policy's place among the model's, or the saga's past them.
+    by: usize,
+    argument: Value,
+    saga: bool,
+    root: Edge,
+}
+
+/// Every reaction the model can come to, and each command one waits to send.
+#[derive(Default)]
+struct Reactions {
+    kinds: Vec<Reaction>,
+    nodes: Vec<Waiting>,
+    /// The kinds whose handlers are not followed yet.
+    unread: Vec<usize>,
+}
+
+impl Reactions {
+    fn kind(&mut self, by: usize, argument: Value, saga: bool) -> usize {
+        if let Some(at) = self
+            .kinds
+            .iter()
+            .position(|one| one.by == by && one.argument == argument)
+        {
+            return at;
+        }
+        self.kinds.push(Reaction {
+            by,
+            argument,
+            saga,
+            root: Edge::default(),
+        });
+        self.unread.push(self.kinds.len() - 1);
+        self.kinds.len() - 1
+    }
+
+    /// What the ways through a handler share from here: they are one until a command ends
+    /// one way or another.
+    fn edge(&mut self, model: &Model, kind: usize, ways: Vec<&[Did]>) -> Result<Edge, ()> {
+        let names = &model.program.names;
+        let mut ways = ways;
+        let mut edge = Edge::default();
+        loop {
+            let Some(first) = ways.first().and_then(|way| way.first()) else {
+                return Ok(edge);
+            };
+            match first.clone() {
+                Did::Start(saga, key, input) => {
+                    let by = model.policies.len()
+                        + model.sagas.iter().position(|one| one.name == saga).ok_or(())?;
+                    let mut fields = match &input {
+                        Value::Obj(obj) => obj.fields.clone(),
+                        _ => Vec::new(),
+                    };
+                    fields.push((names.met("key"), key.clone()));
+                    fields.sort_by_key(|(name, _)| *name);
+                    let started = self.kind(
+                        by,
+                        Value::Obj(std::sync::Arc::new(Obj { class: None, fields })),
+                        true,
+                    );
+                    edge.starts.push(started);
+                    ways = ways.into_iter().map(|way| &way[1..]).collect();
+                }
+                Did::Send(aggregate, command, _) => {
+                    let outcomes = refusals(model, aggregate, &command).len() + 1;
+                    let at = self.nodes.len();
+                    self.nodes.push(Waiting {
+                        kind,
+                        aggregate,
+                        command,
+                        next: Vec::new(),
+                    });
+                    let mut next = Vec::with_capacity(outcomes);
+                    for outcome in 0..outcomes as u32 {
+                        let rest: Vec<&[Did]> = ways
+                            .iter()
+                            .filter(|way| matches!(way.first(), Some(Did::Send(_, _, ended)) if *ended == outcome))
+                            .map(|way| &way[1..])
+                            .collect();
+                        next.push(self.edge(model, kind, rest)?);
+                    }
+                    self.nodes[at].next = next;
+                    edge.to = Some(at);
+                    return Ok(edge);
+                }
+            }
+        }
+    }
+
+    /// Follow every handler not followed yet, and each one those lead to.
+    fn read(&mut self, model: &Model) -> Result<(), ()> {
+        while let Some(kind) = self.unread.pop() {
+            if self.kinds.len() > 64 || self.nodes.len() > 256 {
+                return Err(());
+            }
+            let by = self.kinds[kind].by;
+            let handler = match model.policies.get(by) {
+                Some(policy) => &policy.handler,
+                None => &model.sagas.get(by - model.policies.len()).ok_or(())?.handler,
+            };
+            if matches!(handler, Value::Undef) {
+                return Err(());
+            }
+            let argument = self.kinds[kind].argument.clone();
+            let ways = ways_through(model, handler, &argument)?;
+            let root = self.edge(model, kind, ways.iter().map(|way| way.as_slice()).collect())?;
+            self.kinds[kind].root = root;
+        }
+        Ok(())
+    }
+
+    /// What reacts to what an instance recorded: each policy that takes each event.
+    fn triggered(&mut self, model: &Model, aggregate: Sym, id: &str, events: &[Value]) -> Vec<usize> {
+        let names = &model.program.names;
+        let mut made = Vec::new();
+        for event in events {
+            let Value::Obj(recorded) = event else { continue };
+            for (by, policy) in model.policies.iter().enumerate() {
+                if policy.from != aggregate || !recorded.class.is_some_and(|class| policy.on.contains(&class))
+                {
+                    continue;
+                }
+                let mut source = vec![
+                    (names.met("aggregate"), Value::str(names.text(aggregate))),
+                    (model.program.id, Value::str(id)),
+                ];
+                source.sort_by_key(|(name, _)| *name);
+                let source = Value::Obj(std::sync::Arc::new(Obj {
+                    class: None,
+                    fields: source,
+                }));
+                let mut fields = vec![
+                    (names.met("source"), source.clone()),
+                    (names.met("key"), source),
+                    (names.met("event"), event.clone()),
+                ];
+                fields.sort_by_key(|(name, _)| *name);
+                made.push(self.kind(
+                    by,
+                    Value::Obj(std::sync::Arc::new(Obj { class: None, fields })),
+                    false,
+                ));
+            }
+        }
+        made
+    }
+}
+
+/// What an action adds to how many of each command wait, and the saga runs it starts.
+#[derive(Default)]
+struct Queued {
+    added: BTreeMap<usize, Vec<String>>,
+    started: Vec<usize>,
+}
+
+impl Queued {
+    fn add(&mut self, node: usize, term: &str) {
+        self.added.entry(node).or_default().push(term.to_string());
+    }
+
+    /// Go on along an edge: start what it starts, and wait to send what it sends next.
+    fn along(&mut self, reactions: &Reactions, edge: &Edge) -> Result<(), ()> {
+        for started in &edge.starts {
+            let root = &reactions.kinds[*started].root;
+            // A saga that starts another as it begins is not written out.
+            if !root.starts.is_empty() {
+                return Err(());
+            }
+            if let Some(first) = root.to {
+                // A run starts once under a key: started again, nothing more waits.
+                self.add(first, &format!("(IF s{started} THEN 0 ELSE 1)"));
+            }
+            if !self.started.contains(started) {
+                self.started.push(*started);
+            }
+        }
+        if let Some(next) = edge.to {
+            self.add(next, "1");
+        }
+        Ok(())
+    }
+
+    /// A reaction begins: a policy's, to an event.
+    fn begin(&mut self, reactions: &Reactions, kind: usize) -> Result<(), ()> {
+        self.along(reactions, &reactions.kinds[kind].root)
+    }
+}
+
+/// One action of the module: a way through a command, and what it does to what waits.
+struct Act {
+    mv: Move,
+    /// The command a reaction was waiting to send, where this is one landing.
+    from: Option<usize>,
+    queued: Queued,
+}
 
 /// What a state's fields are, once every kind of state is put in one record.
 enum Shape {
@@ -373,12 +699,8 @@ impl Engine for Tla {
             rules,
             unread,
         };
-        if !model.policies.is_empty()
-            || !model.sagas.is_empty()
-            || !model.decisions.is_empty()
-            || !model.views.is_empty()
-        {
-            unread.push("the tla engine writes out aggregates and their commands: a model with a policy, a saga, a decision or a view is left to another engine".to_string());
+        if !model.decisions.is_empty() || !model.views.is_empty() || !model.projections.is_empty() {
+            unread.push("the tla engine writes out aggregates, their commands and what reacts to them: a model with a decision, a view or a projection is left to another engine".to_string());
             return report(rules, unread, 0, false);
         }
         if model.times.len() > 1 {
@@ -404,7 +726,6 @@ impl Engine for Tla {
             });
         }
         // Each way through each command a caller can send, as each caller.
-        let mut actions: Vec<Move> = Vec::new();
         let mut changes: Vec<usize> = (0..model.checks.len())
             .filter(|at| {
                 model.checks[*at].transition
@@ -412,46 +733,164 @@ impl Engine for Tla {
                     && model.checks[*at].lifted.is_none()
             })
             .collect();
-        for (to, command, label) in commands(model) {
-            let To::Aggregate(of) = to else { continue };
-            let Some(place) = held.iter().position(|one| one.aggregate.name == of) else {
-                continue;
-            };
-            for (contexts, who) in callers(model) {
-                let label = format!("{label}{who}");
-                let aggregate = held[place].aggregate;
-                // What the aggregate says of each change is written out with the action. Where
-                // one is not something this writes out, the actions are written without them.
-                let mine: Vec<usize> = changes
-                    .iter()
-                    .copied()
-                    .filter(|at| model.checks[*at].of == of)
-                    .collect();
-                let tried = match moves(model, aggregate, &command, &contexts, &label, &mine) {
-                    Err(()) if !mine.is_empty() => {
-                        changes.retain(|at| model.checks[*at].of != of);
-                        moves(model, aggregate, &command, &contexts, &label, &[])
-                    }
-                    tried => tried,
-                };
-                match tried {
-                    Ok(made) => actions.extend(made),
-                    Err(()) => {
-                        unread.push(format!("{label} is not something the tla engine writes out"));
-                        return report(rules, unread, 0, false);
-                    }
+        let mut reactions = Reactions::default();
+        let mut acts: Vec<Act> = Vec::new();
+        // The ways through one command on its instance, with the rules of a change it keeps.
+        let landings = |command: &Value,
+                        of: Sym,
+                        contexts: &[(Sym, Value)],
+                        label: &str,
+                        changes: &mut Vec<usize>,
+                        held: &mut Vec<Held>|
+         -> Result<Vec<Move>, ()> {
+            let place = held.iter().position(|one| one.aggregate.name == of).ok_or(())?;
+            let aggregate = held[place].aggregate;
+            let mine: Vec<usize> = changes
+                .iter()
+                .copied()
+                .filter(|at| model.checks[*at].of == of)
+                .collect();
+            // What the aggregate says of each change is written out with the action. Where
+            // one is not something this writes out, the actions are written without them.
+            let tried = match moves(model, aggregate, command, contexts, label, &mine) {
+                Err(()) if !mine.is_empty() => {
+                    changes.retain(|at| model.checks[*at].of != of);
+                    moves(model, aggregate, command, contexts, label, &[])
                 }
-            }
+                tried => tried,
+            };
             if let Ok(Value::Str(id)) =
                 model
                     .program
-                    .call(&held[place].aggregate.key_of, vec![command.clone()], 0, &mut None)
+                    .call(&aggregate.key_of, vec![command.clone()], 0, &mut None)
             {
                 if !held[place].ids.iter().any(|known| **known == *id) {
                     held[place].ids.push(id.to_string());
                 }
             }
+            tried
+        };
+        for (to, command, label) in commands(model) {
+            let To::Aggregate(of) = to else { continue };
+            for (contexts, who) in callers(model) {
+                let label = format!("{label}{who}");
+                let Ok(made) = landings(&command, of, &contexts, &label, &mut changes, &mut held) else {
+                    unread.push(format!("{label} is not something the tla engine writes out"));
+                    return report(rules, unread, 0, false);
+                };
+                // A caller's command refused, or one that records nothing, changes nothing.
+                acts.extend(
+                    made.into_iter()
+                        .filter(|one| one.way == Way::Taken)
+                        .map(|mv| Act {
+                            mv,
+                            from: None,
+                            queued: Queued::default(),
+                        }),
+                );
+            }
         }
+        // What reacts to what each action records, and each command a reaction waits to
+        // send, taken or refused by the state it lands on: until nothing new is found.
+        let mut followed = 0;
+        let mut landed = 0;
+        loop {
+            for act in &mut acts[followed..] {
+                if act.mv.way != Way::Taken {
+                    continue;
+                }
+                let Some(events) = &act.mv.events else {
+                    unread.push(format!(
+                        "{} records something only the state says, which the tla engine does not write out for what reacts",
+                        act.mv.label
+                    ));
+                    return report(rules, unread, 0, false);
+                };
+                for kind in reactions.triggered(model, act.mv.aggregate, &act.mv.id, events) {
+                    act.queued.started.push(usize::MAX - kind);
+                }
+            }
+            followed = acts.len();
+            if reactions.read(model).is_err() {
+                unread.push("something that reacts is not something the tla engine writes out".to_string());
+                return report(rules, unread, 0, false);
+            }
+            if landed == reactions.nodes.len() {
+                break;
+            }
+            for node in landed..reactions.nodes.len() {
+                let (aggregate, command, kind) = {
+                    let waiting = &reactions.nodes[node];
+                    (waiting.aggregate, waiting.command.clone(), waiting.kind)
+                };
+                let by = reactions.kinds[kind].by;
+                let label = format!(
+                    "  ↳ {}",
+                    names.text(match model.policies.get(by) {
+                        Some(policy) => policy.name,
+                        None => model.sagas[by - model.policies.len()].name,
+                    })
+                );
+                let Ok(made) = landings(&command, aggregate, &[], &label, &mut changes, &mut held) else {
+                    unread.push(format!(
+                        "{} sends something the tla engine does not write out",
+                        label.trim()
+                    ));
+                    return report(rules, unread, 0, false);
+                };
+                acts.extend(made.into_iter().map(|mv| Act {
+                    mv,
+                    from: Some(node),
+                    queued: Queued::default(),
+                }));
+            }
+            landed = reactions.nodes.len();
+        }
+        // What each action does to what waits: a landing takes its command off, and goes on
+        // along the way it ended; whatever was recorded begins what reacts to it.
+        for act in &mut acts {
+            let begun: Vec<usize> = act
+                .queued
+                .started
+                .drain(..)
+                .map(|kind| usize::MAX - kind)
+                .collect();
+            let mut queued = Queued::default();
+            let mut wrote = true;
+            if let Some(node) = act.from {
+                queued.add(node, "(0 - 1)");
+                let waiting = &reactions.nodes[node];
+                let ended = match act.mv.way {
+                    Way::Taken | Way::Nothing => Some(0),
+                    Way::Refused(Some(class)) => refusals(model, waiting.aggregate, &waiting.command)
+                        .iter()
+                        .position(|one| *one == class)
+                        .map(|at| at + 1),
+                    Way::Refused(None) => None,
+                };
+                match ended.and_then(|ended| waiting.next.get(ended)) {
+                    Some(edge) => wrote &= queued.along(&reactions, edge).is_ok(),
+                    None => wrote = false,
+                }
+            }
+            for kind in begun {
+                wrote &= queued.begin(&reactions, kind).is_ok();
+            }
+            if !wrote {
+                unread.push(format!(
+                    "{} ends in a way the tla engine does not write out",
+                    act.mv.label.trim()
+                ));
+                return report(rules, unread, 0, false);
+            }
+            act.queued = queued;
+        }
+        let waits: Vec<String> = (0..reactions.nodes.len())
+            .map(|node| format!("q{node}"))
+            .collect();
+        let runs: Vec<usize> = (0..reactions.kinds.len())
+            .filter(|kind| reactions.kinds[*kind].saga)
+            .collect();
 
         let mut module = String::from("---- MODULE Model ----\nEXTENDS Integers\n");
         let variables: Vec<String> = held
@@ -459,11 +898,15 @@ impl Engine for Tla {
             .map(|one| one.name.clone())
             .chain(["sent".to_string()])
             .chain(changes.iter().map(|at| format!("t{at}")))
+            .chain(waits.iter().cloned())
+            .chain(runs.iter().map(|kind| format!("s{kind}")))
             .collect();
         module.push_str(&format!("VARIABLES {}\n", variables.join(", ")));
         let mut init = vec!["sent = 0".to_string()];
         // A rule of a change holds until an action breaks it: each has a flag that stays so.
         init.extend(changes.iter().map(|at| format!("t{at} = TRUE")));
+        init.extend(waits.iter().map(|wait| format!("{wait} = 0")));
+        init.extend(runs.iter().map(|kind| format!("s{kind} = FALSE")));
         for one in &held {
             let ids: Vec<String> = one.ids.iter().map(|id| quoted(id)).collect();
             module.push_str(&format!("Ids_{} == {{{}}}\n", one.name, ids.join(", ")));
@@ -494,11 +937,19 @@ impl Engine for Tla {
         }
         module.push_str(&format!("Init == {}\n", init.join(" /\\ ")));
         let mut labels: Vec<String> = Vec::new();
-        for action in &actions {
+        // The most of one command that can wait: more than a sequence comes to.
+        let most_waiting = 8 * (i64::from(model.depth.min(64)) + 1);
+        for act in &acts {
+            let action = &act.mv;
             let Some(one) = held.iter().find(|one| one.aggregate.name == action.aggregate) else {
                 continue;
             };
-            let after = written(&action.after, &Shape::Record(clone(&one.shape)));
+            let taken = action.way == Way::Taken;
+            let after = if taken {
+                written(&action.after, &Shape::Record(clone(&one.shape)))
+            } else {
+                Some(String::new())
+            };
             let guard: Option<Vec<String>> = action.guard.iter().map(|part| term(part)).collect();
             let (Some(after), Some(guard)) = (after, guard) else {
                 unread.push(format!(
@@ -507,9 +958,9 @@ impl Engine for Tla {
                 ));
                 return report(rules, unread, 0, false);
             };
-            let unchanged: Vec<String> = held
+            let mut unchanged: Vec<String> = held
                 .iter()
-                .filter(|other| other.name != one.name)
+                .filter(|other| other.name != one.name || !taken)
                 .map(|other| other.name.clone())
                 .collect();
             let id = quoted(&action.id);
@@ -518,15 +969,23 @@ impl Engine for Tla {
                 text.replace("st.live", &format!("{}[{id}].live", one.name))
                     .replace("st.", &format!("{}[{id}].at.", one.name))
             };
-            let mut parts = vec![format!("sent < {}", model.depth), "sent' = sent + 1".to_string()];
+            let mut parts = match act.from {
+                // A caller's command is one of the sequence's. What a reaction sends is not.
+                None => vec![format!("sent < {}", model.depth), "sent' = sent + 1".to_string()],
+                Some(node) => {
+                    unchanged.push("sent".to_string());
+                    vec![format!("q{node} > 0")]
+                }
+            };
             parts.extend(guard.iter().map(|part| within(part)));
-            parts.push(format!(
-                "{}' = [{} EXCEPT ![{id}] = [live |-> TRUE, at |-> {}]]",
-                one.name,
-                one.name,
-                within(&after)
-            ));
-            let mut unchanged = unchanged;
+            if taken {
+                parts.push(format!(
+                    "{}' = [{} EXCEPT ![{id}] = [live |-> TRUE, at |-> {}]]",
+                    one.name,
+                    one.name,
+                    within(&after)
+                ));
+            }
             for at in &changes {
                 match action
                     .kept
@@ -545,12 +1004,42 @@ impl Engine for Tla {
                     None => unchanged.push(format!("t{at}")),
                 }
             }
+            for node in 0..reactions.nodes.len() {
+                match act.queued.added.get(&node) {
+                    Some(terms) => {
+                        let sum = format!("q{node} + {}", terms.join(" + "));
+                        parts.push(format!("{sum} <= {most_waiting}"));
+                        parts.push(format!("q{node}' = {sum}"));
+                    }
+                    None => unchanged.push(format!("q{node}")),
+                }
+            }
+            for kind in &runs {
+                if act.queued.started.contains(kind) {
+                    parts.push(format!("s{kind}' = TRUE"));
+                } else {
+                    unchanged.push(format!("s{kind}"));
+                }
+            }
             if !unchanged.is_empty() {
                 parts.push(format!("UNCHANGED <<{}>>", unchanged.join(", ")));
             }
             module.push_str(&format!("A{} == {}\n", labels.len(), parts.join(" /\\ ")));
             labels.push(action.label.clone());
         }
+        // Nothing is left to react: no command waits to be sent.
+        module.push_str(&format!(
+            "Quiet == {}\n",
+            if waits.is_empty() {
+                "TRUE".to_string()
+            } else {
+                waits
+                    .iter()
+                    .map(|wait| format!("{wait} = 0"))
+                    .collect::<Vec<_>>()
+                    .join(" /\\ ")
+            }
+        ));
         let next: Vec<String> = (0..labels.len()).map(|at| format!("A{at}")).collect();
         module.push_str(&format!(
             "Next == {}\n",
@@ -609,6 +1098,8 @@ impl Engine for Tla {
         ));
         let mut types = vec![format!("sent \\in 0..{}", model.depth)];
         types.extend(changes.iter().map(|at| format!("t{at} \\in BOOLEAN")));
+        types.extend(waits.iter().map(|wait| format!("{wait} \\in 0..{most_waiting}")));
+        types.extend(runs.iter().map(|kind| format!("s{kind} \\in BOOLEAN")));
         for one in &held {
             types.push(format!(
                 "{} \\in [Ids_{} -> [live : BOOLEAN, at : {}]]",
@@ -658,8 +1149,11 @@ impl Engine for Tla {
             };
             let body = body.replace("st.", &format!("{}[i].at.", one.name));
             let rule = format!("R{at}");
+            // A rule of the model holds wherever nothing is left to react. What an aggregate
+            // says of itself holds wherever it has recorded.
+            let when = if check.lifted.is_some() { "Quiet => " } else { "" };
             module.push_str(&format!(
-                "{rule} == \\A i \\in Ids_{} : {}[i].live => ({body})\n",
+                "{rule} == {when}(\\A i \\in Ids_{} : {}[i].live => ({body}))\n",
                 one.name, one.name
             ));
             asked.push((rule, at));

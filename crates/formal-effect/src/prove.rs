@@ -5733,6 +5733,21 @@ pub struct Move {
     /// What each rule of a change comes to on this way, by the rule's place among the
     /// model's: left out where it holds whatever the state.
     pub kept: Vec<(usize, String)>,
+    /// Whether the command was taken on this way.
+    pub way: Way,
+    /// What was recorded, where every event is known whole: none where one is not.
+    pub events: Option<Vec<Value>>,
+}
+
+/// What became of a command on one way through its handler.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// It recorded something.
+    Taken,
+    /// It was accepted and recorded nothing.
+    Nothing,
+    /// It was refused, with a rejection of this class where the class is known.
+    Refused(Option<Sym>),
 }
 
 /// What a rule comes to of a state of one kind, on one way through the rule.
@@ -5881,6 +5896,18 @@ pub fn moves(
                 let fields = vec![(program.names.met(key), Value::Num(AT))];
                 S::Val(Value::Obj(Arc::new(Obj { class: None, fields })))
             };
+            // A way the command is not taken on: what it is guarded by, and how it ended.
+            let other = |run: &Run, guard: &[String], way: Way| Move {
+                aggregate: aggregate.name,
+                id: id.clone(),
+                label: label.to_string(),
+                guard: guard.iter().chain(run.path.iter()).cloned().collect(),
+                after: Tree::Rec(Vec::new()),
+                kept: Vec::new(),
+                way,
+                events: Some(Vec::new()),
+            };
+            run.rejected = None;
             let decided = run.call(
                 &S::Val(decide.clone()),
                 vec![before.clone(), S::Val(command.clone()), clock("now")],
@@ -5888,7 +5915,11 @@ pub fn moves(
             )?;
             let decided = match decided {
                 effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match run.perform(effect) {
-                    Err(No::Rejected) => return Ok(()),
+                    Err(No::Rejected) => {
+                        let refused = other(run, &guard, Way::Refused(run.rejected));
+                        made.push(refused);
+                        return Ok(());
+                    }
                     made => made?,
                 },
                 value => value,
@@ -5898,11 +5929,21 @@ pub fn moves(
             let events: Vec<S> = match &decided {
                 S::Arr(events) => events.to_vec(),
                 S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
-                S::Obj(obj) if rejects(obj.class) => return Ok(()),
-                S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
+                S::Obj(obj) if rejects(obj.class) => {
+                    let refused = other(run, &guard, Way::Refused(obj.class));
+                    made.push(refused);
+                    return Ok(());
+                }
+                S::Val(Value::Obj(obj)) if rejects(obj.class) => {
+                    let refused = other(run, &guard, Way::Refused(obj.class));
+                    made.push(refused);
+                    return Ok(());
+                }
                 _ => return Err(No::Unproved),
             };
             if events.is_empty() {
+                let nothing = other(run, &guard, Way::Nothing);
+                made.push(nothing);
                 return Ok(());
             }
             let mut after = before.clone();
@@ -5942,6 +5983,8 @@ pub fn moves(
                 guard,
                 after: run.tree(&after)?,
                 kept,
+                way: Way::Taken,
+                events: events.iter().map(|event| run.whole(event)).collect(),
             });
             Ok(())
         })
