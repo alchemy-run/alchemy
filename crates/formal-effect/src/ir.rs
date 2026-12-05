@@ -139,6 +139,8 @@ pub enum Lib {
     Class(Sym),
     /// What `yield* Aggregate` gives: the way to send to it.
     Client(Sym),
+    /// What `yield* Domain.Vault` gives: the keys what is sealed is sealed under.
+    Vault,
     /// `client.send`, not yet called.
     Send(Sym),
     /// What `yield* Saga` gives, and its `start`.
@@ -208,6 +210,14 @@ pub enum Effect {
     Activity(Arc<str>, Value),
     /// What a view holds under a key, read where the effect runs.
     Read(Sym, Value),
+    /// The state of one instance of an aggregate, read where the effect runs.
+    Get(Sym, Value),
+    /// A rewrite run on what one instance recorded.
+    Rewrite {
+        aggregate: Sym,
+        id: Value,
+        rewrite: Value,
+    },
     /// `Effect.all`: each of these, one after another, and what each gave.
     All(Value),
     /// `Effect.forEach(items, f)`: what `f` makes of each item, one after another.
@@ -286,6 +296,8 @@ pub enum Stmt {
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     /// `switch`: what it turns on, and each case with what it is compared to (`None` for `default`).
     Switch(Expr, Vec<(Option<Expr>, Vec<Stmt>)>),
+    /// `for (const item of list)`: the body, once for each.
+    Each(Pattern, Expr, Vec<Stmt>),
     Break,
 }
 

@@ -10,6 +10,7 @@ import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
 import { Careless, CarelessApi, Club, ClubApi, Vague, VagueApi } from "./fixtures/Club.model.ts";
+import { Emptied, EmptiedApi } from "./fixtures/Emptied.model.ts";
 import {
   Errands,
   ErrandsApi,
@@ -155,9 +156,9 @@ it.effect(
       expect(rules.NoPurseHoldsTwo!.trace).toEqual([
         'OpenPurse {"_tag":"OpenPurse","amount":2,"id":"a"}',
       ]);
-      // A rule written with a loop is not run, and the report says so: it is not passed off as kept.
+      // A rule that counts with `++` is not run, and the report says so: it is not passed off as kept.
       expect(report.unread).toEqual([
-        "Split.model.ts:16: a statement the engine does not run: ForOfStatement",
+        "Split.model.ts:16: an expression the engine does not run: UpdateExpression",
       ]);
     }),
   60_000,
@@ -1121,6 +1122,37 @@ it.effect(
         scope: { ids: ["a"], numbers: [1] },
       });
       expect(standings(redo).NoTicketLeftAsked).toBe("broken");
+    }),
+  60_000,
+);
+
+it.effect(
+  "a saga only an operator starts is started, and runs the rewrites it runs",
+  () =>
+    Effect.gen(function* () {
+      const emptied = (rewrites: boolean) =>
+        Native.check(Emptied, {
+          source: new URL("./fixtures/Emptied.model.ts", import.meta.url),
+          apis: [EmptiedApi],
+          depth: 3,
+          proofs: false,
+          rewrites,
+          scope: { ids: ["a"], numbers: [1, 2] },
+        });
+      // The saga reads the coffer, loops over what it found, withdraws and rewrites. Only
+      // it withdraws, so a coffer withdrawn from is one it ran on; and what the coffer's
+      // owner reads is built again once the saga has doubled the deposits.
+      const run = yield* emptied(true);
+      expect(run.unread ?? []).toEqual([]);
+      expect(standings(run).SomethingWasWithdrawn).toBe("reached");
+      expect(steps(run, "SomethingWasWithdrawn")).toContain("▶ Empty on a");
+      expect(standings(run).WhatIsKeptIsTheBalance).toBe("checked");
+      // With what an operator runs left out, nothing starts it, and the report says so.
+      const left = yield* emptied(false);
+      expect(standings(left).SomethingWasWithdrawn).toBe("unreached");
+      expect(left.unread).toEqual([
+        "Empty is not started: nothing in the model starts it, and what an operator runs is left out",
+      ]);
     }),
   60_000,
 );

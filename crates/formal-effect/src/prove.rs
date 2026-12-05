@@ -1117,6 +1117,8 @@ impl<'m> Run<'m> {
     fn block(&mut self, statements: &[Stmt], scope: &mut Scope) -> P<Flow> {
         for statement in statements {
             match statement {
+                // A loop over a list that is a name for a value is not followed.
+                Stmt::Each(..) => return Err(No::Unproved),
                 Stmt::Let(pattern, expr) => {
                     let value = self.expr(expr, scope)?;
                     *scope = self.bind(pattern, value, scope.clone())?;
@@ -2001,6 +2003,13 @@ fn free(function: &Function) -> Vec<Sym> {
                             }
                             self.block(body);
                         }
+                    }
+                    Stmt::Each(pattern, list, body) => {
+                        self.expr(list);
+                        let depth = self.bound.len();
+                        self.pattern(pattern);
+                        self.block(body);
+                        self.bound.truncate(depth);
                     }
                     Stmt::Break => {}
                 }
@@ -3867,7 +3876,7 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
 }
 
 /// Whether code names something: by the name it was declared with.
-fn mentions(expr: &Expr, name: Sym) -> bool {
+pub(crate) fn mentions(expr: &Expr, name: Sym) -> bool {
     fn block(statements: &[Stmt], name: Sym) -> bool {
         statements.iter().any(|statement| match statement {
             Stmt::Let(_, expr) | Stmt::Expr(expr) => mentions(expr, name),
@@ -3881,6 +3890,7 @@ fn mentions(expr: &Expr, name: Sym) -> bool {
                         test.as_ref().is_some_and(|test| mentions(test, name)) || block(body, name)
                     })
             }
+            Stmt::Each(_, list, body) => mentions(list, name) || block(body, name),
             Stmt::Break => false,
         })
     }

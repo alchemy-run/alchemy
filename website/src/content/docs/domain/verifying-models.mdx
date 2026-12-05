@@ -724,11 +724,12 @@ Verify.model(Bank, {
       fields: { transferId: ["t"], accountId: ["a-main", "b-main"] },
     },
     contexts: { CurrentActor: [{ _tag: "Customer", customerId: "a" }] },
+    rewrites: false,
   },
 });
 ```
 
-A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are 93,883 models, in about a second.
+A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are about 75,000 models, in under a second.
 
 `scope` says which values a command's fields take. `ids` and `numbers` are tried for every text and number field, and `fields` names the values for one field. Every value multiplies the commands a caller can send, so give a field that names a transfer one id where an account needs two.
 
@@ -743,7 +744,9 @@ Verify.model(Bank, {
 
 The default is now and a day later, which is what a daily limit turns on. A model that never reads the time is searched at one.
 
-The search runs each rewrite and each compaction too, on every instance at any point, as an operator can. A rewrite that is only safe beside another shows up here: on the example bank, releasing a username while its customer is still registered lets someone else take the name. `rewrites: false` leaves them out. One of an aggregate a view or a projection is built from is not run, and the report says so.
+The search also runs what an operator runs: each rewrite and each compaction, on every instance at any point, and each saga no command starts, under every id. After a rewrite, every view and projection built from the events is built again. A rewrite that is only safe beside another shows up here: on the example bank, releasing a username while its customer is still registered lets someone else take the name. The bank's `EraseCustomer` once released the name before it deleted the customer, and the search found a second customer registering under it between the two steps.
+
+Every operator step multiplies the models, so search them a command shorter: three commands on the bank are about 740,000 models, in four seconds. `rewrites: false` leaves them out, and the report says which saga was then never started. A compaction of an aggregate a view is built from is not run, and the report says so.
 
 Events come twice and steps run again, as in [Delivery goes wrong](#delivery-goes-wrong). `faults` turns either off:
 
@@ -758,12 +761,12 @@ The report lists each rule the engine looked at, and what it left out:
 
 ```text
 Searched natively: every order of up to 4 commands and what reacts to them, on the values the scope gives
-93,883 models, in 1.0s
+74,553 models, in 0.8s
   ✓ Bank.TransfersLoseNoMoney
   ✓ Bank.AnAccountHoldsMoney
   ✓ Account.NeverOverdrawn
   It did not run:
-    - EraseCustomer is left out: yield* Domain.Vault, which the engine has no model for
+    - EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out
 ```
 
 A rule it breaks fails the verification, with the commands that break it. A rule it keeps is checked, not proved: it held in every model reached, in as many commands as `depth` allows.

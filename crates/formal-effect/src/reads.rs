@@ -155,6 +155,11 @@ impl Reading<'_> {
                     self.expr(expr);
                     self.bind(pattern, None);
                 }
+                Stmt::Each(pattern, list, body) => {
+                    self.expr(list);
+                    self.bind(pattern, None);
+                    self.block(body);
+                }
                 Stmt::Expr(expr) => self.expr(expr),
                 Stmt::Return(expr) => {
                     if let Some(expr) = expr {
@@ -399,6 +404,11 @@ impl Through {
                 Stmt::Let(pattern, expr) => {
                     self.pattern(pattern);
                     self.expr(expr);
+                }
+                Stmt::Each(pattern, list, body) => {
+                    self.pattern(pattern);
+                    self.expr(list);
+                    self.block(body);
                 }
                 Stmt::Expr(expr) => self.expr(expr),
                 Stmt::Return(expr) => {

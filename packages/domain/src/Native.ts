@@ -491,7 +491,10 @@ export const request = (model: Model.Any, options: Options) => {
         readonly state?: { readonly ast?: unknown };
       };
     }>;
-    readonly sagas?: ReadonlyArray<{ readonly sagaName: string }>;
+    readonly sagas?: ReadonlyArray<{
+      readonly sagaName: string;
+      readonly definition?: { readonly input?: Readonly<Record<string, unknown>> };
+    }>;
     readonly modelName: string;
   };
   const sourceName = (source: Source) => source.aggregateName ?? source.viewName ?? "?";
@@ -635,6 +638,13 @@ export const request = (model: Model.Any, options: Options) => {
           ];
     }),
     sagas: (definitions.sagas ?? []).map((saga) => saga.sagaName),
+    // A saga that takes nothing but its key can be started by an operator, under each id:
+    // the engine starts one that nothing in the model does.
+    starts: Object.fromEntries(
+      (definitions.sagas ?? [])
+        .filter((saga) => Object.keys(saga.definition?.input ?? {}).length === 0)
+        .map((saga) => [saga.sagaName, scope.ids]),
+    ),
   };
 };
 

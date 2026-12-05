@@ -379,6 +379,18 @@ impl Lowering<'_> {
             Some("BlockStatement") => self.block(node),
             Some("EmptyStatement") => Vec::new(),
             Some("BreakStatement") if node["label"].is_null() => vec![Stmt::Break],
+            Some("ForOfStatement")
+                if node["await"] != true
+                    && node["left"]["type"] == "VariableDeclaration"
+                    && node["left"]["declarations"]
+                        .as_array()
+                        .is_some_and(|all| all.len() == 1) =>
+            {
+                let pattern = self.pattern(&node["left"]["declarations"][0]["id"]);
+                let list = self.expr(&node["right"]);
+                let body = self.branch(&node["body"]);
+                vec![Stmt::Each(pattern, list, body)]
+            }
             Some("SwitchStatement") => {
                 let on = self.expr(&node["discriminant"]);
                 let cases = node["cases"]

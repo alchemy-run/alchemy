@@ -33,6 +33,8 @@ enum Outcome {
     Answered(u32),
     /// A command was scheduled.
     Armed,
+    /// What a saga's step read: a step run again reads what it read.
+    Read(Value),
 }
 
 /// A reaction that has not finished: what it reacts to, and what it has done so far.
@@ -257,12 +259,108 @@ impl Host for Step<'_> {
                 names.text(view)
             )));
         };
-        Ok(self
+        // What a saga read it has read: it goes on from that, whatever is there by now.
+        if self.run.is_some() {
+            match self.before() {
+                Some(Outcome::Read(held)) => {
+                    self.at += 1;
+                    return Ok((!matches!(held, Value::Undef)).then_some(held));
+                }
+                Some(_) => return Err(no("a view read where something else was done before")),
+                None => {}
+            }
+        }
+        let held = self
             .state
             .views
             .iter()
             .find(|(of, under, _)| *of == view && *under == key)
-            .map(|(.., held)| held.clone()))
+            .map(|(.., held)| held.clone());
+        if self.run.is_some() {
+            self.added
+                .push(Outcome::Read(held.clone().unwrap_or(Value::Undef)));
+            self.at += 1;
+        }
+        Ok(held)
+    }
+
+    fn get(&mut self, aggregate: Sym, key: &Value) -> Res<Value> {
+        let names = &self.model.program.names;
+        let Some(id) = id_of(self.model, key) else {
+            return Err(no(format!(
+                "{} read under a key that is no text",
+                names.text(aggregate)
+            )));
+        };
+        if self.run.is_some() {
+            match self.before() {
+                Some(Outcome::Read(held)) => {
+                    self.at += 1;
+                    return Ok(held);
+                }
+                Some(_) => return Err(no("an instance read where something else was done before")),
+                None => {}
+            }
+        }
+        let Some(defined) = self.model.aggregates.iter().find(|one| one.name == aggregate) else {
+            return Err(no(format!(
+                "{} is not one of the model's aggregates",
+                names.text(aggregate)
+            )));
+        };
+        let held = match self
+            .state
+            .instances
+            .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+        {
+            Ok(at) => self.state.instances[at].state.clone(),
+            Err(_) => defined.initial.clone(),
+        };
+        if self.run.is_some() {
+            self.added.push(Outcome::Read(held.clone()));
+            self.at += 1;
+        }
+        Ok(held)
+    }
+
+    fn rewrite(&mut self, aggregate: Sym, id: &Value, rewrite: &Value) -> Res<Value> {
+        let names = &self.model.program.names;
+        match self.before() {
+            Some(_) => {
+                self.at += 1;
+                return Ok(Value::Undef);
+            }
+            // It changes the model as a command does: the one after stops here.
+            None if self.landed => return Err(Stop::Suspend),
+            None => {}
+        }
+        let Some(id) = id_of(self.model, id) else {
+            return Err(no(format!(
+                "{} rewritten under a key that is no text",
+                names.text(aggregate)
+            )));
+        };
+        let class = match rewrite {
+            Value::Obj(obj) => obj.class,
+            _ => None,
+        };
+        let Some(defined) = self
+            .model
+            .rewrites
+            .iter()
+            .find(|one| Some(one.name) == class && one.of == aggregate)
+        else {
+            return Err(no(format!(
+                "a rewrite of {} the engine did not read",
+                names.text(aggregate)
+            )));
+        };
+        self.landed = true;
+        self.fresh = true;
+        rewrite_now(self.model, self.state, aggregate, &id, defined, rewrite)?;
+        self.added.push(Outcome::Accepted);
+        self.at += 1;
+        Ok(Value::Undef)
     }
 
     fn enter(&mut self, step: &Arc<str>) {
@@ -781,6 +879,91 @@ fn deliver(
 /// What an instance records once something is run on what it recorded: nothing where it is
 /// removed. With it, what became of each event it had, and what the step is called.
 type Change = (Option<Vec<Value>>, Vec<Option<Value>>, String);
+
+/// Run a rewrite on what one instance recorded, as a saga does: what it holds is folded
+/// again from what is left, and so is everything built from it.
+fn rewrite_now(
+    model: &Model,
+    state: &mut State,
+    aggregate: Sym,
+    id: &Arc<str>,
+    rewrite: &crate::model::Rewrite,
+    input: &Value,
+) -> Res<()> {
+    let program = &model.program;
+    let Ok(at) = state
+        .instances
+        .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &**id)))
+    else {
+        return Ok(());
+    };
+    if !model.rewritten.contains(&aggregate) {
+        return Err(no(format!(
+            "a rewrite of {}, whose instances do not keep what they recorded",
+            program.names.text(aggregate)
+        )));
+    }
+    let Some(defined) = model.aggregates.iter().find(|one| one.name == aggregate) else {
+        return Ok(());
+    };
+    let became: Option<Vec<Option<Value>>> = if rewrite.delete {
+        None
+    } else {
+        let mut became = Vec::with_capacity(state.instances[at].events.len());
+        for event in state.instances[at].events.iter() {
+            let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+            became.push(match tag.and_then(|tag| rewrite.handlers.get(tag)) {
+                None | Some(Value::Undef) => Some(event.clone()),
+                Some(handler) => {
+                    match program.call(handler, vec![event.clone(), input.clone()], 0, &mut None)? {
+                        Value::Null => None,
+                        made => Some(made),
+                    }
+                }
+            });
+        }
+        Some(became)
+    };
+    match &became {
+        None => {
+            state.instances.remove(at);
+        }
+        Some(became) => {
+            let events: Vec<Value> = became.iter().flatten().cloned().collect();
+            let mut held = defined.initial.clone();
+            for event in &events {
+                let tag = program.tag_of(event).and_then(|tag| program.names.find(&tag));
+                if let Some(evolve) = tag.and_then(|tag| defined.evolve.get(tag)) {
+                    held = program.call(
+                        evolve,
+                        vec![held, event.clone(), clock(model, state, "at")],
+                        0,
+                        &mut None,
+                    )?;
+                }
+            }
+            state.instances[at].state = held;
+            state.instances[at].events = Arc::new(events);
+        }
+    }
+    if model.replayed.contains(&aggregate) {
+        let mut left = became.map(|became| became.into_iter());
+        state.log = std::mem::take(&mut state.log)
+            .into_iter()
+            .filter_map(|(of, under, event, at)| {
+                if of != aggregate || under != *id {
+                    return Some((of, under, event, at));
+                }
+                left.as_mut()?
+                    .next()
+                    .flatten()
+                    .map(|event| (of, under, event, at))
+            })
+            .collect();
+        rebuild(model, state)?;
+    }
+    Ok(())
+}
 
 /// Build every view and projection again from what the instances recorded, as the kernel
 /// does once a rewrite has changed it. What reacted to an event has reacted: nothing does again.
@@ -1727,9 +1910,35 @@ impl Search<'_> {
         }
         // What an operator runs on what an instance recorded: each rewrite, with each value it
         // can be given, and each compaction, on each instance.
+        // A saga nothing in the model starts is started by an operator, under each key, once.
+        for (at, saga) in model.sagas.iter().enumerate() {
+            for key in &saga.starts {
+                let run = (saga.name, key.clone());
+                let Err(place) = state.started.binary_search(&run) else {
+                    continue;
+                };
+                let mut next = state.clone();
+                out.transitions += 1;
+                afresh();
+                next.started.insert(place, run);
+                next.tasks.push(Task {
+                    by: (model.policies.len() + at) as u32,
+                    argument: object(vec![(program.names.met("key"), Value::Str(key.clone()))]),
+                    journal: Arc::new(Vec::new()),
+                    waiting: None,
+                    again: None,
+                });
+                out.next.push((
+                    next,
+                    Arc::from(format!("  ▶ {} on {key}", program.names.text(saga.name))),
+                    true,
+                ));
+                taken(&mut out);
+            }
+        }
         for at in 0..state.instances.len() {
             let instance = &state.instances[at];
-            if !model.rewritten.contains(&instance.aggregate) {
+            if !model.run_rewrites || !model.rewritten.contains(&instance.aggregate) {
                 continue;
             }
             let Some(defined) = model.aggregates.iter().find(|one| one.name == instance.aggregate) else {

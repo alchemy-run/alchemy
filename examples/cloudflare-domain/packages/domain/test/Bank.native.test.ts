@@ -80,10 +80,12 @@ it.effect(
         ["Registration.OnlyAFreeNameIsClaimed", "transition", "proved"],
       ]);
       expect(report.unread).toEqual([
-        "EraseCustomer is left out: yield* Domain.Vault, which the engine has no model for",
+        "EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out",
       ]);
-      // Each rewrite run as an operator could run it, by itself, on every customer, account
-      // and claim, with every view and projection built again from what was left.
+      // What an operator runs, a command shorter. Each rewrite by itself, on every customer,
+      // account and claim, with every view and projection built again from what was left;
+      // and the saga that erases a customer, started for each, with callers' commands
+      // landing between its steps.
       const rewritten = yield* Native.check(Bank, {
         source: new URL("../src/Bank.model.ts", import.meta.url),
         apis: [CustomerApi, SupportApi],
@@ -94,13 +96,16 @@ it.effect(
         contexts,
       });
       expect(rewritten.complete).toBe(true);
-      expect(rewritten.unread).toEqual(report.unread);
+      // Nothing is left out: the saga reads the customer and their dashboard, shreds their
+      // key, and runs its three rewrites.
+      expect(rewritten.unread ?? []).toEqual([]);
       expect(
         rewritten.rules.filter((rule) => rule.standing === "broken").map((rule) => rule.name),
       ).toEqual(["ARegisteredCustomerHoldsTheirName"]);
       // A name released while its customer is still registered goes to whoever asks next: the
       // first customer is registered under a name that is now someone else's. The bank only
-      // releases a name from the saga that also deletes the customer.
+      // releases a name from the saga that erases the customer, which deletes the customer
+      // first: run on its own steps, the saga breaks nothing.
       const held = rewritten.rules.find(
         (rule) => rule.name === "ARegisteredCustomerHoldsTheirName",
       )!;

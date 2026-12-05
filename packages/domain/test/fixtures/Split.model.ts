@@ -10,7 +10,7 @@ export class Split extends Domain.Model("Split", {
     /** False: a purse opened with two holds two. */
     NoPurseHoldsTwo: (m) =>
       m.Purse.every((each) => each.state._tag === "New" || each.state.held !== 2),
-    /** Written with a loop, which the native engine does not run. */
+    /** Counted with `++`, which the native engine does not run. */
     CountedWithALoop: (m) => {
       let count = 0;
       for (const _ of m.Purse) count++;

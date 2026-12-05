@@ -63,6 +63,14 @@ pub trait Host {
     fn read(&mut self, _view: Sym, _key: &Value) -> Res<Option<Value>> {
         unread(0, "a view read where nothing can be")
     }
+    /// The state of one instance: where it starts, for one that has recorded nothing.
+    fn get(&mut self, _aggregate: Sym, _key: &Value) -> Res<Value> {
+        unread(0, "an instance read where nothing can be")
+    }
+    /// Run a rewrite on what one instance recorded.
+    fn rewrite(&mut self, _aggregate: Sym, _id: &Value, _rewrite: &Value) -> Res<Value> {
+        unread(0, "a rewrite run where nothing can be")
+    }
     /// A step of a saga begins.
     fn enter(&mut self, _step: &Arc<str>) {}
     /// A step of a saga ended, well or not: a host can stop the saga here, to go on later.
@@ -344,6 +352,19 @@ impl Program {
                     }));
                 }
                 Stmt::Break => return Ok(Flow::Break),
+                Stmt::Each(pattern, list, body) => {
+                    let Value::Arr(items) = self.eval(list, env, host)? else {
+                        return unread(0, "a loop over something that is no list");
+                    };
+                    for item in items.iter() {
+                        let mut inner = self.bind(pattern, item.clone(), env.clone())?;
+                        match self.flow(body, &mut inner, host)? {
+                            Flow::Next => {}
+                            Flow::Break => break,
+                            returned => return Ok(returned),
+                        }
+                    }
+                }
                 Stmt::If(test, then, otherwise) => {
                     let branch = if self.eval(test, env, host)?.truthy() {
                         then
@@ -774,6 +795,28 @@ impl Program {
                     let key = args.first().cloned().unwrap_or(Value::Undef);
                     return Ok(lib(Lib::Effect(Effect::Read(*view, key))));
                 }
+                Lib::Client(aggregate) if name == "get" => {
+                    let key = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(lib(Lib::Effect(Effect::Get(*aggregate, key))));
+                }
+                // `client.rewrite(id, new Rewrite(input))`: run on what the instance recorded.
+                Lib::Client(aggregate) if name == "rewrite" => {
+                    let mut args = args.into_iter();
+                    return Ok(lib(Lib::Effect(Effect::Rewrite {
+                        aggregate: *aggregate,
+                        id: args.next().unwrap_or(Value::Undef),
+                        rewrite: args.next().unwrap_or(Value::Undef),
+                    })));
+                }
+                // `client.rewritten(run)` waits for what is built from the events: here it is
+                // built again as the rewrite is run.
+                Lib::Client(_) if name == "rewritten" => {
+                    return Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef))));
+                }
+                // A key shredded: nothing the model decides turns on what was sealed under it.
+                Lib::Vault if name == "shred" => {
+                    return Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef))));
+                }
                 Lib::Client(aggregate) if name == "schedule" => {
                     let command = args.first().cloned().unwrap_or(Value::Undef);
                     return Ok(lib(Lib::Effect(Effect::Schedule {
@@ -1147,6 +1190,18 @@ impl Program {
                         None => made,
                     }
                 }
+                Effect::Get(aggregate, key) => match host {
+                    Some(host) => host.get(*aggregate, key),
+                    None => unread(line, "an instance read where nothing can be"),
+                },
+                Effect::Rewrite {
+                    aggregate,
+                    id,
+                    rewrite,
+                } => match host {
+                    Some(host) => host.rewrite(*aggregate, id, rewrite),
+                    None => unread(line, "a rewrite run where nothing can be"),
+                },
                 Effect::Read(view, key) => match host {
                     Some(host) => Ok(match host.read(*view, key)? {
                         Some(held) => self.tagged("Some", "value", held),
@@ -1282,6 +1337,11 @@ impl Program {
                     result
                 }
             },
+            Lib::Member(module, member)
+                if self.names.text(*module) == "Domain" && self.names.text(*member) == "Vault" =>
+            {
+                Ok(lib(Lib::Vault))
+            }
             Lib::Member(module, member) => unread(
                 line,
                 format!(
@@ -1290,6 +1350,13 @@ impl Program {
                     self.names.text(*member)
                 ),
             ),
+            // `Effect.flatMap(client.rewritten)`: the wait for what is built from the events,
+            // handed over uncalled. Here it is built again as the rewrite is run.
+            Lib::Method(Value::Lib(of), name)
+                if matches!(&**of, Lib::Client(_)) && self.names.text(*name) == "rewritten" =>
+            {
+                Ok(Value::Undef)
+            }
             _ => unread(line, "yield* of something of the library that is no effect"),
         }
     }
@@ -1380,7 +1447,7 @@ impl Program {
                         Lib::Class(_) | Lib::Optic(_) | Lib::System(_) | Lib::Handle(..) => {
                             lib(Lib::Method(object.clone(), *key))
                         }
-                        Lib::Client(_) | Lib::Runs(_) | Lib::Reads(_) => {
+                        Lib::Client(_) | Lib::Runs(_) | Lib::Reads(_) | Lib::Vault => {
                             lib(Lib::Method(object.clone(), *key))
                         }
                         _ => Value::Undef,

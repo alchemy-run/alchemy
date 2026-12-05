@@ -24,6 +24,9 @@ pub struct Request {
     pub policies: Vec<PolicyRequest>,
     #[serde(default)]
     pub sagas: Vec<String>,
+    /// The keys an operator can start a saga under, by saga: one that takes nothing but its key.
+    #[serde(default)]
+    pub starts: BTreeMap<String, Vec<String>>,
     /// The request contexts a caller's command is sent with, by class: each value to try.
     #[serde(default)]
     pub contexts: BTreeMap<String, Vec<serde_json::Value>>,
@@ -331,6 +334,8 @@ pub struct Reaction {
 pub struct Saga {
     pub name: Sym,
     pub handler: Value,
+    /// The keys an operator starts it under: none where something in the model starts it.
+    pub starts: Vec<Arc<str>>,
 }
 
 pub struct Decision {
@@ -410,6 +415,8 @@ pub struct Model {
     pub unread_rewrites: Vec<Sym>,
     /// The aggregates a search runs rewrites and compactions on.
     pub rewritten: Vec<Sym>,
+    /// Whether a search runs each rewrite and compaction by itself, as an operator could.
+    pub run_rewrites: bool,
     /// Those of them a view or a projection is built from: a rewrite of one is followed by
     /// building each again from what every instance recorded, and no compaction is run.
     pub replayed: Vec<Sym>,
@@ -834,13 +841,39 @@ impl Model {
             });
         }
         let mut sagas = Vec::new();
+        let mut unstarted: Vec<String> = Vec::new();
         for name in &request.sagas {
             let Some(sym) = program.names.find(name) else {
                 return Err(format!("{} declares no {name}", request.source));
             };
+            // A saga nothing in the model starts is one an operator starts.
+            let started = program
+                .module
+                .layers
+                .iter()
+                .any(|(other, layer)| *other != sym && crate::prove::mentions(layer, sym))
+                || program
+                    .module
+                    .consts
+                    .iter()
+                    .any(|(_, value)| crate::prove::mentions(value, sym));
+            // An operator starts it where a search runs what an operator runs.
+            let starts: Vec<Arc<str>> = match request.starts.get(name) {
+                Some(keys) if !started && request.run_rewrites => {
+                    keys.iter().map(|key| Arc::from(key.as_str())).collect()
+                }
+                _ => Vec::new(),
+            };
+            let handler = handler(name);
+            if !started && starts.is_empty() && !matches!(handler, Value::Undef) {
+                unstarted.push(format!(
+                    "{name} is not started: nothing in the model starts it, and what an operator runs is left out"
+                ));
+            }
             sagas.push(Saga {
                 name: sym,
-                handler: handler(name),
+                handler,
+                starts,
             });
         }
 
@@ -1277,6 +1310,7 @@ impl Model {
             })
             .collect();
         let replayed: Vec<Sym> = rewritten.iter().copied().filter(|name| built(name)).collect();
+        unbuilt.append(&mut unstarted);
         for name in &named {
             if request.run_rewrites && built(name) && compactions.iter().any(|(of, _)| of == name) {
                 unbuilt.push(format!(
@@ -1298,6 +1332,7 @@ impl Model {
             })
             .collect();
         Ok(Model {
+            run_rewrites: request.run_rewrites,
             replayed,
             rewritten,
             checker: request.checker.clone().unwrap_or_else(|| "warpspec".to_string()),

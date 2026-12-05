@@ -72,6 +72,15 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
         });
       }
 
+      // The customer goes before their username is freed. Freed first, the name could be
+      // registered by someone else while this customer was still registered under it.
+      yield* Activity.make({
+        name: "delete-customer",
+        execute: customers
+          .rewrite(key, new DeleteCustomer())
+          .pipe(Effect.flatMap(customers.rewritten), Effect.orDie),
+      });
+
       const username = found.username;
       if (username !== null) {
         yield* Activity.make({
@@ -81,13 +90,6 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
             .pipe(Effect.flatMap(claims.rewritten), Effect.orDie),
         });
       }
-
-      yield* Activity.make({
-        name: "delete-customer",
-        execute: customers
-          .rewrite(key, new DeleteCustomer())
-          .pipe(Effect.flatMap(customers.rewritten), Effect.orDie),
-      });
     });
   }),
 );
