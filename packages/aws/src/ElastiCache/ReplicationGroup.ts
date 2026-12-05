@@ -391,6 +391,14 @@ export const ReplicationGroupProvider = () =>
           set("CacheParameterGroupName", props.parameterGroupName, undefined);
           set("IpDiscovery", props.ipDiscovery, group.IpDiscovery);
           set("TransitEncryptionMode", props.transitEncryptionMode, group.TransitEncryptionMode);
+          // AWS requires the enable flag when changing the TLS mode.
+          if (
+            props.transitEncryptionEnabled === true &&
+            (!group.TransitEncryptionEnabled || update.TransitEncryptionMode !== undefined)
+          ) {
+            update.TransitEncryptionEnabled = true;
+            changed = true;
+          }
           // ElastiCache reports VPC security groups and engine version on a
           // member cluster, not on the replication-group response.
           const member = group.MemberClusters?.[0]
