@@ -267,10 +267,11 @@ describe.sequential(
         }).pipe(Effect.provide(chatOn(run)));
         yield* Effect.logInfo("per message", cost);
         // 137 statements, 9 rows and 4,144 bytes on 2.0.0-beta.88, where every
-        // read and every key written was a statement of its own.
+        // read and every key written was a statement of its own, and rows
+        // repeated what their key and the event they copy already say.
         expect(cost.statements).toBeLessThanOrEqual(14);
-        expect(cost.rows).toBeLessThanOrEqual(9);
-        expect(cost.bytes).toBeLessThanOrEqual(4_200);
+        expect(cost.rows).toBeLessThanOrEqual(8);
+        expect(cost.bytes).toBeLessThanOrEqual(2_500);
       }).pipe(Effect.provide(Database)),
       { timeout: 180_000 },
     );

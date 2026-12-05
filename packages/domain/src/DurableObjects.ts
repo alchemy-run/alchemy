@@ -50,6 +50,16 @@ import * as Backfill from "./Backfill.ts";
 import { type Routed, targetId } from "./CatchUp.ts";
 import { DecisionsUnsupported, DefinitionError } from "./DefinitionError.ts";
 import { admitStreamWrite, advanceStreamMeta } from "./InMemory.ts";
+import {
+  entryBase,
+  eventBase,
+  packRow,
+  type RowBases,
+  rowStorage,
+  seqOfKey,
+  unpackRow,
+  viewInputBase,
+} from "./internal/Rows.ts";
 import type { KeyStore } from "./KeyStore.ts";
 import {
   type Accepted,
@@ -100,7 +110,10 @@ import {
   stampRevisions,
   type StoredEvent,
   storedDecisionReceipt,
+  resultOfRow,
+  resultRow,
   type StoredResult,
+  type StoredResultRow,
   storedResult,
   viewInputOf,
   type StoredViewInput,
@@ -112,7 +125,6 @@ import {
   type StreamWrite,
   Subscription,
   type ViewEntry,
-  type ViewInput,
   type ViewKit,
   type StoredViewSnapshot,
   withoutRevision,
@@ -427,6 +439,12 @@ const agedIndex = (kind: AgedKind, at: number, key: string) =>
 const agedScanKey = (kind: AgedKind) => `aged-scan:${kind}`;
 const agedAtKey = (key: string) => `aged-at:${key}`;
 
+/**
+ * Kinds whose rows are stamped again while they live (a cancelled name, a
+ * source's delivery mark): their latest stamp is kept under `aged-at:<key>`.
+ */
+const restamped = (kind: AgedKind) => kind === "cancelled" || kind === "deliveries";
+
 /** Whether the scan of an older instance's rows has yet to reach `key`. */
 const scanAhead = (kind: AgedKind, scan: AgedScan | undefined, key: string) => {
   if (scan === "done") return false;
@@ -439,7 +457,7 @@ const makeAging = (retention: Retention | false): Aging => {
   if (retention === false) return { stamp: () => Effect.void, prune: () => Effect.void };
   const windows = retentionWindows(retention);
   const stampRows = (kind: AgedKind, at: number, key: string): Array<[string, unknown]> =>
-    kind === "cancelled"
+    restamped(kind)
       ? [
           [agedIndex(kind, at, key), true],
           [agedAtKey(key), at],
@@ -450,6 +468,12 @@ const makeAging = (retention: Retention | false): Aging => {
     // A row the scan has yet to reach gets its stamp from the scan.
     if (scanAhead(kind, yield* state.storage.get<AgedScan>(agedScanKey(kind)), key)) return;
     const at = yield* Clock.currentTimeMillis;
+    // A row stamped again: its window starts again, and its last index row goes.
+    if (kind === "deliveries") {
+      const last = yield* state.storage.get<number>(agedAtKey(key));
+      if (last !== undefined && last !== at)
+        yield* state.storage.delete(agedIndex(kind, last, key));
+    }
     yield* state.storage.put(Object.fromEntries(stampRows(kind, at, key)));
   });
   /** Stamp a batch of the rows an older instance kept before stamps. */
@@ -502,14 +526,24 @@ const makeAging = (retention: Retention | false): Aging => {
       deletes.push(index);
       const stamped = index.slice(prefix.length);
       const key = stamped.slice(17);
-      if (kind !== "cancelled") {
+      if (!restamped(kind)) {
         deletes.push(key);
         continue;
       }
-      // Cancelled again since: the later stamp decides.
+      // Stamped again since: the later stamp decides. A delivery mark from
+      // before marks were stamped again has no latest stamp of its own.
       const at = Number(stamped.slice(0, 16));
-      if ((yield* state.storage.get<number>(agedAtKey(key))) !== at) continue;
+      const latest = yield* state.storage.get<number>(agedAtKey(key));
+      if (kind === "deliveries" && latest === undefined) {
+        deletes.push(key);
+        continue;
+      }
+      if (latest !== at) continue;
       deletes.push(agedAtKey(key));
+      if (kind === "deliveries") {
+        deletes.push(key);
+        continue;
+      }
       // Armed again since: the name has a job now.
       if ((yield* state.storage.get(key)) === CANCELLED) deletes.push(key);
     }
@@ -523,6 +557,24 @@ const makeAging = (retention: Retention | false): Aging => {
       }),
   };
 };
+
+/**
+ * The instance's state, with the rows under each prefix of `bases` stored
+ * without what their key and their object already say.
+ */
+const withRows = (state: ObjectStateShape, bases: RowBases): ObjectStateShape => ({
+  ...state,
+  storage: rowStorage(state.storage, bases),
+});
+
+/** An aggregate's log rows (`event:<seq>`). */
+const EVENT_ROWS: RowBases = [["event:", (key) => eventBase(seqOfKey(key))]];
+
+/** A view's entries (`entry:<seq>`). */
+const ENTRY_ROWS: RowBases = [["entry:", (key) => entryBase(seqOfKey(key))]];
+
+/** A stream's entries (`entry:<seq>`). */
+const STREAM_ROWS: RowBases = [["entry:", (key) => entryBase(seqOfKey(key), false)]];
 
 /** How long a queue drain may hold its lease before another drain may take over. */
 const LEASE_MS = 60_000;
@@ -1311,7 +1363,7 @@ const aggregateObject = Effect.fn(function* (
   decisionOf: DecisionOf,
   aging: Aging,
 ) {
-  const state = yield* ObjectState;
+  const state = withRows(yield* ObjectState, EVENT_ROWS);
   const outbox = yield* queue<Delivery>("outbox", kit.deliver);
   /** Index a receipt, and delete a few receipts and cancelled names past their window. */
   const receiptKept = (key: string) =>
@@ -1397,8 +1449,13 @@ const aggregateObject = Effect.fn(function* (
         done === STALE ? Effect.die(new StaleWrite()) : Effect.succeed(done),
       ),
     );
+  /** The result stored under a command id, whichever form it was written in. */
+  const receiptOf = (commandId: string) =>
+    state.storage
+      .get<StoredResultRow>(`receipt:${commandId}`)
+      .pipe(Effect.map((row) => row && resultOfRow(row)));
   const commitOnce = Effect.fn(function* (id: string, command: Json, meta: Aggregate.SendMeta) {
-    const duplicate = yield* state.storage.get<StoredResult>(`receipt:${meta.commandId}`);
+    const duplicate = yield* receiptOf(meta.commandId);
     if (duplicate && reusedBy(duplicate, meta)) {
       return { _tag: "Reused", commandId: meta.commandId } satisfies SendResult;
     }
@@ -1430,9 +1487,11 @@ const aggregateObject = Effect.fn(function* (
     const committed = yield* state.storage.transaction(
       Effect.gen(function* () {
         if (!(yield* stillAt(current.version))) return STALE;
-        yield* state.storage.put<StoredResult>(
+        yield* state.storage.put<StoredResultRow>(
           `receipt:${meta.commandId}`,
-          storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
+          resultRow(
+            storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
+          ),
         );
         yield* receiptKept(`receipt:${meta.commandId}`);
         yield* persist(id, current.version, result);
@@ -1469,7 +1528,7 @@ const aggregateObject = Effect.fn(function* (
     events: ReadonlyArray<Json>,
     meta: ImportMeta,
   ) {
-    const duplicate = yield* state.storage.get<StoredResult>(`receipt:${meta.commandId}`);
+    const duplicate = yield* receiptOf(meta.commandId);
     if (duplicate?._tag === "Accepted") {
       const again = yield* resent(id, duplicate);
       if (again._tag === "Accepted") {
@@ -1510,9 +1569,9 @@ const aggregateObject = Effect.fn(function* (
     const committed = yield* state.storage.transaction(
       Effect.gen(function* () {
         if (!(yield* stillAt(current.version))) return STALE;
-        yield* state.storage.put<StoredResult>(
+        yield* state.storage.put<StoredResultRow>(
           `receipt:${meta.commandId}`,
-          storedResult(receipt.version, receipt.events.length, null),
+          resultRow(storedResult(receipt.version, receipt.events.length, null)),
         );
         yield* receiptKept(`receipt:${meta.commandId}`);
         yield* persist(id, current.version, result);
@@ -1659,16 +1718,20 @@ const aggregateObject = Effect.fn(function* (
               yield* state.storage.put(key, { ...stored, events: [] });
             }
             // A receipt stored with a copy of its events keeps their count instead.
-            for (const [key, stored] of yield* state.storage.list<StoredResult>({
+            for (const [key, stored] of yield* state.storage.list<StoredResultRow>({
               prefix: "receipt:",
             })) {
-              if (stored._tag !== "Accepted" || !("receipt" in stored)) continue;
-              yield* state.storage.put<StoredResult>(
+              if (!("_tag" in stored) || stored._tag !== "Accepted" || !("receipt" in stored)) {
+                continue;
+              }
+              yield* state.storage.put<StoredResultRow>(
                 key,
-                storedResult(
-                  stored.receipt.version,
-                  stored.receipt.events.length,
-                  stored.receipt.reply,
+                resultRow(
+                  storedResult(
+                    stored.receipt.version,
+                    stored.receipt.events.length,
+                    stored.receipt.reply,
+                  ),
                 ),
               );
             }
@@ -2415,7 +2478,7 @@ const viewObject = Effect.fn(function* (
   planOf: PlanOf,
   random: Random,
 ) {
-  const state = yield* ObjectState;
+  const state = withRows(yield* ObjectState, ENTRY_ROWS);
   const expiry = yield* makeExpiry;
   const outbox = yield* queue<Delivery>("outbox", kit.deliver);
   const stored = state.storage
@@ -2525,9 +2588,11 @@ const viewObject = Effect.fn(function* (
       // The key's input log: every delivery it applied, in order, with what it emitted.
       const accepted = result.inputs;
       const inputs = (yield* state.storage.get<number>("in-seq")) ?? 0;
-      const log: Record<string, ViewInput> = {};
+      const emitted = new Map(result.entries.map((entry) => [entry.seq, entry] as const));
+      const base = viewInputBase(kit.name, key, (seq) => emitted.get(seq));
+      const log: Record<string, unknown> = {};
       accepted.forEach((input, index) => {
-        log[`in:${pad(inputs + index + 1)}`] = input;
+        log[`in:${pad(inputs + index + 1)}`] = packRow(input, base);
       });
       if (accepted.length > 0) yield* state.storage.put(log);
       yield* state.storage.put("in-seq", inputs + accepted.length);
@@ -2587,10 +2652,13 @@ const viewObject = Effect.fn(function* (
       yield* state.storage.delete(waiting);
       yield* state.storage.put(row, all);
     });
-    let inputs: ReadonlyArray<StoredViewInput> = (yield* allRows<StoredViewInput>(
+    const entries = (yield* allRows<ViewEntry>(state.storage, "entry:")).map(([, entry]) => entry);
+    const entryAt = new Map(entries.map((entry) => [entry.seq, entry] as const));
+    const inputBase = viewInputBase(kit.name, key, (seq) => entryAt.get(seq));
+    let inputs: ReadonlyArray<StoredViewInput> = (yield* allRows<unknown>(
       state.storage,
       "in:",
-    )).map(([, row]) => row);
+    )).map(([, row]) => unpackRow<StoredViewInput>(row, inputBase));
     // Rows stored before entries were tracked: fold them as they are, to learn each one's entries.
     if (inputs.some((row) => !("delivery" in row))) {
       inputs = (yield* kit.refold(key, { snapshot: emptySnapshot, top: 0 }, inputs)).inputs;
@@ -2620,13 +2688,16 @@ const viewObject = Effect.fn(function* (
       return yield* note([]);
     }
     const folded = yield* kit.refold(key, { snapshot: emptySnapshot, top: 0 }, taken.rows);
-    const entries = (yield* allRows<ViewEntry>(state.storage, "entry:")).map(([, entry]) => entry);
     const changes = entryChanges(entries, folded.entries);
     const snapshot = refolded(before, folded.snapshot, folded.top);
     yield* clearPrefixes(["in:"]);
+    const foldedAt = new Map(folded.entries.map((entry) => [entry.seq, entry] as const));
+    const refoldedBase = viewInputBase(kit.name, key, (seq) => foldedAt.get(seq));
     yield* putRows(
       state.storage,
-      folded.inputs.map((input, index) => [`in:${pad(index + 1)}`, input] as const),
+      folded.inputs.map(
+        (input, index) => [`in:${pad(index + 1)}`, packRow(input, refoldedBase)] as const,
+      ),
     );
     yield* state.storage.put("in-seq", folded.inputs.length);
     const removed = changes.filter((change) => change.after === undefined);
@@ -2925,9 +2996,14 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
               Effect.gen(function* () {
                 // A mark past its window goes first: that delivery runs again.
                 yield* aging.prune(["deliveries"]);
-                if (yield* state.storage.get(`seen:${id}`)) return;
-                yield* state.storage.put(`seen:${id}`, true);
-                yield* aging.stamp("deliveries", `seen:${id}`);
+                // One mark per source: the last seq it delivered, as a source delivers in order.
+                const mark = `seen:${delivery.source}`;
+                const last = yield* state.storage.get<unknown>(mark);
+                if (typeof last === "number" && delivery.seq <= last) return;
+                // Marked before marks were one per source.
+                if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) return;
+                yield* state.storage.put(mark, delivery.seq);
+                yield* aging.stamp("deliveries", mark);
                 yield* inbox.stage([delivery]);
               }),
             ),
@@ -3399,7 +3475,7 @@ const projectionObject = Effect.fn(function* (
 const fromPrefix = (source: string, seq: number) => `from:${source}|${pad(seq)}:`;
 
 const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network, random: Random) {
-  const state = yield* ObjectState;
+  const state = withRows(yield* ObjectState, STREAM_ROWS);
   const expiry = yield* makeExpiry;
   const ref = (key: string) => ({ source: registryName("Stream", kit.name), id: key });
   // Its only job lists the key in the directory, after its first append.

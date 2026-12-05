@@ -352,6 +352,56 @@ export const storedResult = (
 });
 
 /**
+ * An accepted command's receipt as a row: `v` its version, `n` how many
+ * events it committed, `r` its reply when not `null`, and `f` its
+ * fingerprint in base64url (43 characters, not 64 in hex).
+ */
+export interface ReceiptRow {
+  readonly v: number;
+  readonly n: number;
+  readonly r?: Json;
+  readonly f?: string;
+}
+
+/** What a store keeps under a command id: a {@link ReceiptRow}, or a result in an earlier form. */
+export type StoredResultRow = StoredResult | ReceiptRow;
+
+const HEX_FINGERPRINT = /^[0-9a-f]{64}$/;
+
+const hexToBase64Url = (hex: string) => {
+  let binary = "";
+  for (let i = 0; i < hex.length; i += 2) {
+    binary += String.fromCharCode(Number.parseInt(hex.slice(i, i + 2), 16));
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+};
+
+const base64UrlToHex = (text: string) => {
+  const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+  let hex = "";
+  for (let i = 0; i < binary.length; i++) hex += binary.charCodeAt(i).toString(16).padStart(2, "0");
+  return hex;
+};
+
+/** A result as a row. A rejection keeps its form: it is decided again on a resend. */
+export const resultRow = (result: StoredResult): StoredResultRow => {
+  if (result._tag === "Rejected" || "receipt" in result) return result;
+  const { version, count, reply, fingerprint } = result.stored;
+  return {
+    v: version,
+    n: count,
+    ...(reply === null ? {} : { r: reply }),
+    ...(fingerprint === undefined
+      ? {}
+      : { f: HEX_FINGERPRINT.test(fingerprint) ? hexToBase64Url(fingerprint) : fingerprint }),
+  };
+};
+
+/** A row as the result it stores, whichever form it was written in. */
+export const resultOfRow = (row: StoredResultRow): StoredResult =>
+  "_tag" in row ? row : storedResult(row.v, row.n, row.r ?? null, row.f && base64UrlToHex(row.f));
+
+/**
  * Whether a send reuses the id of a stored result with another command:
  * both have a fingerprint, and they differ. A rejection is decided again on
  * a resend, so it never counts.
