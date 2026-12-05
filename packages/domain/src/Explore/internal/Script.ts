@@ -38,7 +38,6 @@ export type Op =
 export const ops = (shown: Story): ReadonlyArray<Op> => {
   const story = whole(shown);
   const made: Array<Op> = [];
-  const timed = new Set(story.map((step) => DateTime.toEpochMillis(step.now))).size > 1;
   const provided = new Map<string, string>();
   let clock: number | undefined;
   let at = 0;
@@ -65,7 +64,7 @@ export const ops = (shown: Story): ReadonlyArray<Op> => {
           value: context.value,
         });
       }
-      if (timed && clock !== now) {
+      if (clock !== now) {
         made.push({ _tag: "Clock", at: head.now });
         clock = now;
       }
