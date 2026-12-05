@@ -350,6 +350,22 @@ export const Live = EngineerLive.pipe(
 
 The harness keeps each session's conversation, and the Layer keeps its transcript: in memory, or in the table you give `AIAWS.TableStorage`. The harness's role needs `bedrock:InvokeModel` on the models and the `bedrock-agentcore` actions on its memory.
 
+## Meter and check a turn
+
+A model's [middleware](/ai/models#run-every-round-through-middleware) runs as whoever the session acts as, on all three harnesses:
+
+```typescript
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }).pipe(
+  Layer.provide(SpendCapLive),
+);
+```
+
+Here AWS or Claude Code calls the model, not your program, so the middleware runs once around what your program hands over instead of once for each round. That is a message on Claude Managed Agents, a request on an AgentCore harness (one for the message and one after each of your tools answers), and a run of Claude Code. A refusal stops the turn before the model is asked.
+
+A tool's middleware runs on every call, as it does on any harness. Who a session acts as is kept with the session: in `AIAWS.TableStorage`, or for Claude Code in the session's sandbox.
+
 ## Host your own program on AgentCore Runtime
 
 Give `AWS.BedrockAgentCore.Runtime` a `main` and it hosts that program: each session runs it in a microVM of its own, and an invocation reaches its `fetch` as `POST /invocations`.
