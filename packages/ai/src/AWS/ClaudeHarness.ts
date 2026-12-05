@@ -551,7 +551,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
                 emitted = Math.max(emitted, fresh.at(-1)?.seq ?? emitted);
                 return out;
               });
-              // Read, then wait for the service to say something happened, then read again.
+              // Wait for the service to say something happened.
               const waited = sessions
                 .follow(id)
                 .pipe(
@@ -560,12 +560,16 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
                   Effect.ignore,
                   Effect.timeoutOption("30 seconds"),
                 );
-              return Stream.fromEffect(round).pipe(
-                Stream.concat(
-                  Stream.fromEffect(Effect.andThen(waited, round)).pipe(
-                    Stream.repeat(Schedule.forever),
-                  ),
-                ),
+              // Listen before reading, so what happens while the events are
+              // read is heard, and the next read does not wait for more.
+              let heard: Fiber.Fiber<unknown> | undefined;
+              const next = Effect.gen(function* () {
+                if (heard !== undefined) yield* Fiber.join(heard);
+                heard = yield* Effect.forkIn(waited, scope);
+                return yield* round;
+              });
+              return Stream.fromEffect(next).pipe(
+                Stream.repeat(Schedule.forever),
                 Stream.flatMap((events) => Stream.fromIterable(events)),
               );
             }),

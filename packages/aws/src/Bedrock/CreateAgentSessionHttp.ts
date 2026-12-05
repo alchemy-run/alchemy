@@ -67,7 +67,9 @@ const api = Effect.gen(function* () {
     headers: Readonly<Record<string, string>>,
     body?: string,
   ) {
-    const key = yield* credentials;
+    // The host's own credentials may be read over HTTP (a task role's are):
+    // that request goes out as it is, never through the signing client.
+    const key = yield* Effect.provideService(credentials, HttpClient.HttpClient, http);
     const name = yield* region;
     const request = yield* SigV4.sign({
       method,
