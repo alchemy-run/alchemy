@@ -41,6 +41,7 @@ export * as BedrockDataAutomation from "./BedrockDataAutomation/index.ts";
 export * as Budgets from "./Budgets/index.ts";
 export * as Chatbot from "./Chatbot/index.ts";
 export * as CloudControl from "./CloudControl/index.ts";
+export * as CloudExtensions from "./CloudExtensions/index.ts";
 export * as CloudFormation from "./CloudFormation/index.ts";
 export * as CloudFront from "./CloudFront/index.ts";
 export * as CloudHSMV2 from "./CloudHSMV2/index.ts";
