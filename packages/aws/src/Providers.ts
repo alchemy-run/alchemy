@@ -394,6 +394,7 @@ export const providers = () =>
         BedrockAgentCore.CodeInterpreter,
         BedrockAgentCore.Gateway,
         BedrockAgentCore.Memory,
+        BedrockAgentCore.PaymentManager,
         BedrockAgentCore.Runtime,
         BedrockDataAutomation.Blueprint,
         BedrockDataAutomation.DataAutomationLibrary,
@@ -1720,6 +1721,9 @@ export const providers = () =>
           ),
           flociDual(BedrockAgentCore.Gateway, () => BedrockAgentCore.GatewayProvider()),
           flociDual(BedrockAgentCore.Memory, () => BedrockAgentCore.MemoryProvider()),
+          flociDual(BedrockAgentCore.PaymentManager, () =>
+            BedrockAgentCore.PaymentManagerProvider(),
+          ),
           flociDual(BedrockAgentCore.Runtime, () => BedrockAgentCore.RuntimeProvider()),
           flociDual(AccessAnalyzer.Analyzer, () => AccessAnalyzer.AnalyzerProvider()),
           flociDual(AccessAnalyzer.ArchiveRule, () => AccessAnalyzer.ArchiveRuleProvider()),
