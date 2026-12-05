@@ -1131,6 +1131,8 @@ const countingSim = (
     readonly inputGate?: boolean;
     /** Answers true for a call between objects that should fail, by its method. */
     readonly failCall?: (method: string) => boolean;
+    /** Wraps every call between objects that `failCall` let through. */
+    readonly around?: Intercept;
   } = {},
 ) => {
   const stats: Stats = { rowsRead: 0, bytesWritten: 0 };
@@ -1143,7 +1145,7 @@ const countingSim = (
         received.push(call.args[1] as Record<string, unknown>);
       }
       if (options.failCall?.(call.method)) return Effect.die(new Error(`${call.method} failed`));
-      return run;
+      return options.around?.(call, run) ?? run;
     },
   });
   const handled: Array<string> = [];
@@ -1272,8 +1274,24 @@ describe("a projection key's first input", { tags: ["unit"] }, () => {
     "is handled once the run reaches a key it could not tell at first",
     () => {
       const failing = { left: 1 };
+      // The run lists the directory only once the counter is in it. A run that lists
+      // first finds no source, is past its barrier at once, and answers the key when
+      // it asks: it then has no key to tell, and no call to fail.
+      let release = () => {};
+      const registered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const t = countingSim({
         failCall: (method) => method === "bfConsumerReady" && failing.left-- > 0,
+        around: (call, run) =>
+          call.method === "register"
+            ? Effect.ensuring(run, Effect.sync(release))
+            : call.method === "list"
+              ? Effect.andThen(
+                  Effect.promise(() => registered),
+                  run,
+                )
+              : run,
       });
       return Effect.gen(function* () {
         const receipt = yield* (yield* Counter).send(new Count({ id: "a" }));
