@@ -841,7 +841,7 @@ Verify.model(Switches, {
 });
 ```
 
-It writes out aggregates and their commands, decisions, the policies and sagas that react to them, the rules that say one thing of a state, relations, and what an aggregate declares under `transitions`. A decision is one action over every instance it reads. Each command a policy or a saga waits to send is an action of its own, so a caller's command lands between any two. A view or a projection changes no aggregate, so the model is written out without it. The report marks each rule it did not look at, such as one that reads a view, as not looked at by this engine. The checker is not installed with Alchemy: `checker` says where it is.
+It writes out aggregates and their commands, decisions, the policies and sagas that react to them, the rules that say one thing of a state, relations, and what an aggregate declares under `transitions`. A decision is one action over every instance it reads. Each command a policy or a saga waits to send is an action of its own, so a caller's command lands between any two. A view that folds aggregates is written out too, and so is a rule of the model that reads states and what views hold. The report marks each rule it did not look at, such as one that reads the events an instance recorded, as not looked at by this engine. The checker is not installed with Alchemy: `checker` says where it is.
 
 The engine is built from `crates/formal-effect` with `cargo build --release`. `Native.check` runs it on its own:
 

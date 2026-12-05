@@ -11,10 +11,12 @@
 //! relations between instances. A decision is one action over every instance it
 //! reads. A reaction's handler is run with each command it sends taken or
 //! refused, every way; each command it waits to send is an action of its own,
-//! with a count of how many wait. A view or a projection changes no aggregate,
-//! so the aggregates are written out without it. A reaction that reads a view,
-//! and any other rule, is said to be left out: nothing is reported of what was
-//! not checked.
+//! with a count of how many wait. A view that folds aggregates is a variable
+//! too, from each of its keys to what the key holds, and each action folds what
+//! it records into it. A rule of the model that reads states and views is
+//! written out for each choice of which instances and keys are there. A
+//! reaction that reads a view, and any other rule, is said to be left out:
+//! nothing is reported of what was not checked.
 
 use super::explicit::{callers, commands, To};
 use super::Engine;
@@ -22,7 +24,7 @@ use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
 use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Report, RuleReport, Type};
-use crate::prove::{holds, joint, moves, relates, Joint, Move, Tree, Way};
+use crate::prove::{folds, holds, joint, moves, relates, said, Joint, Move, Tree, Way};
 use std::collections::BTreeMap;
 use std::process::Command as Process;
 use std::time::Instant;
@@ -613,6 +615,17 @@ struct Held<'m> {
     ids: Vec<String>,
 }
 
+/// One view as the module holds it: a variable from each key to a record, and what each
+/// action sets each key it folds into.
+struct Seen {
+    name: Sym,
+    var: String,
+    shape: BTreeMap<String, Shape>,
+    keys: Vec<String>,
+    /// For each action, each key it folds into with what the key becomes.
+    sets: Vec<Vec<(String, String)>>,
+}
+
 /// What the checker said of one run.
 struct Checked {
     violated: Option<String>,
@@ -1001,10 +1014,99 @@ impl Engine for Tla {
             .filter(|kind| reactions.kinds[*kind].saga)
             .collect();
 
+        // Each view that folds aggregates, with what each action makes of each of its keys.
+        // One an action is not folded into is not written out, and a rule that reads it is
+        // left out.
+        let mut seen: Vec<Seen> = Vec::new();
+        for view in &model.views {
+            let Some(Shape::Record(shape)) = view.state.as_ref().and_then(shape_of) else {
+                continue;
+            };
+            let var = format!("w_{}", names.text(view.name));
+            let mut keys: Vec<String> = Vec::new();
+            let mut sets: Vec<Vec<(String, String)>> = Vec::with_capacity(acts.len());
+            let mut wrote = true;
+            for act in &acts {
+                let mut set = Vec::new();
+                if act.step.way == Way::Taken {
+                    let mut recorded = Vec::new();
+                    for ((_, aggregate, id), events) in act.step.reads.iter().zip(&act.step.events) {
+                        match events {
+                            Some(events) => {
+                                recorded.push((*aggregate, std::sync::Arc::from(id.as_str()), events.clone()))
+                            }
+                            None if view.from.contains(aggregate) => wrote = false,
+                            None => {}
+                        }
+                    }
+                    let Ok(made) = folds(model, view, &recorded) else {
+                        wrote = false;
+                        break;
+                    };
+                    for fold in made {
+                        let key = quoted(&fold.key);
+                        let within = |text: &str| {
+                            text.replace("vw.live", &format!("{var}[{key}].live"))
+                                .replace("vw.", &format!("{var}[{key}].at."))
+                        };
+                        // Each way in turn: the last is what is left where no other is taken.
+                        let mut becomes: Option<String> = None;
+                        for (guard, after) in fold.ways.iter().rev() {
+                            let guard: Option<Vec<String>> = guard.iter().map(|part| term(part)).collect();
+                            let after = match after {
+                                Some(tree) => written(tree, &Shape::Record(clone(&shape)))
+                                    .map(|at| format!("[live |-> TRUE, at |-> {}]", within(&at))),
+                                None => Some(format!(
+                                    "[live |-> FALSE, at |-> {}]",
+                                    blank(&Shape::Record(clone(&shape)))
+                                )),
+                            };
+                            let (Some(guard), Some(after)) = (guard, after) else {
+                                wrote = false;
+                                break;
+                            };
+                            becomes = Some(match becomes {
+                                None => after,
+                                Some(otherwise) if guard.is_empty() => {
+                                    let _ = otherwise;
+                                    after
+                                }
+                                Some(otherwise) => format!(
+                                    "(IF {} THEN {after} ELSE {otherwise})",
+                                    guard
+                                        .iter()
+                                        .map(|part| within(part))
+                                        .collect::<Vec<_>>()
+                                        .join(" /\\ ")
+                                ),
+                            });
+                        }
+                        if let Some(becomes) = becomes {
+                            if !keys.contains(&fold.key.to_string()) {
+                                keys.push(fold.key.to_string());
+                            }
+                            set.push((key, becomes));
+                        }
+                    }
+                }
+                sets.push(set);
+            }
+            if wrote {
+                seen.push(Seen {
+                    name: view.name,
+                    var,
+                    shape,
+                    keys,
+                    sets,
+                });
+            }
+        }
+
         let mut module = String::from("---- MODULE Model ----\nEXTENDS Integers\n");
         let variables: Vec<String> = held
             .iter()
             .map(|one| one.name.clone())
+            .chain(seen.iter().map(|one| one.var.clone()))
             .chain(["sent".to_string()])
             .chain(changes.iter().map(|at| format!("t{at}")))
             .chain(waits.iter().cloned())
@@ -1044,11 +1146,21 @@ impl Engine for Tla {
                 one.name, one.name
             ));
         }
+        for one in &seen {
+            let keys: Vec<String> = one.keys.iter().map(|key| quoted(key)).collect();
+            module.push_str(&format!("Keys_{} == {{{}}}\n", one.var, keys.join(", ")));
+            init.push(format!(
+                "{} = [k \\in Keys_{} |-> [live |-> FALSE, at |-> {}]]",
+                one.var,
+                one.var,
+                blank(&Shape::Record(clone(&one.shape)))
+            ));
+        }
         module.push_str(&format!("Init == {}\n", init.join(" /\\ ")));
         let mut labels: Vec<String> = Vec::new();
         // The most of one command that can wait: more than a sequence comes to.
         let most_waiting = 8 * (i64::from(model.depth.min(64)) + 1);
-        for act in &acts {
+        for (number, act) in acts.iter().enumerate() {
             let action = &act.step;
             // Each instance read: the name its state goes by, where it is held, and its id.
             let mut reads: Vec<(&str, &Held, String)> = Vec::with_capacity(action.reads.len());
@@ -1155,6 +1267,19 @@ impl Engine for Tla {
                     unchanged.push(format!("s{kind}"));
                 }
             }
+            // What it records is folded into each view, a key inside the next.
+            for one in &seen {
+                let set = &one.sets[number];
+                if set.is_empty() {
+                    unchanged.push(one.var.clone());
+                    continue;
+                }
+                let mut after = one.var.clone();
+                for (key, becomes) in set {
+                    after = format!("[{after} EXCEPT ![{key}] = {becomes}]");
+                }
+                parts.push(format!("{}' = {after}", one.var));
+            }
             if !unchanged.is_empty() {
                 parts.push(format!("UNCHANGED <<{}>>", unchanged.join(", ")));
             }
@@ -1242,6 +1367,14 @@ impl Engine for Tla {
                 typed(&Shape::Record(clone(&one.shape)))
             ));
         }
+        for one in &seen {
+            types.push(format!(
+                "{} \\in [Keys_{} -> [live : BOOLEAN, at : {}]]",
+                one.var,
+                one.var,
+                typed(&Shape::Record(clone(&one.shape)))
+            ));
+        }
         module.push_str(&format!("TypeOK == {}\n", types.join(" /\\ ")));
 
         // The rules that say one thing of a state: an aggregate's own, and the model's said
@@ -1305,6 +1438,85 @@ impl Engine for Tla {
                 one.name, one.name
             ));
             asked.push((rule, place_of(at)));
+        }
+        // A rule of the model that reads states and what views hold: said of each choice of
+        // which instances and keys are there, wherever nothing is left to react. One that
+        // reads anything else, or a model with more to choose among than is written, is
+        // left out.
+        let mut things: Vec<(Sym, String, String)> = Vec::new();
+        for one in &held {
+            for id in &one.ids {
+                things.push((one.aggregate.name, one.name.clone(), id.clone()));
+            }
+        }
+        for one in &seen {
+            for key in &one.keys {
+                things.push((one.name, one.var.clone(), key.clone()));
+            }
+        }
+        let lists: Vec<Sym> = held
+            .iter()
+            .map(|one| one.aggregate.name)
+            .chain(seen.iter().map(|one| one.name))
+            .collect();
+        for (at, (_, rule)) in model.rules.iter().enumerate() {
+            if things.len() > 8 || asked.iter().any(|(_, place)| *place == at) {
+                continue;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            let mut wrote = true;
+            for chosen in 0..1u32 << things.len() {
+                let mut there = Vec::new();
+                let mut when: Vec<String> = Vec::with_capacity(things.len());
+                for (slot, (name, var, id)) in things.iter().enumerate() {
+                    let live = format!("{var}[{}].live", quoted(id));
+                    if chosen >> slot & 1 == 1 {
+                        there.push((*name, std::sync::Arc::from(id.as_str()), format!("it{slot}")));
+                        when.push(live);
+                    } else {
+                        when.push(format!("(~{live})"));
+                    }
+                }
+                let within = |text: &str| {
+                    let mut text = text.to_string();
+                    // The later names first: `it1` is the start of `it10`.
+                    for (slot, (_, var, id)) in things.iter().enumerate().rev() {
+                        text = text.replace(&format!("it{slot}."), &format!("{var}[{}].at.", quoted(id)));
+                    }
+                    text
+                };
+                let Ok(found) = said(model, rule, &lists, &there) else {
+                    wrote = false;
+                    break;
+                };
+                for way in &found {
+                    let guard: Option<Vec<String>> = way.guard.iter().map(|part| term(part)).collect();
+                    match (guard, term(&way.holds)) {
+                        (Some(guard), Some(holds)) => {
+                            let mut all = when.clone();
+                            all.extend(guard.iter().map(|part| within(part)));
+                            parts.push(format!("(({}) => {})", all.join(" /\\ "), within(&holds)));
+                        }
+                        _ => wrote = false,
+                    }
+                }
+                if !wrote {
+                    break;
+                }
+            }
+            if !wrote {
+                continue;
+            }
+            let name = format!("M{at}");
+            module.push_str(&format!(
+                "{name} == Quiet => ({})\n",
+                if parts.is_empty() {
+                    "TRUE".to_string()
+                } else {
+                    parts.join(" /\\ ")
+                }
+            ));
+            asked.push((name, at));
         }
         // What a relation says of the instances it is over: of each one that has recorded,
         // in each place, no instance in two.

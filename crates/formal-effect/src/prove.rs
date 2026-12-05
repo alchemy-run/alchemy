@@ -2737,6 +2737,14 @@ impl Run<'_> {
                     S::Val(Value::Fn(closure)) => adds(&closure.function),
                     _ => false,
                 };
+                // Every item known, it is the function called on each in turn.
+                if list.rests.is_empty() && !added && !args.is_empty() {
+                    let mut made = args.remove(0);
+                    for item in &list.items {
+                        made = self.call(&function, vec![made, item.clone()], line)?;
+                    }
+                    return Ok(made);
+                }
                 if !added || args.is_empty() {
                     return Err(No::Unproved);
                 }
@@ -8405,6 +8413,10 @@ pub fn relates(model: &Model, relation: &crate::model::Relation, ids: &[Arc<str>
             let (state, kinds) =
                 run.stated_as(one.state.as_ref().ok_or(No::Unproved)?, &format!("sl{slot}"))?;
             guard.extend(kinds);
+            let events = S::List(Arc::new(SList {
+                items: Vec::new(),
+                rests: vec![format!("sl{slot} events")],
+            }));
             fields.push((
                 *name,
                 S::Obj(Arc::new(SObj {
@@ -8412,12 +8424,233 @@ pub fn relates(model: &Model, relation: &crate::model::Relation, ids: &[Arc<str>
                     fields: vec![
                         (program.id, S::Val(Value::Str(ids[slot].clone()))),
                         (program.names.met("state"), state),
+                        (program.names.met("events"), events),
                     ],
                 })),
             ));
         }
         let given = S::Obj(Arc::new(SObj { class: None, fields }));
         let held = run.held(&relation.holds, vec![given])?;
+        // Anything it took that is no state of these is not something this writes out.
+        if !run.declared.is_empty() {
+            return Err(No::Unproved);
+        }
+        let holds = match run.truth(&held) {
+            Truth::Known(true) => return Ok(()),
+            Truth::Known(false) => "false".to_string(),
+            Truth::Term(term) => term,
+        };
+        guard.extend(run.path.iter().cloned());
+        made.push(Holds { guard, holds });
+        Ok(())
+    })
+    .map_err(|_| ())?;
+    Ok(made)
+}
+
+/// One key of a view as an action leaves it: on each way, when that way is taken and what
+/// the key holds after, nothing where it holds nothing. The terms name what it held `vw`.
+pub struct Fold {
+    pub key: Arc<str>,
+    pub ways: Vec<(Vec<String>, Option<Tree>)>,
+}
+
+/// What a view comes to once it is given what an action recorded: each instance's events,
+/// in the order they were recorded. Nothing where the view is not one written out.
+pub fn folds(
+    model: &Model,
+    view: &crate::model::View,
+    recorded: &[(Sym, Arc<str>, Vec<Value>)],
+) -> Result<Vec<Fold>, ()> {
+    let program = &model.program;
+    let names = &program.names;
+    followed(model, view).ok_or(())?;
+    let state_type = view.state.as_ref().ok_or(())?;
+    let object = |fields: Vec<(Sym, Value)>| {
+        let mut fields = fields;
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    };
+    // Each event the view folds, with the key it goes to and what it is folded with.
+    let mut keyed: Vec<(Arc<str>, Value, Value, Value)> = Vec::new();
+    for (of, id, events) in recorded {
+        if !view.from.contains(of) {
+            continue;
+        }
+        let source = object(vec![
+            (names.met("aggregate"), Value::str(names.text(*of))),
+            (program.id, Value::Str(id.clone())),
+        ]);
+        let envelope = object(vec![
+            (program.id, Value::Str(id.clone())),
+            (names.met("at"), Value::Num(AT)),
+        ]);
+        for event in events {
+            let tag = program.tag_of(event).and_then(|tag| names.find(&tag)).ok_or(())?;
+            let pick = |handlers: &Obj| {
+                handlers
+                    .get(tag)
+                    .or_else(|| handlers.get(*of))
+                    .filter(|handler| !matches!(handler, Value::Undef))
+                    .cloned()
+            };
+            let Some(evolve) = pick(&view.evolve) else {
+                continue;
+            };
+            let key = match pick(&view.key_of) {
+                Some(to) => {
+                    let routing = object(vec![
+                        (names.met("event"), event.clone()),
+                        (names.met("source"), source.clone()),
+                        (names.met("state"), Value::Undef),
+                        (names.met("envelope"), envelope.clone()),
+                    ]);
+                    match program.call(&to, vec![routing], 0, &mut None) {
+                        Ok(Value::Str(key)) => key,
+                        Ok(Value::Obj(made)) => match made.get(program.id) {
+                            Some(Value::Str(key)) => key.clone(),
+                            _ => return Err(()),
+                        },
+                        _ => return Err(()),
+                    }
+                }
+                None if view.own.contains(of) => id.clone(),
+                None => continue,
+            };
+            let about = match view.key {
+                Some(of) => object(vec![
+                    (names.met("aggregate"), Value::str(names.text(of))),
+                    (program.id, Value::Str(key.clone())),
+                ]),
+                None => Value::Str(key.clone()),
+            };
+            let context = object(vec![
+                (names.met("key"), about),
+                (names.met("source"), source.clone()),
+                (names.met("state"), Value::Undef),
+                (names.met("envelope"), envelope.clone()),
+                (names.met("at"), Value::Num(AT)),
+            ]);
+            keyed.push((key, evolve, event.clone(), context));
+        }
+    }
+    let mut keys: Vec<Arc<str>> = Vec::new();
+    for (key, ..) in &keyed {
+        if !keys.contains(key) {
+            keys.push(key.clone());
+        }
+    }
+    let mut made = Vec::new();
+    let mut unused = Vec::new();
+    for key in keys {
+        let mut found = Vec::new();
+        for live in [true, false] {
+            ways(model, &Given::default(), &mut unused, |run, _| {
+                let (mut held, mut guard) = if live {
+                    let (state, mut guard) = run.stated_as(state_type, "vw")?;
+                    guard.insert(0, "vw.live".to_string());
+                    (Some(state), guard)
+                } else {
+                    (None, vec!["(not vw.live)".to_string()])
+                };
+                for (_, evolve, event, context) in keyed.iter().filter(|(of, ..)| *of == key) {
+                    let before = held.unwrap_or_else(|| S::Val(view.initial.clone()));
+                    let after = run.call(
+                        &S::Val(evolve.clone()),
+                        vec![before, S::Val(event.clone()), S::Val(context.clone())],
+                        0,
+                    )?;
+                    // A key given nothing back is no longer held.
+                    held = match after {
+                        S::Val(Value::Null | Value::Undef) => None,
+                        after => Some(after),
+                    };
+                }
+                guard.extend(run.path.iter().cloned());
+                let after = match &held {
+                    Some(state) => Some(run.tree(state)?),
+                    None => None,
+                };
+                found.push((guard, after));
+                Ok(())
+            })
+            .map_err(|_| ())?;
+        }
+        made.push(Fold { key, ways: found });
+    }
+    Ok(made)
+}
+
+/// What a rule of the model comes to where exactly these instances and view keys are
+/// there, on every way through it: each is an aggregate or a view, an id, and the name its
+/// state goes by in the terms. `lists` is every aggregate and view the model is given with.
+pub fn said(
+    model: &Model,
+    rule: &Value,
+    lists: &[Sym],
+    there: &[(Sym, Arc<str>, String)],
+) -> Result<Vec<Holds>, ()> {
+    let program = &model.program;
+    let mut made = Vec::new();
+    let mut unused = Vec::new();
+    ways(model, &Given::default(), &mut unused, |run, _| {
+        let mut guard: Vec<String> = Vec::new();
+        let mut fields: Vec<(Sym, Vec<S>)> = lists.iter().map(|name| (*name, Vec::new())).collect();
+        for (of, id, st) in there {
+            let state_type = model
+                .aggregates
+                .iter()
+                .find(|one| one.name == *of)
+                .and_then(|one| one.state.as_ref())
+                .or_else(|| {
+                    model
+                        .views
+                        .iter()
+                        .find(|one| one.name == *of)
+                        .and_then(|one| one.state.as_ref())
+                })
+                .ok_or(No::Unproved)?;
+            let (state, kinds) = run.stated_as(state_type, st)?;
+            guard.extend(kinds);
+            // What it recorded is not something the terms can say: a rule that reads it
+            // comes to something not known, and is left out below.
+            let events = S::List(Arc::new(SList {
+                items: Vec::new(),
+                rests: vec![format!("{st} events")],
+            }));
+            let item = S::Obj(Arc::new(SObj {
+                class: None,
+                fields: vec![
+                    (program.id, S::Val(Value::Str(id.clone()))),
+                    (program.names.met("state"), state),
+                    (program.names.met("events"), events),
+                ],
+            }));
+            match fields.iter_mut().find(|(name, _)| name == of) {
+                Some((_, items)) => items.push(item),
+                None => return Err(No::Unproved),
+            }
+        }
+        let world = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: fields
+                .into_iter()
+                .map(|(name, items)| {
+                    (
+                        name,
+                        S::List(Arc::new(SList {
+                            items,
+                            rests: Vec::new(),
+                        })),
+                    )
+                })
+                .collect(),
+        }));
+        let held = run.held(rule, vec![world])?;
+        // Anything it took that is no state of these is not something this writes out.
+        if !run.declared.is_empty() {
+            return Err(No::Unproved);
+        }
         let holds = match run.truth(&held) {
             Truth::Known(true) => return Ok(()),
             Truth::Known(false) => "false".to_string(),

@@ -1073,30 +1073,54 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       });
       expect(standings(careless)).toEqual({ AMemberIsInTheirSeat: "broken" });
       expect(steps(careless, "AMemberIsInTheirSeat")).toEqual(["JoinClub", "ClearSeat"]);
-      // A view changes no aggregate, so a model with views is written out without them:
-      // what an aggregate says of itself is checked, and a rule that reads a view is left out.
-      const mirrored = (engine: "tla" | "explicit") =>
-        Native.check(Mirrored, {
-          source: new URL("./fixtures/Safe.model.ts", import.meta.url),
-          apis: [MirroredApi],
-          engine,
-          checker: process.env.WARPSPEC!,
-          proofs: false,
-          rewrites: false,
-          depth: 3,
-          scope: { ids: ["a"], numbers: [1, 2] },
-        });
-      const safe = yield* mirrored("tla");
-      const safely = yield* mirrored("explicit");
-      expect(safe.unread ?? []).toEqual([]);
-      expect(standings(safe).AHoldingSaysTheBalance).toBe("skipped");
-      const own = safe.rules.filter(
-        (rule) => rule.kind === "aggregate" || rule.kind === "transition",
-      );
-      expect(own.length).toBeGreaterThan(0);
-      for (const rule of own) {
-        expect([rule.name, rule.standing]).toEqual([rule.name, standings(safely)[rule.name]]);
+      // A view that folds aggregates is written out as a variable, from each of its keys
+      // to what the key holds, and each action folds what it records into it. A rule of
+      // the model that reads states and views is asked wherever nothing is left to react:
+      // each stands as the built-in search finds it, by as many commands.
+      for (const [model, api, file] of [
+        [Pantries.Pantries, Pantries.PantriesApi, "Pantry"],
+        [Pantries.Smudged, Pantries.SmudgedApi, "Pantry"],
+        [Mirrored, MirroredApi, "Safe"],
+      ] as const) {
+        const viewed = (engine: "tla" | "explicit") =>
+          Native.check(model, {
+            source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+            apis: [api],
+            engine,
+            checker: process.env.WARPSPEC!,
+            proofs: false,
+            rewrites: false,
+            depth: 3,
+            scope: { ids: ["a", "b"], numbers: [1, 2] },
+          });
+        const written = yield* viewed("tla");
+        const searched = yield* viewed("explicit");
+        expect(written.unread ?? []).toEqual([]);
+        expect(standings(written)).toEqual(standings(searched));
+        for (const rule of written.rules) {
+          expect((rule.trace ?? []).length).toBe(
+            (searched.rules.find((one) => one.name === rule.name)?.trace ?? []).length,
+          );
+        }
       }
+      const smudged = yield* Native.check(Pantries.Smudged, {
+        source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
+        apis: [Pantries.SmudgedApi],
+        engine: "tla",
+        checker: process.env.WARPSPEC!,
+        proofs: false,
+        depth: 3,
+        scope: { ids: ["a"], numbers: [1] },
+      });
+      expect(standings(smudged)).toEqual({
+        ALabelSaysWhatItsTinHolds: "broken",
+        TheStockroomHoldsEveryTin: "broken",
+      });
+      expect(steps(smudged, "ALabelSaysWhatItsTinHolds")).toEqual([
+        "ShelveTin",
+        "FillTin",
+        "EmptyTin",
+      ]);
       // What reacts is written out too. Each command a policy or a saga waits to send is an
       // action of its own, taken or refused by the state it lands on, so a caller's command
       // lands between any two; and a rule of the model is asked where none waits.
