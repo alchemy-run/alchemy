@@ -2947,11 +2947,8 @@ export const makeUnsafe = (
   const stepwise: Interpreter["evaluate"] = Effect.fnUntraced(function* (node: Node, env: Env) {
     const site: Site = { module: env.module, node };
     switch (node.type) {
+      // A number, a text and a truth were answered before this was reached.
       case "Literal": {
-        const value: unknown = node.value;
-        if (typeof value === "number") return Value.num(value);
-        if (typeof value === "string") return Value.str(value);
-        if (typeof value === "boolean") return Value.bool(value);
         if (typeof node.bigint === "string") return { _tag: "Big", value: BigInt(node.bigint) };
         // A regular expression: the language's own, made each time the code comes to it.
         if (node.regex)
@@ -2977,20 +2974,10 @@ export const makeUnsafe = (
       case "Identifier":
         // A name given a field of an input no code looked at: this use looks at it.
         return chosen(yield* lookup(node.name, env, site));
-      case "ParenthesizedExpression":
-      case "TSAsExpression":
-      case "TSSatisfiesExpression":
-      case "TSNonNullExpression":
-      case "TSTypeAssertion":
-      case "TSInstantiationExpression":
-        return yield* evaluate(node.expression, env);
       case "ChainExpression": {
         const made = yield* evaluate(node.expression, env);
         return made === SHORT ? Value.undef : made;
       }
-      case "ArrowFunctionExpression":
-      case "FunctionExpression":
-        return { _tag: "Fn", node, env, effectful: false };
       case "ClassExpression":
         return yield* classOf(node, env, node.id?.name ?? "a class");
       case "ThisExpression": {
