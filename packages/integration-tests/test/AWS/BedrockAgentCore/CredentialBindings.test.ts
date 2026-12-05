@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import AgentCoreCredentialsFunctionLive, {
   AgentCoreCredentialsFunction,
   TEST_API_KEY,
+  TEST_SCOPE,
 } from "./credentials-handler";
 
 const testOptions = { providers: AWS.providers() };
@@ -21,6 +22,9 @@ let functionName: string;
 
 interface Answer {
   readonly sha256?: string;
+  readonly scope?: string;
+  readonly tokenUse?: string;
+  readonly issuer?: string;
   readonly error?: string;
   readonly message?: string;
 }
@@ -52,6 +56,30 @@ describe.sequential(
     );
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
+
+    describe("GetResourceOauth2Token", () => {
+      test(
+        "the host gets a token for its scope, and the service does the exchange",
+        Effect.gen(function* () {
+          // A role's new policy takes a moment to reach the service.
+          const answer = yield* HttpClient.get(`${baseUrl}/token`).pipe(
+            Effect.flatMap((response) => response.json),
+            Effect.map((json) => json as Answer),
+            Effect.repeat({
+              schedule: Schedule.spaced("3 seconds"),
+              until: (body) => body.error !== "AccessDeniedException",
+              times: 15,
+            }),
+          );
+          expect(answer.error).toBeUndefined();
+          // The authorization server's own token, for the scope asked for.
+          expect(answer.scope).toBe(TEST_SCOPE);
+          expect(answer.tokenUse).toBe("access");
+          expect(answer.issuer).toContain("https://cognito-idp.");
+        }),
+        { timeout: 120_000 },
+      );
+    });
 
     describe("GetResourceApiKey", () => {
       test(

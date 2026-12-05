@@ -39,6 +39,8 @@ export * from "./GetPaymentIntent.ts";
 export * from "./GetPaymentIntentHttp.ts";
 export * from "./GetResourceApiKey.ts";
 export * from "./GetResourceApiKeyHttp.ts";
+export * from "./GetResourceOauth2Token.ts";
+export * from "./GetResourceOauth2TokenHttp.ts";
 export * from "./Harness.ts";
 export * from "./InitiatePaymentIntent.ts";
 export * from "./InitiatePaymentIntentHttp.ts";

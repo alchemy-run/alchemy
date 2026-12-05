@@ -313,6 +313,8 @@ export const SearchTicketsLive = SearchTickets.make(
 
 The key is in no environment variable of the host, and never in a sandbox: a model reaches the API only through the tool. The host is granted that one key and nothing else in the vault.
 
+An API that takes OAuth2 tokens works the same way: `AWS.BedrockAgentCore.OAuth2CredentialProvider` keeps the client, and `GetResourceOauth2Token` gives the tool a short-lived token for the scopes it names. The service does the exchange, so the host never holds the client secret.
+
 ## Run processes on an AgentCore harness
 
 An AgentCore harness is AWS's own agent loop, in a microVM for each session. Declare one, and `AIAWS.AgentCoreHarness` runs every process on it, each turn with that process's prose, model and tools:
