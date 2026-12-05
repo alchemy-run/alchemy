@@ -56,7 +56,8 @@ it.effect(
       expect(report.rules.map((rule) => [rule.name, rule.kind, rule.standing])).toEqual([
         ["TransfersLoseNoMoney", "invariant", "checked"],
         ["NoTransferLeftPending", "invariant", "checked"],
-        ["LedgerIsGivenEveryDeposit", "invariant", "checked"],
+        // A row for each deposit, whatever else lands: proved of every command, decision and rewrite.
+        ["LedgerIsGivenEveryDeposit", "invariant", "proved"],
         ["EveryTransferEnds", "eventually", "checked"],
         ["AnAccountHoldsMoney", "sometimes", "reached"],
         // Everything an aggregate, a decision or a relation of the bank declares is proved,

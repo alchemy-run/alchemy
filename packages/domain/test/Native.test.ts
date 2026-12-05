@@ -1102,8 +1102,11 @@ it.effect(
       // from what the rewrite left, and is shown to differ in nothing but the owner; and
       // the sum reads each rewritten event as it read the event it was.
       expect((yield* vault(Forgetting, ForgettingApi)).HoldsWhatWasPaidIn).toBe("proved");
+      // A projection is given a row for each deposit, and the rewrite touches no deposit.
+      expect((yield* vault(Forgetting, ForgettingApi)).ASlipForEveryDeposit).toBe("proved");
       // Deposits taken away, or doubled, are not read the same: nothing is proved of it.
       const tampering = yield* vault(Tampering, TamperingApi);
+      expect(tampering.ASlipForEveryDeposit).toBe("checked");
       expect(tampering.AtLeastAsManyEventsAsSlips).toBe("checked");
       expect(tampering.DepositsWereAllPositive).toBe("checked");
     }),

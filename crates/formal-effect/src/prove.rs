@@ -171,6 +171,9 @@ struct Run<'m> {
     /// What the instance in hand recorded has been rewritten, by the rewrite at this place
     /// among the model's: it is no longer what it was.
     rewritten: Option<usize>,
+    /// An instance of this aggregate was rolled up, or removed: what was built from what it
+    /// recorded may not be what it was.
+    rebuilt: Option<Sym>,
     /// A reaction is being run: each command it sends, in order, with the aggregate it went
     /// to. `None` where nothing may send.
     sends: Option<Vec<(Sym, S)>>,
@@ -2307,6 +2310,65 @@ impl Run<'_> {
                 })),
             ));
         }
+        // What each projection was given: a row for each event it takes, under the id of the
+        // instance that recorded it. Every row given before is a part that is not known.
+        for projection in model.projections.iter().filter(|one| one.plain) {
+            let name = names.text(projection.name).to_string();
+            let mut items = Vec::new();
+            for (of, id, state, _, recorded) in hand {
+                if state.is_none() || !projection.from.contains(of) {
+                    continue;
+                }
+                for event in recorded {
+                    let class = match event {
+                        S::Obj(obj) => obj.class,
+                        S::Val(Value::Obj(obj)) => obj.class,
+                        _ => None,
+                    };
+                    if class.is_some_and(|class| projection.on.contains(&class)) {
+                        items.push(S::Obj(Arc::new(SObj {
+                            class: None,
+                            fields: vec![(self.program.id, id.clone()), (names.met("event"), event.clone())],
+                        })));
+                    }
+                }
+            }
+            // A rewrite of an event it takes, and an instance removed or rolled up, leave what
+            // it was given something else.
+            let moved = match (
+                self.rewritten
+                    .and_then(|by| model.rewrites.get(by).map(|one| (by, one))),
+                self.rebuilt,
+            ) {
+                (Some((by, rewrite)), _) if projection.from.contains(&rewrite.of) => {
+                    let takes = model
+                        .aggregates
+                        .iter()
+                        .filter(|one| one.name == rewrite.of)
+                        .flat_map(|one| &one.events)
+                        .any(|(class, tag, _)| {
+                            projection.on.contains(class) && rewrite.handlers.get(*tag).is_some()
+                        });
+                    if rewrite.delete || takes {
+                        format!("⟲{by}")
+                    } else {
+                        String::new()
+                    }
+                }
+                (_, Some(of)) if projection.from.contains(&of) => "⟲rolled".to_string(),
+                _ => String::new(),
+            };
+            fields.push((
+                projection.name,
+                S::List(Arc::new(SList {
+                    items,
+                    rests: parts
+                        .iter()
+                        .map(|part| format!("{name} rows{part}{moved}"))
+                        .collect(),
+                })),
+            ));
+        }
         S::Obj(Arc::new(SObj { class: None, fields }))
     }
 
@@ -2361,7 +2423,12 @@ impl Run<'_> {
         }
         let is = match (rewrite, rollup) {
             // Removed, the instance is no longer one of the model's.
-            (Some((_, true, _)), _) => self.world(&[(aggregate.name, id, None, true, Vec::new())], &[""]),
+            (Some((by, true, _)), _) => {
+                self.rewritten = Some(by);
+                let world = self.world(&[(aggregate.name, id, None, true, Vec::new())], &[""]);
+                self.rewritten = None;
+                world
+            }
             (Some((by, false, fields)), _) => {
                 let after = self.replaced(&before, state_type, fields)?;
                 self.rewritten = Some(by);
@@ -2395,7 +2462,11 @@ impl Run<'_> {
                         after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
                     }
                 }
-                self.world(&[(aggregate.name, id, Some(after), false, events)], &[""])
+                self.rebuilt = Some(aggregate.name);
+                // What it rolled up to is not something a projection is given again.
+                let world = self.world(&[(aggregate.name, id, Some(after), false, events)], &[""]);
+                self.rebuilt = None;
+                world
             }
             (None, None) => return Ok(()),
         };
@@ -4165,6 +4236,7 @@ fn every(
         spell: false,
         sends: None,
         rewritten: None,
+        rebuilt: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
@@ -4180,6 +4252,7 @@ fn every(
         run.mapped.clear();
         run.sends = None;
         run.rewritten = None;
+        run.rebuilt = None;
         way(&mut run, queries)?;
         taken += 1;
         // The next way: the last choice with another to make takes it.
@@ -4312,6 +4385,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         spell: false,
         sends: None,
         rewritten: None,
+        rebuilt: None,
         unknown: Vec::new(),
         mapped: Vec::new(),
     };
