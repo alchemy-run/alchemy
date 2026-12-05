@@ -1,0 +1,130 @@
+---
+title: Alerts
+description: Alert when a KQL query over your logs crosses a threshold, notify an action group, mute alerts on a schedule, and watch Application Insights with smart detectors.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+An Azure Monitor **alert rule** checks a condition on a schedule and
+fires an alert when it holds. A **scheduled query rule** runs a KQL query
+over a [Log Analytics workspace](/azure/observability/monitor) every
+`evaluationFrequency`, looking back `windowSize`, and fires when the
+result crosses a threshold. An **action group** decides who hears about
+it: email, SMS, a webhook, a Function.
+
+<Timeline
+  end={30}
+  lanes={[
+    { id: "e1", label: "12:15 run" },
+    { id: "e2", label: "12:20 run" },
+    { id: "e3", label: "12:25 run" },
+  ]}
+  bars={[
+    { lane: "e1", start: 0, end: 15, label: "4 errors" },
+    { lane: "e2", start: 5, end: 20, label: "8 errors" },
+    { lane: "e3", start: 10, end: 25, label: "13 errors · fires", tone: "warn" },
+  ]}
+  ticks={[{ at: 0, label: "12:00" }, { at: 10, label: "12:10" }, { at: 20, label: "12:20" }, { at: 30, label: "12:30" }]}
+  caption="With evaluationFrequency PT5M and windowSize PT15M, each run counts errors in the last 15 minutes. The windows overlap, so one burst is seen by three runs. The 12:25 run counts more than 10 and fires."
+/>
+
+## Alert on a query
+
+A scheduled query rule takes the workspace as its scope, here the `Logs`
+workspace from [Logs & queries](/azure/observability/monitor#create-a-workspace):
+
+```typescript
+const logs = yield* Logs;
+yield* Azure.Monitor.ScheduledQueryRule("TooManyErrors", {
+  scopes: [logs.workspaceId],
+  severity: 2,
+  evaluationFrequency: "PT5M",
+  windowSize: "PT15M",
+  criteria: [
+    {
+      query: "AppEvents_CL | where Level == 'error'",
+      timeAggregation: "Count",
+      operator: "GreaterThan",
+      threshold: 10,
+    },
+  ],
+});
+```
+
+Set `skipQueryValidation: true` when the rule queries a table that has no
+rows yet.
+
+## Notify someone
+
+Pass the ARM ID of an action group in `actions`. Alchemy has no action
+group resource yet, so create the group outside Alchemy:
+
+```typescript
+const oncallId =
+  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
+yield* Azure.Monitor.ScheduledQueryRule("Errors", {
+  scopes: [logs.workspaceId],
+  severity: 1,
+  evaluationFrequency: "PT5M",
+  windowSize: "PT5M",
+  criteria: [
+    {
+      query: "AppEvents_CL | where Level == 'error'",
+      timeAggregation: "Count",
+      operator: "GreaterThan",
+      threshold: 10,
+    },
+  ],
+  actions: { actionGroups: [oncallId] },
+});
+```
+
+## Mute alerts on a schedule
+
+An alert processing rule removes notifications from matching alerts, for
+example low-severity alerts on weekends:
+
+```typescript
+const group = yield* Azure.Resources.ResourceGroup("App");
+yield* Azure.Monitor.AlertProcessingRule("WeekendQuiet", {
+  scopes: [group.resourceGroupId],
+  actions: [{ actionType: "RemoveAllActionGroups" }],
+  conditions: [{ field: "Severity", operator: "Equals", values: ["Sev3", "Sev4"] }],
+  schedule: {
+    timeZone: "UTC",
+    recurrences: [{ recurrenceType: "Weekly", daysOfWeek: ["Saturday", "Sunday"] }],
+  },
+});
+```
+
+Alert processing rules cost nothing.
+
+## Watch Application Insights
+
+A smart detector alert rule runs one of Application Insights' detectors,
+like failure anomalies, and notifies action groups when it finds one:
+
+```typescript
+yield* Azure.Monitor.SmartDetectorAlertRule("Failures", {
+  detector: { id: "FailureAnomaliesDetector" },
+  scopes: [appInsightsId],
+  severity: "Sev3",
+  frequency: "PT1M",
+  actionGroups: { groupIds: [oncallId] },
+});
+```
+
+Alchemy has no Application Insights resource yet, so pass the ARM ID of a
+component you created outside Alchemy as `appInsightsId`.
+
+## Alert on Prometheus metrics
+
+Prometheus alerting rules live in a rule group on an Azure Monitor
+workspace. See [Prometheus & Grafana](/azure/observability/prometheus-grafana#alert-on-a-metric).
+
+## Where next
+
+- [Logs & queries](/azure/observability/monitor) — the workspace the
+  rules query.
+- [Monitor reference](/providers/azure/monitor#scheduledqueryrule) — every
+  prop.

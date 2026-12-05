@@ -1,12 +1,29 @@
 ---
-title: Azure Monitor
-description: Declare a Log Analytics workspace, custom tables, and log search alerts in the same Stack as your app, then query logs, send rows, and read metrics from a Function.
+title: Logs & queries
+description: Declare a Log Analytics workspace and custom tables in the same Stack as your app, send Container Apps logs to it, then query logs, send rows, and read metrics from a Function.
 ---
 
-Azure Monitor keeps logs in a Log Analytics workspace and alerts on them
-with KQL (Kusto Query Language) queries. Declare the workspace, its
-tables, and its alerts next to the app they watch, and bind the
-workspace to query it from your code.
+import Records from "../../../../components/diagrams/Records.astro";
+
+Azure Monitor keeps logs in a **Log Analytics workspace**: a store of
+tables, each a stream of rows with a `TimeGenerated` column. Platform
+services write to their own tables, like `ContainerAppConsoleLogs_CL`, and
+you can add custom ones. You read them with KQL (Kusto Query Language)
+queries. Declare the workspace and its tables next to the app they watch,
+and bind the workspace to query it from your code.
+
+<Records
+  title="AppEvents_CL · Logs workspace"
+  columns={["TimeGenerated", "Level", "Message"]}
+  rows={[
+    ["12:00:04", "info", "order o-1 placed"],
+    ["12:00:09", "error", "payment declined"],
+    ["12:01:15", "info", "order o-2 placed"],
+    ["12:02:40", "error", "inventory timeout"],
+  ]}
+  query={{ label: "AppEvents_CL | where Level == 'error'", rows: [1, 3] }}
+  caption="A custom table holds rows in time order. A KQL query filters and aggregates them; this one returns the two errors. Alert rules run the same kind of query on a schedule."
+/>
 
 ## Create a workspace
 
@@ -87,77 +104,6 @@ export const Logs = Azure.LogAnalytics.Workspace("Logs", {
 
 Custom table names end in `_CL`. A table can keep its rows longer than
 the workspace with `totalRetentionInDays`.
-
-## Alert on a query
-
-A scheduled query rule runs KQL on a schedule and fires when the result
-crosses a threshold:
-
-```typescript
-const logs = yield* Logs;
-yield* Azure.Monitor.ScheduledQueryRule("TooManyErrors", {
-  scopes: [logs.workspaceId],
-  severity: 2,
-  evaluationFrequency: "PT5M",
-  windowSize: "PT15M",
-  criteria: [
-    {
-      query: "AppEvents_CL | where Level == 'error'",
-      timeAggregation: "Count",
-      operator: "GreaterThan",
-      threshold: 10,
-    },
-  ],
-});
-```
-
-Set `skipQueryValidation: true` when the rule queries a table that has no
-rows yet.
-
-## Notify someone
-
-Pass the ARM ID of an action group in `actions`. Alchemy has no action
-group resource yet, so create the group outside Alchemy:
-
-```typescript
-const oncallId =
-  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ops/providers/Microsoft.Insights/actionGroups/oncall";
-yield* Azure.Monitor.ScheduledQueryRule("Errors", {
-  scopes: [logs.workspaceId],
-  severity: 1,
-  evaluationFrequency: "PT5M",
-  windowSize: "PT5M",
-  criteria: [
-    {
-      query: "AppEvents_CL | where Level == 'error'",
-      timeAggregation: "Count",
-      operator: "GreaterThan",
-      threshold: 10,
-    },
-  ],
-  actions: { actionGroups: [oncallId] },
-});
-```
-
-## Mute alerts on a schedule
-
-An alert processing rule removes notifications from matching alerts, for
-example low-severity alerts on weekends:
-
-```typescript
-const group = yield* Azure.Resources.ResourceGroup("App");
-yield* Azure.Monitor.AlertProcessingRule("WeekendQuiet", {
-  scopes: [group.resourceGroupId],
-  actions: [{ actionType: "RemoveAllActionGroups" }],
-  conditions: [{ field: "Severity", operator: "Equals", values: ["Sev3", "Sev4"] }],
-  schedule: {
-    timeZone: "UTC",
-    recurrences: [{ recurrenceType: "Weekly", daysOfWeek: ["Saturday", "Sunday"] }],
-  },
-});
-```
-
-Alert processing rules cost nothing.
 
 ## Query logs from a Function
 
@@ -296,8 +242,10 @@ old settings and tables.
 ## Where next
 
 - [Observability](/testing/observability) — tracing Effect programs.
-- [Identity & bindings](/azure/security/identity) — the roles the query
-  bindings assign.
+- [Alerts](/azure/observability/alerts) — fire when a query crosses a
+  threshold.
+- [Managed identity & bindings](/azure/security/identity) — the roles the
+  query bindings assign.
 - [LogAnalytics reference](/providers/azure/loganalytics#workspace) and
   [Monitor reference](/providers/azure/monitor#scheduledqueryrule) — every
   prop.
