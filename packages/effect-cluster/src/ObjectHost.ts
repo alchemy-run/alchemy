@@ -80,6 +80,9 @@ export {
 const isFenced = <E>(cause: Cause.Cause<E>) =>
   Predicate.isTagged(Cause.squash(cause), "Cluster.ObjectFenced");
 
+/** How long an instance whose jobs another runner's instance cut short waits before it looks again. */
+const FENCED_RETRY_MILLIS = 1_000;
+
 /**
  * How far behind an instance's work its persisted wake stands: a runner
  * that dies with jobs stored leaves them for at most this long (and the
@@ -575,9 +578,7 @@ export const layerObjectHost = <PoolReq>(
             Effect.catchCauseIf(effect, isFenced, () => effect),
           );
         /** Run the due jobs, as an event of its own. */
-        const fire: Effect.Effect<void> = afterFence(
-          Effect.suspend(() => gate.call(callbacks.fire)),
-        );
+        const fire: Effect.Effect<void> = Effect.suspend(() => gate.call(callbacks.fire));
         /** Set the timer, and the wake behind it, for the soonest job stored. */
         const arm: Effect.Effect<void> = Effect.gen(function* () {
           const at = yield* callbacks.next;
@@ -597,13 +598,26 @@ export const layerObjectHost = <PoolReq>(
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.void
-                : Effect.logWarning(`${name}/${id}: its alarm failed`, cause),
+                : isFenced(cause)
+                  ? // Another runner's instance is at work on the object. It
+                    // runs the jobs, or this one does once that one is gone:
+                    // look again in a while, and not at once, so the two
+                    // don't keep refusing each other's commits.
+                    Effect.sleep(FENCED_RETRY_MILLIS).pipe(
+                      Effect.andThen(Effect.suspend(() => arm)),
+                      Effect.ignoreCause,
+                      Effect.forkIn(instanceScope),
+                      Effect.asVoid,
+                    )
+                  : Effect.logWarning(`${name}/${id}: its alarm failed`, cause),
             ),
             Effect.forkIn(instanceScope),
           );
           if (previous?.fiber !== undefined) yield* Fiber.interrupt(previous.fiber);
         });
         const timerAlarm = (): Alarm => ({
+          // A commit the storage refused is no failed attempt of the job.
+          storageFailed: isFenced,
           set: () => arm,
           // Never armed already: `set` itself keeps the soonest.
           get: Effect.succeed(null),

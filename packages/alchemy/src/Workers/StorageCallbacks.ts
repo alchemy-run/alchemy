@@ -1,3 +1,4 @@
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,6 +25,13 @@ export interface CallbackStorage {
 export interface Alarm {
   readonly set: (at: number) => Effect.Effect<void>;
   readonly get: Effect.Effect<number | null>;
+  /**
+   * Whether a handler died of the storage itself and not of its own work
+   * (another copy of the instance wrote first). Such a run is not counted
+   * as a failed attempt: the pass stops and dies with the cause, the job
+   * stays as it was, and the host decides when to run it again.
+   */
+  readonly storageFailed?: (cause: Cause.Cause<never>) => boolean;
 }
 
 /** A pending callback job, stored under {@link jobKey}. */
@@ -139,6 +147,9 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       // Not registered by this code: keep it for code that registers it.
       if (handler === undefined) continue;
       const exit = yield* Effect.exit(handler.run(job.payload));
+      if (exit._tag === "Failure" && alarm.storageFailed?.(exit.cause as Cause.Cause<never>)) {
+        return yield* Effect.failCause(exit.cause as Cause.Cause<never>);
+      }
       const after = yield* storage.get<CallbackJob>(key);
       // Scheduled again (or cancelled) while it ran: that stands.
       if (after?.token !== job.token) continue;
