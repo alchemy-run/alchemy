@@ -245,6 +245,17 @@ const toAttrs = (
   description: credential.description || undefined,
 });
 
+/**
+ * Graph answers writes to an application with `DirectoryConcurrencyViolation`
+ * while other writes to the tenant are in flight, e.g. another stack
+ * creating applications; it clears within tens of seconds.
+ */
+const CONCURRENT_WRITES = {
+  while: (e: { readonly _tag: string }) => e._tag === "DirectoryConcurrencyViolation",
+  schedule: Schedule.spaced("5 seconds"),
+  times: 12,
+} as const;
+
 export const FederatedIdentityCredentialProvider = () =>
   Provider.succeed(FederatedIdentityCredential, {
     stables: ["federatedIdentityCredentialId", "applicationObjectId", "name"],
@@ -301,6 +312,7 @@ export const FederatedIdentityCredentialProvider = () =>
           })
           .pipe(
             Effect.retry(REPLICATION_LAG),
+            Effect.retry(CONCURRENT_WRITES),
             // A renamed predecessor with the same issuer and subject was
             // just deleted; the uniqueness check lags the delete.
             Effect.retry({
@@ -338,7 +350,7 @@ export const FederatedIdentityCredentialProvider = () =>
             federatedIdentityCredentialId: observed.id ?? name,
             ...changed,
           })
-          .pipe(Effect.retry(REPLICATION_LAG));
+          .pipe(Effect.retry(REPLICATION_LAG), Effect.retry(CONCURRENT_WRITES));
         observed = { ...observed, ...changed };
       }
       return toAttrs(applicationObjectId, observed);

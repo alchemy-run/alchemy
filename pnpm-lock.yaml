@@ -10721,6 +10721,9 @@ importers:
       '@alchemy.run/sql':
         specifier: workspace:*
         version: link:../sql
+      '@distilled.cloud/aws':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/aws
       '@distilled.cloud/azure':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/azure
@@ -10734,6 +10737,9 @@ importers:
         specifier: 'catalog:'
         version: 2.9.1
     devDependencies:
+      '@alchemy.run/aws':
+        specifier: workspace:*
+        version: link:../aws
       '@effect/platform-bun':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
@@ -14404,6 +14410,22 @@ importers:
         version: 26.6.5
 
   submodules/distilled/packages/gusto:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
+  submodules/distilled/packages/hashnode:
     dependencies:
       '@distilled.cloud/core':
         specifier: workspace:*

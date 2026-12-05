@@ -1035,12 +1035,14 @@
   "dependencies": {
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/sql": "workspace:*",
+    "@distilled.cloud/aws": "workspace:*",
     "@distilled.cloud/azure": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/microsoft-graph": "workspace:*",
     "yaml": "catalog:"
   },
   "devDependencies": {
+    "@alchemy.run/aws": "workspace:*",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@types/bun": "catalog:",
@@ -1050,12 +1052,16 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@alchemy.run/aws": "workspace:*",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@alchemy.run/aws": {
+      "optional": true
+    },
     "@effect/platform-bun": {
       "optional": true
     },
