@@ -278,6 +278,18 @@ export interface WorkflowLimits {
 }
 
 /**
+ * Concurrency controls applied to the workflow on create or update.
+ */
+export interface WorkflowConcurrency {
+  /**
+   * Maximum number of instances of this workflow that can run concurrently.
+   * Additional instances are queued and started as running instances complete.
+   * Must not exceed the account concurrency limit.
+   */
+  limit?: number;
+}
+
+/**
  * Jurisdiction where a Workflow's instances run and store data:
  * `"eu"` (the European Union), `"us"` (the United States), or `"fedramp"`
  * (FedRAMP-Moderate data centers).
@@ -314,6 +326,10 @@ export interface HostedWorkflowRefProps {
    * Limits applied to the workflow.
    */
   limits?: WorkflowLimits;
+  /**
+   * Concurrency controls applied to the workflow.
+   */
+  concurrency?: WorkflowConcurrency;
   /**
    * Cron expressions that create a new Workflow instance on each match.
    * Wrangler-compatible: `schedules: ["0 * * * *"]`.
@@ -376,6 +392,10 @@ export interface WorkflowProps {
    */
   limits?: WorkflowLimits;
   /**
+   * Concurrency controls applied to the workflow.
+   */
+  concurrency?: WorkflowConcurrency;
+  /**
    * Cron expressions that create a new Workflow instance on each match.
    * Wrangler-compatible: `schedules: ["0 * * * *"]`.
    *
@@ -414,6 +434,8 @@ export interface WorkflowLike<Params = unknown> {
   scriptName?: Input<string>;
   /** @internal phantom */
   limits?: WorkflowLimits;
+  /** @internal phantom */
+  concurrency?: WorkflowConcurrency;
   /** @internal phantom */
   schedules?: string[];
   /** @internal phantom */
@@ -1098,6 +1120,7 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
       ...(refProps?.scriptName === undefined
         ? {
             limits: refProps?.limits,
+            concurrency: refProps?.concurrency,
             schedules: refProps?.schedules,
             jurisdiction: refProps?.jurisdiction,
           }
@@ -1114,6 +1137,7 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
         className: name,
         scriptName: props?.workflowName === undefined ? worker.workerName : undefined,
         limits: props?.limits,
+        concurrency: props?.concurrency,
         schedules: props?.schedules,
         jurisdiction: props?.jurisdiction,
       });
@@ -1209,6 +1233,7 @@ export interface WorkflowResourceProps {
   /** Hosting Worker script, supplied here or through a host binding. */
   scriptName?: string;
   limits?: WorkflowLimits;
+  concurrency?: WorkflowConcurrency;
   /**
    * Cron expressions that create a new Workflow instance on each match.
    * Pass an empty array to remove all schedules.
@@ -1467,6 +1492,7 @@ export const ProviderLive = () =>
         className: news.className,
         scriptName,
         limits: news.limits,
+        concurrency: news.concurrency,
         schedules: toPutSchedules(schedules),
         jurisdiction: news.jurisdiction,
       });

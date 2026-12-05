@@ -273,6 +273,7 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
                 className,
                 scriptName: binding.workflowName === undefined ? resource.workerName : undefined,
                 limits: binding.limits,
+                concurrency: binding.concurrency,
                 schedules: binding.schedules,
                 jurisdiction: binding.jurisdiction,
               });
