@@ -1085,6 +1085,8 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       for (const [model, api, file] of [
         [Pantries.Pantries, Pantries.PantriesApi, "Pantry"],
         [Pantries.Smudged, Pantries.SmudgedApi, "Pantry"],
+        // A view of a view: what the first emits is folded into the second.
+        [Pantries.Topped, Pantries.ToppedApi, "Pantry"],
         [Mirrored, MirroredApi, "Safe"],
       ] as const) {
         const viewed = (engine: "tla" | "explicit") =>
@@ -1102,6 +1104,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
         const searched = yield* viewed("explicit");
         expect(written.unread ?? []).toEqual([]);
         expect(standings(written)).toEqual(standings(searched));
+        expect(Object.values(standings(written))).not.toContain("skipped");
         for (const rule of written.rules) {
           expect((rule.trace ?? []).length).toBe(
             (searched.rules.find((one) => one.name === rule.name)?.trace ?? []).length,

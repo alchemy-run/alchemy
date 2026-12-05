@@ -24,7 +24,9 @@ use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
 use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Report, RuleReport, Type};
-use crate::prove::{folds, gated, holds, joint, moves, relates, said, Joint, Move, Sent, Tree, Way};
+use crate::prove::{
+    folded, gated, holds, joint, lists_read, moves, relates, said, writable, Joint, Move, Sent, Tree, Way,
+};
 use std::collections::BTreeMap;
 use std::process::Command as Process;
 use std::time::Instant;
@@ -1289,92 +1291,139 @@ impl Engine for Tla {
             .filter(|kind| reactions.kinds[*kind].saga)
             .collect();
 
-        // Each view that folds aggregates, with what each action makes of each of its keys.
-        // One an action is not folded into is not written out, and a rule that reads it is
-        // left out.
+        // Each view written out, with what each action makes of each of its keys: what it
+        // records is folded into the views that read it, and what those emit into the views
+        // that read them. A view that is not followed is not written out, and a rule that
+        // reads it is left out.
         let mut seen: Vec<Seen> = Vec::new();
-        for view in &model.views {
+        let mut places: Vec<usize> = Vec::new();
+        for (place, view) in model.views.iter().enumerate() {
             let Some(Shape::Record(shape)) = view.state.as_ref().and_then(shape_of) else {
                 continue;
             };
-            let var = format!("w_{}", names.text(view.name));
-            let mut keys: Vec<String> = Vec::new();
-            let mut sets: Vec<Vec<(String, String)>> = Vec::with_capacity(acts.len());
-            let mut wrote = true;
-            for act in &acts {
-                let mut set = Vec::new();
-                if act.step.way == Way::Taken {
-                    let mut recorded = Vec::new();
-                    for ((_, aggregate, id), events) in act.step.reads.iter().zip(&act.step.events) {
-                        match events {
-                            Some(events) => {
-                                recorded.push((*aggregate, std::sync::Arc::from(id.as_str()), events.clone()))
-                            }
-                            None if view.from.contains(aggregate) => wrote = false,
-                            None => {}
-                        }
+            if !writable(model, view) {
+                continue;
+            }
+            places.push(place);
+            seen.push(Seen {
+                name: view.name,
+                var: format!("w_{}", names.text(view.name)),
+                shape,
+                keys: Vec::new(),
+                sets: Vec::with_capacity(acts.len()),
+            });
+        }
+        let mut wrote = !seen.is_empty();
+        for act in &acts {
+            if !wrote {
+                break;
+            }
+            for one in &mut seen {
+                one.sets.push(Vec::new());
+            }
+            if act.step.way != Way::Taken {
+                continue;
+            }
+            let mut recorded = Vec::new();
+            for ((_, aggregate, id), events) in act.step.reads.iter().zip(&act.step.events) {
+                match events {
+                    Some(events) => {
+                        recorded.push((*aggregate, std::sync::Arc::from(id.as_str()), events.clone()))
                     }
-                    let Ok(made) = folds(model, view, &recorded) else {
+                    None => wrote = false,
+                }
+            }
+            let Ok((reached, ways)) = folded(model, &recorded) else {
+                wrote = false;
+                break;
+            };
+            // The name each key's state goes by, as the variable that holds it.
+            let mut homes: Vec<Option<(usize, String)>> = Vec::with_capacity(reached.len());
+            for (place, key) in &reached {
+                homes.push(
+                    places
+                        .iter()
+                        .position(|known| known == place)
+                        .map(|at| (at, quoted(key))),
+                );
+            }
+            if homes.iter().any(|home| home.is_none()) {
+                wrote = false;
+                break;
+            }
+            let within = |text: &str| {
+                let mut text = text.to_string();
+                for (row, home) in homes.iter().enumerate().rev() {
+                    let Some((at, key)) = home else { continue };
+                    let var = &seen[*at].var;
+                    text = text
+                        .replace(&format!("vw{row}.live"), &format!("{var}[{key}].live"))
+                        .replace(&format!("vw{row}."), &format!("{var}[{key}].at."));
+                }
+                text
+            };
+            let mut sets: Vec<(usize, String, String)> = Vec::new();
+            for (row, home) in homes.iter().enumerate() {
+                let Some((at, key)) = home else { continue };
+                let shape = Shape::Record(clone(&seen[*at].shape));
+                let var = seen[*at].var.clone();
+                // Each way in turn: the last is what is left where no other is taken.
+                let mut becomes: Option<String> = None;
+                for way in ways.iter().rev() {
+                    let guard: Option<Vec<String>> = way.guard.iter().map(|part| term(part)).collect();
+                    let after = match way.rows.iter().find(|(known, _)| *known == row) {
+                        Some((_, Some(tree))) => {
+                            written(tree, &shape).map(|at| format!("[live |-> TRUE, at |-> {}]", within(&at)))
+                        }
+                        Some((_, None)) => Some(format!("[live |-> FALSE, at |-> {}]", blank(&shape))),
+                        // A way that does not reach the key leaves it as it is.
+                        None => Some(format!("{var}[{key}]")),
+                    };
+                    let (Some(guard), Some(after)) = (guard, after) else {
                         wrote = false;
                         break;
                     };
-                    for fold in made {
-                        let key = quoted(&fold.key);
-                        let within = |text: &str| {
-                            text.replace("vw.live", &format!("{var}[{key}].live"))
-                                .replace("vw.", &format!("{var}[{key}].at."))
-                        };
-                        // Each way in turn: the last is what is left where no other is taken.
-                        let mut becomes: Option<String> = None;
-                        for (guard, after) in fold.ways.iter().rev() {
-                            let guard: Option<Vec<String>> = guard.iter().map(|part| term(part)).collect();
-                            let after = match after {
-                                Some(tree) => written(tree, &Shape::Record(clone(&shape)))
-                                    .map(|at| format!("[live |-> TRUE, at |-> {}]", within(&at))),
-                                None => Some(format!(
-                                    "[live |-> FALSE, at |-> {}]",
-                                    blank(&Shape::Record(clone(&shape)))
-                                )),
-                            };
-                            let (Some(guard), Some(after)) = (guard, after) else {
-                                wrote = false;
-                                break;
-                            };
-                            becomes = Some(match becomes {
-                                None => after,
-                                Some(otherwise) if guard.is_empty() => {
-                                    let _ = otherwise;
-                                    after
-                                }
-                                Some(otherwise) => format!(
-                                    "(IF {} THEN {after} ELSE {otherwise})",
-                                    guard
-                                        .iter()
-                                        .map(|part| within(part))
-                                        .collect::<Vec<_>>()
-                                        .join(" /\\ ")
-                                ),
-                            });
-                        }
-                        if let Some(becomes) = becomes {
-                            if !keys.contains(&fold.key.to_string()) {
-                                keys.push(fold.key.to_string());
-                            }
-                            set.push((key, becomes));
-                        }
-                    }
+                    becomes = Some(match becomes {
+                        Some(otherwise) if !guard.is_empty() => format!(
+                            "(IF {} THEN {after} ELSE {otherwise})",
+                            guard
+                                .iter()
+                                .map(|part| within(part))
+                                .collect::<Vec<_>>()
+                                .join(" /\\ ")
+                        ),
+                        _ => after,
+                    });
                 }
-                sets.push(set);
+                if let Some(becomes) = becomes {
+                    sets.push((*at, key.clone(), becomes));
+                }
             }
-            if wrote {
-                seen.push(Seen {
-                    name: view.name,
-                    var,
-                    shape,
-                    keys,
-                    sets,
-                });
+            for (at, key, becomes) in sets {
+                let (_, bare) = &reached[homes
+                    .iter()
+                    .position(|home| {
+                        home.as_ref()
+                            .is_some_and(|(known, quoted)| *known == at && *quoted == key)
+                    })
+                    .unwrap_or(0)];
+                if !seen[at].keys.contains(&bare.to_string()) {
+                    seen[at].keys.push(bare.to_string());
+                }
+                if let Some(set) = seen[at].sets.last_mut() {
+                    set.push((key, becomes));
+                }
             }
+        }
+        if std::env::var_os("FORMAL_EFFECT_PROOFS").is_some() {
+            eprintln!(
+                "; tla views written: {} of {}, folded: {wrote}",
+                seen.len(),
+                model.views.len()
+            );
+        }
+        if !wrote {
+            seen.clear();
         }
 
         // What a reaction reads of a view is read of the view as it is written out.
@@ -1440,18 +1489,29 @@ impl Engine for Tla {
             .enumerate()
             .collect();
         for (at, rule) in ruled {
-            if things.len() > 8 {
+            // Only what the rule reads is chosen among: an instance of an aggregate it does
+            // not name is there or not, and the rule says the same.
+            let read = lists_read(rule).filter(|read| {
+                !read
+                    .iter()
+                    .any(|name| model.projections.iter().any(|one| one.name == *name))
+            });
+            let ranged: Vec<usize> = (0..things.len())
+                .filter(|slot| read.as_ref().is_none_or(|read| read.contains(&things[*slot].0)))
+                .collect();
+            if ranged.len() > 10 {
                 continue;
             }
             let before = ghosts.len();
             let mut parts: Vec<String> = Vec::new();
             let mut wrote = true;
-            'chosen: for chosen in 0..1u32 << things.len() {
+            'chosen: for chosen in 0..1u32 << ranged.len() {
                 let mut there = Vec::new();
-                let mut when: Vec<String> = Vec::with_capacity(things.len());
-                for (slot, (name, var, id)) in things.iter().enumerate() {
+                let mut when: Vec<String> = Vec::with_capacity(ranged.len());
+                for (bit, slot) in ranged.iter().copied().enumerate() {
+                    let (name, var, id) = &things[slot];
                     let live = format!("{var}[{}].live", quoted(id));
-                    if chosen >> slot & 1 == 1 {
+                    if chosen >> bit & 1 == 1 {
                         there.push((*name, std::sync::Arc::from(id.as_str()), format!("it{slot}")));
                         when.push(live);
                     } else {
@@ -1515,10 +1575,10 @@ impl Engine for Tla {
             }
             // What each action that records on an instance adds to each thing counted of it.
             if wrote && ghosts.len() > before {
-                let everything: Vec<(Sym, std::sync::Arc<str>, String)> = things
+                let everything: Vec<(Sym, std::sync::Arc<str>, String)> = ranged
                     .iter()
-                    .enumerate()
-                    .map(|(slot, (name, _, id))| {
+                    .map(|slot| {
+                        let (name, _, id) = &things[*slot];
                         (*name, std::sync::Arc::from(id.as_str()), format!("it{slot}"))
                     })
                     .collect();
@@ -1562,7 +1622,11 @@ impl Engine for Tla {
                         if events.is_empty() {
                             continue;
                         }
-                        let Ok(found) = said(model, rule, &lists, &everything, Some((slot, events))) else {
+                        let Some(acting) = ranged.iter().position(|known| *known == slot) else {
+                            wrote = false;
+                            break 'acts;
+                        };
+                        let Ok(found) = said(model, rule, &lists, &everything, Some((acting, events))) else {
                             wrote = false;
                             break 'acts;
                         };

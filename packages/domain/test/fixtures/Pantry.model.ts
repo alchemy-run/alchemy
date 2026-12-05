@@ -253,3 +253,41 @@ export class UnnotedApi extends Domain.Api("UnnotedApi", {
   streams: [],
   queries: [],
 }) {}
+
+/** The most each label has ever said: a view of a view, fed what `Notes` emits. */
+export class Fullest extends Domain.View("Fullest", {
+  from: [Notes],
+  key: Tin,
+  state: Schema.Struct({ most: Schema.Int }),
+  initial: { most: 0 },
+  evolve: {
+    LabelChanged: (fullest, event) => ({ most: Math.max(fullest.most, event.amount) }),
+  },
+}) {}
+
+/**
+ * A pantry that remembers the most each tin held. The most is never less than what the
+ * label says now. It is not always what the label says now: a tin emptied holds less.
+ */
+export class Topped extends Domain.Model("Topped", {
+  aggregates: [Tin],
+  views: [Notes, Fullest],
+  invariants: {
+    TheMostIsAtLeastNow: (m) =>
+      m.Fullest.every((fullest) =>
+        m.Notes.every((note) => note.id !== fullest.id || fullest.state.most >= note.state.amount),
+      ),
+    TheMostIsNow: (m) =>
+      m.Fullest.every((fullest) =>
+        m.Notes.every((note) => note.id !== fullest.id || fullest.state.most === note.state.amount),
+      ),
+  },
+}) {}
+
+export class ToppedApi extends Domain.Api("ToppedApi", {
+  model: Topped,
+  commands: ["ShelveTin", "FillTin", "EmptyTin"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}

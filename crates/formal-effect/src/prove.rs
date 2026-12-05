@@ -900,6 +900,20 @@ impl<'m> Run<'m> {
                                 _ => Err(No::Unproved),
                             }
                         }
+                        // `Math.max(a, b)` and `Math.min(a, b)`: one or the other, each a way.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Math"
+                                && matches!(self.program.names.text(*member), "max" | "min")
+                                && args.len() == 2 =>
+                        {
+                            let most = self.program.names.text(*member) == "max";
+                            let mut args = args.into_iter();
+                            let (Some(left), Some(right)) = (args.next(), args.next()) else {
+                                return Err(No::Unproved);
+                            };
+                            let first = self.binary(Binary::Ge, left.clone(), right.clone())?;
+                            Ok(if self.test(&first) == most { left } else { right })
+                        }
                         // `Workflow.addFinalizer(run)`: run when the saga ends.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Workflow"
@@ -8614,137 +8628,312 @@ pub fn relates(model: &Model, relation: &crate::model::Relation, ids: &[Arc<str>
     Ok(made)
 }
 
-/// One key of a view as an action leaves it: on each way, when that way is taken and what
-/// the key holds after, nothing where it holds nothing. The terms name what it held `vw`.
-pub struct Fold {
-    pub key: Arc<str>,
-    pub ways: Vec<(Vec<String>, Option<Tree>)>,
+/// What the views come to on one way through what an action recorded: when that way is
+/// taken, and what each key it reaches holds after, nothing where it holds nothing. The
+/// terms name what the key in each place held `vw0`, `vw1`, and so on.
+pub struct Folding {
+    pub guard: Vec<String>,
+    pub rows: Vec<(usize, Option<Tree>)>,
 }
 
-/// What a view comes to once it is given what an action recorded: each instance's events,
-/// in the order they were recorded. Nothing where the view is not one written out.
-pub fn folds(
-    model: &Model,
-    view: &crate::model::View,
-    recorded: &[(Sym, Arc<str>, Vec<Value>)],
-) -> Result<Vec<Fold>, ()> {
+/// Each key the views were reached under, by view, and every way through.
+pub type Reached = (Vec<(usize, Arc<str>)>, Vec<Folding>);
+
+/// Whether a view is one written out: it keeps a state, sends each event to one key, and
+/// folds aggregates or views that are written out themselves.
+pub fn writable(model: &Model, view: &crate::model::View) -> bool {
+    let plain = |handlers: &Obj| {
+        handlers
+            .fields
+            .iter()
+            .all(|(_, value)| !matches!(value, Value::Obj(_)))
+    };
+    view.stateful
+        && view.state.is_some()
+        && plain(&view.evolve)
+        && plain(&view.key_of)
+        && plain(&view.emit)
+        && view.from.iter().all(|from| {
+            model.aggregates.iter().any(|one| one.name == *from)
+                || model
+                    .views
+                    .iter()
+                    .any(|one| one.name == *from && one.name != view.name && writable(model, one))
+        })
+}
+
+/// What every view written out comes to once it is given what an action recorded: each
+/// instance's events, in the order they were recorded, and what each view emits of them
+/// to the views that fold it. It gives each key reached, by view, and every way through.
+pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result<Reached, ()> {
     let program = &model.program;
     let names = &program.names;
-    followed(model, view).ok_or(())?;
-    let state_type = view.state.as_ref().ok_or(())?;
-    let object = |fields: Vec<(Sym, Value)>| {
-        let mut fields = fields;
-        fields.sort_by_key(|(name, _)| *name);
-        Value::Obj(Arc::new(Obj { class: None, fields }))
-    };
-    // Each event the view folds, with the key it goes to and what it is folded with.
-    let mut keyed: Vec<(Arc<str>, Value, Value, Value)> = Vec::new();
-    for (of, id, events) in recorded {
-        if !view.from.contains(of) {
-            continue;
-        }
-        let source = object(vec![
-            (names.met("aggregate"), Value::str(names.text(*of))),
-            (program.id, Value::Str(id.clone())),
-        ]);
-        let envelope = object(vec![
-            (program.id, Value::Str(id.clone())),
-            (names.met("at"), Value::Num(AT)),
-        ]);
-        for event in events {
-            let tag = program.tag_of(event).and_then(|tag| names.find(&tag)).ok_or(())?;
-            let pick = |handlers: &Obj| {
-                handlers
-                    .get(tag)
-                    .or_else(|| handlers.get(*of))
-                    .filter(|handler| !matches!(handler, Value::Undef))
-                    .cloned()
-            };
-            let Some(evolve) = pick(&view.evolve) else {
-                continue;
-            };
-            let key = match pick(&view.key_of) {
-                Some(to) => {
-                    let routing = object(vec![
-                        (names.met("event"), event.clone()),
-                        (names.met("source"), source.clone()),
-                        (names.met("state"), Value::Undef),
-                        (names.met("envelope"), envelope.clone()),
-                    ]);
-                    match program.call(&to, vec![routing], 0, &mut None) {
-                        Ok(Value::Str(key)) => key,
-                        Ok(Value::Obj(made)) => match made.get(program.id) {
-                            Some(Value::Str(key)) => key.clone(),
-                            _ => return Err(()),
-                        },
-                        _ => return Err(()),
-                    }
-                }
-                None if view.own.contains(of) => id.clone(),
-                None => continue,
-            };
-            let about = match view.key {
-                Some(of) => object(vec![
-                    (names.met("aggregate"), Value::str(names.text(of))),
-                    (program.id, Value::Str(key.clone())),
-                ]),
-                None => Value::Str(key.clone()),
-            };
-            let context = object(vec![
-                (names.met("key"), about),
-                (names.met("source"), source.clone()),
-                (names.met("state"), Value::Undef),
-                (names.met("envelope"), envelope.clone()),
-                (names.met("at"), Value::Num(AT)),
-            ]);
-            keyed.push((key, evolve, event.clone(), context));
-        }
-    }
-    let mut keys: Vec<Arc<str>> = Vec::new();
-    for (key, ..) in &keyed {
-        if !keys.contains(key) {
-            keys.push(key.clone());
-        }
-    }
+    let mut reached: Vec<(usize, Arc<str>)> = Vec::new();
     let mut made = Vec::new();
     let mut unused = Vec::new();
-    for key in keys {
-        let mut found = Vec::new();
-        for live in [true, false] {
-            ways(model, &Given::default(), &mut unused, |run, _| {
-                let (mut held, mut guard) = if live {
-                    let (state, mut guard) = run.stated_as(state_type, "vw")?;
-                    guard.insert(0, "vw.live".to_string());
-                    (Some(state), guard)
-                } else {
-                    (None, vec!["(not vw.live)".to_string()])
-                };
-                for (_, evolve, event, context) in keyed.iter().filter(|(of, ..)| *of == key) {
-                    let before = held.unwrap_or_else(|| S::Val(view.initial.clone()));
-                    let after = run.call(
-                        &S::Val(evolve.clone()),
-                        vec![before, S::Val(event.clone()), S::Val(context.clone())],
-                        0,
-                    )?;
-                    // A key given nothing back is no longer held.
-                    held = match after {
-                        S::Val(Value::Null | Value::Undef) => None,
-                        after => Some(after),
-                    };
+    ways(model, &Given::default(), &mut unused, |run, _| {
+        let mut guard: Vec<String> = Vec::new();
+        // What each key reached holds on this way: nothing where it is not held.
+        let mut held: Vec<(usize, Option<S>)> = Vec::new();
+        // What is still to be folded: where it came from, the instance or key it came
+        // from, the event, and what was held there.
+        let mut queue: std::collections::VecDeque<(Sym, S, S, S)> = std::collections::VecDeque::new();
+        for (of, id, events) in recorded {
+            let source = S::Val(Value::Obj(Arc::new(Obj {
+                class: None,
+                fields: {
+                    let mut fields = vec![
+                        (names.met("aggregate"), Value::str(names.text(*of))),
+                        (program.id, Value::Str(id.clone())),
+                    ];
+                    fields.sort_by_key(|(name, _)| *name);
+                    fields
+                },
+            })));
+            for event in events {
+                queue.push_back((*of, source.clone(), S::Val(event.clone()), S::Val(Value::Undef)));
+            }
+        }
+        let mut folds = 0;
+        while let Some((origin, source, event, state)) = queue.pop_front() {
+            folds += 1;
+            if folds > 64 {
+                return Err(No::Unproved);
+            }
+            let tag = match run.member(&event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
+                _ => return Err(No::Unproved),
+            };
+            let own = match &source {
+                S::Val(Value::Str(_)) => source.clone(),
+                other => run.member(other, program.id)?,
+            };
+            for (place, view) in model.views.iter().enumerate() {
+                if !view.from.contains(&origin) || !writable(model, view) {
+                    continue;
                 }
-                guard.extend(run.path.iter().cloned());
-                let after = match &held {
+                let pick = |handlers: &Obj| {
+                    handlers
+                        .get(tag)
+                        .or_else(|| handlers.get(origin))
+                        .filter(|handler| !matches!(handler, Value::Undef))
+                        .cloned()
+                };
+                let Some(evolve) = pick(&view.evolve) else {
+                    // What it emits of an event it does not fold is not written out.
+                    if pick(&view.emit).is_some()
+                        || view.declared.as_ref().is_some_and(|tags| tags.contains(&tag))
+                    {
+                        return Err(No::Unproved);
+                    }
+                    continue;
+                };
+                let envelope = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (program.id, own.clone()),
+                        (names.met("at"), S::Val(Value::Num(AT))),
+                    ],
+                }));
+                let key = match pick(&view.key_of) {
+                    Some(to) => {
+                        let routing = S::Obj(Arc::new(SObj {
+                            class: None,
+                            fields: vec![
+                                (names.met("event"), event.clone()),
+                                (names.met("source"), source.clone()),
+                                (names.met("state"), state.clone()),
+                                (names.met("envelope"), envelope.clone()),
+                            ],
+                        }));
+                        match run.call(&S::Val(to), vec![routing], 0)? {
+                            made @ S::Val(Value::Str(_)) => made,
+                            made @ (S::Obj(_) | S::Val(Value::Obj(_))) => run.member(&made, program.id)?,
+                            _ => return Err(No::Unproved),
+                        }
+                    }
+                    None if view.own.contains(&origin) => own.clone(),
+                    None => continue,
+                };
+                // A key the terms cannot name is not one a variable is kept for.
+                let S::Val(Value::Str(under)) = &key else {
+                    return Err(No::Unproved);
+                };
+                let row = match reached
+                    .iter()
+                    .position(|(of, known)| *of == place && known == under)
+                {
+                    Some(row) => row,
+                    None => {
+                        reached.push((place, under.clone()));
+                        reached.len() - 1
+                    }
+                };
+                let at = match held.iter().position(|(known, _)| *known == row) {
+                    Some(at) => at,
+                    None => {
+                        let st = format!("vw{row}");
+                        let before = if run.choose(2) == 0 {
+                            let (before, kinds) =
+                                run.stated_as(view.state.as_ref().ok_or(No::Unproved)?, &st)?;
+                            guard.push(format!("{st}.live"));
+                            guard.extend(kinds);
+                            Some(before)
+                        } else {
+                            guard.push(format!("(not {st}.live)"));
+                            None
+                        };
+                        held.push((row, before));
+                        held.len() - 1
+                    }
+                };
+                let about = match view.key {
+                    Some(of) => S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![
+                            (names.met("aggregate"), S::Val(Value::str(names.text(of)))),
+                            (program.id, key.clone()),
+                        ],
+                    })),
+                    None => key.clone(),
+                };
+                let around = vec![
+                    (names.met("key"), about.clone()),
+                    (names.met("source"), source.clone()),
+                    (names.met("state"), state.clone()),
+                    (names.met("envelope"), envelope),
+                    (names.met("at"), S::Val(Value::Num(AT))),
+                ];
+                let before = held[at].1.clone().unwrap_or_else(|| S::Val(view.initial.clone()));
+                let context = S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: around.clone(),
+                }));
+                let after = run.call(&S::Val(evolve), vec![before.clone(), event.clone(), context], 0)?;
+                // A key given nothing back is no longer held.
+                let (after, now) = match after {
+                    S::Val(Value::Null | Value::Undef) => (None, S::Val(Value::Null)),
+                    after => (Some(after.clone()), after),
+                };
+                held[at].1 = after;
+                // What it emits goes on to the views that fold it: each event it folds,
+                // where it declares none of its own.
+                let out: Vec<S> = match (&view.declared, pick(&view.emit)) {
+                    (None, _) => vec![event.clone()],
+                    (Some(_), Some(emit)) => {
+                        let mut fields = around;
+                        fields.push((names.met("before"), before));
+                        fields.push((names.met("after"), now.clone()));
+                        let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                        match run.call(&S::Val(emit), vec![event.clone(), given], 0)? {
+                            S::Arr(several) => several.to_vec(),
+                            S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
+                            one => vec![one],
+                        }
+                    }
+                    (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
+                    (Some(_), None) => Vec::new(),
+                };
+                for out in out {
+                    match out {
+                        S::Val(Value::Undef) => {}
+                        out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
+                            queue.push_back((view.name, about.clone(), out, now.clone()));
+                        }
+                        _ => return Err(No::Unproved),
+                    }
+                }
+            }
+        }
+        guard.extend(run.path.iter().cloned());
+        let mut rows = Vec::with_capacity(held.len());
+        for (row, state) in &held {
+            rows.push((
+                *row,
+                match state {
                     Some(state) => Some(run.tree(state)?),
                     None => None,
-                };
-                found.push((guard, after));
-                Ok(())
-            })
-            .map_err(|_| ())?;
+                },
+            ));
         }
-        made.push(Fold { key, ways: found });
+        made.push(Folding { guard, rows });
+        Ok(())
+    })
+    .map_err(|_| ())?;
+    Ok((reached, made))
+}
+
+/// The aggregates, views and projections a rule of the model reads, where it reads the
+/// model in no other way than by naming them: nothing where it hands the model on.
+pub fn lists_read(rule: &Value) -> Option<Vec<Sym>> {
+    fn block(statements: &[Stmt], model: Sym, out: &mut Vec<Sym>) -> bool {
+        statements.iter().all(|statement| match statement {
+            Stmt::Let(_, expr) | Stmt::Expr(expr) => read(expr, model, out),
+            Stmt::Return(expr) => expr.as_ref().is_none_or(|expr| read(expr, model, out)),
+            Stmt::If(test, then, otherwise) => {
+                read(test, model, out) && block(then, model, out) && block(otherwise, model, out)
+            }
+            Stmt::Switch(on, cases) => {
+                read(on, model, out)
+                    && cases.iter().all(|(test, body)| {
+                        test.as_ref().is_none_or(|test| read(test, model, out)) && block(body, model, out)
+                    })
+            }
+            Stmt::Each(_, list, body) => read(list, model, out) && block(body, model, out),
+            Stmt::Break => true,
+        })
     }
-    Ok(made)
+    fn read(expr: &Expr, model: Sym, out: &mut Vec<Sym>) -> bool {
+        match expr {
+            Expr::Lit(_) | Expr::Unread(..) => true,
+            // The model by itself, handed on or looked into some other way.
+            Expr::Var(name, _) => *name != model,
+            Expr::Member(object, name) => match &**object {
+                Expr::Var(of, _) if *of == model => {
+                    if !out.contains(name) {
+                        out.push(*name);
+                    }
+                    true
+                }
+                object => read(object, model, out),
+            },
+            Expr::New(_, args) => args.iter().all(|arg| read(arg, model, out)),
+            Expr::Index(object, index) => read(object, model, out) && read(index, model, out),
+            Expr::Call(callee, args, _) => {
+                read(callee, model, out) && args.iter().all(|arg| read(arg, model, out))
+            }
+            Expr::Function(function) => match &function.body {
+                Body::Expr(expr) => read(expr, model, out),
+                Body::Block(statements) => block(statements, model, out),
+            },
+            Expr::Array(items) => items.iter().all(|item| match item {
+                Item::One(expr) | Item::Spread(expr) => read(expr, model, out),
+            }),
+            Expr::Object(fields) => fields.iter().all(|field| match field {
+                Field::One(_, expr) | Field::Spread(expr) => read(expr, model, out),
+                Field::Computed(key, expr) => read(key, model, out) && read(expr, model, out),
+            }),
+            Expr::Cond(test, then, otherwise) => {
+                read(test, model, out) && read(then, model, out) && read(otherwise, model, out)
+            }
+            Expr::Binary(_, left, right)
+            | Expr::And(left, right)
+            | Expr::Or(left, right)
+            | Expr::Coalesce(left, right) => read(left, model, out) && read(right, model, out),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => read(inner, model, out),
+            Expr::Template(_, values) => values.iter().all(|value| read(value, model, out)),
+        }
+    }
+    let Value::Fn(closure) = rule else { return None };
+    let [Pattern::Name(model)] = closure.function.params.as_slice() else {
+        return None;
+    };
+    let mut out = Vec::new();
+    let named = match &closure.function.body {
+        Body::Expr(expr) => read(expr, *model, &mut out),
+        Body::Block(statements) => block(statements, *model, &mut out),
+    };
+    named.then_some(out)
 }
 
 /// What a rule of the model comes to on one way through it.
