@@ -37,6 +37,7 @@
     "./Alchemist": "./src/Alchemist/index.ts",
     "./AMP": "./src/AMP/index.ts",
     "./Amplify": "./src/Amplify/index.ts",
+    "./AmplifyGen3": "./src/AmplifyGen3/index.ts",
     "./ApiGateway": "./src/ApiGateway/index.ts",
     "./ApiGatewayV2": "./src/ApiGatewayV2/index.ts",
     "./AppConfig": "./src/AppConfig/index.ts",
@@ -297,6 +298,11 @@
         "types": "./lib/Amplify/index.d.ts",
         "bun": "./src/Amplify/index.ts",
         "default": "./lib/Amplify/index.js"
+      },
+      "./AmplifyGen3": {
+        "types": "./lib/AmplifyGen3/index.d.ts",
+        "bun": "./src/AmplifyGen3/index.ts",
+        "default": "./lib/AmplifyGen3/index.js"
       },
       "./ApiGateway": {
         "types": "./lib/ApiGateway/index.d.ts",

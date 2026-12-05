@@ -28,6 +28,7 @@ import * as ACMPCA from "./ACMPCA/index.ts";
 import * as AIOps from "./AIOps/index.ts";
 import * as AMP from "./AMP/index.ts";
 import * as Amplify from "./Amplify/index.ts";
+import * as AmplifyGen3 from "./AmplifyGen3/index.ts";
 import * as ApiGateway from "./ApiGateway/index.ts";
 import * as ApiGatewayV2 from "./ApiGatewayV2/index.ts";
 import * as AppConfig from "./AppConfig/index.ts";
@@ -300,6 +301,7 @@ export const providers = () =>
         AMP.Workspace,
         Amplify.App,
         Amplify.Branch,
+        AmplifyGen3.App,
         ApiGateway.Account,
         ApiGateway.ApiKey,
         ApiGateway.Authorizer,
@@ -1866,6 +1868,7 @@ export const providers = () =>
           flociDual(Account.Region, () => Account.RegionProvider()),
           flociDual(Amplify.App, () => Amplify.AppProvider()),
           flociDual(Amplify.Branch, () => Amplify.BranchProvider()),
+          flociDual(AmplifyGen3.App, () => AmplifyGen3.AppProvider()),
           flociDual(ECRPublic.PublicRepository, () => ECRPublic.PublicRepositoryProvider()),
           flociDual(ECRPublic.PremiumRepository, () => ECRPublic.PremiumRepositoryProvider()),
           flociDual(VpcLattice.ServiceNetwork, () => VpcLattice.ServiceNetworkProvider()),
