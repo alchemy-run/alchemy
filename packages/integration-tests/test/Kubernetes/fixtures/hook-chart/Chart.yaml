@@ -1,0 +1,4 @@
+apiVersion: v2
+name: lifecycle
+description: Dependencies and execution order of HelmChart hooks
+version: 0.1.0
