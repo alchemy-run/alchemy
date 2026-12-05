@@ -189,6 +189,36 @@ describe.skipIf(!!process.env.FAST).sequential(
     );
 
     test(
+      "a turn is followed as it happens, for as long as the host lives",
+      Effect.gen(function* () {
+        const key = { session: `${session}-watched` };
+        yield* call("Worker/delete", key);
+        const { events } = (yield* call("Worker/watch", { ...key, text: "Add 20 and 22." })) as {
+          events: ReadonlyArray<AI.SessionEvent>;
+        };
+
+        // Every item arrives in order, as the service reports it.
+        const items = events.flatMap((event) => (event.type === "item" ? [event] : []));
+        expect(items.map((entry) => entry.seq)).toEqual(items.map((_, index) => index + 1));
+        expect(items[0]?.item).toEqual({ type: "user", text: "Add 20 and 22." });
+        const kinds = items.map(({ item }) =>
+          item.type === "assistant" ? (item.toolCalls[0]?.name ?? "assistant") : item.type,
+        );
+        expect(kinds.indexOf("add")).toBeGreaterThan(0);
+        expect(kinds.indexOf("tool")).toBeGreaterThan(kinds.indexOf("add"));
+        const last = items.at(-1)?.item;
+        expect(last?.type === "assistant" && last.text).toContain("1042");
+
+        // The session works from its first step to its answer: a turn that
+        // waits for a tool of the host's has not stopped.
+        const statuses = events.flatMap((event) => (event.type === "status" ? [event.status] : []));
+        expect(statuses.slice(statuses.indexOf("working"))).toEqual(["working", "idle"]);
+        expect(yield* call("Worker/delete", key)).toEqual({ items: [] });
+      }),
+      { timeout: 300_000 },
+    );
+
+    test(
       "a program calls the process's tools in the host, in one tool call",
       Effect.gen(function* () {
         const reply = (yield* call("Planner/prompt", {

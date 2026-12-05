@@ -128,18 +128,25 @@ const itemOf = (event: Event, names: Map<string, string>): SessionItem | undefin
   }
 };
 
-/** Whether the session is working, as its events say. */
+const stopReason = (event: Event) =>
+  (event.stop_reason as { type?: string; event_ids?: ReadonlyArray<string> } | undefined) ?? {};
+
+/**
+ * Whether the session is working, as its events say. A turn the service
+ * stopped to wait for a tool of the host's has not ended: it is working
+ * until the tool's result lets it go on.
+ */
 const statusOf = (events: ReadonlyArray<Event>): SessionStatus => {
   for (let i = events.length - 1; i >= 0; i--) {
-    const type = events[i]!.type;
-    if (type === "session.status_running") return "working";
-    if (type === "session.status_idle" || type === "session.status_terminated") return "idle";
+    const event = events[i]!;
+    if (event.type === "session.status_running") return "working";
+    if (event.type === "session.status_terminated") return "idle";
+    if (event.type === "session.status_idle") {
+      return stopReason(event).type === "requires_action" ? "working" : "idle";
+    }
   }
   return "idle";
 };
-
-const stopReason = (event: Event) =>
-  (event.stop_reason as { type?: string; event_ids?: ReadonlyArray<string> } | undefined) ?? {};
 
 /** What a turn is waiting on, if anything: the custom tool calls nobody answered. */
 const pendingCalls = (events: ReadonlyArray<Event>): ReadonlyArray<Event> => {
@@ -302,9 +309,9 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
         if (existing !== undefined) return existing;
         const modelId = models.get(model.modelName);
         if (modelId === undefined) {
-          return yield* Effect.fail(
-            new HarnessError({ message: `The model ${model.modelName} is not on this harness.` }),
-          );
+          return yield* new HarnessError({
+            message: `The model ${model.modelName} is not on this harness.`,
+          });
         }
         const config = {
           model: modelId,
@@ -394,6 +401,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
        * after anything, it finds where the turn stands from the events.
        */
       const drive = (id: string, anchor: string | undefined): Effect.Effect<void, HarnessError> =>
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- every step is given the context it runs with
         Effect.gen(function* () {
           const context = yield* base;
           while (true) {
@@ -459,12 +467,10 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       ) {
         const existing = yield* lookup;
         if (existing !== undefined && sent?.model !== undefined) {
-          return yield* Effect.fail(
-            new HarnessError({
-              message:
-                "Claude Managed Agents fixes a session's model when it starts: name the model on the first message.",
-            }),
-          );
+          return yield* new HarnessError({
+            message:
+              "Claude Managed Agents fixes a session's model when it starts: name the model on the first message.",
+          });
         }
         const id = existing ?? (yield* ensure(sent?.model ?? session.model));
         const context = yield* base;

@@ -313,7 +313,7 @@ export const CreateAgentSessionHttp = Layer.effect(
         status: Effect.fn(`${TAG}.status`)(function* (id) {
           const sent = yield* client.call("GET", `sessions/${id}`);
           if (sent.status === 404) return undefined;
-          if (sent.status >= 300) return yield* Effect.fail(failure(sent));
+          if (sent.status >= 300) return yield* failure(sent);
           return (sent.json as { status: string }).status;
         }),
         send: Effect.fn(`${TAG}.send`)(function* (id, events) {
@@ -326,12 +326,9 @@ export const CreateAgentSessionHttp = Layer.effect(
         follow: (id) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              const response = yield* Effect.mapError(
-                client.signed("GET", `sessions/${id}/events/stream`),
-                transport,
-              );
+              const response = yield* client.signed("GET", `sessions/${id}/events/stream`);
               if (response.status >= 300) {
-                const text = yield* Effect.mapError(response.text, transport);
+                const text = yield* response.text;
                 return Stream.fail(
                   failure({
                     status: response.status,
@@ -348,12 +345,12 @@ export const CreateAgentSessionHttp = Layer.effect(
                 Stream.filter((line) => line.startsWith("data:")),
                 Stream.map((line) => JSON.parse(line.slice(5)) as ManagedAgentEvent),
               );
-            }),
+            }).pipe(Effect.mapError(transport)),
           ),
         delete: Effect.fn(`${TAG}.delete`)(function* (id) {
           const sent = yield* client.call("DELETE", `sessions/${id}`);
           if (sent.status === 404 || sent.status < 300) return;
-          return yield* Effect.fail(failure(sent));
+          return yield* failure(sent);
         }),
       };
       return session;

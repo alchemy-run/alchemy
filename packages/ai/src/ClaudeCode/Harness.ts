@@ -5,6 +5,7 @@
  */
 import { CurrentCaller } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -180,6 +181,8 @@ const textOf = (content: unknown): string =>
           .join("")
       : "";
 
+const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
 /** The transcript items of one line of Claude Code's session file. */
 const itemsOf = (line: string, names: Map<string, string>): ReadonlyArray<SessionItem> => {
   let entry: {
@@ -198,9 +201,9 @@ const itemsOf = (line: string, names: Map<string, string>): ReadonlyArray<Sessio
     if (typeof content === "string") return [{ type: "user", text: content }];
     if (!Array.isArray(content)) return [];
     return content.flatMap((block: Record<string, unknown>): ReadonlyArray<SessionItem> => {
-      if (block.type === "text") return [{ type: "user", text: String(block.text ?? "") }];
+      if (block.type === "text") return [{ type: "user", text: str(block.text) }];
       if (block.type !== "tool_result") return [];
-      const callId = String(block.tool_use_id ?? "");
+      const callId = str(block.tool_use_id);
       return [
         {
           type: "tool",
@@ -272,6 +275,8 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       started: boolean | undefined;
     }
     const states = new Map<string, State>();
+    // Names the messages that came without a request id.
+    let sequence = 0;
     const stateOf = (name: string): State => {
       let state = states.get(name);
       if (state === undefined) {
@@ -309,6 +314,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
        * not held to having bound it.
        */
       const own = <A>(use: (box: Sandbox["Service"]) => Effect.Effect<A, SandboxError>) =>
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a harness runs this where the platform's runtime context is provided
         Effect.provideService(
           Effect.flatMap(
             Effect.mapError(
@@ -457,7 +463,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           // A tool list takes every word after it: the prompt is set apart.
           `-- ${quote(text)} </dev/null`,
         ].join(" ");
-        const asking = `${Date.now().toString(36)}${turns++}`;
+        const asking = `${(yield* Clock.currentTimeMillis).toString(36)}${turns++}`;
         const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000);
         const result = yield* hosted
           ? Effect.scoped(Effect.raceFirst(working, serving(id, asking)))
@@ -475,9 +481,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             }),
         });
         if (answer.is_error === true) {
-          return yield* Effect.fail(
-            new HarnessError({ message: `Claude Code: ${answer.result ?? "failed"}` }),
-          );
+          return yield* new HarnessError({ message: `Claude Code: ${answer.result ?? "failed"}` });
         }
         return answer.result ?? "";
       });
@@ -503,7 +507,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         const done = yield* Deferred.make<string, HarnessError>();
         if (sent?.requestId !== undefined) state.requests.set(sent.requestId, done);
         state.queue.push({
-          id: sent?.requestId ?? `${Date.now()}-${state.queue.length}`,
+          id: sent?.requestId ?? `queued-${sequence++}`,
           text,
           model: sent?.model,
           done,

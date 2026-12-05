@@ -1,7 +1,7 @@
 import type * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { HarnessError } from "../Harness.ts";
 import type { SandboxHandle } from "../Sandbox.ts";
 
 /** The directory the service starts a session's tools in. */
@@ -89,7 +89,8 @@ export const containerOf = (
   start: (line, options?: RunOptions) =>
     Effect.gen(function* () {
       // The shell's own process id, kept where `kill` finds it.
-      const pid = `/tmp/alchemy-started-${Date.now().toString(36)}-${started++}.pid`;
+      const now = yield* Clock.currentTimeMillis;
+      const pid = `/tmp/alchemy-started-${now.toString(36)}-${started++}.pid`;
       const response = yield* command({
         runtimeSessionId: id,
         body: {

@@ -213,6 +213,8 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
       readonly requests: Map<string, Deferred.Deferred<string, HarnessError>>;
     }
     const states = new Map<string, State>();
+    // Names the messages that came without a request id.
+    let sequence = 0;
     const stateOf = (name: string): State => {
       let state = states.get(name);
       if (state === undefined) {
@@ -310,9 +312,9 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
                 event.validationException ??
                 event.internalServerException;
               if (refused !== undefined) {
-                return yield* Effect.fail(
-                  new HarnessError({ message: `AgentCore harness: ${plain(refused.message)}` }),
-                );
+                return yield* new HarnessError({
+                  message: `AgentCore harness: ${plain(refused.message)}`,
+                });
               }
               if (event.messageStart !== undefined) {
                 role = event.messageStart.role;
@@ -459,17 +461,14 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
         if (sent?.requestId !== undefined) {
           state.requests.set(sent.requestId, done);
           // Another host, or this one before it restarted, already ran it.
-          const first = yield* storage.create(
-            `agentcore/${name}/request/${sent.requestId}`,
-            String(Date.now()),
-          );
+          const first = yield* storage.create(`agentcore/${name}/request/${sent.requestId}`, "1");
           if (!first) {
             yield* Deferred.succeed(done, "");
             return done;
           }
         }
         state.queue.push({
-          id: sent?.requestId ?? `${Date.now()}-${state.queue.length}`,
+          id: sent?.requestId ?? `queued-${sequence++}`,
           text,
           model: sent?.model,
           done,

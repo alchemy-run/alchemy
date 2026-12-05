@@ -13,6 +13,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import path from "pathe";
 import ClaudeMcpFunctionLive, { ClaudeMcpFunction } from "./mcp.ts";
 
@@ -192,6 +193,29 @@ export default ClaudeHarnessFunction.make(
           // Stores the message and answers: nothing here waits for the turn.
           yield* session.send(url.searchParams.get("text")!, { requestId });
           return yield* HttpServerResponse.json({ sent: true });
+        }
+        if (action === "watch") {
+          // Sends without waiting, then follows the turn for as long as it
+          // runs: the host stays alive, so the harness answers the turn's
+          // tool calls as the service reports them.
+          yield* session.send(url.searchParams.get("text")!, { requestId });
+          const events: Array<AI.SessionEvent> = [];
+          yield* session.events().pipe(
+            Stream.takeUntil((event) => {
+              events.push(event);
+              return (
+                event.type === "status" &&
+                event.status === "idle" &&
+                events.some(
+                  (seen) =>
+                    seen.type === "item" && seen.item.type === "assistant" && seen.item.text !== "",
+                )
+              );
+            }),
+            Stream.runDrain,
+            Effect.timeoutOption("4 minutes"),
+          );
+          return yield* HttpServerResponse.json({ events });
         }
         if (action === "history") {
           return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));

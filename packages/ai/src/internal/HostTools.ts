@@ -87,6 +87,14 @@ export const messageOf = (cause: unknown): string =>
     ? String((cause as { message: unknown }).message)
     : String(cause);
 
+/** What the model reads when a tool died: what went wrong. */
+const thrown =
+  (prefix = "") =>
+  (cause: Cause.Cause<unknown>): Effect.Effect<HostResult> => {
+    const squashed = Cause.squash(cause);
+    return Effect.succeed({ text: `${prefix}${messageOf(squashed)}`, isError: true });
+  };
+
 /** The declarations of `tools`: the harness's own first, then each server's. */
 const namespaceOf = (tools: ReadonlyArray<HostTool>): Omit<DeclaredNamespace, "name"> => {
   const namespaces = new Map<string, DeclaredTool[]>();
@@ -185,9 +193,7 @@ export const resolveHostTools = (options: HostToolsOptions) =>
           Effect.provideContext(services),
           Effect.scoped,
           // A defect or bad arguments: the model reads what went wrong.
-          Effect.catchCause((cause) =>
-            Effect.succeed({ text: messageOf(Cause.squash(cause)), isError: true }),
-          ),
+          Effect.catchCause(thrown()),
         ),
     });
 
@@ -230,12 +236,7 @@ export const resolveHostTools = (options: HostToolsOptions) =>
                 : {}),
               isError: result.isError === true,
             })),
-            Effect.catchCause((cause) =>
-              Effect.succeed({
-                text: `MCP server ${server.serverName}: ${messageOf(Cause.squash(cause))}`,
-                isError: true,
-              }),
-            ),
+            Effect.catchCause(thrown(`MCP server ${server.serverName}: `)),
           ),
       }));
     });
@@ -319,11 +320,7 @@ export const resolveHostTools = (options: HostToolsOptions) =>
             ]),
           );
           return renderEvaluation(yield* program!.evaluator.run(declared!.wrap(code), callable));
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.succeed({ text: messageOf(Cause.squash(cause)), isError: true }),
-          ),
-        );
+        }).pipe(Effect.catchCause(thrown()));
 
       return {
         natives: mentioned.flatMap((tool) => (tool.kind === "native" ? [tool.name] : [])),
