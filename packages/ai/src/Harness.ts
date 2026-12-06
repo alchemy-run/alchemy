@@ -9,17 +9,24 @@ import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { AnyModel } from "./Model.ts";
 import type { SandboxGrantEnv } from "./Sandbox.ts";
-import type { HistoryOptions, SessionEvent, SessionPage } from "./Session.ts";
+import type { HistoryOptions, SessionEvent, SessionPage, SessionState } from "./Session.ts";
 
 export {
   HistoryOptions,
+  LiveTool,
   QueuedMessage,
   SessionEntry,
   SessionEvent,
+  SessionCompaction,
   SessionItem,
+  SessionLive,
+  SessionNotice,
   SessionPage,
   SessionState,
   SessionStatus,
+  SessionUsage,
+  StopReason,
+  ToolCallStatus,
 } from "./Session.ts";
 
 /** A harness could not run what a process asked of it. */
@@ -89,10 +96,20 @@ export interface EngineSession {
   ) => Effect.Effect<Reply, HarnessError, RuntimeContext>;
   /** Stop the turn that is running. Queued messages stay queued. */
   readonly interrupt: Effect.Effect<void, HarnessError, RuntimeContext>;
-  /** The session's status, then every item after `after`, then what happens next. */
+  /**
+   * The session's status, then every item after `after`, then what happens
+   * next. A `live` event follows whenever what is in flight changes: the
+   * answer so far, and the tool calls that are running.
+   */
   readonly events: (options?: {
     readonly after?: number;
   }) => Stream.Stream<SessionEvent, HarnessError, RuntimeContext>;
+  /**
+   * Where the session stands now, with what is in flight. Without it, a
+   * session's state is the first `status` event of `events`, which has no
+   * `live`.
+   */
+  readonly state?: Effect.Effect<SessionState, HarnessError, RuntimeContext>;
   /** A page of the stored items. */
   readonly history: (
     options?: HistoryOptions,

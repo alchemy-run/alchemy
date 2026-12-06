@@ -9,6 +9,9 @@
  * - `/ticket/:id` reads the ticket
  * - `/ask/:key?text=t` asks a session and waits for its answer
  * - `/session/:key` reads where a session stands and its transcript, from outside it
+ * - `/send/:key?text=t` gives a session a message, without waiting
+ * - `/events/:key` follows a session's events from outside it, until it is idle after working
+ * - `/socket/:key` serves a session over a WebSocket
  */
 import * as AI from "@alchemy.run/ai";
 import * as Domain from "@alchemy.run/domain";
@@ -16,6 +19,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 export class TicketOpened extends Domain.Event("TicketOpened", { subject: Schema.String }) {}
 export class TicketClosed extends Domain.Event("TicketClosed", { by: Schema.String }) {}
@@ -68,12 +72,22 @@ export class Desk extends Domain.Model("Desk", {
   policies: [Handover],
 }) {}
 
-/** A Helper played by code: it closes its ticket through the desk, and says so. */
+/** What a Helper is told to make it take a while, showing its answer before it is stored. */
+export const SLOWLY = "slowly";
+
+/**
+ * A Helper played by code: it closes its ticket through the desk, and says
+ * so. Told {@link SLOWLY}, it first shows `Closing <key>` for a while.
+ */
 export const HelperPlayed = AI.scripted(
   Helper,
   Effect.gen(function* () {
     const tickets = yield* Ticket;
-    return Effect.fn(function* ({ key, text }: AI.Turn) {
+    return Effect.fn(function* ({ key, text, say }: AI.Turn) {
+      if (text === SLOWLY) {
+        yield* say(`Closing ${key}`);
+        yield* Effect.sleep("3 seconds");
+      }
       yield* tickets.send(new CloseTicket({ ticketId: key, by: `helper:${text}` }));
       return `Closed ${key}.`;
     }, Effect.orDie);
@@ -109,6 +123,26 @@ export const app = Effect.gen(function* () {
         const page = yield* session.history({ take: 100 });
         return yield* HttpServerResponse.json({ status, queued, items: page.items });
       }
+      case "send":
+        yield* helper.get(id).send(url.searchParams.get("text") ?? "");
+        return yield* HttpServerResponse.json({ sent: id });
+      case "events": {
+        let worked = false;
+        const events = yield* helper
+          .get(id)
+          .events()
+          .pipe(
+            Stream.takeUntil((event) => {
+              if (event.type !== "status") return false;
+              if (event.status === "working") worked = true;
+              return worked && event.status === "idle";
+            }),
+            Stream.runCollect,
+          );
+        return yield* HttpServerResponse.json(Array.from(events));
+      }
+      case "socket":
+        return yield* helper.get(id).serve(request, { allow: ["send"] });
       case "delete":
         yield* helper.delete(id);
         return yield* HttpServerResponse.json({ deleted: id });

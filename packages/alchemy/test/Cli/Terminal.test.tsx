@@ -341,6 +341,23 @@ it(
 );
 
 it(
+  "prints long stack output arrays and strings in full",
+  () => {
+    const output = formatStatic(
+      stackOutputsView({
+        items: [...Array.from({ length: 100 }, (_, index) => index), "last array item"],
+        text: `${"x".repeat(10_000)}last string characters`,
+      }),
+      { columns: 120 },
+    );
+
+    expect(output).toContain("last array item");
+    expect(output).toContain("last string characters");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
   "renders detailed plans as nested YAML",
   () => {
     const { service } = makeStatic();

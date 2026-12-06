@@ -73,6 +73,12 @@
     // Foldkit mode overlays are copied over a clone of the SSR fixture;
     // their imports resolve only inside that clone.
     "test/Website/fixtures/foldkit-modes",
+    // Read by vocs's own toolchain (the fixture's tsconfig types it); the
+    // inferred `defineConfig` type is not portable from this composite project.
+    "test/Azure/Website/fixtures/vocs-app/vocs.config.ts",
+    // Build output the Azure website tests write into their fixtures
+    // (gitignored): bundled third-party code, not this project's sources.
+    "test/Azure/Website/fixtures/*/dist",
     // Copied over a clone of the Effect UI fixture; its imports resolve only
     // inside that clone.
     "test/Cloudflare/Website/effect-ui-env",
@@ -106,6 +112,7 @@
     { "path": "../ontology/tsconfig.json" },
     { "path": "../aws/tsconfig.json" },
     { "path": "../gcp/tsconfig.json" },
+    { "path": "../azure/tsconfig.json" },
     { "path": "../alchemy-test/tsconfig.json" },
     { "path": "../git/tsconfig.json" },
     { "path": "../acme/tsconfig.json" },
