@@ -1,0 +1,182 @@
+---
+title: MySQL
+description: Run Azure Database for MySQL flexible server — a server, databases, firewall rules and migrations at deploy time — and connect to it from a Function.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Database for MySQL flexible server** is managed MySQL. A
+**flexible server** is one MySQL instance with its own host name,
+compute size and storage. It holds **databases**, and **firewall rules**
+decide which addresses may connect over its public endpoint.
+
+<Tree
+  areas={["api you", "server server"]}
+  phoneAreas={["api you", "server server"]}
+  colGap={5}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "you", label: "alchemy deploy", type: "your machine", icon: "circle-user-round" },
+    { id: "server", label: "MySql", type: "flexible server", icon: "database", areas: ["db", "fw"], phoneAreas: ["fw .", "db db"], colGap: 1 },
+    { id: "fw", label: "Deployer", type: "firewall rule", parent: "server", icon: "shield" },
+    { id: "db", label: "app", type: "database", parent: "server", icon: "database" },
+  ]}
+  links={[
+    { from: "api", to: "db", label: ":3306 TLS" },
+    { from: "you", to: "db", label: "migrations" },
+  ]}
+  caption="The server holds databases and firewall rules. Your Function connects over TLS, and each deploy applies pending migrations from your machine, which a firewall rule must admit."
+/>
+
+## Create the server
+
+```typescript
+// src/database.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const MySql = Azure.MySQL.FlexibleServer("MySql", {
+  location: "centralus",
+});
+```
+
+The default is Burstable `Standard_B1ms` with 20 GiB of storage on
+MySQL 8.0, the cheapest configuration. Creating it takes several minutes.
+With no `administratorLoginPassword`, Alchemy generates one, and
+`server.connectionString` is a `Redacted` `mysql://` URL for the
+administrator that requires TLS.
+
+## Let clients connect
+
+A new server accepts no client. Add a firewall rule for each address
+that connects:
+
+```typescript
+const server = yield* MySql;
+yield* Azure.MySQL.FirewallRule("AllowAzureServices", {
+  server: server.serverName,
+  startIpAddress: "0.0.0.0",
+  endIpAddress: "0.0.0.0",
+});
+```
+
+Flex Consumption Functions have no fixed outbound address, so they need
+the `0.0.0.0` rule, which admits any Azure service. The server still
+requires TLS and a password.
+
+## Add a database and migrations
+
+```typescript
+const deployer = yield* Azure.MySQL.FirewallRule("Deployer", {
+  server: server.serverName,
+  startIpAddress: "203.0.113.7",
+  endIpAddress: "203.0.113.7",
+});
+const db = yield* Azure.MySQL.Database("App", {
+  server: deployer.server,
+  name: "app",
+  migrations: "./migrations",
+  migrationsUser: server.administratorLogin,
+  migrationsPassword: server.administratorLoginPassword,
+});
+```
+
+Each deploy runs the `.sql` files that haven't run yet and records them in
+`__alchemy_migrations`. Migrations connect from your machine, so the
+database takes its server from the `Deployer` rule: it's created, and
+migrated, once the rule admits you. MySQL commits each DDL statement as
+it runs, so a failed file can leave its earlier statements applied.
+
+## Connect from a Function
+
+Yield each value inside the Function. Alchemy stores it as an app
+setting and hands you an Effect that reads it at runtime:
+
+```typescript
+// init
+const host = yield* server.fullyQualifiedDomainName;
+const databaseName = yield* db.databaseName;
+
+// runtime
+const hostName = yield* host;
+const name = yield* databaseName;
+```
+
+Connect with a MySQL driver, such as
+[Drizzle on MySQL](/sql/drizzle/mysql), to `hostName` on port 3306 over
+TLS, as a user your migrations create with only the grants the app
+needs. Keep its password in a `Config.redacted` value or an
+`Alchemy.Random`, as the [PostgreSQL page](/azure/data/postgres#connect-from-a-function)
+does. The Function's identity gets no role: MySQL has no Azure
+data-plane binding.
+
+## Size, storage, and version
+
+```typescript
+export const MySql = Azure.MySQL.FlexibleServer("MySql", {
+  version: "8.4",
+  sku: { name: "Standard_D2ds_v4", tier: "GeneralPurpose" },
+  storage: { storageSizeGB: 128, autoGrow: "Enabled", autoIoScaling: "Enabled" },
+});
+```
+
+:::caution[Some changes replace the server]
+Changing `name`, `location`, `administratorLogin` or `availabilityZone`
+replaces the server, and so do a lower `version` or a smaller
+`storageSizeGB`. The new server is empty, and the old one is deleted with
+every database on it.
+:::
+
+## Tune server parameters
+
+```typescript
+yield* Azure.MySQL.Configuration("SlowLog", {
+  server: server.serverName,
+  name: "slow_query_log",
+  value: "ON",
+});
+```
+
+## Sign in with Microsoft Entra ID
+
+Make an Entra group the server's administrator. The server needs a
+user-assigned identity that can read Microsoft Graph:
+
+```typescript
+const identity = yield* Azure.ManagedIdentity.UserAssignedIdentity("MySqlIdentity");
+const server = yield* Azure.MySQL.FlexibleServer("MySql", {
+  userAssignedIdentityIds: [identity.identityId],
+});
+yield* Azure.MySQL.Administrator("Dbas", {
+  server: server.serverName,
+  login: "db-admins",
+  sid: "00000000-0000-0000-0000-000000000000",
+  identityResourceId: identity.identityId,
+});
+```
+
+## Stop the server at night
+
+`StopServer` and `StartServer` assign a custom role with one action, on
+this server only:
+
+```typescript
+// init
+const stopServer = yield* Azure.MySQL.StopServer(server);
+const startServer = yield* Azure.MySQL.StartServer(server);
+
+// runtime
+yield* stopServer();
+yield* startServer();
+```
+
+Provide `Azure.MySQL.StopServerHttp` and `Azure.MySQL.StartServerHttp`.
+Compute billing stops while the server is stopped, and Azure starts it
+again after 30 days. A deploy starts a stopped server before it changes
+settings.
+
+## Where next
+
+- [PostgreSQL](/azure/data/postgres) — the same shape on Postgres, with a
+  complete example.
+- [Drizzle on MySQL](/sql/drizzle/mysql) — schemas and queries.
+- [MySQL reference](/providers/azure/mysql#flexibleserver) — every prop.
