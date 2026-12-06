@@ -25,6 +25,7 @@ import * as workstations from "@distilled.cloud/gcp/workstations_v1";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 
 /**
  * The subset of a Google IAM `Policy` Alchemy reads and writes. Every
@@ -461,9 +462,29 @@ const rewrite = (
 };
 
 /**
- * Read-modify-write one resource's IAM policy under its etag, re-reading
- * on a concurrent-write `Conflict` (Cloud Storage: `IamPolicyEtagMismatch`)
- * so parallel host deploys converge
+ * One writer at a time per policy within this process. A stack that grants
+ * many roles on one resource (a project, say) would otherwise start every
+ * read-modify-write at once: one write wins each round, the rest fail on a
+ * stale etag and retry on the same schedule, and past a handful of grants
+ * the last ones run out of retries.
+ */
+const policyWriters = new Map<string, Semaphore.Semaphore>();
+
+const policyWriter = (kind: GcpIamResourceKind, name: string) => {
+  const key = `${kind}\u0000${name}`;
+  let writer = policyWriters.get(key);
+  if (writer === undefined) {
+    writer = Semaphore.makeUnsafe(1);
+    policyWriters.set(key, writer);
+  }
+  return writer;
+};
+
+/**
+ * Read-modify-write one resource's IAM policy under its etag. Writes to one
+ * policy from this process run one at a time; a write from elsewhere still
+ * surfaces as a concurrent-write `Conflict` (Cloud Storage:
+ * `IamPolicyEtagMismatch`) and is re-read, so parallel host deploys converge
  * instead of failing. A freshly created service account can take a few
  * seconds to become a valid policy member, surfaced as `BadRequest`.
  */
@@ -476,7 +497,9 @@ export const updateIamMembership = (options: {
   /** Manage the bindings carrying exactly this condition. */
   condition?: IamCondition;
 }) => {
-  const target = TARGETS[options.kind](targetName(options.kind, options.name));
+  const resourceName = targetName(options.kind, options.name);
+  const target = TARGETS[options.kind](resourceName);
+  const writer = policyWriter(options.kind, resourceName);
   const member = principal(options.member);
   const add = new Set(options.add ?? []);
   const remove = new Set(options.remove ?? []);
@@ -510,7 +533,7 @@ export const updateIamMembership = (options: {
         : Effect.fail(new IamPolicyNotConverged({ resourceName: options.name })),
     ),
   );
-  return write.pipe(
+  return writer.withPermit(write).pipe(
     Effect.andThen(confirmed),
     Effect.retry({
       while: (error) => error._tag === "GCP.IamPolicyNotConverged",
