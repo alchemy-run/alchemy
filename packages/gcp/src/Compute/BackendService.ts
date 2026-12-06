@@ -62,7 +62,10 @@ export type BackendServiceIapProps = {
   enabled: boolean;
   /** Custom OAuth2 client ID. Omit to use Google-managed IAP credentials. */
   oauth2ClientId?: string;
-  /** Custom OAuth2 client secret. Never persisted in attributes. */
+  /**
+   * Custom OAuth2 client secret. Never persisted in attributes; changes are
+   * detected by comparing its SHA-256 with the hash Compute Engine reports.
+   */
   oauth2ClientSecret?: string | Redacted.Redacted<string>;
 };
 
@@ -291,6 +294,59 @@ export interface BackendServiceLookup {
  * });
  * ```
  *
+ * ### Serverless backends
+ * **Example:** Route a load balancer to Cloud Run through a serverless NEG
+ * ```typescript
+ * const neg = yield* GCP.Compute.RegionNetworkEndpointGroup("Api", {
+ *   networkEndpointType: "SERVERLESS",
+ *   cloudRun: { service: "api" },
+ * });
+ * const backend = yield* GCP.Compute.BackendService("Api", {
+ *   protocol: "HTTPS",
+ *   loadBalancingScheme: "EXTERNAL_MANAGED",
+ *   backends: [{ group: Output.interpolate`${neg.selfLink}` }],
+ * });
+ * ```
+ *
+ * Leave `timeoutSec` unset: Compute Engine rejects it on serverless NEG
+ * backends.
+ *
+ * ### Protecting a Backend Service
+ * **Example:** Attach a Cloud Armor security policy
+ * ```typescript
+ * const waf = yield* GCP.Compute.SecurityPolicy("Waf", { type: "CLOUD_ARMOR" });
+ * const backend = yield* GCP.Compute.BackendService("Api", {
+ *   protocol: "HTTPS",
+ *   loadBalancingScheme: "EXTERNAL_MANAGED",
+ *   securityPolicy: waf.securityPolicyName,
+ * });
+ * ```
+ *
+ * Set `securityPolicy: ""` to detach the policy. Leaving it out leaves the
+ * attached policy as it is.
+ *
+ * **Example:** Require Identity-Aware Proxy
+ * ```typescript
+ * const backend = yield* GCP.Compute.BackendService("Admin", {
+ *   protocol: "HTTPS",
+ *   loadBalancingScheme: "EXTERNAL_MANAGED",
+ *   iap: { enabled: true },
+ * });
+ * ```
+ *
+ * **Example:** IAP with your own OAuth client
+ * ```typescript
+ * const backend = yield* GCP.Compute.BackendService("Admin", {
+ *   protocol: "HTTPS",
+ *   loadBalancingScheme: "EXTERNAL_MANAGED",
+ *   iap: {
+ *     enabled: true,
+ *     oauth2ClientId: "1234.apps.googleusercontent.com",
+ *     oauth2ClientSecret: Redacted.make(clientSecret),
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up an existing backend service
  * `BackendService.lookup` references a backend service Alchemy doesn't
  * manage (created in the console or by another stack). It is read during
@@ -412,19 +468,21 @@ const toIap = (
 const toApiIap = (iap: BackendServiceIapProps): compute.BackendServiceIAP => ({
   enabled: iap.enabled,
   ...(iap.oauth2ClientId !== undefined ? { oauth2ClientId: iap.oauth2ClientId } : {}),
-  ...(iap.oauth2ClientSecret !== undefined
-    ? {
-        oauth2ClientSecret: Redacted.isRedacted(iap.oauth2ClientSecret)
-          ? Redacted.value(iap.oauth2ClientSecret)
-          : iap.oauth2ClientSecret,
-      }
-    : {}),
+  ...(iap.oauth2ClientSecret !== undefined ? { oauth2ClientSecret: iap.oauth2ClientSecret } : {}),
 });
 
-const sameIap = (
+const sha256Hex = (value: string | Redacted.Redacted<string>) =>
+  Effect.sync(() =>
+    crypto
+      .createHash("sha256")
+      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
+      .digest("hex"),
+  );
+
+const sameIap = Effect.fn(function* (
   desired: BackendServiceIapProps,
   observed: compute.BackendServiceIAP | undefined,
-): boolean => {
+) {
   if (desired.enabled !== (observed?.enabled === true)) return false;
   if (
     desired.oauth2ClientId !== undefined &&
@@ -433,14 +491,11 @@ const sameIap = (
     return false;
   }
   if (desired.oauth2ClientSecret !== undefined) {
-    const raw = Redacted.isRedacted(desired.oauth2ClientSecret)
-      ? Redacted.value(desired.oauth2ClientSecret)
-      : desired.oauth2ClientSecret;
-    const sha256 = crypto.createHash("sha256").update(raw).digest("hex");
+    const sha256 = yield* sha256Hex(desired.oauth2ClientSecret);
     if (sha256 !== (observed?.oauth2ClientSecretSha256 ?? "")) return false;
   }
   return true;
-};
+});
 
 const securityPolicyShortName = (value: string | undefined): string => {
   const trimmed = value?.trim() ?? "";
@@ -687,7 +742,7 @@ export const BackendServiceProvider = () =>
         !sameStringList(current.customResponseHeaders, news.customResponseHeaders);
       const logConfigChanged =
         news.logConfig !== undefined && !sameLogConfig(news.logConfig, current.logConfig);
-      const iapChanged = news.iap !== undefined && !sameIap(news.iap, current.iap);
+      const iapChanged = news.iap !== undefined && !(yield* sameIap(news.iap, current.iap));
       const securityPolicyChanged =
         news.securityPolicy !== undefined &&
         securityPolicyShortName(news.securityPolicy) !==

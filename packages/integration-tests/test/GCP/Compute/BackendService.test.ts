@@ -93,7 +93,7 @@ test.provider(
       const gone = yield* waitUntilGone(created.project, created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 300_000 },
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
 );
 
 test.provider(
@@ -124,11 +124,19 @@ test.provider(
 
       expect(created.backend.securityPolicy).toContain(created.policyName);
       expect(created.backend.iap?.enabled).toEqual(true);
+      expect(created.backend.timeoutSec).toBeUndefined();
+
+      const fetched = yield* compute.getBackendServices({
+        project: created.backend.project,
+        backendService: created.backend.name,
+      });
+      expect(fetched.securityPolicy).toContain(`/securityPolicies/${created.policyName}`);
+      expect(fetched.iap?.enabled).toEqual(true);
+      expect(fetched.backends?.[0]?.group).toContain("/networkEndpointGroups/");
 
       const detached = yield* stack.deploy(
         Effect.gen(function* () {
           yield* GCP.Compute.SecurityPolicy("Waf", {
-            securityPolicyName: created.policyName,
             type: "CLOUD_ARMOR",
           });
           const neg = yield* GCP.Compute.RegionNetworkEndpointGroup("RunNeg", {
@@ -136,7 +144,6 @@ test.provider(
             cloudRun: { service: "placeholder" },
           });
           return yield* GCP.Compute.BackendService("Serverless", {
-            name: created.backend.name,
             protocol: "HTTPS",
             loadBalancingScheme: "EXTERNAL_MANAGED",
             backends: [{ group: Output.interpolate`${neg.selfLink}` }],
@@ -146,10 +153,21 @@ test.provider(
         }),
       );
 
+      expect(detached.name).toEqual(created.backend.name);
       expect(detached.securityPolicy).toBeUndefined();
       expect(detached.iap?.enabled).toEqual(false);
 
+      const fetchedDetached = yield* compute.getBackendServices({
+        project: detached.project,
+        backendService: detached.name,
+      });
+      expect(fetchedDetached.securityPolicy).toBeUndefined();
+      expect(fetchedDetached.iap?.enabled).not.toEqual(true);
+
       yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(detached.project, detached.name);
+      expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 600_000 },
 );
