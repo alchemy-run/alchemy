@@ -20,8 +20,9 @@ export type MemberProps = {
   kind: GcpIamResourceKind;
   /**
    * Full resource name (`projects/p/locations/l/services/s`), a bucket name
-   * for `storage.bucket`, or a project id for `project`. Changing it
-   * replaces the grant.
+   * for `storage.bucket`, a project id for `project` / `iap.web`, or a
+   * BackendService self-link / IAP resource path for `iap.webBackendService`.
+   * Changing it replaces the grant.
    */
   name: string;
   /** Role to grant, e.g. `roles/run.invoker`. Changing it replaces the grant. */
