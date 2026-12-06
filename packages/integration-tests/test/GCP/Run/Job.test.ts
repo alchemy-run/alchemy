@@ -72,10 +72,12 @@ test.provider(
             labels: { env: "prod", role: "migrate" },
             maxRetries: 1,
             timeout: "120s",
+            volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
             containers: [
               {
                 image: IMAGE,
                 env: [{ name: "STAGE", value: "prod" }],
+                volumeMounts: [{ name: "scratch", mountPath: "/scratch" }],
               },
             ],
           });
@@ -94,6 +96,14 @@ test.provider(
       expect(refetched.labels?.role).toEqual("migrate");
       expect(refetched.template?.template?.maxRetries).toEqual(1);
       expect(refetched.template?.template?.timeout).toEqual("120s");
+      expect(refetched.template?.template?.volumes).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "scratch" })]),
+      );
+      expect(refetched.template?.template?.containers?.[0]?.volumeMounts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "scratch", mountPath: "/scratch" }),
+        ]),
+      );
       expect(refetched.template?.template?.containers?.[0]?.env).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "STAGE", value: "prod" })]),
       );
