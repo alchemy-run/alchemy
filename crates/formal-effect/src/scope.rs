@@ -141,7 +141,7 @@ const FIRST: f64 = 900_000_001.0;
 
 /// The field a number stands for, where it is nothing else.
 fn numbered(value: f64) -> Option<usize> {
-    (value.fract() == 0.0 && (FIRST..FIRST + 65_536.0).contains(&value)).then(|| (value - FIRST) as usize)
+    (value.fract() == 0.0 && (FIRST..FIRST + 65_536.0).contains(&value)).then_some((value - FIRST) as usize)
 }
 
 /// Whether numbers held against each other are being noted.
@@ -196,6 +196,8 @@ struct Plan {
     /// Each field that is a number, by the name of the field: its place is what stands for it.
     counted: Vec<String>,
     counts: BTreeMap<String, usize>,
+    /// The values the request named for a field, by what the field is of: they are kept.
+    fixed: BTreeMap<String, BTreeMap<String, Vec<Json>>>,
     /// Every text field stands for itself: nothing is known of the fields yet.
     marking: bool,
     /// What no value could be made for.
@@ -501,32 +503,43 @@ impl Plan {
 
     /// Give every field of everything a caller or an operator sends its values.
     fn fill(&mut self, request: &mut Request) {
-        let fields = |plan: &mut Plan, owner: &str, shape: &BTreeMap<String, Json>| {
+        // A field the request names values for keeps them: the rest are made.
+        let fields = |plan: &mut Plan,
+                      owner: &str,
+                      shape: &BTreeMap<String, Json>,
+                      named: &BTreeMap<String, Vec<Json>>| {
+            let fixed = plan
+                .fixed
+                .entry(owner.to_string())
+                .or_insert_with(|| named.clone())
+                .clone();
             shape
                 .iter()
-                .map(|(name, shape)| {
-                    (
+                .map(|(name, shape)| match fixed.get(name) {
+                    Some(values) => (name.clone(), values.clone()),
+                    None => (
                         name.clone(),
                         plan.values(shape, &format!("{owner}.{name}"), name, false),
-                    )
+                    ),
                 })
                 .collect::<BTreeMap<String, Vec<Json>>>()
         };
         for aggregate in &mut request.aggregates {
             for command in aggregate.commands.iter_mut().filter(|one| one.caller) {
                 if let Some(shape) = &command.shape {
-                    command.fields = fields(self, &command.name, shape);
+                    command.fields = fields(self, &command.name, shape, &command.fields);
                 }
             }
         }
         for decision in request.decisions.iter_mut().filter(|one| one.command.caller) {
             if let Some(shape) = &decision.command.shape {
-                decision.command.fields = fields(self, &decision.command.name, shape);
+                decision.command.fields =
+                    fields(self, &decision.command.name, shape, &decision.command.fields);
             }
         }
         for rewrite in &mut request.rewrites {
             if let Some(shape) = &rewrite.shape {
-                rewrite.fields = fields(self, &rewrite.name, shape);
+                rewrite.fields = fields(self, &rewrite.name, shape, &rewrite.fields);
             }
         }
         // One caller of each kind: who they are is held against what the model keeps.

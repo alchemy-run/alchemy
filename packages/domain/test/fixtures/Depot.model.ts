@@ -12,8 +12,11 @@ export class AlreadyOpen extends Domain.Rejection("AlreadyOpen", {}) {}
 /** How a depot is graded: a schema names what a search tries. */
 const Grade = Schema.Literals(["plain", "cold"]);
 
+/** A depot's sign: held to a pattern no value is made for, so the schema says some. */
+const Sign = Schema.String.check(Schema.isPattern(/^S-\d+$/)).annotate({ examples: ["S-1"] });
+
 export class OpenDepot extends Domain.Command("OpenDepot", {
-  input: { depotId: Schema.String, grade: Grade },
+  input: { depotId: Schema.String, grade: Grade, sign: Sign },
   events: [DepotOpened],
   rejects: [AlreadyOpen],
 }) {}

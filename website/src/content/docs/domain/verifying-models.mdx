@@ -222,7 +222,7 @@ One sequence of commands that gets there is enough, and the report shows the sho
 
 ## Verify the model
 
-One test verifies all of it. Pass the model and the Apis callers reach it through. Their commands are what a sequence is made of.
+One test verifies all of it. Pass the model and the Apis callers reach it through, with the external systems it calls and the request contexts its handlers read.
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 import * as Verify from "@alchemy.run/domain/Verify";
@@ -230,31 +230,490 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Bank } from "../src/Bank.model.ts";
+import { CurrentActor } from "../src/CurrentActor.context.ts";
 import { CustomerApi } from "../src/CustomerApi.api.ts";
+import { FraudCheck } from "../src/Fraud/FraudCheck.external.ts";
+import { Payments } from "../src/Settlement/Payments.external.ts";
 import { SupportApi } from "../src/SupportApi.api.ts";
 
 it.effect(
   "the bank keeps its promises",
   () =>
-    Verify.model(Bank, { apis: [CustomerApi, SupportApi] }).pipe(
-      Effect.provide(NodeServices.layer),
-    ),
+    Verify.model(Bank, {
+      apis: [CustomerApi, SupportApi],
+      externals: [FraudCheck, Payments],
+      contexts: [CurrentActor],
+      rewrites: false,
+    }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
 ```
 
+It first proves each rule. It runs `decide`, `evolve`, the policies and the sagas on any state and any input, and asks a solver whether the rule can be false after. A rule it proves holds of every input, so there are no values to name.
+
+Then it searches for what no proof settled: a sequence of commands that breaks a rule, or one that reaches what the model says can happen. A search sends real commands, and makes the values it sends from your schemas and handlers. [The values a search tries](#the-values-a-search-tries) says how.
+
+`rewrites: false` says no operator runs a rewrite by itself. The bank's are steps of the saga that erases a customer, and [What an operator runs](#what-an-operator-runs) shows what one breaks alone.
+
 It reads the TypeScript of your model, so it has to find the file. It looks through what the test imports for the file that declares the model. Pass `source` when the model is declared somewhere the test doesn't import.
 
-It runs under Node. The solver and the TypeScript parser come with `@alchemy.run/domain` and are loaded only when a verification runs, so a deployed model never loads them.
+The engine is a program written in Rust. It comes with `@alchemy.run/domain`, built for macOS and Linux on x64 and arm64, and so does a solver. Where `z3` is installed it asks that one, which is about twice as fast. A deployed model loads neither.
 
 ## Read the report
 
 `Verify.render` prints what a pass means. The report says how far each rule is known to hold, because not every rule gets the same answer.
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
-const report = yield* Verify.report(Bank, { apis: [CustomerApi, SupportApi] });
+const report = yield* Verify.report(Bank, {
+  apis: [CustomerApi, SupportApi],
+  externals: [FraudCheck, Payments],
+  contexts: [CurrentActor],
+  rewrites: false,
+});
 console.log(Verify.render(report));
 ```
+
+```text
+Bank: 16 rules
+
+  ✓ Bank.TransfersLoseNoMoney: proved, of every state and every input
+  ✓ Bank.NoTransferLeftPending: proved, of every state and every input
+  ✓ Bank.LedgerIsGivenEveryDeposit: proved, of every state and every input
+  ✓ Bank.EveryTransferEnds: proved, of every state and every input
+  ✓ Bank.AnAccountHoldsMoney: reached by
+      RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-1","name":"name-1","username":"usernameclaim-1"} as {"_tag":"Customer","customerId":"customer-1"}
+        ↳ MainAccountProvisioning
+      DepositMoney {"_tag":"DepositMoney","accountId":"customer-1-main","amount":1} as {"_tag":"Customer","customerId":"customer-1"}
+  ✓ Bank.AClaimedNameBelongsToItsCustomer: proved, of every state and every input
+  ✓ Bank.ARegisteredCustomerHoldsTheirName: proved, of every state and every input
+  ✓ UsernameClaim.AClaimedNameStaysWithItsHolder: proved, of every state and every input
+  ✓ ContactDetails.AnAddressIsSealedForItsCustomer: proved, of every state and every input
+  ✓ Account.NeverOverdrawn: proved, of every state and every input
+  ✓ Account.WithinDailyLimit: proved, of every state and every input
+  ✓ Account.AClosedAccountStaysClosed: proved, of every state and every input
+  ✓ Account.MoneyLeavesOnlyByWithdrawalOrTransfer: proved, of every state and every input
+  ✓ Account.OnlyAnAgentChangesTheOwner: proved, of every state and every input
+  ✓ Registration.TheNameGoesToWhoRegistered: proved, of every state and every input
+  ✓ Registration.OnlyAFreeNameIsClaimed: proved, of every state and every input
+
+Searched for the rest: every order of any number of commands and what reacts to them, 233,374 models, in 1.5s
+
+It did not run
+  - EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out
+
+Assumed
+  - a number is exact: nothing is rounded, and none is too big to hold
+  - an external system answers what its schema allows, and nothing else
+  - middleware lets every caller in: who sends a command is anyone its request context allows
+  - what a projection writes, and what a stream or a query gives, is not checked: only what a projection is given
+  - no operator runs a rewrite or a compaction by itself
+```
+
+**Proved** is the strong answer. No state the rules allow and no input a command accepts lead to a state that breaks the rule, so it holds after any number of commands, on any number of instances.
+
+**Reached** is the answer to a `sometimes` rule: the commands that get there, with what reacted to each. An account's id is one only the bank's policy makes, of the customer's. The search found it by running the policy.
+
+**Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which.
+
+**It did not run** names code the engine left out, so the report says nothing of it. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
+
+### What a proof covers
+
+A rule an aggregate declares of itself is proved from any state its rules allow, through every command. A decision is one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. So is a rewrite: the engine finds which fields of the state it can change, and the aggregate's rules have to hold whatever those become. A compaction is a writer in the same way.
+
+A relation is proved across every command and decision that records on an aggregate it names, and across every rewrite and compaction where an operator can run one.
+
+A rule of the model that says one thing of each instance's state is proved the way an aggregate's own is:
+
+```typescript title="packages/domain/src/Switches.model.ts"
+invariants: {
+  NoSwitchBreaks: (switches) => switches.Switch.every((held) => !held.state.broken),
+},
+```
+
+So is one that counts or adds up over every instance, and over the events they recorded:
+
+```typescript title="packages/domain/src/Tills.model.ts"
+invariants: {
+  HoldsWhatWasStocked: (tills) =>
+    total(tills.Till.map((till) => till.state.balance)) ===
+    total(
+      tills.Till.flatMap((till) =>
+        till.events.flatMap((event) => (event._tag === "Stocked" ? [event.amount] : [])),
+      ),
+    ),
+},
+```
+
+A command changes one instance, and what the rule makes of all the others is the same before and after, so it cancels.
+
+A sum that no one command keeps is proved across everything one reaction sends. The bank's `TransfersLoseNoMoney` holds because each transfer's saga credits or refunds exactly what it debited, wherever each of its commands lands.
+
+A rule a command breaks until a policy has reacted is proved where the policy always has the last word. A policy that hands the instance to a saga is followed into it, through what the saga undoes where it fails, what it runs at its end, and what it waits for. That proves the bank's `NoTransferLeftPending`. `EveryTransferEnds` is proved too, since a transfer nobody approves is expired by the command its deadline schedules.
+
+A rule that reads a view is proved through the view's own `evolve`, and a projection is a row for each event it was given.
+
+A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps.
+
+`proofs: false` turns the proofs off, and every rule is then searched for.
+
+## Keep a rule proved
+
+A rule the solver can't prove isn't an error. It drops to **Checked**, and the report says why. That's the right default, and it's also how a proof is lost without anyone noticing: a change to `decide` adds something the prover can't decide, and the test still passes.
+
+`require` pins the rules that have to stay proved. One that is only checked then fails the test.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  require: { proved: ["Account.NeverOverdrawn", "Account.WithinDailyLimit"] },
+});
+```
+
+```text
+Not done
+  ✗ Account.NeverOverdrawn is required to be proved, and is only checked
+```
+
+## Keep a rule from saying less
+
+A test that fails can be made to pass by weakening the rule it checks, or deleting it. `lock` names a file that keeps each rule as it's written.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  lock: "./Bank.lock.json",
+});
+```
+
+The first run writes the file, next to the test. Commit it. From then on a rule that is in the file and gone from the code fails the test, and so does one that changed to allow more. Here the locked `NeverOverdrawn` kept ten in every account, and the code now keeps none:
+
+```text
+Not done
+  ✗ Account.NeverOverdrawn says less than the rule locked in Bank.lock.json: { _tag: "Open", customerId: "", owner: "", balance: 0, frozen: "", today: { day: "", withdrawn: 0 } } passes it now, and the locked rule refuses it
+  ✗ Account.NeverFrozenForLong is locked in Bank.lock.json, and is no longer a rule of Bank
+  ✗ to change a rule on purpose, run the test once with UPDATE_VERIFY_LOCK=1: it locks each rule as it is written, and says which
+```
+
+A new rule is added to the file. An invariant of an aggregate that changed is compared with the one kept: the solver looks for a state the rules allow now that the old rule refused. If there is none, the new rule says at least as much, and it replaces the old one in the file. Every other kind of rule is compared as text.
+
+## Change a locked rule on purpose
+
+Sometimes the rule was wrong, and saying less is the fix. Run the test once with `UPDATE_VERIFY_LOCK=1`, the way a snapshot is rewritten.
+
+```sh
+UPDATE_VERIFY_LOCK=1 bun vitest run test/Bank.verify.test.ts
+```
+
+Every rule is locked as it's written now. The run logs a warning for each rule it let go, and the report lists them:
+
+```text
+Relocked with UPDATE_VERIFY_LOCK=1
+  ! Account.NeverOverdrawn says less than the rule locked in Bank.lock.json: { _tag: "Open", customerId: "", owner: "", balance: 0, frozen: "", today: { day: "", withdrawn: 0 } } passes it now, and the locked rule refuses it
+  ! Account.NeverFrozenForLong is locked in Bank.lock.json, and is no longer a rule of Bank
+```
+
+Commit the file. The change is then in the diff of a file a reviewer can read. Under `CI` the variable does nothing and the file is never written, so a rule the lock doesn't have fails there.
+
+## Fix what breaks
+
+A broken rule fails the test with the shortest sequence that breaks it. This shop issues a ticket for each booked seat, under a number an external system hands out:
+
+```typescript title="packages/domain/src/Tickets.model.ts"
+export const IssueLive = Issue.toLayer(
+  Effect.gen(function* () {
+    const numbers = yield* Numbers;
+    const tickets = yield* Ticket;
+    return Effect.fn(function* ({ source }) {
+      const { number } = yield* numbers.next();
+      yield* tickets.send(new IssueTicket({ id: number, seat: source.id }));
+    });
+  }),
+);
+
+export class Tickets extends Domain.Model("Tickets", {
+  aggregates: [Seat, Ticket],
+  policies: [Issue],
+  invariants: {
+    OneTicketPerSeat: (tickets) =>
+      tickets.Seat.every(
+        (seat) => tickets.Ticket.filter((ticket) => ticket.state.seat === seat.id).length <= 1,
+      ),
+  },
+}) {}
+```
+
+It reads fine, and every story about it passes. Verification fails:
+
+```text
+Tickets: 1 rules
+
+  ✗ Tickets.OneTicketPerSeat: broken by
+      BookSeat {"_tag":"BookSeat","id":"seat-1"}
+        ↳ Issue
+        ↳ Issue, handling its event again
+```
+
+A platform delivers an event to a policy at least once. The second time, `Issue` asks for another number and sends its command to another ticket. The fix is an id that comes from the event, not from outside: `new IssueTicket({ id: source.id, seat: source.id })`.
+
+## External systems answer anything
+
+Nobody says what `FraudCheck.score` returns. Its answer is an input like a command's fields: a proof takes it as anything the operation's `success` schema allows, and each `error` it declares as a path of its own. A search tries several of each. So a policy is checked against a risky score, a safe one, and the vendor being down.
+
+This shop holds an order the risk service calls risky, and a rule says no order is ever held:
+
+```text
+  ✗ Shop.NoOrderIsHeld: broken by
+      Place {"_tag":"Place","id":"order-1","total":100}
+        ↳ Review
+        ↳ Review, handling its event again
+```
+
+The policy holds an order whose score is past 1. That number is in the handler and in no schema, and the search found it by running the handler. If the vendor only answers between 0 and 1, say so in the schema, and no answer past it is tried.
+
+## Delivery goes wrong
+
+A model that is right when every event is handled once, in the order you wrote the policies, can be wrong on a real platform. A search runs what a platform can do.
+
+A caller's command lands between any two things a reaction does. Reactions that wait at the same time run in every order.
+
+An event is delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is an external system's answer, and a command that was refused the first time and is decided again.
+
+A saga can stop after a step ran and before what it gave was kept. It then runs the step again. A step's commands get ids from the step, so they are safe, and what an external system answers the second time is not:
+
+```text
+  ✗ Booking.OneTicketPerSeat: broken by
+      BookSeat {"_tag":"BookSeat","id":"seat-1"}
+        ↳ StartTicketing
+        ↳ Ticketing, which stops before what its step gave is kept
+        ↳ Ticketing, running its step issue again
+        ↳ Ticketing
+```
+
+A scheduled command lands whenever it is due, and time moves on between any two steps.
+
+`faults` turns either fault off:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  faults: { redeliver: false, rerun: false },
+});
+```
+
+## What an operator runs
+
+A search also runs what an operator runs: each [rewrite](/domain/rewrite) and each [compaction](/domain/compaction), on every instance at any point, and each saga no command starts, under every id. After a rewrite, every view and projection built from the events is built again.
+
+A rewrite that is only safe beside another shows up here. Without `rewrites: false`, the bank's test fails:
+
+```text
+  ✗ Bank.ARegisteredCustomerHoldsTheirName: broken by
+      RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-1","name":"name-1","username":"usernameclaim-1"} as {"_tag":"Customer","customerId":"customer-1"}
+        ⟲ ReleaseUsername {} on usernameclaim-1
+      RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-2","name":"name-1","username":"usernameclaim-1"} as {"_tag":"Agent","agentId":"agentId-1"}
+```
+
+Releasing a username while its customer is still registered lets someone else take the name. The bank only releases a name from the saga that erases the customer, which deletes the customer first, so its test says no operator runs one alone. The report then lists that under **Assumed**, and names the saga it never started.
+
+A compaction of an aggregate a view is built from is not run, and the report says so.
+
+## The values a search tries
+
+A proof needs no values. A search sends commands that are known whole, so each field is given a few, and the engine makes them.
+
+A field is tried with every literal its schema names, and a truth with both. A number is tried at the least its schema allows and each side of every number a handler holds it against: the bank's daily limit is in `decide`, so an amount is tried just under it and just over.
+
+A text that names an instance is given two ids, and the ids reactions make of them. A short search with a text of its own in every field shows which fields name which aggregate. That is how a deposit is sent to `customer-1-main`, the account the bank's policy opens for `customer-1`.
+
+A check the engine can't make a value for needs the schema to say some. `examples` are tried in place of anything it would make:
+
+```typescript
+const Email = Schema.String.check(Schema.isPattern(/^[^@]+@[^@]+$/)).annotate({
+  examples: ["a@example.com", "b@example.com"],
+});
+```
+
+Without them the report says so under **It did not run**.
+
+`values` names the values for a field of that name, and the rest are still made:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  values: { transferId: ["t"] },
+});
+```
+
+A caller is one of each kind the context's schema names. To send commands as particular callers, give them after the class:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  contexts: [[CurrentActor, { _tag: "Customer", customerId: "a" }, { _tag: "Agent", agentId: "a" }]],
+});
+```
+
+A model that reads the time is searched at two: now and a day later, which is what a daily limit turns on. `times` says others:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  times: ["0 millis", "1 day", "2 days"],
+});
+```
+
+## Search further
+
+Left alone, a search looks only for what no proof settled, and sends only the commands that can come to what those rules read. It stops when each is broken or reached, when no sequence leaves a model that was not reached before, or at `limit`, a million models unless you say otherwise.
+
+`depth` searches every order of that many commands instead, whatever is proved:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  depth: 4,
+});
+```
+
+A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the values tried:
+
+```typescript
+Verify.model(Switches, {
+  apis: [SwitchesApi],
+  depth: "any",
+});
+```
+
+A model that counts or adds never runs out of new models, and the search stops at `limit`. The report then says it stopped at the most it holds.
+
+The `walk` engine goes far past where there is room to reach every model. It keeps nothing: it follows one thing that can happen after another for `depth` commands, many times over, from a seed that picks the same sequences again.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  engine: "walk",
+  depth: 30,
+  walks: { count: 20_000, seed: 7 },
+});
+```
+
+What a walk finds broken is broken, by the sequence it shows. What it does not find, these walks did not come across.
+
+The `tla` engine hands the model to a TLA+ model checker. It writes the model out as a TLA+ module, each way through each command's handler as one action, and [warpspec](https://github.com/praveenperera/warpspec) checks it on every core or on a GPU:
+
+```typescript title="packages/domain/test/Switches.verify.test.ts"
+Verify.model(Switches, {
+  apis: [SwitchesApi],
+  engine: "tla",
+  checker: "/usr/local/bin/warpspec",
+  depth: 6,
+});
+```
+
+It writes out aggregates and their commands, decisions, the policies and sagas that react to them, the rules that say one thing of a state, relations, and what an aggregate declares under `transitions`. A view that folds aggregates is written out too, and so is a rule of the model that reads states, what views hold, and what it counts or adds up of the events an instance recorded. The report marks each rule it did not look at as not looked at by this engine. The checker is not installed with Alchemy: `checker` says where it is.
+
+`Native.check` runs the engine on its own, and gives its report as it is:
+
+```typescript title="packages/domain/test/Bank.native.test.ts"
+import * as Native from "@alchemy.run/domain/Native";
+import * as Effect from "effect/Effect";
+import { Bank } from "../src/Bank.model.ts";
+import { CustomerApi } from "../src/CustomerApi.api.ts";
+import { SupportApi } from "../src/SupportApi.api.ts";
+
+export const searched = Native.check(Bank, {
+  source: new URL("../src/Bank.model.ts", import.meta.url),
+  apis: [CustomerApi, SupportApi],
+  depth: 4,
+}).pipe(Effect.map((report) => report.rules));
+```
+
+## Run what a search finds on the real model
+
+The engine reads your policies, sagas and views from their source. `Verify.replay` checks that reading against the code as it is deployed. It finds sequences of commands with a second search, written in TypeScript, and runs each on the real model in memory with the story runner your stories use. The test fails where the model does something else.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+import { Story } from "@alchemy.run/domain/Story";
+import * as Verify from "@alchemy.run/domain/Verify";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Bank, BankHandlers } from "../src/Bank.model.ts";
+import { CustomerApi } from "../src/CustomerApi.api.ts";
+import { FraudCheck } from "../src/Fraud/FraudCheck.external.ts";
+import { MemoryLedgerStore } from "../src/Ledger/LedgerStore.ts";
+import { Payments } from "../src/Settlement/Payments.external.ts";
+import { SupportApi } from "../src/SupportApi.api.ts";
+
+const story = Story.make(Bank, {
+  layer: BankHandlers.pipe(Layer.provide(MemoryLedgerStore)),
+  stub: [FraudCheck, Payments],
+});
+
+it.effect(
+  "the bank does what was read of it",
+  () =>
+    Verify.replay(Bank, { apis: [CustomerApi, SupportApi], story }).pipe(
+      Effect.provide(NodeServices.layer),
+    ),
+  120_000,
+);
+```
+
+The story's Layer also says which code to read. Each policy, saga and projection is read from the `toLayer` call that made the implementation in that Layer, whichever file it's in. Verify a second Layer with a second story.
+
+Its report has a section for those runs:
+
+```text
+Run on the real model: 35 sequences the explorer found and 109 walks of commands picked at random, as stories (93 more need an event delivered twice, a step run twice or a schedule that runs late, which a story does not do)
+  ✓ the model does what the explorer read in each
+```
+
+The walks run there too, so the random commands go through the real aggregates, policies, sagas, views and projections. Put the external systems the model calls in `stub`. The run then gives each call the answer the solver picked.
+
+### Rewrites and compactions
+
+A [rewrite](/domain/rewrite) changes the past, and a [compaction](/domain/compaction) replaces it. A replay runs each one a model lists too, and its report has a section for them:
+
+```text
+Rewrites and compactions: each put into the sequences that run as stories, before each command and at the end (12 runs)
+  ✓ BringForward  proved: folded from nothing, its roll-up gives back every state the rules allow
+  ✓ ForgetOwner  proved: it keeps every invariant, whatever history the commands record
+  ✓ ForgetOwner.BringForward  ForgetOwner leaves an instance BringForward compacted as it leaves one that kept its events, in 4 runs
+  ✓ Holding.BringForward  Holding, built after BringForward, holds what it does built from the events, in 4 runs
+```
+
+A compaction is proved when folding its roll-up gives back every state the aggregate's rules allow. A rewrite is proved when no history the commands can record is rewritten into one that breaks an invariant.
+
+The other two lines need the story runner. Each sequence that runs as a story is run again with the compaction, then the rewrite, put in before each command and at the end.
+
+- **`Holding.BringForward`** compares a view built after the compaction with one built from the events. It breaks when the view's handler for the roll-up says less than the events did.
+- **`ForgetOwner.BringForward`** runs the rewrite on a compacted instance and on one that kept its events. It breaks when the rewrite has no handler for the roll-up, or one that says something else.
+
+A rewrite the prover can't prove is run in the same places, and fails with the sequence it breaks an invariant after:
+
+```text
+✗ DropDeposits: no instance refuses it, and each is left in its rules, and here it is not so
+    Coffer/A is left as {"owner":"","balance":-1,"deposits":0}, which breaks NeverOverdrawn
+
+    As a story, to keep as a test:
+
+    story(
+      Story.when(new Deposit({ id: "A", amount: 1 })),
+      Story.then(Coffer.ref("A"), new Deposited({ amount: 1 })),
+      Story.when(new Withdraw({ id: "A", amount: 1 })),
+      Story.then(Coffer.ref("A"), new Withdrawn({ amount: 1 })),
+      Story.rewrite(Coffer.ref("A"), new DropDeposits()),
+    )
+```
+
+A view that keeps less after a compaction on purpose is named in `allow`, as the view and the compaction: `allow: { lossy: ["Statement.ArchiveBook"] }`. The report then says it is allowed.
+
+A rewrite's input is taken from the values in the sequence that its schema allows, such as the ids the commands name. `histories` sets the most runs, 2,000 unless you say otherwise.
+
+Its report is its own. It proves what its prover can, searches every sequence of a few commands, and samples longer ones:
 
 ```text
 Bank: 46 outcomes, 1 decision, 5 policies, 1 saga, 1 view, 1 projection, 1 external system
@@ -306,208 +765,7 @@ Assumed
   - a decision's events commit on every instance it recorded on, or on none: how a platform commits them is not checked
 ```
 
-**Proved** is the strong answer. It reads `decide`, `evolve` and the rule as logic, and asks a solver whether any state the rules allow and any input a command accepts lead to a state that breaks one. None does, so the rule holds after any number of commands, not only the ones that were run. An aggregate's invariants and transitions can be proved, because each is about one instance. A decision's transitions can too, because each is about one step. A rule of an aggregate is proved only when every command of its own and every decision that records on it keeps it. A relation is proved the same way, across every command and decision that records on any aggregate it names.
-
-**Checked** means no sequence that was run breaks the rule. A model's invariants are about many instances at once, which a solver can't decide in general, so they are searched: every sequence of a few commands, with everything that follows from each.
-
-One shape of model invariant is proved instead: one that says the same thing of each instance of one aggregate, from its id and state alone.
-
-```typescript title="packages/domain/src/Switches.model.ts"
-invariants: {
-  NoSwitchBreaks: (switches) => switches.Switch.every((held) => !held.state.broken),
-},
-```
-
-It is proved the way an aggregate's own invariant is: from any state the rules allow, through every command.
-
-So is one that counts or adds up over every instance, and over the events they recorded:
-
-```typescript title="packages/domain/src/Tills.model.ts"
-invariants: {
-  HoldsWhatWasStocked: (tills) =>
-    total(tills.Till.map((till) => till.state.balance)) ===
-    total(
-      tills.Till.flatMap((till) =>
-        till.events.flatMap((event) => (event._tag === "Stocked" ? [event.amount] : [])),
-      ),
-    ),
-},
-```
-
-The proof takes one step from any model the rules allow: a new instance, one command, or one decision. It looks at the instances the step touches. What all the others add up to is the same before the step and after it, so it cancels. A rule every step keeps holds after any number of them, on any number of instances.
-
-It reads `map`, `filter`, `flatMap`, `concat`, `every`, `some`, `length` and a `reduce` that adds.
-
-A view is followed: each key is folded from the events a step records, from any state its schema allows. A projection is a row for each event it was given. So a rule can say of every key of a view something of an instance, or the other way round:
-
-```typescript title="packages/domain/src/Mall.model.ts"
-invariants: {
-  EverySaleHasAReceipt: (mall) =>
-    mall.Sale.every(
-      (sale) =>
-        sale.state._tag === "New" ||
-        mall.Receipts.some((receipt) => receipt.id === sale.id && receipt.event._tag === "Sold"),
-    ),
-},
-```
-
-The rules of a model are proved together: each may take the others to hold before a step. A rule that is true and not kept by itself often needs one more beside it that says why. The report names the step that does not keep it.
-
-Where the model has policies and no saga, a step is a caller's command with everything that reacts to it. A command only a policy sends is then taken where the policy sends it: a rule that holds because only the policy holds an order, and only a big one, is proved.
-
-A rewrite and a compaction are steps too. A rewrite stands in a rule's way only where it changes what the rule reads of an event: the bank's `ForgetOwner` blanks a name, and a rule that counts deposits is proved across it. After either, the state is folded again, so a rule that reads the state is searched.
-
-A rule is also searched when it reads an item by its place, and when some step does not keep it by itself. A rule that holds only once a saga has finished is one: between the saga's debit and its credit, the money is in neither account. The report says which step, and what the proof could not follow:
-
-```text
-  ✓ Bank.TransfersLoseNoMoney
-      not proved for Account.DebitTransfer: it can break the rule from a model the rules allow
-```
-
-A reaction runs some time after the event it reacts to, and the commands it sends land some time apart. A caller's command can land anywhere between. So a rule is proved first with every command a step by itself, which holds wherever anything lands. One that only adds things up is then proved across a command and what reacts to it: each command adds what it adds wherever it lands, and an instance the step meets again is taken as changed where anything else could have changed it. Any other rule is proved that way only where all but one of the step's commands land on an instance nothing else can change meanwhile.
-
-A search does the same. It sends a caller's command before anything has reacted to the one before it, once in a sequence, and that is what breaks a rule that holds only if nothing lands in between.
-
-A rule about each instance of one aggregate has another way to be proved, where a saga or a policy is what keeps it. The bank's `NoTransferLeftPending` is one: requesting a transfer leaves it `Pending`, and it is the saga that completes or fails it.
-
-One transfer is then searched among any others. Callers send commands to it alone, and theirs land between its reactions and between its saga's steps. Every account its saga reaches is in any state the account's rules allow, and is any state again at the next command, so whatever the rest of the bank does to an account is covered. A model with few states stops leaving new ones, and what was seen of the one transfer is all any transfer does. The bank's transfer does not stop leaving new ones inside the 5,000 sequences that search runs, so its two rules about each transfer are checked and not proved.
-
-That stands for every transfer only where nothing but a transfer's own reactions writes to it. A policy that sends to the aggregate has to react to it, no decision may read it, and a reaction has to keep to the instance whose event started it. Where one does not, the rule is searched as before.
-
-To have such a rule proved, say where the money is between the steps. Each step is then a decision that moves it and records that it moved, together:
-
-```typescript title="packages/domain/src/Wires.model.ts"
-invariants: {
-  NoMoneyIsLostInFlight: (wires) =>
-    total(
-      wires.Purse.map((purse) => purse.state.balance).concat(
-        wires.Wire.map((wire) => (wire.state._tag === "InFlight" ? wire.state.amount : 0)),
-      ),
-    ) ===
-    total(
-      wires.Purse.flatMap((purse) =>
-        purse.events.flatMap((event) => (event._tag === "Funded" ? [event.amount] : [])),
-      ),
-    ),
-},
-```
-
-**Reached** is the answer to a `sometimes` rule: the sequence that gets there, run on the real code.
-
-**Sampled** reaches past that. A rule that takes five commands to break is out of reach of every sequence of two, so longer ones are run too: 200 walks of up to 12 commands, each command picked at random. The seed makes them the same on every run, so a failure repeats.
-
-**Agreed** is what the proofs rest on. A proof is about the code as the prover reads it, so for each path through a command it picks inputs that take that path and runs the real `decide` and `evolve` on them. If the real code rejects where the prover read an event, or leaves another state, the rule isn't proved and the test fails with both.
-
-**Left out** names every part of the model the sequences ran without. No rule reads one and no policy reacts to one, so leaving it out changes no result. A view a rule does read is followed, and a policy the search can't follow fails the test.
-
-**Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
-
-## Keep a rule proved
-
-A rule the solver can't prove isn't an error. It drops to **Checked**, and the report says why. That's the right default, and it's also how a proof is lost without anyone noticing: a change to `decide` adds something the prover can't decide, and the test still passes.
-
-`require` pins the rules that have to stay proved. One that is only checked then fails the test.
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  story,
-  require: { proved: ["Account.NeverOverdrawn", "Account.WithinDailyLimit"] },
-});
-```
-
-```text
-Not done
-  ✗ Account.NeverOverdrawn is required to be proved, and is only checked
-```
-
-## Keep a rule from saying less
-
-A test that fails can be made to pass by weakening the rule it checks, or deleting it. `lock` names a file that keeps each rule as it's written.
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  story,
-  lock: "./Bank.lock.json",
-});
-```
-
-The first run writes the file, next to the test. Commit it. From then on a rule that is in the file and gone from the code fails the test, and so does one that changed to allow more. Here the locked `NeverOverdrawn` kept ten in every account, and the code now keeps none:
-
-```text
-Not done
-  ✗ Account.NeverOverdrawn says less than the rule locked in Bank.lock.json: { _tag: "Open", customerId: "", owner: "", balance: 0, frozen: "", today: { day: "", withdrawn: 0 } } passes it now, and the locked rule refuses it
-  ✗ Account.NeverFrozenForLong is locked in Bank.lock.json, and is no longer a rule of Bank
-  ✗ to change a rule on purpose, run the test once with UPDATE_VERIFY_LOCK=1: it locks each rule as it is written, and says which
-```
-
-A new rule is added to the file. An invariant of an aggregate that changed is compared with the one kept: the solver looks for a state the rules allow now that the old rule refused. If there is none, the new rule says at least as much, and it replaces the old one in the file. Every other kind of rule is compared as text.
-
-## Change a locked rule on purpose
-
-Sometimes the rule was wrong, and saying less is the fix. Run the test once with `UPDATE_VERIFY_LOCK=1`, the way a snapshot is rewritten.
-
-```sh
-UPDATE_VERIFY_LOCK=1 bun vitest run test/Bank.verify.test.ts
-```
-
-Every rule is locked as it's written now. The run logs a warning for each rule it let go, and the report lists them:
-
-```text
-Relocked with UPDATE_VERIFY_LOCK=1
-  ! Account.NeverOverdrawn says less than the rule locked in Bank.lock.json: { _tag: "Open", customerId: "", owner: "", balance: 0, frozen: "", today: { day: "", withdrawn: 0 } } passes it now, and the locked rule refuses it
-  ! Account.NeverFrozenForLong is locked in Bank.lock.json, and is no longer a rule of Bank
-```
-
-Commit the file. The change is then in the diff of a file a reviewer can read. Under `CI` the variable does nothing and the file is never written, so a rule the lock doesn't have fails there.
-
-## Fix what breaks
-
-A broken rule fails the test with the shortest sequence that breaks it, written as a story. This shop issues a ticket for each booked seat, under a number an external system hands out:
-
-```typescript title="packages/domain/src/Tickets.model.ts"
-export const IssueLive = Issue.toLayer(
-  Effect.gen(function* () {
-    const numbers = yield* Numbers;
-    const tickets = yield* Ticket;
-    return Effect.fn(function* ({ source }) {
-      const { number } = yield* numbers.next();
-      yield* tickets.send(new IssueTicket({ id: number, seat: source.id }));
-    });
-  }),
-);
-
-export class Tickets extends Domain.Model("Tickets", {
-  aggregates: [Seat, Ticket],
-  policies: [Issue],
-  invariants: {
-    OneTicketPerSeat: (tickets) =>
-      tickets.Seat.every(
-        (seat) => tickets.Ticket.filter((ticket) => ticket.state.seat === seat.id).length <= 1,
-      ),
-  },
-}) {}
-```
-
-It reads fine, and every story about it passes. Verification fails:
-
-```text
-Tickets: 3 outcomes, 1 policy, 1 external system
-
-✗ Tickets.OneTicketPerSeat breaks
-    1. Seat "A" BookSeat { id: "A" }  → SeatBooked
-       ↳ Issue asks Numbers.next  → { number: "C" }
-       ↳ Issue: Ticket "C" IssueTicket { id: "C", seat: "A" }  → TicketIssued
-       ↳ Issue, handling its event again, asks Numbers.next  → { number: "E" }
-       ↳ Issue, handling its event again: Ticket "E" IssueTicket { id: "E", seat: "A" }  → TicketIssued
-
-    It needs an event delivered to a policy twice, which a platform does and a story does not.
-```
-
-A platform delivers an event to a policy at least once. The second time, `Issue` asks for another number and sends its command to another ticket. The fix is an id that comes from the event, not from outside: `new IssueTicket({ id: source.id, seat: source.id })`.
-
-When a story can run the sequence, the report also writes it as one. This shop holds an order the risk service calls risky, and a rule says no order is ever held:
+A broken rule is shown with the sequence that breaks it. When a story can run the sequence, the report also writes it as one. This shop holds an order the risk service calls risky, and a rule says no order is ever held:
 
 ```text
 ✗ Shop.NoOrderIsHeld breaks
@@ -527,134 +785,14 @@ When a story can run the sequence, the report also writes it as one. This shop h
 
 Paste the steps into a test and import what they name. The sequence then stays in your suite as a regression test.
 
-## Run what it finds on the real model
-
-Verification reads your policies, sagas and views from their source. To know it read them right, give it the story runner your stories use. Every sequence it finds is then run on the real model in memory, and the test fails where the model does something else.
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-import { Story } from "@alchemy.run/domain/Story";
-import * as Verify from "@alchemy.run/domain/Verify";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { Bank, BankHandlers } from "../src/Bank.model.ts";
-import { CustomerApi } from "../src/CustomerApi.api.ts";
-import { FraudCheck } from "../src/Fraud/FraudCheck.external.ts";
-import { MemoryLedgerStore } from "../src/Ledger/LedgerStore.ts";
-import { Payments } from "../src/Settlement/Payments.external.ts";
-import { SupportApi } from "../src/SupportApi.api.ts";
-
-const story = Story.make(Bank, {
-  layer: BankHandlers.pipe(Layer.provide(MemoryLedgerStore)),
-  stub: [FraudCheck, Payments],
-});
-
-it.effect(
-  "the bank keeps its promises",
-  () =>
-    Verify.model(Bank, { apis: [CustomerApi, SupportApi], story }).pipe(
-      Effect.provide(NodeServices.layer),
-    ),
-  120_000,
-);
-```
-
-The story's Layer also says which code to read. Each policy, saga and projection is read from the `toLayer` call that made the implementation in that Layer, whichever file it's in. Verify a second Layer with a second story.
-
-The report gains a section:
-
-```text
-Run on the real model: 35 sequences the explorer found and 109 walks of commands picked at random, as stories (93 more need an event delivered twice, a step run twice or a schedule that runs late, which a story does not do)
-  ✓ the model does what the explorer read in each
-```
-
-The walks run there too, so the random commands go through the real aggregates, policies, sagas, views and projections. Put the external systems the model calls in `stub`. The run then gives each call the answer the solver picked.
-
-## Rewrites and compactions are verified too
-
-A [rewrite](/domain/rewrite) changes the past, and a [compaction](/domain/compaction) replaces it. Each one a model lists is verified with the rest, and the report gains a section:
-
-```text
-Rewrites and compactions: each put into the sequences that run as stories, before each command and at the end (12 runs)
-  ✓ BringForward  proved: folded from nothing, its roll-up gives back every state the rules allow
-  ✓ ForgetOwner  proved: it keeps every invariant, whatever history the commands record
-  ✓ ForgetOwner.BringForward  ForgetOwner leaves an instance BringForward compacted as it leaves one that kept its events, in 4 runs
-  ✓ Holding.BringForward  Holding, built after BringForward, holds what it does built from the events, in 4 runs
-```
-
-A compaction is proved when folding its roll-up gives back every state the aggregate's rules allow. A rewrite is proved when no history the commands can record is rewritten into one that breaks an invariant.
-
-The other two lines need the story runner. Each sequence that runs as a story is run again with the compaction, then the rewrite, put in before each command and at the end.
-
-- **`Holding.BringForward`** compares a view built after the compaction with one built from the events. It breaks when the view's handler for the roll-up says less than the events did.
-- **`ForgetOwner.BringForward`** runs the rewrite on a compacted instance and on one that kept its events. It breaks when the rewrite has no handler for the roll-up, or one that says something else.
-
-A rewrite the prover can't prove is run in the same places, and fails with the sequence it breaks an invariant after:
-
-```text
-✗ DropDeposits: no instance refuses it, and each is left in its rules, and here it is not so
-    Coffer/A is left as {"owner":"","balance":-1,"deposits":0}, which breaks NeverOverdrawn
-
-    As a story, to keep as a test:
-
-    story(
-      Story.when(new Deposit({ id: "A", amount: 1 })),
-      Story.then(Coffer.ref("A"), new Deposited({ amount: 1 })),
-      Story.when(new Withdraw({ id: "A", amount: 1 })),
-      Story.then(Coffer.ref("A"), new Withdrawn({ amount: 1 })),
-      Story.rewrite(Coffer.ref("A"), new DropDeposits()),
-    )
-```
-
-A view that keeps less after a compaction on purpose is named in `allow`, as the view and the compaction: `allow: { lossy: ["Statement.ArchiveBook"] }`. The report then says it is allowed.
-
-A rewrite's input is taken from the values in the sequence that its schema allows, such as the ids the commands name. `histories` sets the most runs, 2,000 unless you say otherwise.
-
-## External systems answer anything
-
-Nobody says what `FraudCheck.score` returns. Its answer is an input like a command's fields: the solver picks whatever the operation's `success` schema allows, and each `error` it declares is a path of its own. So a policy is checked against a risky score, a safe one, and the vendor being down.
-
-The sequence above shows the answer it needed: `Review asks Risk.score → { risk: 1.5 }`. A score of `1.5` is allowed because the schema says `Schema.Number`. If the vendor only answers between 0 and 1, say so in the schema, and the solver stops picking anything else.
-
-## Delivery goes wrong
-
-A model that is right when every event is handled once, in the order you wrote the policies, can be wrong on a real platform. Verification runs every sequence both ways.
-
-Each event is delivered to each policy twice. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is an external system's answer, and a command that was refused the first time and is decided again.
-
-Reactions that wait at the same time run in no set order. After each command, each reaction that could write the same aggregate as another is also tried behind the others.
-
-A saga can stop after a step ran and before what it gave was kept. It then runs the step again. A step's commands get ids from the step, so they are safe, and what an external system answers the second time is not:
-
-```text
-✗ Booking.OneTicketPerSeat breaks
-    1. Seat "A" BookSeat  → SeatBooked
-       ↳ Ticketing asks Numbers.next  → { number: "C" }
-       ↳ Ticketing: Ticket "C" IssueTicket { seat: "A" }  → TicketIssued
-       ↳ Ticketing, running its step issue again, asks Numbers.next  → { number: "E" }
-       ↳ Ticketing, running its step issue again: Ticket "E" IssueTicket { seat: "A" }  → TicketIssued
-```
-
-A scheduled command can also run late. A platform runs each instance's schedule on its own, so a command sent after a deadline can arrive before the deadline's own command does. The search tries that too.
-
-A policy that calls an external system calls it again on a second delivery. The model can't tell whether that's safe, so the report lists each such call:
-
-```text
-Called again when an event is delivered again: each has to be safe to repeat
-  FraudCheck.score, by FraudReview
-```
-
-Scoring twice is harmless. Refunding a payment twice is not: pass the vendor an idempotency key made from the event.
-
-## Search further, or faster
+### Replay more sequences
 
 `depth` is the most commands callers send in a sequence. What policies, sagas and schedules do in reaction doesn't count, so two commands reach a long way. The default is 2.
 
 Each fault multiplies the sequences, and a command landing before the last one was reacted to multiplies them most. On the example bank, the default run is 18,412 sequences and 200 walks, in about 40 seconds. To go deeper for less, turn the faults off:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
+Verify.replay(Bank, {
   apis: [CustomerApi, SupportApi],
   depth: 3,
   faults: { redeliver: false, reorder: false, rerun: false },
@@ -674,7 +812,7 @@ The rules it kept hold however many commands callers send, for as many instances
 Nearly all of a search is its longest sequences, and nothing goes on from them. `workers` runs them in several processes at once:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
+Verify.replay(Bank, {
   apis: [CustomerApi, SupportApi],
   depth: 4,
   workers: {
@@ -692,7 +830,7 @@ Each process loads the model and the Apis from their files, so it is given the f
 `walks` sets how many longer sequences are sampled, how long each is, and the seed. More of them cost seconds, not minutes, and a sequence a walk finds isn't the shortest one that breaks the rule.
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
+Verify.replay(Bank, {
   apis: [CustomerApi, SupportApi],
   walks: { count: 1000, length: 20, seed: 7 },
 });
@@ -701,162 +839,11 @@ Verify.model(Bank, {
 A pass means the whole check was done. It fails when it couldn't read some code, left a policy out, stopped at its `budget` of sequences, or never reached a rule's aggregate. `allow` names what a pass may leave undone:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
+Verify.replay(Bank, {
   apis: [CustomerApi, SupportApi],
   depth: 3,
   allow: { truncated: true, skipped: ["Notify"] },
 });
-```
-
-## Search natively
-
-`native` searches the model again with an engine written in Rust. It reads the model's file itself, and reaches every model a sequence of commands can leave, on the values its scope gives.
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  native: {
-    depth: 4,
-    externals: [FraudCheck, Payments],
-    scope: {
-      ids: ["a", "b"],
-      numbers: [1, 2000],
-      fields: { transferId: ["t"], accountId: ["a-main", "b-main"] },
-    },
-    contexts: { CurrentActor: [{ _tag: "Customer", customerId: "a" }] },
-    rewrites: false,
-  },
-});
-```
-
-A policy or a saga is stopped before each command it sends, so a caller's command lands between any two of them, in every order. On the example bank, four commands are about 75,000 models, in under a second.
-
-`scope` says which values a command's fields take. `ids` and `numbers` are tried for every text and number field, and `fields` names the values for one field. Every value multiplies the commands a caller can send, so give a field that names a transfer one id where an account needs two.
-
-`times` are the moments a command can be handled at. A sequence starts at the first and moves on to each in turn, at any point:
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  native: { scope: { times: ["0 millis", "1 day", "2 days"] } },
-});
-```
-
-The default is now and a day later, which is what a daily limit turns on. A model that never reads the time is searched at one.
-
-The search also runs what an operator runs: each rewrite and each compaction, on every instance at any point, and each saga no command starts, under every id. After a rewrite, every view and projection built from the events is built again. A rewrite that is only safe beside another shows up here: on the example bank, releasing a username while its customer is still registered lets someone else take the name. The bank's `EraseCustomer` once released the name before it deleted the customer, and the search found a second customer registering under it between the two steps.
-
-Every operator step multiplies the models, so search them a command shorter: three commands on the bank are about 740,000 models, in four seconds. `rewrites: false` leaves them out, and the report says which saga was then never started. A compaction of an aggregate a view is built from is not run, and the report says so.
-
-Events come twice and steps run again, as in [Delivery goes wrong](#delivery-goes-wrong). `faults` turns either off:
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  native: { faults: { redeliver: false, rerun: false } },
-});
-```
-
-The report lists each rule the engine looked at, and what it left out:
-
-```text
-Searched natively: every order of up to 4 commands and what reacts to them, on the values the scope gives
-74,553 models, in 0.8s
-  ✓ Bank.TransfersLoseNoMoney
-  ✓ Bank.AnAccountHoldsMoney
-  ✓ Account.NeverOverdrawn
-  It did not run:
-    - EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out
-```
-
-A rule it breaks fails the verification, with the commands that break it. A rule it keeps is checked, not proved: it held in every model reached, in as many commands as `depth` allows.
-
-A rule an aggregate declares of itself is proved where the engine can: it runs `decide` and `evolve` on any state and any command and asks z3 whether the rule can be false after. The report marks it:
-
-```text
-  ✓ Coffer.NeverOverdrawn: proved, of every state and every command
-```
-
-A rule of the model that says one thing of each instance's state, such as `tills.Till.every((till) => till.state.balance >= 0)`, is proved the same way. So is one that adds up or counts over every instance, in a model with no decision or rewrite: a command changes one instance, and what the rule makes of all the others is the same before and after.
-
-A decision is run the same way, as one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. A handler that reads a request context is proved for any caller once the engine is told what the context is:
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  native: { requestContexts: [CurrentActor] },
-});
-```
-
-A rewrite is run as a writer as well: the engine finds which fields of the state it can change, and the aggregate's rules have to hold whatever those become. On the example bank that proves every rule an aggregate, a decision or a relation declares.
-
-A compaction is a writer in the same way: what its events come to has to keep the aggregate's rules.
-
-A rule often holds only because something nobody wrote down holds too: a finished job asked for something because an asked one did. The engine tries the same rule of each other kind of state, and with room to spare, and keeps what every command keeps. A rule that adds up what each instance comes to is proved of one instance alone, and so of them all.
-
-A sum over every instance is proved through a rewrite too, where the rewrite changes nothing the sum reads.
-
-A rule a command breaks until a policy has reacted, such as "no order is left asked", is proved where the policy always has the last word: whatever it was refused, and whatever landed meanwhile, the last command it sends the instance leaves the rule holding.
-
-A policy that hands the instance to a saga is followed into it, through what the saga undoes where it fails, what it runs at its end, and what it waits for. On the example bank that proves `NoTransferLeftPending`: the saga waits while a transfer awaits approval, goes on when it is approved, and completes it or fails it. `EveryTransferEnds` is proved too, since a transfer nobody approves is expired by the command its deadline schedules.
-
-A rule that reads a view is proved through the view's own `evolve`: "what a coffer's owner reads is what the coffer holds" is shown of the coffer a command lands on and its row, and of every other coffer and row at once.
-
-A sum that no one command keeps is proved across everything one reaction sends. The bank's `TransfersLoseNoMoney` holds because each transfer's saga credits or refunds exactly what it debited, wherever each of its commands lands.
-
-It needs `z3` on the path. `proofs: false` turns it off.
-
-A depth of `"any"` goes on until no sequence leaves a model that was not reached before. A rule it keeps then holds for any number of commands, on the scope's values:
-
-```typescript
-Verify.model(Switches, {
-  apis: [SwitchesApi],
-  native: { depth: "any" },
-});
-```
-
-```text
-Searched natively: every order of any number of commands and what reacts to them, on the values the scope gives
-```
-
-A model that counts or adds never runs out of new models, and the search stops at `limit`. The report then says it stopped at the most it holds.
-
-The `walk` engine goes far past where there is room to reach every model. It keeps nothing: it follows one thing that can happen after another for `depth` commands, many times over, from a seed that picks the same sequences again.
-
-```typescript title="packages/domain/test/Bank.verify.test.ts"
-Verify.model(Bank, {
-  apis: [CustomerApi, SupportApi],
-  native: { engine: "walk", depth: 30, walks: { count: 20_000, seed: 7 } },
-});
-```
-
-What a walk finds broken is broken, by the sequence it shows. What it does not find, these walks did not come across.
-
-The `tla` engine hands the model to a TLA+ model checker. It writes the model out as a TLA+ module, each way through each command's handler as one action, and [warpspec](https://github.com/praveenperera/warpspec) checks it on every core or on a GPU:
-
-```typescript title="packages/domain/test/Switches.verify.test.ts"
-Verify.model(Switches, {
-  apis: [SwitchesApi],
-  native: { engine: "tla", checker: "/usr/local/bin/warpspec", depth: 6 },
-});
-```
-
-It writes out aggregates and their commands, decisions, the policies and sagas that react to them, the rules that say one thing of a state, relations, and what an aggregate declares under `transitions`. A decision is one action over every instance it reads. Each command a policy or a saga waits to send is an action of its own, so a caller's command lands between any two. A view that folds aggregates is written out too, and so is a rule of the model that reads states, what views hold, and what it counts or adds up of the events an instance recorded. A policy can read a view, a saga can wait for a signal and undo its steps, and a scheduled command lands whenever it does. The report marks each rule it did not look at as not looked at by this engine. The checker is not installed with Alchemy: `checker` says where it is.
-
-The engine is built from `crates/formal-effect` with `cargo build --release`. `Native.check` runs it on its own:
-
-```typescript title="packages/domain/test/Bank.native.test.ts"
-import * as Native from "@alchemy.run/domain/Native";
-import * as Effect from "effect/Effect";
-import { Bank } from "../src/Bank.model.ts";
-import { CustomerApi } from "../src/CustomerApi.api.ts";
-import { SupportApi } from "../src/SupportApi.api.ts";
-
-export const searched = Native.check(Bank, {
-  source: new URL("../src/Bank.model.ts", import.meta.url),
-  apis: [CustomerApi, SupportApi],
-  depth: 4,
-}).pipe(Effect.map((report) => report.rules));
 ```
 
 ## Verify one aggregate

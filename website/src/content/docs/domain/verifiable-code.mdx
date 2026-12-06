@@ -4259,7 +4259,7 @@ The prover read a line of code wrongly, and the rules of that command are not pr
 A policy's or a saga's handler is held to the same list when the model is searched. One the search cannot follow fails the check until it is allowed by name:
 
 ```typescript
-Verify.model(Bank, {
+Verify.replay(Bank, {
   apis: [CustomerApi],
   allow: { skipped: ["FraudReview"] },
 });

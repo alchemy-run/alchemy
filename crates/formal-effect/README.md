@@ -14,9 +14,22 @@ TypeScript starts it once, with one request on standard input, and reads one rep
 | `ir.rs` | What every engine is given: values, expressions, effects. No engine sees the source. |
 | `eval.rs` | Runs lowered code. An effect asks its `Host`, the engine, what a command or a saga does. |
 | `model.rs` | The request, the model built from it, and the report. |
+| `scope.rs` | The values a search tries, where the request names none. |
 | `prove.rs` | Proves what an aggregate declares of itself: runs `decide` and `evolve` on names for any state and any command, and asks z3. |
 | `reads.rs` | Which aggregates' recorded events the model's code reads: only those are kept. |
 | `engine/` | The engines, behind one trait. |
+
+## What a search is given
+
+A proof holds of every value, and is had first. A search then looks only for what no proof settled, unless the request names a `depth`: each rule still open is searched for by itself, first with only the commands that write what the rule reads, then with every command that could come to it. A search that sends less finds no break that is not one.
+
+A search runs commands that are known whole. Where the request names no values (`derive`), `scope.rs` makes them from the shape of each schema, which the request gives whole:
+
+- Every literal, both truths, the ends of a number's range, and a schema's own `examples` in place of all of it.
+- The numbers a field is held against. `prove.rs` gives the guards of every way through each command's handler, and a short search run with a number of its own in every field notes what each is compared with in a policy or a saga.
+- Ids. The same short search runs with a text of its own in every field, and notes which instance each is sent to or read under and which are held against each other. Fields that name one aggregate share two ids, and the ids reactions make of them are added.
+
+`FORMAL_EFFECT_SCOPE=1` prints what was made, and what each rule was searched with.
 
 ## Engines
 

@@ -84,6 +84,22 @@ export interface Options {
    */
   readonly scope?: Scope;
   /**
+   * The values tried for a field of this name, on any command or rewrite,
+   * in place of the ones the engine makes for it. The rest are still made.
+   *
+   * **Example:** One transfer
+   * ```typescript
+   * values: { transferId: ["t"] }
+   * ```
+   */
+  readonly values?: Readonly<Record<string, ReadonlyArray<unknown>>>;
+  /**
+   * The times a command can be handled at, each a duration after the first,
+   * in order: see `Scope.times`.
+   * @default ["0 millis", "1 day"]
+   */
+  readonly times?: ReadonlyArray<Duration.Input>;
+  /**
    * The request contexts the model's handlers read, each as its class. A
    * proof takes one as any value its schema allows. A search sends each
    * command as one caller of each kind the schema names, or as each value
@@ -400,7 +416,16 @@ const shapeOf = (ast: unknown): Shape => {
         readonly parts?: ReadonlyArray<unknown>;
       }
     | undefined;
-  const examples = node?.annotations?.examples;
+  // Said after a check, a schema's examples are kept with the check.
+  const examples =
+    node?.annotations?.examples ??
+    (node?.checks ?? [])
+      .map(
+        (check) =>
+          (check.annotations as { readonly examples?: ReadonlyArray<unknown> } | undefined)
+            ?.examples,
+      )
+      .findLast((given) => given !== undefined);
   const given = examples !== undefined && examples.length > 0 ? { examples } : {};
   switch (node?._tag) {
     case "String": {
@@ -649,7 +674,7 @@ export const request = (model: Model.Any, options: Options) => {
     ids: options.scope?.ids ?? ["a", "b"],
     numbers: options.scope?.numbers ?? [0, 1, 2],
     fields: options.scope?.fields ?? {},
-    times: options.scope?.times ?? ["0 millis", "1 day"],
+    times: options.times ?? options.scope?.times ?? ["0 millis", "1 day"],
   };
   const callers = new Set(
     options.apis.flatMap((api) =>
@@ -728,6 +753,13 @@ export const request = (model: Model.Any, options: Options) => {
         .map(([key, schema]) => [key, typeOf((schema as { readonly ast?: unknown }).ast)]),
     ),
   });
+  /** The fields of a class that `values` names values for. */
+  const named = (fields: Readonly<Record<string, unknown>>) =>
+    Object.fromEntries(
+      Object.keys(fields).flatMap((key) =>
+        options.values?.[key] === undefined ? [] : [[key, options.values[key]]],
+      ),
+    );
   const commandOf = (command: Named) => ({
     name: command.name,
     caller: callers.has(command.tag),
@@ -742,7 +774,7 @@ export const request = (model: Model.Any, options: Options) => {
       ),
     },
     ...(derive
-      ? { shape: shapesOf(command.fields) }
+      ? { shape: shapesOf(command.fields), fields: named(command.fields) }
       : {
           fields: Object.fromEntries(
             Object.entries(command.fields)
@@ -806,7 +838,7 @@ export const request = (model: Model.Any, options: Options) => {
       delete: rewrite.definition.delete === true,
       input: inputOf(rewrite.fields ?? {}),
       ...(derive
-        ? { shape: shapesOf(rewrite.fields ?? {}) }
+        ? { shape: shapesOf(rewrite.fields ?? {}), fields: named(rewrite.fields ?? {}) }
         : {
             fields: Object.fromEntries(
               Object.entries(rewrite.fields ?? {})

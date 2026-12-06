@@ -1,6 +1,6 @@
 # How far the verifier gets
 
-`Verify.model` answers with two different mechanisms. One is a proof. The other is a search, and it has a limit. This file says which is which, what each costs, and how to measure both.
+`Verify.replay`, the search written in TypeScript, answers with two different mechanisms. One is a proof. The other is a search, and it has a limit. This file says which is which, what each costs, and how to measure both.
 
 ```sh
 pnpm bench            # every model, against bench/baseline.json
