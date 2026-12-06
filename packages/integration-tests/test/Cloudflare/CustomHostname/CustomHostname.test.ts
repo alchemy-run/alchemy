@@ -207,6 +207,31 @@ test.provider(
   { tags: ["provider:cloudflare", "provider:cloudflare:customhostname", "live"] },
 );
 
+// Cloudflare stores a custom hostname lowercased and finds it in any case
+// (measured), so a declared hostname whose case alone changed names the same
+// hostname. Replacing it would create nothing new, and deleting the old
+// generation would delete the live hostname by its id.
+test.provider(
+  "a change of case alone in the hostname doesn't replace a custom hostname",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.findProvider(Cloudflare.CustomHostname.CustomHostname);
+      const diff = (olds: { hostname: string }, news: { hostname: string }) =>
+        provider.diff!({
+          olds: { zoneId: "zone", ...olds },
+          news: { zoneId: "zone", ...news },
+        } as never);
+      expect(
+        yield* diff({ hostname: "shop.example.com" }, { hostname: "SHOP.Example.com" }),
+      ).not.toEqual({ action: "replace" });
+      // Another hostname is still a replacement.
+      expect(
+        yield* diff({ hostname: "shop.example.com" }, { hostname: "store.example.com" }),
+      ).toEqual({ action: "replace" });
+    }),
+  { tags: ["provider:cloudflare", "provider:cloudflare:customhostname", "unit"] },
+);
+
 // Entitlement-gated: deploy a custom hostname and assert `list()` enumerates
 // it. Skipped unless CLOUDFLARE_SAAS_ENABLED=1 because Cloudflare for SaaS is
 // not provisioned on the test account (every create is rejected with
