@@ -21,10 +21,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
+import { retrySecretRead } from "../HttpClientUtils.ts";
 import { ReadSecret } from "../SecretsStore/ReadSecret.ts";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
 import { Worker } from "../Workers/Worker.ts";
-import Store, { retrySecretRead } from "./Store.ts";
+import Store from "./Store.ts";
 import { AuthToken, DEFAULT_STATE_STORE_NAME, StateStoreName } from "./Token.ts";
 
 export const STATE_STORE_SCRIPT_NAME = DEFAULT_STATE_STORE_NAME;
