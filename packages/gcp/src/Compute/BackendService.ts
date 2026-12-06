@@ -1,11 +1,11 @@
-import * as crypto from "node:crypto";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
-import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { unwrapRedacted } from "alchemy/Util/data";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -20,6 +20,14 @@ import {
   toLabels,
 } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
+import {
+  hasOwnershipMarker,
+  lastSegment,
+  parseDescription,
+  sameJson,
+  sorted,
+  toPhysicalName,
+} from "./internal.ts";
 import { waitGlobalOperation } from "./operations.ts";
 
 const DEFAULT_PROTOCOL = "HTTP";
@@ -370,33 +378,6 @@ export class BackendServiceNotResolved extends Data.TaggedError(
   resourceName: string;
 }> {}
 
-const rfc1035 = (name: string): string => {
-  let next = name
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
-  if (!/^[a-z]/.test(next)) {
-    next = `b${next}`;
-  }
-  next = next.slice(0, 63).replace(/-+$/, "");
-  return next.length > 0 ? next : "backend";
-};
-
-const toName = (id: string, name: string | undefined, existing?: string) =>
-  Effect.gen(function* () {
-    if (name !== undefined) return name;
-    if (existing !== undefined) return existing;
-    return rfc1035(
-      yield* createPhysicalName({
-        id,
-        maxLength: 63,
-        lowercase: true,
-      }),
-    );
-  });
-
 const encodeDescription = (user: string | undefined, labels: Record<string, string>): string => {
   const packed = Object.entries(labels)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -405,28 +386,6 @@ const encodeDescription = (user: string | undefined, labels: Record<string, stri
   const marker = `[alchemy ${packed}]`;
   return user ? `${marker}\n${user}` : marker;
 };
-
-const parseDescription = (
-  description: string | undefined,
-): { labels: Record<string, string>; user: string | undefined } => {
-  if (!description?.startsWith("[alchemy ")) {
-    return { labels: {}, user: description };
-  }
-  const end = description.indexOf("]");
-  if (end < 0) return { labels: {}, user: description };
-  const labels: Record<string, string> = {};
-  for (const part of description.slice("[alchemy ".length, end).split(/\s+/)) {
-    const eq = part.indexOf("=");
-    if (eq > 0) {
-      labels[part.slice(0, eq)] = part.slice(eq + 1);
-    }
-  }
-  const rest = description.slice(end + 1).replace(/^\n/, "");
-  return { labels, user: rest.length > 0 ? rest : undefined };
-};
-
-const hasOwnershipMarker = (description: string | undefined): boolean =>
-  (description ?? "").startsWith("[alchemy ");
 
 const userLabels = (
   labels: Record<string, string | undefined> | null | undefined,
@@ -470,14 +429,6 @@ const toApiIap = (iap: BackendServiceIapProps): compute.BackendServiceIAP => ({
   ...(iap.oauth2ClientSecret !== undefined ? { oauth2ClientSecret: iap.oauth2ClientSecret } : {}),
 });
 
-const sha256Hex = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    crypto
-      .createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
-
 const sameIap = Effect.fn(function* (
   desired: BackendServiceIapProps,
   observed: compute.BackendServiceIAP | undefined,
@@ -490,17 +441,11 @@ const sameIap = Effect.fn(function* (
     return false;
   }
   if (desired.oauth2ClientSecret !== undefined) {
-    const sha256 = yield* sha256Hex(desired.oauth2ClientSecret);
-    if (sha256 !== (observed?.oauth2ClientSecretSha256 ?? "")) return false;
+    const hash = yield* sha256(unwrapRedacted(desired.oauth2ClientSecret));
+    if (hash !== (observed?.oauth2ClientSecretSha256 ?? "")) return false;
   }
   return true;
 });
-
-const securityPolicyShortName = (value: string | undefined): string => {
-  const trimmed = value?.trim() ?? "";
-  if (trimmed === "") return "";
-  return trimmed.split("/").at(-1) ?? "";
-};
 
 const securityPolicyRef = (project: string, value: string): string | undefined => {
   const trimmed = value.trim();
@@ -518,7 +463,7 @@ const toAttrs = (service: compute.BackendService, project: string) => {
     selfLink: service.selfLink,
     creationTimestamp: service.creationTimestamp,
     fingerprint: service.fingerprint,
-    description: decoded.user,
+    description: decoded.description,
     protocol: service.protocol,
     loadBalancingScheme: service.loadBalancingScheme,
     timeoutSec: service.timeoutSec,
@@ -540,11 +485,6 @@ const toAttrs = (service: compute.BackendService, project: string) => {
   };
 };
 
-const sameStringList = (
-  left: readonly string[] | undefined,
-  right: readonly string[] | undefined,
-) => JSON.stringify([...(left ?? [])].sort()) === JSON.stringify([...(right ?? [])].sort());
-
 const backendKey = (backend: BackendServiceBackend) =>
   JSON.stringify({
     group: backend.group,
@@ -556,6 +496,11 @@ const backendKey = (backend: BackendServiceBackend) =>
     maxUtilization: backend.maxUtilization ?? null,
     failover: backend.failover ?? false,
   });
+
+const sameStringList = (
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+) => sameJson(sorted(left), sorted(right));
 
 const sameBackends = (
   left: readonly BackendServiceBackend[] | undefined,
@@ -625,7 +570,7 @@ export const BackendServiceProvider = () =>
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
-      const name = yield* toName(id, olds?.name, output?.name);
+      const name = yield* toPhysicalName(id, olds?.name, output?.name, "backend");
       const existing = yield* getByName(env.project, name);
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project);
@@ -648,7 +593,7 @@ export const BackendServiceProvider = () =>
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const env = yield* GcpEnvironment.current;
-      const name = yield* toName(id, news.name, output?.name);
+      const name = yield* toPhysicalName(id, news.name, output?.name, "backend");
       const desiredLabels = {
         ...toLabels(news.labels),
         ...(yield* createInternalLabels(id)),
@@ -744,8 +689,7 @@ export const BackendServiceProvider = () =>
       const iapChanged = news.iap !== undefined && !(yield* sameIap(news.iap, current.iap));
       const securityPolicyChanged =
         news.securityPolicy !== undefined &&
-        securityPolicyShortName(news.securityPolicy) !==
-          securityPolicyShortName(current.securityPolicy);
+        lastSegment(news.securityPolicy) !== lastSegment(current.securityPolicy);
 
       if (
         timeoutChanged ||
