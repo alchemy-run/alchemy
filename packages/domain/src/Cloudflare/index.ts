@@ -10,6 +10,7 @@ import {
 import type { RetiringClass } from "@alchemy.run/cloudflare/Workers/DurableObjectRetirement";
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import {
+  connectObject,
   namespaceFromBinding,
   type ObjectPlacement,
   placeObjects,
@@ -36,9 +37,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Headers from "effect/http/Headers";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { WorkflowEngine } from "effect/workflow";
@@ -57,8 +55,6 @@ import {
   ObjectState,
   RUN_ROOT,
   runClass,
-  SUBSCRIPTION_HEADER,
-  TRANSIT_RETRY,
   unwrapDefects,
 } from "../DurableObjects.ts";
 import { type Platform, type Subscription } from "../Platform.ts";
@@ -76,7 +72,7 @@ import {
 } from "./DomainClass.ts";
 import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
-import { DeployVersion, migrationWorkflowClass } from "./Version.ts";
+import { DeployVersion, migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 
 export type { Retention } from "../DurableObjects.ts";
 
@@ -115,42 +111,7 @@ const handToInvocation = (effect: Effect.Effect<void>): Effect.Effect<boolean> =
  * any a client sent, so the object can trust it.
  */
 const connectTo = (namespace: Namespace, key: string, subscription: Subscription) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest;
-    const forwarded = request.modify({
-      headers: Headers.set(
-        request.headers,
-        SUBSCRIPTION_HEADER,
-        JSON.stringify({ key, subscription } satisfies Attachment),
-      ),
-    });
-    // Like every other call, ride out a deploy's rollout: an instance still
-    // running the previous script cannot upgrade, so retry until one does.
-    const response = yield* (namespace as CloudflareNamespace)
-      .getByName(key)
-      .fetch(forwarded)
-      .pipe(
-        Effect.filterOrFail(
-          (response) => response.status === 101,
-          (response) => new Error(`Live read upgrade answered ${response.status}`),
-        ),
-        Effect.retry(TRANSIT_RETRY),
-        Effect.orDie,
-      );
-    // A fetched Response's headers are immutable; re-wrap the socket so
-    // middleware (CORS, cookies) can still add headers to the upgrade.
-    const body = response.body;
-    if (body._tag === "Raw" && body.body instanceof Response) {
-      const webSocket = (body.body as unknown as { readonly webSocket: unknown }).webSocket;
-      if (webSocket) {
-        return HttpServerResponse.raw(
-          new Response(null, { status: 101, webSocket } as ResponseInit),
-          { status: 101 },
-        );
-      }
-    }
-    return response;
-  });
+  connectObject(namespace, key, JSON.stringify({ key, subscription } satisfies Attachment));
 
 /** A step of the deploy's Workflow couldn't reach a consumer's class: this invocation runs older code. */
 class Unreachable extends Data.TaggedError("Unreachable")<{ readonly message: string }> {}
@@ -470,6 +431,8 @@ const cloudflareHost = (
           Effect.gen(function* () {
             const backfill = yield* Workflow(
               named(modelName, "DomainBackfill"),
+              // Its steps' outputs name keys, in the errors a run reports.
+              { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
               Effect.succeed(
                 (params: {
                   readonly targets: ReadonlyArray<string>;
@@ -834,8 +797,8 @@ export interface DurableObjectsOptions {
    * layout handles their ids, so it runs and stores its instances in the
    * jurisdiction too (`"fedramp"` for `"fedramp-high"`, which Cloudflare
    * Workflows don't have). A Worker has one per jurisdiction its models are
-   * in. The backfill Workflow carries the names of views, no ids or event
-   * data, and has no jurisdiction.
+   * in. The model's backfill Workflow, whose progress can name keys in the
+   * errors it reports, is in the jurisdiction too.
    *
    * Like a D1 database, R2 bucket or Queue declared with a jurisdiction, it is
    * enforced when deployed and not emulated in `alchemy dev`: local workerd

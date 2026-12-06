@@ -1,0 +1,184 @@
+---
+title: App Configuration
+description: Keep settings and feature flags in an Azure App Configuration store — declare key-values per label, reference Key Vault secrets, snapshot a release, and read or change settings from a runtime with Entra ID.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+**Azure App Configuration** stores an app's settings and feature flags
+outside its code, so you can change them without a deploy. A **store**
+holds **key-values**. A key can hold one value per **label**, so one store
+serves every environment: `App:Color` is `blue` under `prod` and `green`
+under `staging`. Runtimes read it with their own Entra identity.
+
+<Records
+  title="Settings · App Configuration store"
+  columns={["key", "label", "value"]}
+  keys={2}
+  group={0}
+  rows={[
+    [".appconfig.featureflag/Beta", "prod", "{ enabled: true }"],
+    ["App:Color", "prod", "blue"],
+    ["App:Color", "staging", "green"],
+    ["App:Limits", "prod", "{ maxUsers: 100 }"],
+    ["Db:Password", "prod", "→ Key Vault secret"],
+  ]}
+  query={{ label: 'get("App:Color", { label: "prod" })', rows: [1] }}
+  caption="Settings are keys with labels. A read names the key and the label, here the production color. Feature flags are key-values under a reserved prefix, and a Key Vault reference points at a secret instead of holding it."
+/>
+
+## Create a store
+
+```typescript
+// src/settings.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Settings = Azure.AppConfiguration.ConfigurationStore("Settings");
+```
+
+You get a `Free` store. A subscription can hold one `Free` store per
+region. Move to `sku: "Standard"` in place for more storage, private
+endpoints, and soft delete.
+
+## Add settings
+
+```typescript
+const store = yield* Settings;
+yield* Azure.AppConfiguration.KeyValue("ColorProd", {
+  configurationStore: store.configurationStoreName,
+  key: "App:Color",
+  label: "prod",
+  value: "blue",
+});
+yield* Azure.AppConfiguration.KeyValue("Limits", {
+  configurationStore: store.configurationStoreName,
+  key: "App:Limits",
+  label: "prod",
+  value: JSON.stringify({ maxUsers: 100 }),
+  contentType: "application/json",
+});
+```
+
+A setting's `value` can be a `Config.redacted(...)` value too. A deploy
+writes every declared setting, and destroying it deletes it.
+
+## Read settings from a runtime
+
+Bind the store. `ConfigurationStoreRead` assigns a custom role with only
+`keyValues/read`, on this store only:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Settings } from "./settings.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const config = yield* Azure.AppConfiguration.ConfigurationStoreRead(Settings);
+    return {
+      fetch: Effect.gen(function* () {
+        const color = yield* config.get("App:Color", { label: "prod" });
+        return HttpServerResponse.text(color?.value ?? "gray");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.AppConfiguration.ConfigurationStoreReadHttp)),
+) {}
+```
+
+`get` returns `undefined` for a key that isn't there. List settings by
+prefix with `config.list({ key: "App:*", label: "prod" })`.
+
+## Change settings from a runtime
+
+`ConfigurationStoreReadWrite` adds `set` and `delete`:
+
+```typescript
+// init
+const config = yield* Azure.AppConfiguration.ConfigurationStoreReadWrite(Settings);
+
+// runtime
+yield* config.set("App:Color", "green");
+```
+
+Provide `Azure.AppConfiguration.ConfigurationStoreReadWriteHttp`. A
+setting you change at run time is overwritten by the next deploy if the
+Stack also declares it.
+
+## Turn a feature on
+
+A feature flag is a key-value under `.appconfig.featureflag/` with the
+feature-flag content type:
+
+```typescript
+yield* Azure.AppConfiguration.KeyValue("BetaFlag", {
+  configurationStore: store.configurationStoreName,
+  key: ".appconfig.featureflag/Beta",
+  label: "prod",
+  value: JSON.stringify({ id: "Beta", enabled: true, conditions: { client_filters: [] } }),
+  contentType: "application/vnd.microsoft.appconfig.ff+json;charset=utf-8",
+});
+```
+
+## Point at a Key Vault secret
+
+Keep the secret in Key Vault and store a reference to it. App
+Configuration client libraries follow the reference, so the reader also
+needs access to the secret:
+
+```typescript
+import * as Output from "alchemy/Output";
+
+const password = yield* Azure.KeyVault.Secret("DbPassword", {
+  vault: vault.vaultName,
+  value: Config.redacted("DB_PASSWORD"),
+});
+yield* Azure.AppConfiguration.KeyValue("DbPasswordRef", {
+  configurationStore: store.configurationStoreName,
+  key: "Db:Password",
+  value: password.secretUri.pipe(Output.map((uri) => JSON.stringify({ uri }))),
+  contentType: "application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8",
+});
+```
+
+`ConfigurationStoreRead` returns the reference as it's stored. To read
+the secret itself from a runtime, bind the vault. See
+[Key Vault](/azure/security/key-vault).
+
+## Freeze a release
+
+A snapshot is an immutable copy of the settings that match its filters:
+
+```typescript
+yield* Azure.AppConfiguration.Snapshot("Release", {
+  configurationStore: store.configurationStoreName,
+  filters: [{ key: "App:*", label: "prod" }],
+});
+```
+
+Every change to a snapshot's props creates a new one. Destroying it only
+removes it from Alchemy's state; it's deleted with the store, or expires.
+
+## Accept only Entra ID
+
+```typescript
+export const Settings = Azure.AppConfiguration.ConfigurationStore("Settings", {
+  sku: "Standard",
+  disableLocalAuth: true,
+  dataPlaneProxy: { authenticationMode: "Pass-through" },
+});
+```
+
+The store then refuses access keys. Your deploying identity needs **App
+Configuration Data Owner** on the store to write the key-values.
+
+## Where next
+
+- [Key Vault](/azure/security/key-vault) — secrets, keys and
+  certificates.
+- [Managed identity & bindings](/azure/security/identity) — the roles the
+  bindings assign.
+- [AppConfiguration reference](/providers/azure/appconfiguration) — every
+  prop.

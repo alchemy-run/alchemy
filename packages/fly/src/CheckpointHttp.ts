@@ -38,11 +38,13 @@ export const CheckpointHttp = Layer.effect(
           );
         }),
         list: Effect.fn("Fly.Checkpoint.list")(function* () {
-          return yield* auth.authorize(
+          // The API answers `null` when the sprite has no checkpoints.
+          const checkpoints = yield* auth.authorize(
             sprites.listCheckpoints({
               name: yield* spriteName,
             }),
           );
+          return checkpoints ?? [];
         }),
         get: Effect.fn("Fly.Checkpoint.get")(function* (checkpointId) {
           return yield* auth.authorize(
