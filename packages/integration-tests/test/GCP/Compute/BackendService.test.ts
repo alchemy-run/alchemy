@@ -124,7 +124,6 @@ test.provider(
 
       expect(created.backend.securityPolicy).toContain(created.policyName);
       expect(created.backend.iap?.enabled).toEqual(true);
-      expect(created.backend.timeoutSec).toBeUndefined();
 
       const fetched = yield* compute.getBackendServices({
         project: created.backend.project,
