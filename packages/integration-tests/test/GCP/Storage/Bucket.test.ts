@@ -95,3 +95,54 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 120_000 },
 );
+
+test.provider(
+  "sets, updates, and clears bucket CORS rules",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const corsRule = {
+        origin: ["https://example.com"],
+        method: ["GET", "HEAD", "PUT"],
+        responseHeader: ["Content-Type"],
+        maxAgeSeconds: 3600,
+      };
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Storage.Bucket("Uploads", {
+            location: "US-CENTRAL1",
+            cors: [corsRule],
+            forceDestroy: true,
+          });
+        }),
+      );
+
+      expect(created.cors).toEqual([corsRule]);
+
+      const cleared = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Storage.Bucket("Uploads", {
+            bucketName: created.bucketName,
+            location: "US-CENTRAL1",
+            cors: [],
+            forceDestroy: true,
+          });
+        }),
+      );
+
+      expect(cleared.cors).toBeUndefined();
+
+      const fetched = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(fetched.cors ?? []).toEqual([]);
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(created.bucketName);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 120_000 },
+);

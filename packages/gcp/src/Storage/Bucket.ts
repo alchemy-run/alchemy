@@ -72,7 +72,23 @@ export type BucketProps = {
    * Omitting it removes the configuration.
    */
   website?: BucketWebsite;
+  /**
+   * Cross-Origin Resource Sharing (CORS) rules. Pass `[]` to clear existing
+   * rules; omit to leave unmanaged.
+   */
+  cors?: BucketCorsRule[];
 };
+
+export interface BucketCorsRule {
+  /** Origins allowed to make cross-origin requests (e.g. `["https://example.com"]` or `["*"]`). */
+  origin?: string[];
+  /** HTTP methods permitted (e.g. `["GET", "HEAD", "PUT"]`). */
+  method?: string[];
+  /** Response headers exposed to the browser (e.g. `["Content-Type"]`). */
+  responseHeader?: string[];
+  /** Seconds the browser may cache a preflight response. */
+  maxAgeSeconds?: number;
+}
 
 export interface BucketWebsite {
   /**
@@ -112,6 +128,8 @@ export type Bucket = Resource<
     hierarchicalNamespace: boolean;
     /** Static website configuration, if set. */
     website: BucketWebsite | undefined;
+    /** Cross-Origin Resource Sharing (CORS) rules, if set. */
+    cors: BucketCorsRule[] | undefined;
   },
   never,
   Providers,
@@ -265,7 +283,28 @@ const toAttrs = (bucket: storage.Bucket) => ({
   uniformBucketLevelAccess: bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled === true,
   hierarchicalNamespace: bucket.hierarchicalNamespace?.enabled === true,
   website: toWebsite(bucket.website),
+  cors: toCors(bucket.cors),
 });
+
+const toCors = (cors: storage.BucketCorsItemList | undefined): BucketCorsRule[] | undefined => {
+  if (cors === undefined || cors.length === 0) return undefined;
+  return cors.map((rule) => ({
+    ...(rule.origin !== undefined ? { origin: [...rule.origin] } : {}),
+    ...(rule.method !== undefined ? { method: [...rule.method] } : {}),
+    ...(rule.responseHeader !== undefined ? { responseHeader: [...rule.responseHeader] } : {}),
+    ...(rule.maxAgeSeconds !== undefined ? { maxAgeSeconds: rule.maxAgeSeconds } : {}),
+  }));
+};
+
+const corsKey = (cors: readonly BucketCorsRule[] | undefined) =>
+  JSON.stringify(
+    (cors ?? []).map((rule) => ({
+      maxAgeSeconds: rule.maxAgeSeconds ?? 0,
+      method: rule.method ?? [],
+      origin: rule.origin ?? [],
+      responseHeader: rule.responseHeader ?? [],
+    })),
+  );
 
 const toWebsite = (website: storage.BucketWebsite | undefined): BucketWebsite | undefined =>
   website === undefined ||
@@ -445,6 +484,7 @@ export const BucketProvider = () =>
             labels: desiredLabels,
             hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
             website: desiredWebsite,
+            cors: news.cors,
             iamConfiguration: configureIam
               ? {
                   uniformBucketLevelAccess: {
@@ -476,40 +516,52 @@ export const BucketProvider = () =>
       const websiteChanged =
         observedWebsite?.mainPageSuffix !== desiredWebsite?.mainPageSuffix ||
         observedWebsite?.notFoundPage !== desiredWebsite?.notFoundPage;
+      const corsChanged = news.cors !== undefined && corsKey(current.cors) !== corsKey(news.cors);
 
       if (
         labelsChanged ||
         storageClassChanged ||
         versioningChanged ||
         ublChanged ||
-        websiteChanged
+        websiteChanged ||
+        corsChanged
       ) {
         const nextLabels: Record<string, string | null> = { ...desiredLabels };
         for (const key of removed) {
           nextLabels[key] = null;
         }
-        current = yield* storage.patchBuckets({
-          storageClass,
-          versioning: { enabled: versioning },
-          labels: nextLabels as unknown as Record<string, string>,
-          iamConfiguration: ublChanged
-            ? {
-                uniformBucketLevelAccess: {
-                  enabled: uniformBucketLevelAccess,
-                },
-              }
-            : undefined,
-          website: websiteChanged
-            ? ((desiredWebsite === undefined
-                ? null
-                : {
-                    mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
-                    notFoundPage: desiredWebsite.notFoundPage ?? null,
-                  }) as unknown as storage.BucketWebsite)
-            : undefined,
-          bucket: bucketName,
-          projection: "full",
-        });
+        current = yield* storage
+          .patchBuckets({
+            storageClass,
+            versioning: { enabled: versioning },
+            labels: nextLabels as unknown as Record<string, string>,
+            iamConfiguration: ublChanged
+              ? {
+                  uniformBucketLevelAccess: {
+                    enabled: uniformBucketLevelAccess,
+                  },
+                }
+              : undefined,
+            website: websiteChanged
+              ? ((desiredWebsite === undefined
+                  ? null
+                  : {
+                      mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
+                      notFoundPage: desiredWebsite.notFoundPage ?? null,
+                    }) as unknown as storage.BucketWebsite)
+              : undefined,
+            cors: corsChanged ? news.cors : undefined,
+            bucket: bucketName,
+            projection: "full",
+          })
+          .pipe(
+            // GCS rejects concurrent or rapid back-to-back metadata patches with 409.
+            Effect.retry({
+              while: (error) => error._tag === "Conflict",
+              times: 5,
+              schedule: Schedule.exponential("1 second"),
+            }),
+          );
       }
 
       return toAttrs(current);
