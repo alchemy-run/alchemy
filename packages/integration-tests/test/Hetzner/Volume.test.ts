@@ -1,11 +1,13 @@
 import * as Hetzner from "@alchemy.run/hetzner";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as volumeActions from "@distilled.cloud/hetzner/volume_actions";
 import * as volumes from "@distilled.cloud/hetzner/volumes";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectDeleteRefused } from "../expectDeleteRefused.ts";
 import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Hetzner.providers() });
@@ -49,6 +51,7 @@ test.provider(
       expect(created.locationId).toEqual(expect.any(Number));
       expect(created.linuxDevice).toMatch(/^\/dev\//);
       expect(created.serverId).toBeNull();
+      expect(created.deleteProtection).toEqual(false);
       expect(created.labels).toMatchObject({ env: "test" });
 
       const fetched = yield* volumes.getVolume({
@@ -60,6 +63,7 @@ test.provider(
       expect(fetched.volume.location.name).toEqual("nbg1");
       expect(fetched.volume.linux_device).toEqual(created.linuxDevice);
       expect(fetched.volume.server).toBeNull();
+      expect(fetched.volume.protection.delete).toEqual(false);
       expect(fetched.volume.labels.env).toEqual("test");
 
       const updated = yield* stack.deploy(
@@ -69,6 +73,7 @@ test.provider(
             format: "ext4",
             location: "nbg1",
             labels: { env: "prod", role: "data" },
+            deleteProtection: true,
           });
         }),
       );
@@ -76,6 +81,7 @@ test.provider(
       expect(updated.id).toEqual(created.id);
       expect(updated.linuxDevice).toEqual(created.linuxDevice);
       expect(updated.size).toEqual(20);
+      expect(updated.deleteProtection).toEqual(true);
       expect(updated.labels).toMatchObject({ env: "prod", role: "data" });
 
       const refetched = yield* volumes.getVolume({
@@ -83,8 +89,49 @@ test.provider(
       });
       expect(refetched.volume.size).toEqual(20);
       expect(refetched.volume.linux_device).toEqual(created.linuxDevice);
+      expect(refetched.volume.protection.delete).toEqual(true);
       expect(refetched.volume.labels.env).toEqual("prod");
       expect(refetched.volume.labels.role).toEqual("data");
+
+      yield* expectDeleteRefused(stack, {
+        logicalId: "Data",
+        tag: "Hetzner.VolumeDeleteProtected",
+      });
+      const unprotected = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Hetzner.Volume("Data", {
+            size: 20,
+            format: "ext4",
+            location: "nbg1",
+            labels: { env: "prod", role: "data" },
+            deleteProtection: false,
+          });
+        }),
+      );
+      expect(unprotected.deleteProtection).toEqual(false);
+      const unprotectedVolume = yield* volumes.getVolume({ id: updated.id });
+      expect(unprotectedVolume.volume.protection.delete).toEqual(false);
+
+      // Delete protection turned on outside the stack refuses the destroy too:
+      // the provider never lifts it. Turn it off the same way, then destroy.
+      const setProtection = (enabled: boolean) =>
+        volumeActions.changeVolumeProtection({ id: updated.id, delete: enabled }).pipe(
+          Effect.andThen(
+            volumes.getVolume({ id: updated.id }).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("1 second"),
+                until: (response) => response.volume.protection.delete === enabled,
+                times: 30,
+              }),
+            ),
+          ),
+        );
+      yield* setProtection(true);
+      yield* expectDeleteRefused(stack, {
+        logicalId: "Data",
+        tag: "Hetzner.VolumeDeleteProtected",
+      });
+      yield* setProtection(false);
 
       yield* stack.destroy();
 

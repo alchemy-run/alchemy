@@ -6,6 +6,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 export class S3VersionedMultipartFunction extends Lambda.Function<S3VersionedMultipartFunction>()(
   "S3VersionedMultipartFunction",
@@ -35,6 +36,7 @@ export default S3VersionedMultipartFunction.make(
         props,
       ),
       ListParts: yield* S3.Bucket("VersionedMultipartListPartsBucket", props),
+      GetPart: yield* S3.Bucket("VersionedMultipartGetPartBucket", props),
       ListMultipartUploads: yield* S3.Bucket("VersionedMultipartListUploadsBucket", props),
       CompleteMultipartUpload: yield* S3.Bucket("VersionedMultipartCompleteBucket", props),
       AbortMultipartUpload: yield* S3.Bucket("VersionedMultipartAbortBucket", props),
@@ -44,6 +46,7 @@ export default S3VersionedMultipartFunction.make(
     const copy = yield* S3.UploadPartCopy(buckets.UploadPartCopy);
     yield* S3.GetObject(buckets.UploadPartCopySource);
     const parts = yield* S3.ListParts(buckets.ListParts);
+    const part = yield* S3.GetPart(buckets.GetPart);
     const uploads = yield* S3.ListMultipartUploads(buckets.ListMultipartUploads);
     const complete = yield* S3.CompleteMultipartUpload(buckets.CompleteMultipartUpload);
     const abort = yield* S3.AbortMultipartUpload(buckets.AbortMultipartUpload);
@@ -151,6 +154,31 @@ export default S3VersionedMultipartFunction.make(
               ),
             );
           }
+          case "/part": {
+            const input = yield* Schema.decodeUnknownEffect(
+              Schema.Struct({
+                ...uploadRequest.fields,
+                PartNumber: Schema.Number,
+                Range: Schema.optional(Schema.String),
+              }),
+            )(body);
+            return yield* part(input).pipe(
+              Effect.flatMap((result) =>
+                Effect.gen(function* () {
+                  return yield* HttpServerResponse.json({
+                    Body: yield* Stream.mkString(Stream.decodeText(result.Body!)),
+                    ETag: result.ETag,
+                    ContentLength: result.ContentLength,
+                    ContentRange: result.ContentRange,
+                    MultipartUploadStatus: result.MultipartUploadStatus,
+                  });
+                }),
+              ),
+              Effect.catchTag(["NoSuchUpload", "NoSuchPart"], (error) =>
+                HttpServerResponse.json({ tag: error._tag }, { status: 404 }),
+              ),
+            );
+          }
           case "/uploads": {
             const input = yield* Schema.decodeUnknownEffect(
               Schema.Struct({
@@ -208,6 +236,7 @@ export default S3VersionedMultipartFunction.make(
         S3.UploadPartCopyHttp,
         S3.GetObjectHttp,
         S3.ListPartsHttp,
+        S3.GetPartHttp,
         S3.ListMultipartUploadsHttp,
         S3.CompleteMultipartUploadHttp,
         S3.AbortMultipartUploadHttp,

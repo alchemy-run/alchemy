@@ -1,8 +1,11 @@
-import { expect, it } from "@alchemy.run/test";
+import { assert, expect, it } from "@alchemy.run/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -11,8 +14,80 @@ import {
   type CredentialDemand,
   type CredentialsRequired,
   demandCredentials,
+  failCredentialsRequired,
 } from "@/Auth/Demand.ts";
 import { ProfileStore, ProfileStoreLive } from "@/Auth/Profile.ts";
+import { CredentialsUnavailable } from "@/Auth/Resolve.ts";
+
+it.effect(
+  "leaves all failures intact when no credentials are missing",
+  () =>
+    Effect.gen(function* () {
+      const cause = Cause.combine(Cause.fail("read failed"), Cause.fail("replace failed"));
+      const exit = yield* Effect.failCause(cause).pipe(
+        failCredentialsRequired("Website"),
+        Effect.exit,
+      );
+      assert(Exit.isFailure(exit));
+      expect(
+        exit.cause.reasons.map((reason) => Cause.isFailReason(reason) && reason.error),
+      ).toEqual(["read failed", "replace failed"]);
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "translates credential failures and defects without discarding sibling reasons or their annotations",
+  () =>
+    Effect.gen(function* () {
+      const operation = Context.Service<string>("operation");
+      const unavailable = (provider: string) =>
+        CredentialsUnavailable.make({ provider, message: `Missing ${provider} credentials` });
+      const otherFailure = new Error("other failure");
+      const cause = Cause.fromReasons<Error>([
+        Cause.makeFailReason(otherFailure),
+        Cause.makeFailReason(unavailable("AWS")).annotate(Context.make(operation, "read")),
+        Cause.makeDieReason(unavailable("GCP")).annotate(Context.make(operation, "replace")),
+        Cause.makeDieReason("other defect"),
+        Cause.makeInterruptReason(42),
+      ]);
+
+      const exit = yield* Effect.failCause(cause).pipe(
+        failCredentialsRequired("Website"),
+        Effect.exit,
+      );
+      assert(Exit.isFailure(exit));
+      const reasons = exit.cause.reasons;
+      expect(reasons.map((reason) => reason._tag)).toEqual([
+        "Fail",
+        "Fail",
+        "Fail",
+        "Die",
+        "Interrupt",
+      ]);
+      for (const [index, provider] of [
+        [1, "AWS"],
+        [2, "GCP"],
+      ] as const) {
+        expect(reasons[index]).toMatchObject({
+          error: {
+            _tag: "CredentialsRequired",
+            provider,
+            resources: ["Website"],
+            reason: "runs against the real cloud",
+            message: `Missing ${provider} credentials`,
+          },
+        });
+      }
+      expect(
+        reasons.map((reason) => Context.getOrUndefined(Cause.reasonAnnotations(reason), operation)),
+      ).toEqual([undefined, "read", "replace", undefined, undefined]);
+      expect(reasons[0]).toMatchObject({ error: otherFailure });
+      expect(reasons[3]).toMatchObject({ defect: "other defect" });
+      expect(reasons[4]).toMatchObject({ fiberId: 42 });
+    }),
+  { tags: ["unit", "local"] },
+);
 
 const PROBE = "DemandProbe";
 

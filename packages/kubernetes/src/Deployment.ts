@@ -1,17 +1,20 @@
 import type { BuildCacheOptions } from "@alchemy.run/docker/BuildCache";
+import {
+  type ContainerRuntime,
+  resolveContainerRuntime,
+} from "@alchemy.run/docker/ContainerRuntime";
 import type { DockerfileBuildOptions } from "@alchemy.run/docker/ImageSource";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost as ServerHostService,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost as ServerHostService } from "alchemy/Runtime/ServerHost";
+import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
@@ -38,12 +41,12 @@ import { toConnection, type ClusterLike, type Connection } from "./Connection.ts
 import { makeConnectionRegistry } from "./internal/registry.ts";
 import {
   collectBindingEnv,
-  containerEnvValue,
+  ENV_SECRET_DIGEST,
+  workloadEnv,
   connectionIdentity,
   connectionOfOutput,
   deepMerge,
   imagePlatformOf,
-  makeServerBootstrap,
   resolveWorkloadImage,
   tryConnectionOf,
   workloadImageHash,
@@ -126,7 +129,12 @@ export interface DeploymentPropsBase extends PlatformProps {
     limits?: { cpu?: string; memory?: string };
   };
   /**
-   * Additional environment variables for the container.
+   * Additional environment variables for the container. A `Redacted` value
+   * (or one holding a `Redacted`) is kept in the Deployment's own Secret,
+   * `<name>-env`, and read through `secretKeyRef`, so the pod template never
+   * holds it; a changed secret rolls the pods. `{ valueFrom: { ... } }`
+   * passes through as a Kubernetes `EnvVarSource`, to read a Secret,
+   * ConfigMap or field of your own.
    */
   env?: Record<string, any>;
   /**
@@ -178,10 +186,16 @@ export interface BundledDeploymentProps extends DeploymentPropsBase {
   main: string;
   /**
    * Environment image used as the generated Dockerfile's `FROM`; must be
-   * able to run the bun runtime.
-   * @default "oven/bun:1"
+   * able to run the {@link runtime}.
+   * @default the {@link runtime}'s base image (`node:26-slim`)
    */
   image?: string;
+  /**
+   * Runtime the program runs on: `node` or `bun`, optionally with the
+   * version the base image is tagged with (`"node24"`, `"bun1.3.13"`).
+   * @default "node" (`node:26-slim`)
+   */
+  runtime?: ContainerRuntime;
   /** Named export to load from `main`. @default "default" */
   handler?: string;
   /** Bundler configuration for the entrypoint, and the image build's layer `cache`. */
@@ -291,7 +305,12 @@ export interface DeploymentRuntimeContext extends HostRuntimeContext {
  * generated pod-identity role. On `GCP.Container.Cluster` targets it
  * accepts the `{ env, iam }` contract of `GCP.Run.Service`: IAM roles are
  * granted to the Kubernetes ServiceAccount's Workload Identity Federation
- * principal.
+ * principal. On `Azure.ContainerService.ManagedCluster` targets it accepts
+ * the `{ env, roleAssignments }` contract of `Azure.ContainerApps.ContainerApp`:
+ * roles are assigned to a managed identity federated with the
+ * ServiceAccount (Microsoft Entra Workload ID), and `main` images go to an
+ * Azure Container Registry built without Docker.
+ *
  * ### Creating a Deployment
  * **Example:** Run an image on a local cluster
  * ```typescript
@@ -398,6 +417,28 @@ export interface DeploymentRuntimeContext extends HostRuntimeContext {
  *       }),
  *     };
  *   }).pipe(Effect.provide(AWS.DynamoDB.PutItemHttp)),
+ * );
+ * ```
+ *
+ * **Example:** Blob binding on AKS (Microsoft Entra Workload ID)
+ * ```typescript
+ * const cluster = yield* Azure.ContainerService.ManagedCluster("Cluster", {
+ *   oidcIssuerEnabled: true,
+ *   workloadIdentityEnabled: true,
+ * });
+ *
+ * const api = yield* Kubernetes.Deployment(
+ *   "Api",
+ *   { cluster, main: import.meta.url, port: 3000 },
+ *   Effect.gen(function* () {
+ *     const notes = yield* Azure.Storage.BlobContainerReadWrite(container);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         yield* notes.put("notes/hello", "hi").pipe(Effect.orDie);
+ *         return HttpServerResponse.text("ok");
+ *       }),
+ *     };
+ *   }).pipe(Effect.provide(Azure.Storage.BlobContainerReadWriteHttp)),
  * );
  * ```
  *
@@ -526,9 +567,19 @@ export const Deployment: Platform<
         : props.cluster;
       return { ...props, cluster };
     }),
-  createRuntimeContext: createHostRuntimeContext("Kubernetes.Deployment") as (
-    id: string,
-  ) => DeploymentRuntimeContext,
+  createRuntimeContext: (id: string): DeploymentRuntimeContext => {
+    const base = createHostRuntimeContext("Kubernetes.Deployment")(id);
+    return {
+      ...base,
+      // A Redacted stays Redacted, so the Deployment keeps it in its Secret.
+      set: (bindingId: string, output: Output.Output) =>
+        Effect.sync(() => {
+          const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
+          base.env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
+          return key;
+        }),
+    } as DeploymentRuntimeContext;
+  },
 });
 
 /**
@@ -664,9 +715,8 @@ export const DeploymentProvider = () =>
               platform: imagePlatformOf(news.architecture, connection),
               port: news.port ?? 3000,
               isExternal: news.isExternal,
-              bootstrap: (adapter.bootstrap?.server ?? makeServerBootstrap)(
-                source.handler ?? "default",
-              ),
+              mode: "server",
+              runtime: yield* resolveContainerRuntime(source.runtime),
             });
             if (hash !== undefined && hash !== output.code.hash) {
               return { action: "update" } as const;
@@ -745,9 +795,8 @@ export const DeploymentProvider = () =>
             platform: imagePlatformOf(news.architecture, connection),
             port,
             isExternal: news.isExternal,
-            bootstrap: (adapter.bootstrap?.server ?? makeServerBootstrap)(
-              source.handler ?? "default",
-            ),
+            mode: "server",
+            runtime: yield* resolveContainerRuntime(source.runtime),
             tags,
             state:
               (output?.registry as Record<string, unknown> | undefined) ??
@@ -770,6 +819,9 @@ export const DeploymentProvider = () =>
             ...news.env,
           };
 
+          // Secrets move into the workload's own Secret, read by reference.
+          const env = yield* workloadEnv({ name: baseName, namespace, labels, env: containerEnv });
+
           const serviceAccountObject: KubernetesObjectDefinition = {
             apiVersion: "v1",
             kind: "ServiceAccount",
@@ -784,7 +836,12 @@ export const DeploymentProvider = () =>
           };
           const podTemplate = deepMerge(
             {
-              metadata: { labels },
+              metadata: {
+                labels: { ...identity?.podLabels, ...labels },
+                ...(env.digest === undefined
+                  ? {}
+                  : { annotations: { [ENV_SECRET_DIGEST]: env.digest } }),
+              },
               spec: {
                 serviceAccountName,
                 ...(news.runtimeClassName ? { runtimeClassName: news.runtimeClassName } : {}),
@@ -795,10 +852,7 @@ export const DeploymentProvider = () =>
                     command: news.command,
                     args: news.args,
                     ports: [{ containerPort: port }],
-                    env: Object.entries(containerEnv).map(([name, value]) => ({
-                      name,
-                      value: containerEnvValue(value),
-                    })),
+                    env: env.entries,
                     resources: news.resources,
                   },
                 ],
@@ -841,7 +895,12 @@ export const DeploymentProvider = () =>
             },
           };
 
-          const desiredObjects = [serviceAccountObject, deploymentObject, serviceObject];
+          const desiredObjects = [
+            serviceAccountObject,
+            ...(env.secret === undefined ? [] : [env.secret as KubernetesObjectDefinition]),
+            deploymentObject,
+            serviceObject,
+          ];
 
           const kubernetesObjects = yield* reconcileObjects({
             transport,

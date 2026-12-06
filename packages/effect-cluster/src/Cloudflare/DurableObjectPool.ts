@@ -1,6 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { Worker as CloudflareWorker } from "@alchemy.run/cloudflare/Workers";
-import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
 import { Self } from "alchemy/Self";
@@ -8,25 +7,27 @@ import type { Stack } from "alchemy/Stack";
 import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import type { Entity } from "../Entity.ts";
 import { registerRouteBinder, routeType } from "../internal/Gateway.ts";
 import type { HostedClass } from "../internal/HostedRuntime.ts";
 import { HOSTED_TYPES, stackDnsLabel } from "../internal/Naming.ts";
+import { writePoolEntry } from "../internal/ObjectPoolEntry.ts";
 import { PoolHost } from "../internal/PoolHostService.ts";
 import { Pool as PoolResource, type PoolEntity } from "../Pool.ts";
 import type { Providers } from "../Providers.ts";
+import { ENTITY_OBJECT_CLASS } from "./internal/Objects.ts";
 import { poolWorker } from "./PoolWorker.ts";
 
 // A Worker that calls a class this pool hosts gets a service binding to
 // the pool's Worker: Workers can't fetch another Worker's workers.dev URL.
-registerRouteBinder((key, worker) =>
+// For an entity it also gets the namespace of its instances' objects, to
+// open WebSockets to them directly.
+registerRouteBinder((key, { host, worker }, objects) =>
   Effect.gen(function* () {
-    if (globalThis.__ALCHEMY_RUNTIME__) return;
+    if (globalThis.__ALCHEMY_RUNTIME__ || host !== "cloudflare") return;
     const caller = Option.getOrUndefined(
       yield* Effect.serviceOption(
         (CloudflareWorker as unknown as { Self: Context.Key<CloudflareWorker, CloudflareWorker> })
@@ -35,7 +36,19 @@ registerRouteBinder((key, worker) =>
     );
     if (caller === undefined) return;
     yield* caller.bind`${key}`({
-      bindings: [{ type: "service", name: key, service: worker as string }],
+      bindings: [
+        { type: "service", name: key, service: worker as string },
+        ...(objects === undefined
+          ? []
+          : [
+              {
+                type: "durable_object_namespace" as const,
+                name: objects,
+                className: ENTITY_OBJECT_CLASS,
+                scriptName: worker as string,
+              },
+            ]),
+      ],
     });
   }),
 );
@@ -52,38 +65,6 @@ export interface DurableObjectPoolOptions {
 export class ExternalProgramOnWorkers extends Data.TaggedError("Cluster.ExternalProgramOnWorkers")<{
   readonly message: string;
 }> {}
-
-/**
- * Write the Worker's entry module: it imports every class the pool hosts
- * and default-exports the pool Worker with them, so the Worker's own
- * bundler bundles them all.
- */
-const writeEntry = Effect.fn(function* (id: string, workerId: string, pool: PoolResource) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const dir = path.resolve(yield* dotAlchemyDirectory, "cluster", yield* stackDnsLabel(id));
-  return Output.mapEffect((entities: PoolEntity[]) =>
-    Effect.gen(function* () {
-      yield* fs.makeDirectory(dir, { recursive: true });
-      const file = path.join(dir, "worker.ts");
-      const source = [
-        `import { poolWorker } from "@alchemy.run/effect-cluster/Cloudflare/PoolWorker";`,
-        ...entities.map(
-          (entity, i) =>
-            `import { ${entity.handler} as e${i} } from ${JSON.stringify(
-              entity.module.startsWith("file:") ? new URL(entity.module).pathname : entity.module,
-            )};`,
-        ),
-        `export default poolWorker(${JSON.stringify(workerId)}, undefined, [${entities
-          .map((entity, i) => `{ name: ${JSON.stringify(entity.name)}, value: e${i} }`)
-          .join(", ")}]);`,
-        "",
-      ].join("\n");
-      yield* fs.writeFileString(file, source);
-      return file;
-    }).pipe(Effect.orDie),
-  )(pool.entities);
-});
 
 /**
  * Run an Effect Cluster on Cloudflare: one Worker that hosts every class
@@ -141,7 +122,12 @@ export const DurableObjectPool = (
         const worker = yield* poolWorker(
           workerId,
           {
-            main: (yield* writeEntry(id, workerId, pool)) as unknown as string,
+            main: (yield* writePoolEntry(
+              "@alchemy.run/effect-cluster/Cloudflare/PoolWorker",
+              id,
+              workerId,
+              pool,
+            )) as unknown as string,
             compatibility: { flags: ["nodejs_compat"] },
             env: {
               // The classes' own environment, which only the deploy knows
@@ -156,7 +142,7 @@ export const DurableObjectPool = (
           [],
         );
         // Callers that are Workers reach the gateway through a service binding.
-        routeType(hosted.name, worker.workerName);
+        routeType(hosted.name, { host: "cloudflare", worker: worker.workerName });
         // What callers need to reach the entity through the gateway.
         yield* resource.bind`Pool`({
           pool: name,

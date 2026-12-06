@@ -228,6 +228,55 @@ test.provider(
   { tags, timeout: 300_000 },
 );
 
+// Two Web Functions bound to each other's URL form a dependency cycle. On a
+// fresh stage each precreates a stub with its endpoint, so the other can
+// bind its URL before either reconciles (#4081).
+test.provider(
+  "two web functions bound to each other's URL deploy on a fresh stage",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { api, web } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const api = yield* AWS.Lambda.WebFunction("CycleApi", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+            // A canary has no stable revision to keep on the stub.
+            canary: { weight: 10 },
+          });
+          const web = yield* AWS.Lambda.WebFunction("CycleWeb", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+          });
+          yield* web.bind`ApiUrl`({ env: { GREETING: api.url } });
+          yield* api.bind`WebUrl`({ env: { GREETING: web.url } });
+          return { api, web };
+        }),
+      );
+
+      // Each serves its peer's URL, the URL it was deployed at.
+      expect(yield* getTextUntil(api.url, (body) => body === `greeting=${web.url}`)).toBe(
+        `greeting=${web.url}`,
+      );
+      expect(yield* getTextUntil(web.url, (body) => body === `greeting=${api.url}`)).toBe(
+        `greeting=${api.url}`,
+      );
+
+      // All traffic is on the real revision; nothing stays on the stub.
+      for (const fn of [api, web]) {
+        expect((yield* getEndpoint(fn.functionName)).revisionWeights).toEqual([
+          { revisionId: fn.revisionId, weight: 100 },
+        ]);
+      }
+
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(api.functionName, api.roleName);
+      yield* expectFunctionDeleted(web.functionName, web.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags, timeout: 300_000 },
+);
+
 /** Sorted so a two-revision split compares regardless of order. */
 const sortedWeights = (weights: readonly { revisionId: string; weight: number }[]) =>
   [...weights].sort((a, b) => a.revisionId.localeCompare(b.revisionId));

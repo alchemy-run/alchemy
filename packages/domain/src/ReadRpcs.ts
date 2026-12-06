@@ -12,6 +12,7 @@ import type * as Event from "./Event.ts";
 import { FilterJson } from "./Filter.ts";
 import * as Key from "./Key.ts";
 import * as Middleware from "./Middleware.ts";
+import * as Query from "./Query.ts";
 import * as Read from "./Read.ts";
 import type * as DomainStream from "./Stream.ts";
 import * as View from "./View.ts";
@@ -24,8 +25,13 @@ import * as View from "./View.ts";
  * @internal
  */
 
-/** What `watch` sends: a state with its cursor. */
-const snapshotSchema = (state: Schema.Top) => Schema.Struct({ state, cursor: Schema.Number });
+/** What a stream's `watch` sends: a state with its cursor. */
+const snapshotSchema = <S extends Schema.Top>(state: S) =>
+  Schema.Struct({ state, cursor: Schema.Number });
+
+/** What a view's `snapshot` and `watch` send: a state with its cursor and the last fact it applied. */
+const viewSnapshotSchema = <S extends Schema.Top>(state: S) =>
+  Schema.Struct({ state, cursor: Schema.Number, position: Schema.NullOr(Read.Position) });
 
 /** Something an Api can expose for reading. */
 export type Readable = View.Any | DomainStream.Any;
@@ -38,8 +44,11 @@ export const nameOf = (entry: Readable | Aggregate.Any) =>
       ? entry.streamName
       : entry.aggregateName;
 
-export const union = (members: ReadonlyArray<Schema.Top>) =>
-  members.length === 0 ? Schema.Never : Schema.Union(members as ReadonlyArray<Schema.Top>);
+/** A union of schemas: of none, a schema nothing satisfies. */
+export const union = <const Members extends ReadonlyArray<Schema.Top>>(
+  members: Members,
+): Schema.Union<Members> =>
+  (members.length === 0 ? Schema.Never : Schema.Union(members)) as Schema.Union<Members>;
 
 /** The events a view emits: its declared events, or the events it applies. */
 export const outputEvents = (view: View.Any): ReadonlyArray<Event.Any> => {
@@ -72,153 +81,231 @@ export interface ReadRpcs {
 /** The read contract an entry's RPCs are built from. */
 export const contractOf = (entry: Readable): Read.AnyContract => entry.definition;
 
+/** How a `list` pages: its order, its size, and the cursor it resumes after. */
+const paging = {
+  order: Schema.optional(Schema.Literals(["asc", "desc"])),
+  take: Schema.optional(Schema.Number),
+  after: Schema.optional(Schema.Number),
+};
+
+/** The RPCs of a stream: `key` is its key's Schema, `entry` its entries' events. */
+const streamRpcs = <
+  const Name extends string,
+  K extends Schema.Top,
+  E extends Schema.Top,
+  const Ms extends Middleware.List,
+  const Rejects extends ReadonlyArray<Schema.Top>,
+>(
+  name: Name,
+  key: K,
+  entry: E,
+  middleware: Ms,
+  rejects: Rejects,
+) => {
+  const error = union(rejects);
+  // A read that takes `atLeast` can also time out waiting for the write.
+  const waitError = union([...rejects, View.ConsistencyTimeout]);
+  const recorded = Schema.Struct({ event: entry, envelope: Aggregate.Envelope });
+  const latest = Schema.NullOr(recorded);
+  return {
+    get: Middleware.apply(
+      Rpc.make(`${name}.peek`, {
+        payload: { key, atLeast: Schema.optional(Query.AtLeastJson) },
+        success: latest,
+        error: waitError,
+      }),
+      middleware,
+    ),
+    watch: Middleware.apply(
+      Rpc.make(`${name}.watch`, {
+        payload: { key },
+        success: snapshotSchema(latest),
+        error,
+        stream: true,
+      }),
+      middleware,
+    ),
+    events: Middleware.apply(
+      Rpc.make(`${name}.events`, {
+        payload: {
+          key,
+          after: Schema.optional(Schema.Number),
+          where: Schema.optional(FilterJson),
+        },
+        success: Schema.Union([Read.CaughtUp, recorded]),
+        error,
+        stream: true,
+      }),
+      middleware,
+    ),
+    list: Middleware.apply(
+      Rpc.make(`${name}.list`, {
+        payload: {
+          key,
+          atLeast: Schema.optional(Query.AtLeastJson),
+          where: Schema.optional(FilterJson),
+          ...paging,
+        },
+        success: Schema.Struct({
+          entries: Schema.Array(recorded),
+          cursor: Schema.NullOr(Schema.Number),
+        }),
+        error: waitError,
+      }),
+      middleware,
+    ),
+  };
+};
+
+/** The RPCs of a view: `key` is its key's Schema, `state` its state's, `event` its emitted events'. */
+const viewRpcs = <
+  const Name extends string,
+  K extends Schema.Top,
+  S extends Schema.Top,
+  E extends Schema.Top,
+  const Ms extends Middleware.List,
+  const Rejects extends ReadonlyArray<Schema.Top>,
+>(
+  name: Name,
+  key: K,
+  stateOf: S,
+  event: E,
+  middleware: Ms,
+  rejects: Rejects,
+) => {
+  const error = union(rejects);
+  // A read that takes `atLeast` can also time out waiting for the write.
+  const waitError = union([...rejects, View.ConsistencyTimeout]);
+  const state = Schema.NullOr(stateOf);
+  const recorded = Schema.Struct({ event, state, envelope: Aggregate.Envelope });
+  return {
+    get: Middleware.apply(
+      Rpc.make(`${name}.get`, {
+        payload: {
+          key,
+          atLeast: Schema.optional(Query.AtLeastJson),
+          where: Schema.optional(FilterJson),
+        },
+        success: state,
+        error: waitError,
+      }),
+      middleware,
+    ),
+    watch: Middleware.apply(
+      Rpc.make(`${name}.watch`, {
+        payload: { key, where: Schema.optional(FilterJson) },
+        success: viewSnapshotSchema(state),
+        error,
+        stream: true,
+      }),
+      middleware,
+    ),
+    events: Middleware.apply(
+      Rpc.make(`${name}.events`, {
+        payload: {
+          key,
+          after: Schema.optional(Schema.Number),
+          where: Schema.optional(FilterJson),
+        },
+        success: Schema.Union([Read.CaughtUp, recorded]),
+        error,
+        stream: true,
+      }),
+      middleware,
+    ),
+    list: Middleware.apply(
+      Rpc.make(`${name}.list`, {
+        payload: {
+          key,
+          atLeast: Schema.optional(Query.AtLeastJson),
+          where: Schema.optional(FilterJson),
+          ...paging,
+        },
+        success: Schema.Struct({
+          entries: Schema.Array(recorded),
+          cursor: Schema.NullOr(Schema.Number),
+        }),
+        error: waitError,
+      }),
+      middleware,
+    ),
+    snapshot: Middleware.apply(
+      Rpc.make(`${name}.snapshot`, {
+        payload: {
+          key,
+          atLeast: Schema.optional(Query.AtLeastJson),
+          where: Schema.optional(FilterJson),
+        },
+        success: viewSnapshotSchema(state),
+        error: waitError,
+      }),
+      middleware,
+    ),
+  };
+};
+
+/** The Schema of a key's ids, as {@link Key.idSchemaOf} gives it. */
+type KeySchema<K> = K extends Aggregate.Any ? K["definition"]["id"] : K;
+
+/** The RPCs of a stream class, with the schemas it declares. */
+export type StreamRpcs<S extends DomainStream.Any> = ReturnType<
+  typeof streamRpcs<
+    S["streamName"],
+    KeySchema<DomainStream.KeyOf<S>>,
+    Schema.Union<S["definition"]["entries"]>,
+    Read.MiddlewareOf<S["definition"]>,
+    Read.RejectsOf<S["definition"]>
+  >
+>;
+
+/**
+ * The RPCs of a view class, with the schemas it declares. The events it
+ * emits come from its sources, so their schema is known by its type only.
+ */
+export type ViewRpcs<V extends View.Any> = ReturnType<
+  typeof viewRpcs<
+    V["viewName"],
+    KeySchema<View.KeyOf<V>>,
+    NonNullable<V["definition"]["state"]> extends infer S extends Schema.Top
+      ? S
+      : typeof Schema.Null,
+    Schema.Codec<View.EventOf<V>, unknown>,
+    Read.MiddlewareOf<V["definition"]>,
+    Read.RejectsOf<V["definition"]>
+  >
+>;
+
+/** The RPCs of a view or stream an Api exposes. */
+export type ReadRpcsOf<E extends Readable> = E extends View.Any
+  ? ViewRpcs<E>
+  : E extends DomainStream.Any
+    ? StreamRpcs<E>
+    : never;
+
 const rpcCache = new WeakMap<object, ReadRpcs>();
 
 /** The RPCs of a view or stream exposed in an Api. */
-export const readRpcs = (entry: Readable): ReadRpcs => {
+export const readRpcs = <E extends Readable>(entry: E): ReadRpcsOf<E> & ReadRpcs => {
   const cached = rpcCache.get(entry);
-  if (cached) return cached;
+  if (cached) return cached as ReadRpcsOf<E> & ReadRpcs;
   const name = nameOf(entry);
   const contract = contractOf(entry);
-  const guard = (rpc: Rpc.Any) => Middleware.apply(rpc, contract.middleware ?? []);
-  const error = union(contract.rejects ?? []);
-  // A read that takes `atLeast` can also time out waiting for the write.
-  const waitError = union([...(contract.rejects ?? []), View.ConsistencyTimeout]);
-  let rpcs: ReadRpcs;
-  if (entry.kind === "Stream") {
-    const def = entry.definition;
-    const key = Key.idSchemaOf(def.key);
-    const recorded = Schema.Struct({ event: union(def.entries), envelope: Aggregate.Envelope });
-    const latest = Schema.NullOr(recorded);
-    rpcs = {
-      get: guard(
-        Rpc.make(`${name}.peek`, {
-          payload: {
-            key,
-            atLeast: Schema.optional(
-              Schema.Struct({ stream: Schema.String, version: Schema.Number }),
-            ),
-          },
-          success: latest,
-          error: waitError,
-        }),
-      ),
-      watch: guard(
-        Rpc.make(`${name}.watch`, {
-          payload: { key },
-          success: snapshotSchema(latest),
-          error,
-          stream: true,
-        }),
-      ),
-      events: guard(
-        Rpc.make(`${name}.events`, {
-          payload: {
-            key,
-            after: Schema.optional(Schema.Number),
-            where: Schema.optional(FilterJson),
-          },
-          success: Schema.Union([Read.CaughtUp, recorded]),
-          error,
-          stream: true,
-        }),
-      ),
-      list: guard(
-        Rpc.make(`${name}.list`, {
-          payload: {
-            key,
-            where: Schema.optional(FilterJson),
-            order: Schema.optional(Schema.Literals(["asc", "desc"])),
-            take: Schema.optional(Schema.Number),
-            after: Schema.optional(Schema.Number),
-          },
-          success: Schema.Struct({
-            entries: Schema.Array(recorded),
-            cursor: Schema.NullOr(Schema.Number),
-          }),
-          error,
-        }),
-      ),
-    };
-  } else {
-    const def = entry.definition;
-    const key = Key.idSchemaOf(def.key);
-    const state = Schema.NullOr(def.state ?? Schema.Null);
-    const recorded = Schema.Struct({
-      event: entry.pipe(outputEvents, union),
-      state,
-      envelope: Aggregate.Envelope,
-    });
-    rpcs = {
-      get: guard(
-        Rpc.make(`${name}.get`, {
-          payload: {
-            key,
-            atLeast: Schema.optional(
-              Schema.Struct({ stream: Schema.String, version: Schema.Number }),
-            ),
-            where: Schema.optional(FilterJson),
-          },
-          success: state,
-          error: waitError,
-        }),
-      ),
-      watch: guard(
-        Rpc.make(`${name}.watch`, {
-          payload: { key, where: Schema.optional(FilterJson) },
-          success: snapshotSchema(state),
-          error,
-          stream: true,
-        }),
-      ),
-      events: guard(
-        Rpc.make(`${name}.events`, {
-          payload: {
-            key,
-            after: Schema.optional(Schema.Number),
-            where: Schema.optional(FilterJson),
-          },
-          success: Schema.Union([Read.CaughtUp, recorded]),
-          error,
-          stream: true,
-        }),
-      ),
-      list: guard(
-        Rpc.make(`${name}.list`, {
-          payload: {
-            key,
-            atLeast: Schema.optional(
-              Schema.Struct({ stream: Schema.String, version: Schema.Number }),
-            ),
-            where: Schema.optional(FilterJson),
-            order: Schema.optional(Schema.Literals(["asc", "desc"])),
-            take: Schema.optional(Schema.Number),
-            after: Schema.optional(Schema.Number),
-          },
-          success: Schema.Struct({
-            entries: Schema.Array(recorded),
-            cursor: Schema.NullOr(Schema.Number),
-          }),
-          error: waitError,
-        }),
-      ),
-      snapshot: guard(
-        Rpc.make(`${name}.snapshot`, {
-          payload: {
-            key,
-            atLeast: Schema.optional(
-              Schema.Struct({ stream: Schema.String, version: Schema.Number }),
-            ),
-            where: Schema.optional(FilterJson),
-          },
-          success: snapshotSchema(state),
-          error: waitError,
-        }),
-      ),
-    };
-  }
+  const key = Key.idSchemaOf(entry.definition.key);
+  const middleware = contract.middleware ?? [];
+  const rejects = contract.rejects ?? [];
+  const rpcs: ReadRpcs =
+    entry.kind === "Stream"
+      ? streamRpcs(name, key, union(entry.definition.entries), middleware, rejects)
+      : viewRpcs(
+          name,
+          key,
+          entry.definition.state ?? Schema.Null,
+          entry.pipe(outputEvents, union),
+          middleware,
+          rejects,
+        );
   rpcCache.set(entry, rpcs);
-  return rpcs;
+  return rpcs as ReadRpcsOf<E> & ReadRpcs;
 };
 
 /** One call an Api serves, as the HTTP, CLI and AI surfaces publish it. */

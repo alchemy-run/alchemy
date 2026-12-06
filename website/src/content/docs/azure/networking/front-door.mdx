@@ -1,0 +1,273 @@
+---
+title: Front Door & CDN
+description: Put Azure Front Door in front of a Web App, a Container App, or a static site — endpoints, origin groups, routes, edge caching, rules, a custom domain, a WAF policy — and fail over between regions with Traffic Manager.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Front Door** is Azure's global CDN and HTTP load balancer. Clients
+connect to the nearest Microsoft edge location. Front Door answers from
+its cache, or forwards the request to your app over Microsoft's network.
+
+A **profile** holds everything. An **endpoint** is the `*.azurefd.net`
+host clients connect to. An **origin group** is a health-probed pool of
+backends, its **origins**. A **route** sends an endpoint's paths to an
+origin group.
+
+<Tree
+  nodes={[
+    {
+      id: "profile", label: "Cdn", type: "Front Door profile · global", icon: "globe", colGap: 4.5,
+      areas: ["endpoint api", "endpoint site"], phoneAreas: ["endpoint endpoint", "api site"],
+    },
+    { id: "endpoint", label: "Web", type: "endpoint · *.azurefd.net", parent: "profile", tone: "accent", icon: "link" },
+    { id: "api", label: "Api", type: "origin group", parent: "profile", icon: "boxes", dashed: true },
+    { id: "apiorigin", label: "Api", type: "Web App origin", parent: "api", icon: "server" },
+    { id: "site", label: "Site", type: "origin group", parent: "profile", icon: "boxes", dashed: true },
+    { id: "siteorigin", label: "Site", type: "static website origin", parent: "site", icon: "hard-drive" },
+  ]}
+  links={[
+    { from: "endpoint", to: "api", label: "/api/*" },
+    { from: "endpoint", to: "site", label: "/*" },
+  ]}
+  caption="One endpoint, two routes. Requests for /api/* go to the Web App, everything else to the static site, which Front Door caches at the edge."
+/>
+
+## Create a profile and an endpoint
+
+```typescript
+// src/edge.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Edge = Effect.gen(function* () {
+  const profile = yield* Azure.Cdn.Profile("Cdn");
+  const endpoint = yield* Azure.Cdn.AfdEndpoint("Web", {
+    profile: profile.profileName,
+  });
+  return { profile, endpoint };
+});
+```
+
+A profile is global. `endpoint.hostName` looks like
+`web-<hash>.z01.azurefd.net`. It serves nothing until a route points it at
+an origin group. Every write to a profile deploys to the edge and takes
+minutes, so the first deploy is slow.
+
+:::note
+Free Trial and Azure for Students subscriptions can't create Front Door
+profiles.
+:::
+
+## Send traffic to your app
+
+Add the app as an origin in an origin group, then route the endpoint to
+the group. App Service routes by host header, so use the Web App's
+`defaultHostName`:
+
+```typescript
+const { profile, endpoint } = yield* Edge;
+const api = yield* Azure.Web.WebApp("Api", { main: "./src/api.ts" });
+
+const origins = yield* Azure.Cdn.AfdOriginGroup("Api", {
+  profile: profile.profileName,
+});
+yield* Azure.Cdn.AfdOrigin("Api", {
+  profile: profile.profileName,
+  originGroup: origins.originGroupName,
+  hostName: api.defaultHostName,
+});
+yield* Azure.Cdn.Route("Api", {
+  profile: profile.profileName,
+  endpoint: endpoint.endpointName,
+  originGroupId: origins.originGroupId,
+  patternsToMatch: ["/api/*"],
+});
+```
+
+A route matches `/*` unless you set `patternsToMatch`. It redirects HTTP
+to HTTPS and doesn't cache.
+
+## Spread load and fail over
+
+Put several origins in one group. Front Door probes each one and sends
+requests to the fastest healthy origin with the lowest `priority`:
+
+```typescript
+const origins = yield* Azure.Cdn.AfdOriginGroup("Api", {
+  profile: profile.profileName,
+  healthProbeSettings: {
+    probePath: "/health",
+    probeProtocol: "Https",
+    probeRequestType: "GET",
+    probeIntervalInSeconds: 30,
+  },
+});
+yield* Azure.Cdn.AfdOrigin("ApiWest", {
+  profile: profile.profileName,
+  originGroup: origins.originGroupName,
+  hostName: west.defaultHostName,
+  priority: 1,
+});
+yield* Azure.Cdn.AfdOrigin("ApiEast", {
+  profile: profile.profileName,
+  originGroup: origins.originGroupName,
+  hostName: east.defaultHostName,
+  priority: 2,
+});
+```
+
+## Cache at the edge
+
+Set `cacheConfiguration` on a route to cache its responses:
+
+```typescript
+yield* Azure.Cdn.Route("Assets", {
+  profile: profile.profileName,
+  endpoint: endpoint.endpointName,
+  originGroupId: site.originGroupId,
+  patternsToMatch: ["/assets/*"],
+  forwardingProtocol: "HttpsOnly",
+  cacheConfiguration: {
+    queryStringCachingBehavior: "IgnoreQueryString",
+    compressionSettings: {
+      isCompressionEnabled: true,
+      contentTypesToCompress: ["text/css", "application/javascript"],
+    },
+  },
+});
+```
+
+Front Door honors the origin's `Cache-Control` headers.
+
+## Rewrite headers and redirect
+
+A **rule set** holds ordered rules, each a list of conditions and
+actions. Attach it to a route:
+
+```typescript
+const rules = yield* Azure.Cdn.RuleSet("Headers", {
+  profile: profile.profileName,
+});
+yield* Azure.Cdn.Rule("FrameOptions", {
+  profile: profile.profileName,
+  ruleSet: rules.ruleSetName,
+  order: 1,
+  actions: [
+    {
+      name: "ModifyResponseHeader",
+      parameters: {
+        typeName: "DeliveryRuleHeaderActionParameters",
+        headerAction: "Overwrite",
+        headerName: "X-Frame-Options",
+        value: "DENY",
+      },
+    },
+  ],
+});
+yield* Azure.Cdn.Route("Default", {
+  profile: profile.profileName,
+  endpoint: endpoint.endpointName,
+  originGroupId: origins.originGroupId,
+  ruleSetIds: [rules.ruleSetId],
+});
+```
+
+## Use your own domain
+
+A custom domain gets a managed certificate once Front Door validates it.
+With the domain in an Azure DNS zone, set `azureDnsZoneId`, publish the
+validation token at `_dnsauth.<name>`, and point the name at the
+endpoint:
+
+```typescript
+const zone = yield* Azure.Dns.Zone("Contoso", { name: "contoso.com" });
+const domain = yield* Azure.Cdn.AfdCustomDomain("Www", {
+  profile: profile.profileName,
+  hostName: "www.contoso.com",
+  azureDnsZoneId: zone.zoneId,
+});
+yield* Azure.Dns.RecordSet("WwwDnsAuth", {
+  zoneName: zone.zoneName,
+  recordType: "TXT",
+  name: "_dnsauth.www",
+  txtRecords: [domain.validationToken.as<string>()],
+});
+yield* Azure.Dns.RecordSet("Www", {
+  zoneName: zone.zoneName,
+  recordType: "CNAME",
+  name: "www",
+  cname: endpoint.hostName,
+});
+yield* Azure.Cdn.Route("Default", {
+  profile: profile.profileName,
+  endpoint: endpoint.endpointName,
+  originGroupId: origins.originGroupId,
+  customDomainIds: [domain.customDomainId],
+});
+```
+
+The deploy doesn't wait for validation, which can take hours. Until it
+finishes, HTTPS on the name fails and Front Door rejects updates to the
+domain.
+
+## Block bad traffic
+
+A Web Application Firewall policy blocks requests at the edge. Attach it
+to an endpoint or domain with a security policy:
+
+```typescript
+const waf = yield* Azure.FrontDoor.WebApplicationFirewallPolicy("Waf");
+yield* Azure.Cdn.SecurityPolicy("Waf", {
+  profile: profile.profileName,
+  wafPolicyId: waf.policyId,
+  associations: [{ domainIds: [endpoint.endpointId], patternsToMatch: ["/*"] }],
+});
+```
+
+A new policy is in `Prevention` mode, so matching rules block requests.
+The policy's `sku` must match the profile's tier, and managed rule sets
+and bot protection need Premium.
+
+## Fail over with DNS
+
+**Traffic Manager** balances at the DNS level instead: it answers
+`<relativeName>.trafficmanager.net` with the healthiest endpoint. Use it
+for non-HTTP traffic, or to fail over between whole regions:
+
+```typescript
+const global = yield* Azure.TrafficManager.Profile("Global", {
+  trafficRoutingMethod: "Priority",
+  monitorConfig: { protocol: "HTTPS", port: 443, path: "/health" },
+});
+yield* Azure.TrafficManager.Endpoint("Primary", {
+  profile: global.profileName,
+  endpointType: "ExternalEndpoints",
+  target: "westus.contoso.com",
+  priority: 1,
+});
+yield* Azure.TrafficManager.Endpoint("Secondary", {
+  profile: global.profileName,
+  endpointType: "ExternalEndpoints",
+  target: "eastus.contoso.com",
+  priority: 2,
+});
+```
+
+Clients connect straight to the endpoint Traffic Manager returns, so it
+adds no hop, but a failover waits for clients' DNS caches to expire
+(`ttl`).
+
+## Websites
+
+The [Azure websites](/azure/frontend/websites) put static assets and
+server routes behind a Front Door profile for you.
+
+## Where next
+
+- [DNS & custom domains](/azure/networking/dns) — the zone the custom
+  domain validates in.
+- [App Service](/azure/compute/app-service) — the Web App behind the
+  routes.
+- [Cdn reference](/providers/azure/cdn) and
+  [TrafficManager reference](/providers/azure/trafficmanager) — every prop.

@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Railway from "@alchemy.run/railway";
+import { serviceLimitsOf } from "@alchemy.run/railway/ServiceLimits";
 import { activeReplicaRegions, serviceRegionPlacement } from "@alchemy.run/railway/ServiceRegion";
 import { withEnvironmentConfigLock } from "@alchemy.run/railway/transient";
 import { expect } from "@alchemy.run/test";
@@ -49,6 +50,7 @@ const readServiceInstance = Query.fn((environmentId: string, serviceId: string) 
     ),
     healthcheckPath: instance.healthcheckPath,
     preDeployCommand: instance.preDeployCommand,
+    startCommand: instance.startCommand,
     numReplicas: instance.numReplicas,
     dockerfilePath: instance.dockerfilePath,
   };
@@ -133,6 +135,7 @@ test.provider(
             port: 80,
             healthcheckPath: "/",
             preDeploy: { command: "echo predeploy" },
+            startCommand: "nginx -g 'daemon off;'",
           });
           return { project, environment, api };
         }),
@@ -170,6 +173,7 @@ test.provider(
             instance.preDeployCommand.length === 1 &&
             instance.preDeployCommand[0] === "echo predeploy"),
       ).toEqual(true);
+      expect(instance.startCommand).toEqual("nginx -g 'daemon off;'");
       // Railway omits numReplicas until you scale; default is one replica.
       expect(instance.numReplicas === null || instance.numReplicas === 1).toEqual(true);
       expect(created.api.healthcheckPath).toEqual("/");
@@ -217,6 +221,7 @@ test.provider(
             name: nextName,
             healthcheckPath: "/",
             preDeploy: { command: null },
+            startCommand: null,
           });
           return { project, environment, api };
         }),
@@ -237,6 +242,10 @@ test.provider(
           (Array.isArray(updatedInstance.preDeployCommand) &&
             updatedInstance.preDeployCommand.length === 0),
       ).toEqual(true);
+      // Railway ignores a `null` start command; the provider sends `""` to clear it.
+      expect(updatedInstance.startCommand == null || updatedInstance.startCommand === "").toEqual(
+        true,
+      );
 
       const fetchedUpdate = yield* readService(updated.api.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.api.serviceId);
@@ -793,6 +802,87 @@ test.provider(
       "live",
     ],
     timeout: 180_000,
+  },
+);
+
+test.provider(
+  "set a service's replica count and resource limits, then change them",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const region = "us-west2";
+      const scaled = (replicas: number, limits: Railway.ServiceLimits) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Scaled", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            region,
+            replicas,
+            limits,
+          });
+          return { api };
+        });
+      const placedConfig = (serviceId: string, environmentId: string, projectId: string) =>
+        readEnvironmentConfig(environmentId, projectId).pipe(
+          Effect.map(({ config }) => ({
+            placement: activeReplicaRegions(serviceRegionPlacement(config, serviceId)),
+            limits: serviceLimitsOf(config, serviceId),
+          })),
+        );
+
+      const first = scaled(2, { cpu: 1, memoryBytes: 1_000_000_000 });
+      const created = yield* stack.deploy(first);
+      expect(created.api.region).toEqual(region);
+      expect(created.api.replicas).toEqual(2);
+      expect(created.api.limits).toEqual({ cpu: 1, memoryBytes: 1_000_000_000 });
+      expect(
+        yield* placedConfig(
+          created.api.serviceId,
+          created.api.environmentId,
+          created.api.projectId,
+        ),
+      ).toEqual({
+        placement: [{ region, replicas: 2 }],
+        limits: { cpu: 1, memoryBytes: 1_000_000_000 },
+      });
+
+      // Deploying the same counts and limits again changes nothing.
+      expect((yield* stack.plan(first)).resources.Scaled?.action).toEqual("noop");
+
+      const updated = yield* stack.deploy(scaled(1, { cpu: 2, memoryBytes: 2_000_000_000 }));
+      expect(updated.api.serviceId).toEqual(created.api.serviceId);
+      expect(updated.api.replicas).toEqual(1);
+      expect(updated.api.limits).toEqual({ cpu: 2, memoryBytes: 2_000_000_000 });
+      expect(
+        yield* placedConfig(
+          updated.api.serviceId,
+          updated.api.environmentId,
+          updated.api.projectId,
+        ),
+      ).toEqual({
+        placement: [{ region, replicas: 1 }],
+        limits: { cpu: 2, memoryBytes: 2_000_000_000 },
+      });
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.api.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 240_000,
   },
 );
 

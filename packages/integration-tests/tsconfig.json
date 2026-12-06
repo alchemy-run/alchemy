@@ -72,7 +72,20 @@
     "test/Cloudflare/Workers/fixtures/ambient-types",
     // Foldkit mode overlays are copied over a clone of the SSR fixture;
     // their imports resolve only inside that clone.
-    "test/Website/fixtures/foldkit-modes"
+    "test/Website/fixtures/foldkit-modes",
+    // Read by vocs's own toolchain (the fixture's tsconfig types it); the
+    // inferred `defineConfig` type is not portable from this composite project.
+    "test/Azure/Website/fixtures/vocs-app/vocs.config.ts",
+    // Build output the Azure website tests write into their fixtures
+    // (gitignored): bundled third-party code, not this project's sources.
+    "test/Azure/Website/fixtures/*/dist",
+    // Copied over a clone of the Effect UI fixture; its imports resolve only
+    // inside that clone.
+    "test/Cloudflare/Website/effect-ui-env",
+    "test/Cloudflare/Website/effect-ui-worker",
+    // Written against a released alchemy, which the roll-forward test
+    // installs into its own project; this workspace no longer has its API.
+    "test/Cloudflare/Domain/fixtures/scheduled-upgrade/released"
   ],
   "compilerOptions": {
     "composite": true,
@@ -90,6 +103,7 @@
   },
   "references": [
     { "path": "../alchemy/tsconfig.json" },
+    { "path": "../1password/tsconfig.json" },
     { "path": "../sql/tsconfig.json" },
     { "path": "../redis/tsconfig.json" },
     { "path": "../docker/tsconfig.json" },
@@ -97,12 +111,15 @@
     { "path": "../domain/tsconfig.json" },
     { "path": "../aws/tsconfig.json" },
     { "path": "../gcp/tsconfig.json" },
+    { "path": "../azure/tsconfig.json" },
     { "path": "../alchemy-test/tsconfig.json" },
     { "path": "../git/tsconfig.json" },
     { "path": "../acme/tsconfig.json" },
     { "path": "../drizzle/tsconfig.json" },
     { "path": "../axiom/tsconfig.json" },
+    { "path": "../convex/tsconfig.json" },
     { "path": "../rivet/tsconfig.json" },
+    { "path": "../workerd/tsconfig.json" },
     {
       "path": "../effect-cluster/tsconfig.json"
     },
@@ -111,12 +128,14 @@
     { "path": "../daytona/tsconfig.json" },
     { "path": "../archil/tsconfig.json" },
     { "path": "../boat/tsconfig.json" },
+    { "path": "../pi/tsconfig.json" },
     { "path": "../modal/tsconfig.json" },
     { "path": "../planetscale/tsconfig.json" },
     { "path": "../neon/tsconfig.json" },
     { "path": "../prisma/tsconfig.json" },
     { "path": "../hetzner/tsconfig.json" },
     { "path": "../digitalocean/tsconfig.json" },
+    { "path": "../infisical/tsconfig.json" },
     { "path": "../railway/tsconfig.json" },
     { "path": "../fly/tsconfig.json" },
     { "path": "../github/tsconfig.json" },
