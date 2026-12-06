@@ -133,6 +133,52 @@ test.provider(
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
 );
 
+test.provider(
+  "updating labels does not roll a new revision when template uses omitted protobuf defaults",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployStep = (step: string, serviceId?: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* GCP.Run.Service("Defaults", {
+              ...(serviceId ? { serviceId } : {}),
+              location: "us-central1",
+              labels: { step },
+              template: {
+                scaling: { minInstanceCount: 0, maxInstanceCount: 2 },
+                containers: [
+                  {
+                    image: HELLO_IMAGE,
+                    resources: {
+                      limits: { cpu: "1", memory: "512Mi" },
+                      cpuIdle: false,
+                      startupCpuBoost: false,
+                    },
+                  },
+                ],
+              },
+            });
+          }),
+        );
+
+      const created = yield* deployStep("one");
+      const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(first.latestCreatedRevision).toEqual(expect.any(String));
+
+      yield* deployStep("two", created.serviceId);
+      const second = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(second.labels?.step).toEqual("two");
+      expect(second.latestCreatedRevision).toEqual(first.latestCreatedRevision);
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(created.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+);
+
 class ServiceNotReady extends Data.TaggedError("ServiceNotReady")<{
   status: number;
 }> {}
