@@ -4,6 +4,7 @@ import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { plainJson } from "../internal/Observe.ts";
@@ -18,6 +19,13 @@ import {
 } from "./common.ts";
 import type { LoadBalancer, LoadBalancerArn } from "./LoadBalancer.ts";
 import type { TargetGroup, TargetGroupArn } from "./TargetGroup.ts";
+
+/** Retry a read of a listener created moments ago, which ELB may not show yet. */
+const whileListenerNotVisible = {
+  while: (error: { readonly _tag: string }) => error._tag === "ListenerNotFoundException",
+  schedule: Schedule.exponential("250 millis"),
+  times: 8,
+};
 
 export type ListenerArn =
   `arn:${Partition}:elasticloadbalancing:${RegionID}:${AccountID}:listener/${string}`;
@@ -512,13 +520,17 @@ export const ListenerProvider = () =>
       // The create/modify reply omits defaults AWS applies (an HTTPS
       // listener's `MutualAuthentication: { Mode: "off" }`), so save the
       // listener as `read` describes it.
+      // A listener created moments ago can still read as not found.
       listener =
-        (yield* elbv2.describeListeners({ ListenerArns: [listenerArn] })).Listeners?.[0] ??
-        listener;
+        (yield* elbv2
+          .describeListeners({ ListenerArns: [listenerArn] })
+          .pipe(Effect.retry(whileListenerNotVisible))).Listeners?.[0] ?? listener;
 
       // Sync attributes — diff the observed values of the declared keys
       // against desired and apply only the delta.
-      let attributes = yield* readListenerAttributes(listenerArn, news.attributes);
+      let attributes = yield* readListenerAttributes(listenerArn, news.attributes).pipe(
+        Effect.retry(whileListenerNotVisible),
+      );
       const attributeChanges = attributeDelta(news.attributes, attributes);
       if (attributeChanges.length > 0) {
         const modified = yield* elbv2.modifyListenerAttributes({

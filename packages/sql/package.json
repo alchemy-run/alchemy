@@ -53,6 +53,8 @@
     "build:package": "node scripts/build.ts"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@effect/sql-d1": "catalog:",
     "@effect/sql-libsql": "catalog:",
     "@effect/sql-mysql2": "catalog:",
     "@effect/sql-pg": "catalog:",
@@ -67,6 +69,8 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@cloudflare/workers-types": "catalog:cloudflare-peer",
+    "@effect/sql-d1": "catalog:",
     "@effect/sql-libsql": "catalog:",
     "@effect/sql-mysql2": "catalog:",
     "@effect/sql-pg": "catalog:",
@@ -78,6 +82,12 @@
     "tedious": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@cloudflare/workers-types": {
+      "optional": true
+    },
+    "@effect/sql-d1": {
+      "optional": true
+    },
     "@effect/sql-libsql": {
       "optional": true
     },
