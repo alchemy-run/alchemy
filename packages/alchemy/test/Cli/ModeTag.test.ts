@@ -1,4 +1,4 @@
-import { describe, expect, test } from "alchemy-test";
+import { describe, expect, test } from "@alchemy.run/test";
 import { PlanTree } from "@/Cli/components/view/PlanView.tsx";
 import { formatPlanLines } from "@/Cli/LoggingCli.ts";
 /**
@@ -115,6 +115,7 @@ const makePlan = (options: {
     actionDeletions: {},
     output: undefined,
     cycleMembers: new Set<string>(),
+    cycles: new Map(),
     defaultMode: options.defaultMode,
   }) as unknown as Plan;
 
@@ -175,10 +176,10 @@ describe("compact plan output", { tags: ["unit", "local"] }, () => {
     );
 
     store.emit({
-      _tag: "apply.resource.status",
+      type: "apply.resource.status",
       fqn: "codex/toolchain",
       id: "toolchain",
-      type: "Test.Resource",
+      resourceType: "Test.Resource",
       status: "updating",
     });
 

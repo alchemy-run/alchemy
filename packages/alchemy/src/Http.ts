@@ -1,33 +1,29 @@
-import * as Cause from "effect/Cause";
+/**
+ * HTTP runtime bridges and platform services for Effect's HTTP APIs.
+ */
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as ErrorReporter from "effect/ErrorReporter";
+import * as FileSystem from "effect/FileSystem";
+import * as Etag from "effect/http/Etag";
 import type { HttpBodyError } from "effect/http/HttpBody";
-import { causeResponse, type HttpServerError } from "effect/http/HttpServerError";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import type { HttpServerError } from "effect/http/HttpServerError";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
-import { ManagedHttpShutdown } from "./Runtime/Bootstrap/ManagedHttpShutdown.ts";
+import {
+  type HttpEffect,
+  isScopeEjected,
+  safeHttpEffect,
+  serveAsRequestRoot,
+} from "./HttpEffect.ts";
+import { ManagedHttpShutdown } from "./Runtime/ManagedHttpShutdown.ts";
 
-export type HttpEffect<Req = never> = Effect.Effect<
-  HttpServerResponse.HttpServerResponse,
-  HttpServerError | HttpBodyError,
-  HttpServerRequest | Scope.Scope | Req
->;
-
-/**
- * `effect`'s HttpEffect brands a request scope as "ejected" when ownership
- * is transferred to a consumer that outlives the handler's return — a
- * streaming response body, a WebSocket upgrade, an RPC stream. Bridges check
- * this before their close-on-return path: an ejected scope is closed by its
- * new owner when it finishes, not by the bridge.
- */
-const scopeEjected = Symbol.for("effect/http/HttpEffect/scopeEjected");
-
-export const isScopeEjected = (scope: Scope.Scope) => scopeEjected in scope;
+export { type HttpEffect, isScopeEjected, safeHttpEffect, serveAsRequestRoot };
 
 export const serve = <Req = never>(
   handler: Effect.Effect<
@@ -65,58 +61,6 @@ export class HttpServer extends Context.Service<
     ) => Effect.Effect<void, never, Exclude<Req, HttpServerRequest> | Scope.Scope>;
   }
 >()("HttpServer") {}
-
-export const safeHttpEffect = <Req = never>(
-  handler: HttpEffect<Req> | Effect.Effect<HttpEffect<Req>>,
-): Effect.Effect<
-  HttpServerResponse.HttpServerResponse,
-  never,
-  Req | HttpServerRequest | Scope.Scope
-> =>
-  Effect.catchCause(
-    handler.pipe(
-      // @ts-expect-error
-      Effect.flatMap((response) =>
-        HttpServerResponse.isHttpServerResponse(response) ? Effect.succeed(response) : response,
-      ),
-    ) as any as HttpEffect<Req>,
-    (cause) =>
-      // `causeResponse` is effect's native failure boundary: Respondable
-      // failures keep their intended response (e.g. RouteNotFound -> 404),
-      // client aborts map to 499, and everything else becomes an empty 500 —
-      // the cause is never echoed to the network, as it can contain sensitive
-      // data (prompt contents, API keys baked into error messages, internal
-      // file paths).
-      causeResponse(cause).pipe(
-        Effect.flatMap(([response, reportableCause]) =>
-          Effect.withFiber((fiber) =>
-            fiber.getRef(ErrorReporter.CurrentErrorReporters).size > 0
-              ? ErrorReporter.report(reportableCause)
-              : logUnreportedCause(reportableCause),
-          ).pipe(Effect.as(response)),
-        ),
-      ),
-  );
-
-/**
- * No `ErrorReporter` is registered by default, so without a fallback a defect
- * in a deployed Function/Worker would produce a bare 500 and vanish without a
- * trace. Log the cause server-side so operators can debug, applying the same
- * filtering `ErrorReporter.make` reporters do: interrupts (client aborts) and
- * `ErrorReporter.ignore`-annotated values (Respondable errors like
- * RouteNotFound, and the response `causeResponse` appends) are not failures
- * and are skipped.
- */
-const logUnreportedCause = (cause: Cause.Cause<unknown>) => {
-  const failures = cause.reasons.filter(
-    (reason) =>
-      reason._tag !== "Interrupt" &&
-      !ErrorReporter.isIgnored(reason._tag === "Fail" ? reason.error : reason.defect),
-  );
-  return failures.length === 0
-    ? Effect.void
-    : Effect.logError("HTTP handler failed", Cause.fromReasons(failures));
-};
 
 export const resolvePort = (options: { port?: number } | undefined) =>
   options?.port !== undefined
@@ -165,6 +109,11 @@ export interface NodeHttpServerOptions {
    * @default "0.0.0.0"
    */
   hostname?: string;
+  /**
+   * Port the Node HTTP server binds when the handler is served without an
+   * explicit port. Omit to read `PORT` (default `3000`).
+   */
+  port?: number;
 }
 
 export const NodeHttpServer = (serverOptions?: NodeHttpServerOptions) =>
@@ -178,7 +127,7 @@ export const NodeHttpServer = (serverOptions?: NodeHttpServerOptions) =>
       return {
         serve: (handler, options) =>
           Effect.gen(function* () {
-            const port = yield* resolvePort(options);
+            const port = yield* resolvePort({ port: options?.port ?? serverOptions?.port });
             const shutdown = yield* Effect.serviceOption(ManagedHttpShutdown);
             const managed = Option.getOrUndefined(shutdown);
             if (managed?.isStopping()) return yield* Effect.interrupt;
@@ -217,3 +166,37 @@ export const NodeHttpServer = (serverOptions?: NodeHttpServerOptions) =>
       };
     }),
   );
+
+const HttpPlatformStub: Layer.Layer<HttpPlatform.HttpPlatform> = Layer.succeed(
+  HttpPlatform.HttpPlatform,
+  {
+    platform: "web",
+    // Advertises no algorithms, so the compression middleware never engages
+    // and compressResponse is never called.
+    compression: {
+      algorithms: new Set<HttpPlatform.CompressionAlgorithm>(),
+      compressResponse: (response) => Effect.succeed(response),
+    },
+    fileResponse: () => Effect.die("HttpPlatform.fileResponse not supported"),
+    fileWebResponse: () => Effect.die("HttpPlatform.fileWebResponse not supported"),
+  },
+);
+
+/**
+ * The `HttpPlatform`, `Etag`, `Path`, and no-op `FileSystem` services `HttpApiBuilder.layer`
+ * wants, for runtimes without a filesystem: Workers, Lambda. File responses
+ * die, compression never engages.
+ *
+ * Provide it to `HttpApiBuilder.layer(api)` in a Worker or a Lambda:
+ *
+ * ```typescript
+ * HttpApiBuilder.layer(Api).pipe(
+ *   Layer.provide(handlers),
+ *   Layer.provide(Http.Platform),
+ *   HttpRouter.toHttpEffect,
+ * )
+ * ```
+ */
+export const Platform: Layer.Layer<
+  Etag.Generator | HttpPlatform.HttpPlatform | Path.Path | FileSystem.FileSystem
+> = Layer.mergeAll(Etag.layer, HttpPlatformStub, Path.layer, FileSystem.layerNoop({}));

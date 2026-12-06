@@ -4,17 +4,59 @@
  * so that we can bake in the initial registry state and export one
  * makeExternalDurableObject() per Durable Object class.
  */
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
 import {
+  HEADER_REGISTRY_UPDATE_SECRET,
   resolvedTargetKey,
   type ResolvedTarget,
   type ResolvedTargetMap,
+  type StorageTarget,
   type Subscriber,
 } from "./RegistryTypes.shared.ts";
 
 interface Env {
   REGISTRY_DEBUG_PORT: Env.WorkerdDebugPortConnector;
+  /** Per-instance credential required on registry pushes. */
+  REGISTRY_UPDATE_SECRET: ArrayBuffer;
+  /** This runtime's id as a storage owner candidate. */
+  REGISTRY_OWNER_ID: string;
 }
+
+/**
+ * Receives registry pushes from the owning process (Miniflare's
+ * `dev-registry-proxy.worker.ts` default export). The credential is verified
+ * before the body is parsed; updates are only accepted on the loopback host's
+ * root path and never from a browser (`Origin`).
+ */
+export default {
+  async fetch(request, env) {
+    const supplied = new TextEncoder().encode(
+      request.headers.get(HEADER_REGISTRY_UPDATE_SECRET) ?? "",
+    );
+    const expected = env.REGISTRY_UPDATE_SECRET;
+    if (
+      expected === undefined ||
+      supplied.byteLength !== expected.byteLength ||
+      !crypto.subtle.timingSafeEqual(supplied, expected)
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const url = new URL(request.url);
+    if (
+      url.pathname !== "/" ||
+      url.hostname !== "127.0.0.1" ||
+      !/^127\.0\.0\.1(?::\d+)?$/.test(request.headers.get("Host") ?? "") ||
+      request.headers.has("Origin")
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (request.method !== "POST") {
+      return new Response("Not Found", { status: 404 });
+    }
+    Target.set(await request.json<ResolvedTargetMap>());
+    return new Response("ok");
+  },
+} satisfies ExportedHandler<Env>;
 
 declare namespace Env {
   /**
@@ -26,6 +68,11 @@ declare namespace Env {
    */
   interface WorkerdDebugPortConnector {
     connect(address: string): WorkerdDebugPortClient;
+    /**
+     * This workerd process's own debug port, without a TCP connection back
+     * to ourselves (workerd#7005). Absent on older workerd builds.
+     */
+    current?(): WorkerdDebugPortClient;
   }
 
   /**
@@ -56,7 +103,7 @@ export namespace Target {
 
   /**
    * Constructs a cached target resolver for a subscriber.
-   * This reuses the same fetcher if the debug port address hasn't changed.
+   * This reuses the same fetcher while the target's debug port address and workerd instance are unchanged.
    * The `toFetcher` function should use the debug port binding to create a fetcher for the target service.
    */
   export function makeResolver<T extends Subscriber>(
@@ -66,19 +113,26 @@ export namespace Target {
     const key = resolvedTargetKey(subscriber);
     let fetcher: Fetcher | undefined;
     let debugPortAddress: string | undefined;
+    let instanceId: string | undefined;
     return {
       resolve: () => {
         const target = value[key] as ResolvedTarget<T> | undefined;
         if (!target) {
           fetcher = undefined;
           debugPortAddress = undefined;
+          instanceId = undefined;
           return undefined;
         }
-        if (fetcher && debugPortAddress === target.debugPortAddress) {
+        if (
+          fetcher &&
+          debugPortAddress === target.debugPortAddress &&
+          instanceId === target.instanceId
+        ) {
           return fetcher;
         }
         fetcher = toFetcher(target);
         debugPortAddress = target.debugPortAddress;
+        instanceId = target.instanceId;
         return fetcher;
       },
     };
@@ -235,6 +289,30 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
     return fetcher.fetch(request);
   }
 
+  /**
+   * Forwards an inbound TCP connection to the remote worker's `connect()`
+   * handler: opens a socket to the same address over the debug port and
+   * pipes bytes both ways until either side closes.
+   */
+  async connect(socket: Socket): Promise<void> {
+    const fetcher = this.rpcTarget.resolve();
+    if (!fetcher) {
+      await socket.close();
+      throw new Error(this.notFoundMessage());
+    }
+    const { localAddress } = await socket.opened;
+    const upstream = fetcher.connect(localAddress ?? "localhost:0", { allowHalfOpen: true });
+    try {
+      await upstream.opened;
+      await Promise.all([
+        socket.readable.pipeTo(upstream.writable),
+        upstream.readable.pipeTo(socket.writable),
+      ]);
+    } finally {
+      await Promise.allSettled([socket.close(), upstream.close()]);
+    }
+  }
+
   // Separate connection for scheduled: the debug port's EventDispatcher
   // doesn't support runScheduled/runAlarm/queue, so we forward via HTTP.
   async scheduled(controller: ScheduledController) {
@@ -249,7 +327,9 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
     if (controller.scheduledTime) {
       params.set("time", String(controller.scheduledTime));
     }
-    const response = await fetcher.fetch(`http://localhost/cdn-cgi/handler/scheduled?${params}`);
+    const response = await fetcher.fetch(
+      `http://localhost/cdn-cgi/handler/scheduled?${params.toString()}`,
+    );
     if (!response.ok) {
       const body = await response.text();
       throw new Error(`Scheduled handler returned HTTP ${response.status}: ${body}`);
@@ -339,16 +419,16 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
   private static SERIALIZED_DATE = "___serialized_date___";
   private static SERIALIZED_BIGINT = "___serialized_bigint___";
 
-  private static tailEventsReplacer(_: string, value: any) {
+  private static tailEventsReplacer = (_: string, value: any) => {
     if (value instanceof Date) {
       return { [ExternalService.SERIALIZED_DATE]: value.toISOString() };
     } else if (typeof value === "bigint") {
       return { [ExternalService.SERIALIZED_BIGINT]: value.toString() };
     }
     return value;
-  }
+  };
 
-  private static tailEventsReviver(_: string, value: any) {
+  private static tailEventsReviver = (_: string, value: any) => {
     if (value && typeof value === "object") {
       if (ExternalService.SERIALIZED_DATE in value) {
         return new Date(value[ExternalService.SERIALIZED_DATE]);
@@ -357,7 +437,7 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
       }
     }
     return value;
-  }
+  };
 }
 
 /**
@@ -402,5 +482,96 @@ export class ExternalWorkflow extends WorkerEntrypoint<Env, Subscriber.Workflow>
 
   private notFoundMessage() {
     return `Workflow "${this.ctx.props.workflowName}" defined in worker "${this.ctx.props.scriptName}" not found. Make sure the worker is running locally and exports the workflow.`;
+  }
+}
+
+/**
+ * A local RPC target whose members resolve lazily on another target. Used
+ * for RPC properties that return RPC targets (e.g. Stream's `videos`): a
+ * debug-port RPC property cannot itself cross this outer property path, so
+ * the outer hop ends here and its methods are forwarded (Miniflare's
+ * `ExternalRpcTarget`).
+ */
+class ExternalRpcTarget extends RpcTarget {
+  constructor(resolve: () => object) {
+    super();
+    return new Proxy(this, {
+      get(target, prop) {
+        if (Reflect.has(target, prop)) {
+          return Reflect.get(target, prop);
+        }
+        return Reflect.get(resolve(), prop);
+      },
+    });
+  }
+}
+
+/**
+ * Forwards a storage simulator binding (D1, R2, KV, ...) to the runtime that
+ * owns the storage directory, so only one workerd process opens its SQLite
+ * files (Miniflare's shared storage `ExternalServiceProxy` with
+ * `storage: true`). Every runtime, including the owner, routes through here;
+ * the owner reaches itself through the in-process debug port.
+ */
+export class ExternalStorage extends WorkerEntrypoint<Env, StorageTarget> {
+  private storageOwner: Target.Resolver;
+
+  constructor(ctx: ExecutionContext<StorageTarget>, env: Env) {
+    super(ctx, env);
+    const { scope, service, entrypoint, props, rpcProperties } = ctx.props;
+    this.storageOwner = Target.makeResolver(
+      { kind: "storage-owner", scope },
+      (owner: ResolvedTarget<Subscriber.StorageOwner>) => {
+        const debugPort = env.REGISTRY_DEBUG_PORT;
+        const client =
+          owner.ownerId === env.REGISTRY_OWNER_ID && typeof debugPort.current === "function"
+            ? debugPort.current()
+            : debugPort.connect(owner.debugPortAddress);
+        return client.getEntrypoint(service, entrypoint, props);
+      },
+    );
+
+    return new Proxy(this, {
+      get: (_, prop) => {
+        if (Reflect.has(this, prop)) {
+          return Reflect.get(this, prop);
+        }
+        if (typeof prop === "string" && HANDLER_RESERVED_KEYS.has(prop)) {
+          return undefined;
+        }
+        if (typeof prop === "string" && rpcProperties?.includes(prop)) {
+          return new ExternalRpcTarget(() => Reflect.get(this.resolveOwner(), prop) as object);
+        }
+        const fetcher = this.storageOwner.resolve();
+        // Like the Durable Object proxy above: return a function that throws,
+        // since throwing in the trap would crash workerd's property probes.
+        if (!fetcher) {
+          return () => {
+            throw new Error(this.notFoundMessage());
+          };
+        }
+        return Reflect.get(fetcher, prop);
+      },
+    });
+  }
+
+  fetch(request: Request): Promise<Response> | Response {
+    const fetcher = this.storageOwner.resolve();
+    if (!fetcher) {
+      return new Response(this.notFoundMessage(), { status: 503 });
+    }
+    return fetcher.fetch(request);
+  }
+
+  private resolveOwner(): Fetcher {
+    const fetcher = this.storageOwner.resolve();
+    if (!fetcher) {
+      throw new Error(this.notFoundMessage());
+    }
+    return fetcher;
+  }
+
+  private notFoundMessage() {
+    return `No runtime owns the local storage at "${this.ctx.props.scope}". The runtime that owned it stopped; another will take over within a few seconds.`;
   }
 }

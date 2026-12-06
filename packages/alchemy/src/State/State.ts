@@ -1,6 +1,8 @@
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { UserFacingError } from "../UserFacingError.ts";
 import type { ActionState } from "./ActionState.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
 
@@ -16,6 +18,24 @@ export const isActionState = (s: PersistedState | undefined): s is ActionState =
 export const isResourceState = (s: PersistedState | undefined): s is ResourceState =>
   !!s && (s as any).kind !== "task";
 
+const storedInOldForm = new WeakSet<object>();
+
+/**
+ * Marks a row a store read in a form it no longer writes: a secret in
+ * plaintext while encrypting, or sealed while turning encryption off. A store
+ * that holds no stage lock can't safely write it back from a read, since
+ * other stacks and plans read it too; the stage's own deploy commits it
+ * again even when nothing else about it changed.
+ */
+export const markStoredInOldForm = <T>(row: T): T => {
+  if (typeof row === "object" && row !== null) storedInOldForm.add(row);
+  return row;
+};
+
+/** Whether a store marked `row` with {@link markStoredInOldForm}. */
+export const isStoredInOldForm = (row: unknown): boolean =>
+  typeof row === "object" && row !== null && storedInOldForm.has(row);
+
 export class StateStoreError extends Data.TaggedError("StateStoreError")<{
   message: string;
   cause?: Error;
@@ -24,7 +44,42 @@ export class StateStoreError extends Data.TaggedError("StateStoreError")<{
     /** Undefined when the HTTP client failed before receiving a response. */
     status?: number;
   };
-}> {}
+  /** Set when the store must be bootstrapped or upgraded first, as CI never does either. */
+  requires?: { readonly action: "bootstrap" | "upgrade"; readonly command: string };
+}> {
+  readonly [UserFacingError] = true;
+}
+
+/**
+ * How a run may use the state store.
+ *
+ * - `"read-write"`: the default. A store that leases stages takes the stage's
+ *   lease, and may create or upgrade a missing or outdated store.
+ * - `"read-only"`: `alchemy plan`, `alchemy deploy --dry-run`, and a
+ *   non-interactive `alchemy drift` without `--repair`. A store takes no
+ *   lease, never creates a missing store, and fails every write with
+ *   {@link readOnlyStateError}, so the run needs only read access to the store
+ *   and never blocks a concurrent deploy.
+ */
+export type StateAccessMode = "read-write" | "read-only";
+
+/**
+ * The {@link StateAccessMode} of the run. Stores read it when they are built.
+ * A stack build takes it from its `stateAccess` option, or else from the one
+ * provided around it.
+ */
+export const StateAccess = Context.Reference<StateAccessMode>("alchemy/StateAccess", {
+  defaultValue: () => "read-write",
+});
+
+/** Provide around a stack build or a store to make it read-only (see {@link StateAccessMode}). */
+export const ReadOnlyStateAccess = Layer.succeed(StateAccess, "read-only");
+
+/** The error a store fails a write with in a read-only run. */
+export const readOnlyStateError = (label: string, stack: string, stage: string) =>
+  new StateStoreError({
+    message: `the ${label} state store is read-only in this run; refusing to write '${stack}/${stage}'`,
+  });
 
 export class State extends Context.Service<State, Effect.Effect<StateService>>()("alchemy/State") {}
 
@@ -126,4 +181,34 @@ export interface StateService {
     stage: string;
     value: unknown;
   }): Effect.Effect<unknown, StateStoreError, never>;
+  /**
+   * Move stages into this store from the one it replaces, or back with
+   * `rollback`, for stores that replace another. Idempotent: run it again
+   * to finish what a failure or a blocked stage left.
+   */
+  migrate?(
+    request: StateMigrationRequest,
+  ): Effect.Effect<ReadonlyArray<StateMigration>, StateStoreError, never>;
+}
+
+/** Which stages {@link StateService.migrate} moves. */
+export interface StateMigrationRequest {
+  /** Only this stack's stages. */
+  readonly stack?: string;
+  /** Only stages of this name. */
+  readonly stage?: string;
+  /** Move stages back to the store this one replaces. */
+  readonly rollback?: boolean;
+}
+
+/** What {@link StateService.migrate} did with one stage. */
+export interface StateMigration {
+  readonly stack: string;
+  readonly stage: string;
+  /** e.g. `migrated`, `already-migrated`, `rolled-back`, `blocked` or `failed`. */
+  readonly status: string;
+  /** Records moved. */
+  readonly records?: number;
+  /** Why a stage was not moved. */
+  readonly reason?: string;
 }

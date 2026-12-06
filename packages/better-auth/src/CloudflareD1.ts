@@ -1,5 +1,5 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -23,7 +23,7 @@ import type { BetterAuthMigrationError } from "./Errors.ts";
  * ```typescript
  * import { BetterAuth } from "@alchemy.run/better-auth";
  * import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
- * import * as Cloudflare from "alchemy/Cloudflare";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
  *
  * export const AuthDb = Cloudflare.D1.Database("AuthDb");
  *
@@ -65,14 +65,14 @@ import type { BetterAuthMigrationError } from "./Errors.ts";
  * @provides BetterAuth.Database
  * @product D1
  */
-export const CloudflareD1 = (
-  database: Cloudflare.D1.Database | Effect.Effect<Cloudflare.D1.Database, never, any>,
+export const CloudflareD1 = <R = never>(
+  database: Cloudflare.D1.Database | Effect.Effect<Cloudflare.D1.Database, never, R>,
 ) =>
   Layer.effect(
     Database,
     Effect.gen(function* () {
       const db = Effect.isEffect(database)
-        ? yield* database as Effect.Effect<Cloudflare.D1.Database>
+        ? yield* database as Effect.Effect<Cloudflare.D1.Database, never, R>
         : database;
       const client = yield* Cloudflare.D1.QueryDatabase(db);
       const service: DatabaseService = {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "alchemy-test";
+import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpApiError from "effect/http-api/HttpApiError";
@@ -15,6 +15,8 @@ import {
   describeStateStoreFailure,
   makeHttpStateStore,
 } from "@/State/HttpStateStore.ts";
+import { passphraseEncryption } from "@/State/PassphraseEncryption.ts";
+import { stateCodec } from "@/State/StateEncryption.ts";
 
 /**
  * Hermetic tests driven by the production failure modes observed in
@@ -187,6 +189,53 @@ describe("makeHttpStateStore", { tags: ["unit", "local"] }, () => {
     30_000,
   );
 
+  // #1833: a failure behind the auth middleware (a Durable Object call, a
+  // Secrets Store read) used to encode as its `Unauthorized` and surface as an
+  // empty 500. The store now answers a typed StateStoreFailure.
+  it.live(
+    "retries a StateStoreFailure, then names the failed operation",
+    () => {
+      let calls = 0;
+      const stub: FetchStub = async () => {
+        calls++;
+        return json(
+          { _tag: "StateStoreFailure", operation: "getState", reason: "RpcCallError" },
+          500,
+        );
+      };
+      return Effect.gen(function* () {
+        const store = yield* makeStore;
+        const error = yield* store
+          .get({ stack: "s", stage: "dev", fqn: "stack/scope/a" })
+          .pipe(Effect.flip);
+        expect(error.message).toBe(
+          "State store failed to getState (RpcCallError); its logs have the cause.",
+        );
+        expect(error.http).toEqual({ status: 500 });
+        // initial attempt + 5 bounded retries
+        expect(calls).toBe(6);
+      }).pipe(Effect.provide(stubHttpClient(stub)));
+    },
+    30_000,
+  );
+
+  it.live("the credential check retries a StateStoreFailure", () => {
+    let calls = 0;
+    const stub: FetchStub = async () => {
+      calls++;
+      return calls < 3
+        ? json({ _tag: "StateStoreFailure", operation: "listStacks", reason: "RpcCallError" }, 500)
+        : json([]);
+    };
+    return checkHttpStateStoreAuth({ url: "https://state-store.test", authToken: "token" }).pipe(
+      Effect.map((authorized) => {
+        expect(authorized).toBe(true);
+        expect(calls).toBe(3);
+      }),
+      Effect.provide(stubHttpClient(stub)),
+    );
+  });
+
   it.live("maps a no-content 401 to a non-empty, actionable error", () => {
     const stub: FetchStub = async () => new Response(null, { status: 401 });
     return Effect.gen(function* () {
@@ -215,6 +264,86 @@ describe("makeHttpStateStore", { tags: ["unit", "local"] }, () => {
       }).pipe(Effect.provide(stubHttpClient(stub)));
     },
   );
+});
+
+/**
+ * The state API in memory, keyed by request path. A function in `between`
+ * runs once, right after the API answers a read of its path and before the
+ * client sees the answer: another writer's turn.
+ */
+const memoryStateApi = () => {
+  const records = new Map<string, unknown>();
+  const between = new Map<string, () => void>();
+  const stub: FetchStub = async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.method === "PUT") {
+      const value: unknown = await request.json();
+      records.set(path, value);
+      return json(value);
+    }
+    const value = records.get(path) ?? null;
+    const write = between.get(path);
+    between.delete(path);
+    write?.();
+    return json(value);
+  };
+  return { records, between, stub };
+};
+
+describe("makeHttpStateStore with StateEncryption", { tags: ["unit", "local"] }, () => {
+  const scope = { stack: "app", stage: "prod" };
+  const path = "/state/stacks/app/stages/prod/resources/Database";
+  const passphrase = Redacted.make("correct horse battery staple");
+  const atVersion = (version: number) => ({
+    status: "created",
+    attr: { version, password: Redacted.make("hunter2") },
+  });
+  /** The stored JSON of a record, as a store with `options` writes it. */
+  const storedWith = (options: Parameters<typeof passphraseEncryption>[0]) => (value: unknown) =>
+    stateCodec.pipe(
+      Effect.flatMap((codec) => codec.encodeJson(scope, value)),
+      Effect.provide(passphraseEncryption(options)),
+    );
+  const versionOf = (json: unknown) =>
+    stateCodec.pipe(
+      Effect.flatMap((codec) =>
+        codec.decodeJson<ReturnType<typeof atVersion>>(scope, json, "record"),
+      ),
+      Effect.map((value) => value.attr.version),
+      Effect.provide(passphraseEncryption({ passphrase })),
+    );
+
+  for (const { converting, stored, reader } of [
+    {
+      converting: "seals a plaintext secret",
+      stored: storedWith({ passphrase, disable: true }),
+      reader: { passphrase },
+    },
+    {
+      converting: "opens a sealed secret with disable",
+      stored: storedWith({ passphrase }),
+      reader: { passphrase, disable: true },
+    },
+  ]) {
+    // HttpStateStore.ts get: a stale record is written back with an
+    // unconditional set, after the read it decoded.
+    it.effect(`a converting read does not overwrite a newer write (it ${converting})`, () => {
+      const api = memoryStateApi();
+      return Effect.gen(function* () {
+        api.records.set(path, yield* stored(atVersion(1)));
+        const v2 = yield* stored(atVersion(2));
+        // A deploy of the stage writes v2 just after the API answers the
+        // reader with v1.
+        api.between.set(path, () => api.records.set(path, v2));
+
+        const store = yield* makeStore.pipe(Effect.provide(passphraseEncryption(reader)));
+        yield* store.get({ ...scope, fqn: "Database" });
+
+        expect(yield* versionOf(api.records.get(path))).toBe(2);
+      }).pipe(Effect.provide(stubHttpClient(api.stub)));
+    });
+  }
 });
 
 describe("checkHttpStateStoreAuth", { tags: ["unit", "local"] }, () => {

@@ -36,7 +36,10 @@ export class AppNotInstalled extends Data.TaggedError("AppNotInstalled")<{
 export const importPrivateKey = (pem: string) =>
   Effect.try({
     try: () => crypto.createPrivateKey({ key: pem }),
-    catch: (cause) => new CryptoError({ message: `invalid private key: ${cause}` }),
+    catch: (cause) =>
+      new CryptoError({
+        message: `invalid private key: ${cause instanceof Error ? cause.message : String(cause)}`,
+      }),
   });
 
 /** Sign a compact RS256 JWT, used to authenticate as the GitHub App. */
@@ -49,7 +52,10 @@ export const signJwt = (claims: Record<string, unknown>, key: crypto.KeyObject) 
       const signature = crypto.sign("sha256", Buffer.from(input), key);
       return `${input}.${Base64Url.encode(new Uint8Array(signature))}`;
     },
-    catch: (cause) => new CryptoError({ message: `signing failed: ${cause}` }),
+    catch: (cause) =>
+      new CryptoError({
+        message: `signing failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      }),
   });
 
 /**
@@ -112,10 +118,8 @@ export const renderComment = (
   ].join("\n");
 
 /** Render any GitHub operation failure for logs and error responses. */
-export const describe = (error: {
-  readonly _tag: string;
-  readonly message?: string | undefined;
-}) => (error.message ? `${error._tag}: ${error.message}` : error._tag);
+export const describe = (error: { readonly _tag: string; readonly message?: string | undefined }) =>
+  error.message ? `${error._tag}: ${error.message}` : error._tag;
 
 const USER_AGENT = "alchemy-pkg";
 
@@ -181,7 +185,8 @@ const make = Effect.gen(function* () {
         );
         const now = yield* Clock.currentTimeMillis;
         return {
-          value: access.token,
+          value:
+            typeof access.token === "string" ? access.token : Redacted.value<string>(access.token),
           ttl: Duration.subtract(
             Duration.millis(Math.max(0, Date.parse(access.expires_at) - now)),
             TOKEN_MARGIN,

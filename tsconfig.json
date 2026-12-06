@@ -9,6 +9,12 @@
       "path": "./submodules/distilled/packages/core/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/aws4signer/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/s3/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/aws/tsconfig.json"
     },
     {
@@ -21,13 +27,40 @@
       "path": "./submodules/distilled/packages/turso/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/convex/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/daytona/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/archil/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/boat-dev/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/rivet/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/e2b/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/modal/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/axiom/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/azure/tsconfig.json"
     },
     {
       "path": "./submodules/distilled/packages/neon/tsconfig.json"
     },
     {
       "path": "./submodules/distilled/packages/hetzner/tsconfig.json"
+    },
+    {
+      "path": "./submodules/distilled/packages/digitalocean/tsconfig.json"
     },
     {
       "path": "./submodules/distilled/packages/iceberg/tsconfig.json"
@@ -58,22 +91,19 @@
       "path": "./packages/node-utils/tsconfig.json"
     },
     {
-      "path": "./packages/vite-plugin-copy-editor/tsconfig.json"
-    },
-    {
       "path": "./packages/cloudflare-runtime/tsconfig.json"
     },
     {
       "path": "./packages/frontend-frameworks/tsconfig.json"
     },
     {
-      "path": "./packages/floci/tsconfig.json"
-    },
-    {
       "path": "./packages/cloudflare-test-tools/tsconfig.json"
     },
     {
-      "path": "./tsconfig.scripts.json"
+      "path": "./scripts/tsconfig.json"
+    },
+    {
+      "path": "./stacks/tsconfig.json"
     },
     {
       "path": "./packages/alchemy-test/tsconfig.json"
@@ -88,6 +118,138 @@
       "path": "./packages/better-auth/tsconfig.json"
     },
     {
+      "path": "./packages/git/tsconfig.json"
+    },
+    {
+      "path": "./packages/drizzle/tsconfig.json"
+    },
+    {
+      "path": "./packages/acme/tsconfig.json"
+    },
+    {
+      "path": "./packages/axiom/tsconfig.json"
+    },
+    {
+      "path": "./packages/azure/tsconfig.json"
+    },
+    {
+      "path": "./packages/doppler/tsconfig.json"
+    },
+    {
+      "path": "./packages/infisical/tsconfig.json"
+    },
+    {
+      "path": "./packages/1password/tsconfig.json"
+    },
+    {
+      "path": "./packages/turso/tsconfig.json"
+    },
+    {
+      "path": "./packages/convex/tsconfig.json"
+    },
+    {
+      "path": "./packages/daytona/tsconfig.json"
+    },
+    {
+      "path": "./packages/archil/tsconfig.json"
+    },
+    {
+      "path": "./packages/boat/tsconfig.json"
+    },
+    {
+      "path": "./packages/ai/tsconfig.json"
+    },
+    {
+      "path": "./packages/pi/tsconfig.json"
+    },
+    {
+      "path": "./packages/opencode/tsconfig.json"
+    },
+    {
+      "path": "./packages/rivet/tsconfig.json"
+    },
+    {
+      "path": "./packages/effect-cluster/tsconfig.json"
+    },
+    {
+      "path": "./packages/e2b/tsconfig.json"
+    },
+    {
+      "path": "./packages/modal/tsconfig.json"
+    },
+    {
+      "path": "./packages/planetscale/tsconfig.json"
+    },
+    {
+      "path": "./packages/neon/tsconfig.json"
+    },
+    {
+      "path": "./packages/prisma/tsconfig.json"
+    },
+    {
+      "path": "./packages/hetzner/tsconfig.json"
+    },
+    {
+      "path": "./packages/digitalocean/tsconfig.json"
+    },
+    {
+      "path": "./packages/railway/tsconfig.json"
+    },
+    {
+      "path": "./packages/fly/tsconfig.json"
+    },
+    {
+      "path": "./packages/github/tsconfig.json"
+    },
+    {
+      "path": "./packages/stripe/tsconfig.json"
+    },
+    {
+      "path": "./packages/cloudflare/tsconfig.json"
+    },
+    {
+      "path": "./packages/gcp/tsconfig.json"
+    },
+    {
+      "path": "./packages/aws/tsconfig.json"
+    },
+    {
+      "path": "./packages/domain/tsconfig.json"
+    },
+    {
+      "path": "./packages/domain/test/types/tsconfig.json"
+    },
+    {
+      "path": "./packages/domain/test/tsconfig.json"
+    },
+    {
+      "path": "./packages/docker/tsconfig.json"
+    },
+    {
+      "path": "./packages/kubernetes/tsconfig.json"
+    },
+    {
+      "path": "./packages/redis/tsconfig.json"
+    },
+    {
+      "path": "./packages/sql/tsconfig.json"
+    },
+    {
+      "path": "./packages/integration-tests/tsconfig.json"
+    },
+    {
+      "path": "./packages/integration-tests/test/Cloudflare/Workers/fixtures/ambient-types/tsconfig.json"
+    },
+    {
+      "path": "./packages/integration-tests/test/Cloudflare/Workers/fixtures/ambient-types/declarations/tsconfig.ambient.json"
+    },
+    {
+      "path": "./packages/integration-tests/test/Cloudflare/Workers/fixtures/ambient-types/declarations/tsconfig.module.json"
+    },
+    {
+      "path": "./packages/integration-tests/test/Cloudflare/Workers/fixtures/ambient-types/declarations/tsconfig.cloudflare-module.json"
+    },
+    {
       "path": "./packages/pkg/tsconfig.json"
     },
     // TODO(sam): fix by upgrading starlight to ^0.39.2
@@ -99,6 +261,9 @@
     },
     {
       "path": "./examples/cloudflare-better-auth/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-domain-better-auth/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-federated-api/tsconfig.json"
@@ -164,6 +329,9 @@
       "path": "./examples/aws-ecs/tsconfig.json"
     },
     {
+      "path": "./examples/aws-ecs-sandboxes/tsconfig.json"
+    },
+    {
       "path": "./examples/aws-eks/tsconfig.json"
     },
     {
@@ -203,16 +371,28 @@
       "path": "./examples/aws-website-vite/tsconfig.json"
     },
     {
-      "path": "./examples/cloudflare-agent/tsconfig.json"
-    },
-    {
       "path": "./examples/cloudflare-preview-benchmark/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-durable-object-sql/tsconfig.json"
     },
     {
+      "path": "./examples/cloudflare-domain/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-static-site/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-foldkit-spa/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-foldkit-hybrid/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-foldkit-ssg/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-foldkit-ssr/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-website-tanstack-start/tsconfig.json"
@@ -239,6 +419,21 @@
       "path": "./examples/cloudflare-neon-prisma-psl/tsconfig.json"
     },
     {
+      "path": "./examples/cloudflare-pi/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-pi-github/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-ai-issues/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-ai-git-push/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-opencode-github/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-planetscale-mysql-drizzle/tsconfig.json"
     },
     {
@@ -248,6 +443,39 @@
       "path": "./examples/cloudflare-turso-drizzle/tsconfig.json"
     },
     {
+      "path": "./examples/cloudflare-convex-worker/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-convex-tanstack-start/tsconfig.json"
+    },
+    {
+      "path": "./examples/aws-convex-self-hosted/tsconfig.json"
+    },
+    {
+      "path": "./examples/e2b-agent-sandbox/tsconfig.json"
+    },
+    {
+      "path": "./examples/e2b-program/tsconfig.json"
+    },
+    {
+      "path": "./examples/boat-agent-sandbox/tsconfig.json"
+    },
+    {
+      "path": "./examples/boat-program/tsconfig.json"
+    },
+    {
+      "path": "./examples/e2b-program-async/tsconfig.json"
+    },
+    {
+      "path": "./examples/daytona-sandboxes/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-modal-sandbox/tsconfig.json"
+    },
+    {
+      "path": "./examples/modal-functions/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-secrets-store/tsconfig.json"
     },
     {
@@ -255,6 +483,12 @@
     },
     {
       "path": "./examples/cloudflare-website-nextjs/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-agents/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-flue/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-website-vinext/tsconfig.json"
@@ -335,6 +569,114 @@
       "path": "./examples/docker-postgres/tsconfig.json"
     },
     {
+      "path": "./examples/azure-aks/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-container-app/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-container-app-job/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-cosmos/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-dev/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-effect-workflows/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-event-hubs/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-function/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-function-async/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-function-httpapi/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-key-vault/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-openai/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-postgres-drizzle/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-redis/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-schedule/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-service-bus/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-service-to-service/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-sql/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-storage/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-storage-queue/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-storage-uploads/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-vm/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-astro/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-foldkit/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-nextjs/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-nuxt/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-octane/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-react-router/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-solidstart/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-static/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-sveltekit/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-tanstack-start/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-vinext/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-vite/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-vocs/tsconfig.json"
+    },
+    {
+      "path": "./examples/azure-website-waku/tsconfig.json"
+    },
+    {
       "path": "./examples/hetzner-server/tsconfig.json"
     },
     {
@@ -351,6 +693,9 @@
     },
     {
       "path": "./examples/hetzner-app/tsconfig.json"
+    },
+    {
+      "path": "./examples/digitalocean-app/tsconfig.json"
     },
     {
       "path": "./examples/hetzner-website-vite/tsconfig.json"

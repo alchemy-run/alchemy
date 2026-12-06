@@ -3,6 +3,8 @@ title: Setup
 description: Connect alchemy to Stripe — secret key, profiles, CI, and how Worker bindings get their credentials.
 ---
 
+import PackageManagers from "../../../components/PackageManagers.astro";
+
 ## Get a key
 
 Sign up at [stripe.com](https://stripe.com). Every account has a
@@ -13,11 +15,17 @@ until you're ready to charge real cards. Copy the test secret key
 
 ## Register the provider
 
+Install `@alchemy.run/stripe`:
+
+<PackageManagers add="@alchemy.run/stripe" />
+
+Then add its providers to the stack:
+
 ```typescript
 // alchemy.run.ts
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Stripe from "alchemy/Stripe";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Stripe from "@alchemy.run/stripe";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -68,7 +76,7 @@ never wire that up by hand. Each binding you yield —
 `Stripe.CreateCustomer()`, `Stripe.CreateCheckoutSession()`, and so
 on — declares the permission it needs (`customers_write`,
 `checkout_sessions_write`, …) on a
-[`RestrictedApiKey`](/providers/stripe/restrictedapikey) resource
+[`RestrictedApiKey`](/providers/stripe/reference/secrets#restrictedapikey) resource
 that alchemy creates per Worker. The key's value is injected as a
 `secret_text` binding.
 

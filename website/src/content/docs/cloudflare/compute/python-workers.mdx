@@ -28,7 +28,7 @@ Point `main` at the Python entry and declare bindings with `env`:
 ```typescript
 // alchemy.run.ts
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 
 export default Alchemy.Stack(
@@ -97,7 +97,7 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
   "fastapi",
-  "httpx",
+  "httpx<0.29", # 0.29 opens raw sockets, which Workers can't
   "humanize",
 ]
 ```

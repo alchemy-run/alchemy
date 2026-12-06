@@ -1,5 +1,5 @@
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as SQL from "alchemy/SQL/D1";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -15,6 +15,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { ManifestJson, type ManifestPackage } from "../Manifest.ts";
 import {
@@ -22,13 +23,23 @@ import {
   Forbidden,
   manifestArtifactName,
   MissingTarballs,
+  NoOpenPullRequest,
   PackageTooLarge,
   PkgApi,
   RunNotInProgress,
   RunRef,
+  Unavailable,
   Upstream,
 } from "../Protocol.ts";
-import { Bucket, Cache, COMMENT_MARKER, Database, RegistryConfig, tarballKey } from "./Bindings.ts";
+import {
+  Bucket,
+  Cache,
+  COMMENT_MARKER,
+  Database,
+  type Policy,
+  RegistryConfig,
+  tarballKey,
+} from "./Bindings.ts";
 import * as GitHub from "./GitHub.ts";
 import * as KVCache from "./KVCache.ts";
 import { sweep } from "./Sweep.ts";
@@ -89,6 +100,19 @@ export const tagsFor = (run: Run): string[] => {
   return tags;
 };
 
+/**
+ * The branch whose latest publication this run becomes, when the policy
+ * keeps that branch. Only pushes count: a pull request run's head branch
+ * names the pull request's branch, and a fork never gets branch tags.
+ */
+export const keptBranch = (run: Run, policy: Pick<Policy, "keepLatest">): string | null =>
+  run.pr === null &&
+  !isFork(run) &&
+  run.headBranch !== null &&
+  (policy.keepLatest ?? []).includes(run.headBranch)
+    ? run.headBranch
+    : null;
+
 /** The tag install commands are written against. */
 export const installTag = (run: Run) =>
   run.pr !== null ? `pr:${run.pr}:${run.headSha.slice(0, SHORT)}` : run.headSha.slice(0, SHORT);
@@ -119,7 +143,9 @@ const lookupRun = Effect.fn("lookupRun")(function* (ref: RunRef) {
     data.status !== "in_progress" ||
     (data.run_attempt !== undefined && data.run_attempt !== ref.attempt)
   ) {
-    return yield* RunNotInProgress.make({ message: "run is not in progress" });
+    return yield* RunNotInProgress.make({
+      message: `run is not in progress: GitHub reports run ${ref.runId} as ${data.status}, attempt ${data.run_attempt ?? "unknown"}; the request is from attempt ${ref.attempt}`,
+    });
   }
   if (data.event !== "push" && data.event !== "pull_request") {
     return yield* BadRequest.make({
@@ -138,13 +164,22 @@ const lookupRun = Effect.fn("lookupRun")(function* (ref: RunRef) {
     // the run's head lives in. The same commit can head several pull
     // requests, including one opened from a fork against a commit the
     // repository already published; matching the head repository keeps a
-    // run's publication on its own pull request.
+    // run's publication on its own pull request. GitHub can list a pull
+    // request a moment late, so an empty answer is checked again before the
+    // run counts as having no open pull request.
     const pulls = yield* github
       .pullRequestsForCommit(ref.repo, headRepo, data.head_branch, data.head_sha)
-      .pipe(Effect.mapError(upstream));
+      .pipe(
+        Effect.mapError(upstream),
+        Effect.repeat({
+          until: (found) => found.length > 0,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 3,
+        }),
+      );
     const first = pulls[0];
     if (first === undefined) {
-      return yield* BadRequest.make({
+      return yield* NoOpenPullRequest.make({
         message: `no open pull request from ${headRepo} has head ${data.head_sha}`,
       });
     }
@@ -168,14 +203,20 @@ const lookupRun = Effect.fn("lookupRun")(function* (ref: RunRef) {
  * named by the manifest's hash. Only the job can add artifacts to the
  * run, and GitHub reports the run's artifacts to the App, so a matching
  * name means this run vouched for exactly this manifest text.
+ *
+ * GitHub lists an artifact a second or two after the upload finishes, and
+ * the job publishes right after uploading, so the lookup is repeated for up
+ * to 20 seconds before the run counts as not having vouched.
  */
 const requireVouched = Effect.fn("requireVouched")(function* (run: Run, manifestText: string) {
   const github = yield* GitHub.GitHubApp;
   const expected = manifestArtifactName(yield* sha256(manifestText));
-  const artifacts = yield* github
-    .listRunArtifacts(run.repo, run.runId, expected)
-    .pipe(Effect.mapError(upstream));
-  if (!artifacts.some((a) => a.name === expected && !a.expired)) {
+  const vouched = yield* github.listRunArtifacts(run.repo, run.runId, expected).pipe(
+    Effect.mapError(upstream),
+    Effect.map((artifacts) => artifacts.some((a) => a.name === expected && !a.expired)),
+    Effect.repeat({ until: (found) => found, schedule: Schedule.spaced("2 seconds"), times: 10 }),
+  );
+  if (!vouched) {
     return yield* Forbidden.make({
       message: `run ${run.runId} has not vouched for this manifest (no artifact ${expected})`,
     });
@@ -189,7 +230,7 @@ const publish = Effect.fn("publish")(function* (run: Run, manifestText: string) 
   const base = yield* origin;
 
   yield* requireVouched(run, manifestText);
-  const manifest = yield* Schema.decodeUnknownEffect(ManifestJson)(manifestText).pipe(
+  const manifest = yield* Schema.decodeEffect(ManifestJson)(manifestText).pipe(
     Effect.mapError((e) => BadRequest.make({ message: `invalid manifest: ${String(e)}` })),
   );
   // The run vouched for the manifest, but the tags come from the run's
@@ -226,6 +267,7 @@ const publish = Effect.fn("publish")(function* (run: Run, manifestText: string) 
   const prs = run.pr !== null ? [`${run.repo}#${run.pr}`] : [];
   const tags = tagsFor(run);
   const tag = installTag(run);
+  const headOf = keptBranch(run, policy);
   const published = yield* Effect.forEach(
     packages,
     Effect.fn(function* (pkg: ManifestPackage) {
@@ -238,9 +280,20 @@ const publish = Effect.fn("publish")(function* (run: Run, manifestText: string) 
             sha256: pkg.sha256,
             expiresAt,
             prs,
+            headOf,
           }),
         { discard: true },
       );
+      // After the upserts, so the package always has a kept publication:
+      // a failure here leaves the previous head kept a little longer.
+      if (headOf !== null) {
+        yield* Tags.releaseHead({
+          package: pkg.name,
+          branch: headOf,
+          current: tags,
+          expiresAt,
+        });
+      }
       return {
         name: pkg.name,
         group: pkg.group,
@@ -283,6 +336,13 @@ const publish = Effect.fn("publish")(function* (run: Run, manifestText: string) 
 });
 
 /**
+ * R2 errors that pass on their own: internal error, service unavailable,
+ * and too many requests. The body has been consumed by then, so the client
+ * sends it again.
+ */
+const TRANSIENT_R2_CODES = new Set([10001, 10043, 10058]);
+
+/**
  * Content-addressed upload, streamed straight into R2 with the hash
  * verified by R2 itself. Untagged objects are swept after a day.
  */
@@ -315,7 +375,13 @@ const uploadTarball = Effect.fn("uploadTarball")(function* (
       // The params schema already constrained this to 64 hex chars.
       sha256: Result.getOrThrow(Hex.decode(sha256)),
     })
-    .pipe(Effect.mapError((e) => BadRequest.make({ message: `upload rejected: ${String(e)}` })));
+    .pipe(
+      Effect.mapError((e) =>
+        e._tag === "R2Error" && e.code !== undefined && TRANSIENT_R2_CODES.has(e.code)
+          ? Unavailable.make({ message: `upload failed, try again: ${String(e)}` })
+          : BadRequest.make({ message: `upload rejected: ${String(e)}` }),
+      ),
+    );
   return { name, sha256, size: contentLength, uploaded: true };
 });
 

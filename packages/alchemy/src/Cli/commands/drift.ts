@@ -2,13 +2,28 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Drift from "../../Alchemist/routes/drift.ts";
+import * as Alchemist from "../../Alchemist/index.ts";
+import * as Interaction from "../../Interaction.ts";
 import { Cli } from "../../Report.ts";
-import * as CliKit from "../CliKit/index.ts";
+import { renderApply } from "../../Report.ts";
 import { planDecisionScreen } from "../components/view/PlanDecision.tsx";
-import { config, envFile, profile, resolveStage, stage } from "./flags.ts";
+import { setExitCode } from "./errors.ts";
+import { config, envFile, profile, resolveStage, stage, yes } from "./flags.ts";
 import { instrumentCommand } from "./instrument.ts";
-import { renderApply, renderPlanning } from "./render.ts";
+import { renderPlanning } from "./render.ts";
+
+/**
+ * Exit code when drift was found and left unrepaired, so a scheduled job can
+ * tell it apart from a clean stage (0) and a failed check (1), as
+ * `terraform plan -detailed-exitcode` does.
+ */
+export const EXIT_DRIFT_DETECTED = 2;
+
+/**
+ * Exit code when no drift was found but a resource could not be checked
+ * because an interrupted deploy left it mid-flight; `deploy` recovers it.
+ */
+export const EXIT_DRIFT_UNCHECKED = 3;
 
 const repairFlag = Flag.Boolean("repair").pipe(
   Flag.withDescription("Repair detected drift without prompting"),
@@ -21,6 +36,7 @@ interface SyncArgs {
   envFile: Option.Option<string>;
   profile?: string;
   repair?: boolean;
+  yes?: boolean;
 }
 
 const routeDrift = Effect.fn(function* ({
@@ -29,14 +45,23 @@ const routeDrift = Effect.fn(function* ({
   envFile,
   profile,
   repair = false,
+  yes = false,
 }: SyncArgs) {
   const cli = yield* Cli;
-  const snapshot = yield* Drift.inspect({
-    entrypoint: main,
-    stage,
-    profile,
-    envFile: Option.getOrUndefined(envFile),
-  }).pipe(
+  const terminal = yield* Interaction.Interaction;
+  // Without --repair, --yes or a terminal to ask, the check only reads state:
+  // it needs only read access to the store and never blocks a deploy.
+  const readOnly = !repair && !yes && !terminal.terminal.input;
+  const snapshot = yield* Alchemist.importStack(main).pipe(
+    Effect.flatMap((stack) =>
+      Alchemist.Drift.scan({
+        stack,
+        stage,
+        profile,
+        envFile: Option.getOrUndefined(envFile),
+        stateAccess: readOnly ? "read-only" : "read-write",
+      }),
+    ),
     renderPlanning({
       operation: "Drift",
       stage,
@@ -44,19 +69,24 @@ const routeDrift = Effect.fn(function* ({
       readyLabel: "Drift check complete",
     }),
   );
-  if (!Drift.hasDrift(snapshot)) {
-    return yield* cli.displayPlan(snapshot.repairPlan.native);
+  if (!Alchemist.Drift.hasDrift(snapshot)) {
+    yield* cli.displayPlan(snapshot.native);
+    if (Alchemist.Drift.hasUnchecked(snapshot)) {
+      return yield* setExitCode(EXIT_DRIFT_UNCHECKED);
+    }
+    return;
   }
 
-  if (!repair) {
-    const terminal = yield* CliKit.CliKit;
-    if (!terminal.terminal.input) {
-      return yield* cli.displayPlan(snapshot.repairPlan.native);
+  // `--yes` answers the repair prompt, so it repairs like `--repair`.
+  if (!repair && !yes) {
+    if (readOnly) {
+      yield* cli.displayPlan(snapshot.native);
+      return yield* setExitCode(EXIT_DRIFT_DETECTED);
     }
     const decision = yield* terminal.prompt
-      .custom(
+      .screen(
         planDecisionScreen({
-          plan: snapshot.repairPlan.native,
+          plan: snapshot.native,
           message: "Drift detected",
           choices: [
             {
@@ -72,16 +102,19 @@ const routeDrift = Effect.fn(function* ({
         }),
       )
       .pipe(Effect.catchTag("TerminalCancelled", () => Effect.succeed("cancel" as const)));
-    if (decision === "cancel") return;
+    if (decision === "cancel") return yield* setExitCode(EXIT_DRIFT_DETECTED);
   }
 
-  yield* Drift.repair(snapshot).pipe(renderApply(snapshot.repairPlan.native));
+  yield* Alchemist.Drift.execute(snapshot).pipe(renderApply(snapshot.native));
+  // Repair never touches an interrupted deploy, so it is still unchecked.
+  if (Alchemist.Drift.hasUnchecked(snapshot)) yield* setExitCode(EXIT_DRIFT_UNCHECKED);
 });
 
 export const driftCommand = Command.make(
   "drift",
   {
     repair: repairFlag,
+    yes,
     main: config,
     envFile,
     stage,

@@ -1,6 +1,10 @@
 {
   "diffEditor.renderSideBySide": false,
-  "js/ts.tsdk.path": "node_modules/typescript/lib",
+  // Run the tsrs language server from the launcher bundled in the pinned tsrs
+  // package (macOS/Linux; Windows points at `node_modules/@tsrs/win32-<arch>`).
+  // https://github.com/oxc-project/tsrs/blob/main/docs/LSP.md#editor-setup
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.path": "./node_modules/tsrs/tsdk",
   "js/ts.tsdk.promptToUseWorkspaceVersion": true,
   "js/ts.preferences.importModuleSpecifier": "relative",
   "js/ts.preferences.importModuleSpecifierEnding": "js",

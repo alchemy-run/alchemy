@@ -1,9 +1,13 @@
+import type * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { AuthError } from "./AuthProvider.ts";
 import { getEnv } from "./Env.ts";
 
 /**
@@ -41,6 +45,16 @@ export const SUPPORTED_OIDC_PLATFORMS =
 /** Metadata and internal endpoints answer fast or not at all. */
 const PROBE_TIMEOUT = Duration.seconds(5);
 
+/**
+ * GitHub's token endpoint occasionally drops a request or answers 5xx/429;
+ * a few quick retries ride those out before the login fails.
+ */
+const GITHUB_TOKEN_RETRY = {
+  retryOn: "errors-and-responses",
+  schedule: Schedule.exponential("250 millis"),
+  times: 3,
+} as const;
+
 const GitHubTokenResponse = Schema.Struct({
   value: Schema.optional(Schema.String),
 });
@@ -55,7 +69,11 @@ const PLATFORMS: ReadonlyArray<{
   readonly name: OidcPlatform;
   readonly probe: (
     audience: string | undefined,
-  ) => Effect.Effect<Redacted.Redacted<string> | undefined, unknown, HttpClient.HttpClient>;
+  ) => Effect.Effect<
+    Redacted.Redacted<string> | undefined,
+    AuthError | HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
+    HttpClient.HttpClient
+  >;
 }> = [
   {
     name: "vercel",
@@ -77,15 +95,24 @@ const PLATFORMS: ReadonlyArray<{
 
       const url = new URL(requestUrl);
       if (audience !== undefined) url.searchParams.set("audience", audience);
-      const client = yield* HttpClient.HttpClient;
+      const client = (yield* HttpClient.HttpClient).pipe(
+        HttpClient.timeout(PROBE_TIMEOUT),
+        HttpClient.retryTransient(GITHUB_TOKEN_RETRY),
+      );
       const response = yield* client.get(url, {
         headers: {
           Authorization: `Bearer ${bearer}`,
           Accept: "application/json; api-version=2.0",
         },
       });
-      if (response.status !== 200) return undefined;
-      const body = yield* HttpClientResponse.schemaBodyJson(GitHubTokenResponse)(response);
+      if (response.status !== 200) {
+        return yield* AuthError.make({
+          message: `GitHub Actions' OIDC token request answered ${response.status}`,
+        });
+      }
+      const body = yield* HttpClientResponse.schemaBodyJson(GitHubTokenResponse)(response).pipe(
+        Effect.timeout(PROBE_TIMEOUT),
+      );
       return body.value ? Redacted.make(body.value) : undefined;
     }),
   },
@@ -102,33 +129,40 @@ const PLATFORMS: ReadonlyArray<{
     // Cloud Run, Cloud Functions, and GCE: the metadata server signs
     // identity tokens for the instance's service account.
     name: "gcp",
-    probe: Effect.fn("oidc.gcp")(function* (audience) {
-      const onGcp =
-        (yield* getEnv("K_SERVICE")) ||
-        (yield* getEnv("GCE_METADATA_HOST")) ||
-        (yield* getEnv("GOOGLE_CLOUD_PROJECT"));
-      if (!onGcp) return undefined;
+    probe: Effect.fn("oidc.gcp")(
+      function* (audience) {
+        const onGcp =
+          (yield* getEnv("K_SERVICE")) ||
+          (yield* getEnv("GCE_METADATA_HOST")) ||
+          (yield* getEnv("GOOGLE_CLOUD_PROJECT"));
+        if (!onGcp) return undefined;
 
-      const url = new URL(
-        "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity",
-      );
-      if (audience !== undefined) url.searchParams.set("audience", audience);
-      const client = yield* HttpClient.HttpClient;
-      const response = yield* client.get(url, {
-        headers: { "Metadata-Flavor": "Google" },
-      });
-      if (response.status !== 200) return undefined;
-      const token = (yield* response.text).trim();
-      return token ? Redacted.make(token) : undefined;
-    }),
+        const url = new URL(
+          "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity",
+        );
+        if (audience !== undefined) url.searchParams.set("audience", audience);
+        const client = yield* HttpClient.HttpClient;
+        const response = yield* client.get(url, {
+          headers: { "Metadata-Flavor": "Google" },
+        });
+        if (response.status !== 200) return undefined;
+        const token = (yield* response.text).trim();
+        return token ? Redacted.make(token) : undefined;
+      },
+      Effect.timeout(PROBE_TIMEOUT),
+      Effect.orElseSucceed(() => undefined),
+    ),
   },
 ];
 
 /**
  * Find the OIDC token of the platform this process is running on. The
  * caller's explicit variable wins; otherwise platforms are probed in
- * order and the first token wins. A probe that fails or hangs counts as
- * "not this platform". `undefined` means nothing was detected.
+ * order and the first token wins. `undefined` means nothing was detected.
+ * A GitHub Actions token request is retried through transient failures
+ * (network errors, timeouts, 408/429/5xx) and fails with an `AuthError`
+ * once they persist or GitHub refuses it; GCP's markers are also set off GCP, so its failed
+ * probe counts as "not this platform".
  */
 export const detectOidcToken = Effect.fn("detectOidcToken")(function* (env: OidcTokenEnv) {
   const explicit = yield* getEnv(env.token);
@@ -143,8 +177,14 @@ export const detectOidcToken = Effect.fn("detectOidcToken")(function* (env: Oidc
   const audience = yield* getEnv(env.audience);
   for (const platform of PLATFORMS) {
     const token = yield* platform.probe(audience).pipe(
-      Effect.timeout(PROBE_TIMEOUT),
-      Effect.orElseSucceed(() => undefined),
+      Effect.mapError((cause) =>
+        Schema.is(AuthError)(cause)
+          ? cause
+          : AuthError.make({
+              message: `Requesting the ${platform.name} OIDC token failed`,
+              cause,
+            }),
+      ),
     );
     if (token !== undefined) {
       const found: OidcToken = { platform: platform.name, token };

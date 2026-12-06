@@ -11,6 +11,7 @@ the framework half of this package contains no AWS code at all.
 | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@alchemy.run/frontend-frameworks/solidstart` (`SolidStart.ts`, `index.ts`, `UserConfig.ts`) | **Framework half.** Drives the PROJECT's own Vite install (`createBuilder(...).buildApp()` for build, `createServer()` for dev), appends the SolidStart nitro plugin carrying the target's preset, and maps nitro's `.output` onto framework-core's `BuildOutput`. Target-agnostic — zero AWS imports. |
 | `@alchemy.run/frontend-frameworks/solidstart/aws` (`aws.ts`)                                 | **Target half.** The AWS Lambda `SolidStartTarget`: nitro's `aws-lambda` preset, `awsLambda.streaming`, the Node bundle settings, and the wholesale `build` hook that runs the build in a disposable child process.                                                                                    |
+| `@alchemy.run/frontend-frameworks/solidstart/azure` (`azure.ts`) | **Target half.** The Azure Functions target used by `Azure.Website.SolidStart`: the Node target's build (nitro `node-listener`) with `serve-azure.mjs`, a Fetch module that `Azure.Functions.Function` bundles. Front Door serves `.output/public` from Blob Storage. |
 
 Background on why the integration is shaped this way:
 
@@ -43,10 +44,8 @@ Background on why the integration is shaped this way:
   from `process.cwd()` at config-load time and user plugins may mutate the
   process, so the AWS target's wholesale `build` spawns
   `core/BuildChildRunner` with `cwd = <project root>`.
-- **Dev aligns the cwd instead.** The dev server runs in the caller's process
-  (alchemy's dev sidecar), so `inProjectCwd` sets the cwd across the window in
-  which vite evaluates the config module and restores it immediately after.
-  Consequence, upstream and unavoidable while the plugin keys off the cwd: one
-  process hosts the dev server of one SolidStart project at a time.
+- **Dev runs in the project root too.** The caller starts the dev server in a
+  child process rooted at the project (`runDevChild`), and `inProjectCwd`
+  fails fast when the working directory is anything else.
 - **No Cloudflare target.** Cloudflare deploys SolidStart through its native
   Vite integration (`Cloudflare.Website.Vite`) with no nitro step at all.

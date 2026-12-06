@@ -1,4 +1,4 @@
-import { describe, expect, it } from "alchemy-test";
+import { describe, expect, it } from "@alchemy.run/test";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -50,6 +50,9 @@ const shape = {
   echo: (a: string, b: number) => Effect.succeed({ a, b }),
   maybe: (key: string) => Effect.succeed(key === "present" ? "value" : null),
   identity: (value: unknown) => Effect.succeed(value),
+  // JSON has no `undefined`, so the result names which arguments arrived undefined.
+  undefinedArgs: (...args: ReadonlyArray<unknown>) =>
+    Effect.succeed(args.map((arg) => (arg === undefined ? "undefined" : arg))),
   boomTagged: () => Effect.fail(new BoomError({ code: 42 })),
   boomPlain: () => Effect.fail(new Error("plain boom")),
   countJsonl: (n: number) => Stream.range(1, n).pipe(Stream.map((i) => ({ i }))),
@@ -59,6 +62,36 @@ const shape = {
   // would try to realize the whole stream and never produce a result.
   infinite: () => Stream.iterate(0, (n) => n + 1),
   bytes: () => Stream.fromIterable([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])]),
+  // Bytes, as an argument and in a result.
+  reverse: (input: { readonly bytes: Uint8Array }) =>
+    Effect.succeed({ bytes: Uint8Array.from(input.bytes).reverse() }),
+  // A stream in the result: the value first, then the stream's chunks.
+  download: (size: number) =>
+    Effect.succeed({
+      ContentLength: size,
+      Body: Stream.fromIterable([new Uint8Array(size / 2).fill(7), new Uint8Array(size / 2)]),
+    }),
+  brokenDownload: () =>
+    Effect.succeed({
+      Body: Stream.concat(
+        Stream.succeed(new Uint8Array(2)),
+        Stream.fail(new BoomError({ code: 9 })),
+      ),
+    }),
+  // A stream among the arguments: sent after the others, as it is produced.
+  upload: (
+    input: { readonly Key: string; readonly Body: Stream.Stream<Uint8Array> },
+    tag?: string,
+  ) =>
+    input.Body.pipe(
+      Stream.runFold(
+        () => 0,
+        (total, part) => total + part.length,
+      ),
+      Effect.map((length) => ({ Key: input.Key, length, tag: tag ?? "none" })),
+    ),
+  ingest: (lines: Stream.Stream<{ readonly n: number }>) =>
+    Stream.runCollect(lines).pipe(Effect.map((all) => all.map((line) => line.n))),
   failingStream: () =>
     Stream.range(1, 2).pipe(
       Stream.map((i) => ({ i })),
@@ -72,6 +105,20 @@ describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
       withRpc(shape, (stub) =>
         Effect.gen(function* () {
           expect(yield* stub.ping()).toBe("pong");
+        }),
+      ),
+    );
+
+    it.effect("keeps an undefined argument undefined, in any position", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          // A trailing undefined argument is left off, so the callee reads it as undefined too.
+          expect(yield* stub.undefinedArgs(undefined, "a", undefined, null, undefined)).toEqual([
+            "undefined",
+            "a",
+            "undefined",
+            null,
+          ]);
         }),
       ),
     );
@@ -146,6 +193,25 @@ describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
           expect(error._tag).toBe("RpcCallError");
         }),
       ),
+    );
+  });
+
+  describe("method lookup", () => {
+    it.effect("never dispatches Object.prototype members", () =>
+      Effect.gen(function* () {
+        const webHandler = HttpEffect.toWebHandler(safeHttpEffect(Rpc.serveRpc(shape, fallback)));
+        for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+          const response = yield* Effect.promise(() =>
+            webHandler(
+              new Request(`http://rpc${Rpc.RPC_PATH_PREFIX}${name}`, {
+                method: "POST",
+                body: "[]",
+              }),
+            ),
+          );
+          expect(response.status).toBe(404);
+        }
+      }),
     );
   });
 
@@ -252,6 +318,74 @@ describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
             Effect.flip,
           );
           expect(seen).toEqual([{ i: 1 }, { i: 2 }]);
+        }),
+      ),
+    );
+  });
+
+  describe("bytes", () => {
+    it.effect("cross whole as an argument and in a result, wherever they are", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const reversed = yield* stub.reverse({ bytes: new Uint8Array([1, 2, 255]) });
+          expect(reversed.bytes).toBeInstanceOf(Uint8Array);
+          expect(Array.from(reversed.bytes)).toEqual([255, 2, 1]);
+          // A Node `Buffer` is bytes too, not the array of numbers its `toJSON` gives.
+          const buffer = yield* stub.reverse({ bytes: Buffer.from([4, 5]) });
+          expect(Array.from(buffer.bytes)).toEqual([5, 4]);
+          const big = yield* stub.identity(new Uint8Array(1024 * 1024).fill(3));
+          expect(big.length).toBe(1024 * 1024);
+          expect(big[big.length - 1]).toBe(3);
+        }),
+      ),
+    );
+  });
+
+  describe("a stream inside a value", () => {
+    it.effect("a result's stream follows the result, in the pieces it was produced in", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const object = yield* stub.download(1000);
+          expect(object.ContentLength).toBe(1000);
+          const parts = yield* Stream.runCollect(object.Body as Stream.Stream<Uint8Array>);
+          expect(parts.map((part) => [part.length, part[0]])).toEqual([
+            [500, 7],
+            [500, 0],
+          ]);
+        }),
+      ),
+    );
+
+    it.effect("a failure of a result's stream fails that stream, after what came before it", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const object = yield* stub.brokenDownload();
+          const seen: Array<number> = [];
+          const error = yield* (object.Body as Stream.Stream<Uint8Array, unknown>).pipe(
+            Stream.runForEach((part) => Effect.sync(() => void seen.push(part.length))),
+            Effect.flip,
+          );
+          expect(seen).toEqual([2]);
+          expect(error).toBeInstanceOf(Rpc.RpcRemoteStreamError);
+          expect((error as Rpc.RpcRemoteStreamError).error).toMatchObject({
+            _tag: "BoomError",
+            code: 9,
+          });
+        }),
+      ),
+    );
+
+    it.effect("an argument's stream is sent after the call, beside its other arguments", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const Body = Stream.fromIterable([new Uint8Array(300_000), new Uint8Array(700_000)]);
+          expect(yield* stub.upload({ Key: "big.bin", Body }, "tagged")).toEqual({
+            Key: "big.bin",
+            length: 1_000_000,
+            tag: "tagged",
+          });
+          // The stream is the argument itself, and its elements are any values.
+          expect(yield* stub.ingest(Stream.make({ n: 1 }, { n: 2 }))).toEqual([1, 2]);
         }),
       ),
     );
@@ -364,4 +498,65 @@ describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
       { timeout: 60_000 },
     );
   });
+});
+
+describe("Rpc method addressing", { tags: ["unit", "local"] }, () => {
+  it.effect("reads the method from the pathname only", () =>
+    Effect.sync(() => {
+      const of = (url: string) => Rpc.rpcMethodOf({ url });
+      expect(of("https://worker/__rpc__/increment")).toBe("increment");
+      expect(of("/__rpc__/increment?x=1#top")).toBe("increment");
+      expect(of("/base/__rpc__/get%20all")).toBe("get all");
+      expect(of("/__rpc__/")).toBe("");
+      expect(of("https://worker/page?next=/__rpc__/increment")).toBeUndefined();
+      expect(of("https://worker/page#/__rpc__/increment")).toBeUndefined();
+      expect(of("https://worker/")).toBeUndefined();
+    }),
+  );
+});
+
+describe("Rpc argument encoding", { tags: ["unit", "local"] }, () => {
+  const roundTrip = (args: ReadonlyArray<unknown>) => Rpc.decodeRpcArgs(Rpc.encodeRpcArgs(args));
+
+  it.effect("keeps an undefined argument undefined, in any position", () =>
+    Effect.gen(function* () {
+      expect(yield* roundTrip(["a", undefined, null, undefined])).toEqual(["a", undefined, null]);
+      expect((yield* roundTrip(["path", undefined]))[1]).toBeUndefined();
+      expect(yield* roundTrip([undefined, 1])).toEqual([undefined, 1]);
+      expect(yield* roundTrip([{ a: undefined, b: null }, [undefined]])).toEqual([
+        { b: null },
+        [null],
+      ]);
+    }),
+  );
+
+  it.effect("leaves trailing undefined arguments off, as a callee on any version reads them", () =>
+    Effect.sync(() => {
+      expect(Rpc.encodeRpcArgs(["path", undefined])).toBe(`["path"]`);
+      expect(Rpc.encodeRpcArgs([undefined, undefined])).toBe(`[]`);
+      // Followed by a defined argument, it goes as a marker.
+      expect(JSON.parse(Rpc.encodeRpcArgs([undefined, 1]))[0]).not.toBeNull();
+    }),
+  );
+
+  it.effect("decodes arguments a caller sent as plain JSON", () =>
+    Effect.gen(function* () {
+      expect(yield* Rpc.decodeRpcArgs(JSON.stringify(["a", 1, null, { b: [2] }]))).toEqual([
+        "a",
+        1,
+        null,
+        { b: [2] },
+      ]);
+      expect(yield* Rpc.decodeRpcArgs("")).toEqual([]);
+    }),
+  );
+
+  it.effect("fails with RpcDecodeError on anything but a JSON array", () =>
+    Effect.gen(function* () {
+      for (const text of ["{", `{"a":1}`, `"a"`]) {
+        const error = yield* Effect.flip(Rpc.decodeRpcArgs(text));
+        expect(error._tag).toBe("RpcDecodeError");
+      }
+    }),
+  );
 });

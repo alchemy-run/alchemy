@@ -21,6 +21,7 @@ import { DEFAULT_COMPATIBILITY_DATE, SOCKET_USER_ENTRY } from "../../internal/co
 import { formatInternalWorkerModules } from "../../internal/internal-modules.ts";
 import * as Plugin from "../../Plugin.ts";
 import { PluginContext, type BindingHook } from "../../PluginContext.ts";
+import * as SharedStorage from "../../registry/SharedStorage.ts";
 import { makeRemoteBinding } from "../../remote-bindings/RemoteBindings.ts";
 import { ConfigError } from "../../RuntimeError.shared.ts";
 import type * as WorkerdConfig from "../../workerd/Config.ts";
@@ -35,6 +36,7 @@ import {
   BINDING_IMAGES_LOOPBACK,
   BINDING_IMAGES_STORE,
   PATH_IMAGE_DELIVERY,
+  PATH_IMAGE_DELIVERY_LEGACY,
   PATH_IMAGES_PUBLIC_URL,
   SERVICE_IMAGES,
   SERVICE_IMAGES_STORAGE,
@@ -100,6 +102,10 @@ export const ImagesLive = Layer.effect(
 
         let used = false;
         let loopbackService: WorkerdConfig.ServiceDesignator | undefined;
+        // The hosted-image store, reached through the storage owner (see
+        // `SharedStorage`). The images service itself stays local: it calls
+        // back into this process for Sharp transforms.
+        let storeService: WorkerdConfig.ServiceDesignator = { name: SERVICE_IMAGES_STORE };
         // The workerd entry port, captured in `start` — the images worker
         // resolves it through the loopback to build absolute variant URLs
         // (Miniflare's `/core/public-url`).
@@ -120,7 +126,10 @@ export const ImagesLive = Layer.effect(
             res
               .writeHead(200, { "content-type": "application/json" })
               .end(
-                JSON.stringify(publicPort === undefined ? null : `http://127.0.0.1:${publicPort}`),
+                JSON.stringify(
+                  worker.publicUrl ??
+                    (publicPort === undefined ? null : `http://127.0.0.1:${publicPort}`),
+                ),
               );
             return;
           }
@@ -133,11 +142,17 @@ export const ImagesLive = Layer.effect(
           api: {
             register: () =>
               Plugin.use(Loopback.Loopback, (loopback) =>
-                Effect.map(loopback.api.route(`images:${worker.name}`, handler), (service) => {
-                  used = true;
-                  loopbackService = service;
-                  return { name: SERVICE_IMAGES };
-                }),
+                Effect.all([
+                  loopback.api.route(`images:${worker.name}`, handler),
+                  SharedStorage.route({ name: SERVICE_IMAGES_STORE }),
+                ]).pipe(
+                  Effect.map(([service, store]) => {
+                    used = true;
+                    loopbackService = service;
+                    storeService = store;
+                    return { name: SERVICE_IMAGES };
+                  }),
+                ),
               ),
           },
           start: (ports) =>
@@ -145,9 +160,13 @@ export const ImagesLive = Layer.effect(
               publicPort = ports[SOCKET_USER_ENTRY];
             }),
           defer: Effect.gen(function* () {
-            if (!used || loopbackService === undefined) return {};
+            const hostsImages = used && loopbackService !== undefined;
+            // The storage host serves every runtime's hosted images (see
+            // `SharedStorage`); the images service stays with the binding.
+            const hostsStore = yield* SharedStorage.hosts(used);
+            if (!hostsImages && !hostsStore) return {};
             const storageService = yield* makeStorageService;
-            const storeService: WorkerdConfig.Service = {
+            const storeSimulator: WorkerdConfig.Service = {
               name: SERVICE_IMAGES_STORE,
               worker: {
                 compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
@@ -183,6 +202,10 @@ export const ImagesLive = Layer.effect(
                 ],
               },
             };
+            const storeServices = hostsStore ? [storageService, storeSimulator] : [];
+            if (!hostsImages) {
+              return { services: storeServices };
+            }
             const imagesService: WorkerdConfig.Service = {
               name: SERVICE_IMAGES,
               worker: {
@@ -191,16 +214,16 @@ export const ImagesLive = Layer.effect(
                 bindings: [
                   {
                     name: BINDING_IMAGES_STORE,
-                    kvNamespace: { name: SERVICE_IMAGES_STORE },
+                    kvNamespace: storeService,
                   },
                   {
                     name: BINDING_IMAGES_LOOPBACK,
-                    service: loopbackService,
+                    service: loopbackService!,
                   },
                 ],
               },
             };
-            // Serve hosted variant URLs (`/cdn-cgi/mf/imagedelivery/...`)
+            // Serve hosted variant URLs (`/__cf_local/imagedelivery/...`)
             // from the entry chain, mirroring Miniflare's core entry routing
             // (`SERVICE_IMAGES_DELIVERY`). Sits inside the `plugin:entry`
             // middleware (order 0) and before the user worker.
@@ -215,7 +238,10 @@ export const ImagesLive = Layer.effect(
                       export default {
                         fetch(request, env) {
                           const url = new URL(request.url);
-                          if (url.pathname.startsWith("${PATH_IMAGE_DELIVERY}/")) {
+                          if (
+                            url.pathname.startsWith("${PATH_IMAGE_DELIVERY}/") ||
+                            url.pathname.startsWith("${PATH_IMAGE_DELIVERY_LEGACY}/")
+                          ) {
                             return env.IMAGES.fetch(request);
                           }
                           return env.UPSTREAM.fetch(request);
@@ -230,7 +256,7 @@ export const ImagesLive = Layer.effect(
               order: 1,
             };
             return {
-              services: [storageService, storeService, imagesService],
+              services: [...storeServices, imagesService],
               middlewares: [deliveryMiddleware],
             };
           }),
@@ -293,12 +319,12 @@ export const remote = (binding: string) =>
 // options are ignored. Deltas from upstream:
 // - Output bytes are buffered (`toBuffer`) instead of streamed, so a Sharp
 //   failure surfaces as a loopback 500 rather than a broken stream.
-// - The `cf.image` outbound fetcher (`cfImageLocalFetcher`) is not ported:
-//   this runtime has no outbound `fetch(url, { cf: { image } })` rewriting.
+// - The `cf.image` outbound fetcher lives in `globals/CfImage.ts`, beside the
+//   outbound interceptor that calls it.
 // -----------------------------------------------------------------------------
 
 /** Read a Node.js request into a fetch `Request` (bodies are buffered). */
-async function readNodeRequest(req: NodeHttp.IncomingMessage, url: URL): Promise<Request> {
+export async function readNodeRequest(req: NodeHttp.IncomingMessage, url: URL): Promise<Request> {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -365,16 +391,16 @@ export async function imagesLocalFetcher(request: Request): Promise<Response> {
     return errorResponse(
       400,
       9523,
-      `ERROR: Internal Images binding error: expected image in request, got ${body}`,
+      `ERROR: Internal Images binding error: expected image in request, got ${String(body)}`,
     );
   }
 
-  const transformer = sharp(await body.arrayBuffer(), {});
+  const source = await body.arrayBuffer();
 
   const url = new URL(request.url);
 
   if (url.pathname === "/info") {
-    return runInfo(transformer);
+    return runInfo(sharp(source, {}));
   } else {
     const badTransformsResponse = errorResponse(
       400,
@@ -404,7 +430,10 @@ export async function imagesLocalFetcher(request: Request): Promise<Response> {
         );
       }
 
-      return await runTransform(transformer, transforms, outputFormat);
+      // Production applies EXIF orientation before any transforms.
+      // autoOrient bakes the rotation into the pixels at decode so
+      // EXIF-rotated photos (e.g. phone portraits) come out upright.
+      return await runTransform(sharp(source, { autoOrient: true }), transforms, outputFormat);
     } catch {
       return badTransformsResponse;
     }

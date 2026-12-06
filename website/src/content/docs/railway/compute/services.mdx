@@ -36,7 +36,7 @@ the program that runs in it.
 
 ```typescript
 // src/api.ts
-import * as Railway from "alchemy/Railway";
+import * as Railway from "@alchemy.run/railway";
 import * as Effect from "effect/Effect";
 import { Site } from "./project.ts";
 
@@ -54,7 +54,7 @@ export default class Api extends Railway.Service<Api>()(
 
 `main: import.meta.url` is the bundle entrypoint. Alchemy bundles
 this file with Rolldown, generates a Dockerfile (default
-`FROM oven/bun:1`), and uploads the context. Railway builds the
+`FROM node:26-slim`), and uploads the context. Railway builds the
 image.
 
 ## Serve HTTP with `fetch`
@@ -62,7 +62,7 @@ image.
 Return `fetch` from the constructor Effect to boot an HTTP server.
 
 ```diff lang="typescript"
-import * as Railway from "alchemy/Railway";
+import * as Railway from "@alchemy.run/railway";
 import * as Effect from "effect/Effect";
 +import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Site } from "./project.ts";
@@ -212,18 +212,17 @@ For an image Service, Alchemy sets `source.image` and deploys with
 `serviceInstanceDeployV2`. Docker is not required.
 
 For an Effect-native Service, Alchemy bundles `main` with Rolldown
-and generates a Dockerfile (`FROM oven/bun:1` unless you pass
-`image`). If the hash matches the last successful deploy, it skips
-the upload. Otherwise it tars the context and uploads it the same
+and generates a Dockerfile (`FROM node:26-slim` unless you pass
+`image`). The container runs the bundle with Node. If the hash
+matches the last successful deploy, it skips the upload. Otherwise it tars the context and uploads it the same
 way `railway up` does. Railway builds and deploys. No local Docker
 daemon. No registry.
 
 Changed code is a new Railway build and an in-place update.
 Unchanged code is a no-op.
 
-`build.install: ["pg"]` ships `pg` unbundled. Rolldown's CJS interop
-turns `pg.Client` into a namespace (`The superclass is not a
-constructor`) if you bundle it.
+`build.install` ships packages unbundled, installed with npm inside
+the image. Use it for native addons such as `sharp`.
 
 ```typescript
 export default class Api extends Railway.Service<Api>()(
@@ -231,7 +230,7 @@ export default class Api extends Railway.Service<Api>()(
   {
     project: Site,
     main: import.meta.url,
-    build: { install: ["pg"] },
+    build: { install: ["sharp"] },
   },
   Effect.gen(function* () {
     return {
@@ -241,8 +240,10 @@ export default class Api extends Railway.Service<Api>()(
 ) {}
 ```
 
-Override the base image with `image` (must still run bun when `main`
-is set).
+Override the base image with `image`. When `main` is set, the image
+must have `node` on its `PATH`, because the entrypoint is
+`node /app/index.mjs`. Imports from `bun` or `bun:*` fail at runtime
+even though they bundle.
 
 ## Config
 
@@ -288,8 +289,8 @@ Omit `fetch`. Use `ServerHost.run` for a long-running loop:
 
 ```typescript
 // src/worker.ts
-import * as Railway from "alchemy/Railway";
-import { ServerHost } from "alchemy/Server";
+import * as Railway from "@alchemy.run/railway";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Effect from "effect/Effect";
 import { Site } from "./project.ts";
 
