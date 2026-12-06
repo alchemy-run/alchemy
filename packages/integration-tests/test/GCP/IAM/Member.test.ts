@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as iap from "@distilled.cloud/gcp/iap_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Output from "alchemy/Output";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
@@ -107,6 +108,73 @@ test.provider(
         Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
       );
       expect(gone).toBe("gone");
+    }),
+  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
+);
+
+/** A bucket, an account, its grant, and optionally a second declaration of the same grant. */
+const duplicateProgram = (options: { duplicate: boolean }) =>
+  Effect.gen(function* () {
+    const bucket = yield* GCP.Storage.Bucket("Shared", {});
+    const account = yield* GCP.IAM.ServiceAccount("Reader", {});
+    const grant = {
+      kind: "storage.bucket" as const,
+      name: bucket.bucketName,
+      role: viewer,
+      member: Output.interpolate`serviceAccount:${account.email}`,
+    };
+    yield* GCP.IAM.Member("Original", grant);
+    if (options.duplicate) {
+      yield* GCP.IAM.Member("Duplicate", grant);
+    }
+    return {
+      bucket: bucket.bucketName,
+      member: Output.interpolate`serviceAccount:${account.email}`,
+    };
+  });
+
+test.provider(
+  "refuses to take over a grant it did not make, so removing it never revokes someone else's",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(duplicateProgram({ duplicate: false }));
+      const granted = bindingsOf(deployed).pipe(
+        Effect.map((bindings) => bindings.some((binding) => binding.role === viewer)),
+      );
+      expect(yield* granted).toBe(true);
+
+      // A second declaration of a grant that already exists finds it held
+      // by someone else. Adopting it would let its removal revoke the grant
+      // the first declaration still needs.
+      const duplicated = yield* stack.deploy(duplicateProgram({ duplicate: true })).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) =>
+          Effect.succeed(
+            cause.reasons
+              .map((reason) =>
+                Cause.isFailReason(reason)
+                  ? reason.error
+                  : Cause.isDieReason(reason)
+                    ? reason.defect
+                    : undefined,
+              )
+              .find(
+                (error): error is { _tag: "OwnedBySomeoneElse" } =>
+                  typeof error === "object" &&
+                  error !== null &&
+                  "_tag" in error &&
+                  error._tag === "OwnedBySomeoneElse",
+              ),
+          ),
+        ),
+      );
+      yield* stack.deploy(duplicateProgram({ duplicate: false }));
+      expect(yield* granted).toBe(true);
+      expect(duplicated?._tag).toBe("OwnedBySomeoneElse");
+
+      yield* stack.destroy();
     }),
   { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
 );
