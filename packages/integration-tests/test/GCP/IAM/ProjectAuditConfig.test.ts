@@ -18,18 +18,18 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* GCP.IAM.ProjectAuditConfig("SecretAudit", {
-            service: "secretmanager.googleapis.com",
+          return yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
+            service: "pubsub.googleapis.com",
             auditLogConfigs: [{ logType: "ADMIN_READ" }, { logType: "DATA_READ" }],
           });
         }),
       );
       yield* expectFound(
-        GCP.IAM.ProjectAuditConfig.lookup({ service: "secretmanager.googleapis.com" }),
+        GCP.IAM.ProjectAuditConfig.lookup({ service: "pubsub.googleapis.com" }),
         created,
       );
 
-      expect(created.service).toEqual("secretmanager.googleapis.com");
+      expect(created.service).toEqual("pubsub.googleapis.com");
       expect(created.auditLogConfigs).toEqual([
         { logType: "ADMIN_READ" },
         { logType: "DATA_READ" },
@@ -37,18 +37,18 @@ test.provider(
 
       const plan = yield* stack.plan(
         Effect.gen(function* () {
-          return yield* GCP.IAM.ProjectAuditConfig("SecretAudit", {
-            service: "secretmanager.googleapis.com",
+          return yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
+            service: "pubsub.googleapis.com",
             auditLogConfigs: [{ logType: "DATA_READ" }, { logType: "ADMIN_READ" }],
           });
         }),
       );
-      expect(plan.resources.SecretAudit?.action).toBe("noop");
+      expect(plan.resources.PubSubAudit?.action).toBe("noop");
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* GCP.IAM.ProjectAuditConfig("SecretAudit", {
-            service: "secretmanager.googleapis.com",
+          return yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
+            service: "pubsub.googleapis.com",
             auditLogConfigs: [
               { logType: "ADMIN_READ" },
               { logType: "DATA_READ" },
@@ -71,7 +71,7 @@ test.provider(
       });
       expect(
         (afterDestroy.auditConfigs ?? []).find(
-          (entry) => entry.service === "secretmanager.googleapis.com",
+          (entry) => entry.service === "pubsub.googleapis.com",
         ),
       ).toBeUndefined();
     }).pipe(logLevel),
