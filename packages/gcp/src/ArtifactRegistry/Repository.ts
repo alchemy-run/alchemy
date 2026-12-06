@@ -136,8 +136,6 @@ export type Repository = Resource<
     cleanupPolicyDryRun: boolean;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -292,10 +290,10 @@ const toAttrs = (repo: artifactregistry.Repository, project: string, region: str
     kmsKeyName: repo.kmsKeyName,
     immutableTags: repo.dockerConfig?.immutableTags === true,
     cleanupPolicyDryRun: repo.cleanupPolicyDryRun === true,
-    // `sizeBytes` is left out on purpose: it changes with every push, and an
-    // attribute that moves on its own reads as drift on an untouched repository.
+    // `sizeBytes` and `updateTime` are left out on purpose: both change with
+    // every push, and an attribute that moves on its own reads as drift on an
+    // untouched repository.
     createTime: repo.createTime,
-    updateTime: repo.updateTime,
   };
 };
 
