@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "rules": {
+    "Abacus": {
+      "ACountIsNeverNegative": {
+        "kind": "invariant",
+        "source": "(abacus) => abacus.count >= 0"
+      },
+      "ACountNeverFalls": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n  after.count >= before.count"
+      }
+    }
+  }
+}
