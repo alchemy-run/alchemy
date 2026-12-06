@@ -253,33 +253,52 @@ impl Plan {
         if let Some(examples) = examples(shape) {
             return examples;
         }
+        // A value its schema would refuse is one no caller can send: none is made, and what
+        // is sent with the field is not sent.
         if shape.get("patterns").is_some() || shape.get("opaque").is_some() {
             self.note(format!(
-                "{place} is held to something no value is made for: give its schema `examples`, and they are what is tried"
+                "{place} is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
             ));
+            return Vec::new();
         }
         let at = self.leaf(place, field);
         let min = shape.get("min").and_then(Json::as_u64).unwrap_or(0) as usize;
-        let fitted = |text: &str| {
+        let max = shape.get("max").and_then(Json::as_u64).map(|max| max as usize);
+        // As long as its schema asks, and no longer than it allows: an id keeps what tells
+        // it from the others, which is what comes last.
+        let fitted = |text: &str| -> Option<Json> {
             let mut text = text.to_string();
             while text.chars().count() < min {
                 text.push('0');
             }
-            Json::String(text)
+            if let Some(max) = max.filter(|max| text.chars().count() > *max) {
+                let (name, last) = text.rsplit_once('-')?;
+                let room = max.checked_sub(last.chars().count() + 1)?;
+                text = format!("{}-{last}", name.chars().take(room).collect::<String>());
+                if text.chars().count() < min {
+                    return None;
+                }
+            }
+            Some(Json::String(text))
         };
         if self.marking {
             return vec![Json::String(format!("{MARK}{at}"))];
         }
         let root = self.root(at);
-        let mut made: Vec<Json> = self
-            .pools
-            .get(&root)
-            .map(|pool| pool.iter().map(|text| fitted(text)).collect())
-            .unwrap_or_default();
+        let mut made: Vec<Json> = Vec::new();
+        for text in self.pools.get(&root).into_iter().flatten() {
+            if let Some(value) = fitted(text).filter(|value| !made.contains(value)) {
+                made.push(value);
+            }
+        }
         if first {
             made.truncate(1);
         }
         for literal in &self.leaves[at].literals {
+            let long = literal.chars().count();
+            if long < min || max.is_some_and(|max| long > max) {
+                continue;
+            }
             let literal = Json::String(literal.clone());
             if !made.contains(&literal) {
                 made.push(literal);
@@ -306,6 +325,12 @@ impl Plan {
                 }
             };
             return vec![json!((FIRST as i64) + at as i64)];
+        }
+        if shape.get("opaque").is_some() {
+            self.note(format!(
+                "{place} is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
+            ));
+            return Vec::new();
         }
         let bound = |key: &str| shape.get(key).and_then(Json::as_f64);
         let (min, max, xmin, xmax) = (bound("min"), bound("max"), bound("xmin"), bound("xmax"));

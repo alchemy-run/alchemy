@@ -1591,8 +1591,12 @@ it.effect("with no scope, a search is run with values the engine makes", () =>
       'LoadCrate {"_tag":"LoadCrate","crateId":"depot-1-crate","weight":750}',
     ]);
     // A field held to something no value is made for is tried with the examples its
-    // schema gives, and nothing is left unsaid of it.
-    expect(report.unread ?? []).toEqual([]);
+    // schema gives. One with none is given no value its schema would refuse: the command
+    // is not sent, and the report says so.
+    expect(report.unread ?? []).toEqual([
+      "SealDepot.seal is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried",
+    ]);
+    expect(report.rules.flatMap((rule) => rule.trace ?? []).join(" ")).not.toContain("SealDepot");
     // A field its schema names every value of is tried with each.
     expect(trace("AColdDepotOpens")[0]).toContain('"grade":"cold"');
     // A field named values keeps them, and the rest are still made: two loads of 400 go

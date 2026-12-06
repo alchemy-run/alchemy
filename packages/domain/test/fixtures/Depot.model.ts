@@ -21,15 +21,22 @@ export class OpenDepot extends Domain.Command("OpenDepot", {
   rejects: [AlreadyOpen],
 }) {}
 
+/** Held to a pattern, with nothing said of what fits it: no value is made, and it is not sent. */
+export class SealDepot extends Domain.Command("SealDepot", {
+  input: { depotId: Schema.String, seal: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}$/)) },
+  events: [],
+}) {}
+
 export class Depot extends Domain.Aggregate("Depot", {
   id: Schema.String,
   state: Schema.Struct({ open: Schema.Boolean, grade: Schema.String }),
   initial: { open: false, grade: "plain" },
-  commands: [OpenDepot],
+  commands: [OpenDepot, SealDepot],
   keyOf: (cmd) => cmd.depotId,
   decide: {
     OpenDepot: (depot, cmd) =>
       depot.open ? new AlreadyOpen() : [new DepotOpened({ grade: cmd.grade })],
+    SealDepot: () => [],
   },
   evolve: {
     DepotOpened: (_, event) => ({ open: true, grade: event.grade }),
@@ -106,7 +113,7 @@ export class Depots extends Domain.Model("Depots", {
 
 export class DepotsApi extends Domain.Api("DepotsApi", {
   model: Depots,
-  commands: ["OpenDepot", "LoadCrate"],
+  commands: ["OpenDepot", "SealDepot", "LoadCrate"],
   views: [],
   streams: [],
   queries: [],
