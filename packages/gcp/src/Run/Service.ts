@@ -997,13 +997,13 @@ const containerNeedsSync = (
     }
     if (
       container.resources?.cpuIdle !== undefined &&
-      container.resources.cpuIdle !== current.resources?.cpuIdle
+      container.resources.cpuIdle !== (current.resources?.cpuIdle === true)
     ) {
       return true;
     }
     if (
       container.resources?.startupCpuBoost !== undefined &&
-      container.resources.startupCpuBoost !== current.resources?.startupCpuBoost
+      container.resources.startupCpuBoost !== (current.resources?.startupCpuBoost === true)
     ) {
       return true;
     }
@@ -1041,12 +1041,24 @@ const containerNeedsSync = (
   });
 };
 
+const stable = (value: unknown): string =>
+  JSON.stringify(value, (_key, current) => {
+    if (current && typeof current === "object" && !Array.isArray(current)) {
+      return Object.fromEntries(
+        Object.entries(current as Record<string, unknown>)
+          .filter(([, item]) => item !== undefined)
+          .sort(([a], [b]) => a.localeCompare(b)),
+      );
+    }
+    return current;
+  });
+
 const scalingFingerprint = (scaling: ServiceScaling | undefined) =>
   JSON.stringify({
-    min: scaling?.minInstanceCount ?? null,
+    min: scaling?.minInstanceCount ?? 0,
     max: scaling?.maxInstanceCount ?? null,
     mode: scaling?.scalingMode ?? "",
-    manual: scaling?.manualInstanceCount ?? null,
+    manual: scaling?.manualInstanceCount ?? 0,
   });
 
 const trafficFingerprint = (traffic: TrafficTarget[] | undefined) =>
@@ -1117,14 +1129,11 @@ const templateNeedsSync = (
   }
   if (
     desired.vpcAccess !== undefined &&
-    JSON.stringify(desired.vpcAccess) !== JSON.stringify(current.vpcAccess ?? {})
+    stable(desired.vpcAccess) !== stable(current.vpcAccess ?? {})
   ) {
     return true;
   }
-  if (
-    desired.volumes !== undefined &&
-    JSON.stringify(desired.volumes) !== JSON.stringify(current.volumes ?? [])
-  ) {
+  if (desired.volumes !== undefined && stable(desired.volumes) !== stable(current.volumes ?? [])) {
     return true;
   }
   if (
