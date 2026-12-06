@@ -27,6 +27,13 @@ export interface UpdateDiff {
   action: "update";
   /** properties that won't change as part of this update */
   stables?: string[];
+  /**
+   * What this update destroys inside the resource, each named for a person
+   * reading the plan (e.g. `table reports`). The plan prints them on the
+   * resource's row, so an update that deletes stored data says so before it
+   * is applied.
+   */
+  deletes?: string[];
 }
 
 export interface ReplaceDiff {

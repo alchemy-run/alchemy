@@ -729,7 +729,13 @@ classes renamed from the same one fail the deploy with
 
 Removing a hosted Durable Object class deletes its namespace and every
 object stored in it, even though the Worker itself is only updated, not
-replaced. Protect the Worker to refuse that deletion. The deploy fails with
+replaced. The plan names the namespace on the Worker's row:
+
+```
+[Api] update (deletes Durable Object namespace api_Counter)
+```
+
+Protect the Worker to refuse that deletion. The deploy fails with
 `ProtectedDurableObjectClassDeletion` before anything is uploaded:
 
 ```typescript

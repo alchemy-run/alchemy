@@ -148,9 +148,11 @@ The shape is one of:
 
 - **`{ action: "noop" }`** — properties differ trivially; don't
   call `update`.
-- **`{ action: "update", stables?: [...] }`** — apply an in-place
-  update. `stables` lists props that are guaranteed not to change
-  during this update.
+- **`{ action: "update", stables?: [...], deletes?: [...] }`** — apply an
+  in-place update. `stables` lists props that are guaranteed not to change
+  during this update. `deletes` names anything the update destroys inside
+  the resource (stored data, for example), which the plan prints on the
+  resource's row.
 - **`{ action: "replace", deleteFirst?: boolean }`** — destroy and
   recreate (see [Resource Lifecycle › Replace](/infrastructure-as-code/resource-lifecycle#replace)).
   Set `deleteFirst: true` for resources that can't coexist with

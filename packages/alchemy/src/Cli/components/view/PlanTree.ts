@@ -33,6 +33,8 @@ export type PlanRow =
       providerMode?: ProviderMode;
       fromProviderMode?: ProviderMode;
       propertyYaml?: DeclaredPropertyYaml;
+      /** What an update deletes inside the resource. */
+      deletes?: string[];
     }
   | {
       key: string;
@@ -176,6 +178,7 @@ const buildRows = (plan: Plan, detailed: boolean): PlanRow[] => {
       providerMode: item.providerMode,
       fromProviderMode: item.fromProviderMode,
       propertyYaml: item.propertyYaml,
+      deletes: item.deletes,
       persistedApplyStatus:
         item.action === "noop"
           ? (() => {

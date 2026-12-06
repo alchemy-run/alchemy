@@ -131,7 +131,12 @@ export const formatPlanLines = (plan: Plan, options: PlanDisplayOptions = {}): s
       "renamedFrom" in item && item.renamedFrom?.length
         ? ` ${dim(`(renamed from ${item.renamedFrom.join(", ")})`)}`
         : "";
-    lines.push(`${tag(item.resource.FQN)} ${action}${mode}${renamed}`);
+    // An update that destroys something inside the resource says what.
+    const deletes =
+      "deletes" in item && item.deletes?.length
+        ? ` ${actionColor.delete(`(deletes ${item.deletes.join(", ")})`)}`
+        : "";
+    lines.push(`${tag(item.resource.FQN)} ${action}${mode}${renamed}${deletes}`);
     for (const binding of [...item.bindings].sort((a, b) => a.sid.localeCompare(b.sid))) {
       const bindingAction =
         binding.action === "delete" ? dim("unbind") : actionColor[binding.action](binding.action);

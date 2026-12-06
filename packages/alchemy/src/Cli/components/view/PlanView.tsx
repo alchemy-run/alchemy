@@ -444,6 +444,9 @@ function PlanRowView(props: {
         >
           {modeNote && <Text tone="muted">({modeNote})</Text>}
           {row.id !== row.resourceType ? <Text tone="muted">({row.resourceType})</Text> : null}
+          {row.deletes?.length ? (
+            <Text color={namespaceStyle("delete").color}>(deletes {row.deletes.join(", ")})</Text>
+          ) : null}
         </TaskRow>
         {yaml}
       </Box>

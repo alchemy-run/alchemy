@@ -377,6 +377,24 @@ it(
 );
 
 it(
+  "names what an update deletes on its row in the plan review",
+  () => {
+    const tree = new PlanTree(
+      planWith([
+        {
+          ...updateNode({ classes: ["Space", "Files"] }, { classes: ["Files"] }, "App"),
+          deletes: ["table app_Space"],
+        },
+      ]),
+      { viewport: "full" },
+    );
+    const output = formatStatic(<Plan tree={tree} />, { columns: 120 });
+    expect(output).toContain("(deletes table app_Space)");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
   "keeps the plan summary visible and updates it during apply",
   () => {
     const { service } = makeStatic();
