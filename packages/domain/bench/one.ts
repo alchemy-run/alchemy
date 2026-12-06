@@ -50,7 +50,7 @@ const cpu = (): number => {
 
 if (depth === 0) {
   const verified = await Effect.runPromise(
-    Verify.report(model as never, {
+    Verify.replayed(model as never, {
       source: file!,
       apis: apis as never,
       depth: 1,

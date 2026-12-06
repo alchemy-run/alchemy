@@ -53,14 +53,14 @@ it.effect(
   "verifying a model walks it unless told not to",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Ladder, { apis: [LadderApi] }).pipe(Effect.flip);
+      const failed = yield* Verify.replay(Ladder, { apis: [LadderApi] }).pipe(Effect.flip);
       expect(failed._tag).toBe("NotVerified");
       expect(failed.message).toContain("Sampled: 200 longer sequences");
       expect(failed.message).toContain("✗ Ladder.NobodyReachesTheTop breaks");
-      const passed = yield* Verify.model(Ladder, { apis: [LadderApi], walks: { count: 0 } });
+      const passed = yield* Verify.replay(Ladder, { apis: [LadderApi], walks: { count: 0 } });
       expect(passed.rules).toMatchObject([{ standing: "checked" }]);
       // With a story runner, each walk is run on the real model too.
-      const ran = yield* Verify.report(Ladder, {
+      const ran = yield* Verify.replayed(Ladder, {
         apis: [LadderApi],
         walks: { count: 10 },
         story: Story.make(Ladder),

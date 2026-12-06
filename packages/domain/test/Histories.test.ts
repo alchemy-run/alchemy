@@ -18,14 +18,14 @@ import {
 const source = new URL("./fixtures/Safe.model.ts", import.meta.url);
 const options = { apis: [SafeApi], source, depth: 3, walks: { count: 0 } } as const;
 
-const standings = (report: Verify.Report) =>
+const standings = (report: Verify.ReplayReport) =>
   Object.fromEntries(report.changes.map((change) => [change.name, change.standing]));
 
 it.effect(
   "a model's rewrites and compactions are proved, and run in every sequence",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Safe, {
+      const report = yield* Verify.replay(Safe, {
         ...options,
         story: Story.make(Safe, { layer: SafeLive }),
       });
@@ -49,7 +49,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const story = Story.make(Forgetful, { layer: SafeLive });
-      const failed = yield* Verify.model(Forgetful, { ...options, story }).pipe(Effect.flip);
+      const failed = yield* Verify.replay(Forgetful, { ...options, story }).pipe(Effect.flip);
       expect(failed._tag).toBe("NotVerified");
       if (failed._tag !== "NotVerified") return;
       const activity = failed.report.changes.find(
@@ -62,7 +62,7 @@ it.effect(
       // The owner's view says the same either way.
       expect(standings(failed.report)["Holding.BringForward"]).toBe("checked");
       // Said to be on purpose, it passes.
-      const allowed = yield* Verify.model(Forgetful, {
+      const allowed = yield* Verify.replay(Forgetful, {
         ...options,
         story,
         allow: { lossy: ["Activity.BringForward"] },
@@ -76,7 +76,7 @@ it.effect(
   "a rewrite that breaks an invariant is shown the sequence it breaks it after",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Careless, {
+      const failed = yield* Verify.replay(Careless, {
         ...options,
         story: Story.make(Careless, {}),
       }).pipe(Effect.flip);
@@ -98,7 +98,7 @@ it.effect(
   "a rewrite no proof covers is checked in every sequence",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Generous, {
+      const report = yield* Verify.replay(Generous, {
         ...options,
         story: Story.make(Generous, {}),
       });
@@ -114,7 +114,7 @@ it.effect(
   "a roll-up that loses state is refused in a sequence, and the proof says which state",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Lossy, {
+      const failed = yield* Verify.replay(Lossy, {
         ...options,
         story: Story.make(Lossy, { layer: LossyLive }),
       }).pipe(Effect.flip);
@@ -132,7 +132,7 @@ it.effect(
   "without a story runner, what is not proved is not looked at",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Generous, options);
+      const report = yield* Verify.replay(Generous, options);
       expect(standings(report)).toEqual({ DoubleDeposits: "unseen" });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,

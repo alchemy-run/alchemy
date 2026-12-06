@@ -13,7 +13,7 @@ import { Ropes, RopesApi } from "./fixtures/Rope.model.ts";
 // state the rules allow, and not only checked on the sequences a search runs.
 
 const standing = (model: Model.Any, api: Api.Any, file: string, name: string) =>
-  Verify.report(model, {
+  Verify.replayed(model, {
     source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
     apis: [api],
     depth: 2,

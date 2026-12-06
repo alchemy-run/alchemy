@@ -26,7 +26,7 @@ it.effect(
   "a model that keeps its rules is verified, and its sequences run on the real model",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Chores, {
+      const report = yield* Verify.replay(Chores, {
         apis: [ChoresApi],
         depth: 1,
         story: Story.make(Chores, { layer: Layer.mergeAll(ReminderLive, GiveUpLive) }),
@@ -52,7 +52,7 @@ it.effect(
   "a broken rule fails with the sequence as a story to paste into a test",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Shop, { apis: [ShopApi], depth: 1, story: shop }).pipe(
+      const failed = yield* Verify.replay(Shop, { apis: [ShopApi], depth: 1, story: shop }).pipe(
         Effect.flip,
       );
       expect(failed._tag).toBe("NotVerified");
@@ -121,7 +121,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const verify = (layer: typeof ReviewLive) =>
-        Verify.model(Shop, {
+        Verify.replay(Shop, {
           apis: [ShopApi],
           depth: 1,
           story: Story.make(Shop, { layer, stub: [Risk] }),
@@ -162,7 +162,7 @@ it.effect(
       // the implementation is looked for in the files the model's file imports:
       // that finds `ReviewLive`, and this runs `Strict`.
       const made = Story.make(Shop, { layer: Strict, stub: [Risk] });
-      const failed = yield* Verify.model(Shop, {
+      const failed = yield* Verify.replay(Shop, {
         apis: [ShopApi],
         depth: 1,
         story: (...steps: ReadonlyArray<never>) => made(...(steps as [])),

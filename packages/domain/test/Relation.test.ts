@@ -23,7 +23,7 @@ it.effect(
   "relations that each side's decisions keep are proved together",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Club, {
+      const report = yield* Verify.replay(Club, {
         apis: [ClubApi],
         story: Story.make(Club, {}),
         walks: { count: 20 },
@@ -44,7 +44,7 @@ it.effect(
   "a model whose declarations are thunks is proved as if given its props directly",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(LazyClub, {
+      const report = yield* Verify.replay(LazyClub, {
         apis: [LazyClubApi],
         story: Story.make(LazyClub, {}),
         walks: { count: 20 },
@@ -64,7 +64,7 @@ it.effect(
   "a relation too weak to prove itself is checked, and says what the proof fails on",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Vague, {
+      const report = yield* Verify.replay(Vague, {
         apis: [VagueApi],
         story: Story.make(Vague, {}),
         walks: { count: 20 },
@@ -76,7 +76,7 @@ it.effect(
       expect(rule?.unproved?.verdict._tag).toBe("Violated");
       expect(Verify.render(report)).toMatch(/not proved: LeaveClub \{.*\} breaks it from/);
       // Asking for it to be proved fails the verification.
-      const failed = yield* Verify.model(Vague, {
+      const failed = yield* Verify.replay(Vague, {
         apis: [VagueApi],
         story: Story.make(Vague, {}),
         walks: { count: 0 },
@@ -93,7 +93,7 @@ it.effect(
   "a relation one decision breaks fails with the commands that break it",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Careless, {
+      const failed = yield* Verify.replay(Careless, {
         apis: [CarelessApi],
         story: Story.make(Careless, {}),
         walks: { count: 20 },
@@ -119,7 +119,7 @@ it.effect(
   "an aggregate's own command that breaks a relation is named by the proof and found by the search",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Park, {
+      const failed = yield* Verify.replay(Park, {
         apis: [ParkApi],
         story: Story.make(Park, {}),
         walks: { count: 20 },

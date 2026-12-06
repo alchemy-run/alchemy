@@ -5,7 +5,7 @@ if (process.env.X_EXIT) setTimeout(() => process.exit(0), Number(process.env.X_E
 const [file, name] = process.argv.slice(2);
 const m: any = await import(file!);
 const report = await Effect.runPromise(
-  Verify.report(m[name!], {
+  Verify.replayed(m[name!], {
     source: file!,
     apis: [m[`${name}Api`]],
     depth: Number(process.env.DEPTH ?? 1),

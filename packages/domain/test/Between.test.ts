@@ -20,7 +20,7 @@ import {
 // wherever nothing is left to react, and that has to be so whatever landed on the way.
 
 const rules = (model: Model.Any, api: Api.Any, file: string, depth: number) =>
-  Verify.report(model, {
+  Verify.replayed(model, {
     source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
     apis: [api],
     depth,

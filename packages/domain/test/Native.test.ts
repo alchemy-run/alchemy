@@ -178,7 +178,7 @@ it.effect(
 );
 
 it.effect(
-  "a verification asks the native engine too, and fails on a rule it breaks further on",
+  "a verification is the native engine, with its options as its own, and fails on a rule it breaks",
   () =>
     Effect.gen(function* () {
       // Two commands do not break it, so the search of two reports it as checked. Three do:
@@ -186,25 +186,35 @@ it.effect(
       const options = {
         source: new URL("./fixtures/Rush.model.ts", import.meta.url),
         apis: [RushApi],
-        depth: 1,
-        walks: { count: 0 },
+        scope,
       };
-      const shallow = yield* Verify.report(Rush, { ...options, native: { depth: 2, scope } });
-      expect(shallow.undone.filter((reason) => reason.includes("NoOrderDoneInAHurry"))).toEqual([]);
-      const report = yield* Verify.report(Rush, { ...options, native: { depth: 3, scope } });
-      expect(report.native?.complete).toBe(true);
+      const hurried = (report: Verify.Report) =>
+        report.rules.find((rule) => rule.name === "Rush.NoOrderDoneInAHurry")!;
+      const shallow = yield* Verify.report(Rush, { ...options, depth: 2 });
+      expect(hurried(shallow).standing).toBe("checked");
+      const report = yield* Verify.report(Rush, { ...options, depth: 3 });
+      expect(report.search.complete).toBe(true);
       expect(Verify.verified(report)).toBe(false);
-      const [broke] = report.undone.filter((reason) => reason.includes("NoOrderDoneInAHurry"));
       // Asked, then hurried while the policy has still to finish it.
-      expect(broke).toMatch(
-        /^the native search breaks Rush\.NoOrderDoneInAHurry: .*AskOrder .*, then .*HurryOrder .*↳ OrderTaker$/,
-      );
+      expect(hurried(report).standing).toBe("broken");
+      expect(
+        hurried(report)
+          .trace.map((step) => step.trim().split(" ")[0])
+          .join(" "),
+      ).toMatch(/AskOrder .*HurryOrder .*↳$/);
       const text = Verify.render(report);
       expect(text).toContain(
-        "Searched natively: every order of up to 3 commands and what reacts to them, on the values the scope gives",
+        "Searched for the rest: every order of up to 3 commands and what reacts to them",
       );
-      expect(text).toContain("  ✗ Rush.NoOrderDoneInAHurry");
+      expect(text).toContain("  ✗ Rush.NoOrderDoneInAHurry: broken by");
       expect(text).toContain("  ✓ Rush.DepotNeverOverdrawn");
+      const failed = yield* Verify.model(Rush, { ...options, depth: 3 }).pipe(Effect.flip);
+      expect(failed._tag).toBe("NotVerified");
+      // Nothing said of how far to go or what to try: the engine makes the values, finds
+      // the file, and searches for what no proof settled until it has broken it.
+      const open = yield* Verify.report(Rush, { apis: [RushApi] });
+      expect(hurried(open).standing).toBe("broken");
+      expect(open.search.depth).toBe("any");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Account } from "../src/Account/Account.aggregate.ts";
 import { Bank, BankHandlers } from "../src/Bank.model.ts";
+import { CurrentActor } from "../src/CurrentActor.context.ts";
 import { CustomerApi } from "../src/CustomerApi.api.ts";
 import { FraudCheck } from "../src/Fraud/FraudCheck.external.ts";
 import { MemoryLedgerStore } from "../src/Ledger/LedgerStore.ts";
@@ -24,10 +25,15 @@ it.effect(
     Effect.gen(function* () {
       const report = yield* Verify.model(Bank, {
         apis: [CustomerApi, SupportApi],
-        story,
+        externals: [FraudCheck, Payments],
+        contexts: [CurrentActor],
+        // The bank's rewrites are steps of the saga that erases a customer: no operator runs
+        // one by itself. Run alone, releasing a name breaks what the customers and the
+        // usernames say of each other, which `Bank.native.test.ts` shows.
+        rewrites: false,
         // Each rule as it is written is kept in this file: one taken out, or made to say less, fails.
         lock: "./Bank.lock.json",
-        // An account's own rules have to stay proved: one that slips to checked fails this.
+        // These have to stay proved: one that slips to checked fails this.
         require: {
           proved: [
             "Account.NeverOverdrawn",
@@ -35,15 +41,50 @@ it.effect(
             "Account.AClosedAccountStaysClosed",
             "Account.MoneyLeavesOnlyByWithdrawalOrTransfer",
             "Account.OnlyAnAgentChangesTheOwner",
-            // The username's rule is kept by the decision that claims it, across both instances.
             "UsernameClaim.AClaimedNameStaysWithItsHolder",
-            // What the customer and the username say of each other, kept by the one decision that writes both.
             "Bank.AClaimedNameBelongsToItsCustomer",
             "Bank.ARegisteredCustomerHoldsTheirName",
-            "RegisterCustomer.TheNameGoesToWhoRegistered",
-            "RegisterCustomer.OnlyAFreeNameIsClaimed",
+            "Bank.TransfersLoseNoMoney",
+            "Bank.NoTransferLeftPending",
+            "Bank.EveryTransferEnds",
           ],
         },
+      });
+      const standing = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(standing).toEqual({
+        // No state and no input break these: a solver decides each, with no values named.
+        "Bank.TransfersLoseNoMoney": "proved",
+        "Bank.NoTransferLeftPending": "proved",
+        "Bank.LedgerIsGivenEveryDeposit": "proved",
+        "Bank.EveryTransferEnds": "proved",
+        "Bank.AClaimedNameBelongsToItsCustomer": "proved",
+        "Bank.ARegisteredCustomerHoldsTheirName": "proved",
+        "UsernameClaim.AClaimedNameStaysWithItsHolder": "proved",
+        "ContactDetails.AnAddressIsSealedForItsCustomer": "proved",
+        "Account.NeverOverdrawn": "proved",
+        "Account.WithinDailyLimit": "proved",
+        "Account.AClosedAccountStaysClosed": "proved",
+        "Account.MoneyLeavesOnlyByWithdrawalOrTransfer": "proved",
+        "Account.OnlyAnAgentChangesTheOwner": "proved",
+        "Registration.TheNameGoesToWhoRegistered": "proved",
+        "Registration.OnlyAFreeNameIsClaimed": "proved",
+        // What the bank must be able to do: the one thing searched for, with values the
+        // engine made. A customer registers, the bank opens their account, and they pay in.
+        "Bank.AnAccountHoldsMoney": "reached",
+      });
+      expect(report.undone).toEqual([]);
+      expect(Verify.render(report)).toContain("Searched for the rest: every order of any number");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+it.effect(
+  "what a search finds of the bank runs on the real bank",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Verify.replay(Bank, {
+        apis: [CustomerApi, SupportApi],
+        story,
       });
       const standing = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
       expect(standing).toEqual({

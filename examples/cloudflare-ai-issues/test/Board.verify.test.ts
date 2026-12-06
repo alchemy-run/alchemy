@@ -26,7 +26,7 @@ it.effect(
   "no command, from a person or a session, breaks the board's rules",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.report(Board, {
+      const report = yield* Verify.replayed(Board, {
         apis: [BoardApi],
         story,
         // A rule that slips from proved to checked fails this.

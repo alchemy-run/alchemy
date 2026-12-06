@@ -24,7 +24,7 @@ import {
 // writes to it, the rule holds of every instance in every sequence.
 
 const rules = (model: Model.Any, api: Api.Any, depth: number) =>
-  Verify.report(model, {
+  Verify.replayed(model, {
     source: new URL("./fixtures/Errand.model.ts", import.meta.url),
     apis: [api],
     depth,

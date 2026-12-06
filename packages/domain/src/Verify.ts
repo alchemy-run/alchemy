@@ -38,7 +38,7 @@ import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
 
-export interface Options extends Prove.Reading {
+export interface ReplayOptions extends Prove.Reading {
   /** The Apis callers reach the model through: their commands are the ones a sequence is made of. */
   readonly apis: ReadonlyArray<Api.Any>;
   /**
@@ -104,20 +104,6 @@ export interface Options extends Prove.Reading {
    * calls, or a URL. See `AggregateOptions.lock`.
    */
   readonly lock?: URL | string;
-  /**
-   * Search the model with the native engine too: every order of far more
-   * commands than the search above runs, on the values `scope` gives each
-   * field. A rule it breaks fails the verification.
-   *
-   * **Example:** Six commands, on two accounts
-   * ```typescript
-   * Verify.model(Bank, {
-   *   apis: [CustomerApi],
-   *   native: { depth: 6, scope: { fields: { accountId: ["a", "b"] } } },
-   * });
-   * ```
-   */
-  readonly native?: Omit<Native.Options, "source" | "apis">;
 }
 
 /** The rules a pass has to do more than check. */
@@ -128,7 +114,7 @@ export interface Require {
 
 /** Each rule that is required to be proved and is not, as a part of the check left undone. */
 const required = (
-  rules: ReadonlyArray<{ readonly name: string; readonly standing: Rule["standing"] }>,
+  rules: ReadonlyArray<{ readonly name: string; readonly standing: string }>,
   require: Require | undefined,
 ): ReadonlyArray<string> =>
   (require?.proved ?? []).flatMap((name) => {
@@ -290,8 +276,14 @@ export class NotVerified extends Data.TaggedError("NotVerified")<{
   readonly report: Report;
 }> {}
 
+/** What `replay` fails with: a rule is broken, a sequence does not run on the real model, or part of the check was not done. */
+export class ReplayNotVerified extends Data.TaggedError("NotVerified")<{
+  readonly message: string;
+  readonly report: ReplayReport;
+}> {}
+
 /** One rule of the model, and how far it is known to hold. */
-export interface Rule {
+export interface ReplayRule {
   /** `Account.NeverOverdrawn`, or `Bank.NoTransferLeftPending`. */
   readonly name: string;
   readonly kind:
@@ -367,9 +359,9 @@ export interface Change {
   readonly unproved: string | undefined;
 }
 
-export interface Report {
+export interface ReplayReport {
   readonly model: string;
-  readonly rules: ReadonlyArray<Rule>;
+  readonly rules: ReadonlyArray<ReplayRule>;
   /** The model's rewrites and compactions, and how far each is known to be safe. */
   readonly changes: ReadonlyArray<Change>;
   /** How many sequences were run again with a rewrite or a compaction put in. */
@@ -392,8 +384,6 @@ export interface Report {
   readonly relocked: ReadonlyArray<string>;
   /** What the verification takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
-  /** What the native engine found, where `native` asked for it. */
-  readonly native?: Native.Report;
 }
 
 type Requirements = FileSystem.FileSystem | Path.Path;
@@ -458,7 +448,7 @@ const locate = Effect.fn(function* (
  * steps, says which `toLayer` call provides each policy and saga: the code
  * the sequences are then read from is the code the story runs.
  */
-const implementedBy = Effect.fn(function* (story: Options["story"]) {
+const implementedBy = Effect.fn(function* (story: ReplayOptions["story"]) {
   const made = story as
     | (((...steps: ReadonlyArray<unknown>) => Effect.Effect<void, unknown>) & {
         readonly [Implemented.OfStory]?: () => Implemented.Sites | undefined;
@@ -495,8 +485,8 @@ const ASSUMPTIONS = [
 
 const count = (n: number): string => n.toLocaleString("en-US");
 
-const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<Rule> => [
-  ...explored.invariants.map((rule): Rule => ({
+const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<ReplayRule> => [
+  ...explored.invariants.map((rule): ReplayRule => ({
     name: `${rule.aggregate}.${rule.name}`,
     kind: rule.kind,
     standing: rule.broken
@@ -511,7 +501,7 @@ const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<Rule> => [
     unproved: rule.unproved,
     suggested: rule.suggested,
   })),
-  ...explored.rules.map((rule): Rule => ({
+  ...explored.rules.map((rule): ReplayRule => ({
     name: `${explored.model}.${rule.name}`,
     kind: rule.kind === "relation" ? "relation" : "model invariant",
     standing: rule.broken
@@ -525,7 +515,7 @@ const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<Rule> => [
     story: rule.broken,
     unproved: rule.unproved,
   })),
-  ...explored.eventually.map((rule): Rule => ({
+  ...explored.eventually.map((rule): ReplayRule => ({
     name: `${explored.model}.${rule.name}`,
     kind: "eventually",
     standing: rule.broken
@@ -538,7 +528,7 @@ const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<Rule> => [
     seen: rule.states,
     story: rule.broken,
   })),
-  ...explored.sometimes.map((rule): Rule => ({
+  ...explored.sometimes.map((rule): ReplayRule => ({
     name: `${explored.model}.${rule.name}`,
     kind: "sometimes",
     standing: rule.reached ? "reached" : "unreached",
@@ -702,18 +692,19 @@ const changesOf = (
 };
 
 /**
- * Verify a model, and say for each of its rules how far it is known to hold.
+ * Search a model with the search written in TypeScript, and say what it
+ * found: see `replay`.
  *
  * **Example:** Printing the report
  * ```typescript
- * const report = yield* Verify.report(Bank, { apis: [CustomerApi, SupportApi] });
+ * const report = yield* Verify.replayed(Bank, { apis: [CustomerApi, SupportApi], story });
  * console.log(Verify.render(report));
  * ```
  */
-export const report = (
+export const replayed = (
   model: Model.Any,
-  options: Options,
-): Effect.Effect<Report, VerifyError, Requirements> => {
+  options: ReplayOptions,
+): Effect.Effect<ReplayReport, VerifyError, Requirements> => {
   // The call stack is read here, while the test that calls is still on it.
   const from = callers(new Error("caller").stack, OWN);
   return Effect.gen(function* () {
@@ -799,16 +790,7 @@ export const report = (
             model: model.modelName,
             reading,
           });
-    // The native engine reads the same file, and searches it its own way.
-    const native = options.native
-      ? yield* Native.check(model, { ...options.native, source, apis: options.apis }).pipe(
-          Effect.mapError(
-            (error) => new VerifyError({ message: `the native engine: ${error.reason}` }),
-          ),
-        )
-      : undefined;
-    const made: Report = {
-      ...(native ? { native } : {}),
+    const made: ReplayReport = {
       model: model.modelName,
       rules,
       changes,
@@ -819,15 +801,6 @@ export const report = (
       walked,
       unrun,
       undone: [
-        ...(native?.rules ?? []).flatMap((rule) =>
-          rule.standing === "broken"
-            ? [
-                `the native search breaks ${nativeName(model.modelName, rule)}: ${(rule.trace ?? [])
-                  .map((step) => step.trim())
-                  .join(", then ")}`,
-              ]
-            : [],
-        ),
         ...Explore.undone(explored, options.allow ?? {}),
         ...required(rules, options.require),
         ...unlocked.reasons,
@@ -851,34 +824,193 @@ export const report = (
 };
 
 /** Whether a report verifies the model: no rule is broken, every run agrees, and nothing was left undone. */
-export const verified = (report: Report): boolean =>
+export const verified = (report: Report | ReplayReport): boolean =>
   report.rules.every((rule) => rule.standing !== "broken") &&
-  report.changes.every((change) => change.standing !== "broken") &&
-  report.runs.every((run) => run.failure === undefined) &&
-  report.undone.length === 0;
+  report.undone.length === 0 &&
+  (!("explored" in report) ||
+    (report.changes.every((change) => change.standing !== "broken") &&
+      report.runs.every((run) => run.failure === undefined)));
 
 /**
- * Verify a model, or fail with the report: a rule is broken, a sequence the
- * explorer found does not run on the real model, or part of the check was
- * not done.
- *
- * **Example:** In a test
- * ```typescript
- * it.effect("the bank keeps its promises", () =>
- *   Verify.model(Bank, { apis: [CustomerApi, SupportApi] }).pipe(
- *     Effect.provide(NodeServices.layer),
- *   ),
- * );
- * ```
+ * Find sequences of commands with the search written in TypeScript and run
+ * each on the real model, or fail with the report: a rule is broken, a
+ * sequence found does not run on the real model, or part of the check was
+ * not done. `model` verifies a model: this runs what a search finds through
+ * the code as it is deployed, in memory, with a `story` runner.
  *
  * **Example:** Running what it finds on the real model
  * ```typescript
  * const story = Story.make(Bank, { layer: BankHandlers, stub: [FraudCheck, Payments] });
  *
- * it.effect("the bank keeps its promises", () =>
- *   Verify.model(Bank, { apis: [CustomerApi, SupportApi], story }).pipe(
+ * it.effect("the bank does what was read of it", () =>
+ *   Verify.replay(Bank, { apis: [CustomerApi, SupportApi], story }).pipe(
  *     Effect.provide(NodeServices.layer),
  *   ),
+ * );
+ * ```
+ */
+export const replay = (
+  target: Model.Any,
+  options: ReplayOptions,
+): Effect.Effect<ReplayReport, VerifyError | ReplayNotVerified, Requirements> =>
+  replayed(target, options).pipe(
+    Effect.flatMap((made) =>
+      verified(made)
+        ? Effect.succeed(made)
+        : Effect.fail(new ReplayNotVerified({ message: `\n${render(made)}`, report: made })),
+    ),
+  );
+
+export interface Options extends Omit<Native.Options, "source" | "apis"> {
+  /** The Apis callers reach the model through: their commands are the ones a sequence is made of. */
+  readonly apis: ReadonlyArray<Api.Any>;
+  /**
+   * The file the model is declared in. Left out, it is found from the test
+   * file that calls: the file it imports, directly or not, that declares the
+   * model.
+   */
+  readonly source?: URL | string;
+  /**
+   * How far a rule has to be known to hold, for the rules named: a rule in
+   * `proved` that is only checked fails the verification.
+   */
+  readonly require?: Require;
+  /**
+   * A file that keeps each rule as it is written, so that none is taken out
+   * or made to say less without it showing: a path from the test file that
+   * calls, or a URL. See `AggregateOptions.lock`.
+   */
+  readonly lock?: URL | string;
+}
+
+/** One rule of the model, and how far it is known to hold. */
+export interface Rule {
+  /** `Account.NeverOverdrawn`, or `Bank.NoTransferLeftPending`. */
+  readonly name: string;
+  readonly kind: Native.Rule["kind"];
+  /**
+   * `proved`: no state and no input break it. `checked`: it held in every
+   * model the search reached. `broken`: `trace` breaks it. What the model
+   * says can happen is `reached`, by `trace`, or `unreached`. `skipped`: the
+   * engine asked did not look at it.
+   */
+  readonly standing: Native.Rule["standing"];
+  /** The commands that break it or reach it, and what reacted to each. */
+  readonly trace: ReadonlyArray<string>;
+}
+
+export interface Report {
+  readonly model: string;
+  readonly rules: ReadonlyArray<Rule>;
+  /** What the engine searched, for the rules no proof settled. */
+  readonly search: Omit<Native.Report, "rules" | "unread">;
+  /** Code the engine did not run: the report says nothing of it. */
+  readonly unread: ReadonlyArray<string>;
+  /** Each part of the check that was not done. */
+  readonly undone: ReadonlyArray<string>;
+  /**
+   * With `UPDATE_VERIFY_LOCK=1`: each rule the lock no longer holds the code
+   * to, because it was taken out or changed, and was locked again as written.
+   */
+  readonly relocked: ReadonlyArray<string>;
+  /** What the verification takes for granted. */
+  readonly assumptions: ReadonlyArray<string>;
+}
+
+/**
+ * Verify a model, and say for each of its rules how far it is known to hold.
+ *
+ * **Example:** Printing the report
+ * ```typescript
+ * const report = yield* Verify.report(Bank, { apis: [CustomerApi, SupportApi] });
+ * console.log(Verify.render(report));
+ * ```
+ */
+export const report = (
+  model: Model.Any,
+  options: Options,
+): Effect.Effect<Report, VerifyError, Requirements> => {
+  // The call stack is read here, while the test that calls is still on it.
+  const from = callers(new Error("caller").stack, OWN);
+  return Effect.gen(function* () {
+    const { apis, require, lock, source: given, ...engine } = options;
+    const source = given ?? (yield* locate(model.modelName, "Model", from));
+    const {
+      rules: found,
+      unread,
+      ...search
+    } = yield* Native.check(model, {
+      ...engine,
+      source,
+      apis,
+    }).pipe(Effect.mapError((error) => new VerifyError({ message: error.reason })));
+    const rules = found.map((rule): Rule => ({
+      name: nativeName(model.modelName, rule),
+      kind: rule.kind,
+      standing: rule.standing,
+      trace: rule.trace ?? [],
+    }));
+    const unlocked =
+      lock === undefined
+        ? UNLOCKED
+        : yield* locking({
+            lock,
+            from,
+            key: model.modelName,
+            source,
+            target: model,
+            aggregates: model.aggregates as ReadonlyArray<Aggregate.Any>,
+            decisions: model.decisions,
+            model: model.modelName,
+            reading: {},
+          });
+    return {
+      model: model.modelName,
+      rules,
+      search,
+      unread: unread ?? [],
+      undone: [
+        ...rules.flatMap((rule) =>
+          rule.standing === "unreached"
+            ? [
+                `${rule.name} is not reached: the model says it can happen, and nothing the search sent makes it`,
+              ]
+            : [],
+        ),
+        ...required(rules, require),
+        ...unlocked.reasons,
+      ],
+      relocked: unlocked.relocked,
+      assumptions: [
+        "a number is exact: nothing is rounded, and none is too big to hold",
+        "an external system answers what its schema allows, and nothing else",
+        "middleware lets every caller in: who sends a command is anyone its request context allows",
+        "what a projection writes, and what a stream or a query gives, is not checked: only what a projection is given",
+        ...(options.rewrites === false
+          ? ["no operator runs a rewrite or a compaction by itself"]
+          : []),
+      ],
+    };
+  });
+};
+
+/**
+ * Verify a model, or fail with the report: a rule is broken, or part of the
+ * check was not done.
+ *
+ * Each rule is proved where it can be: of every state and every input, with
+ * no values to name. A search then looks only for what no proof settled, a
+ * sequence of commands that breaks a rule or reaches what the model says can
+ * happen, with values the engine makes from the schemas and the handlers.
+ *
+ * **Example:** In a test
+ * ```typescript
+ * it.effect("the bank keeps its promises", () =>
+ *   Verify.model(Bank, {
+ *     apis: [CustomerApi, SupportApi],
+ *     externals: [FraudCheck, Payments],
+ *     contexts: [CurrentActor],
+ *   }).pipe(Effect.provide(NodeServices.layer)),
  * );
  * ```
  */
@@ -893,6 +1025,53 @@ export const model = (
         : Effect.fail(new NotVerified({ message: `\n${render(made)}`, report: made })),
     ),
   );
+
+/** A model's report as text. */
+const renderModel = (report: Report): string => {
+  const out: Array<string> = [`${report.model}: ${count(report.rules.length)} rules`, ""];
+  for (const rule of report.rules) {
+    const mark =
+      rule.standing === "broken"
+        ? "✗"
+        : rule.standing === "unreached" || rule.standing === "skipped"
+          ? "–"
+          : "✓";
+    const said =
+      rule.standing === "proved"
+        ? "proved, of every state and every input"
+        : rule.standing === "checked"
+          ? "checked: it held in every model the search reached"
+          : rule.standing === "broken"
+            ? "broken by"
+            : rule.standing === "reached"
+              ? "reached by"
+              : rule.standing === "unreached"
+                ? "not reached"
+                : "not looked at by this engine";
+    out.push(`  ${mark} ${rule.name}: ${said}`);
+    if (rule.standing === "broken" || rule.standing === "reached")
+      out.push(...rule.trace.map((step) => `      ${step}`));
+  }
+  const search = report.search;
+  out.push(
+    "",
+    search.states === 0
+      ? "Nothing was searched for: every rule is proved"
+      : `Searched for the rest: every order of ${
+          search.depth === "any" ? "any number of" : `up to ${count(search.depth)}`
+        } commands and what reacts to them, ${count(search.states)} models${
+          search.complete ? "" : ", and it stopped at the most it holds"
+        }, in ${(search.millis / 1000).toFixed(1)}s`,
+  );
+  if (report.unread.length > 0)
+    out.push("", "It did not run", ...report.unread.map((what) => `  - ${what}`));
+  if (report.undone.length > 0)
+    out.push("", "Not done", ...report.undone.map((reason) => `  ✗ ${reason}`));
+  const relocked = relockedLines(report.relocked);
+  if (relocked.length > 0) out.push("", ...relocked);
+  out.push("", "Assumed", ...report.assumptions.map((assumption) => `  - ${assumption}`));
+  return out.join("\n");
+};
 
 export interface AggregateOptions extends Prove.Reading {
   /**
@@ -941,7 +1120,7 @@ export interface AggregateReport {
   readonly aggregate: string;
   /** Its invariants and transitions, and how far each is known to hold. */
   readonly rules: ReadonlyArray<
-    Omit<Rule, "story" | "unproved"> & {
+    Omit<ReplayRule, "story" | "unproved"> & {
       /**
        * For a rule that is checked and not proved: the command the proof
        * fails on. A proof starts from any state the rules allow, so it can
@@ -1133,8 +1312,9 @@ const indent = (text: string, by: string): ReadonlyArray<string> =>
   text.split("\n").map((line) => `${by}${line}`);
 
 /** A report as text: what is proved, what is checked, what is broken and what is assumed. */
-export const render = (report: Report | AggregateReport): string => {
+export const render = (report: Report | ReplayReport | AggregateReport): string => {
   if ("aggregate" in report) return renderAggregate(report);
+  if (!("explored" in report)) return renderModel(report);
   const explored = report.explored;
   const some = (n: number, one: string, many: string) =>
     n === 0 ? [] : [`${n} ${n === 1 ? one : many}`];
@@ -1148,7 +1328,7 @@ export const render = (report: Report | AggregateReport): string => {
     ...some(explored.systems.length, "external system", "external systems"),
   ];
   const out: Array<string> = [`${report.model}: ${parts.join(", ")}`, ""];
-  const named = (rules: ReadonlyArray<Rule>) =>
+  const named = (rules: ReadonlyArray<ReplayRule>) =>
     rules.map(
       (rule) =>
         // A rule about the end holds there, and not after each command.
@@ -1349,36 +1529,6 @@ export const render = (report: Report | AggregateReport): string => {
     out.push("Not done", ...report.undone.map((reason) => `  ✗ ${reason}`), "");
   out.push(...relockedLines(report.relocked));
 
-  const native = report.native;
-  if (native)
-    out.push(
-      `Searched natively: every order of ${
-        native.depth === "any" ? "any number of" : `up to ${count(native.depth)}`
-      } commands and what reacts to them, on the values the scope gives`,
-      `${count(native.states)} models${native.complete ? "" : ", and it stopped at the most it holds"}, in ${(native.millis / 1000).toFixed(1)}s`,
-      ...native.rules.map(
-        (rule) =>
-          `  ${
-            rule.standing === "broken"
-              ? "✗"
-              : rule.standing === "unreached" || rule.standing === "skipped"
-                ? "–"
-                : "✓"
-          } ${nativeName(report.model, rule)}${
-            rule.standing === "skipped"
-              ? ": not looked at by this engine"
-              : rule.standing === "unreached"
-                ? ": not reached in this many commands"
-                : rule.standing === "proved"
-                  ? ": proved, of every state and every command"
-                  : ""
-          }`,
-      ),
-      ...((native.unread ?? []).length > 0
-        ? ["  It did not run:", ...(native.unread ?? []).map((what) => `    - ${what}`)]
-        : []),
-      "",
-    );
   if (explored.disagreements.length > 0)
     out.push(
       "The real code does something else than was read",

@@ -31,7 +31,7 @@ import { Wires, WiresApi } from "./fixtures/Wire.model.ts";
 // step and after it.
 
 const rules = (model: Model.Any, api: Api.Any, file: string) =>
-  Verify.report(model, {
+  Verify.replayed(model, {
     source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
     apis: [api],
     depth: 2,
@@ -265,7 +265,7 @@ it.effect(
       const hasty = yield* rules(Hasty, HastyApi, "Shop");
       expect(hasty["Hasty.OnlyBigOrdersAreHeld"]).toMatchObject({ standing: "broken" });
       // And no proof said otherwise: a rule proved and broken at once is reported as a disagreement.
-      const report = yield* Verify.report(Hasty, {
+      const report = yield* Verify.replayed(Hasty, {
         source: new URL("./fixtures/Shop.model.ts", import.meta.url),
         apis: [HastyApi],
         depth: 2,
@@ -353,7 +353,7 @@ it.effect(
     Effect.gen(function* () {
       const source = new URL("./fixtures/Relay.model.ts", import.meta.url);
       const report = (depth: number) =>
-        Verify.report(Spiteful, { source, apis: [SpitefulApi], depth, walks: { count: 0 } }).pipe(
+        Verify.replayed(Spiteful, { source, apis: [SpitefulApi], depth, walks: { count: 0 } }).pipe(
           Effect.map((report) => report.rules[0]),
           Effect.provide(NodeServices.layer),
         );
@@ -371,7 +371,7 @@ it.effect(
     Effect.gen(function* () {
       const source = new URL("./fixtures/Judge.model.ts", import.meta.url);
       const rule = (depth: number) =>
-        Verify.report(Race, { source, apis: [RaceApi], depth, walks: { count: 0 } }).pipe(
+        Verify.replayed(Race, { source, apis: [RaceApi], depth, walks: { count: 0 } }).pipe(
           Effect.map((report) => report.rules[0]),
           Effect.provide(NodeServices.layer),
         );

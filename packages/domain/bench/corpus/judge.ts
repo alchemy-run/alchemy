@@ -163,7 +163,7 @@ const simMillis = Math.round(performance.now() - simBegan);
 
 const began = performance.now();
 const verified = await Effect.runPromise(
-  Verify.report(model, { source: file, apis: [api] }).pipe(Effect.provide(NodeServices.layer)),
+  Verify.replayed(model, { source: file, apis: [api] }).pipe(Effect.provide(NodeServices.layer)),
 ).then(
   (report) => ({ report }),
   (error: unknown) => ({ failed: String(error).slice(0, 600) }),

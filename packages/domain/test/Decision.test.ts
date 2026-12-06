@@ -190,7 +190,7 @@ it.effect(
   "a model's decision is proved, and runs as one step in every sequence",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Tills, {
+      const report = yield* Verify.replay(Tills, {
         apis: [TillsApi],
         story: tills,
         walks: { count: 30 },
@@ -231,7 +231,7 @@ it.effect(
   "a decision that loses money fails with a story of the step",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Leaky, {
+      const failed = yield* Verify.replay(Leaky, {
         apis: [LeakyApi],
         story: Story.make(Leaky, {}),
         walks: { count: 30 },

@@ -15,7 +15,7 @@ import { Spout, SpoutApi } from "./fixtures/Spout.model.ts";
 // models came from `bench/corpus`, which first showed that none of these was proved.
 
 const rules = (model: Model.Any, api: Api.Any, file: string) =>
-  Verify.report(model, {
+  Verify.replayed(model, {
     source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
     apis: [api],
     depth: 3,
