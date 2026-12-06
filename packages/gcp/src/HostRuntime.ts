@@ -407,10 +407,12 @@ export const connectBoundVolumes = <T extends NetworkTemplate>(
     const interfaces = new Map<string, { network: string; subnetwork?: string }>();
     for (const volume of volumes) {
       if (volume.network === undefined || volume.network === "") continue;
-      interfaces.set(`${volume.network}/${volume.subnetwork ?? ""}`, {
-        network: volume.network,
-        subnetwork: volume.subnetwork,
-      });
+      interfaces.set(
+        `${volume.network}/${volume.subnetwork ?? ""}`,
+        volume.subnetwork === undefined
+          ? { network: volume.network }
+          : { network: volume.network, subnetwork: volume.subnetwork },
+      );
     }
     const next = { ...template };
     if (next.vpcAccess === undefined && interfaces.size > 0) {

@@ -915,6 +915,85 @@ export const evaluateAvailable = (
     return expr;
   });
 
+/**
+ * Where a value in a resource's props or binding data came from another
+ * resource. State records these beside the resolved value, so `drift` can
+ * resolve it again after that resource is recreated.
+ */
+export interface Reference {
+  /** Where the value sits in the props or binding data. */
+  readonly path: ReadonlyArray<string | number>;
+  /** The resource it came from. */
+  readonly fqn: string;
+  /** The attribute it reads, as a path into that resource's attributes (`[]` is all of them). */
+  readonly attr: ReadonlyArray<string | number>;
+  /**
+   * Set when the value is computed from the attribute (`Output.map`,
+   * `interpolate`) instead of being it. Only the program can compute it again.
+   */
+  readonly computed?: true;
+}
+
+type Attribute = Pick<Reference, "fqn" | "attr">;
+
+/** The attribute `value` is, when all it does is read one from a resource. */
+const attributeOf = (value: unknown): Attribute | undefined => {
+  if (isResource(value)) return { fqn: value.FQN, attr: [] };
+  if (isResourceExpr(value)) return { fqn: value.src.FQN, attr: [] };
+  if (isNamedExpr(value)) return attributeOf(value.expr);
+  if (isRefExpr(value)) {
+    // A ref to a resource of another stack or stage is not this stack's to repair.
+    const target = refTarget(value);
+    return target && { fqn: target.FQN, attr: [] };
+  }
+  if (isPropExpr(value)) {
+    const source = attributeOf(value.expr);
+    const key: unknown = value.identifier;
+    return source && (typeof key === "string" || typeof key === "number")
+      ? { fqn: source.fqn, attr: [...source.attr, key] }
+      : undefined;
+  }
+  return undefined;
+};
+
+/** What a computed `expr` is computed from: an `all`'s members, or the one value it wraps. */
+const inputsOf = (expr: any): ReadonlyArray<unknown> =>
+  isAllExpr(expr)
+    ? expr.outs
+    : isPropExpr(expr) ||
+        isApplyExpr(expr) ||
+        isEffectExpr(expr) ||
+        isFlatMapExpr(expr) ||
+        isNamedExpr(expr)
+      ? [expr.expr]
+      : [];
+
+/**
+ * Every {@link Reference} in `value`: a resource's unresolved props or binding
+ * data. A value that is an attribute gives one reference; a computed value
+ * gives one for each attribute it reads, marked `computed`.
+ */
+export const references = (
+  value: unknown,
+  path: ReadonlyArray<string | number> = [],
+  ancestors: ReadonlySet<object> = new Set(),
+): Reference[] => {
+  if (isResource(value) || isExpr(value)) {
+    const attribute = attributeOf(value);
+    if (attribute) return [{ path, ...attribute }];
+    const read = inputsOf(value)
+      .flatMap((input) => references(input))
+      .map(({ fqn, attr }): Reference => ({ path, fqn, attr, computed: true }));
+    // An attribute read twice is one reference.
+    return [...new Map(read.map((ref) => [JSON.stringify([ref.fqn, ref.attr]), ref])).values()];
+  }
+  if (!isPlainData(value) || ancestors.has(value)) return [];
+  const nested = new Set(ancestors).add(value);
+  return Array.isArray(value)
+    ? value.flatMap((item, index) => references(item, [...path, index], nested))
+    : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
+};
+
 export const hasOutputs = (value: any): value is Output<any, any> =>
   Object.keys(upstreamAny(value)).length > 0;
 

@@ -5,7 +5,7 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -999,13 +999,13 @@ const containerNeedsSync = (
     }
     if (
       container.resources?.cpuIdle !== undefined &&
-      container.resources.cpuIdle !== current.resources?.cpuIdle
+      container.resources.cpuIdle !== (current.resources?.cpuIdle === true)
     ) {
       return true;
     }
     if (
       container.resources?.startupCpuBoost !== undefined &&
-      container.resources.startupCpuBoost !== current.resources?.startupCpuBoost
+      container.resources.startupCpuBoost !== (current.resources?.startupCpuBoost === true)
     ) {
       return true;
     }
@@ -1045,10 +1045,10 @@ const containerNeedsSync = (
 
 const scalingFingerprint = (scaling: ServiceScaling | undefined) =>
   JSON.stringify({
-    min: scaling?.minInstanceCount ?? null,
+    min: scaling?.minInstanceCount ?? 0,
     max: scaling?.maxInstanceCount ?? null,
     mode: scaling?.scalingMode ?? "",
-    manual: scaling?.manualInstanceCount ?? null,
+    manual: scaling?.manualInstanceCount ?? 0,
   });
 
 const trafficFingerprint = (traffic: TrafficTarget[] | undefined) =>
@@ -1117,16 +1117,10 @@ const templateNeedsSync = (
   ) {
     return true;
   }
-  if (
-    desired.vpcAccess !== undefined &&
-    JSON.stringify(desired.vpcAccess) !== JSON.stringify(current.vpcAccess ?? {})
-  ) {
+  if (desired.vpcAccess !== undefined && !deepEqual(desired.vpcAccess, current.vpcAccess ?? {})) {
     return true;
   }
-  if (
-    desired.volumes !== undefined &&
-    JSON.stringify(desired.volumes) !== JSON.stringify(current.volumes ?? [])
-  ) {
+  if (desired.volumes !== undefined && !deepEqual(desired.volumes, current.volumes ?? [])) {
     return true;
   }
   if (
