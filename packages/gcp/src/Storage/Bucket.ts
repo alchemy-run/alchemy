@@ -73,20 +73,33 @@ export type BucketProps = {
    */
   website?: BucketWebsite;
   /**
-   * Cross-Origin Resource Sharing (CORS) rules. Pass `[]` to clear existing
-   * rules; omit to leave unmanaged.
+   * Cross-Origin Resource Sharing (CORS) rules, applied in order. Pass `[]`
+   * to clear existing rules. Omitting it leaves the bucket's current rules
+   * untouched (unmanaged), unlike `website`, where omission removes it.
    */
   cors?: BucketCorsRule[];
 };
 
 export interface BucketCorsRule {
-  /** Origins allowed to make cross-origin requests (e.g. `["https://example.com"]` or `["*"]`). */
+  /**
+   * Origins allowed to make cross-origin requests, e.g.
+   * `["https://example.com"]`. `"*"` means any origin.
+   */
   origin?: string[];
-  /** HTTP methods permitted (e.g. `["GET", "HEAD", "PUT"]`). */
+  /**
+   * HTTP methods that receive CORS response headers, e.g.
+   * `["GET", "HEAD", "PUT"]`. `"*"` means any method.
+   */
   method?: string[];
-  /** Response headers exposed to the browser (e.g. `["Content-Type"]`). */
+  /**
+   * Response headers, beyond the simple response headers, the browser may
+   * expose to the page, e.g. `["Content-Type", "x-goog-resumable"]`.
+   */
   responseHeader?: string[];
-  /** Seconds the browser may cache a preflight response. */
+  /**
+   * Seconds the browser may cache a preflight response
+   * (`Access-Control-Max-Age`).
+   */
   maxAgeSeconds?: number;
 }
 
@@ -194,6 +207,30 @@ export interface BucketLookup {
  *   member: "allUsers",
  * });
  * ```
+ *
+ * ### Allowing browser uploads with CORS
+ * **Example:** Direct uploads from a web app
+ * ```typescript
+ * const uploads = yield* GCP.Storage.Bucket("uploads", {
+ *   uniformBucketLevelAccess: true,
+ *   cors: [
+ *     {
+ *       origin: ["https://app.example.com"],
+ *       method: ["HEAD", "GET", "PUT"],
+ *       responseHeader: ["Content-Type", "x-goog-resumable"],
+ *       maxAgeSeconds: 3600,
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Remove every CORS rule
+ * ```typescript
+ * const uploads = yield* GCP.Storage.Bucket("uploads", {
+ *   cors: [],
+ * });
+ * ```
+ * Omitting `cors` leaves whatever rules the bucket already has.
  *
  * ### Updating a Bucket
  * **Example:** Change labels

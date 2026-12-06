@@ -97,52 +97,67 @@ test.provider(
 );
 
 test.provider(
-  "sets, updates, and clears bucket CORS rules",
+  "sets, updates, leaves unmanaged, and clears bucket CORS rules",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const corsRule = {
+      const uploads = (cors?: GCP.Storage.BucketCorsRule[]) =>
+        GCP.Storage.Bucket("Uploads", {
+          location: "US-CENTRAL1",
+          forceDestroy: true,
+          ...(cors !== undefined ? { cors } : {}),
+        });
+      const observedCors = (bucketName: string) =>
+        storage
+          .getBuckets({ bucket: bucketName, projection: "full" })
+          .pipe(Effect.map((bucket) => bucket.cors ?? []));
+
+      const first = {
         origin: ["https://example.com"],
         method: ["GET", "HEAD", "PUT"],
         responseHeader: ["Content-Type"],
         maxAgeSeconds: 3600,
       };
+      const second = [
+        {
+          origin: ["https://app.example.com"],
+          method: ["GET"],
+          maxAgeSeconds: 60,
+        },
+        {
+          origin: ["*"],
+          method: ["HEAD"],
+          responseHeader: ["Content-Length", "x-goog-resumable"],
+        },
+      ];
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* GCP.Storage.Bucket("Uploads", {
-            location: "US-CENTRAL1",
-            cors: [corsRule],
-            forceDestroy: true,
-          });
-        }),
-      );
+      const created = yield* stack.deploy(uploads([first]));
+      expect(created.cors).toEqual([first]);
+      expect(yield* observedCors(created.bucketName)).toEqual([first]);
 
-      expect(created.cors).toEqual([corsRule]);
-
-      const cleared = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* GCP.Storage.Bucket("Uploads", {
-            bucketName: created.bucketName,
-            location: "US-CENTRAL1",
-            cors: [],
-            forceDestroy: true,
-          });
-        }),
-      );
-
-      expect(cleared.cors).toBeUndefined();
-
-      const fetched = yield* storage.getBuckets({
-        bucket: created.bucketName,
-        projection: "full",
+      // Unchanged rules plan no update.
+      expect((yield* stack.plan(uploads([first]))).resources.Uploads).toMatchObject({
+        action: "noop",
       });
-      expect(fetched.cors ?? []).toEqual([]);
+
+      const updated = yield* stack.deploy(uploads(second));
+      expect(updated.bucketName).toEqual(created.bucketName);
+      expect(updated.cors).toEqual(second);
+      expect(yield* observedCors(created.bucketName)).toEqual(second);
+
+      // Omitting `cors` leaves the bucket's rules alone.
+      const unmanaged = yield* stack.deploy(uploads());
+      expect(unmanaged.cors).toEqual(second);
+      expect(yield* observedCors(created.bucketName)).toEqual(second);
+
+      const cleared = yield* stack.deploy(uploads([]));
+      expect(cleared.cors).toBeUndefined();
+      expect(yield* observedCors(created.bucketName)).toEqual([]);
 
       yield* stack.destroy();
       const gone = yield* waitUntilGone(created.bucketName);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 120_000 },
+  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 180_000 },
 );
