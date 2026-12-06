@@ -103,6 +103,55 @@ export type BackupSettings = {
    * Start of the daily backup window, UTC `HH:MM` (`03:00`).
    */
   startTime?: string;
+  /**
+   * Multi-region or region where automated backups are stored (`us`, `eu`,
+   * `asia`, or a specific region).
+   */
+  location?: string;
+};
+
+export type InsightsConfig = {
+  /** Enable Query Insights. */
+  queryInsightsEnabled?: boolean;
+  /** Number of query execution plans captured per minute (default 5). */
+  queryPlansPerMinute?: number;
+  /** Maximum query length stored in bytes (256–4500, default 1024). */
+  queryStringLength?: number;
+  /** Record application tags from queries. */
+  recordApplicationTags?: boolean;
+  /** Record client IP addresses. */
+  recordClientAddress?: boolean;
+};
+
+export type MaintenanceWindow = {
+  /** Day of week in UTC: `1` (Monday) to `7` (Sunday), or `0` to let Google choose. */
+  day?: number;
+  /** Hour of day in UTC (`0`–`23`). */
+  hour?: number;
+  /** Maintenance release track (`canary`, `stable`, or `week5`). */
+  updateTrack?: sqladmin.MaintenanceWindowUpdateTrackEnum | (string & {});
+};
+
+export type PasswordValidationPolicy = {
+  /** Enable the password validation policy. */
+  enablePasswordPolicy?: boolean;
+  /** Minimum password length. */
+  minLength?: number;
+  /** Password complexity (`COMPLEXITY_DEFAULT` or `COMPLEXITY_UNSPECIFIED`). */
+  complexity?: sqladmin.PasswordValidationPolicyComplexityEnum | (string & {});
+  /** Number of previous passwords that cannot be reused. */
+  reuseInterval?: number;
+  /** Disallow the username as a substring of the password. */
+  disallowUsernameSubstring?: boolean;
+  /** Minimum interval between password changes (PostgreSQL only, e.g. `"86400s"`). */
+  passwordChangeInterval?: string;
+};
+
+export type FinalBackupConfig = {
+  /** Take a final backup when the instance is deleted. */
+  enabled?: boolean;
+  /** Days to retain the final backup after instance deletion. */
+  retentionDays?: number;
 };
 
 export type InstanceProps = {
@@ -182,6 +231,30 @@ export type InstanceProps = {
    */
   backup?: BackupSettings;
   /**
+   * Query Insights configuration. Fields left unset keep their observed
+   * values.
+   */
+  insightsConfig?: InsightsConfig;
+  /**
+   * Maintenance window and release track. Fields left unset keep their
+   * observed values.
+   */
+  maintenanceWindow?: MaintenanceWindow;
+  /**
+   * Instance-level password validation policy. Fields left unset keep their
+   * observed values.
+   */
+  passwordValidationPolicy?: PasswordValidationPolicy;
+  /**
+   * Retain automated and on-demand backups after the instance is deleted.
+   * Omit to leave unmanaged.
+   */
+  retainBackupsOnDelete?: boolean;
+  /**
+   * Final backup taken when the instance is deleted. Omit to leave unmanaged.
+   */
+  finalBackupConfig?: FinalBackupConfig;
+  /**
    * Grow the data disk automatically when it nears capacity. A grown disk
    * cannot shrink back.
    * @default false
@@ -256,10 +329,22 @@ export type Instance = Resource<
     dataDiskSizeGb: number | undefined;
     /** Whether automated backups are enabled. */
     backupEnabled: boolean;
+    /** Multi-region or region where automated backups are stored. */
+    backupLocation: string | undefined;
     /** Number of automated backups retained. */
     retainedBackups: number | undefined;
     /** Days of transaction logs retained for point-in-time restore. */
     transactionLogRetentionDays: number | undefined;
+    /** Query Insights configuration, if reported. */
+    insightsConfig: InsightsConfig | undefined;
+    /** Maintenance window configuration, if reported. */
+    maintenanceWindow: MaintenanceWindow | undefined;
+    /** Password validation policy, if reported. */
+    passwordValidationPolicy: PasswordValidationPolicy | undefined;
+    /** Whether backups are retained after instance deletion. */
+    retainBackupsOnDelete: boolean;
+    /** Final backup configuration on instance deletion, if reported. */
+    finalBackupConfig: FinalBackupConfig | undefined;
     /** Whether the data disk grows automatically. */
     storageAutoResize: boolean;
     /** Service account email used by the instance. */
@@ -513,6 +598,117 @@ const requireSslOf = (sslMode: string, version: string) =>
   sslMode === "TRUSTED_CLIENT_CERTIFICATE_REQUIRED" ||
   (sslMode === "ENCRYPTED_ONLY" && version.toUpperCase().startsWith("SQLSERVER_"));
 
+const toInsightsConfig = (
+  insights: sqladmin.InsightsConfig | undefined,
+): InsightsConfig | undefined => {
+  if (insights === undefined) return undefined;
+  return {
+    queryInsightsEnabled: insights.queryInsightsEnabled === true,
+    queryPlansPerMinute: insights.queryPlansPerMinute,
+    queryStringLength: insights.queryStringLength,
+    recordApplicationTags: insights.recordApplicationTags === true,
+    recordClientAddress: insights.recordClientAddress === true,
+  };
+};
+
+const toMaintenanceWindow = (
+  window: sqladmin.MaintenanceWindow | undefined,
+): MaintenanceWindow | undefined => {
+  if (window === undefined) return undefined;
+  return {
+    day: window.day,
+    hour: window.hour,
+    updateTrack: window.updateTrack,
+  };
+};
+
+const toPasswordValidationPolicy = (
+  policy: sqladmin.PasswordValidationPolicy | undefined,
+): PasswordValidationPolicy | undefined => {
+  if (policy === undefined) return undefined;
+  return {
+    enablePasswordPolicy: policy.enablePasswordPolicy === true,
+    minLength: policy.minLength,
+    complexity: policy.complexity,
+    reuseInterval: policy.reuseInterval,
+    disallowUsernameSubstring: policy.disallowUsernameSubstring === true,
+    passwordChangeInterval: policy.passwordChangeInterval,
+  };
+};
+
+const toFinalBackupConfig = (
+  config: sqladmin.FinalBackupConfig | undefined,
+): FinalBackupConfig | undefined => {
+  if (config === undefined) return undefined;
+  return {
+    enabled: config.enabled === true,
+    retentionDays: config.retentionDays,
+  };
+};
+
+const insightsChanged = (
+  desired: InsightsConfig | undefined,
+  observed: sqladmin.InsightsConfig | undefined,
+): boolean => {
+  if (desired === undefined) return false;
+  return (
+    (desired.queryInsightsEnabled !== undefined &&
+      desired.queryInsightsEnabled !== (observed?.queryInsightsEnabled === true)) ||
+    (desired.queryPlansPerMinute !== undefined &&
+      desired.queryPlansPerMinute !== (observed?.queryPlansPerMinute ?? 0)) ||
+    (desired.queryStringLength !== undefined &&
+      desired.queryStringLength !== (observed?.queryStringLength ?? 0)) ||
+    (desired.recordApplicationTags !== undefined &&
+      desired.recordApplicationTags !== (observed?.recordApplicationTags === true)) ||
+    (desired.recordClientAddress !== undefined &&
+      desired.recordClientAddress !== (observed?.recordClientAddress === true))
+  );
+};
+
+const maintenanceWindowChanged = (
+  desired: MaintenanceWindow | undefined,
+  observed: sqladmin.MaintenanceWindow | undefined,
+): boolean => {
+  if (desired === undefined) return false;
+  return (
+    (desired.day !== undefined && desired.day !== (observed?.day ?? 0)) ||
+    (desired.hour !== undefined && desired.hour !== (observed?.hour ?? 0)) ||
+    (desired.updateTrack !== undefined && desired.updateTrack !== (observed?.updateTrack ?? ""))
+  );
+};
+
+const passwordPolicyChanged = (
+  desired: PasswordValidationPolicy | undefined,
+  observed: sqladmin.PasswordValidationPolicy | undefined,
+): boolean => {
+  if (desired === undefined) return false;
+  return (
+    (desired.enablePasswordPolicy !== undefined &&
+      desired.enablePasswordPolicy !== (observed?.enablePasswordPolicy === true)) ||
+    (desired.minLength !== undefined && desired.minLength !== (observed?.minLength ?? 0)) ||
+    (desired.complexity !== undefined &&
+      desired.complexity !== (observed?.complexity ?? "COMPLEXITY_UNSPECIFIED")) ||
+    (desired.reuseInterval !== undefined &&
+      desired.reuseInterval !== (observed?.reuseInterval ?? 0)) ||
+    (desired.disallowUsernameSubstring !== undefined &&
+      desired.disallowUsernameSubstring !== (observed?.disallowUsernameSubstring === true)) ||
+    (desired.passwordChangeInterval !== undefined &&
+      desired.passwordChangeInterval !== (observed?.passwordChangeInterval ?? ""))
+  );
+};
+
+const finalBackupChanged = (
+  desired: FinalBackupConfig | undefined,
+  observed: sqladmin.FinalBackupConfig | undefined,
+): boolean => {
+  if (desired === undefined) return false;
+  return (
+    (desired.enabled !== undefined && desired.enabled !== (observed?.enabled === true)) ||
+    (desired.retentionDays !== undefined &&
+      desired.retentionDays !== (observed?.retentionDays ?? 0))
+  );
+};
+
 const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRegion: string) => {
   const settings = instance.settings;
   return {
@@ -537,8 +733,14 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     availabilityType: settings?.availabilityType,
     dataDiskSizeGb: diskSizeOf(settings?.dataDiskSizeGb),
     backupEnabled: settings?.backupConfiguration?.enabled === true,
+    backupLocation: settings?.backupConfiguration?.location,
     retainedBackups: settings?.backupConfiguration?.backupRetentionSettings?.retainedBackups,
     transactionLogRetentionDays: settings?.backupConfiguration?.transactionLogRetentionDays,
+    insightsConfig: toInsightsConfig(settings?.insightsConfig),
+    maintenanceWindow: toMaintenanceWindow(settings?.maintenanceWindow),
+    passwordValidationPolicy: toPasswordValidationPolicy(settings?.passwordValidationPolicy),
+    retainBackupsOnDelete: settings?.retainBackupsOnDelete === true,
+    finalBackupConfig: toFinalBackupConfig(settings?.finalBackupConfig),
     storageAutoResize: settings?.storageAutoResize === true,
     serviceAccountEmailAddress: instance.serviceAccountEmailAddress,
     selfLink: instance.selfLink,
@@ -630,6 +832,7 @@ const backupConfiguration = (
       : undefined,
   transactionLogRetentionDays: backup?.transactionLogRetentionDays,
   startTime: backup?.startTime,
+  location: backup?.location,
 });
 
 const ipConfigurationOf = (
@@ -676,6 +879,11 @@ const insertBody = (
       storageAutoResize: news.storageAutoResize === true,
       ipConfiguration: ipConfigurationOf(news.ipConfiguration, privateNetwork, version),
       backupConfiguration: backupConfiguration(backupEnabled, version, news.backup),
+      insightsConfig: news.insightsConfig,
+      maintenanceWindow: news.maintenanceWindow,
+      passwordValidationPolicy: news.passwordValidationPolicy,
+      retainBackupsOnDelete: news.retainBackupsOnDelete,
+      finalBackupConfig: news.finalBackupConfig,
       locationPreference: news.zone ? { zone: news.zone } : undefined,
       databaseFlags: news.databaseFlags,
       dataApiAccess: dataApiAccessOf(news.dataApiAccess),
@@ -906,7 +1114,25 @@ export const InstanceProvider = () =>
           observedBackup?.backupRetentionSettings?.retainedBackups !== backup.retainedBackups) ||
         (backup?.transactionLogRetentionDays !== undefined &&
           observedBackup?.transactionLogRetentionDays !== backup.transactionLogRetentionDays) ||
-        (backup?.startTime !== undefined && observedBackup?.startTime !== backup.startTime);
+        (backup?.startTime !== undefined && observedBackup?.startTime !== backup.startTime) ||
+        (backup?.location !== undefined && (observedBackup?.location ?? "") !== backup.location);
+
+      const queryInsightsChanged = insightsChanged(news.insightsConfig, settings?.insightsConfig);
+      const maintenanceChanged = maintenanceWindowChanged(
+        news.maintenanceWindow,
+        settings?.maintenanceWindow,
+      );
+      const passwordChanged = passwordPolicyChanged(
+        news.passwordValidationPolicy,
+        settings?.passwordValidationPolicy,
+      );
+      const retainBackupsChanged =
+        news.retainBackupsOnDelete !== undefined &&
+        (settings?.retainBackupsOnDelete === true) !== news.retainBackupsOnDelete;
+      const finalBackupConfigChanged = finalBackupChanged(
+        news.finalBackupConfig,
+        settings?.finalBackupConfig,
+      );
 
       const autoResizeChanged =
         news.storageAutoResize !== undefined &&
@@ -940,6 +1166,11 @@ export const InstanceProvider = () =>
         protectionChanged ||
         ipChanged ||
         backupChanged ||
+        queryInsightsChanged ||
+        maintenanceChanged ||
+        passwordChanged ||
+        retainBackupsChanged ||
+        finalBackupConfigChanged ||
         autoResizeChanged ||
         diskChanged ||
         zoneChanged ||
@@ -966,6 +1197,11 @@ export const InstanceProvider = () =>
             backupConfiguration: backupChanged
               ? backupConfiguration(desiredBackup, version, backup)
               : undefined,
+            insightsConfig: queryInsightsChanged ? news.insightsConfig : undefined,
+            maintenanceWindow: maintenanceChanged ? news.maintenanceWindow : undefined,
+            passwordValidationPolicy: passwordChanged ? news.passwordValidationPolicy : undefined,
+            retainBackupsOnDelete: retainBackupsChanged ? news.retainBackupsOnDelete : undefined,
+            finalBackupConfig: finalBackupConfigChanged ? news.finalBackupConfig : undefined,
             storageAutoResize: autoResizeChanged ? news.storageAutoResize : undefined,
             locationPreference: zoneChanged ? { zone: desiredZone } : undefined,
             databaseFlags: news.databaseFlags !== undefined ? news.databaseFlags : undefined,
