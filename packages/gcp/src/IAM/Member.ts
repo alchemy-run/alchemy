@@ -96,6 +96,22 @@ export type Member = Resource<"GCP.IAM.Member", MemberProps, MemberProps, never,
  * });
  * ```
  *
+ * ### Granting access through Identity-Aware Proxy
+ * `iap.webBackendService` takes a Compute Engine BackendService self-link
+ * (global or regional) or an IAP resource path
+ * (`projects/p/iap_web/compute/services/s`); `iap.web` takes a project id
+ * and grants access to every IAP-protected app in the project.
+ *
+ * **Example:** Let a user through IAP to one backend service
+ * ```typescript
+ * yield* GCP.IAM.Member("AdminIapAccess", {
+ *   kind: "iap.webBackendService",
+ *   name: Output.interpolate`${backend.selfLink}`,
+ *   role: "roles/iap.httpsResourceAccessor",
+ *   member: "user:alice@example.com",
+ * });
+ * ```
+ *
  * @resource
  * @category IAM
  */
