@@ -40,10 +40,22 @@ const documentedResources = [
   "Connection",
   "CustomDomain",
   "Database",
+  "DomainOwnership",
   "EnvironmentVariable",
   "Project",
+  "RoutingUrl",
   "SourceRepository",
 ] as const;
+
+/** Resources declared by a function that publishes their DNS records, not by `Resource<…>` alone. */
+const wrappedResources: ReadonlyArray<string> = ["DomainOwnership", "RoutingUrl"];
+
+const constructorOf = (resource: string) =>
+  resource === "Compute"
+    ? `export const ${resource}: Platform<`
+    : wrappedResources.includes(resource)
+      ? `export const ${resource} = `
+      : `export const ${resource} = Resource<`;
 
 const resourceConfigInterfaces = {
   Compute: ["ComputeBuild", "ComputeDev", "ComputeProps", "ComputeStaticBuild"],
@@ -137,17 +149,12 @@ describe("Prisma source conventions", { tags: ["unit", "provider:prisma", "local
       for (const resource of documentedResources) {
         const source = yield* fs.readFileString(path.join(sourceRoot, `${resource}.ts`));
         expect(source).toContain(`export interface ${resource}Props`);
-        const constructorPattern =
-          resource === "Compute"
-            ? `export const ${resource}: Platform<`
-            : `export const ${resource} = Resource<`;
+        const constructorPattern = constructorOf(resource);
         expect(source).toContain(constructorPattern);
 
         const resourceDoc = source.match(
           new RegExp(
-            resource === "Compute"
-              ? `/\\*\\*[\\s\\S]*?\\*/\\s*export const ${resource}: Platform<`
-              : `/\\*\\*[\\s\\S]*?\\*/\\s*export const ${resource} = Resource<`,
+            `/\\*\\*[\\s\\S]*?\\*/\\s*${constructorPattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
           ),
         )?.[0];
         if (resourceDoc === undefined) {
