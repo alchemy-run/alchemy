@@ -3,6 +3,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 
 /**
  * The account's Secrets Store. Cloudflare allows one per account, so the
@@ -28,6 +29,8 @@ export const operatorTokenSecretName = Effect.map(
  * - `POST /databases/:name`: `create`.
  * - `GET /databases/:name`: `get` (`null` when missing).
  * - `DELETE /databases/:name`: `delete`.
+ * - `GET /metadata?name=<filter>`: `ReadD1Metadata.listDatabases`.
+ * - `GET /metadata/:id`: `ReadD1Metadata.getDatabase` (`null` when missing).
  *
  * A failure answers 500 with its `_tag` and `message`.
  */
@@ -41,10 +44,19 @@ export default class ManageDatabasesTokenWorker extends Cloudflare.Worker<Manage
       name: yield* operatorTokenSecretName,
     });
     const client = yield* Cloudflare.D1.ManageDatabases("t", { token });
+    // No `token`: the deploy mints this Worker one, granted `D1 Metadata Read` only.
+    const metadata = yield* Cloudflare.D1.ReadD1Metadata();
 
     const route = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
-      const [, area, name] = new URL(request.url, "http://placeholder").pathname.split("/");
+      const url = new URL(request.url, "http://placeholder");
+      const [, area, name] = url.pathname.split("/");
+      if (area === "metadata")
+        return yield* HttpServerResponse.json(
+          name
+            ? ((yield* metadata.getDatabase(name)) ?? null)
+            : yield* metadata.listDatabases({ name: url.searchParams.get("name") ?? undefined }),
+        );
       if (area !== "databases" || !name)
         return HttpServerResponse.text("not found", { status: 404 });
       if (request.method === "POST")
@@ -63,5 +75,7 @@ export default class ManageDatabasesTokenWorker extends Cloudflare.Worker<Manage
         ),
       ),
     };
-  }).pipe(Effect.provide(Cloudflare.D1.ManageDatabasesHttp)),
+  }).pipe(
+    Effect.provide(Layer.mergeAll(Cloudflare.D1.WriteD1Http, Cloudflare.D1.ReadD1MetadataHttp)),
+  ),
 ) {}

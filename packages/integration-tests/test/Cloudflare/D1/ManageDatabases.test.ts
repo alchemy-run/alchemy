@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as accounts from "@distilled.cloud/cloudflare/accounts";
 import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Alchemy from "alchemy";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
@@ -18,7 +19,7 @@ import ManageDatabasesTokenWorker, {
 import ManageDatabasesWorker from "./fixtures/manage-databases-worker.ts";
 
 /**
- * Live tests for `D1.ManageDatabases`: databases made at runtime, scoped by
+ * Live tests for `D1.ManageDatabases` and the `WriteD1` / `ReadD1Metadata` bindings under it: databases made at runtime, scoped by
  * name, and seeded from another with `clone`.
  */
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -61,7 +62,7 @@ const OperatorStack = Alchemy.Stack(
       policies: [
         {
           effect: "allow",
-          permissionGroups: ["D1 Read", "D1 Write"],
+          permissionGroups: ["D1 Write"],
           resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
         },
       ],
@@ -83,7 +84,10 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
   { timeout: 300_000 },
 );
 
-/** The logical ids of the API tokens the stack's own deploy minted, read from its state. */
+/**
+ * The API tokens the stack's own deploy minted, by logical id, each with the
+ * permission groups Cloudflare reports on the live token.
+ */
 const mintedTokens = (stage: string) =>
   Effect.gen(function* () {
     const where = { stack: "D1ManageDatabasesStack", stage };
@@ -91,13 +95,19 @@ const mintedTokens = (stage: string) =>
     const rows = yield* Effect.forEach(yield* state.list(where), (fqn) =>
       state.get({ ...where, fqn }),
     );
-    return rows
-      .filter(
-        (row): row is ResourceState =>
-          isResourceState(row) && row.resourceType === "Cloudflare.ApiToken.AccountApiToken",
-      )
-      .map((row) => row.logicalId)
-      .sort();
+    const tokens = rows.filter(
+      (row): row is ResourceState =>
+        isResourceState(row) && row.resourceType === "Cloudflare.ApiToken.AccountApiToken",
+    );
+    const minted: Record<string, string[]> = {};
+    for (const row of tokens) {
+      const { accountId, tokenId } = row.attr as { accountId: string; tokenId: string };
+      const live = yield* accounts.getToken({ accountId, tokenId });
+      minted[row.logicalId] = (live.policies ?? [])
+        .flatMap((policy) => policy.permissionGroups.map((group) => group.name ?? group.id))
+        .sort();
+    }
+    return minted;
   }).pipe(Effect.provide(Cloudflare.state()));
 
 // What each wait below retries was measured.
@@ -268,18 +278,53 @@ describe.sequential("D1.ManageDatabases", () => {
   );
 
   test(
-    "a token from the Secrets Store manages databases, and the deploy creates none",
+    "a token from the Secrets Store manages databases",
     Effect.gen(function* () {
-      const { tokenUrl, stage } = yield* stack;
+      const { tokenUrl } = yield* stack;
       yield* ok("DELETE", `${tokenUrl}/databases/token`);
       const made = yield* ok("POST", `${tokenUrl}/databases/token`);
       expect(made.name).toBe("token");
       expect((yield* ok("GET", `${tokenUrl}/databases/token`)).id).toBe(made.id);
       yield* ok("DELETE", `${tokenUrl}/databases/token`);
       expect(yield* ok("GET", `${tokenUrl}/databases/token`)).toBeNull();
-      // The deploy minted a token for the Worker without `token`, and none for the one with it.
-      expect(yield* mintedTokens(stage)).toEqual(["ManageDatabasesWorkerToken"]);
     }),
     { tags, timeout: 180_000 },
+  );
+
+  test.provider(
+    "ReadD1Metadata lists and reads databases with a D1 Metadata Read token",
+    () =>
+      Effect.gen(function* () {
+        const { tokenUrl } = yield* stack;
+        yield* ok("DELETE", `${tokenUrl}/databases/meta`);
+        const made = yield* ok("POST", `${tokenUrl}/databases/meta`);
+        const listed = yield* ok(
+          "GET",
+          `${tokenUrl}/metadata?name=${encodeURIComponent(made.databaseName)}`,
+        );
+        expect(listed).toEqual([
+          { id: made.id, name: made.databaseName, createdOn: made.createdOn },
+        ]);
+        expect((yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).name).toBe(made.databaseName);
+        yield* ok("DELETE", `${tokenUrl}/databases/meta`);
+        expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toBeNull();
+      }),
+    { tags, timeout: 180_000 },
+  );
+
+  test.provider(
+    "each binding mints a token with exactly its one permission group",
+    () =>
+      Effect.gen(function* () {
+        const { stage } = yield* stack;
+        // `WriteD1` (under ManageDatabases) and `ReadD1Metadata` each grant one group; the
+        // Worker whose `WriteD1` reads its token from the Secrets Store gets a token only
+        // for its `ReadD1Metadata`.
+        expect(yield* mintedTokens(stage)).toEqual({
+          ManageDatabasesWorkerToken: ["D1 Write"],
+          ManageDatabasesTokenWorkerToken: ["D1 Metadata Read"],
+        });
+      }),
+    { tags, timeout: 60_000 },
   );
 });

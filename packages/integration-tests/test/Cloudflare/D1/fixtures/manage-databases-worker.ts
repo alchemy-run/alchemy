@@ -45,5 +45,5 @@ export default class ManageDatabasesWorker extends Cloudflare.Worker<ManageDatab
         ),
       ),
     };
-  }).pipe(Effect.provide(Cloudflare.D1.ManageDatabasesHttp)),
+  }).pipe(Effect.provide(Cloudflare.D1.WriteD1Http)),
 ) {}
