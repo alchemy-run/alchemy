@@ -9,7 +9,6 @@ import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Credentials } from "../Credentials.ts";
 import { authorizeWith, retrySecretRead } from "../HttpClientUtils.ts";
 import { ReadSecret, type SecretError } from "../SecretsStore/ReadSecret.ts";
-import type { Secret } from "../SecretsStore/Secret.ts";
 import type { D1Database, D1TokenOptions, ReadD1MetadataClient } from "./ReadD1Metadata.ts";
 
 /**
