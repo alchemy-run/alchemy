@@ -21,3 +21,5 @@ export * from "./WriteBucket.ts";
 export * from "./WriteBucketBinding.ts";
 export * from "./WriteBucketHttp.ts";
 export * from "./WriteBucketLocal.ts";
+export * from "./WriteR2.ts";
+export * from "./WriteR2Http.ts";
