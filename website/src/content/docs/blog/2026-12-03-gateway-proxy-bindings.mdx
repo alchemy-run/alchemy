@@ -9,9 +9,12 @@ import Sequence from "../../../components/diagrams/Sequence.astro";
 import Timeline from "../../../components/diagrams/Timeline.astro";
 import BarChart from "../../../components/blog/BarChart.astro";
 
-We wanted an agent that could fix a bug: clone the repository, open an
-issue, push a branch. So we gave its sandbox a GitHub binding, the same
-way we would give one to a Worker:
+A GitHub token inside an agent's sandbox is the agent's token. The model
+has a shell there, and a shell can read anything the sandbox holds.
+
+A binding puts its token exactly there. `GitHub.CreateIssue` keeps its
+credential in the environment of the program that uses it, and this
+program is a sandbox:
 
 ```typescript
 export default class MySandbox extends E2B.Template<MySandbox>()(
@@ -29,13 +32,12 @@ export default class MySandbox extends E2B.Template<MySandbox>()(
 ) {}
 ```
 
-It worked. Then we looked at what else was in the sandbox.
+On a Worker that is fine: only your code runs there. In a sandbox, so
+does everything the model types.
 
 ## The agent can read its own environment
 
-A binding keeps its credential in its host's environment. On a Worker
-that is fine: only your code runs there. In a sandbox, the model's shell
-runs there too.
+It takes one command:
 
 ```sh
 $ env | grep -i token
