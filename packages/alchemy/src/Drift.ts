@@ -116,16 +116,29 @@ const getIn = (value: unknown, path: ReadonlyArray<string | number>): unknown =>
 
 /** A copy of `value` with `next` at `path`; `value` itself when the path is not in it. */
 const setIn = (value: unknown, path: ReadonlyArray<string | number>, next: unknown): unknown => {
-  if (path.length === 0) return next;
-  if (typeof value !== "object" || value === null) return value;
-  const [key, ...rest] = path;
-  const child = (value as Record<string | number, unknown>)[key!];
-  if (rest.length > 0 && (typeof child !== "object" || child === null)) return value;
-  const copy: Record<string | number, unknown> = Array.isArray(value)
-    ? (value.slice() as never)
-    : { ...value };
-  copy[key!] = setIn(child, rest, next);
-  return copy;
+  type Container = Record<string | number, unknown>;
+  const isContainer = (value: unknown): value is Container =>
+    typeof value === "object" && value !== null;
+  const clone = (value: Container): Container =>
+    Array.isArray(value) ? (value.slice() as never) : { ...value };
+
+  const last = path.length - 1;
+  if (last < 0) return next;
+  // Check the whole path first, so a miss copies nothing.
+  let current = value;
+  for (let i = 0; i < last; i++) {
+    if (!isContainer(current)) return value;
+    current = current[path[i]!];
+  }
+  if (!isContainer(current)) return value;
+
+  const root = clone(value as Container);
+  let parent = root;
+  for (let i = 0; i < last; i++) {
+    parent = parent[path[i]!] = clone(parent[path[i]!] as Container);
+  }
+  parent[path[last]!] = next;
+  return root;
 };
 
 /**
