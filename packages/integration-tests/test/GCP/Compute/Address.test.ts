@@ -42,7 +42,9 @@ test.provider(
       expect(created.addressType).toEqual("EXTERNAL");
       expect(created.networkTier).toEqual("PREMIUM");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.status).toEqual(expect.stringMatching(/RESERVED|IN_USE/));
+      // Both change when something attaches to the address on its own, so storing it would read as drift.
+      expect(created).not.toHaveProperty("status");
+      expect(created).not.toHaveProperty("users");
 
       const fetched = yield* compute.getAddresses({
         project: created.project,

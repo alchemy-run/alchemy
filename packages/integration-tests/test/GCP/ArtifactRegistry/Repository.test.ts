@@ -47,6 +47,8 @@ test.provider(
       expect(created.labels).toMatchObject({ env: "test" });
       expect(created.immutableTags).toEqual(false);
       expect(created.registryUri).toEqual(expect.any(String));
+      // The size changes with every push on its own, so storing it would read as drift.
+      expect(created).not.toHaveProperty("sizeBytes");
 
       const fetched = yield* artifactregistry.getProjectsLocationsRepositories({
         name: created.name,
