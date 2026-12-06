@@ -1,0 +1,189 @@
+---
+title: API Management
+description: Put Azure API Management in front of your APIs — a gateway service, APIs imported from OpenAPI or defined by operation, policies, backends, products and subscription keys.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure API Management** is a gateway in front of your APIs. A **service**
+has one gateway URL. Each **API** you add answers at a path on it and
+forwards to a backend: a Function, a Web App, or any URL. **Policies** are
+XML rules the gateway runs on each request and response, like rate
+limits, header rewrites and caching. A **product** bundles APIs, and a
+**subscription** is a key that callers send to use a product.
+
+<Tree
+  areas={["client apim", ". apim", ". backend"]}
+  phoneAreas={["client", "apim", "backend"]}
+  colGap={3}
+  nodes={[
+    { id: "client", label: "partner app", type: "caller · subscription key", icon: "circle-user-round" },
+    { id: "apim", label: "Gateway", type: "API Management service", icon: "braces", areas: ["product"] },
+    { id: "product", label: "Starter", type: "product", parent: "apim", icon: "package", dashed: true },
+    { id: "api", label: "orders", type: "API · /orders", parent: "product", tone: "accent", icon: "route" },
+    { id: "backend", label: "Orders", type: "Azure Function", icon: "square-function" },
+  ]}
+  links={[
+    { from: "client", to: "api", label: "calls" },
+    { from: "api", to: "backend", label: "forwards" },
+  ]}
+  caption="The partner calls /orders on the gateway with the key of its subscription to the Starter product. The gateway runs the API's policies and forwards the request to your Function."
+/>
+
+## Create a service
+
+```typescript
+// src/gateway.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Gateway = Azure.ApiManagement.Service("Gateway", {
+  publisherEmail: "ops@example.com",
+  publisherName: "Example Inc",
+});
+```
+
+The default is the serverless Consumption tier: it's created in minutes
+and billed per call. `gateway.gatewayUrl` is the base URL of every API.
+Consumption has no developer portal, groups or users; use
+`sku: { name: "BasicV2", capacity: 1 }` for those.
+
+:::caution[Changing `name` or `location` replaces the service]
+Every API, product and subscription in it is deleted with it.
+:::
+
+## Add an API
+
+An API answers at `{gatewayUrl}/{path}` and forwards to `serviceUrl`:
+
+```typescript
+const gateway = yield* Gateway;
+const api = yield* Azure.Functions.Function("Orders", { main: "./src/orders.ts" });
+const orders = yield* Azure.ApiManagement.Api("Orders", {
+  serviceName: gateway.serviceName,
+  path: "orders",
+  serviceUrl: api.url,
+});
+```
+
+## Define its operations
+
+The gateway only forwards requests that match an operation. Declare them
+one by one:
+
+```typescript
+yield* Azure.ApiManagement.ApiOperation("GetOrder", {
+  serviceName: gateway.serviceName,
+  apiName: orders.apiName,
+  method: "GET",
+  urlTemplate: "/orders/{id}",
+  templateParameters: [{ name: "id", type: "string", required: true }],
+});
+```
+
+Or import them from an OpenAPI document:
+
+```typescript
+yield* Azure.ApiManagement.Api("Petstore", {
+  serviceName: gateway.serviceName,
+  path: "pets",
+  format: "openapi-link",
+  value: "https://petstore3.swagger.io/api/v3/openapi.json",
+});
+```
+
+Changing `value` imports the document again and replaces the API's
+operations.
+
+## Add a policy
+
+A policy is XML in four sections: `inbound`, `backend`, `outbound` and
+`on-error`. `<base />` runs the policy inherited from the level above.
+This one limits each subscription to 100 calls a minute:
+
+```typescript
+yield* Azure.ApiManagement.ApiPolicy("OrdersPolicy", {
+  serviceName: gateway.serviceName,
+  apiName: orders.apiName,
+  value: `<policies>
+  <inbound>
+    <base />
+    <rate-limit calls="100" renewal-period="60" />
+  </inbound>
+  <backend><base /></backend>
+  <outbound><base /></outbound>
+  <on-error><base /></on-error>
+</policies>`,
+});
+```
+
+There is one policy per API. `ServicePolicy`, `ProductPolicy` and
+`ApiOperationPolicy` set it at the other levels.
+
+## Keep secrets out of policies
+
+A **named value** is a constant or secret that policies reference as
+`{{name}}`:
+
+```typescript
+import * as Config from "effect/Config";
+
+yield* Azure.ApiManagement.NamedValue("BackendKey", {
+  serviceName: gateway.serviceName,
+  displayName: "backend-key",
+  value: yield* Config.redacted("BACKEND_KEY"),
+  secret: true,
+});
+```
+
+A policy then sends it with `<set-header name="x-api-key"><value>{{backend-key}}</value></set-header>`.
+Pass `keyVault: { secretIdentifier }` instead of `value` to read it from
+Key Vault.
+
+## Publish it with keys
+
+Put the API in a product, then give a caller a subscription to the
+product:
+
+```typescript
+const starter = yield* Azure.ApiManagement.Product("Starter", {
+  serviceName: gateway.serviceName,
+  displayName: "Starter",
+  subscriptionRequired: true,
+  state: "published",
+});
+yield* Azure.ApiManagement.ProductApi("StarterOrders", {
+  serviceName: gateway.serviceName,
+  productName: starter.productName,
+  apiName: orders.apiName,
+});
+const partner = yield* Azure.ApiManagement.Subscription("Partner", {
+  serviceName: gateway.serviceName,
+  scope: starter.productId,
+});
+```
+
+The caller sends `partner.primaryKey` in the `Ocp-Apim-Subscription-Key`
+header. Destroying the subscription cancels its keys.
+
+## Route to a named backend
+
+A **backend** names an upstream once, with its credentials and TLS
+settings. A policy routes to it with `set-backend-service`:
+
+```typescript
+const backend = yield* Azure.ApiManagement.Backend("Orders", {
+  serviceName: gateway.serviceName,
+  url: "https://orders.example.com",
+  protocol: "http",
+});
+// in the inbound section:
+// <set-backend-service backend-id="${backend.backendName}" />
+```
+
+## Where next
+
+- [Azure Functions](/azure/compute/functions) — a backend for your APIs.
+- [Front Door & CDN](/azure/networking/front-door) — a global entry point
+  and edge cache in front of the gateway.
+- [ApiManagement reference](/providers/azure/apimanagement) — every
+  resource, including gateways, loggers and workspaces.

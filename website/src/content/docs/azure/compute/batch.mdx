@@ -1,0 +1,165 @@
+---
+title: Batch
+description: Run large parallel workloads on Azure Batch — declare an account and a pool of VMs that scales on pending tasks, then submit jobs and tasks and track them from a Function.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Batch** runs many command-line tasks in parallel on a pool of VMs
+it manages. A **Batch account** holds **pools**, the VMs, and **jobs**.
+A job is a list of **tasks**, each a command line, and runs on one pool.
+Batch hands each task to a free node, retries it if the node fails, and
+keeps its output. The account is free; you pay for the pool's VMs while
+they run.
+
+<Tree
+  nodes={[
+    {
+      id: "account", label: "Jobs", type: "Batch account", icon: "building",
+      areas: ["job pool"], phoneAreas: ["job", "pool"], colGap: 4,
+    },
+    { id: "job", label: "render-42", type: "job", parent: "account", tone: "accent", icon: "list-checks", specs: [["tasks", "frame-1 … frame-600"], ["active", "412"]] },
+    { id: "pool", label: "Workers", type: "pool · Standard_D2s_v3", parent: "account", icon: "server", specs: [["nodes", "4"], ["scale", "on pending tasks"]] },
+  ]}
+  links={[{ from: "job", to: "pool", label: "runs on" }]}
+  caption="A job's tasks queue up and run on the pool's nodes as they free up. With an autoscale formula, the pool grows while tasks are pending and shrinks to zero when they're done."
+/>
+
+## Create an account and a pool
+
+```typescript
+// src/batch.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Jobs = Azure.Batch.Account("Jobs");
+
+export const Workers = Effect.gen(function* () {
+  const account = yield* Jobs;
+  return yield* Azure.Batch.Pool("Workers", {
+    account: account.accountName,
+    vmSize: "Standard_D2s_v3",
+    virtualMachineConfiguration: {
+      imageReference: {
+        publisher: "canonical",
+        offer: "0001-com-ubuntu-server-jammy",
+        sku: "22_04-lts",
+      },
+      nodeAgentSkuId: "batch.node.ubuntu 22.04",
+    },
+    scaleSettings: { fixedScale: { targetDedicatedNodes: 0 } },
+  });
+});
+```
+
+A pool with zero target nodes costs nothing. The deploy waits until the
+pool's size settles. A resize Azure can't satisfy, for example for lack
+of core quota, settles with `pool.resizeError` set instead of failing.
+
+:::caution[Changing `vmSize` or `virtualMachineConfiguration` replaces the pool]
+Batch can't change a pool's machines in place.
+:::
+
+## Scale on pending tasks
+
+An autoscale formula sets the pool's size from its workload, evaluated
+every `evaluationInterval`:
+
+```diff lang="typescript"
+export const Workers = Effect.gen(function* () {
+  const account = yield* Jobs;
+  return yield* Azure.Batch.Pool("Workers", {
+    account: account.accountName,
+    vmSize: "Standard_D2s_v3",
+    virtualMachineConfiguration,
+-    scaleSettings: { fixedScale: { targetDedicatedNodes: 0 } },
++    scaleSettings: {
++      autoScale: {
++        formula: "$TargetDedicatedNodes = min(4, $PendingTasks.GetSample(1));",
++        evaluationInterval: "PT5M",
++      },
++    },
+  });
+});
+```
+
+## Submit a job and its tasks
+
+`CreateJob` and `CreateTask` let a runtime submit work. Each assigns a
+custom role with exactly the data action it needs, on this account only:
+
+```typescript title="src/submit.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Jobs, Workers } from "./batch.ts";
+
+export default class Submit extends Azure.Functions.Function<Submit>()(
+  "Submit",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const account = yield* Jobs;
+    const pool = yield* Workers;
+    const createJob = yield* Azure.Batch.CreateJob(account);
+    const createTask = yield* Azure.Batch.CreateTask(account);
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* createJob({
+          id: "render-42",
+          poolInfo: { poolId: pool.poolName },
+          onAllTasksComplete: "terminatejob",
+        });
+        yield* createTask({
+          jobId: "render-42",
+          id: "frame-1",
+          commandLine: "/bin/sh -c 'echo frame 1'",
+        });
+        return HttpServerResponse.text("submitted");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(
+    Effect.provide(Layer.mergeAll(Azure.Batch.CreateJobHttp, Azure.Batch.CreateTaskHttp)),
+  ),
+) {}
+```
+
+With `onAllTasksComplete: "terminatejob"`, the job ends when its last
+task does. Submit many tasks in one call with `CreateTaskCollection`.
+
+## Track progress
+
+```typescript
+// init
+const getJobTaskCounts = yield* Azure.Batch.GetJobTaskCounts(account);
+
+// runtime
+const counts = yield* getJobTaskCounts({ jobId: "render-42" });
+const pending = counts.taskCounts.active;
+```
+
+Provide `Azure.Batch.GetJobTaskCountsHttp`. `GetTask`, `ListTasks`,
+`TerminateJob` and the other job and task bindings work the same way.
+
+## Install software on every node
+
+An **application** holds versioned packages that Batch copies to each
+node. The account needs an auto-storage account to keep them in:
+
+```typescript
+const storage = yield* Azure.Storage.StorageAccount("BatchFiles");
+const account = yield* Azure.Batch.Account("Jobs", {
+  autoStorage: { storageAccountId: storage.storageAccountId },
+});
+yield* Azure.Batch.Application("Renderer", { account: account.accountName });
+```
+
+## Where next
+
+- [Choosing a runtime](/azure/compute/choosing-a-runtime) — for jobs that
+  fit one container, a [Container Apps job](/azure/compute/container-apps#run-a-job)
+  is simpler.
+- [Managed identity & bindings](/azure/security/identity) — the roles the
+  job bindings assign.
+- [Batch reference](/providers/azure/batch) — every prop.
