@@ -35,6 +35,7 @@ import {
 import {
   alchemyRuntimeEnv,
   clearStaleBoundVolumes,
+  connectBoundVolumes,
   hasBoundVolumes,
   isManagedServiceAccount,
   mergeContainerEnv,
@@ -1064,6 +1065,10 @@ const makeWorkerPoolProvider = () =>
       const mounted = mountBoundVolumes(template, hostBindings);
       template.volumes = mounted.volumes;
       template.containers = mounted.containers;
+      // Worker pools have no execution environment to choose.
+      template.vpcAccess = (yield* connectBoundVolumes(template, hostBindings, {
+        executionEnvironment: false,
+      })).vpcAccess;
 
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.

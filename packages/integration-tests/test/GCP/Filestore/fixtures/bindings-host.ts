@@ -33,16 +33,9 @@ export default class FilestoreBindingsHost extends GCP.Function<FilestoreBinding
   {
     main: import.meta.url,
     invokerIamDisabled: true,
-    // NFS reaches the instance over its VPC, from a subnet in the
-    // instance's region, and needs the second-generation sandbox.
+    // The mount gives the host Direct VPC egress on the instance's
+    // network; run it in the instance's region.
     location: CAPACITY_REGION,
-    template: {
-      executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
-      vpcAccess: {
-        networkInterfaces: [{ network: "default", subnetwork: "default" }],
-        egress: "PRIVATE_RANGES_ONLY",
-      },
-    },
   },
   Effect.gen(function* () {
     const getInstance = yield* GCP.Filestore.GetInstance(yield* Nfs);

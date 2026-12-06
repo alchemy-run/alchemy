@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as file from "@distilled.cloud/gcp/file_v1";
+import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as Effect from "effect/Effect";
 import { expectProbe } from "../bindingHost.ts";
 import FilestoreBindingsHost, { Nfs, Nightly } from "./fixtures/bindings-host.ts";
@@ -22,6 +23,7 @@ const runLifecycle = !!process.env.GCP_TEST_SLOW && !process.env.FAST;
 // StorageQuotaExceeded rejection.
 const runSnapshot = runLifecycle && !!process.env.GCP_TEST_FILESTORE_ENTERPRISE;
 
+let hostName: string;
 let baseUrl: string;
 let hostAccount: string;
 let instanceName: string;
@@ -67,6 +69,7 @@ describe.skipIf(!runLifecycle)(
             const backup = yield* Nightly;
             return {
               uri: host.uri,
+              host: host.name,
               serviceAccount: host.serviceAccount,
               instance: instance.name,
               backup: backup.name,
@@ -74,6 +77,7 @@ describe.skipIf(!runLifecycle)(
           }),
         );
         baseUrl = out.uri!;
+        hostName = out.host;
         hostAccount = out.serviceAccount!;
         instanceName = out.instance;
         backupName = out.backup;
@@ -111,6 +115,13 @@ describe.skipIf(!runLifecycle)(
           Effect.gen(function* () {
             const out = yield* expectProbe<{ text: string }>(baseUrl, "mountInstance");
             expect(out.text).toEqual("written over NFS");
+
+            // The host declares no networking: the mount gave it egress on
+            // the instance's network and the sandbox NFS needs.
+            const host = yield* cloudrun.getProjectsLocationsServices({ name: hostName });
+            expect(host.template?.vpcAccess?.networkInterfaces?.[0]?.network).toContain("default");
+            expect(host.template?.vpcAccess?.egress).toEqual("PRIVATE_RANGES_ONLY");
+            expect(host.template?.executionEnvironment).toEqual("EXECUTION_ENVIRONMENT_GEN2");
           }),
         {
           tags: ["provider:gcp", "provider:gcp:filestore", "live"],

@@ -34,6 +34,7 @@ import {
 import {
   alchemyRuntimeEnv,
   clearStaleBoundVolumes,
+  connectBoundVolumes,
   isManagedServiceAccount,
   mergeContainerEnv,
   mountBoundVolumes,
@@ -1051,10 +1052,16 @@ const makeJobProvider = () =>
         ),
         observedTask,
       );
+      const connected = yield* connectBoundVolumes(
+        { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
+        hostBindings,
+      );
       const effectiveNews: JobProps = {
         ...news,
         containers: mounted.containers as JobContainer[] | undefined,
         volumes: mounted.volumes,
+        vpcAccess: connected.vpcAccess,
+        executionEnvironment: connected.executionEnvironment,
         serviceAccount,
       };
 
@@ -1120,14 +1127,15 @@ const makeJobProvider = () =>
       const serviceAccountChanged =
         (current.template?.template?.serviceAccount ?? "") !== serviceAccount;
       const executionEnvironmentChanged =
-        news.executionEnvironment !== undefined &&
-        (current.template?.template?.executionEnvironment ?? "") !== news.executionEnvironment;
+        effectiveNews.executionEnvironment !== undefined &&
+        (current.template?.template?.executionEnvironment ?? "") !==
+          effectiveNews.executionEnvironment;
       const encryptionKeyChanged =
         news.encryptionKey !== undefined &&
         (current.template?.template?.encryptionKey ?? "") !== news.encryptionKey;
       const vpcChanged =
-        news.vpcAccess !== undefined &&
-        stable(news.vpcAccess) !== stable(current.template?.template?.vpcAccess);
+        effectiveNews.vpcAccess !== undefined &&
+        stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess);
       const volumesChanged =
         effectiveNews.volumes !== undefined &&
         stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);

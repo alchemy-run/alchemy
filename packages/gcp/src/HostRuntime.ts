@@ -1,6 +1,8 @@
+import type * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import type { ResourceBinding } from "alchemy/Resource";
 import { envString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -374,6 +376,62 @@ export const clearStaleBoundVolumes = <T extends MountTemplate>(
     ),
   };
 };
+
+/** Two mounted volumes need Direct VPC egress on different networks. */
+export class BoundNetworkConflict extends Data.TaggedError("GCP.BoundNetworkConflict")<{
+  networks: string[];
+}> {
+  override get message() {
+    return `The host's mounts are on different VPC networks (${this.networks.join(", ")}), but Direct VPC egress uses one. Set the host's vpcAccess to reach them all.`;
+  }
+}
+
+type NetworkTemplate = {
+  vpcAccess?: cloudrun.GoogleCloudRunV2VpcAccess;
+  executionEnvironment?: string;
+};
+
+/**
+ * Give the host what its mounted volumes need to be reached: Direct VPC
+ * egress on the network an NFS volume lives on (unless the host declares
+ * its own `vpcAccess`), and the second-generation sandbox NFS needs
+ * (unless the host declares its execution environment).
+ */
+export const connectBoundVolumes = <T extends NetworkTemplate>(
+  template: T,
+  bindings: readonly ResourceBinding<GcpHostBinding>[],
+  options: { executionEnvironment: boolean } = { executionEnvironment: true },
+): Effect.Effect<T, BoundNetworkConflict> =>
+  Effect.gen(function* () {
+    const volumes = bindings.flatMap((binding) => binding.data?.volumes ?? []);
+    const interfaces = new Map<string, { network: string; subnetwork?: string }>();
+    for (const volume of volumes) {
+      if (volume.network === undefined || volume.network === "") continue;
+      interfaces.set(`${volume.network}/${volume.subnetwork ?? ""}`, {
+        network: volume.network,
+        subnetwork: volume.subnetwork,
+      });
+    }
+    const next = { ...template };
+    if (next.vpcAccess === undefined && interfaces.size > 0) {
+      const networks = [...new Set([...interfaces.values()].map((item) => item.network))];
+      if (interfaces.size > 1) {
+        return yield* new BoundNetworkConflict({ networks });
+      }
+      next.vpcAccess = {
+        networkInterfaces: [...interfaces.values()],
+        egress: "PRIVATE_RANGES_ONLY",
+      };
+    }
+    if (
+      options.executionEnvironment &&
+      next.executionEnvironment === undefined &&
+      volumes.some((volume) => volume.source.nfs !== undefined)
+    ) {
+      next.executionEnvironment = "EXECUTION_ENVIRONMENT_GEN2";
+    }
+    return next;
+  });
 
 /**
  * Generated entry for an Effect-native GCP container: imports only

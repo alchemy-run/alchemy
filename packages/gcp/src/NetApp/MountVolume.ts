@@ -14,6 +14,12 @@ export interface MountVolumeOptions {
    * @default false
    */
   readOnly?: boolean;
+  /**
+   * Subnetwork, in the host's region, the host reaches the volume's network
+   * through.
+   * @default the subnetwork named like the network (`default` on the default network)
+   */
+  subnetwork?: string;
 }
 
 /** The NFS server and export path of a volume's first NFS mount option. */
@@ -31,22 +37,18 @@ const nfsExport = (options: MountOption[]) => {
  * Mount a NetApp Volumes volume over NFS into the Cloud Run service, job or
  * worker pool this program runs in.
  *
- * NFS travels over the volume's VPC network, so the host needs `vpcAccess`
- * on that network, and the volume's export policy must admit the host's
- * addresses. A service needs the second-generation execution environment.
+ * NFS travels over the volume's VPC network: the host gets Direct VPC
+ * egress on that network (private ranges only) and the second-generation
+ * execution environment, unless it sets `vpcAccess` or
+ * `executionEnvironment` itself. The volume's export policy must admit the
+ * host's addresses.
  *
  * ### Mount a NetApp volume
  * **Example:** A service that serves files from a NetApp volume
  * ```typescript
  * export class Files extends GCP.Run.Service<Files>()(
  *   "Files",
- *   {
- *     main: import.meta.url,
- *     template: {
- *       executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
- *       vpcAccess: { networkInterfaces: [{ network: "default" }] },
- *     },
- *   },
+ *   { main: import.meta.url },
  *   Effect.gen(function* () {
  *     const shared = yield* GCP.NetApp.MountVolume(yield* Shared, { path: "/shared", readOnly: true });
  *     const fs = yield* FileSystem.FileSystem;
@@ -97,6 +99,8 @@ export const MountVolumeLive = Layer.succeed(
             },
           },
           mountPath: options.path,
+          network: Output.map(volume.network, (network) => network ?? ""),
+          subnetwork: options.subnetwork,
         },
       });
     }

@@ -19,26 +19,30 @@ export interface MountInstanceOptions {
    * @default false
    */
   readOnly?: boolean;
+  /**
+   * Subnetwork, in the host's region, the host reaches the instance's
+   * network through.
+   * @default the subnetwork named like the network (`default` on the default network)
+   */
+  subnetwork?: string;
 }
 
 /**
  * Mount a Filestore instance's file share over NFS into the Cloud Run
  * service, job or worker pool this program runs in.
  *
- * NFS travels over the instance's VPC network, so the host needs `vpcAccess`
- * on that network (Direct VPC egress or a connector). A service also needs
- * the second-generation execution environment. Filestore has no per-share
- * IAM; the network is what admits the host.
+ * NFS travels over the instance's VPC network: the host gets Direct VPC
+ * egress on that network (private ranges only) and the second-generation
+ * execution environment, unless it sets `vpcAccess` or
+ * `executionEnvironment` itself. Filestore has no per-share IAM; the
+ * network is what admits the host.
  *
  * ### Mount a file share
  * **Example:** A job that writes to a shared NFS volume
  * ```typescript
  * export class Render extends GCP.Run.Job<Render>()(
  *   "Render",
- *   {
- *     main: import.meta.url,
- *     vpcAccess: { networkInterfaces: [{ network: "default" }] },
- *   },
+ *   { main: import.meta.url },
  *   Effect.gen(function* () {
  *     const shared = yield* GCP.Filestore.MountInstance(yield* Nfs, { path: "/shared" });
  *     const fs = yield* FileSystem.FileSystem;
@@ -95,6 +99,8 @@ export const MountInstanceLive = Layer.succeed(
             },
           },
           mountPath: options.path,
+          network: Output.map(instance.networks, (networks) => networks[0]?.network ?? ""),
+          subnetwork: options.subnetwork,
         },
       });
     }

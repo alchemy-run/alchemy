@@ -94,6 +94,13 @@ export type BoundVolume = {
   source: Omit<cloudrun.GoogleCloudRunV2Volume, "name">;
   /** Absolute path in the main container the volume is mounted at. */
   mountPath: string;
+  /**
+   * VPC network the volume is reached over (NFS). The host gets Direct VPC
+   * egress on it unless it declares its own `vpcAccess`.
+   */
+  network?: string;
+  /** Subnetwork for that egress, when it isn't named like the network. */
+  subnetwork?: string;
 };
 
 /**

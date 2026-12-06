@@ -40,6 +40,7 @@ import {
   isManagedServiceAccount,
   mergeContainerEnv,
   clearStaleBoundVolumes,
+  connectBoundVolumes,
   mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
@@ -1487,6 +1488,9 @@ const makeServiceProvider = () =>
       const mounted = mountBoundVolumes(template, hostBindings);
       template.volumes = mounted.volumes;
       template.containers = mounted.containers;
+      const connected = yield* connectBoundVolumes(template, hostBindings);
+      template.vpcAccess = connected.vpcAccess;
+      template.executionEnvironment = connected.executionEnvironment;
 
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.

@@ -41,13 +41,6 @@ export default class NetAppMountHost extends GCP.Function<NetAppMountHost>()(
   {
     main: import.meta.url,
     invokerIamDisabled: true,
-    template: {
-      executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
-      vpcAccess: {
-        networkInterfaces: [{ network: "default", subnetwork: "default" }],
-        egress: "PRIVATE_RANGES_ONLY",
-      },
-    },
   },
   Effect.gen(function* () {
     const share = yield* GCP.NetApp.MountVolume(yield* Share, { path: SHARE_PATH });
