@@ -1,3 +1,4 @@
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -63,6 +64,10 @@ export type Member = Resource<"GCP.IAM.Member", MemberProps, MemberProps, never,
  * other members of the role, other roles, and bindings of the same role
  * under another condition are left alone. Updates are etag-guarded and
  * retried on concurrent writes.
+ *
+ * A grant has no ownership marker, so one that already exists when the
+ * stack first deploys is treated as someone else's: the deploy fails unless
+ * you adopt it, and an adopted grant is revoked when it is removed.
  *
  * Event sources use it to let a push identity invoke its Cloud Run host.
  *
@@ -137,7 +142,11 @@ export const MemberProvider = () =>
       const props = output ?? olds;
       if (props === undefined) return undefined;
       const present = yield* hasIamMembership(props);
-      return present ? { ...props } : undefined;
+      if (!present) return undefined;
+      // A grant carries no ownership marker: one that exists before this
+      // stack made it belongs to someone else, and revoking it on delete
+      // would take their access away.
+      return output !== undefined ? { ...props } : Unowned({ ...props });
     }),
 
     reconcile: Effect.fn(function* ({ news }) {
