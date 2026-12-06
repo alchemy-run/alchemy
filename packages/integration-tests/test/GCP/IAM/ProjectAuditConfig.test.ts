@@ -1,14 +1,69 @@
 import * as GCP from "@alchemy.run/gcp";
+import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
+import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
+
+const service = "pubsub.googleapis.com";
+const role = "roles/logging.viewer";
+
+/**
+ * The audit config, plus a project-level role grant deployed beside it:
+ * both read-modify-write the same project IAM policy concurrently.
+ */
+const program = (logTypes: GCP.IAM.AuditLogType[]) =>
+  Effect.gen(function* () {
+    const config = yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
+      service,
+      auditLogConfigs: logTypes.map((logType) => ({ logType })),
+    });
+    const account = yield* GCP.IAM.ServiceAccount("Auditor", { displayName: "Auditor" });
+    const member = Output.interpolate`serviceAccount:${account.email}`;
+    yield* GCP.IAM.Member("AuditorViewer", {
+      kind: "project",
+      name: config.project,
+      role,
+      member,
+    });
+    return { config, member };
+  });
+
+const projectPolicy = (project: string) =>
+  resourcemanager.getIamPolicyProjects({
+    resource: `projects/${project}`,
+    options: { requestedPolicyVersion: 3 },
+  });
+
+/** Every audit config on the project except the one this suite manages. */
+const otherAuditConfigs = (project: string) =>
+  projectPolicy(project).pipe(
+    Effect.map((policy) =>
+      (policy.auditConfigs ?? [])
+        .filter((entry) => entry.service !== service)
+        .sort((left, right) => (left.service ?? "").localeCompare(right.service ?? "")),
+    ),
+  );
+
+const hasGrant = (project: string, member: string) =>
+  projectPolicy(project).pipe(
+    Effect.map((policy) =>
+      (policy.bindings ?? []).some(
+        (binding) =>
+          binding.role === role &&
+          binding.condition === undefined &&
+          (binding.members ?? []).includes(member),
+      ),
+    ),
+  );
 
 test.provider(
   "creates, updates, and removes a project Data Access audit config without touching bindings",
@@ -16,64 +71,56 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
-            service: "pubsub.googleapis.com",
-            auditLogConfigs: [{ logType: "ADMIN_READ" }, { logType: "DATA_READ" }],
-          });
-        }),
-      );
-      yield* expectFound(
-        GCP.IAM.ProjectAuditConfig.lookup({ service: "pubsub.googleapis.com" }),
-        created,
-      );
+      const { project } = yield* GcpEnvironment.current;
+      const othersBefore = yield* otherAuditConfigs(project);
 
-      expect(created.service).toEqual("pubsub.googleapis.com");
-      expect(created.auditLogConfigs).toEqual([
+      const created = yield* stack.deploy(program(["ADMIN_READ", "DATA_READ"]));
+      yield* expectFound(GCP.IAM.ProjectAuditConfig.lookup({ service }), created.config);
+
+      expect(created.config.service).toEqual(service);
+      expect(created.config.auditLogConfigs).toEqual([
         { logType: "ADMIN_READ" },
         { logType: "DATA_READ" },
       ]);
+      // The role grant written concurrently on the same policy survived.
+      expect(yield* hasGrant(project, created.member)).toBe(true);
+      // Audit configs for other services were left alone.
+      expect(yield* otherAuditConfigs(project)).toEqual(othersBefore);
 
-      const plan = yield* stack.plan(
-        Effect.gen(function* () {
-          return yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
-            service: "pubsub.googleapis.com",
-            auditLogConfigs: [{ logType: "DATA_READ" }, { logType: "ADMIN_READ" }],
-          });
-        }),
-      );
+      // Log types are a set: a reordered list plans no change.
+      const plan = yield* stack.plan(program(["DATA_READ", "ADMIN_READ"]));
       expect(plan.resources.PubSubAudit?.action).toBe("noop");
 
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* GCP.IAM.ProjectAuditConfig("PubSubAudit", {
-            service: "pubsub.googleapis.com",
-            auditLogConfigs: [
-              { logType: "ADMIN_READ" },
-              { logType: "DATA_READ" },
-              { logType: "DATA_WRITE" },
-            ],
-          });
-        }),
-      );
-      expect(updated.auditLogConfigs).toEqual([
+      const updated = yield* stack.deploy(program(["ADMIN_READ", "DATA_READ", "DATA_WRITE"]));
+      expect(updated.config.auditLogConfigs).toEqual([
         { logType: "ADMIN_READ" },
         { logType: "DATA_READ" },
         { logType: "DATA_WRITE" },
       ]);
+      const live = (yield* projectPolicy(project)).auditConfigs?.find(
+        (entry) => entry.service === service,
+      );
+      expect(live?.auditLogConfigs?.map((item) => item.logType).sort()).toEqual([
+        "ADMIN_READ",
+        "DATA_READ",
+        "DATA_WRITE",
+      ]);
+      expect(yield* hasGrant(project, created.member)).toBe(true);
 
       yield* stack.destroy();
 
-      const afterDestroy = yield* resourcemanager.getIamPolicyProjects({
-        resource: `projects/${created.project}`,
-        options: { requestedPolicyVersion: 3 },
-      });
+      const afterDestroy = yield* projectPolicy(project).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (policy) =>
+            (policy.auditConfigs ?? []).every((entry) => entry.service !== service),
+          times: 10,
+        }),
+      );
       expect(
-        (afterDestroy.auditConfigs ?? []).find(
-          (entry) => entry.service === "pubsub.googleapis.com",
-        ),
+        (afterDestroy.auditConfigs ?? []).find((entry) => entry.service === service),
       ).toBeUndefined();
+      expect(yield* otherAuditConfigs(project)).toEqual(othersBefore);
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 120_000 },
+  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 180_000 },
 );
