@@ -1,0 +1,111 @@
+---
+title: What is Azure?
+description: The concepts behind Microsoft Azure — tenants, subscriptions, resource groups, Microsoft Entra ID and role assignments, regions, runtimes, storage, messaging and networking — and how @alchemy.run/azure models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Microsoft Azure is a cloud platform with services for compute, storage, databases, networking, AI and security. Every resource lives in a **resource group** inside a **subscription**, and every call to a resource is checked against **Microsoft Entra ID**, which knows who is calling, and **Azure RBAC**, which decides what they may do.
+
+Take one small app: an Azure Function that writes files to a Blob container. Your profile signs you in to a tenant and a subscription and sets a default region. The Stack creates one resource group in that subscription, and everything goes in it. The Function runs as a managed identity, and a role assignment lets that identity write to the container, and nothing else.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "contoso.onmicrosoft.com", type: "Entra tenant", icon: "brand:azure", areas: ["identity sub"], phoneAreas: ["identity", "sub"], colGap: 3 },
+    { id: "identity", label: "Api", type: "managed identity", parent: "tenant", icon: "id-card" },
+    { id: "sub", label: "Azure subscription 1", type: "subscription", parent: "tenant", icon: "folder", areas: ["rg"] },
+    { id: "rg", label: "MyApp-dev", type: "resource group · eastus", parent: "sub", dashed: true, icon: "map-pin", areas: ["api account"], phoneAreas: ["api account"], colGap: 3 },
+    { id: "api", label: "Api", type: "Function App", parent: "rg", tone: "accent", icon: "square-function" },
+    { id: "account", label: "Data", type: "storage account", parent: "rg", icon: "database", areas: ["files"] },
+    { id: "files", label: "Files", type: "Blob container", parent: "account", icon: "archive" },
+  ]}
+  links={[
+    { from: "api", to: "identity", label: "runs as" },
+    { from: "api", to: "files", label: "writes" },
+  ]}
+  caption="The tenant holds identities; the subscription holds resource groups. Api runs as its managed identity, and a role assignment on Files lets that identity write blobs there, and only there."
+/>
+
+## Tenants and subscriptions
+
+A **tenant** is your organization's instance of Microsoft Entra ID: the directory of users, groups, applications and service principals. A **subscription** belongs to one tenant and holds resources. It is the unit Azure bills, and the boundary most teams use to separate production from everything else. **Management groups** stack subscriptions into a tree, so a policy set on a group applies to every subscription under it.
+
+Alchemy deploys into the subscription your [profile](/environments/profiles) names, signing in as a service principal in that subscription's tenant:
+
+```sh
+alchemy profile edit --add Azure
+```
+
+See [Subscriptions and resource groups](/azure/subscriptions-and-resource-groups).
+
+## Resource groups
+
+A **resource group** is a folder for resources that share a lifecycle. Deleting a group deletes everything in it. Each resource lives in exactly one group, and a group lives in one subscription.
+
+By default a Stack creates one group named `<stack>-<stage>`, puts every resource in it, and deletes it on `alchemy destroy` when it's empty. You can point a whole Stack at another group, or give one resource its own `resourceGroup`.
+
+See [Subscriptions and resource groups](/azure/subscriptions-and-resource-groups#resource-groups).
+
+## Microsoft Entra ID and role assignments
+
+Every request is made by an Entra **identity**: a user, a **service principal** (an application's identity), or a **managed identity**, which Azure creates for one resource and rotates for you. Code that runs on Azure runs as a managed identity, so it holds no secret.
+
+What an identity may do is a **role assignment**: a role, such as **Storage Blob Data Contributor**, given to an identity on a **scope**. The scope can be a subscription, a resource group, or one resource. Azure checks the assignment on every call.
+
+A binding in your code creates the assignment. `Azure.Storage.BlobContainerReadWrite(Files)` assigns Storage Blob Data Contributor to the Function's identity on `Files` alone.
+
+See [Identity and bindings](/azure/security/identity).
+
+## Regions
+
+A **region** is a location with its own copy of each service: `eastus` in Virginia, `westeurope` in the Netherlands, `centralus` in Iowa. Most regions have **availability zones**, separate data centers that zone-redundant services spread across.
+
+A resource group has a region, but its resources can live anywhere. Your profile sets the default region for new resources, and any resource takes an explicit `location`.
+
+See [Setup](/azure/setup#choose-a-location).
+
+## Resources and resource IDs
+
+A **resource** is one thing a service manages: a storage account, a database, a Function App. Its **resource ID** is the path to it through the subscription and group:
+
+```text
+/subscriptions/c70e…/resourceGroups/MyApp-dev/providers/Microsoft.Storage/storageAccounts/data1a2b3c
+```
+
+The `Microsoft.Storage` part is the **resource provider**: the service that owns the type. A subscription must register a provider before using it, and Alchemy registers each one the first time a resource needs it.
+
+## Runtimes
+
+Azure runs your code in several places. **Azure Functions** runs handlers per request or event and scales to zero on the Flex Consumption plan. **Container Apps** runs containers with scale-to-zero and jobs. **AKS** is managed Kubernetes. **Virtual machines** run anything you install.
+
+Each one runs as a managed identity, so the same bindings work on all of them.
+
+See [Choosing a runtime](/azure/compute/choosing-a-runtime).
+
+## Storage and databases
+
+A **storage account** holds Blob containers (objects), queues, tables and file shares under one name. **Cosmos DB** is a globally distributed document database. **Azure SQL Database**, **Azure Database for PostgreSQL** and **Azure Database for MySQL** are managed relational databases, and **Azure Managed Redis** is a cache.
+
+See [Storage](/azure/data/storage), [Cosmos DB](/azure/data/cosmos-db) and [PostgreSQL](/azure/data/postgres).
+
+## Messaging and events
+
+**Storage queues** are simple queues in a storage account. **Service Bus** adds topics, sessions and dead-letter queues. **Event Hubs** takes high-volume streams that many readers consume. **Event Grid** delivers events about Azure resources, such as a new blob, to a handler.
+
+See [Service Bus](/azure/messaging/service-bus) and [Event Grid](/azure/messaging/event-grid).
+
+## Networking
+
+A **virtual network** (VNet) is a private network in one region, divided into subnets. A **private endpoint** gives a service like a storage account an address inside your VNet, so traffic to it never crosses the internet. **Azure Front Door** is a global CDN and entry point in front of your apps.
+
+See [Networking](/azure/networking).
+
+## Alchemy's record of your Stack
+
+Alchemy keeps a record of what each Stack deployed, so it can update and delete it later. Azure has no Alchemy state store of its own yet: keep state locally with `Alchemy.localState()`, or in a shared store from [State store](/state-store).
+
+## How @alchemy.run/azure models these concepts
+
+Each Azure resource type is a resource under its service's namespace, such as `Azure.Storage.BlobContainer` or `Azure.Sql.Database`. Runtimes (`Azure.Functions.Function`, `Azure.ContainerApps.ContainerApp`) are resources that also run your program. Bindings such as `Azure.Storage.BlobContainerReadWrite` create the role assignment for the runtime's managed identity and give your code a typed client. Your profile supplies the tenant, subscription and default region.
+
+**Next:** connect your subscription in [Setup](/azure/setup), then start the [tutorial](/azure/tutorial/part-1).
