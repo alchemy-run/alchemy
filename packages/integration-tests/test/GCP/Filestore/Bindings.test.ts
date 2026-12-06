@@ -104,6 +104,21 @@ describe.skipIf(!runLifecycle)(
       );
     });
 
+    describe("MountInstance", () => {
+      test.provider(
+        "mounts the file share over NFS, writable by the host",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string }>(baseUrl, "mountInstance");
+            expect(out.text).toEqual("written over NFS");
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:filestore", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
+
     describe("GetBackup", () => {
       test.provider(
         "reads the backup as the host's service account",

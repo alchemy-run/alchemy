@@ -33,7 +33,7 @@ const nfsExport = (options: MountOption[]) => {
  *
  * NFS travels over the volume's VPC network, so the host needs `vpcAccess`
  * on that network, and the volume's export policy must admit the host's
- * addresses.
+ * addresses. A service needs the second-generation execution environment.
  *
  * ### Mount a NetApp volume
  * **Example:** A service that serves files from a NetApp volume
@@ -42,7 +42,10 @@ const nfsExport = (options: MountOption[]) => {
  *   "Files",
  *   {
  *     main: import.meta.url,
- *     vpcAccess: { networkInterfaces: [{ network: "default" }] },
+ *     template: {
+ *       executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
+ *       vpcAccess: { networkInterfaces: [{ network: "default" }] },
+ *     },
  *   },
  *   Effect.gen(function* () {
  *     const shared = yield* GCP.NetApp.MountVolume(yield* Shared, { path: "/shared", readOnly: true });

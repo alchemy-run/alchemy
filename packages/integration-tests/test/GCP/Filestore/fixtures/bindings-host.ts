@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { serveProbes } from "../../bindingHost.ts";
 import { CAPACITY_REGION, CAPACITY_ZONE } from "../../zones.ts";
 
@@ -19,6 +20,9 @@ export const Nightly = Effect.gen(function* () {
   });
 });
 
+/** Where the host mounts {@link Nfs}'s share. */
+export const NFS_PATH = "/mnt/nfs";
+
 /**
  * Effect-native Cloud Run service exercising the instance and backup
  * bindings as its own runtime service account. Deployed from
@@ -26,19 +30,40 @@ export const Nightly = Effect.gen(function* () {
  */
 export default class FilestoreBindingsHost extends GCP.Function<FilestoreBindingsHost>()(
   "FilestoreBindingsHost",
-  { main: import.meta.url, invokerIamDisabled: true },
+  {
+    main: import.meta.url,
+    invokerIamDisabled: true,
+    // NFS reaches the instance over its VPC, from a subnet in the
+    // instance's region, and needs the second-generation sandbox.
+    location: CAPACITY_REGION,
+    template: {
+      executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
+      vpcAccess: {
+        networkInterfaces: [{ network: "default", subnetwork: "default" }],
+        egress: "PRIVATE_RANGES_ONLY",
+      },
+    },
+  },
   Effect.gen(function* () {
     const getInstance = yield* GCP.Filestore.GetInstance(yield* Nfs);
     const getBackup = yield* GCP.Filestore.GetBackup(yield* Nightly);
+    const nfs = yield* GCP.Filestore.MountInstance(yield* Nfs, { path: NFS_PATH });
+    const fs = yield* FileSystem.FileSystem;
 
     return {
       fetch: serveProbes({
         getInstance: getInstance(),
         getBackup: getBackup(),
+        mountInstance: Effect.gen(function* () {
+          const file = `${nfs.path}/probe.txt`;
+          yield* fs.writeFileString(file, "written over NFS");
+          return { text: yield* fs.readFileString(file) };
+        }),
       }),
     };
   }).pipe(
     Effect.provide(GCP.Filestore.GetInstanceHttp),
     Effect.provide(GCP.Filestore.GetBackupHttp),
+    Effect.provide(GCP.Filestore.MountInstanceLive),
   ),
 ) {}

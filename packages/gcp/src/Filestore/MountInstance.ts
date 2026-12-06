@@ -26,8 +26,9 @@ export interface MountInstanceOptions {
  * service, job or worker pool this program runs in.
  *
  * NFS travels over the instance's VPC network, so the host needs `vpcAccess`
- * on that network (Direct VPC egress or a connector). Filestore has no
- * per-share IAM; the network is what admits the host.
+ * on that network (Direct VPC egress or a connector). A service also needs
+ * the second-generation execution environment. Filestore has no per-share
+ * IAM; the network is what admits the host.
  *
  * ### Mount a file share
  * **Example:** A job that writes to a shared NFS volume
