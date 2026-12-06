@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -7,6 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -22,7 +24,6 @@ import { waitGlobalOperation } from "./operations.ts";
 
 const DEFAULT_PROTOCOL = "HTTP";
 const DEFAULT_SCHEME = "EXTERNAL";
-const DEFAULT_TIMEOUT_SEC = 30;
 
 export type BackendServiceBackend = {
   /** Fully-qualified instance group or NEG URL. */
@@ -56,6 +57,24 @@ export type BackendServiceLogConfigProps = {
   sampleRate?: number;
 };
 
+export type BackendServiceIapProps = {
+  /** Enable Identity-Aware Proxy on this backend service. */
+  enabled: boolean;
+  /** Custom OAuth2 client ID. Omit to use Google-managed IAP credentials. */
+  oauth2ClientId?: string;
+  /** Custom OAuth2 client secret. Never persisted in attributes. */
+  oauth2ClientSecret?: string | Redacted.Redacted<string>;
+};
+
+export type BackendServiceIapAttributes = {
+  /** Whether Identity-Aware Proxy is enabled. */
+  enabled: boolean;
+  /** Custom OAuth2 client ID, if configured. */
+  oauth2ClientId: string | undefined;
+  /** SHA-256 hash of the OAuth2 client secret, if reported by Compute Engine. */
+  oauth2ClientSecretSha256: string | undefined;
+};
+
 export type BackendServiceProps = {
   /**
    * Name of the backend service. If omitted, a unique RFC1035 name is
@@ -82,8 +101,9 @@ export type BackendServiceProps = {
    */
   loadBalancingScheme?: string;
   /**
-   * Backend timeout in seconds.
-   * @default 30
+   * Backend timeout in seconds. Omit for serverless NEG backends (Compute
+   * Engine rejects `timeoutSec` on serverless NEGs). For instance-group and
+   * zonal NEG backends, Compute Engine defaults this to `30`.
    */
   timeoutSec?: number;
   /**
@@ -138,6 +158,16 @@ export type BackendServiceProps = {
    */
   logConfig?: BackendServiceLogConfigProps;
   /**
+   * Global Cloud Armor security policy to attach — accepts a policy name or
+   * full self-link. Pass `""` to detach an existing security policy. Omit to
+   * leave unmanaged.
+   */
+  securityPolicy?: string;
+  /**
+   * Identity-Aware Proxy configuration. Omit to leave unmanaged.
+   */
+  iap?: BackendServiceIapProps;
+  /**
    * User labels. Encoded into the description marker alongside Alchemy
    * ownership labels (the API has no `labels` field).
    */
@@ -190,6 +220,10 @@ export type BackendService = Resource<
     customResponseHeaders: string[];
     /** Logging configuration. */
     logConfig: BackendServiceLogConfigProps | undefined;
+    /** Attached Cloud Armor security policy self-link, if any. */
+    securityPolicy: string | undefined;
+    /** Identity-Aware Proxy configuration, if reported. */
+    iap: BackendServiceIapAttributes | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Resource kind (`compute#backendService`). */
@@ -364,6 +398,63 @@ const toLogConfig = (
   };
 };
 
+const toIap = (
+  iap: compute.BackendServiceIAP | undefined,
+): BackendServiceIapAttributes | undefined => {
+  if (iap === undefined) return undefined;
+  return {
+    enabled: iap.enabled === true,
+    oauth2ClientId: iap.oauth2ClientId,
+    oauth2ClientSecretSha256: iap.oauth2ClientSecretSha256,
+  };
+};
+
+const toApiIap = (iap: BackendServiceIapProps): compute.BackendServiceIAP => ({
+  enabled: iap.enabled,
+  ...(iap.oauth2ClientId !== undefined ? { oauth2ClientId: iap.oauth2ClientId } : {}),
+  ...(iap.oauth2ClientSecret !== undefined
+    ? {
+        oauth2ClientSecret: Redacted.isRedacted(iap.oauth2ClientSecret)
+          ? Redacted.value(iap.oauth2ClientSecret)
+          : iap.oauth2ClientSecret,
+      }
+    : {}),
+});
+
+const sameIap = (
+  desired: BackendServiceIapProps,
+  observed: compute.BackendServiceIAP | undefined,
+): boolean => {
+  if (desired.enabled !== (observed?.enabled === true)) return false;
+  if (
+    desired.oauth2ClientId !== undefined &&
+    desired.oauth2ClientId !== (observed?.oauth2ClientId ?? "")
+  ) {
+    return false;
+  }
+  if (desired.oauth2ClientSecret !== undefined) {
+    const raw = Redacted.isRedacted(desired.oauth2ClientSecret)
+      ? Redacted.value(desired.oauth2ClientSecret)
+      : desired.oauth2ClientSecret;
+    const sha256 = crypto.createHash("sha256").update(raw).digest("hex");
+    if (sha256 !== (observed?.oauth2ClientSecretSha256 ?? "")) return false;
+  }
+  return true;
+};
+
+const securityPolicyShortName = (value: string | undefined): string => {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") return "";
+  return trimmed.split("/").at(-1) ?? "";
+};
+
+const securityPolicyRef = (project: string, value: string): string | undefined => {
+  const trimmed = value.trim();
+  if (trimmed === "") return undefined;
+  if (trimmed.includes("/")) return trimmed;
+  return `https://www.googleapis.com/compute/v1/projects/${project}/global/securityPolicies/${trimmed}`;
+};
+
 const toAttrs = (service: compute.BackendService, project: string) => {
   const decoded = parseDescription(service.description);
   return {
@@ -388,6 +479,8 @@ const toAttrs = (service: compute.BackendService, project: string) => {
     customRequestHeaders: [...(service.customRequestHeaders ?? [])],
     customResponseHeaders: [...(service.customResponseHeaders ?? [])],
     logConfig: toLogConfig(service.logConfig),
+    securityPolicy: service.securityPolicy,
+    iap: toIap(service.iap),
     labels: userLabels(decoded.labels),
     kind: service.kind,
   };
@@ -509,7 +602,6 @@ export const BackendServiceProvider = () =>
       const desiredDescription = encodeDescription(news.description, desiredLabels);
       const protocol = news.protocol ?? DEFAULT_PROTOCOL;
       const loadBalancingScheme = news.loadBalancingScheme ?? DEFAULT_SCHEME;
-      const timeoutSec = news.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
       const enableCDN = news.enableCDN === true;
       const desiredBackends = (news.backends ?? []).map((backend) => ({
         group: backend.group,
@@ -531,7 +623,7 @@ export const BackendServiceProvider = () =>
             description: desiredDescription,
             protocol,
             loadBalancingScheme,
-            timeoutSec,
+            ...(news.timeoutSec !== undefined ? { timeoutSec: news.timeoutSec } : {}),
             portName: news.portName,
             enableCDN,
             sessionAffinity: news.sessionAffinity,
@@ -552,6 +644,7 @@ export const BackendServiceProvider = () =>
                 ? news.customResponseHeaders
                 : undefined,
             logConfig: news.logConfig,
+            ...(news.iap !== undefined ? { iap: toApiIap(news.iap) } : {}),
             project: env.project,
           })
           .pipe(
@@ -568,7 +661,8 @@ export const BackendServiceProvider = () =>
         return yield* new BackendServiceNotResolved({ resourceName: name });
       }
 
-      const timeoutChanged = (current.timeoutSec ?? DEFAULT_TIMEOUT_SEC) !== timeoutSec;
+      const timeoutChanged =
+        news.timeoutSec !== undefined && current.timeoutSec !== news.timeoutSec;
       const protocolChanged = (current.protocol ?? DEFAULT_PROTOCOL) !== protocol;
       const descriptionChanged = (current.description ?? "") !== desiredDescription;
       const enableCDNChanged = (current.enableCDN === true) !== enableCDN;
@@ -593,6 +687,11 @@ export const BackendServiceProvider = () =>
         !sameStringList(current.customResponseHeaders, news.customResponseHeaders);
       const logConfigChanged =
         news.logConfig !== undefined && !sameLogConfig(news.logConfig, current.logConfig);
+      const iapChanged = news.iap !== undefined && !sameIap(news.iap, current.iap);
+      const securityPolicyChanged =
+        news.securityPolicy !== undefined &&
+        securityPolicyShortName(news.securityPolicy) !==
+          securityPolicyShortName(current.securityPolicy);
 
       if (
         timeoutChanged ||
@@ -608,12 +707,13 @@ export const BackendServiceProvider = () =>
         compressionChanged ||
         requestHeadersChanged ||
         responseHeadersChanged ||
-        logConfigChanged
+        logConfigChanged ||
+        iapChanged
       ) {
         const patch: compute.BackendService = {
           fingerprint: current.fingerprint,
         };
-        if (timeoutChanged) patch.timeoutSec = timeoutSec;
+        if (timeoutChanged) patch.timeoutSec = news.timeoutSec;
         if (protocolChanged) patch.protocol = protocol;
         if (descriptionChanged) patch.description = desiredDescription;
         if (enableCDNChanged) patch.enableCDN = enableCDN;
@@ -639,9 +739,24 @@ export const BackendServiceProvider = () =>
           patch.customResponseHeaders = news.customResponseHeaders;
         }
         if (logConfigChanged) patch.logConfig = news.logConfig;
+        if (iapChanged && news.iap !== undefined) patch.iap = toApiIap(news.iap);
 
         yield* compute
           .patchBackendServices({ ...patch, project: env.project, backendService: name })
+          .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
+        current = yield* awaitResource(env.project, name);
+        if (current === undefined) {
+          return yield* new BackendServiceNotResolved({ resourceName: name });
+        }
+      }
+
+      if (securityPolicyChanged && news.securityPolicy !== undefined) {
+        yield* compute
+          .setSecurityPolicyBackendServices({
+            project: env.project,
+            backendService: name,
+            securityPolicy: securityPolicyRef(env.project, news.securityPolicy),
+          })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* awaitResource(env.project, name);
         if (current === undefined) {
