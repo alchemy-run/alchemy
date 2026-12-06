@@ -24,6 +24,7 @@ import { waitGlobalOperation } from "./operations.ts";
 
 const DEFAULT_PROTOCOL = "HTTP";
 const DEFAULT_SCHEME = "EXTERNAL";
+const DEFAULT_TIMEOUT_SEC = 30;
 
 export type BackendServiceBackend = {
   /** Fully-qualified instance group or NEG URL. */
@@ -104,9 +105,10 @@ export type BackendServiceProps = {
    */
   loadBalancingScheme?: string;
   /**
-   * Backend timeout in seconds. Omit for serverless NEG backends (Compute
-   * Engine rejects `timeoutSec` on serverless NEGs). For instance-group and
-   * zonal NEG backends, Compute Engine defaults this to `30`.
+   * Backend timeout in seconds. Serverless NEG backends take their
+   * request timeout from the serverless service, so leave this at the
+   * default for them.
+   * @default 30
    */
   timeoutSec?: number;
   /**
@@ -307,9 +309,6 @@ export interface BackendServiceLookup {
  *   backends: [{ group: Output.interpolate`${neg.selfLink}` }],
  * });
  * ```
- *
- * Leave `timeoutSec` unset: Compute Engine rejects it on serverless NEG
- * backends.
  *
  * ### Protecting a Backend Service
  * **Example:** Attach a Cloud Armor security policy
@@ -657,6 +656,7 @@ export const BackendServiceProvider = () =>
       const desiredDescription = encodeDescription(news.description, desiredLabels);
       const protocol = news.protocol ?? DEFAULT_PROTOCOL;
       const loadBalancingScheme = news.loadBalancingScheme ?? DEFAULT_SCHEME;
+      const timeoutSec = news.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
       const enableCDN = news.enableCDN === true;
       const desiredBackends = (news.backends ?? []).map((backend) => ({
         group: backend.group,
@@ -678,7 +678,7 @@ export const BackendServiceProvider = () =>
             description: desiredDescription,
             protocol,
             loadBalancingScheme,
-            ...(news.timeoutSec !== undefined ? { timeoutSec: news.timeoutSec } : {}),
+            timeoutSec,
             portName: news.portName,
             enableCDN,
             sessionAffinity: news.sessionAffinity,
@@ -716,8 +716,7 @@ export const BackendServiceProvider = () =>
         return yield* new BackendServiceNotResolved({ resourceName: name });
       }
 
-      const timeoutChanged =
-        news.timeoutSec !== undefined && current.timeoutSec !== news.timeoutSec;
+      const timeoutChanged = (current.timeoutSec ?? DEFAULT_TIMEOUT_SEC) !== timeoutSec;
       const protocolChanged = (current.protocol ?? DEFAULT_PROTOCOL) !== protocol;
       const descriptionChanged = (current.description ?? "") !== desiredDescription;
       const enableCDNChanged = (current.enableCDN === true) !== enableCDN;
@@ -768,7 +767,7 @@ export const BackendServiceProvider = () =>
         const patch: compute.BackendService = {
           fingerprint: current.fingerprint,
         };
-        if (timeoutChanged) patch.timeoutSec = news.timeoutSec;
+        if (timeoutChanged) patch.timeoutSec = timeoutSec;
         if (protocolChanged) patch.protocol = protocol;
         if (descriptionChanged) patch.description = desiredDescription;
         if (enableCDNChanged) patch.enableCDN = enableCDN;
