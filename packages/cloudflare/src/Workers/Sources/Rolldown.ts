@@ -26,6 +26,7 @@ export interface WorkerBundleOptions extends Omit<Shared.WorkerBundleOptions, "e
     | {
         kind: "effect";
         exports: Record<string, WorkerExport>;
+        prewarm?: boolean | undefined;
       };
   rules?: readonly ModuleRule[] | undefined;
 }
@@ -38,7 +39,7 @@ export interface WorkerBundleOptions extends Omit<Shared.WorkerBundleOptions, "e
  */
 export const workerBundleOptions = (options: {
   id: string;
-  props: Pick<WorkerProps, "main" | "isExternal" | "exports" | "build" | "rules">;
+  props: Pick<WorkerProps, "main" | "isExternal" | "exports" | "build" | "rules" | "prewarm">;
   compatibility: WorkerBundleOptions["compatibility"];
   stack: WorkerBundleOptions["stack"];
 }): WorkerBundleOptions => ({
@@ -47,7 +48,11 @@ export const workerBundleOptions = (options: {
   compatibility: options.compatibility,
   entry: options.props.isExternal
     ? { kind: "external" }
-    : { kind: "effect", exports: options.props.exports ?? {} },
+    : {
+        kind: "effect",
+        exports: options.props.exports ?? {},
+        prewarm: options.props.prewarm,
+      },
   stack: options.stack,
   extraOptions: options.props.build,
   rules: options.props.rules,
@@ -173,7 +178,9 @@ export const WorkerBundle = Shared.makeWorkerBundle<WorkerBundleOptions, Additio
     import("@alchemy.run/cloudflare-runtime/rolldown").then((module) => module.default),
   virtualEntry: (options) =>
     options.entry.kind === "effect"
-      ? makeEffectVirtualEntry(options.entry.exports, options.stack)
+      ? makeEffectVirtualEntry(options.entry.exports, options.stack, {
+          prewarm: options.entry.prewarm,
+        })
       : undefined,
   moduleRules: (options, main) =>
     realGlobs(options.rules).pipe(Effect.map((rules) => toModuleRules(main, rules))),
@@ -192,6 +199,7 @@ const exportClass = (name: string, base: string, local: string) =>
 export const makeEffectVirtualEntry = (
   exports: Record<string, WorkerExport>,
   stack: { name: string; stage: string },
+  options: { prewarm?: boolean | undefined } = {},
 ) => {
   const doClasses: string[] = [];
   const wfClasses: string[] = [];
@@ -222,7 +230,7 @@ const meta = {
   stack: {
     name: ${JSON.stringify(stack.name)},
     stage: ${JSON.stringify(stack.stage)},
-  },
+  },${options.prewarm ? "\n  prewarm: true," : ""}
 };
 
 export default makeWorkerBridge(WorkerEntrypoint, meta);

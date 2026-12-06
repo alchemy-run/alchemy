@@ -875,6 +875,23 @@ export interface WorkerProps<
    */
   exports?: Record<string, WorkerExport>;
   /**
+   * Run the Worker's Construction when its isolate starts, instead of on
+   * the first event the isolate serves. Startup has its own CPU budget, so
+   * the first request on a fresh isolate no longer pays for Construction,
+   * nor does a Durable Object's first call. On the Free plan's 10 ms CPU
+   * per request this keeps cold requests in budget.
+   *
+   * Workers forbid I/O, timers and random values at startup. A Construction
+   * that fetches, queries a database or sleeps fails there and runs again
+   * on the first event, so work it did before failing runs twice. Leave
+   * this off when Construction does I/O.
+   *
+   * Effect-native Workers only.
+   *
+   * @default false
+   */
+  prewarm?: boolean;
+  /**
    * Environment variables and native Cloudflare Bindings to bind to
    * the Worker. Accepts:
    *
