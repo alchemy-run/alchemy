@@ -315,6 +315,74 @@ The key is in no environment variable of the host, and never in a sandbox: a mod
 
 An API that takes OAuth2 tokens works the same way: `AWS.BedrockAgentCore.OAuth2CredentialProvider` keeps the client, and `GetResourceOauth2Token` gives the tool a short-lived token for the scopes it names. The service does the exchange, so the host never holds the client secret.
 
+## Push to GitHub from the sandbox
+
+Mention `GitHub.PushRepository` in a process, and the commands of its sessions' sandboxes may clone and push that repository:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
+import { Repo } from "./Repo.ts";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
+
+export const EngineerLive = Engineer.toLayer({ description: "Fix an issue and push a branch." })`
+  Fix the issue with ${AI.Bash} and ${AI.Edit}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+`;
+```
+
+The GitHub token goes to a [gateway](/ai/sandbox-gateway), a Lambda Function beside your host that forwards git's requests to GitHub with the token added. Provide the binding's Layer, then the gateway beneath it:
+
+```typescript title="src/Layers.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as GitHub from "@alchemy.run/github";
+import * as Gateway from "alchemy/Gateway";
+import * as Layer from "effect/Layer";
+import { Harness } from "./Harness.ts";
+import { EngineerLive } from "./Engineer.process.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(Harness),
+  Layer.provideMerge(GitHub.PushRepositoryHttp),
+  Layer.provide(
+    Gateway.only(GitHub.PushRepository).pipe(Layer.provide(AWS.Lambda.SandboxGateway)),
+  ),
+);
+```
+
+`Gateway.only` sends only `GitHub.PushRepository` to the gateway. The model, the sandboxes and your tools keep their bindings on the host. A sandbox's command gets the gateway's URL and a token for that repository that expires after 15 minutes, never the GitHub token.
+
+With Claude Code, the agent runs `git push` on the repository's GitHub URL itself: the harness starts Claude Code with what the process was granted. On Claude Managed Agents and an AgentCore harness, AWS runs the agent's shell and gives it nothing, so push from a tool of yours, which runs `git` in the session's sandbox with the remote the binding gives it:
+
+```typescript title="src/Push.ts"
+import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Repo } from "./Repo.ts";
+
+export class Push extends AI.Tool<Push>()("push", {
+  description: "Push the working directory's commits to a branch.",
+  parameters: Schema.Struct({ branch: Schema.String }),
+  success: Schema.Struct({ output: Schema.String }),
+}) {}
+
+export const PushLive = Push.make(
+  Effect.gen(function* () {
+    const repo = yield* GitHub.PushRepository(Repo);
+    return Effect.fn(function* ({ branch }) {
+      const sandbox = yield* AI.Sandbox;
+      const { url, env } = yield* repo.remote;
+      const { stdout, stderr } = yield* sandbox
+        .exec(["git", "push", url, `HEAD:refs/heads/${branch}`], { env })
+        .pipe(Effect.orDie);
+      return { output: stdout + stderr };
+    });
+  }),
+);
+```
+
 ## Run processes on an AgentCore harness
 
 An AgentCore harness is AWS's own agent loop, in a microVM for each session. Declare one, and `AIAWS.AgentCoreHarness` runs every process on it, each turn with that process's prose, model and tools:
