@@ -1,11 +1,12 @@
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 import { GcpEnvironment } from "../Environment.ts";
+import { IamPolicyNotConverged, withIamPolicyWriter } from "../IamPolicy.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -74,8 +75,13 @@ export interface ProjectAuditConfigLookup {
  *
  * Writes use `updateMask: "auditConfigs,etag"` so IAM role `bindings` are
  * never modified, and merge by `service` so audit configs for other services
- * are left alone. Concurrent writes to the same project are serialized in
- * process and retried on etag conflicts.
+ * are left alone. Writes to one project take turns with the stack's role
+ * grants on it (`GCP.IAM.Member`), are retried on etag conflicts, and finish
+ * once GCP reads the change back.
+ *
+ * An audit config has no ownership marker, so one that already exists for
+ * the service when the stack first deploys is treated as someone else's:
+ * the deploy fails unless you adopt it.
  *
  * ### Enabling Data Access audit logs
  * **Example:** Log all Data Access operations on Cloud Storage
@@ -88,6 +94,15 @@ export interface ProjectAuditConfigLookup {
  *     { logType: "DATA_WRITE" },
  *   ],
  * });
+ * ```
+ *
+ * ### Taking over an existing audit config
+ * **Example:** Manage an audit config set up outside Alchemy
+ * ```typescript
+ * yield* GCP.IAM.ProjectAuditConfig("StorageAudit", {
+ *   service: "storage.googleapis.com",
+ *   auditLogConfigs: [{ logType: "DATA_READ" }, { logType: "DATA_WRITE" }],
+ * }).pipe(adopt(true));
  * ```
  *
  * ### Looking up an existing audit config
@@ -160,40 +175,20 @@ const fromApiAuditConfig = (
   return normalizeAuditLogConfigs(parsed);
 };
 
-const projectWriters = new Map<string, Semaphore.Semaphore>();
-
-const projectWriter = (project: string) => {
-  const key = projectIdOf(project);
-  let writer = projectWriters.get(key);
-  if (writer === undefined) {
-    writer = Semaphore.makeUnsafe(1);
-    projectWriters.set(key, writer);
-  }
-  return writer;
-};
-
 const getProjectPolicy = (project: string) =>
   resourcemanager.getIamPolicyProjects({
     resource: projectResource(project),
     options: { requestedPolicyVersion: 3 },
   });
 
-const retryOnConflict = <A, E extends { readonly _tag: string }, R>(
-  effect: Effect.Effect<A, E, R>,
-) =>
-  effect.pipe(
-    Effect.retry({
-      while: (error) => error._tag === "Conflict",
-      times: 6,
-      schedule: Schedule.exponential("1 second"),
-    }),
-  );
+/** The normalized log configs `policy` holds for `service`, if it has an entry. */
+const serviceConfigOf = (policy: resourcemanager.Policy, service: string) =>
+  fromApiAuditConfig((policy.auditConfigs ?? []).find((entry) => entry.service === service));
 
 const readServiceConfig = (project: string, service: string) =>
   getProjectPolicy(project).pipe(
     Effect.map((policy) => {
-      const entry = (policy.auditConfigs ?? []).find((item) => item.service === service);
-      const auditLogConfigs = fromApiAuditConfig(entry);
+      const auditLogConfigs = serviceConfigOf(policy, service);
       if (auditLogConfigs === undefined || auditLogConfigs.length === 0) return undefined;
       return {
         project: projectIdOf(project),
@@ -203,6 +198,57 @@ const readServiceConfig = (project: string, service: string) =>
     }),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
+
+/**
+ * Make the project's audit config for `service` hold exactly `desired`
+ * (none: remove the entry). Only `auditConfigs` is written, under the
+ * policy's etag, in turn with this process's role grants on the project;
+ * a write from elsewhere surfaces as `Conflict` and is re-read. Returns once
+ * GCP reads the change back.
+ */
+const writeServiceConfig = (
+  project: string,
+  service: string,
+  desired: readonly AuditLogConfig[],
+) => {
+  const target = desired.length > 0 ? normalizeAuditLogConfigs(desired) : undefined;
+  const matches = (policy: resourcemanager.Policy) =>
+    JSON.stringify(serviceConfigOf(policy, service)) === JSON.stringify(target);
+  const write = Effect.gen(function* () {
+    const policy = yield* getProjectPolicy(project);
+    if (matches(policy)) return;
+    const next = (policy.auditConfigs ?? []).filter((entry) => entry.service !== service);
+    if (target !== undefined) next.push(toApiAuditConfig(service, target));
+    next.sort((left, right) => (left.service ?? "").localeCompare(right.service ?? ""));
+    yield* resourcemanager.setIamPolicyProjects({
+      resource: projectResource(project),
+      policy: { ...policy, auditConfigs: next },
+      updateMask: "auditConfigs,etag",
+    });
+  }).pipe(
+    Effect.retry({
+      while: (error) => error._tag === "Conflict",
+      times: 6,
+      schedule: Schedule.exponential("1 second"),
+    }),
+    withIamPolicyWriter("project", project),
+  );
+  const confirmed = getProjectPolicy(project).pipe(
+    Effect.flatMap((policy) =>
+      matches(policy)
+        ? Effect.void
+        : Effect.fail(new IamPolicyNotConverged({ resourceName: projectResource(project) })),
+    ),
+  );
+  return write.pipe(
+    Effect.andThen(confirmed),
+    Effect.retry({
+      while: (error) => error._tag === "GCP.IamPolicyNotConverged",
+      times: 10,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+};
 
 export const ProjectAuditConfigProvider = () =>
   Provider.succeed(ProjectAuditConfig, {
@@ -240,65 +286,26 @@ export const ProjectAuditConfigProvider = () =>
       const service = output?.service ?? olds?.service;
       if (service === undefined) return undefined;
       const project = projectIdOf(output?.project ?? olds?.project ?? env.project);
-      return yield* readServiceConfig(project, service);
+      const attrs = yield* readServiceConfig(project, service);
+      // An audit config carries no ownership marker: one that exists before
+      // this stack ever wrote it belongs to someone else.
+      return attrs === undefined || output !== undefined ? attrs : Unowned(attrs);
     }),
 
     reconcile: Effect.fn(function* ({ news }) {
       const env = yield* GcpEnvironment.current;
       const project = projectIdOf(news.project ?? env.project);
-      const normalized = normalizeAuditLogConfigs(news.auditLogConfigs);
-      const writer = projectWriter(project);
-
-      yield* writer.withPermit(
-        retryOnConflict(
-          Effect.gen(function* () {
-            const policy = yield* getProjectPolicy(project);
-            const existing = policy.auditConfigs ?? [];
-            const current = fromApiAuditConfig(
-              existing.find((entry) => entry.service === news.service),
-            );
-            if (current !== undefined && JSON.stringify(current) === JSON.stringify(normalized)) {
-              return;
-            }
-            const preserved = existing.filter((entry) => entry.service !== news.service);
-            const next =
-              normalized.length > 0
-                ? [...preserved, toApiAuditConfig(news.service, normalized)]
-                : preserved;
-            next.sort((left, right) => (left.service ?? "").localeCompare(right.service ?? ""));
-            yield* resourcemanager.setIamPolicyProjects({
-              resource: projectResource(project),
-              policy: { ...policy, auditConfigs: next },
-              updateMask: "auditConfigs,etag",
-            });
-          }),
-        ),
-      );
-
+      yield* writeServiceConfig(project, news.service, news.auditLogConfigs);
       return {
         project,
         service: news.service,
-        auditLogConfigs: normalized,
+        auditLogConfigs: normalizeAuditLogConfigs(news.auditLogConfigs),
       };
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      const project = projectIdOf(output.project);
-      const writer = projectWriter(project);
-      yield* writer.withPermit(
-        retryOnConflict(
-          Effect.gen(function* () {
-            const policy = yield* getProjectPolicy(project);
-            const existing = policy.auditConfigs ?? [];
-            const next = existing.filter((entry) => entry.service !== output.service);
-            if (next.length === existing.length) return;
-            yield* resourcemanager.setIamPolicyProjects({
-              resource: projectResource(project),
-              policy: { ...policy, auditConfigs: next },
-              updateMask: "auditConfigs,etag",
-            });
-          }),
-        ).pipe(Effect.catchTag("NotFound", () => Effect.void)),
+      yield* writeServiceConfig(projectIdOf(output.project), output.service, []).pipe(
+        Effect.catchTag("NotFound", () => Effect.void),
       );
     }),
   });

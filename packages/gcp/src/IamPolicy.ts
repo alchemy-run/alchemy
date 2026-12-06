@@ -457,6 +457,17 @@ const policyWriter = (kind: GcpIamResourceKind, name: string) => {
 };
 
 /**
+ * Run `effect` as this process's only writer of one resource's IAM policy,
+ * in turn with every role grant {@link updateIamMembership} makes on it.
+ * For writers of other parts of the policy, such as a project's audit
+ * configs.
+ */
+export const withIamPolicyWriter =
+  (kind: GcpIamResourceKind, name: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    policyWriter(kind, targetName(kind, name)).withPermit(effect);
+
+/**
  * Read-modify-write one resource's IAM policy under its etag. Writes to one
  * policy from this process run one at a time; a write from elsewhere still
  * surfaces as a concurrent-write `Conflict` (Cloud Storage:
