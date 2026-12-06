@@ -392,6 +392,68 @@ const SECTIONS: Section[] = [
     pages: { directory: "gcp/networking" },
   },
   {
+    heading: "Azure",
+    intro:
+      "Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosmos DB, Service Bus, Key Vault, Front Door websites. Bindings assign least-privilege RBAC roles to the host's managed identity.",
+    pages: {
+      slugs: [
+        "azure/index",
+        "azure/what-is-azure",
+        "azure/setup",
+        "azure/subscriptions-and-resource-groups",
+        "azure/local-development",
+      ],
+    },
+  },
+  {
+    heading: "Azure — Tutorial",
+    pages: { directory: "azure/tutorial" },
+  },
+  {
+    heading: "Azure — Compute",
+    pages: { directory: "azure/compute" },
+  },
+  {
+    heading: "Azure — Frontend",
+    pages: { directory: "azure/frontend" },
+  },
+  {
+    heading: "Azure — Storage & databases",
+    pages: { directory: "azure/data" },
+  },
+  {
+    heading: "Azure — AI",
+    pages: { directory: "azure/ai" },
+  },
+  {
+    heading: "Azure — Messaging & events",
+    pages: { directory: "azure/messaging" },
+  },
+  {
+    heading: "Azure — APIs & realtime",
+    pages: { directory: "azure/apis" },
+  },
+  {
+    heading: "Azure — Email & SMS",
+    pages: { directory: "azure/email" },
+  },
+  {
+    heading: "Azure — Accounts & access",
+    pages: { directory: "azure/security" },
+  },
+  {
+    heading: "Azure — Observability",
+    pages: { directory: "azure/observability" },
+  },
+  {
+    heading: "Azure — Networking & edge",
+    pages: { directory: "azure/networking" },
+  },
+  {
+    heading: "Azure — Analytics",
+    pages: { directory: "azure/analytics" },
+  },
+  {
     heading: "Fly — start here",
     intro:
       "The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the proxy, private networking, Volumes, managed data and how Alchemy models each), setup (org, API token, profile), and networking.",
@@ -711,10 +773,12 @@ const SECTIONS: Section[] = [
         "ai/tutorial/part-3",
         "ai/tutorial/part-4",
         "ai/tutorial/part-5",
+        "ai/tutorial/part-6",
         "ai/processes",
         "ai/process-graphs",
         "ai/models",
         "ai/tools",
+        "ai/delegation",
         "ai/coding-tools",
         "ai/mcp-servers",
         "ai/code-mode",
@@ -727,7 +791,13 @@ const SECTIONS: Section[] = [
         "ai/rivet",
         "ai/effect-cluster",
         "ai/in-memory",
-        "ai/sandbox-platforms",
+        "ai/boat",
+        "ai/e2b",
+        "ai/daytona",
+        "ai/modal",
+        "ai/archil",
+        "ai/cloudflare-containers",
+        "ai/sandbox-gateway",
         "ai/custom-sandboxes",
         "ai/domain",
         "ai/front-end",
@@ -829,6 +899,7 @@ const SECTIONS: Section[] = [
         "cluster/kubernetes",
         "cluster/fly",
         "cluster/hetzner",
+        "cluster/railway",
         "cluster/cloudflare",
       ],
     },
@@ -1165,8 +1236,9 @@ const SECTIONS: Section[] = [
         "domain/http-api",
         "domain/cli",
         "domain/mcp",
-        "domain/foldkit",
+        "domain/frontends",
         "domain/effect-ui",
+        "domain/foldkit",
         "domain/optimistic-updates",
         "domain/local-first",
         "domain/sessions",

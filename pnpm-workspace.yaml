@@ -50,7 +50,7 @@ packages:
   - packages/frontend-frameworks/src/nextjs/wrangler-stub
 
 catalog:
-  "@1password/sdk": "0.5.0"
+  "@1password/sdk": "0.6.0"
   "@alchemy.run/sigil": "0.1.0-alpha.5"
   "@astrojs/check": "0.9.10"
   "@astrojs/internal-helpers": "0.13.0"
@@ -236,6 +236,7 @@ catalog:
   tinyglobby: "^0.2.17"
   svelte: "^5.57.3"
   tailwindcss: "^4.1.18"
+  tedious: "^20.4.3"
   takumi-js: "^2.15.1"
   termcut: "1.4.4"
   toucan-js: "4.1.1"
@@ -274,7 +275,7 @@ catalogs:
   # SvelteKit requires the TypeScript JavaScript compiler API.
   typescript-classic:
     typescript: "6.0.3"
-  # Type-only peer of @alchemy.run/cloudflare; types are additive, so any 5.x works.
+  # Type-only peer of @alchemy.run/cloudflare and @alchemy.run/better-auth; types are additive, so any 5.x works.
   cloudflare-peer:
     "@cloudflare/workers-types": "^5.0.0"
   # Compatibility ranges used by published optional peer dependencies.

@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/sql",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Postgres and MySQL clients, SQL migrations, and the Postgres state store for Alchemy.",
   "keywords": [
     "alchemy",
@@ -63,6 +63,7 @@
     "effect": "catalog:",
     "mysql2": "catalog:",
     "pg": "catalog:",
+    "tedious": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {
@@ -73,7 +74,8 @@
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "mysql2": "catalog:",
-    "pg": "catalog:"
+    "pg": "catalog:",
+    "tedious": "catalog:"
   },
   "peerDependenciesMeta": {
     "@effect/sql-libsql": {
@@ -92,6 +94,9 @@
       "optional": true
     },
     "pg": {
+      "optional": true
+    },
+    "tedious": {
       "optional": true
     }
   }

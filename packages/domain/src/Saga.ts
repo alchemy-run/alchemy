@@ -12,6 +12,7 @@ import type * as Scope from "effect/Scope";
 import { type DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { targetId } from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
+import * as Implemented from "./Implemented.ts";
 import type * as Rejection from "./Rejection.ts";
 import * as Telemetry from "./Telemetry.ts";
 import { memo, type Thunk } from "./Thunk.ts";
@@ -319,7 +320,11 @@ export const make = <
           }),
         ),
       );
-      return Layer.merge(register, Layer.succeed(Implementation, true as const));
+      return Implemented.at(
+        "Saga",
+        name,
+        Layer.merge(register, Layer.succeed(Implementation, true as const)),
+      );
     }
   } as unknown as SagaClass<Name, K, I, R, Rejects>;
 };

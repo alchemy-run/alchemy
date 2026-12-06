@@ -7,6 +7,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { call, seedAccounts, seedOne, serving } from "./bench.ts";
+import LongRunV0 from "./fixtures/long-run/v0.ts";
+import LongRunV1 from "./fixtures/long-run/v1.ts";
 import MoveV0 from "./fixtures/move/v0.ts";
 import MoveV1 from "./fixtures/move/v1.ts";
 import { depositsOf, writer } from "./move.ts";
@@ -22,6 +24,97 @@ const SMALL = 5;
 const sum = (from: number, to: number) => ((from + to) * (to - from + 1)) / 2;
 const json = <A>(url: string, path: string) =>
   call(url, "GET", path).pipe(Effect.map((body) => JSON.parse(body) as A));
+
+/**
+ * A fresh `alchemy dev` at version 1 never hosted the version 0 classes, so it
+ * leaves them out, as a deploy does: nothing moves out of an empty old object.
+ */
+test.provider(
+  "dev: a fresh version 1 Worker binds no retiring version 0 class",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { worker } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return { worker: yield* MoveV1 };
+        }),
+      );
+      const url = worker.url!.replace(/\/+$/, "");
+      yield* serving(url, "v1");
+      yield* seedOne(url, "fresh", SMALL);
+      const view = yield* depositsOf(url, "fresh").pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("1 second"),
+          until: (view) => view?.count === SMALL,
+          times: 60,
+        }),
+      );
+      expect(view).toMatchObject({ count: SMALL, total: sum(1, SMALL) });
+      expect(Object.keys(worker.durableObjectNamespaces)).toEqual(["Ledger.Domain"]);
+      yield* stack.destroy();
+    }),
+  { timeout: 300_000, tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"] },
+);
+
+/**
+ * A saga's run is one alarm callback on its old object, and can outlast the
+ * 20s a seal waits for work under way. The old object keeps serving until the
+ * run ends, then the run's object moves: no call is refused and no move fails.
+ */
+test.provider(
+  "dev: a saga run longer than a seal waits moves once it ends, serving throughout",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { worker } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return { worker: yield* LongRunV0 };
+        }),
+      );
+      const url = worker.url!.replace(/\/+$/, "");
+      yield* serving(url, "v0");
+      yield* call(url, "POST", "/run/long/40");
+      yield* Effect.sleep("2 seconds");
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return { worker: yield* LongRunV1 };
+        }),
+      );
+      yield* serving(url, "v1");
+
+      // Read the run's status every second until it completes: every read is answered.
+      const refused: Array<string> = [];
+      const status = yield* Effect.result(call(url, "GET", "/run/long")).pipe(
+        Effect.map((result) => {
+          if (result._tag === "Success") return JSON.parse(result.success) as { _tag: string };
+          refused.push(JSON.stringify(result.failure).slice(0, 300));
+          return { _tag: "Refused" };
+        }),
+        Effect.repeat({
+          schedule: Schedule.spaced("1 second"),
+          until: (status) => status._tag === "Completed",
+          times: 120,
+        }),
+      );
+      expect(refused).toEqual([]);
+      expect(status._tag).toBe("Completed");
+      expect(JSON.parse(yield* call(url, "GET", "/account/long"))).toMatchObject({
+        owner: "long-run",
+      });
+      const move = yield* json<{ phase: string; lastError?: string }>(url, "/move/long").pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("1 second"),
+          until: (move) => move.phase === "owned",
+          times: 30,
+        }),
+      );
+      expect(move.phase).toBe("owned");
+      // No step of the move failed: it never sealed while the run was under way.
+      expect(move.lastError).toBeUndefined();
+      yield* stack.destroy();
+    }),
+  { timeout: 300_000, tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"] },
+);
 
 /**
  * The move under `alchemy dev`: every key moves on its first call (no deploy

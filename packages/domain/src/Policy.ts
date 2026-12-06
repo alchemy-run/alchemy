@@ -7,6 +7,7 @@ import type * as Schedule from "effect/Schedule";
 import type * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import type * as Event from "./Event.ts";
+import * as Implemented from "./Implemented.ts";
 import type * as Key from "./Key.ts";
 import { memo, type Thunk } from "./Thunk.ts";
 import type * as View from "./View.ts";
@@ -228,21 +229,25 @@ export const make = <
       options: Options = {},
     ): Layer.Layer<Identifier<Self>, E, R> {
       const retry = options.retry;
-      return Layer.effect(
-        this as unknown as Context.Key<Identifier<Self>, Handler<TriggerOf<Self>>>,
-        // Built as a term of its own: what the policy binds is recorded under it.
-        retry
-          ? Effect.map(
-              framed("Policy", name, { hosted: false })(build),
-              (handle): Handler<TriggerOf<Self>> =>
-                (trigger) =>
-                  handle(trigger).pipe(
-                    Effect.catchDefect((defect) => Effect.fail(defect)),
-                    Effect.retry(retry),
-                    Effect.orDie,
-                  ),
-            )
-          : framed("Policy", name, { hosted: false })(build),
+      return Implemented.at(
+        "Policy",
+        name,
+        Layer.effect(
+          this as unknown as Context.Key<Identifier<Self>, Handler<TriggerOf<Self>>>,
+          // Built as a term of its own: what the policy binds is recorded under it.
+          retry
+            ? Effect.map(
+                framed("Policy", name, { hosted: false })(build),
+                (handle): Handler<TriggerOf<Self>> =>
+                  (trigger) =>
+                    handle(trigger).pipe(
+                      Effect.catchDefect((defect) => Effect.fail(defect)),
+                      Effect.retry(retry),
+                      Effect.orDie,
+                    ),
+              )
+            : framed("Policy", name, { hosted: false })(build),
+        ),
       );
     }
   } as unknown as PolicyClass<
