@@ -1,0 +1,22 @@
+{
+  "name": "depot-github-actions",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy",
+    "test": "alchemy-test --timeout 90000"
+  },
+  "dependencies": {
+    "@alchemy.run/depot": "workspace:*",
+    "@alchemy.run/github": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@alchemy.run/test": "workspace:*",
+    "@distilled.cloud/depot": "workspace:*",
+    "@distilled.cloud/github": "workspace:*"
+  }
+}

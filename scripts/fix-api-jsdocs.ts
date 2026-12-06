@@ -28,6 +28,7 @@ const packages = [
   "convex",
   "e2b",
   "daytona",
+  "depot",
   "archil",
   "boat",
   "modal",

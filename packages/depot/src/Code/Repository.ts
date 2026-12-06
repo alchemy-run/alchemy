@@ -1,0 +1,138 @@
+import * as Api from "@distilled.cloud/depot/code";
+import { Unowned } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { physicalName, requireResource, waitForReady } from "../internal.ts";
+import type { Providers } from "../Providers.ts";
+
+export type RepositoryProps =
+  | {
+      /** Name of the standalone repository. Defaults to a generated name. */
+      name?: string;
+      /** Initial default branch. */
+      defaultBranch?: string;
+      github?: never;
+    }
+  | {
+      /** GitHub repository to mirror, in owner/repository form. */
+      github: string;
+      name?: never;
+      defaultBranch?: never;
+    };
+
+export type RepositoryLookup = { repositoryId: string } | { name: string };
+
+export type Repository = Resource<
+  "Depot.Code.Repository",
+  RepositoryProps,
+  Api.Repository,
+  never,
+  Providers,
+  RepositoryLookup
+>;
+
+/**
+ * A standalone Depot Code repository or a mirror of a repository on GitHub.
+ * Changes to the repository source, name, or initial branch replace the repository.
+ *
+ * ### Creating a standalone repository
+ * **Example:** Start a repository on main
+ * ```typescript
+ * const repository = yield* Depot.Code.Repository("App", { defaultBranch: "main" });
+ * ```
+ *
+ * ### Mirroring GitHub
+ * **Example:** Mirror a repository connected to Depot
+ * ```typescript
+ * const repository = yield* Depot.Code.Repository("Mirror", { github: "owner/app" });
+ * ```
+ *
+ * @resource
+ * @product Code
+ */
+export const Repository = Resource<Repository>("Depot.Code.Repository");
+
+export const RepositoryProvider = () =>
+  Provider.effect(
+    Repository,
+    Effect.gen(function* () {
+      const get = yield* Api.getRepository;
+      const create = yield* Api.createRepository;
+      const remove = yield* Api.deleteRepository;
+      const find = (key: RepositoryLookup) =>
+        get(key).pipe(
+          Effect.map(({ repository }) => repository),
+          Effect.catchTag("DepotNotFound", () => Effect.undefined),
+        );
+      const findByProps = Effect.fn(function* (id: string, props?: RepositoryProps) {
+        if (props?.github) {
+          const upstream = props.github.toLowerCase();
+          return yield* Api.listRepositories.items({}).pipe(
+            Stream.filter((repository) => repository.github?.repository.toLowerCase() === upstream),
+            Stream.runHead,
+            Effect.map(Option.getOrUndefined),
+          );
+        }
+        const name = props?.name ?? (yield* physicalName(id));
+        return yield* find({ name });
+      });
+      const removeById = (repositoryId: string) =>
+        remove({ repositoryId }).pipe(Effect.catchTag("DepotNotFound", () => Effect.void));
+      const ready = (repository: Api.Repository) =>
+        !repository.github || repository.github.state === "STATE_READY"
+          ? Effect.succeed(repository)
+          : waitForReady(
+              find({ repositoryId: repository.repositoryId }),
+              repository.repositoryId,
+              (current) => current.github?.state,
+              (current) => current.github?.state === "STATE_READY",
+              (current) => current.github?.state === "STATE_FAILED",
+            );
+
+      return {
+        stables: ["repositoryId"],
+        list: () => Api.listRepositories.items({}).pipe(Stream.runCollect),
+        lookup: find,
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (
+            isResolved(news) &&
+            olds &&
+            (news.github?.toLowerCase() !== olds.github?.toLowerCase() ||
+              news.name !== olds.name ||
+              (news.defaultBranch ?? "main") !== (olds.defaultBranch ?? "main"))
+          )
+            return { action: "replace" } as const;
+        }),
+        read: Effect.fn(function* ({ id, olds, output, previous }) {
+          if (output) return yield* find({ repositoryId: output.repositoryId });
+          const repository = yield* findByProps(id, olds);
+          return repository &&
+            (olds?.github || olds?.name) &&
+            repository.repositoryId !== previous?.repositoryId
+            ? Unowned(repository)
+            : repository;
+        }),
+        reconcile: Effect.fn(function* ({ id, news, output }) {
+          const current = output && (yield* find({ repositoryId: output.repositoryId }));
+          if (current) return yield* ready(current);
+          const response = news.github
+            ? yield* create({ github: { repository: news.github } })
+            : yield* create({
+                standalone: {
+                  name: news.name ?? (yield* physicalName(id)),
+                  defaultBranch: news.defaultBranch ?? "main",
+                },
+              });
+          const repository = yield* requireResource(response.repository, "CreateRepository");
+          return yield* ready(repository).pipe(
+            Effect.tapError(() => removeById(repository.repositoryId)),
+          );
+        }),
+        delete: ({ output }) => removeById(output.repositoryId),
+      };
+    }),
+  );

@@ -1,0 +1,52 @@
+---
+title: Depot
+description: Manage Depot build projects, CI configuration, Code repositories, registry policy, network policy, and ephemeral sandboxes with Alchemy.
+---
+
+Use Depot build projects to share remote builders and caches. A build trust policy gives an exact GitHub, GitLab, CircleCI, or Buildkite identity access to its project.
+
+| Product | Alchemy and SDK support |
+| --- | --- |
+| Container Builds | Projects, CI trust policies, project tokens, and a build listing binding. |
+| Depot CI | Scoped variable and secret variants. Bindings dispatch workflows and inspect runs. The SDK exposes jobs, artifacts, and test results. |
+| GitHub Actions runners | Generate an installation link, look up an approved runner connection, and bind to job details. The SDK exposes runner analytics. |
+| Depot Code | Standalone repositories, GitHub mirrors, rulesets, and a Git blob binding. The SDK also exposes commits, branches, checks, reviews, and merge requests. |
+| Registry | Repositories, upstream connections, image retention policies, repository-scoped access tokens, and an image listing binding. |
+| Cache | Signed-download binding and a typed SDK for cache operations. Configure a build project's cache retention and capacity on the project. |
+| Network Policies | Versioned egress profiles and workload assignments. The SDK also exposes network activity. |
+| Sandboxes | Ephemeral sandbox instances and bindings for commands, file reads, and live logs. |
+| Review Agents and Managed Agents | Bindings for review configuration and session streams. The SDK also exposes review runs and session management. |
+
+## Building from GitHub Actions
+
+```typescript
+const project = yield* Depot.Build.Project("Images", {});
+yield* Depot.Build.TrustPolicy("BuildFromGitHub", {
+  projectId: project.projectId,
+  source: { provider: "github", owner: "my-org", repository: "api" },
+});
+```
+
+Grant the build job `id-token: write` and pass the project ID to `depot/build-push-action`. The GitHub Actions example writes the project ID through `GitHub.Variable`, so the workflow can read it from `vars.DEPOT_PROJECT_ID`.
+
+## Runtime credentials
+
+Supply a Depot credentials layer to each HTTP binding from the host's secret store. Use a project token for a build client where the API supports it. For image pulls, create a registry access token scoped to the target repository. Use an organization token for automated access to Depot CI and the GitHub Actions API. See [Depot CLI authentication](https://depot.dev/docs/cli/authentication) and the [GitHub Actions API](https://depot.dev/docs/api/github-actions-api).
+
+## APIs that require additional setup
+
+- Depot Packages documents repository management through its dashboard and package data through package-manager protocols. The Depot SDK currently has no Packages management operations.
+- Creating a GitHub App installation requires a GitHub owner to approve it. The Depot runner link helper starts that flow.
+- Registry access-token creation requires Depot to enable it for the organization API. [Depot Registry CLI reference](https://depot.dev/docs/cli/reference/registry#depot-registry-token-create)
+- Review-agent deletion is documented in the dashboard. Review agents have SDK methods for configuration and inspection.
+
+## Out of scope
+
+- Billing and credit accounting are available through the Distilled SDK.
+
+## Current limitations
+
+- The SDK supports server streams. Methods that stream requests, such as sandbox file writes, still require another client.
+- Alchemy runtime hosts and event sources are pending. Depot CI exposes repository workflows through its API.
+
+Start with [setup](/depot/setup). See the [Depot API overview](https://depot.dev/docs/api/overview) for endpoints and token scope.
