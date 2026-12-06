@@ -113,9 +113,15 @@ export type BackupSettings = {
 export type InsightsConfig = {
   /** Enable Query Insights. */
   queryInsightsEnabled?: boolean;
-  /** Number of query execution plans captured per minute (default 5). */
+  /**
+   * Number of query execution plans captured per minute (0–20).
+   * @default 5
+   */
   queryPlansPerMinute?: number;
-  /** Maximum query length stored in bytes (256–4500, default 1024). */
+  /**
+   * Maximum query length stored, in bytes (256–4500).
+   * @default 1024
+   */
   queryStringLength?: number;
   /** Record application tags from queries. */
   recordApplicationTags?: boolean;
@@ -124,11 +130,18 @@ export type InsightsConfig = {
 };
 
 export type MaintenanceWindow = {
-  /** Day of week in UTC: `1` (Monday) to `7` (Sunday), or `0` to let Google choose. */
+  /**
+   * Day of week in UTC: `1` (Monday) to `7` (Sunday), or `0` to let
+   * Google choose.
+   * @default 0
+   */
   day?: number;
   /** Hour of day in UTC (`0`–`23`). */
   hour?: number;
-  /** Maintenance release track (`canary`, `stable`, or `week5`). */
+  /**
+   * Maintenance release track (`canary`, `stable`, or `week5`).
+   * @default "stable"
+   */
   updateTrack?: sqladmin.MaintenanceWindowUpdateTrackEnum | (string & {});
 };
 
@@ -455,6 +468,39 @@ export interface InstanceLookup {
  *     startTime: "03:00",
  *   },
  *   storageAutoResize: true,
+ * });
+ * ```
+ *
+ * **Example:** Backups stored in the EU, kept after the instance is deleted
+ * ```typescript
+ * const db = yield* GCP.SQL.Instance("AppDb", {
+ *   databaseVersion: "POSTGRES_17",
+ *   backup: { enabled: true, location: "eu", retainedBackups: 7 },
+ *   retainBackupsOnDelete: true,
+ *   finalBackupConfig: { enabled: true, retentionDays: 30 },
+ * });
+ * ```
+ *
+ * ### Maintenance, Query Insights, and Password Policy
+ * Each setting is managed only when set; fields left out of a struct keep
+ * the values the instance already has.
+ *
+ * **Example:** Sunday-night maintenance, Query Insights, and a password policy
+ * ```typescript
+ * const db = yield* GCP.SQL.Instance("AppDb", {
+ *   databaseVersion: "POSTGRES_17",
+ *   maintenanceWindow: { day: 7, hour: 2, updateTrack: "stable" },
+ *   insightsConfig: {
+ *     queryInsightsEnabled: true,
+ *     queryPlansPerMinute: 5,
+ *     queryStringLength: 1024,
+ *   },
+ *   passwordValidationPolicy: {
+ *     enablePasswordPolicy: true,
+ *     minLength: 16,
+ *     complexity: "COMPLEXITY_DEFAULT",
+ *     disallowUsernameSubstring: true,
+ *   },
  * });
  * ```
  *
