@@ -134,22 +134,26 @@ test.provider(
 );
 
 test.provider(
-  "updating labels does not roll a new revision when template uses omitted protobuf defaults",
+  "a redeploy does not patch a template that uses omitted protobuf defaults",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deployStep = (step: string) =>
+      // Cloud Run omits `false` / `0` from its responses, and returns object
+      // keys in its own order. Reordering `env` reaches reconcile without
+      // changing anything Cloud Run sees, so no PATCH should be sent.
+      const deploy = (env: { name: string; value: string }[]) =>
         stack.deploy(
           Effect.gen(function* () {
             return yield* GCP.Run.Service("Defaults", {
               location: "us-central1",
-              labels: { step },
               template: {
                 scaling: { minInstanceCount: 0, maxInstanceCount: 2 },
+                volumes: [{ emptyDir: { sizeLimit: "64Mi", medium: "MEMORY" }, name: "scratch" }],
                 containers: [
                   {
                     image: HELLO_IMAGE,
+                    env,
                     resources: {
                       limits: { cpu: "1", memory: "512Mi" },
                       cpuIdle: false,
@@ -162,13 +166,19 @@ test.provider(
           }),
         );
 
-      const created = yield* deployStep("one");
+      const created = yield* deploy([
+        { name: "A", value: "1" },
+        { name: "B", value: "2" },
+      ]);
       const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
-      expect(first.latestCreatedRevision).toEqual(expect.any(String));
+      expect(first.generation).toEqual(expect.any(String));
 
-      yield* deployStep("two");
+      yield* deploy([
+        { name: "B", value: "2" },
+        { name: "A", value: "1" },
+      ]);
       const second = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
-      expect(second.labels?.step).toEqual("two");
+      expect(second.generation).toEqual(first.generation);
       expect(second.latestCreatedRevision).toEqual(first.latestCreatedRevision);
 
       yield* stack.destroy();

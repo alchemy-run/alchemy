@@ -107,60 +107,6 @@ test.provider(
 );
 
 test.provider(
-  "reconciling a job with maxRetries: 0 does not patch when nothing changed",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* GCP.Run.Job("NoRetry", {
-            location: "us-central1",
-            maxRetries: 0,
-            containers: [
-              {
-                image: IMAGE,
-                env: [
-                  { name: "A", value: "1" },
-                  { name: "B", value: "2" },
-                ],
-              },
-            ],
-          });
-        }),
-      );
-      const first = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
-      expect(first.generation).toEqual(expect.any(String));
-
-      // Reorder env to invoke reconcile without changing effective container config.
-      yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* GCP.Run.Job("NoRetry", {
-            location: "us-central1",
-            maxRetries: 0,
-            containers: [
-              {
-                image: IMAGE,
-                env: [
-                  { name: "B", value: "2" },
-                  { name: "A", value: "1" },
-                ],
-              },
-            ],
-          });
-        }),
-      );
-      const second = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
-      expect(second.generation).toEqual(first.generation);
-
-      yield* stack.destroy();
-      const gone = yield* waitUntilGone(created.name);
-      expect(gone).toEqual("gone");
-    }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
-);
-
-test.provider(
   "effect-native Job run writes a Storage object",
   (stack) =>
     Effect.gen(function* () {

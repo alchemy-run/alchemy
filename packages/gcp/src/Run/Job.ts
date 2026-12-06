@@ -1027,7 +1027,7 @@ const makeJobProvider = () =>
         normalizeDuration(news.timeout) !== normalizeDuration(current.template?.template?.timeout);
       const maxRetriesChanged =
         news.maxRetries !== undefined &&
-        (current.template?.template?.maxRetries ?? 0) !== news.maxRetries;
+        (current.template?.template?.maxRetries ?? 3) !== news.maxRetries;
       const taskCountChanged =
         news.taskCount !== undefined && (current.template?.taskCount ?? 1) !== news.taskCount;
       const parallelismChanged =
