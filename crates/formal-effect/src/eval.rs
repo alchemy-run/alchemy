@@ -1571,6 +1571,16 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Value {
         (Binary::Add, Value::Str(a), Value::Num(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
         (Binary::Add, Value::Num(a), Value::Str(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
         (operator, Value::Num(a), Value::Num(b)) => match operator {
+            Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge if crate::scope::weighing() => {
+                // `<` and `>=` turn just below the number a field is held against.
+                crate::scope::weighed(*a, *b, Some(matches!(operator, Binary::Gt | Binary::Le)));
+                match operator {
+                    Binary::Lt => Value::Bool(a < b),
+                    Binary::Le => Value::Bool(a <= b),
+                    Binary::Gt => Value::Bool(a > b),
+                    _ => Value::Bool(a >= b),
+                }
+            }
             Binary::Add => Value::Num(a + b),
             Binary::Sub => Value::Num(a - b),
             Binary::Mul => Value::Num(a * b),

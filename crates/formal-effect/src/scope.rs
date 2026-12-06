@@ -41,6 +41,9 @@ struct Watched<A> {
     /// What leads to what: an aggregate or a view a reaction read, and what a reaction sent
     /// a command to or started.
     leads: BTreeSet<(A, A)>,
+    /// Each number a field that stands for itself was held against: the field, the number,
+    /// and whether the field turns the answer past it or at it.
+    weighed: BTreeSet<(usize, u64, Option<bool>)>,
 }
 
 impl<A> Default for Watched<A> {
@@ -50,6 +53,7 @@ impl<A> Default for Watched<A> {
             made: BTreeSet::new(),
             compared: BTreeSet::new(),
             leads: BTreeSet::new(),
+            weighed: BTreeSet::new(),
         }
     }
 }
@@ -119,12 +123,46 @@ pub fn compared(left: &Value, right: &Value) {
     if !WATCH.load(Ordering::Relaxed) {
         return;
     }
+    if let (Value::Num(left), Value::Num(right)) = (left, right) {
+        weighed(*left, *right, None);
+    }
     if let (Value::Str(left), Value::Str(right)) = (left, right) {
         if left != right && (marked(left).is_some() || marked(right).is_some()) {
             watched(|held| {
                 held.compared.insert((left.to_string(), right.to_string()));
             });
         }
+    }
+}
+
+/// The number that stands for the first field that is one: a field's is this and its place.
+/// No model writes a number so near it, and one this big is past any limit a handler sets.
+const FIRST: f64 = 900_000_001.0;
+
+/// The field a number stands for, where it is nothing else.
+fn numbered(value: f64) -> Option<usize> {
+    (value.fract() == 0.0 && (FIRST..FIRST + 65_536.0).contains(&value)).then(|| (value - FIRST) as usize)
+}
+
+/// Whether numbers held against each other are being noted.
+pub fn weighing() -> bool {
+    WATCH.load(Ordering::Relaxed)
+}
+
+/// Two numbers were held against each other. `above` says the first turns the answer once
+/// it is past the second, as `>` and `<=` do, and not once it reaches it; nothing where
+/// they were asked to be the same.
+pub fn weighed(left: f64, right: f64, above: Option<bool>) {
+    let found = match (numbered(left), numbered(right)) {
+        (Some(field), None) => Some((field, right, above)),
+        // The field is the second: it turns the answer the other way round.
+        (None, Some(field)) => Some((field, left, above.map(|above| !above))),
+        _ => None,
+    };
+    if let Some((field, against, above)) = found {
+        watched(|held| {
+            held.weighed.insert((field, against.to_bits(), above));
+        });
     }
 }
 
@@ -155,6 +193,9 @@ struct Plan {
     pools: BTreeMap<usize, Vec<String>>,
     /// The numbers the handlers' guards turn on, by the name of the field.
     numbers: BTreeMap<String, Vec<f64>>,
+    /// Each field that is a number, by the name of the field: its place is what stands for it.
+    counted: Vec<String>,
+    counts: BTreeMap<String, usize>,
     /// Every text field stands for itself: nothing is known of the fields yet.
     marking: bool,
     /// What no value could be made for.
@@ -247,9 +288,22 @@ impl Plan {
 
     /// The numbers tried for a field: the least its schema allows, and each side of what a
     /// guard holds a field of its name against.
-    fn numbers(&mut self, shape: &Json, field: &str) -> Vec<Json> {
+    fn numbers(&mut self, shape: &Json, place: &str, field: &str) -> Vec<Json> {
         if let Some(examples) = examples(shape) {
             return examples;
+        }
+        // While nothing is known of the fields each stands for itself: what the code holds
+        // it against is what is worth trying.
+        if self.marking {
+            let at = match self.counts.get(place) {
+                Some(at) => *at,
+                None => {
+                    self.counted.push(field.to_string());
+                    self.counts.insert(place.to_string(), self.counted.len() - 1);
+                    self.counted.len() - 1
+                }
+            };
+            return vec![json!((FIRST as i64) + at as i64)];
         }
         let bound = |key: &str| shape.get(key).and_then(Json::as_f64);
         let (min, max, xmin, xmax) = (bound("min"), bound("max"), bound("xmin"), bound("xmax"));
@@ -310,7 +364,7 @@ impl Plan {
     fn values(&mut self, shape: &Json, place: &str, field: &str, first: bool) -> Vec<Json> {
         match shape.get("k").and_then(Json::as_str).unwrap_or("") {
             "string" => self.texts(shape, place, field, first),
-            "number" => self.numbers(shape, field),
+            "number" => self.numbers(shape, place, field),
             "boolean" => vec![json!(false), json!(true)],
             "null" => vec![Json::Null],
             "literal" => shape.get("value").cloned().into_iter().collect(),
@@ -485,11 +539,11 @@ impl Plan {
                 let place = format!("{system}.{operation}");
                 let answers = AnswersRequest {
                     success: match &shapes.success {
-                        Some(shape) => self.values(shape, &place, operation, true),
+                        Some(shape) => self.values(shape, &place, operation, false),
                         None => Vec::new(),
                     },
                     errors: match &shapes.error {
-                        Some(shape) => self.values(shape, &format!("{place}!"), operation, true),
+                        Some(shape) => self.values(shape, &format!("{place}!"), operation, false),
                         None => Vec::new(),
                     },
                 };
@@ -512,6 +566,25 @@ impl Plan {
 
     /// What a search of fields that each stand for themselves showed of them.
     fn learn(&mut self, seen: &Watched<String>) {
+        for (field, against, above) in &seen.weighed {
+            let Some(name) = self.counted.get(*field) else {
+                continue;
+            };
+            let against = f64::from_bits(*against);
+            // The last a field is on one side at, and the first on the other.
+            let each = match above {
+                Some(true) => vec![against, against + 1.0],
+                Some(false) => vec![against - 1.0, against],
+                None => vec![against],
+            };
+            let held = self.numbers.entry(name.clone()).or_default();
+            for value in each {
+                if numbered(value).is_none() && !held.contains(&value) {
+                    held.push(value);
+                }
+            }
+            held.sort_by(|a, b| a.total_cmp(b));
+        }
         for (left, right) in &seen.compared {
             match (marked(left), marked(right)) {
                 (Some(left), Some(right)) if left < self.leaves.len() && right < self.leaves.len() => {
@@ -798,6 +871,7 @@ fn look(request: &Request) -> Result<Watched<String>, String> {
         addressed: named(seen.addressed),
         made: named(seen.made),
         compared: seen.compared,
+        weighed: seen.weighed,
         leads: seen
             .leads
             .into_iter()

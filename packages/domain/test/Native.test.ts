@@ -1674,3 +1674,38 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
     expect(Native.binary()).toMatch(/crates\/target\/release\/formal-effect$/);
   }),
 );
+
+it.effect(
+  "the values it makes are what the reactions turn on too: what a system answers, and what a policy holds a number against",
+  () =>
+    Effect.gen(function* () {
+      const broken = (report: Native.Report) =>
+        report.rules.filter((rule) => rule.standing === "broken").map((rule) => rule.name);
+      // A ticket's id is the number an external system hands out: it answers with more
+      // than one, and the event delivered again is given another.
+      const tickets = yield* Native.check(Tickets, {
+        source: new URL("./fixtures/Ticket.model.ts", import.meta.url),
+        apis: [TicketsApi],
+        externals: [Numbers],
+      });
+      expect(broken(tickets)).toEqual(["OneTicketPerSeat"]);
+      // A saga's step run again asks again, and is answered with another.
+      const booking = yield* Native.check(Booking, {
+        source: new URL("./fixtures/Booking.model.ts", import.meta.url),
+        apis: [BookingApi],
+        externals: [Numbers],
+      });
+      expect(broken(booking)).toEqual(["OneTicketPerSeat"]);
+      // An order is held where the risk service's score is past what the policy holds it
+      // against, and is big where its total reaches what its handler does: neither number
+      // is in a schema, and both are found by running the code on a number that stands
+      // for the field.
+      const shop = yield* Native.check(Shop, {
+        source: new URL("./fixtures/Shop.model.ts", import.meta.url),
+        apis: [ShopApi],
+        externals: [Risk],
+      });
+      expect(broken(shop)).toEqual(["NoOrderIsBig", "NoOrderIsHeld"]);
+    }),
+  60_000,
+);
