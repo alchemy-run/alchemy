@@ -79,6 +79,35 @@ pub struct Request {
     pub solver: Option<String>,
     /// The program of a checker an engine hands the model to: `warpspec` on the path, left out.
     pub checker: Option<String>,
+    /// The request names no values to try: they are made from the shapes it gives.
+    #[serde(default)]
+    pub derive: bool,
+    /// Search only for what is not known yet: stop once every rule is proved or broken,
+    /// and everything the model says can happen was reached.
+    #[serde(default)]
+    pub open: bool,
+    /// What each request context's schema says it is, whole, by its class's name.
+    #[serde(default, rename = "contextShapes")]
+    pub context_shapes: BTreeMap<String, serde_json::Value>,
+    /// What each operation of each external system answers with, as its schemas say.
+    #[serde(default, rename = "externalShapes")]
+    pub external_shapes: BTreeMap<String, BTreeMap<String, AnswerShapes>>,
+    /// The sagas an operator can start, each under any key.
+    #[serde(default, rename = "startSagas")]
+    pub start_sagas: Vec<String>,
+    /// What no value could be made for: said in the report.
+    #[serde(skip)]
+    pub notes: Vec<String>,
+    /// What a short search saw lead to what, each by name: a reaction, and what it read
+    /// and sent to.
+    #[serde(skip)]
+    pub leads: Option<Vec<(String, String)>>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct AnswerShapes {
+    pub success: Option<serde_json::Value>,
+    pub error: Option<serde_json::Value>,
 }
 
 /// What a schema says a value is, as far as a proof reads it.
@@ -240,6 +269,8 @@ pub struct RewriteRequest {
     /// The values to try for each field of what a run of it is given.
     #[serde(default)]
     pub fields: BTreeMap<String, Vec<serde_json::Value>>,
+    /// What each field's schema says it is, whole: what its values are made from.
+    pub shape: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -253,6 +284,8 @@ pub struct CommandRequest {
     pub fields: BTreeMap<String, Vec<serde_json::Value>>,
     /// What its schema says its input is.
     pub input: Option<Type>,
+    /// What each field's schema says it is, whole: what its values are made from.
+    pub shape: Option<BTreeMap<String, serde_json::Value>>,
     /// The rejections it declares it can be refused with, each by its class's name: none
     /// said where the request does not say.
     pub rejects: Option<Vec<String>>,
@@ -408,6 +441,13 @@ pub struct Model {
     pub rules: Vec<(String, Value)>,
     pub depth: u32,
     pub limit: usize,
+    /// Search only for what is not known yet.
+    pub open: bool,
+    /// What a proof settled, by each rule's place in a report: nothing more is looked for.
+    pub settled: Vec<bool>,
+    /// The aggregates, decisions and sagas that can come to something a rule still open
+    /// reads: a search sends nothing to any other. Everything, left out.
+    pub relevant: Option<Vec<Sym>>,
     pub faults: Faults,
     pub walks: usize,
     pub seed: u64,
@@ -469,6 +509,162 @@ pub struct Report {
     /// Code the engine did not run: what it reports says nothing of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,
+}
+
+impl Model {
+    /// Whether what is sent here can come to something a rule still open reads.
+    pub fn matters(&self, to: Sym) -> bool {
+        self.relevant
+            .as_ref()
+            .is_none_or(|relevant| relevant.contains(&to))
+    }
+
+    /// What can come to something these rules read, each by its place in a report, given
+    /// what a search saw lead to what. `None` where a rule reads something that is not known.
+    ///
+    /// `tight` follows only what writes: a reaction that sends something a command, and
+    /// what it reacts to. Left out, what a reaction reads leads to what it sends too.
+    /// A search that sends less finds no break that is not one: it only finds fewer.
+    pub fn reaching(&self, leads: &[(String, String)], rules: &[usize], tight: bool) -> Option<Vec<Sym>> {
+        let names = &self.program.names;
+        let module = &self.program.module;
+        let reactions: Vec<Sym> = self
+            .policies
+            .iter()
+            .map(|one| one.name)
+            .chain(self.sagas.iter().map(|one| one.name))
+            .collect();
+        // What reads: an aggregate or a view a reaction was seen to read is no write.
+        let reads = |from: Sym, to: Sym| !reactions.contains(&from) && reactions.contains(&to);
+        let mut edges: Vec<(Sym, Sym)> = leads
+            .iter()
+            .filter_map(|(from, to)| Some((names.find(from)?, names.find(to)?)))
+            .filter(|(from, to)| !(tight && reads(*from, *to)))
+            .collect();
+        let all: Vec<Sym> = self.aggregates.iter().map(|one| one.name).collect();
+        for reaction in &reactions {
+            // The code a reaction is built with, and every function of the model it names.
+            let mut code: Vec<&Expr> = module
+                .layers
+                .get(reaction)
+                .into_iter()
+                .chain(
+                    module
+                        .classes
+                        .get(reaction)
+                        .and_then(|one| one.definition.as_ref()),
+                )
+                .collect();
+            if code.is_empty() {
+                // One whose code is not had could send anything a command.
+                edges.extend(all.iter().map(|to| (*reaction, *to)));
+                continue;
+            }
+            let mut taken: Vec<Sym> = Vec::new();
+            let mut at = 0;
+            while at < code.len() {
+                for (name, expr) in &module.consts {
+                    if !taken.contains(name) && crate::prove::mentions(code[at], *name) {
+                        taken.push(*name);
+                        code.push(expr);
+                    }
+                }
+                at += 1;
+            }
+            let named = |name: Sym| code.iter().any(|expr| crate::prove::mentions(expr, name));
+            for aggregate in &self.aggregates {
+                let sends = aggregate.commands.iter().any(|command| named(command.class));
+                if sends || named(aggregate.name) {
+                    edges.push((*reaction, aggregate.name));
+                }
+                if !tight && named(aggregate.name) {
+                    edges.push((aggregate.name, *reaction));
+                }
+            }
+            for rewrite in &self.rewrites {
+                if named(rewrite.name) {
+                    edges.push((*reaction, rewrite.of));
+                }
+            }
+            for decision in &self.decisions {
+                if named(decision.name) || named(decision.command.class) {
+                    edges.push((*reaction, decision.name));
+                }
+            }
+            for saga in &self.sagas {
+                if saga.name != *reaction && named(saga.name) {
+                    edges.push((*reaction, saga.name));
+                }
+            }
+            if !tight {
+                for view in &self.views {
+                    if named(view.name) {
+                        edges.push((view.name, *reaction));
+                    }
+                }
+            }
+        }
+        for policy in &self.policies {
+            edges.push((policy.from, policy.name));
+        }
+        for view in &self.views {
+            edges.extend(view.from.iter().map(|from| (*from, view.name)));
+        }
+        for projection in &self.projections {
+            edges.extend(projection.from.iter().map(|from| (*from, projection.name)));
+        }
+        for decision in &self.decisions {
+            for (_, aggregate) in &decision.reads {
+                edges.push((decision.name, *aggregate));
+                if !tight {
+                    edges.push((*aggregate, decision.name));
+                }
+            }
+        }
+        // What each of the rules reads.
+        let before = self.rules.len() + self.eventually.len() + self.sometimes.len();
+        let open = |at: usize| rules.contains(&at);
+        let mut reached: Vec<Sym> = Vec::new();
+        for (at, (_, rule)) in self
+            .rules
+            .iter()
+            .chain(&self.eventually)
+            .chain(&self.sometimes)
+            .enumerate()
+        {
+            if open(at) {
+                reached.extend(crate::prove::lists_read(rule)?);
+            }
+        }
+        for (at, relation) in self.relations.iter().enumerate() {
+            if open(before + at) {
+                reached.extend(relation.over.iter().map(|(_, aggregate)| *aggregate));
+            }
+        }
+        let mut place = before + self.relations.len();
+        for check in &self.checks {
+            if check.lifted.is_some() || check.helper {
+                continue;
+            }
+            if open(place) {
+                reached.push(check.of);
+            }
+            place += 1;
+        }
+        let mut at = 0;
+        while at < reached.len() {
+            let to = reached[at];
+            for (from, into) in &edges {
+                if *into == to && !reached.contains(from) {
+                    reached.push(*from);
+                }
+            }
+            at += 1;
+        }
+        reached.sort();
+        reached.dedup();
+        Some(reached)
+    }
 }
 
 fn field(program: &Program, obj: &Obj, name: &str) -> Value {
@@ -821,7 +1017,7 @@ impl Model {
         };
         // One whose Layer the engine does not build is left out, and the report says so:
         // what it would have done is not run.
-        let mut unbuilt: Vec<String> = Vec::new();
+        let mut unbuilt: Vec<String> = request.notes.clone();
         let mut handler = |name: &str| match handler(name) {
             Ok(handler) => handler,
             Err(why) => {
@@ -1394,6 +1590,9 @@ impl Model {
             rules,
             depth: request.depth,
             limit: request.limit,
+            open: request.open,
+            settled: Vec::new(),
+            relevant: None,
         })
     }
 }

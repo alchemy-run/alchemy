@@ -10,7 +10,9 @@ mod lower;
 mod model;
 mod prove;
 mod reads;
+mod scope;
 
+use ir::Sym;
 use std::io::Read;
 
 // A search makes and drops small values by the million, on every core at once.
@@ -30,50 +32,133 @@ fn main() {
         Ok(engine) => engine,
         Err(error) => fail(&error),
     };
-    let model = match model::Model::load(&request) {
+    let began = std::time::Instant::now();
+    let said = std::env::var_os("FORMAL_EFFECT_SCOPE").is_some();
+    let lap = |what: &str| {
+        if said {
+            eprintln!("; {what} at {:?}", began.elapsed());
+        }
+    };
+    let mut request = request;
+    if request.derive {
+        if let Err(error) = scope::derive(&mut request) {
+            fail(&error);
+        }
+    }
+    lap("values made");
+    let mut model = match model::Model::load(&request) {
         Ok(model) => model,
         Err(error) => fail(&error),
     };
-    let mut report = engine.check(&model);
-    // What a proof settles is settled for every model, not only the ones reached.
+    // The model's own rules come first in a report, in the order it declares them, then
+    // its relations, then what each aggregate and decision declares.
+    let before = model.rules.len() + model.eventually.len() + model.sometimes.len();
+    let first = before + model.relations.len();
+    let declared = model
+        .checks
+        .iter()
+        .filter(|check| check.lifted.is_none() && !check.helper)
+        .count();
+    // What a proof settles is settled for every model, not only the ones reached: it is
+    // had first, so a search need only look for the rest.
+    let mut proved = vec![false; first + declared];
     if request.proofs {
         let solver = request.solver.clone().unwrap_or_else(|| "z3".to_string());
-        let declared = model
-            .checks
-            .iter()
-            .filter(|check| check.lifted.is_none() && !check.helper)
-            .count();
-        let first = report.rules.len() - declared;
         let (checks, relations, whole) = prove::prove(&model, &solver);
-        // The model's own rules come first, in the order it declares them.
         for at in whole {
-            let rule = &mut report.rules[at];
-            if rule.standing == "checked" {
-                rule.standing = "proved";
-            }
+            proved[at] = true;
         }
-        // The model's relations come after its other rules, in the order it declares them.
-        let before = model.rules.len() + model.eventually.len() + model.sometimes.len();
         for at in relations {
-            let rule = &mut report.rules[before + at];
-            if rule.standing == "checked" {
-                rule.standing = "proved";
-            }
+            proved[before + at] = true;
         }
-        for (at, proved) in checks.into_iter().enumerate() {
-            if model.checks[at].helper {
+        for (at, held) in checks.into_iter().enumerate() {
+            if model.checks[at].helper || !held {
                 continue;
             }
             // A rule of the model proved of each instance is the model's rule, proved.
-            let rule = &mut report.rules[match model.checks[at].lifted {
+            let place = match model.checks[at].lifted {
                 Some(of) => of,
                 None => first + at,
-            }];
-            if proved && rule.standing == "checked" {
-                rule.standing = "proved";
+            };
+            if let Some(slot) = proved.get_mut(place) {
+                *slot = true;
             }
         }
     }
+    lap("proved");
+    model.settled = proved.clone();
+    let open: Vec<usize> = (0..proved.len()).filter(|at| !proved[*at]).collect();
+    let mut report = match (model.open, &request.leads) {
+        // Each rule still open is searched for by itself, with only what can come to what
+        // it reads: rules that read the same are searched for together. First with only
+        // what writes what a rule reads, which is where most breaks are and is far fewer
+        // models; then, for what that left open, with everything that could come to it.
+        (true, Some(leads)) if !open.is_empty() => {
+            // With nothing left to look for nothing is sent: a report to fill in.
+            model.settled = vec![true; proved.len()];
+            let mut whole = engine.check(&model);
+            (whole.millis, whole.states, whole.settled, whole.transitions) = (0, 0, 0, 0);
+            let mut left = open.clone();
+            for tight in [true, false] {
+                let mut groups: Vec<(Option<Vec<Sym>>, Vec<usize>)> = Vec::new();
+                for at in &left {
+                    let reached = model.reaching(leads, &[*at], tight);
+                    match groups.iter_mut().find(|(known, _)| *known == reached) {
+                        Some((_, rules)) => rules.push(*at),
+                        None => groups.push((reached, vec![*at])),
+                    }
+                }
+                let mut complete = true;
+                for (relevant, rules) in groups {
+                    if std::env::var_os("FORMAL_EFFECT_SCOPE").is_some() {
+                        eprintln!(
+                            "; rules {rules:?} are searched for with {:?}",
+                            relevant.as_ref().map(|all| all
+                                .iter()
+                                .map(|one| model.program.names.text(*one))
+                                .collect::<Vec<_>>())
+                        );
+                    }
+                    model.relevant = relevant;
+                    model.settled = (0..proved.len()).map(|at| !rules.contains(&at)).collect();
+                    let found = engine.check(&model);
+                    lap("searched");
+                    for at in rules {
+                        if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at)) {
+                            if matches!(from.standing, "broken" | "reached") {
+                                into.standing = from.standing;
+                                into.trace = from.trace.clone();
+                                left.retain(|other| *other != at);
+                            }
+                        }
+                    }
+                    whole.millis += found.millis;
+                    whole.states += found.states;
+                    whole.settled += found.settled;
+                    whole.transitions += found.transitions;
+                    complete &= found.complete;
+                    for text in found.unread {
+                        if !whole.unread.contains(&text) {
+                            whole.unread.push(text);
+                        }
+                    }
+                }
+                // What says every model was reached is the search that sends everything.
+                whole.complete = complete;
+                if left.is_empty() {
+                    break;
+                }
+            }
+            whole
+        }
+        _ => engine.check(&model),
+    };
+    for (rule, proved) in report.rules.iter_mut().zip(proved) {
+        if proved && rule.standing == "checked" {
+            rule.standing = "proved";
+        }
+    }
+    lap("done");
     println!("{}", serde_json::to_string(&report).unwrap());
 }
 

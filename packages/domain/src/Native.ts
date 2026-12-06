@@ -19,6 +19,10 @@ import type * as Api from "./Api.ts";
 import type * as Model from "./Model.ts";
 
 /** The values a search tries for the fields of the commands it sends. */
+/**
+ * The values a search is run with, in place of the ones the engine makes.
+ * Left out, the engine makes them: see `Options.scope`.
+ */
 export interface Scope {
   /**
    * The ids a caller addresses: every field that is a text is one of these.
@@ -47,34 +51,48 @@ export interface Scope {
   readonly times?: ReadonlyArray<Duration.Input>;
 }
 
+/** A request context, as its class. */
+export interface Context {
+  readonly name: string;
+  readonly schema: { readonly ast: unknown };
+}
+
 export interface Options {
   /** The file the model is declared in. */
   readonly source: URL | string;
   /** The Apis callers reach the model through. */
   readonly apis: ReadonlyArray<Api.Any>;
   /**
-   * The most commands callers send in a sequence. `"any"` goes on until no
-   * sequence leaves a model that was not reached before: what it reports then
-   * holds for any number of commands, on the scope's values. A model that
-   * counts or adds never runs out of new ones, and stops at `limit`.
-   * @default 2
+   * The most commands callers send in a sequence. Left out, the search looks
+   * only for what no proof settled: it goes on until every rule is proved or
+   * broken and everything the model says can happen was reached, or until no
+   * sequence leaves a model that was not reached before, or `limit`. `"any"`
+   * goes on that far whatever is proved.
    */
   readonly depth?: number | "any";
+  /**
+   * The values to search with, in place of the ones the engine makes.
+   *
+   * Left out, the engine makes them. A proof needs none: it holds of every
+   * value. A search runs commands that are known whole, so each field is
+   * given a few values: every literal its schema names, both truths, the
+   * least a number can be and each side of what a handler holds it against,
+   * and for a text that names an instance, two ids and the ids reactions
+   * make of them. A schema's `examples` are tried in place of all that.
+   */
   readonly scope?: Scope;
   /**
-   * The request contexts a caller's command is sent with, each by the name of
-   * its class: every value of every one is tried with every command.
-   */
-  readonly contexts?: Readonly<Record<string, ReadonlyArray<unknown>>>;
-  /**
    * The request contexts the model's handlers read, each as its class. A
-   * proof of a handler that reads one takes it as any value its schema
-   * allows. Left out, nothing is proved of an aggregate whose handlers read one.
+   * proof takes one as any value its schema allows. A search sends each
+   * command as one caller of each kind the schema names, or as each value
+   * given after the class.
+   *
+   * **Example:** One customer and one agent
+   * ```typescript
+   * contexts: [[CurrentActor, { _tag: "Customer", customerId: "a" }, { _tag: "Agent", agentId: "a" }]]
+   * ```
    */
-  readonly requestContexts?: ReadonlyArray<{
-    readonly name: string;
-    readonly schema: { readonly ast: unknown };
-  }>;
+  readonly contexts?: ReadonlyArray<Context | readonly [Context, ...ReadonlyArray<unknown>]>;
   /**
    * The external systems the model calls, each as its class. Every answer an
    * operation's schemas allow, made of the scope's values, is tried.
@@ -347,6 +365,137 @@ const typeOf = (ast: unknown): Type => {
   }
 };
 
+/** What a schema says of its values, whole: what the engine makes the values to try from. */
+type Shape = { readonly k: string; readonly [key: string]: unknown };
+
+const shapeOf = (ast: unknown): Shape => {
+  const node = ast as
+    | {
+        readonly _tag: string;
+        readonly literal?: unknown;
+        readonly types?: ReadonlyArray<unknown>;
+        readonly checks?: ReadonlyArray<
+          Check & {
+            readonly annotations?: {
+              readonly representation?: {
+                readonly payload?: Readonly<Record<string, unknown>> | null;
+              };
+            };
+          }
+        >;
+        readonly annotations?: { readonly examples?: ReadonlyArray<unknown> };
+        readonly indexSignatures?: ReadonlyArray<unknown>;
+        readonly propertySignatures?: ReadonlyArray<{
+          readonly name: PropertyKey;
+          readonly type: { readonly context?: { readonly isOptional?: boolean } };
+        }>;
+        readonly elements?: ReadonlyArray<unknown>;
+        readonly rest?: ReadonlyArray<unknown>;
+        readonly parts?: ReadonlyArray<unknown>;
+      }
+    | undefined;
+  const examples = node?.annotations?.examples;
+  const given = examples !== undefined && examples.length > 0 ? { examples } : {};
+  switch (node?._tag) {
+    case "String": {
+      let shape: Shape = { k: "string", ...given };
+      const patterns: Array<string> = [];
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        const held = (payload ?? {}) as Readonly<Record<string, unknown>>;
+        if (id === "effect/schema/isMinLength") shape = { ...shape, min: held.minLength };
+        else if (id === "effect/schema/isMaxLength") shape = { ...shape, max: held.maxLength };
+        else if (id === "effect/schema/isPattern") patterns.push(String(held.source));
+        else shape = { ...shape, opaque: true };
+      }
+      return patterns.length > 0 ? { ...shape, patterns } : shape;
+    }
+    case "Number": {
+      const type = typeOf(ast);
+      const known = new Set([
+        "effect/schema/isInt",
+        "effect/schema/isFinite",
+        "effect/schema/isBetween",
+        "effect/schema/isGreaterThan",
+        "effect/schema/isGreaterThanOrEqualTo",
+        "effect/schema/isLessThan",
+        "effect/schema/isLessThanOrEqualTo",
+      ]);
+      const opaque = (node.checks ?? []).some(
+        (check) => !known.has(check.annotations?.representation?.id ?? ""),
+      );
+      const { t: _, ...bounds } = type as { readonly t: string };
+      return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+    }
+    case "Boolean":
+      return { k: "boolean" };
+    case "Null":
+      return { k: "null" };
+    case "Undefined":
+      return { k: "undefined" };
+    case "Literal":
+      return typeof node.literal === "bigint" || node.literal === undefined
+        ? { k: "unknown", ...given }
+        : { k: "literal", value: node.literal };
+    case "Union":
+      return { k: "union", of: (node.types ?? []).map(shapeOf) };
+    case "Objects": {
+      const properties = node.propertySignatures ?? [];
+      if (properties.length === 0 && (node.indexSignatures ?? []).length > 0)
+        return { k: "record", ...given };
+      const tag = properties.find((property) => property.name === "_tag")?.type as
+        | { readonly _tag?: string; readonly literal?: unknown }
+        | undefined;
+      return {
+        k: "struct",
+        ...(tag?._tag === "Literal" && typeof tag.literal === "string" ? { tag: tag.literal } : {}),
+        fields: properties.flatMap((property) =>
+          typeof property.name === "string"
+            ? [
+                {
+                  name: property.name,
+                  type: shapeOf(property.type),
+                  ...(property.type.context?.isOptional === true ? { optional: true } : {}),
+                },
+              ]
+            : [],
+        ),
+      };
+    }
+    case "Arrays":
+      return {
+        k: "array",
+        elements: (node.elements ?? []).map(shapeOf),
+        rest: node.rest?.[0] === undefined ? null : shapeOf(node.rest[0]),
+      };
+    case "TemplateLiteral":
+      return { k: "template", parts: (node.parts ?? []).map(shapeOf) };
+    default:
+      return { k: "unknown", ...given };
+  }
+};
+
+/** The shape of each field of a class: a command's, a rewrite's. */
+const shapesOf = (fields: Readonly<Record<string, unknown>>): Readonly<Record<string, Shape>> =>
+  Object.fromEntries(
+    Object.entries(fields)
+      .filter(([key]) => key !== "_tag")
+      .map(([key, schema]) => [key, shapeOf((schema as { readonly ast?: unknown }).ast)]),
+  );
+
+/** What an operation can answer, as a shape: a schema's, or a record of one for each field. */
+const answerShape = (shape: unknown): Shape | undefined =>
+  shape === undefined
+    ? undefined
+    : (shape as { readonly ast?: unknown }).ast !== undefined
+      ? shapeOf((shape as { readonly ast?: unknown }).ast)
+      : {
+          k: "struct",
+          fields: Object.entries(shapesOf(shape as Readonly<Record<string, unknown>>)).map(
+            ([name, type]) => ({ name, type }),
+          ),
+        };
+
 /** What keys a view or a projection: an aggregate, or a schema of values. */
 interface Keyed {
   readonly aggregateName?: string;
@@ -434,6 +583,13 @@ const built = (): string =>
 
 /** What the engine is started with: see `crates/formal-effect/src/model.rs`. */
 export const request = (model: Model.Any, options: Options) => {
+  // No values are named: the engine makes them from what each schema says.
+  const derive = options.scope === undefined;
+  const contexts = (options.contexts ?? []).map((given) =>
+    "name" in given
+      ? { context: given, values: undefined }
+      : { context: given[0], values: given.slice(1) },
+  );
   const scope: Required<Scope> = {
     ids: options.scope?.ids ?? ["a", "b"],
     numbers: options.scope?.numbers ?? [0, 1, 2],
@@ -509,7 +665,7 @@ export const request = (model: Model.Any, options: Options) => {
       )
       .map(sourceName);
   /** What a class's fields say it is: an event's, a command's, a rewrite's. */
-  const shapeOf = (fields: Readonly<Record<string, unknown>>) => ({
+  const inputOf = (fields: Readonly<Record<string, unknown>>) => ({
     t: "struct" as const,
     fields: Object.fromEntries(
       Object.entries(fields)
@@ -530,23 +686,46 @@ export const request = (model: Model.Any, options: Options) => {
           .map(([key, schema]) => [key, typeOf((schema as { readonly ast?: unknown }).ast)]),
       ),
     },
-    fields: Object.fromEntries(
-      Object.entries(command.fields)
-        .filter(([key]) => key !== "_tag")
-        .map(([key, schema]) => [key, scope.fields[key] ?? valuesOf(schema, scope)]),
-    ),
+    ...(derive
+      ? { shape: shapesOf(command.fields) }
+      : {
+          fields: Object.fromEntries(
+            Object.entries(command.fields)
+              .filter(([key]) => key !== "_tag")
+              .map(([key, schema]) => [key, scope.fields[key] ?? valuesOf(schema, scope)]),
+          ),
+        }),
   });
   return {
     source: typeof options.source === "string" ? options.source : fileURLToPath(options.source),
     model: definitions.modelName,
-    depth: options.depth === "any" ? ANY : (options.depth ?? 2),
+    depth: options.depth === "any" ? ANY : (options.depth ?? (derive ? ANY : 2)),
+    ...(derive ? { derive: true } : {}),
+    ...(derive && options.depth === undefined ? { open: true } : {}),
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
     ...(options.faults === undefined ? {} : { faults: options.faults }),
     ...(options.walks?.count === undefined ? {} : { walks: options.walks.count }),
     ...(options.walks?.seed === undefined ? {} : { seed: options.walks.seed }),
     times: scope.times.map((time) => Duration.toMillis(Duration.fromInputUnsafe(time))),
-    ...(options.contexts === undefined ? {} : { contexts: options.contexts }),
+    contexts: Object.fromEntries(
+      contexts.flatMap(({ context, values }): ReadonlyArray<[string, ReadonlyArray<unknown>]> =>
+        values !== undefined
+          ? [[context.name, values]]
+          : derive
+            ? []
+            : [[context.name, valuesOf(context.schema, scope)]],
+      ),
+    ),
+    ...(derive
+      ? {
+          contextShapes: Object.fromEntries(
+            contexts.flatMap(({ context, values }) =>
+              values === undefined ? [[context.name, shapeOf(context.schema.ast)]] : [],
+            ),
+          ),
+        }
+      : {}),
     aggregates: definitions.aggregates.map((aggregate) => ({
       name: aggregate.aggregateName,
       commands: aggregate.definition.commands.map(commandOf),
@@ -556,16 +735,12 @@ export const request = (model: Model.Any, options: Options) => {
       closed: true,
       events: (aggregate.definition.events ?? []).map((event) => ({
         name: event.name,
-        input: shapeOf(event.fields),
+        input: inputOf(event.fields),
       })),
     })),
-    ...(options.requestContexts === undefined
-      ? {}
-      : {
-          contextTypes: Object.fromEntries(
-            options.requestContexts.map((context) => [context.name, typeOf(context.schema.ast)]),
-          ),
-        }),
+    contextTypes: Object.fromEntries(
+      contexts.map(({ context }) => [context.name, typeOf(context.schema.ast)]),
+    ),
     compactions: (definitions.definitions.compactions ?? []).map((compaction) => ({
       name: compaction.name,
       of: compaction.definition.of.aggregateName,
@@ -574,12 +749,16 @@ export const request = (model: Model.Any, options: Options) => {
       name: rewrite.name,
       of: rewrite.definition.of.aggregateName,
       delete: rewrite.definition.delete === true,
-      input: shapeOf(rewrite.fields ?? {}),
-      fields: Object.fromEntries(
-        Object.entries(rewrite.fields ?? {})
-          .filter(([key]) => key !== "_tag")
-          .map(([key, schema]) => [key, scope.fields[key] ?? valuesOf(schema, scope)]),
-      ),
+      input: inputOf(rewrite.fields ?? {}),
+      ...(derive
+        ? { shape: shapesOf(rewrite.fields ?? {}) }
+        : {
+            fields: Object.fromEntries(
+              Object.entries(rewrite.fields ?? {})
+                .filter(([key]) => key !== "_tag")
+                .map(([key, schema]) => [key, scope.fields[key] ?? valuesOf(schema, scope)]),
+            ),
+          }),
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
@@ -623,11 +802,28 @@ export const request = (model: Model.Any, options: Options) => {
         Object.fromEntries(
           Object.entries(system.ops).map(([operation, shape]) => [
             operation,
-            { success: answersOf(shape.success, scope), errors: answersOf(shape.error, scope) },
+            derive
+              ? { success: [], errors: [] }
+              : { success: answersOf(shape.success, scope), errors: answersOf(shape.error, scope) },
           ]),
         ),
       ]),
     ),
+    ...(derive
+      ? {
+          externalShapes: Object.fromEntries(
+            (options.externals ?? []).map((system) => [
+              system.name,
+              Object.fromEntries(
+                Object.entries(system.ops).map(([operation, shape]) => [
+                  operation,
+                  { success: answerShape(shape.success), error: answerShape(shape.error) },
+                ]),
+              ),
+            ]),
+          ),
+        }
+      : {}),
     policies: definitions.definitions.policies.flatMap((policy) => {
       const from = policy.definition.from.aggregateName ?? policy.definition.from.viewName;
       return from === undefined
@@ -643,11 +839,19 @@ export const request = (model: Model.Any, options: Options) => {
     sagas: (definitions.sagas ?? []).map((saga) => saga.sagaName),
     // A saga that takes nothing but its key can be started by an operator, under each id:
     // the engine starts one that nothing in the model does.
-    starts: Object.fromEntries(
-      (definitions.sagas ?? [])
-        .filter((saga) => Object.keys(saga.definition?.input ?? {}).length === 0)
-        .map((saga) => [saga.sagaName, scope.ids]),
-    ),
+    ...(derive
+      ? {
+          startSagas: (definitions.sagas ?? [])
+            .filter((saga) => Object.keys(saga.definition?.input ?? {}).length === 0)
+            .map((saga) => saga.sagaName),
+        }
+      : {
+          starts: Object.fromEntries(
+            (definitions.sagas ?? [])
+              .filter((saga) => Object.keys(saga.definition?.input ?? {}).length === 0)
+              .map((saga) => [saga.sagaName, scope.ids]),
+          ),
+        }),
   };
 };
 

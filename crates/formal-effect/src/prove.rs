@@ -7691,6 +7691,31 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         .collect())
 }
 
+/// What each way through each command's handler is taken on: the terms the solver would
+/// be given, over a command named `command`. A handler that is not followed gives what was
+/// read of it before it stopped.
+pub fn guarded(model: &Model) -> Vec<Vec<String>> {
+    let mut found: Vec<Vec<String>> = Vec::new();
+    let mut unused = Vec::new();
+    for aggregate in &model.aggregates {
+        for command in &aggregate.commands {
+            let _ = ways(model, &Given::default(), &mut unused, |run, queries| {
+                let _ = run.way(aggregate, command, &[], queries);
+                found.push(run.path.clone());
+                Ok(())
+            });
+        }
+    }
+    for decision in &model.decisions {
+        let _ = ways(model, &Given::default(), &mut unused, |run, queries| {
+            let _ = run.decided(decision, &[], None, queries);
+            found.push(run.path.clone());
+            Ok(())
+        });
+    }
+    found
+}
+
 /// Ask the solver every question at once: which could be answered no, in order.
 fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
     if queries.is_empty() {

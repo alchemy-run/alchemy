@@ -1559,8 +1559,14 @@ impl Program {
 
 pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Value {
     match (operator, left, right) {
-        (Binary::Eq, a, b) => Value::Bool(a == b),
-        (Binary::Ne, a, b) => Value::Bool(a != b),
+        (Binary::Eq, a, b) => {
+            crate::scope::compared(a, b);
+            Value::Bool(a == b)
+        }
+        (Binary::Ne, a, b) => {
+            crate::scope::compared(a, b);
+            Value::Bool(a != b)
+        }
         (Binary::Add, Value::Str(a), Value::Str(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
         (Binary::Add, Value::Str(a), Value::Num(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
         (Binary::Add, Value::Num(a), Value::Str(b)) => Value::Str(Arc::from(format!("{a}{b}"))),

@@ -8,6 +8,7 @@ const m: any = await import(`${B}Bank.model.ts`);
 const a: any = await import(`${B}CustomerApi.api.ts`);
 const b: any = await import(`${B}SupportApi.api.ts`);
 const fraud: any = await import(`${B}Fraud/FraudCheck.external.ts`);
+const actor: any = await import(`${B}CurrentActor.context.ts`);
 const payments: any = await import(`${B}Settlement/Payments.external.ts`);
 const report = await Effect.runPromise(
   Native.check(m.Bank, {
@@ -32,12 +33,9 @@ const report = await Effect.runPromise(
       },
     },
     externals: [fraud.FraudCheck, payments.Payments],
-    contexts: {
-      CurrentActor: [
-        { _tag: "Customer", customerId: "a" },
-        { _tag: "Agent", agentId: "a" },
-      ],
-    },
+    contexts: [
+      [actor.CurrentActor, { _tag: "Customer", customerId: "a" }, { _tag: "Agent", agentId: "a" }],
+    ],
   }).pipe(
     Effect.catchTag("NativeError", (error) => Effect.succeed({ failed: error.reason } as const)),
   ),

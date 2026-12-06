@@ -31,12 +31,9 @@ const scope = {
   },
 };
 
-const contexts = {
-  CurrentActor: [
-    { _tag: "Customer", customerId: "a" },
-    { _tag: "Agent", agentId: "a" },
-  ],
-};
+const contexts = [
+  [CurrentActor, { _tag: "Customer", customerId: "a" }, { _tag: "Agent", agentId: "a" }],
+] as const;
 
 it.effect(
   "the bank keeps its rules through every order of four commands and what reacts to them",
@@ -46,7 +43,6 @@ it.effect(
         source: new URL("../src/Bank.model.ts", import.meta.url),
         apis: [CustomerApi, SupportApi],
         externals: [FraudCheck, Payments],
-        requestContexts: [CurrentActor],
         depth: 4,
         scope,
         contexts,
@@ -96,7 +92,6 @@ it.effect(
         source: new URL("../src/Bank.model.ts", import.meta.url),
         apis: [CustomerApi, SupportApi],
         externals: [FraudCheck, Payments],
-        requestContexts: [CurrentActor],
         depth: 3,
         scope,
         contexts,
@@ -163,6 +158,57 @@ it.effect(
       ]);
       // A debit whose credit is refused is given back: debited, and never credited.
       expect(rules.EveryDebitIsCredited).toMatchObject({ standing: "broken" });
+    }),
+  120_000,
+);
+
+it.effect(
+  "the bank is checked with no scope: the engine makes the values, and searches for what no proof settles",
+  () =>
+    Effect.gen(function* () {
+      const options = {
+        source: new URL("../src/Bank.model.ts", import.meta.url),
+        apis: [CustomerApi, SupportApi],
+        externals: [FraudCheck, Payments],
+        contexts: [CurrentActor],
+      };
+      const standing = (report: Native.Report) =>
+        Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      // What an operator runs left out, everything is proved but what the model says can
+      // happen, and that is reached: an account is one the bank opens, under an id made of
+      // the customer's, which the engine finds by running the policy.
+      const kept = yield* Native.check(Bank, { ...options, rewrites: false });
+      expect(kept.complete).toBe(true);
+      expect(Object.entries(standing(kept)).filter(([, at]) => at !== "proved")).toEqual([
+        ["AnAccountHoldsMoney", "reached"],
+      ]);
+      expect(
+        (kept.rules.find((rule) => rule.name === "AnAccountHoldsMoney")?.trace ?? []).map(
+          (step) => step.trim().split(" ")[0],
+        ),
+      ).toEqual(["RegisterCustomer", "↳", "DepositMoney"]);
+      // With what an operator runs, neither relation is proved, and the search for each
+      // sends only what writes the customers and the claims: three steps break each.
+      const run = yield* Native.check(Bank, options);
+      expect(Object.entries(standing(run)).filter(([, at]) => at !== "proved")).toEqual([
+        ["AnAccountHoldsMoney", "reached"],
+        ["AClaimedNameBelongsToItsCustomer", "broken"],
+        ["ARegisteredCustomerHoldsTheirName", "broken"],
+      ]);
+      const steps = (name: string) =>
+        (run.rules.find((rule) => rule.name === name)?.trace ?? []).map((step) =>
+          step.trim().split(" ").slice(0, 2).join(" "),
+        );
+      expect(steps("ARegisteredCustomerHoldsTheirName")).toEqual([
+        'RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-1","name":"name-1","username":"usernameclaim-1"}',
+        "⟲ ReleaseUsername",
+        'RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-2","name":"name-1","username":"usernameclaim-1"}',
+      ]);
+      expect(steps("AClaimedNameBelongsToItsCustomer").map((step) => step.split(" ")[0])).toEqual([
+        "RegisterCustomer",
+        "⟲",
+        "RegisterCustomer",
+      ]);
     }),
   120_000,
 );

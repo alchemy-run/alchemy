@@ -201,6 +201,7 @@ impl Host for Step<'_> {
     }
 
     fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
+        crate::scope::sent(aggregate);
         let target = if self.scoped {
             addressed(self.model, aggregate, command)
         } else {
@@ -246,6 +247,7 @@ impl Host for Step<'_> {
     }
 
     fn read(&mut self, view: Sym, key: &Value) -> Res<Option<Value>> {
+        crate::scope::read(view);
         let names = &self.model.program.names;
         if !self.model.views.iter().any(|one| one.name == view) {
             return Err(no(format!(
@@ -308,6 +310,8 @@ impl Host for Step<'_> {
                 names.text(aggregate)
             )));
         };
+        crate::scope::addressed(aggregate, &id);
+        crate::scope::read(aggregate);
         let held = match self
             .state
             .instances
@@ -324,6 +328,7 @@ impl Host for Step<'_> {
     }
 
     fn rewrite(&mut self, aggregate: Sym, id: &Value, rewrite: &Value) -> Res<Value> {
+        crate::scope::sent(aggregate);
         let names = &self.model.program.names;
         match self.before() {
             Some(_) => {
@@ -393,6 +398,7 @@ impl Host for Step<'_> {
     }
 
     fn schedule(&mut self, aggregate: Sym, command: &Value) -> Res<Value> {
+        crate::scope::sent(aggregate);
         if self.before().is_none() {
             // Scheduled again by what runs a second time, it stays as it is.
             if !self.again.as_ref().is_some_and(|again| again.step == self.scope) || !self.scoped {
@@ -444,6 +450,7 @@ impl Host for Step<'_> {
     }
 
     fn signal(&mut self, saga: Sym, key: &Value, name: &Arc<str>, value: &Value) -> Res<Value> {
+        crate::scope::sent(saga);
         let Value::Str(key) = key else {
             return Err(no("a saga signalled under a key that is no text"));
         };
@@ -485,6 +492,7 @@ impl Host for Step<'_> {
             return Err(no("a saga started under a key that is no text"));
         };
         let run = (saga, key.clone());
+        crate::scope::sent(saga);
         if let Err(at) = self.state.started.binary_search(&run) {
             self.state.started.insert(at, run);
             let names = &self.model.program.names;
@@ -599,6 +607,7 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
             names.text(aggregate)
         )));
     };
+    crate::scope::made(aggregate, id);
     let place = state
         .instances
         .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &**id)));
@@ -1006,6 +1015,7 @@ fn apply(
     let Value::Str(id) = program.call(&defined.key_of, vec![command.clone()], 0, &mut None)? else {
         return Err(no("keyOf gives something that is no text"));
     };
+    crate::scope::addressed(aggregate, &id);
     let current = match state
         .instances
         .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
@@ -1078,6 +1088,7 @@ fn apply_decision(
                 names.text(*name)
             )));
         };
+        crate::scope::addressed(*aggregate, id);
         let held = match state
             .instances
             .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(*aggregate, &**id)))
@@ -1308,7 +1319,7 @@ pub(super) fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
             made.push((to, value, Arc::from(label)));
         }
     };
-    for aggregate in &model.aggregates {
+    for aggregate in model.aggregates.iter().filter(|one| model.matters(one.name)) {
         for command in aggregate.commands.iter().filter(|one| one.caller) {
             each(To::Aggregate(aggregate.name), command);
         }
@@ -1317,7 +1328,7 @@ pub(super) fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
         .decisions
         .iter()
         .enumerate()
-        .filter(|(_, one)| one.command.caller)
+        .filter(|(_, one)| one.command.caller && model.matters(one.name))
     {
         each(To::Decision(at), &decision.command);
     }
@@ -1432,6 +1443,12 @@ enum Stepped {
 
 /// One step of a reaction, with these answers picked for the external systems it calls.
 fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped {
+    let stepped = stepping(model, state, index, choices);
+    crate::scope::reacting(None);
+    stepped
+}
+
+fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped {
     let program = &model.program;
     let names = &program.names;
     let task = &state.tasks[index];
@@ -1468,6 +1485,10 @@ fn step(model: &Model, state: &State, index: usize, choices: &[u32]) -> Stepped 
         settled: false,
         redo: None,
     };
+    crate::scope::reacting(Some(match model.policies.get(by) {
+        Some(policy) => policy.name,
+        None => model.sagas[by - model.policies.len()].name,
+    }));
     let mut ran = {
         let mut held: Option<&mut dyn Host> = Some(&mut host);
         program
@@ -1912,6 +1933,9 @@ impl Search<'_> {
         // can be given, and each compaction, on each instance.
         // A saga nothing in the model starts is started by an operator, under each key, once.
         for (at, saga) in model.sagas.iter().enumerate() {
+            if !model.matters(saga.name) {
+                continue;
+            }
             for key in &saga.starts {
                 let run = (saga.name, key.clone());
                 let Err(place) = state.started.binary_search(&run) else {
@@ -1938,7 +1962,10 @@ impl Search<'_> {
         }
         for at in 0..state.instances.len() {
             let instance = &state.instances[at];
-            if !model.run_rewrites || !model.rewritten.contains(&instance.aggregate) {
+            if !model.run_rewrites
+                || !model.rewritten.contains(&instance.aggregate)
+                || !model.matters(instance.aggregate)
+            {
                 continue;
             }
             let Some(defined) = model.aggregates.iter().find(|one| one.name == instance.aggregate) else {
@@ -2127,9 +2154,32 @@ impl Engine for Explicit {
         // ones that took one more: a model is first reached with the fewest commands it takes.
         let mut level: Vec<(State, u32)> = vec![(start, 0)];
         let mut deeper: Vec<(State, u32)> = Vec::new();
+        // What a proof settled is not looked for: a rule of the model by its place, and one
+        // an aggregate declares after them.
+        let settled_at = |at: usize| model.open && model.settled.get(at).copied().unwrap_or(false);
+        let declared: Vec<usize> = (0..model.checks.len())
+            .filter(|at| model.checks[*at].lifted.is_none() && !model.checks[*at].helper)
+            .collect();
+        let done = |broken: &[Option<u32>], strayed: &[Option<u32>]| {
+            broken
+                .iter()
+                .enumerate()
+                .all(|(at, found)| found.is_some() || settled_at(at))
+                && declared
+                    .iter()
+                    .enumerate()
+                    .all(|(place, at)| strayed[*at].is_some() || settled_at(broken.len() + place))
+        };
+        if model.open && done(&broken, &strayed) {
+            level.clear();
+        }
         'search: loop {
             while !level.is_empty() {
-                let skip: Vec<bool> = broken.iter().map(Option::is_some).collect();
+                let skip: Vec<bool> = broken
+                    .iter()
+                    .enumerate()
+                    .map(|(at, found)| found.is_some() || settled_at(at))
+                    .collect();
                 let batch = std::mem::take(&mut level);
                 // A part of the level at a time: what each model leads to is held only until
                 // it has been put with the rest.
@@ -2186,6 +2236,9 @@ impl Engine for Explicit {
                     if !(broken.is_empty() && strayed.is_empty())
                         && broken.iter().chain(&strayed).all(Option::is_some)
                     {
+                        break 'search;
+                    }
+                    if model.open && done(&broken, &strayed) {
                         break 'search;
                     }
                     if seen.len() >= model.limit {

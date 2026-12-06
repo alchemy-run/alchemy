@@ -19,6 +19,7 @@ import {
   Vague,
   VagueApi,
 } from "./fixtures/Club.model.ts";
+import { Depots, DepotsApi } from "./fixtures/Depot.model.ts";
 import { Emptied, EmptiedApi } from "./fixtures/Emptied.model.ts";
 import {
   Errands,
@@ -1553,4 +1554,41 @@ it.effect(
       expect(tampering.DepositsWereAllPositive).toBe("checked");
     }),
   60_000,
+);
+
+it.effect("with no scope, a search is run with values the engine makes", () =>
+  Effect.gen(function* () {
+    const source = new URL("./fixtures/Depot.model.ts", import.meta.url);
+    const report = yield* Native.check(Depots, { source, apis: [DepotsApi] });
+    const standing = (found: Native.Report) =>
+      Object.fromEntries(found.rules.map((rule) => [rule.name, rule.standing]));
+    // Nothing says how far to go: it goes on until nothing is left to find.
+    expect(report.depth).toBe("any");
+    expect(report.complete).toBe(true);
+    expect(standing(report)).toEqual({
+      ACrateIsLoaded: "reached",
+      AColdDepotOpens: "reached",
+      "Crate.HoldsNoMoreThanItsLimit": "broken",
+    });
+    const trace = (name: string) => report.rules.find((rule) => rule.name === name)?.trace ?? [];
+    // A crate's id is one only the policy makes, of the depot's: the search finds it by
+    // running what reacts, and gives it to the field that names a crate. A weight is tried
+    // at the least its schema allows and each side of what the handler holds it against.
+    expect(trace("Crate.HoldsNoMoreThanItsLimit").map((step) => step.trim())).toEqual([
+      'OpenDepot {"_tag":"OpenDepot","depotId":"depot-1","grade":"plain"}',
+      "↳ Stocking",
+      'LoadCrate {"_tag":"LoadCrate","crateId":"depot-1-crate","weight":1}',
+      'LoadCrate {"_tag":"LoadCrate","crateId":"depot-1-crate","weight":750}',
+    ]);
+    // A field its schema names every value of is tried with each.
+    expect(trace("AColdDepotOpens")[0]).toContain('"grade":"cold"');
+    // The values a scope names by default reach none of it: no id is a crate's, and no
+    // weight is near the limit.
+    const scoped = yield* Native.check(Depots, { source, apis: [DepotsApi], scope: {}, depth: 3 });
+    expect(standing(scoped)).toEqual({
+      ACrateIsLoaded: "unreached",
+      AColdDepotOpens: "reached",
+      "Crate.HoldsNoMoreThanItsLimit": "checked",
+    });
+  }),
 );
