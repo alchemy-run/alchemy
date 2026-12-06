@@ -448,9 +448,9 @@ const securityPolicyShortName = (value: string | undefined): string => {
   return trimmed.split("/").at(-1) ?? "";
 };
 
-const securityPolicyRef = (project: string, value: string): string => {
+const securityPolicyRef = (project: string, value: string): string | undefined => {
   const trimmed = value.trim();
-  if (trimmed === "") return "";
+  if (trimmed === "") return undefined;
   if (trimmed.includes("/")) return trimmed;
   return `https://www.googleapis.com/compute/v1/projects/${project}/global/securityPolicies/${trimmed}`;
 };

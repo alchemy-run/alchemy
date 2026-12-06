@@ -93,7 +93,7 @@ test.provider(
       const gone = yield* waitUntilGone(created.project, created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 300_000 },
 );
 
 test.provider(
@@ -127,6 +127,10 @@ test.provider(
 
       const detached = yield* stack.deploy(
         Effect.gen(function* () {
+          yield* GCP.Compute.SecurityPolicy("Waf", {
+            securityPolicyName: created.policyName,
+            type: "CLOUD_ARMOR",
+          });
           const neg = yield* GCP.Compute.RegionNetworkEndpointGroup("RunNeg", {
             networkEndpointType: "SERVERLESS",
             cloudRun: { service: "placeholder" },
@@ -147,5 +151,5 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 180_000 },
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 600_000 },
 );
