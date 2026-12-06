@@ -1006,7 +1006,6 @@ const executeNode = (
           olds: undefined,
           output: attr,
           protected: node.resource.RemovalPolicy === "protect",
-          adopt: node.adopt,
         })
         .pipe(instrumentLifecycle("create", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -1132,7 +1131,6 @@ const executeNode = (
           olds: previousProps,
           output: node.state.attr,
           protected: node.resource.RemovalPolicy === "protect",
-          adopt: node.adopt,
         })
         .pipe(instrumentLifecycle("update", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -1454,7 +1452,6 @@ const executeNode = (
           olds: undefined,
           output: attr,
           protected: node.resource.RemovalPolicy === "protect",
-          adopt: node.adopt,
         })
         .pipe(instrumentLifecycle("create", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -1831,7 +1828,6 @@ const converge = Effect.fn(function* (
           olds: oldProps,
           output: tracker[fqn].output,
           protected: node.resource.RemovalPolicy === "protect",
-          adopt: node.adopt,
         })
         .pipe(instrumentLifecycle("update", fqn, node.resource.Type, logicalId, instanceId));
 

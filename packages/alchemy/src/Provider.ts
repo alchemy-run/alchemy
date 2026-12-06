@@ -327,13 +327,6 @@ export interface ProviderService<
     oldBindings: BindingData<Res>;
     newBindings: Input<BindingData<Res>>;
     output: Res["Attributes"] | undefined;
-    /**
-     * The effective adoption setting for this resource: a resource-scoped
-     * `adopt(...)`, else `--adopt` / the stack default. A provider may use it
-     * to claim foreign sub-objects that match what is declared (e.g. an S3
-     * bucket's external notification targets), which it otherwise leaves alone.
-     */
-    adopt?: boolean;
   }): Effect.Effect<Diff | void, ProviderError, DiffReq>;
   // dev?:() => Effect.Effect<void, any, DevReq>;
   /**
@@ -429,13 +422,6 @@ export interface ProviderService<
      * holds (e.g. a Worker deleting a Durable Object class).
      */
     protected?: boolean;
-    /**
-     * The effective adoption setting for this resource: a resource-scoped
-     * `adopt(...)`, else `--adopt` / the stack default. A provider may use it
-     * to claim foreign sub-objects that match what is declared (e.g. an S3
-     * bucket's external notification targets), which it otherwise leaves alone.
-     */
-    adopt?: boolean;
   }): Effect.Effect<Res["Attributes"], ProviderError, ReconcileReq>;
   /** Idempotent; fail with {@link DeleteInProgress} when the cloud cannot finish the delete yet. */
   delete(input: {
