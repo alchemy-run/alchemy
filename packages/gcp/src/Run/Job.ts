@@ -33,8 +33,10 @@ import {
 } from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
   isManagedServiceAccount,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -1029,13 +1031,32 @@ const makeJobProvider = () =>
         grants: secretEnv.grants,
       });
       const serviceAccount = identity.serviceAccount;
-      const effectiveNews: JobProps = { ...news, containers, serviceAccount };
-
       let current = yield* getByName(name);
       if (current?.deleteTime !== undefined) {
         yield* waitUntilGone(name);
         current = undefined;
       }
+
+      // Volumes the bindings mount (`Mount*`, `GCP.SQL.Connect`) join the
+      // declared ones. Left undeclared, the job's other volumes stay as
+      // they are.
+      const observedTask = current?.template?.template;
+      const mounted = clearStaleBoundVolumes(
+        mountBoundVolumes(
+          {
+            volumes: news.volumes ?? observedTask?.volumes,
+            containers: containers as cloudrun.GoogleCloudRunV2Container[] | undefined,
+          },
+          hostBindings,
+        ),
+        observedTask,
+      );
+      const effectiveNews: JobProps = {
+        ...news,
+        containers: mounted.containers as JobContainer[] | undefined,
+        volumes: mounted.volumes,
+        serviceAccount,
+      };
 
       if (current === undefined) {
         const created = yield* cloudrun
@@ -1108,8 +1129,8 @@ const makeJobProvider = () =>
         news.vpcAccess !== undefined &&
         stable(news.vpcAccess) !== stable(current.template?.template?.vpcAccess);
       const volumesChanged =
-        news.volumes !== undefined &&
-        stable(news.volumes) !== stable(current.template?.template?.volumes ?? []);
+        effectiveNews.volumes !== undefined &&
+        stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);
       const launchStageChanged =
         news.launchStage !== undefined && (current.launchStage ?? "GA") !== news.launchStage;
       const binaryAuthorizationChanged =

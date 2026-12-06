@@ -39,7 +39,8 @@ import {
   alchemyRuntimeEnv,
   isManagedServiceAccount,
   mergeContainerEnv,
-  mountCloudSqlInstances,
+  clearStaleBoundVolumes,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -1483,7 +1484,7 @@ const makeServiceProvider = () =>
         ];
       }
 
-      const mounted = mountCloudSqlInstances(template, hostBindings);
+      const mounted = mountBoundVolumes(template, hostBindings);
       template.volumes = mounted.volumes;
       template.containers = mounted.containers;
 
@@ -1578,6 +1579,7 @@ const makeServiceProvider = () =>
       const trafficChanged =
         news.traffic !== undefined &&
         trafficFingerprint(current.traffic) !== trafficFingerprint(news.traffic);
+      Object.assign(template, clearStaleBoundVolumes(template, current.template));
       const templateChanged = templateNeedsSync(template, current.template);
 
       if (

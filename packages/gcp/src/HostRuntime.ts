@@ -4,7 +4,9 @@ import { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
+  type BoundVolume,
   defaultComputeServiceAccount,
+  fnv1a64,
   deleteHostServiceAccount,
   ensureHostServiceAccount,
   hostServiceAccountEmail,
@@ -231,7 +233,7 @@ export const mergeContainerEnv = <V extends ContainerEnvVar>(
 export const CLOUD_SQL_VOLUME = "cloudsql";
 export const CLOUD_SQL_MOUNT_PATH = "/cloudsql";
 
-type CloudSqlTemplate = {
+type MountTemplate = {
   volumes?: Array<{
     name?: string;
     cloudSqlInstance?: { instances?: string[] };
@@ -241,13 +243,32 @@ type CloudSqlTemplate = {
   }>;
 };
 
+/** Prefix of the volume names Alchemy gives bound volumes. */
+const BOUND_VOLUME_PREFIX = "alchemy-";
+
+/** The name Alchemy gives a bound volume: derived from its mount path. */
+export const boundVolumeName = (mountPath: string) =>
+  `${BOUND_VOLUME_PREFIX}${fnv1a64(mountPath).slice(0, 12)}`;
+
+/** Whether a volume was attached by a `Mount*` binding. */
+export const isBoundVolume = (volume: { name?: string }) =>
+  (volume.name ?? "").startsWith(BOUND_VOLUME_PREFIX);
+
+/** Whether any binding attaches a volume or a Cloud SQL socket. */
+export const hasBoundVolumes = (bindings: readonly ResourceBinding<GcpHostBinding>[]) =>
+  bindings.some(
+    (binding) =>
+      (binding.data?.volumes ?? []).length > 0 ||
+      (binding.data?.cloudSqlInstances ?? []).length > 0,
+  );
+
 /**
  * Mount the Cloud SQL instances requested by bindings (`cloudSqlInstances`)
  * as the `cloudsql` volume on the first container, so each instance's
  * socket appears at `/cloudsql/{connectionName}`. Instances the user
  * already declared on a `cloudsql` volume are kept.
  */
-export const mountCloudSqlInstances = <T extends CloudSqlTemplate>(
+const mountCloudSqlInstances = <T extends MountTemplate>(
   template: T,
   bindings: readonly ResourceBinding<GcpHostBinding>[],
 ): T => {
@@ -273,6 +294,85 @@ export const mountCloudSqlInstances = <T extends CloudSqlTemplate>(
       : container,
   );
   return { ...template, volumes, containers };
+};
+
+/**
+ * Mount every volume the host's bindings attach: the `Mount*` bindings'
+ * volumes (named after their mount path, see {@link boundVolumeName}) and
+ * the Cloud SQL sockets `GCP.SQL.Connect` asks for, all on the first
+ * (main) container. Bound volumes left over from bindings that are gone
+ * are dropped; volumes the user declared are kept.
+ */
+export const mountBoundVolumes = <T extends MountTemplate>(
+  template: T,
+  bindings: readonly ResourceBinding<GcpHostBinding>[],
+): T => {
+  const bound = new Map<string, BoundVolume>();
+  for (const volume of bindings.flatMap((binding) => binding.data?.volumes ?? [])) {
+    bound.set(volume.mountPath, volume);
+  }
+  const ordered = [...bound.values()].sort((left, right) =>
+    left.mountPath.localeCompare(right.mountPath),
+  );
+  const names = new Set(ordered.map((volume) => boundVolumeName(volume.mountPath)));
+  const declared = (template.volumes ?? []).filter((volume) => !isBoundVolume(volume));
+  const volumes = [
+    ...declared,
+    ...ordered.map((volume) => ({ ...volume.source, name: boundVolumeName(volume.mountPath) })),
+  ];
+  const containers = (template.containers ?? []).map((container, index) => {
+    if (index !== 0) return container;
+    const mounts = (container.volumeMounts ?? []).filter(
+      (mount) => !isBoundVolume(mount) || names.has(mount.name!),
+    );
+    const mounted = new Set(mounts.map((mount) => mount.name));
+    if (ordered.length === 0 && mounts.length === (container.volumeMounts ?? []).length) {
+      return container;
+    }
+    return {
+      ...container,
+      volumeMounts: [
+        ...mounts,
+        ...ordered
+          .map((volume) => ({
+            name: boundVolumeName(volume.mountPath),
+            mountPath: volume.mountPath,
+          }))
+          .filter((mount) => !mounted.has(mount.name)),
+      ],
+    };
+  });
+  return mountCloudSqlInstances(
+    {
+      ...template,
+      volumes: template.volumes === undefined && volumes.length === 0 ? undefined : volumes,
+      containers: template.containers === undefined ? undefined : containers,
+    },
+    bindings,
+  );
+};
+
+/**
+ * When the live template still has volumes a binding that is now gone
+ * attached, make the desired template state its volumes and main-container
+ * mounts explicitly (an empty list rather than "unmanaged"), so the host
+ * sees the difference and removes them.
+ */
+export const clearStaleBoundVolumes = <T extends MountTemplate>(
+  template: T,
+  observed: MountTemplate | undefined,
+): T => {
+  const stale =
+    (observed?.volumes ?? []).some(isBoundVolume) ||
+    (observed?.containers?.[0]?.volumeMounts ?? []).some(isBoundVolume);
+  if (!stale) return template;
+  return {
+    ...template,
+    volumes: template.volumes ?? [],
+    containers: template.containers?.map((container, index) =>
+      index === 0 ? { ...container, volumeMounts: container.volumeMounts ?? [] } : container,
+    ),
+  };
 };
 
 /**
