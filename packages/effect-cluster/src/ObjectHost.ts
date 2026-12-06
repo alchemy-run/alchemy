@@ -9,7 +9,7 @@ import * as Output from "alchemy/Output";
 import { decodeRpcArgs, encodeRpcArgs } from "alchemy/Rpc";
 import { entrypointLayer, entrypointTag } from "alchemy/Runtime/Bootstrap";
 import { CurrentRuntimeContext, RuntimeContext } from "alchemy/RuntimeContext";
-import { type InputGateShape, makeInputGate } from "alchemy/Workers/InputGate";
+import { makeInputGate } from "alchemy/Workers/InputGate";
 import {
   ATTACHMENT_HEADER,
   type Namespace,
