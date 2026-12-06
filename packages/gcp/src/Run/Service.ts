@@ -5,7 +5,7 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -1041,18 +1041,6 @@ const containerNeedsSync = (
   });
 };
 
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, current) => {
-    if (current && typeof current === "object" && !Array.isArray(current)) {
-      return Object.fromEntries(
-        Object.entries(current as Record<string, unknown>)
-          .filter(([, item]) => item !== undefined)
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return current;
-  });
-
 const scalingFingerprint = (scaling: ServiceScaling | undefined) =>
   JSON.stringify({
     min: scaling?.minInstanceCount ?? 0,
@@ -1127,13 +1115,10 @@ const templateNeedsSync = (
   ) {
     return true;
   }
-  if (
-    desired.vpcAccess !== undefined &&
-    stable(desired.vpcAccess) !== stable(current.vpcAccess ?? {})
-  ) {
+  if (desired.vpcAccess !== undefined && !deepEqual(desired.vpcAccess, current.vpcAccess ?? {})) {
     return true;
   }
-  if (desired.volumes !== undefined && stable(desired.volumes) !== stable(current.volumes ?? [])) {
+  if (desired.volumes !== undefined && !deepEqual(desired.volumes, current.volumes ?? [])) {
     return true;
   }
   if (
