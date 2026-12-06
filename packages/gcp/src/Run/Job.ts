@@ -253,7 +253,9 @@ export type JobProps = PlatformProps & {
   /**
    * Volumes to make available to containers (for example Cloud SQL instances,
    * secrets, `emptyDir`, GCS, or NFS). Names match
-   * `containers[*].volumeMounts[*].name`.
+   * `containers[*].volumeMounts[*].name`. Changing them updates the job in
+   * place; `[]` removes every volume.
+   * @default the job's existing volumes are left unmanaged
    */
   volumes?: cloudrun.GoogleCloudRunV2VolumeList;
 };
@@ -386,6 +388,37 @@ export type JobShape =
  *     {
  *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
  *       env: [{ name: "STAGE", value: "prod" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * ### Mounting volumes
+ * Declare volumes on the job and mount them by name in a container. Leaving
+ * `volumes` out keeps whatever volumes the job already has; `volumes: []`
+ * removes them.
+ *
+ * **Example:** In-memory scratch space
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
+ *   containers: [
+ *     {
+ *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
+ *       volumeMounts: [{ name: "scratch", mountPath: "/scratch" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Cloud SQL socket
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "cloudsql", cloudSqlInstance: { instances: [db.connectionName] } }],
+ *   containers: [
+ *     {
+ *       image,
+ *       volumeMounts: [{ name: "cloudsql", mountPath: "/cloudsql" }],
  *     },
  *   ],
  * });
@@ -659,14 +692,21 @@ const comparableEnv = (env: cloudrun.GoogleCloudRunV2EnvVarList | undefined) =>
     .sort((left, right) => left.name.localeCompare(right.name));
 
 const comparableVolumeMounts = (
-  mounts: readonly { name?: string | undefined; mountPath?: string | undefined }[] | undefined,
+  mounts:
+    | readonly {
+        name?: string | undefined;
+        mountPath?: string | undefined;
+        subPath?: string | undefined;
+      }[]
+    | undefined,
 ) =>
   [...(mounts ?? [])]
     .map((mount) => ({
       name: mount.name ?? "",
       mountPath: mount.mountPath ?? "",
+      subPath: mount.subPath ?? "",
     }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .sort((left, right) => left.mountPath.localeCompare(right.mountPath));
 
 const comparableContainers = (containers: JobContainer[] | undefined) =>
   (containers ?? []).map((container) => ({
