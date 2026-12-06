@@ -78,11 +78,11 @@ export interface PoolSettings {
    */
   shardGroups?: string[];
   /**
-   * At most how many connections each runner holds in each of its pools to
-   * the cluster's database: the cluster's own, and a Domain model's storage
-   * when the runner hosts one. Every runner, old and new, holds its pools
-   * during a rollout, so keep `2 × replicas × 2 × databaseConnections` (for
-   * every pool on the database) under the database's `max_connections`.
+   * At most how many connections each runner holds to the cluster's
+   * database, for the cluster's own work and the storage of the objects it
+   * hosts. Every runner, old and new, holds them during a rollout, so keep
+   * `2 × replicas × databaseConnections` (for every pool on the database)
+   * under the database's `max_connections`.
    * @default 10 (the Postgres client's default)
    */
   databaseConnections?: number;

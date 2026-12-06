@@ -337,6 +337,46 @@ const cancelledAgain = (name: string) =>
   });
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
+  it.live(
+    "a receipt stored in its earlier form answers a resend, and refuses another input",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        const api = yield* LedgerApi.clientInProcess;
+        const first = yield* api.BookMany({ id: "older", count: 1 }, { commandId: "c-1" });
+        // As 2.0.0-beta.88 and earlier stored it: tagged, with a hex fingerprint.
+        let rewritten = 0;
+        for (const { data } of disk.objects.values()) {
+          const row = data.get("receipt:c-1") as
+            | { readonly v: number; readonly n: number; readonly f?: string }
+            | undefined;
+          if (row === undefined) continue;
+          expect(row.f).toHaveLength(43);
+          const hex = [...atob(row.f!.replaceAll("-", "+").replaceAll("_", "/"))]
+            .map((char) => char.charCodeAt(0).toString(16).padStart(2, "0"))
+            .join("");
+          data.set("receipt:c-1", {
+            _tag: "Accepted",
+            stored: { version: row.v, count: row.n, reply: null, fingerprint: hex },
+          });
+          rewritten += 1;
+        }
+        expect(rewritten).toBe(1);
+        expect(yield* api.BookMany({ id: "older", count: 1 }, { commandId: "c-1" })).toEqual(first);
+        const reused = yield* api
+          .BookMany({ id: "older", count: 5 }, { commandId: "c-1" })
+          .pipe(Effect.flip);
+        expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "c-1" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          importsOn(DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host)),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
+
   for (const [name, platform] of [
     ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
     ["the in-memory platform", () => InMemory],
@@ -886,20 +926,23 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         yield* bookAs("c-1");
         yield* cancelled("later");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(1);
+        // One delivery mark per source: the last seq it delivered.
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
 
         // A week on: nothing has outlived its window yet.
         now.millis = T0 + 7 * DAY;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
         expect(yield* cancelledAgain("later")).toMatchObject({ _tag: "AlreadyCancelled" });
 
-        // A moment later: the cancelled command and the first delivery mark go.
+        // A moment later: the cancelled command goes. The mark was written
+        // again a moment ago, and its window started again then.
         now.millis = T0 + 7 * DAY + 1;
         yield* bookAs("c-3");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "receipt:c-3"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
+        expect(keysIn(disk, "", ["aged:deliveries:", "aged-at:seen:"])).toHaveLength(2);
         expect(yield* cancelledAgain("later")).toMatchObject({ _tag: "NotScheduled" });
 
         // Thirty days on: the first receipt goes, and its command sent again is decided again.
@@ -969,21 +1012,27 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
       return Effect.gen(function* () {
         yield* bookAs("c-1");
         yield* cancelled("later");
-        // As 2.0.0-beta.87 and earlier left them: no index rows.
+        // As 2.0.0-beta.87 and earlier left them: no index rows, and a mark per delivery.
         for (const saved of disk.objects.values())
-          for (const key of [...saved.data.keys()])
+          for (const [key, value] of [...saved.data]) {
             if (key.startsWith("aged")) saved.data.delete(key);
+            if (key.startsWith("seen:")) {
+              saved.data.delete(key);
+              saved.data.set(`${key}:${value}`, true);
+            }
+          }
+        expect(marks(disk)).toEqual(["seen:Ledger/main:1"]);
 
         now.millis = T0 + 100 * DAY;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main", "seen:Ledger/main:1"]);
 
         // A week after the upgrade: the old cancelled name and both marks from then go.
         now.millis = T0 + 107 * DAY + 1;
         yield* bookAs("c-3");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "receipt:c-3"]);
-        expect(marks(disk)).toEqual(["seen:Ledger/main:3"]);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
 
         now.millis = T0 + 130 * DAY + 1;
         yield* bookAs("c-4");
@@ -1004,7 +1053,8 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         now.millis = T0 + 365 * DAY;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
+        expect(keysIn(disk, "", ["aged:deliveries:"])).toHaveLength(1);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -1131,10 +1181,8 @@ const countingSim = (
     readonly inputGate?: boolean;
     /** Answers true for a call between objects that should fail, by its method. */
     readonly failCall?: (method: string) => boolean;
-    /** Runs before a call between objects, by its method: holds it until something else happened. */
-    readonly beforeCall?: (method: string) => Effect.Effect<void>;
-    /** Runs once a call between objects has returned, by its method. */
-    readonly afterCall?: (method: string) => Effect.Effect<void>;
+    /** Wraps every call between objects that `failCall` let through. */
+    readonly around?: Intercept;
   } = {},
 ) => {
   const stats: Stats = { rowsRead: 0, bytesWritten: 0 };
@@ -1147,12 +1195,7 @@ const countingSim = (
         received.push(call.args[1] as Record<string, unknown>);
       }
       if (options.failCall?.(call.method)) return Effect.die(new Error(`${call.method} failed`));
-      const before = options.beforeCall?.(call.method) ?? Effect.void;
-      const after = options.afterCall?.(call.method) ?? Effect.void;
-      return before.pipe(
-        Effect.andThen(run),
-        Effect.tap(() => after),
-      );
+      return options.around?.(call, run) ?? run;
     },
   });
   const handled: Array<string> = [];
@@ -1281,21 +1324,24 @@ describe("a projection key's first input", { tags: ["unit"] }, () => {
     "is handled once the run reaches a key it could not tell at first",
     () => {
       const failing = { left: 1 };
-      // A run that lists its sources before the first one is registered has
-      // nothing to wait for: it answers the key at once, and never has to
-      // tell it. The run's listing is held until the source is registered,
-      // so the key asks a run that is still before its barrier.
-      const registered = Deferred.makeUnsafe<void>();
+      // The run lists the directory only once the counter is in it. A run that lists
+      // first finds no source, is past its barrier at once, and answers the key when
+      // it asks: it then has no key to tell, and no call to fail.
+      let release = () => {};
+      const registered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const t = countingSim({
         failCall: (method) => method === "bfConsumerReady" && failing.left-- > 0,
-        beforeCall: (method) =>
-          method === "list"
-            ? Effect.asVoid(Deferred.await(registered).pipe(Effect.timeoutOption("5 seconds")))
-            : Effect.void,
-        afterCall: (method) =>
-          method === "register"
-            ? Effect.sync(() => void Deferred.doneUnsafe(registered, Effect.void))
-            : Effect.void,
+        around: (call, run) =>
+          call.method === "register"
+            ? Effect.ensuring(run, Effect.sync(release))
+            : call.method === "list"
+              ? Effect.andThen(
+                  Effect.promise(() => registered),
+                  run,
+                )
+              : run,
       });
       return Effect.gen(function* () {
         const receipt = yield* (yield* Counter).send(new Count({ id: "a" }));
