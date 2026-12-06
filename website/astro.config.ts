@@ -2079,10 +2079,10 @@ export default defineConfig({
               label: "Platforms",
               items: [
                 { label: "Cloudflare", link: "/domain/cloudflare" },
-                { label: "Rivet", link: "/domain/rivet" },
-                { label: "workerd", link: "/domain/workerd" },
                 { label: "Effect Cluster", link: "/domain/effect-cluster" },
                 { label: "In memory", link: "/domain/in-memory" },
+                { label: "Rivet", link: "/domain/rivet" },
+                { label: "workerd", link: "/domain/workerd" },
               ],
             },
             {
