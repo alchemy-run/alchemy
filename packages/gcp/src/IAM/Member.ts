@@ -20,8 +20,9 @@ export type MemberProps = {
   kind: GcpIamResourceKind;
   /**
    * Full resource name (`projects/p/locations/l/services/s`), a bucket name
-   * for `storage.bucket`, or a project id for `project`. Changing it
-   * replaces the grant.
+   * for `storage.bucket`, a project id for `project` / `iap.web`, or a
+   * BackendService self-link / IAP resource path for `iap.webBackendService`.
+   * Changing it replaces the grant.
    */
   name: string;
   /** Role to grant, e.g. `roles/run.invoker`. Changing it replaces the grant. */
@@ -92,6 +93,22 @@ export type Member = Resource<"GCP.IAM.Member", MemberProps, MemberProps, never,
  *     title: "public objects only",
  *     expression: Output.interpolate`resource.name.startsWith("projects/_/buckets/${bucket.bucketName}/objects/public/")`,
  *   },
+ * });
+ * ```
+ *
+ * ### Granting access through Identity-Aware Proxy
+ * `iap.webBackendService` takes a Compute Engine BackendService self-link
+ * (global or regional) or an IAP resource path
+ * (`projects/p/iap_web/compute/services/s`); `iap.web` takes a project id
+ * and grants access to every IAP-protected app in the project.
+ *
+ * **Example:** Let a user through IAP to one backend service
+ * ```typescript
+ * yield* GCP.IAM.Member("AdminIapAccess", {
+ *   kind: "iap.webBackendService",
+ *   name: Output.interpolate`${backend.selfLink}`,
+ *   role: "roles/iap.httpsResourceAccessor",
+ *   member: "user:alice@example.com",
  * });
  * ```
  *
