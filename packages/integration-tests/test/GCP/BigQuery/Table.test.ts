@@ -94,12 +94,10 @@ test.provider(
       expect(fetched.clustering?.fields).toEqual(["id"]);
 
       const inserted = yield* bigquery.insertAllTabledata({
+        rows: [{ json: { id: "row-1", created_at: "2024-01-01T00:00:00Z" } }],
         projectId: created.project,
         datasetId: created.datasetId,
         tableId: created.tableId,
-        body: {
-          rows: [{ json: { id: "row-1", created_at: "2024-01-01T00:00:00Z" } }],
-        },
       });
       expect(inserted.insertErrors ?? []).toEqual([]);
 
@@ -277,8 +275,12 @@ test.provider(
 
       const externalStack = (props: { datasetId?: string; requirePartitionFilter?: boolean }) =>
         Effect.gen(function* () {
+          // BigQuery checks hive-partitioned sources against the bucket's own
+          // IAM policy, not project roles; uniform access gives project owners
+          // object read there (fine-grained buckets refuse storage.objects.get).
           const bucket = yield* GCP.Storage.Bucket("Data", {
             location: "US-CENTRAL1",
+            uniformBucketLevelAccess: true,
             forceDestroy: true,
           });
           const first = yield* GCP.Storage.Object("DayOne", {
@@ -330,12 +332,10 @@ test.provider(
       });
 
       const queried = yield* bigquery.queryJobs({
+        query: `SELECT day, SUM(n) AS total FROM ${created.datasetId}.${created.tableId} GROUP BY day ORDER BY day`,
+        useLegacySql: false,
+        location: created.location,
         projectId: created.project,
-        body: {
-          query: `SELECT day, SUM(n) AS total FROM ${created.datasetId}.${created.tableId} GROUP BY day ORDER BY day`,
-          useLegacySql: false,
-          location: created.location,
-        },
       });
       expect(queried.jobComplete).toEqual(true);
       expect((queried.rows ?? []).map((row) => row.f?.map((cell) => cell.v))).toEqual([
@@ -369,12 +369,10 @@ test.provider(
       );
 
       const filtered = yield* bigquery.queryJobs({
+        query: `SELECT SUM(n) AS total FROM ${created.datasetId}.${created.tableId} WHERE day = '2024-01-01'`,
+        useLegacySql: false,
+        location: created.location,
         projectId: created.project,
-        body: {
-          query: `SELECT SUM(n) AS total FROM ${created.datasetId}.${created.tableId} WHERE day = '2024-01-01'`,
-          useLegacySql: false,
-          location: created.location,
-        },
       });
       expect((filtered.rows ?? []).map((row) => row.f?.map((cell) => cell.v))).toEqual([["3"]]);
 

@@ -234,7 +234,7 @@ const canonicalize = (
   if (Redacted.isRedacted(value)) {
     return {
       _tag: "Redacted",
-      value: Redacted.value(value),
+      value: canonicalize(Redacted.value(value), stripNullish, ancestors),
     };
   }
   // JSON-safe leaves compare by their serialized form (Duration/Date have
@@ -242,6 +242,7 @@ const canonicalize = (
   if (Duration.isDuration(value) || value instanceof Date) return value;
   // Bytes compare by content.
   if (value instanceof Uint8Array) return { __bytes__: bytesToBase64(value) };
+  if (typeof value === "bigint") return { __bigint__: value.toString() };
   if (isPlainData(value)) {
     const rebuilt = mapPlainData(value, ancestors, (child) =>
       canonicalize(child, stripNullish, ancestors),

@@ -2,6 +2,7 @@ import * as AWS from "@alchemy.run/aws";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as redshift from "@distilled.cloud/aws/redshift";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
@@ -70,7 +71,7 @@ describe.sequential(
       test.provider("all capabilities initialize in the runtime", (_stack) =>
         Effect.gen(function* () {
           const response = yield* getJson("/bindings");
-          expect((response as any).bound).toHaveLength(5);
+          expect((response as any).bound).toHaveLength(6);
         }),
       );
     });
@@ -99,6 +100,26 @@ describe.sequential(
           const response = yield* getJson("/events");
           expect((response as any).count).toBeGreaterThanOrEqual(0);
         }),
+      );
+    });
+
+    describe("ModifyAccountAttributes", () => {
+      test.provider(
+        "sets the account's identity federation mode to its current value",
+        (_stack) =>
+          Effect.gen(function* () {
+            const { IdentityConfiguration } = yield* redshift.describeAccountAttributes({});
+            const mode = IdentityConfiguration?.IdentityFederation?.Mode ?? "DEFAULT";
+            const response = (yield* getJson(`/account-attributes?mode=${mode}`)) as {
+              mode: string;
+              empty: string;
+            };
+            expect(response.mode).toBe(mode);
+            expect(response.empty).toBe("ValidationError");
+          }),
+        // The identity configuration is one setting per account and Region,
+        // shared with AccountAttributes.test.ts.
+        { exclusive: "aws:redshift-account-attributes" },
       );
     });
 

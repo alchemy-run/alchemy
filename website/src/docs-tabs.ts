@@ -9,7 +9,7 @@
  *
  * Placement (`slot`):
  * - "start" — always-visible tabs on the left: Alchemy itself (Core, CLI,
- *   Domain), not third-party providers.
+ *   Domain, AI), not third-party providers.
  * - "hub"   — provider hubs, grouped by `category`. Desktop renders one
  *   hover dropdown per category (single-hub categories share a
  *   "More" dropdown); the mobile drawer renders the same groups as
@@ -73,12 +73,16 @@ export const DOCS_TABS: DocsTab[] = [
     prefixes: ["/domain", "/providers/domain"],
     slot: "start",
   },
+  { label: "AI", href: "/ai", prefixes: ["/ai"], slot: "start" },
 
   hub("Cloudflare", "cloudflare", "Clouds", "workers · durable objects · R2 · D1", [
     "/providers/cloudflare",
   ]),
   hub("AWS", "aws", "Clouds", "lambda · ECS · S3 · DynamoDB", ["/providers/aws"]),
   hub("GCP", "gcp", "Clouds", "cloud run · storage · pub/sub", ["/providers/gcp"]),
+  hub("Azure", "azure", "Clouds", "functions · container apps · storage · front door", [
+    "/providers/azure",
+  ]),
   hub("Hetzner", "hetzner", "Clouds", "servers · networks · volumes", ["/providers/hetzner"]),
   hub("Fly", "fly", "Clouds", "apps · machines · volumes", ["/providers/fly"]),
   hub("Railway", "railway", "Clouds", "services · environments · volumes", ["/providers/railway"]),
@@ -91,6 +95,7 @@ export const DOCS_TABS: DocsTab[] = [
   ]),
   hub("Neon", "neon", "Databases", "serverless Postgres · branches", ["/providers/neon"]),
   hub("Turso", "turso", "Databases", "libSQL · groups · tokens", ["/providers/turso"]),
+  hub("Convex", "convex", "Databases", "projects · deployments · functions", ["/providers/convex"]),
   hub("Prisma", "prisma", "Databases", "Prisma Postgres · client", ["/providers/prisma"]),
   hub("SQL", "sql", "Databases", "effect-sql · drizzle · migrations", [
     "/drizzle",
