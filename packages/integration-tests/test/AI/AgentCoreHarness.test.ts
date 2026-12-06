@@ -1,17 +1,21 @@
 import type * as AI from "@alchemy.run/ai";
 import * as AWS from "@alchemy.run/aws";
+import * as GitHub from "@alchemy.run/github";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { actingCases, restartFunction } from "./acting.ts";
 import AgentCoreHarnessFunctionLive, {
   AgentCoreHarnessFunction,
 } from "./fixtures/agentcore/handler";
+import { pushingCases } from "./pushing.ts";
 
-const testOptions = { providers: AWS.providers() };
+// GitHub: the gateway pushes to a repository with the provider's token.
+const testOptions = { providers: Layer.mergeAll(AWS.providers(), GitHub.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "AgentCoreHarness");
 
@@ -44,6 +48,7 @@ describe.skipIf(!!process.env.FAST).sequential(
       "provider:aws:bedrock",
       "provider:aws:bedrockagentcore",
       "provider:aws:lambda",
+      "provider:github",
       "live",
     ],
   },
@@ -75,6 +80,14 @@ describe.skipIf(!!process.env.FAST).sequential(
       restart: Effect.suspend(() => restartFunction(functionName, "AgentCoreHarness")),
       // The same name on every run: each case deletes its session when it is done.
       run: "acting",
+    });
+
+    pushingCases({
+      test,
+      call: (path, query) => call(path, query),
+      run: "agentcore-harness",
+      // AWS runs the harness's own shell, which takes nothing a process was granted.
+      grantsReachItsShell: false,
     });
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 900_000 });

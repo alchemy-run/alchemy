@@ -18,6 +18,7 @@ import {
   tellerRoutes,
   WhoAmILive,
 } from "../acting.ts";
+import { Gitter, GitterLive, Pusher, PusherLive, PushLive, pushing } from "../pushing.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
@@ -102,7 +103,7 @@ const PlannerLive = Planner.toLayer({
   out yourself, and they are correct.
 `;
 
-const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive).pipe(
+const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive, PusherLive, GitterLive).pipe(
   Layer.provide(
     Layer.mergeAll(
       ClaudeCode.Harness(),
@@ -111,6 +112,7 @@ const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive).pipe(
       AddLive,
       TripleLive,
       CountLinesLive,
+      PushLive,
       WhoAmILive,
       // The tool's check runs where the process does.
       StandingLive,
@@ -128,6 +130,7 @@ const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive).pipe(
       ),
     ),
   ),
+  pushing,
 );
 
 export class ClaudeCodeFunction extends Lambda.Function<Lambda.Function>()("ClaudeCodeFunction") {}
@@ -143,7 +146,12 @@ export default ClaudeCodeFunction.make(
     build: { install: ["@earendil-works/pi-codemode"] },
   },
   Effect.gen(function* () {
-    const processes = { Coder: yield* Coder, Planner: yield* Planner };
+    const processes = {
+      Coder: yield* Coder,
+      Planner: yield* Planner,
+      Pusher: yield* Pusher,
+      Gitter: yield* Gitter,
+    };
     const teller = yield* tellerRoutes;
 
     return {

@@ -23,6 +23,7 @@ import {
   tellerRoutes,
   WhoAmILive,
 } from "../acting.ts";
+import { Pusher, PusherLive, PushLive, pushing } from "../pushing.ts";
 import ClaudeMcpFunctionLive, { ClaudeMcpFunction } from "./mcp.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -140,7 +141,7 @@ const Sessions = DynamoDB.Table("ClaudeSessions", {
   attributes: { pk: "S" },
 });
 
-const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive).pipe(
+const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive, PusherLive).pipe(
   Layer.provide(
     Layer.mergeAll(
       AIAWS.ClaudeCodingTools,
@@ -149,6 +150,7 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive).pipe(
       AddLive,
       TripleLive,
       CountLinesLive,
+      PushLive,
       CodesLive,
       WhoAmILive,
       // The tool's check runs where the process does.
@@ -167,6 +169,7 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive).pipe(
       ),
     ),
   ),
+  pushing,
 );
 
 export class ClaudeHarnessFunction extends Lambda.Function<Lambda.Function>()(
@@ -184,7 +187,7 @@ export default ClaudeHarnessFunction.make(
     build: { install: ["@earendil-works/pi-codemode"] },
   },
   Effect.gen(function* () {
-    const processes = { Worker: yield* Worker, Planner: yield* Planner };
+    const processes = { Worker: yield* Worker, Planner: yield* Planner, Pusher: yield* Pusher };
     const teller = yield* tellerRoutes;
 
     return {
