@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { describe, expect } from "@alchemy.run/test";
@@ -12,15 +13,16 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
-import ManageDatabasesTokenWorker, {
+import D1AccountTokenWorker, {
   OperatorStore,
   operatorTokenSecretName,
-} from "./fixtures/manage-databases-token-worker.ts";
-import ManageDatabasesWorker from "./fixtures/manage-databases-worker.ts";
+} from "./fixtures/account-token-worker.ts";
+import D1AccountWorker from "./fixtures/account-worker.ts";
 
 /**
- * Live tests for `D1.ManageDatabases` and the `WriteD1` / `ReadD1Metadata` bindings under it: databases made at runtime, scoped by
- * name, and seeded from another with `clone`.
+ * Live tests for the account-level D1 bindings, `WriteD1` and
+ * `ReadD1Metadata`: databases made, cloned, read and deleted at runtime, each
+ * binding on a token with exactly its one permission group.
  */
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -30,13 +32,13 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 const tags = ["provider:cloudflare", "provider:cloudflare:d1", "live"];
 
 const Stack = Alchemy.Stack(
-  "D1ManageDatabasesStack",
+  "D1AccountBindingsStack",
   { providers: Cloudflare.providers(), state: Cloudflare.state() },
   Effect.gen(function* () {
-    const worker = yield* ManageDatabasesWorker;
-    const withToken = yield* ManageDatabasesTokenWorker;
-    const seed = yield* Cloudflare.D1.Database("ManageDatabasesSeed", {
-      migrations: pathe.resolve(import.meta.dirname, "fixtures/manage-databases-seed"),
+    const worker = yield* D1AccountWorker;
+    const withToken = yield* D1AccountTokenWorker;
+    const seed = yield* Cloudflare.D1.Database("D1AccountSeed", {
+      migrations: pathe.resolve(import.meta.dirname, "fixtures/account-seed"),
     });
     return {
       url: worker.url.as<string>(),
@@ -48,16 +50,16 @@ const Stack = Alchemy.Stack(
 );
 
 /**
- * The operator's side, deployed first and destroyed last: a D1 token kept
- * in the account's Secrets Store, standing in for one made by hand.
- * {@link ManageDatabasesTokenWorker} finds it with `Secret.lookup`.
+ * The operator's side, deployed first and destroyed last: a `D1 Write` token
+ * kept in the account's Secrets Store, standing in for one made by hand.
+ * {@link D1AccountTokenWorker} finds it with `Secret.lookup`.
  */
 const OperatorStack = Alchemy.Stack(
-  "D1ManageDatabasesStackOperator",
+  "D1AccountBindingsOperatorStack",
   { providers: Cloudflare.providers(), state: Cloudflare.state() },
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const token = yield* Cloudflare.ApiToken.AccountApiToken("OperatorDatabasesToken", {
+    const token = yield* Cloudflare.ApiToken.AccountApiToken("OperatorD1WriteToken", {
       accountId,
       policies: [
         {
@@ -67,7 +69,7 @@ const OperatorStack = Alchemy.Stack(
         },
       ],
     });
-    yield* Cloudflare.SecretsStore.Secret("OperatorDatabasesTokenSecret", {
+    yield* Cloudflare.SecretsStore.Secret("OperatorD1WriteTokenSecret", {
       store: yield* OperatorStore,
       name: yield* operatorTokenSecretName,
       value: token.value,
@@ -85,12 +87,21 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
 );
 
 /**
+ * A database name unique to this test case and the stage running it, and the
+ * same on every run: a short hash of the stage keeps it within D1's limits.
+ */
+const databaseName = (stage: string, name: string) =>
+  Effect.sync(
+    () => `d1acct-${crypto.createHash("sha256").update(stage).digest("hex").slice(0, 12)}-${name}`,
+  );
+
+/**
  * The API tokens the stack's own deploy minted, by logical id, each with the
  * permission groups Cloudflare reports on the live token.
  */
 const mintedTokens = (stage: string) =>
   Effect.gen(function* () {
-    const where = { stack: "D1ManageDatabasesStack", stage };
+    const where = { stack: "D1AccountBindingsStack", stage };
     const state = yield* yield* State;
     const rows = yield* Effect.forEach(yield* state.list(where), (fqn) =>
       state.get({ ...where, fqn }),
@@ -162,79 +173,68 @@ const ok = (method: "GET" | "POST" | "DELETE", url: string) =>
     ),
   );
 
-describe.sequential("D1.ManageDatabases", () => {
+/**
+ * Delete, through the Worker, any database left under `name` by an
+ * interrupted run, so each case starts from none.
+ */
+const deleteNamed = (url: string, name: string) =>
+  Effect.gen(function* () {
+    const found: { id: string; name: string }[] = yield* ok(
+      "GET",
+      `${url}/databases?name=${encodeURIComponent(name)}`,
+    );
+    for (const db of found.filter((db) => db.name === name)) {
+      yield* ok("DELETE", `${url}/databases/${db.id}`);
+    }
+  });
+
+describe.sequential("D1 account bindings", () => {
   test(
-    "create, get, list and delete a database in the binding's scope",
+    "WriteD1 creates, gets, lists and deletes a database",
     Effect.gen(function* () {
-      const { url } = yield* stack;
-      yield* ok("DELETE", `${url}/databases/life`);
-      const made = yield* ok("POST", `${url}/databases/life`);
-      expect(made.name).toBe("life");
-      expect(made.databaseName.endsWith("-life")).toBe(true);
+      const { url, stage } = yield* stack;
+      const name = yield* databaseName(stage, "life");
+      yield* deleteNamed(url, name);
+      const made = yield* ok("POST", `${url}/databases/${name}`);
+      expect(made.name).toBe(name);
       expect(made.id).toMatch(/^[0-9a-f-]{36}$/);
-      expect((yield* ok("GET", `${url}/databases/life`)).id).toBe(made.id);
-      expect((yield* ok("GET", `${url}/databases`)).map((d: { name: string }) => d.name)).toContain(
-        "life",
-      );
-      yield* ok("DELETE", `${url}/databases/life`);
-      expect(yield* ok("GET", `${url}/databases/life`)).toBeNull();
-      yield* ok("DELETE", `${url}/databases/life`);
+      expect((yield* ok("GET", `${url}/databases/${made.id}`)).name).toBe(name);
+      expect(
+        (yield* ok("GET", `${url}/databases?name=${name}`)).map((d: { id: string }) => d.id),
+      ).toEqual([made.id]);
+      yield* ok("DELETE", `${url}/databases/${made.id}`);
+      expect(yield* ok("GET", `${url}/databases/${made.id}`)).toBeNull();
+      // Deleting a missing database succeeds.
+      yield* ok("DELETE", `${url}/databases/${made.id}`);
     }),
     { tags, timeout: 180_000 },
   );
 
   test(
-    "create of an existing database fails DatabaseAlreadyExists, and get finds it",
+    "WriteD1 createDatabase of a taken name fails DatabaseAlreadyExists",
     Effect.gen(function* () {
-      const { url } = yield* stack;
-      yield* ok("DELETE", `${url}/databases/twice`);
-      const first = yield* ok("POST", `${url}/databases/twice`);
-      const again = yield* send("POST", `${url}/databases/twice`);
+      const { url, stage } = yield* stack;
+      const name = yield* databaseName(stage, "twice");
+      yield* deleteNamed(url, name);
+      const first = yield* ok("POST", `${url}/databases/${name}`);
+      const again = yield* send("POST", `${url}/databases/${name}`);
       expect(again.status).toBe(500);
       expect(again.body._tag).toBe("DatabaseAlreadyExists");
-      expect((yield* ok("GET", `${url}/databases/twice`)).id).toBe(first.id);
-      yield* ok("DELETE", `${url}/databases/twice`);
+      yield* ok("DELETE", `${url}/databases/${first.id}`);
     }),
     { tags, timeout: 180_000 },
   );
 
   test.provider(
-    "a database outside the binding's scope is never listed or deleted",
+    "WriteD1 cloneDatabase copies another database's tables and rows",
     () =>
       Effect.gen(function* () {
-        const { url } = yield* stack;
+        const { url, stage, seedId } = yield* stack;
         const { accountId } = yield* yield* CloudflareEnvironment;
-        yield* ok("DELETE", `${url}/databases/scope`);
-        const inScope = yield* ok("POST", `${url}/databases/scope`);
-        const outside = `x${inScope.databaseName}`;
-        const made = yield* d1
-          .createDatabase({ accountId, name: outside })
-          .pipe(Effect.catchTag("DatabaseAlreadyExists", () => Effect.succeed(undefined)));
-        const listed = (yield* ok("GET", `${url}/databases`)).map(
-          (d: { databaseName: string }) => d.databaseName,
-        );
-        expect(listed).toContain(inScope.databaseName);
-        expect(listed).not.toContain(outside);
-        yield* ok("DELETE", `${url}/databases/scope`);
-        // `get` finds only the scope's own name, never one that merely contains it.
-        expect(yield* ok("GET", `${url}/databases/scope`)).toBeNull();
-        const survivor = (yield* d1.listDatabases({ accountId, name: outside })).result.find(
-          (d) => d.name === outside,
-        );
-        expect(survivor?.name).toBe(outside);
-        yield* d1.deleteDatabase({ accountId, databaseId: survivor?.uuid ?? made?.uuid ?? "" });
-      }),
-    { tags, timeout: 180_000 },
-  );
-
-  test.provider(
-    "create with clone seeds the database with a copy of another's tables and rows",
-    () =>
-      Effect.gen(function* () {
-        const { url, seedId } = yield* stack;
-        const { accountId } = yield* yield* CloudflareEnvironment;
-        yield* ok("DELETE", `${url}/databases/cloned`);
-        const made = yield* ok("POST", `${url}/databases/cloned?clone=${seedId}`);
+        const name = yield* databaseName(stage, "cloned");
+        yield* deleteNamed(url, name);
+        const made = yield* ok("POST", `${url}/databases/${name}`);
+        yield* ok("POST", `${url}/databases/${made.id}/clone?from=${seedId}`);
         const queryDb = yield* d1.queryDatabase;
         const rows = (yield* queryDb({
           accountId,
@@ -242,34 +242,34 @@ describe.sequential("D1.ManageDatabases", () => {
           sql: "SELECT body FROM notes",
         })).result[0]?.results;
         expect(rows).toEqual([{ body: "seeded" }]);
-        yield* ok("DELETE", `${url}/databases/cloned`);
+        yield* ok("DELETE", `${url}/databases/${made.id}`);
       }),
     { tags, timeout: 300_000 },
   );
 
   test(
-    "a create whose clone fails leaves no database behind",
+    "WriteD1 cloneDatabase from a missing source fails DatabaseNotFound",
     Effect.gen(function* () {
-      const { url } = yield* stack;
-      yield* ok("DELETE", `${url}/databases/badclone`);
-      // A source that doesn't exist: the clone fails after the database is made.
+      const { url, stage } = yield* stack;
+      const name = yield* databaseName(stage, "badclone");
+      yield* deleteNamed(url, name);
+      const made = yield* ok("POST", `${url}/databases/${name}`);
       const failed = yield* send(
         "POST",
-        `${url}/databases/badclone?clone=00000000-0000-4000-8000-000000000000`,
+        `${url}/databases/${made.id}/clone?from=00000000-0000-4000-8000-000000000000`,
       );
       expect(failed.status).toBe(500);
       expect(failed.body._tag).toBe("DatabaseNotFound");
-      // A retried step would otherwise meet DatabaseAlreadyExists and take an unseeded database.
-      expect(yield* ok("GET", `${url}/databases/badclone`)).toBeNull();
+      yield* ok("DELETE", `${url}/databases/${made.id}`);
     }),
     { tags, timeout: 180_000 },
   );
 
   test(
-    "create with a database name Cloudflare refuses fails InvalidProperty",
+    "WriteD1 createDatabase with a name Cloudflare refuses fails InvalidProperty",
     Effect.gen(function* () {
       const { url } = yield* stack;
-      // D1 takes letters, digits, hyphens and underscores (and keeps their case) (measured).
+      // D1 takes letters, digits, hyphens and underscores (measured).
       const refused = yield* send("POST", `${url}/databases/${"bad.name"}`);
       expect(refused.status).toBe(500);
       expect((refused.body as { _tag?: string })._tag).toBe("InvalidProperty");
@@ -278,37 +278,31 @@ describe.sequential("D1.ManageDatabases", () => {
   );
 
   test(
-    "a token from the Secrets Store manages databases",
+    "WriteD1 with a token from the Secrets Store creates and deletes a database",
     Effect.gen(function* () {
-      const { tokenUrl } = yield* stack;
-      yield* ok("DELETE", `${tokenUrl}/databases/token`);
-      const made = yield* ok("POST", `${tokenUrl}/databases/token`);
-      expect(made.name).toBe("token");
-      expect((yield* ok("GET", `${tokenUrl}/databases/token`)).id).toBe(made.id);
-      yield* ok("DELETE", `${tokenUrl}/databases/token`);
-      expect(yield* ok("GET", `${tokenUrl}/databases/token`)).toBeNull();
+      const { tokenUrl, stage } = yield* stack;
+      const name = yield* databaseName(stage, "token");
+      yield* deleteNamed(tokenUrl, name);
+      const made = yield* ok("POST", `${tokenUrl}/databases/${name}`);
+      expect((yield* ok("GET", `${tokenUrl}/databases/${made.id}`)).name).toBe(name);
+      yield* ok("DELETE", `${tokenUrl}/databases/${made.id}`);
+      expect(yield* ok("GET", `${tokenUrl}/databases/${made.id}`)).toBeNull();
     }),
     { tags, timeout: 180_000 },
   );
 
-  test.provider(
-    "ReadD1Metadata lists and reads databases with a D1 Metadata Read token",
-    () =>
-      Effect.gen(function* () {
-        const { tokenUrl } = yield* stack;
-        yield* ok("DELETE", `${tokenUrl}/databases/meta`);
-        const made = yield* ok("POST", `${tokenUrl}/databases/meta`);
-        const listed = yield* ok(
-          "GET",
-          `${tokenUrl}/metadata?name=${encodeURIComponent(made.databaseName)}`,
-        );
-        expect(listed).toEqual([
-          { id: made.id, name: made.databaseName, createdOn: made.createdOn },
-        ]);
-        expect((yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).name).toBe(made.databaseName);
-        yield* ok("DELETE", `${tokenUrl}/databases/meta`);
-        expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toBeNull();
-      }),
+  test(
+    "ReadD1Metadata lists and reads databases",
+    Effect.gen(function* () {
+      const { tokenUrl, stage } = yield* stack;
+      const name = yield* databaseName(stage, "meta");
+      yield* deleteNamed(tokenUrl, name);
+      const made = yield* ok("POST", `${tokenUrl}/databases/${name}`);
+      expect(yield* ok("GET", `${tokenUrl}/metadata?name=${name}`)).toEqual([made]);
+      expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toEqual(made);
+      yield* ok("DELETE", `${tokenUrl}/databases/${made.id}`);
+      expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toBeNull();
+    }),
     { tags, timeout: 180_000 },
   );
 
@@ -317,12 +311,11 @@ describe.sequential("D1.ManageDatabases", () => {
     () =>
       Effect.gen(function* () {
         const { stage } = yield* stack;
-        // `WriteD1` (under ManageDatabases) and `ReadD1Metadata` each grant one group; the
-        // Worker whose `WriteD1` reads its token from the Secrets Store gets a token only
-        // for its `ReadD1Metadata`.
+        // The token Worker's WriteD1 reads its token from the Secrets Store,
+        // so its minted token is for ReadD1Metadata alone.
         expect(yield* mintedTokens(stage)).toEqual({
-          ManageDatabasesWorkerToken: ["D1 Write"],
-          ManageDatabasesTokenWorkerToken: ["D1 Metadata Read"],
+          D1AccountWorkerToken: ["D1 Write"],
+          D1AccountTokenWorkerToken: ["D1 Metadata Read"],
         });
       }),
     { tags, timeout: 60_000 },

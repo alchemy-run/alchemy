@@ -6,4 +6,3 @@ export * from "./ReadD1Metadata.ts";
 export * from "./ReadD1MetadataHttp.ts";
 export * from "./WriteD1.ts";
 export * from "./WriteD1Http.ts";
-export * from "./ManageDatabases.ts";

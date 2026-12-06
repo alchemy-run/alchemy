@@ -50,8 +50,7 @@ export interface WriteD1Client extends ReadD1MetadataClient {
  *
  * Cloudflare scopes `D1 Write` to the whole account (no grant reaches a
  * database that doesn't exist yet), so the token can change any database on
- * it. To give each tenant a database under a prefix only it addresses, use
- * {@link ManageDatabases}, which builds on this binding.
+ * it.
  *
  * ### Make a database at runtime
  * **Example:** Create and delete a database from a Worker
