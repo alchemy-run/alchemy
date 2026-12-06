@@ -96,7 +96,7 @@ test.provider(
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
 );
 
-test.provider(
+test.provider.skipIf(!!process.env.FAST)(
   "serverless NEG backend with Cloud Armor security policy and IAP",
   (stack) =>
     Effect.gen(function* () {
