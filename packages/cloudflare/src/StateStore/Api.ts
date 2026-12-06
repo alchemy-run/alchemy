@@ -38,18 +38,18 @@ export const STATE_STORE_SCRIPT_NAME = DEFAULT_STATE_STORE_NAME;
  * compare against this constant; a mismatch (or 404) triggers a
  * forced redeploy via the bootstrap flow.
  */
+// v11: new Durable Object entries use authenticated AES-256-GCM bound to
+// their storage keys. Legacy AES-CTR records remain readable, and failed
+// decryption is never mistaken for missing state.
+// v10: transient Durable Object failures following a first deploy are retried;
+// unreadable entries were treated as absent (#1399), superseded in v11.
+// v9: records may contain secrets sealed by a client's StateEncryption layer;
+// older clients must refuse the store instead of reading a sealed envelope.
 // v8: failures behind the auth middleware answer as a typed `StateStoreFailure`
 // (v7 encoded them through `Unauthorized`'s schema and answered a bare 500),
 // FQNs longer than 100 URI-encoded chars are routed, secret reads retry, and
 // requests for the legacy bootstrap stack are refused.
-// v9: records may carry secrets a client encrypted with a StateEncryption
-// layer. The Worker stores them as before; the bump makes every Alchemy from
-// before StateEncryption refuse the store, instead of reading a ciphertext
-// envelope as the secret.
-// v10: Store calls ride out the Durable Object internal errors that follow a
-// store's first deploy, and an entry under a lost key reads as absent instead
-// of failing the request (#1399).
-export const STATE_STORE_VERSION = 10 as const;
+export const STATE_STORE_VERSION = 11 as const;
 
 /**
  * The stack older Alchemy versions deployed the store itself with. Those
