@@ -30,6 +30,12 @@ const viteFixtureDir = pathe.resolve(import.meta.dirname, "fixtures", "vite-app"
 // Clone under the alchemy package so `vite` resolves from the workspace's
 // hoisted node_modules (the fixture has no node_modules of its own).
 const tempRoot = pathe.resolve(import.meta.dirname, "../../../.tmp");
+const webFunctionMain = pathe.resolve(
+  import.meta.dirname,
+  "fixtures",
+  "router-web-function",
+  "server.ts",
+);
 
 const htmlPage = (marker: string) => `<!doctype html>
 <html>
@@ -210,6 +216,43 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         yield* stack.destroy();
       }),
     { tags: ["local"], timeout: 120_000 },
+  );
+
+  /**
+   * A Router in front of a Web Function, as an app's `/api/*` route. The
+   * Router's viewer-request function sends the request to floci's emulated
+   * CloudFront edge, which must reach the Web Function floci itself hosts
+   * rather than refusing its loopback address as a private origin (#4082).
+   */
+  test.provider(
+    "a url route reaches a Web Function floci hosts",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const api = yield* AWS.Lambda.WebFunction("RouterApi", {
+              main: webFunctionMain,
+              authType: "ApplicationManaged",
+              env: { GREETING: "router-web-function" },
+            });
+            const router = yield* AWS.Website.Router("WebFunctionRouter", {
+              routes: { "/api/*": { url: api.url } },
+            });
+            return { routerUrl: router.url };
+          }),
+        );
+
+        const routerUrl = deployed.routerUrl;
+        assert(typeof routerUrl === "string");
+        yield* expectRouterBody(routerUrl, "/api/", {
+          includes: ["greeting=router-web-function path=/api/"],
+        });
+
+        yield* stack.destroy();
+      }),
+    { tags: ["local"], timeout: 240_000 },
   );
 
   /**
