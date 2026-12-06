@@ -27,6 +27,8 @@ import {
   reportDefects,
   type Stub,
   unwrapDefects,
+  type WorkLease,
+  WorkLeases,
 } from "alchemy/Workers/ObjectHost";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -599,40 +601,24 @@ const acquireLease = (state: ObjectStateShape, lease: string) =>
   );
 
 /**
- * A drain's lease, where the instance needs one: a host whose drains run
- * alone (`ObjectState.drainsAlone`) takes none, and writes no row for it.
+ * A drain's lease: the host's {@link WorkLeases} where it provides them,
+ * otherwise a lease in the instance's storage.
  */
-const drainLease = (state: ObjectStateShape, lease: string) => {
-  if (state.drainsAlone) {
-    // The instance's own drains are all there are: whether one runs is known here.
-    let draining = false;
-    return {
-      acquire: Effect.sync((): number | undefined => {
-        draining = true;
-        return undefined;
-      }),
-      renew: Effect.void,
-      release: Effect.sync(() => {
-        draining = false;
-      }),
-      held: Effect.sync(() => draining),
-    };
-  }
+const drainLease = Effect.fn(function* (state: ObjectStateShape, lease: string) {
+  const leases = yield* Effect.serviceOption(WorkLeases);
+  if (Option.isSome(leases)) return leases.value.lease(lease);
   return {
-    /** `undefined` once taken, or when the lease another drain holds ends. */
-    acquire: exclusively(acquireLease(state, lease)),
-    /** Keep it for another {@link LEASE_MS}. Call in the transaction of the work it covers. */
+    acquire: state.exclusive(acquireLease(state, lease)),
     renew: Effect.flatMap(Clock.currentTimeMillis, (now) =>
       state.storage.put(lease, now + LEASE_MS),
     ),
     release: state.storage.delete(lease).pipe(Effect.ignore),
-    /** Whether a drain holds it now. */
     held: Effect.gen(function* () {
       const until = yield* state.storage.get<number>(lease);
       return until !== undefined && until > (yield* Clock.currentTimeMillis);
     }),
-  };
-};
+  } satisfies WorkLease;
+});
 
 /** Rows a drain has processed before it deletes them, in one write. */
 const DRAINED_BATCH = 16;
@@ -663,7 +649,7 @@ const PASS_MS = 5_000;
 const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Effect.Effect<void>) {
   const state = yield* ObjectState;
   const prefix = `${name}:`;
-  const lease = drainLease(state, `${name}-lease`);
+  const lease = yield* drainLease(state, `${name}-lease`);
   const acquire = lease.acquire;
   // A callback ignores a schedule whose progress isn't past the pending
   // one's, so each staging and each hand-on counts one past both the last
@@ -3126,7 +3112,7 @@ const projectionObject = Effect.fn(function* (
   });
   const size = kit.options.batch?.size ?? 1;
   const waitMillis = kit.options.batch?.waitMillis ?? 0;
-  const lease = drainLease(state, "drain-lease");
+  const lease = yield* drainLease(state, "drain-lease");
   const acquire = lease.acquire;
   // Re-run the drain later: when a short batch has waited long enough, or after a failure.
   let wake: (at: number, progress?: number) => Effect.Effect<void> = () => Effect.void;

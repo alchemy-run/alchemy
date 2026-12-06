@@ -12,12 +12,14 @@ import {
   ATTACHMENT_HEADER,
   type Namespace,
   type ObjectImpl,
+  instanceWorkLeases,
   ObjectHost,
   type ObjectSocket,
   ObjectState,
   type ObjectStateShape,
   objectName,
   parseObjectName,
+  WorkLeases,
 } from "alchemy/Workers/ObjectHost";
 import { type Alarm, storageCallbacks } from "alchemy/Workers/StorageCallbacks";
 import * as Cause from "effect/Cause";
@@ -605,9 +607,6 @@ export const layerObjectHost = <PoolReq>(
         const named = new Map<string, Queue.Queue<LiveFrame, Cause.Done>>();
         const state: ObjectStateShape = {
           storage,
-          // The runner's storage refuses a stale instance's writes, and
-          // `storageCallbacks` runs one pass at a time.
-          drainsAlone: Option.isNone(native),
           exclusive: (effect) => gate.exclusive(effect),
           // Background work stays part of the call that started it.
           waitUntil: (effect) => Effect.asVoid(Effect.forkIn(effect, instanceScope)),
@@ -641,6 +640,11 @@ export const layerObjectHost = <PoolReq>(
         };
         const record = yield* build.pipe(
           Effect.provideService(ObjectState, state),
+          // The runner's storage refuses a stale instance's writes, and
+          // `storageCallbacks` runs one pass at a time: no lease in storage.
+          Option.isSome(native)
+            ? (effect) => effect
+            : Effect.provideService(WorkLeases, instanceWorkLeases),
           Effect.provide(callbacks.callbacks),
           // The rows beside the instance's, where the pool gives it no object of its own.
           database === undefined

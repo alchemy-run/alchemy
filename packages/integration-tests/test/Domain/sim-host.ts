@@ -1,6 +1,7 @@
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { type InputGateShape, makeInputGate } from "alchemy/Workers/InputGate";
+import { instanceWorkLeases, WorkLeases } from "alchemy/Workers/ObjectHost";
 import { storageCallbacks } from "alchemy/Workers/StorageCallbacks";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -224,8 +225,6 @@ export const simHost = (
                 ? inputGate!.exclusive(effect)
                 : gate.withPermits(1)(effect),
             waitUntil: (effect) => Effect.asVoid(Effect.forkIn(effect, scope)),
-            // A host's own storage refuses a stale copy's writes, as that host says.
-            ...(options.storage === undefined ? {} : { drainsAlone: true }),
           } satisfies DurableObjects.ObjectStateShape,
           runtime: {
             Type: "Sim",
@@ -239,15 +238,17 @@ export const simHost = (
       });
       built = Effect.gen(function* () {
         const { state, runtime, callbacks } = yield* services;
-        const record = yield* classes
-          .get(cls)!
-          .pipe(
-            asCall,
-            Effect.provideService(DurableObjects.ObjectState, state),
-            Effect.provideService(RuntimeContext, runtime),
-            Effect.provideService(Scope.Scope, scope),
-            Effect.provide(callbacks),
-          );
+        const record = yield* classes.get(cls)!.pipe(
+          asCall,
+          Effect.provideService(DurableObjects.ObjectState, state),
+          // A host's own storage refuses a stale copy's writes, as that host says.
+          options.storage === undefined
+            ? (effect) => effect
+            : Effect.provideService(WorkLeases, instanceWorkLeases),
+          Effect.provideService(RuntimeContext, runtime),
+          Effect.provideService(Scope.Scope, scope),
+          Effect.provide(callbacks),
+        );
         // Each call runs as its own event, with the instance's runtime.
         const methods: Record<string, unknown> = {};
         for (const [method, value] of Object.entries(record)) {
