@@ -11,31 +11,27 @@ It suits a small store, or one per tenant. Each of these databases has a size li
 
 A Durable Object has a SQLite database of its own, beside the code that reads it. A store kept there belongs to that one object: the facts of one tenant, one document or one conversation.
 
-`@effect/sql-sqlite-do` makes the object's storage a `SqlClient`. Build the store when the object starts, and its methods read it:
+`DurableObjectLayer` makes the object's storage a `SqlClient`. Provide the store to the object, and its methods read it:
 
 ```typescript title="src/Tenant.ts"
+import * as SQL from "@alchemy.run/cloudflare/Workers/SQL";
 import * as OntologySql from "@alchemy.run/ontology/Sql";
-import * as SqliteDoClient from "@effect/sql-sqlite-do/SqliteClient";
+
+const TenantStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.DurableObjectLayer()),
+  Layer.orDie,
+);
 
 export class Tenant extends Cloudflare.DurableObject<Tenant>()(
   "Tenant",
   Effect.gen(function* () {
-    const state = yield* Cloudflare.DurableObjectState;
-    return Effect.gen(function* () {
-      const store = yield* BankOntology.Store.pipe(
-        Effect.provide(
-          OntologySql.Store(BankOntology).pipe(
-            Layer.provide(SqliteDoClient.layer({ storage: state.raw.storage })),
-          ),
-        ),
-      );
-      return {
-        overdrawn: () => store.members(Overdrawn),
-        setBalance: (accountId: AccountId, cents: number) =>
-          store.assert(Balance, accountId, cents),
-      };
+    const store = yield* BankOntology.Store;
+    return Effect.succeed({
+      overdrawn: () => store.members(Overdrawn),
+      setBalance: (accountId: AccountId, cents: number) =>
+        store.assert(Balance, accountId, cents),
     });
-  }),
+  }).pipe(Effect.provide(TenantStore)),
 ) {}
 ```
 

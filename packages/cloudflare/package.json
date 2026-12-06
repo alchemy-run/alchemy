@@ -778,6 +778,7 @@
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/iceberg": "workspace:*",
     "@effect/sql-d1": "catalog:",
+    "@effect/sql-sqlite-do": "catalog:",
     "pathe": "catalog:",
     "picomatch": "catalog:",
     "rolldown": "catalog:",

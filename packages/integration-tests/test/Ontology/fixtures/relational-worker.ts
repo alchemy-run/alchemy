@@ -1,8 +1,8 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as D1 from "@alchemy.run/cloudflare/D1/SQL";
+import * as DurableObjectSQL from "@alchemy.run/cloudflare/Workers/SQL";
 import * as SQL from "@alchemy.run/sql/SQLite";
 import * as Turso from "@alchemy.run/turso";
-import * as SqliteDoClient from "@effect/sql-sqlite-do/SqliteClient";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -21,14 +21,12 @@ export const FactsTurso = Effect.gen(function* () {
 export class FactsObject extends Cloudflare.DurableObject<FactsObject>()(
   "OntologyFactsObject",
   Effect.gen(function* () {
-    const state = yield* Cloudflare.DurableObjectState;
-    return Effect.gen(function* () {
-      const services = yield* Layer.build(SqliteDoClient.layer({ storage: state.raw.storage }));
-      return {
-        run: (n: number): Effect.Effect<Outcome> => runCase(n).pipe(Effect.provide(services)),
-      };
+    const sql = yield* SqlClient;
+    return Effect.succeed({
+      run: (n: number): Effect.Effect<Outcome> =>
+        runCase(n).pipe(Effect.provideService(SqlClient, sql)),
     });
-  }),
+  }).pipe(Effect.provide(DurableObjectSQL.DurableObjectLayer())),
 ) {}
 
 /**
