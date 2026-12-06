@@ -567,38 +567,29 @@ export const BucketProvider = () =>
         for (const key of removed) {
           nextLabels[key] = null;
         }
-        current = yield* storage
-          .patchBuckets({
-            storageClass,
-            versioning: { enabled: versioning },
-            labels: nextLabels as unknown as Record<string, string>,
-            iamConfiguration: ublChanged
-              ? {
-                  uniformBucketLevelAccess: {
-                    enabled: uniformBucketLevelAccess,
-                  },
-                }
-              : undefined,
-            website: websiteChanged
-              ? ((desiredWebsite === undefined
-                  ? null
-                  : {
-                      mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
-                      notFoundPage: desiredWebsite.notFoundPage ?? null,
-                    }) as unknown as storage.BucketWebsite)
-              : undefined,
-            cors: corsChanged ? news.cors : undefined,
-            bucket: bucketName,
-            projection: "full",
-          })
-          .pipe(
-            // GCS rejects concurrent or rapid back-to-back metadata patches with 409.
-            Effect.retry({
-              while: (error) => error._tag === "Conflict",
-              times: 5,
-              schedule: Schedule.exponential("1 second"),
-            }),
-          );
+        current = yield* storage.patchBuckets({
+          storageClass,
+          versioning: { enabled: versioning },
+          labels: nextLabels as unknown as Record<string, string>,
+          iamConfiguration: ublChanged
+            ? {
+                uniformBucketLevelAccess: {
+                  enabled: uniformBucketLevelAccess,
+                },
+              }
+            : undefined,
+          website: websiteChanged
+            ? ((desiredWebsite === undefined
+                ? null
+                : {
+                    mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
+                    notFoundPage: desiredWebsite.notFoundPage ?? null,
+                  }) as unknown as storage.BucketWebsite)
+            : undefined,
+          cors: corsChanged ? news.cors : undefined,
+          bucket: bucketName,
+          projection: "full",
+        });
       }
 
       return toAttrs(current);
