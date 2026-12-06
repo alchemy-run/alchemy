@@ -1,0 +1,61 @@
+---
+title: Dynamic Workers
+description: Load and run a Worker at runtime from code held as a string on a workerd pool — code a customer uploads or a model writes — and what isolation it does and doesn't give you.
+---
+
+A Dynamic Worker is code a Worker loads while it runs: a plugin a customer uploaded, a script a model wrote. workerd compiles it into an isolate of its own, in the same process, and the loaded Worker is called like any other.
+
+## Load a Worker
+
+`Workerd.WorkerLoader` gives the Worker a loader:
+
+```typescript title="src/runner.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Default } from "./cluster.ts";
+
+export default class Runner extends Workerd.Worker<Runner>()(
+  "Runner",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const loader = yield* Workerd.WorkerLoader("LOADER");
+
+    return {
+      fetch: Effect.gen(function* () {
+        const worker = yield* loader.load({
+          compatibilityDate: "2026-01-01",
+          mainModule: "main.js",
+          modules: {
+            "main.js": `export default { fetch: () => new Response("hello from loaded code") }`,
+          },
+          globalOutbound: null,
+        });
+        const response = yield* worker.fetch(HttpClientRequest.get("http://loaded/"));
+        return HttpServerResponse.text(yield* response.text);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+`globalOutbound: null` gives the loaded code no network.
+
+## Keep a loaded Worker
+
+`get` caches a Worker under a name, and loads it only when the instance has none:
+
+```typescript title="src/runner.ts"
+const worker = yield* loader.get("plugin-v1", () => ({
+  compatibilityDate: "2026-01-01",
+  mainModule: "main.js",
+  modules: { "main.js": source },
+}));
+```
+
+A loaded Worker stays on the instance that loaded it: each instance of the pool compiles the code it is asked for.
+
+## What isolation you get
+
+The loaded isolate reaches only what you hand it. But workerd is not a hardened sandbox: it doesn't have the layers of defense that running code you don't trust needs. Run a pool that loads such code on machines that hold nothing else.
