@@ -1759,9 +1759,10 @@ describe(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { base } = yield* writeEnvFiles;
+        // nginx keeps running, so the plans below compare only the env file:
+        // a `start: true` command that exits would plan an update to restart it.
         const container = Docker.Container("env-file-bytes-container", {
           image: "nginx:alpine",
-          command: printLayered,
           envFiles: [base],
           start: true,
         });
