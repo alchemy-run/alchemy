@@ -1,0 +1,152 @@
+---
+title: "Part 2: A Room for Each Name"
+description: Give each chat room a Durable Object with its own SQLite database, and call it from the Worker.
+sidebar:
+  order: 2
+---
+
+In [Part 1](/workerd/tutorial/part-1) a Worker ran on three instances. Now each chat room becomes a Durable Object: one instance for each room name, with the room's messages in its own database.
+
+## Declare the Durable Object
+
+A Durable Object is a class with one instance for each name. The outer Effect resolves the instance's state:
+
+```diff lang="typescript" title="src/room.ts"
++import * as Workerd from "@alchemy.run/workerd";
++import * as Effect from "effect/Effect";
++
++export default class Room extends Workerd.DurableObject<Room>()(
++  "Room",
++  Effect.gen(function* () {
++    const state = yield* Workerd.DurableObjectState;
++
++    return Effect.gen(function* () {
++      return {};
++    });
++  }),
++) {}
+```
+
+The inner Effect runs each time an instance starts, and returns its methods.
+
+## Create its table
+
+Each instance has a SQLite database of its own. Create the table when the instance starts:
+
+```diff lang="typescript" title="src/room.ts"
+     return Effect.gen(function* () {
++      yield* state.storage.sql.exec(
++        "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL, text TEXT NOT NULL)",
++      );
++
+       return {};
+     });
+```
+
+The statement is safe to run again, since an instance starts many times over its life.
+
+## Post a message
+
+```diff lang="typescript" title="src/room.ts"
+-      return {};
++      return {
++        post: (author: string, text: string) =>
++          state.storage.sql
++            .exec("INSERT INTO messages (author, text) VALUES (?, ?)", author, text)
++            .pipe(Effect.asVoid),
++      };
+```
+
+The write is acknowledged once the cluster's bucket holds it.
+
+## Read the history
+
+```diff lang="typescript" title="src/room.ts"
+       return {
+         post: (author: string, text: string) =>
+           state.storage.sql
+             .exec("INSERT INTO messages (author, text) VALUES (?, ?)", author, text)
+             .pipe(Effect.asVoid),
++        history: () =>
++          state.storage.sql
++            .exec<{
++              author: string;
++              text: string;
++            }>("SELECT author, text FROM messages ORDER BY id")
++            .pipe(Effect.flatMap((cursor) => cursor.toArray())),
+       };
+```
+
+## Host the class on the Worker
+
+Yielding the class in the Worker hosts it there, and gives the Worker its namespace:
+
+```diff lang="typescript" title="src/api.ts"
+ import { Default } from "./cluster.ts";
++import Room from "./room.ts";
+
+ export default class Api extends Workerd.Worker<Api>()(
+   "Api",
+   { main: import.meta.url },
+   Effect.gen(function* () {
++    const rooms = yield* Room;
++
+     return {
+       fetch: Effect.succeed(HttpServerResponse.text("Hello from workerd")),
+     };
+   }).pipe(Effect.provide(Default)),
+ ) {}
+```
+
+## Call a room by its name
+
+```diff lang="typescript" title="src/api.ts"
+ import * as Workerd from "@alchemy.run/workerd";
+ import * as Effect from "effect/Effect";
++import { HttpServerRequest } from "effect/http/HttpServerRequest";
+ import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ import { Default } from "./cluster.ts";
+ import Room from "./room.ts";
+
+ export default class Api extends Workerd.Worker<Api>()(
+   "Api",
+   { main: import.meta.url },
+   Effect.gen(function* () {
+     const rooms = yield* Room;
+
+     return {
+-      fetch: Effect.succeed(HttpServerResponse.text("Hello from workerd")),
++      fetch: Effect.gen(function* () {
++        const request = yield* HttpServerRequest;
++        const url = new URL(request.url, "http://api");
++        const [, resource, name] = url.pathname.split("/");
++        if (resource !== "rooms" || !name) {
++          return HttpServerResponse.text("Not found", { status: 404 });
++        }
++        const room = rooms.getByName(name);
++        if (request.method === "POST") {
++          yield* room.post(url.searchParams.get("author") ?? "anonymous", yield* request.text);
++        }
++        return yield* HttpServerResponse.json(yield* room.history());
++      }).pipe(Effect.orDie),
+     };
+   }).pipe(Effect.provide(Default)),
+ ) {}
+```
+
+`rooms.getByName(name)` is a typed stub of the room with that name, wherever in the pool it runs.
+
+## Try it
+
+```sh
+curl -X POST "http://localhost:33662/rooms/lobby?author=sam" -d "hello"
+# [{"author":"sam","text":"hello"}]
+```
+
+The swarm sends each request to one of three instances, and all of them answer with the same history: the `lobby` room runs on one instance, and the others forward its calls there.
+
+## Where next
+
+- Move the pool to a cloud by changing `src/cluster.ts`: [AWS](/workerd/aws), [GCP](/workerd/gcp), [Fly](/workerd/fly), [Hetzner](/workerd/hetzner) or [Kubernetes](/workerd/kubernetes).
+- Read [Leaders and durability](/workerd/leaders-and-durability) for what happens when an instance stops.
+- Add durable multi-step work with [Workflows](/workerd/native-workflows).
