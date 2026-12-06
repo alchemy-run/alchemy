@@ -936,63 +936,62 @@ export interface Reference {
 
 type Attribute = Pick<Reference, "fqn" | "attr">;
 
-/** The attribute `expr` reads straight from a resource, if that is all it does. */
-const attributeOf = (expr: unknown): Attribute | undefined => {
-  if (isResource(expr)) return { fqn: expr.FQN, attr: [] };
-  if (isResourceExpr(expr)) return { fqn: expr.src.FQN, attr: [] };
-  if (isNamedExpr(expr)) return attributeOf(expr.expr);
-  if (isPropExpr(expr)) {
-    const source = attributeOf(expr.expr);
-    const identifier: unknown = expr.identifier;
-    return source !== undefined &&
-      (typeof identifier === "string" || typeof identifier === "number")
-      ? { fqn: source.fqn, attr: [...source.attr, identifier] }
+/** The attribute `value` is, when all it does is read one from a resource. */
+const attributeOf = (value: unknown): Attribute | undefined => {
+  if (isResource(value)) return { fqn: value.FQN, attr: [] };
+  if (isResourceExpr(value)) return { fqn: value.src.FQN, attr: [] };
+  if (isNamedExpr(value)) return attributeOf(value.expr);
+  if (isRefExpr(value)) {
+    // A ref to a resource of another stack or stage is not this stack's to repair.
+    const target = refTarget(value);
+    return target && { fqn: target.FQN, attr: [] };
+  }
+  if (isPropExpr(value)) {
+    const source = attributeOf(value.expr);
+    const key: unknown = value.identifier;
+    return source && (typeof key === "string" || typeof key === "number")
+      ? { fqn: source.fqn, attr: [...source.attr, key] }
       : undefined;
   }
   return undefined;
 };
 
-/** The attributes a computed `expr` reads. */
-const attributesOf = (expr: any): Attribute[] => {
-  const attribute = attributeOf(expr);
-  if (attribute !== undefined) return [attribute];
-  if (isRefExpr(expr)) {
-    const target = refTarget(expr);
-    return target === undefined ? [] : [{ fqn: target.FQN, attr: [] }];
-  }
-  if (isAllExpr(expr)) return expr.outs.flatMap(attributesOf);
-  if (
-    isPropExpr(expr) ||
-    isEffectExpr(expr) ||
-    isApplyExpr(expr) ||
-    isFlatMapExpr(expr) ||
-    isNamedExpr(expr)
-  ) {
-    return attributesOf(expr.expr);
-  }
-  return [];
-};
+/** What a computed `expr` is computed from: an `all`'s members, or the one value it wraps. */
+const inputsOf = (expr: any): ReadonlyArray<unknown> =>
+  isAllExpr(expr)
+    ? expr.outs
+    : isPropExpr(expr) ||
+        isApplyExpr(expr) ||
+        isEffectExpr(expr) ||
+        isFlatMapExpr(expr) ||
+        isNamedExpr(expr)
+      ? [expr.expr]
+      : [];
 
-/** Every {@link Reference} in `value`: a resource's unresolved props or binding data. */
+/**
+ * Every {@link Reference} in `value`: a resource's unresolved props or binding
+ * data. A value that is an attribute gives one reference; a computed value
+ * gives one for each attribute it reads, marked `computed`.
+ */
 export const references = (
   value: unknown,
   path: ReadonlyArray<string | number> = [],
   ancestors: ReadonlySet<object> = new Set(),
 ): Reference[] => {
-  if (isResource(value) || isOutput(value)) {
+  if (isResource(value) || isExpr(value)) {
     const attribute = attributeOf(value);
-    return attribute !== undefined
-      ? [{ path, ...attribute }]
-      : attributesOf(value).map((attribute) => ({ path, ...attribute, computed: true }));
+    if (attribute) return [{ path, ...attribute }];
+    const read = inputsOf(value)
+      .flatMap((input) => references(input))
+      .map(({ fqn, attr }): Reference => ({ path, fqn, attr, computed: true }));
+    // An attribute read twice is one reference.
+    return [...new Map(read.map((ref) => [JSON.stringify([ref.fqn, ref.attr]), ref])).values()];
   }
-  if (isPlainData(value)) {
-    if (ancestors.has(value)) return [];
-    const nested = new Set(ancestors).add(value);
-    return Array.isArray(value)
-      ? value.flatMap((item, index) => references(item, [...path, index], nested))
-      : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
-  }
-  return [];
+  if (!isPlainData(value) || ancestors.has(value)) return [];
+  const nested = new Set(ancestors).add(value);
+  return Array.isArray(value)
+    ? value.flatMap((item, index) => references(item, [...path, index], nested))
+    : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
 };
 
 export const hasOutputs = (value: any): value is Output<any, any> =>
