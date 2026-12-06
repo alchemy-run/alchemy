@@ -1,6 +1,7 @@
 import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as iap from "@distilled.cloud/gcp/iap_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
@@ -106,6 +107,50 @@ test.provider(
         Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
       );
       expect(gone).toBe("gone");
+    }),
+  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
+);
+
+test.provider(
+  "grants and revokes IAP access on a Compute Engine backend service",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const backend = yield* GCP.Compute.BackendService("AdminBackend", {
+            protocol: "HTTPS",
+            loadBalancingScheme: "EXTERNAL_MANAGED",
+          });
+          const accessor = yield* GCP.IAM.ServiceAccount("IapAccessor", {
+            displayName: "IAP Accessor",
+          });
+          const member = Output.interpolate`serviceAccount:${accessor.email}`;
+          yield* GCP.IAM.Member("AdminIapAccessor", {
+            kind: "iap.webBackendService",
+            name: Output.interpolate`${backend.selfLink}`,
+            role: "roles/iap.httpsResourceAccessor",
+            member,
+          });
+          return {
+            project: backend.project,
+            backendName: backend.name,
+            member,
+          };
+        }),
+      );
+
+      const policy = yield* iap.getIamPolicyV1({
+        resource: `projects/${created.project}/iap_web/compute/services/${created.backendName}`,
+        options: { requestedPolicyVersion: 3 },
+      });
+      const binding = (policy.bindings ?? []).find(
+        (item) => item.role === "roles/iap.httpsResourceAccessor",
+      );
+      expect(binding?.members ?? []).toContain(created.member);
+
+      yield* stack.destroy();
     }),
   { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
 );
