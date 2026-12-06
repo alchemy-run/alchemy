@@ -97,7 +97,7 @@ test.provider(
 );
 
 test.provider(
-  "sets, updates, leaves unmanaged, and clears bucket CORS rules",
+  "converges bucket CORS rules, including rules added outside Alchemy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -146,13 +146,16 @@ test.provider(
       expect(updated.cors).toEqual(second);
       expect(yield* observedCors(created.bucketName)).toEqual(second);
 
-      // Omitting `cors` leaves the bucket's rules alone.
-      const unmanaged = yield* stack.deploy(uploads());
-      expect(unmanaged.cors).toEqual(second);
-      expect(yield* observedCors(created.bucketName)).toEqual(second);
+      // Omitting `cors` removes every rule.
+      const omitted = yield* stack.deploy(uploads());
+      expect(omitted.cors).toBeUndefined();
+      expect(yield* observedCors(created.bucketName)).toEqual([]);
 
-      const cleared = yield* stack.deploy(uploads([]));
-      expect(cleared.cors).toBeUndefined();
+      // Rules added outside Alchemy are removed on the next deploy.
+      yield* storage.patchBuckets({ bucket: created.bucketName, cors: [first] });
+      expect(yield* observedCors(created.bucketName)).toEqual([first]);
+      const reverted = yield* stack.deploy(uploads([]));
+      expect(reverted.cors).toBeUndefined();
       expect(yield* observedCors(created.bucketName)).toEqual([]);
 
       yield* stack.destroy();

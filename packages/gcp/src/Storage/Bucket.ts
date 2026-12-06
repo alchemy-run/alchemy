@@ -73,9 +73,9 @@ export type BucketProps = {
    */
   website?: BucketWebsite;
   /**
-   * Cross-Origin Resource Sharing (CORS) rules, applied in order. Pass `[]`
-   * to clear existing rules. Omitting it leaves the bucket's current rules
-   * untouched (unmanaged), unlike `website`, where omission removes it.
+   * Cross-Origin Resource Sharing (CORS) rules, applied in order.
+   * Omitting it (or passing `[]`) removes every rule from the bucket.
+   * @default []
    */
   cors?: BucketCorsRule[];
 };
@@ -224,13 +224,8 @@ export interface BucketLookup {
  * });
  * ```
  *
- * **Example:** Remove every CORS rule
- * ```typescript
- * const uploads = yield* GCP.Storage.Bucket("uploads", {
- *   cors: [],
- * });
- * ```
- * Omitting `cors` leaves whatever rules the bucket already has.
+ * Removing `cors` from the props removes every rule from the bucket,
+ * including rules added outside Alchemy.
  *
  * ### Updating a Bucket
  * **Example:** Change labels
@@ -553,7 +548,8 @@ export const BucketProvider = () =>
       const websiteChanged =
         observedWebsite?.mainPageSuffix !== desiredWebsite?.mainPageSuffix ||
         observedWebsite?.notFoundPage !== desiredWebsite?.notFoundPage;
-      const corsChanged = news.cors !== undefined && corsKey(current.cors) !== corsKey(news.cors);
+      const desiredCors = news.cors ?? [];
+      const corsChanged = corsKey(current.cors) !== corsKey(desiredCors);
 
       if (
         labelsChanged ||
@@ -586,7 +582,7 @@ export const BucketProvider = () =>
                     notFoundPage: desiredWebsite.notFoundPage ?? null,
                   }) as unknown as storage.BucketWebsite)
             : undefined,
-          cors: corsChanged ? news.cors : undefined,
+          cors: corsChanged ? desiredCors : undefined,
           bucket: bucketName,
           projection: "full",
         });
