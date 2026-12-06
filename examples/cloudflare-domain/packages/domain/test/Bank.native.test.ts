@@ -112,6 +112,16 @@ it.effect(
       // first customer is registered under a name that is now someone else's. The bank only
       // releases a name from the saga that erases the customer, which deletes the customer
       // first: run on its own steps, the saga breaks nothing.
+      // A relation is proved of what an operator runs too, where a search runs it: neither
+      // of the bank's is kept by its rewrites, and the other is not found broken this far.
+      expect(
+        rewritten.rules
+          .filter((rule) => rule.kind === "relation")
+          .map((rule) => [rule.name, rule.standing]),
+      ).toEqual([
+        ["AClaimedNameBelongsToItsCustomer", "checked"],
+        ["ARegisteredCustomerHoldsTheirName", "broken"],
+      ]);
       const held = rewritten.rules.find(
         (rule) => rule.name === "ARegisteredCustomerHoldsTheirName",
       )!;

@@ -7174,7 +7174,7 @@ impl Run<'_> {
                 Truth::Term(term) => self.path.push(term),
             }
         }
-        let events: Vec<S> = match self.call(&S::Val(rollup.clone()), vec![before], 0)? {
+        let events: Vec<S> = match self.call(&S::Val(rollup.clone()), vec![before.clone()], 0)? {
             S::Arr(events) => events.to_vec(),
             S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
             _ => return Err(No::Unproved),
@@ -7206,7 +7206,26 @@ impl Run<'_> {
             let held = self.truth(&held);
             self.ask(*at, held, queries);
         }
-        Ok(())
+        self.written(aggregate, before, after, queries)
+    }
+
+    /// What a rewrite or a compaction left of any instance is asked of each relation over
+    /// its aggregate, as what a command leaves is: the instance is under any id. Where the
+    /// request says no operator runs one by itself, a relation is proved of the rest.
+    fn written(&mut self, aggregate: &Aggregate, before: S, after: S, queries: &mut Vec<Query>) -> P<()> {
+        let over = self.model.run_rewrites
+            && self.given.related.iter().any(|at| {
+                self.model.relations[*at]
+                    .over
+                    .iter()
+                    .any(|(_, of)| *of == aggregate.name)
+            });
+        if !over {
+            return Ok(());
+        }
+        let id = self.name("written.id");
+        self.declared.push(format!("(declare-const {id} String)"));
+        self.relate(&[(aggregate.name, S::Str(id), before, after)], queries)
     }
 
     /// A rewrite as a writer: any state the rules allow, and what the rewrite leaves of it.
@@ -7246,7 +7265,7 @@ impl Run<'_> {
             let held = self.truth(&held);
             self.ask(*at, held, queries);
         }
-        Ok(())
+        self.written(aggregate, before, after, queries)
     }
 }
 
