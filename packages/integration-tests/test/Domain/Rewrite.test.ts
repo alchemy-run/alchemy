@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import * as Memory from "@alchemy.run/domain/InMemory";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { entryBase, seqOfKey, unpackRow, viewInputBase } from "@alchemy.run/domain/internal/Rows";
 import { Internals } from "@alchemy.run/domain/Model";
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@alchemy.run/test";
@@ -967,10 +968,22 @@ describe("Domain rewrites, data stored before them", { tags: ["unit", "local"] }
         // and a receipt holds a copy of its events.
         let inputs = 0;
         let receipts = 0;
-        for (const { data } of disk.objects.values()) {
+        for (const { data, cls, name } of disk.objects.values()) {
+          // Inputs are stored without what the view, the key and their entries say.
+          const view = /(?:^|\.)([^.]+)View(?:V\d+)?$/.exec(cls)?.[1];
+          const entries = new Map(
+            [...data].flatMap(([key, value]) =>
+              key.startsWith("entry:")
+                ? [[seqOfKey(key), unpackRow(value, entryBase(seqOfKey(key)))] as const]
+                : [],
+            ),
+          );
           for (const [key, value] of data) {
             if (key.startsWith("in:") && typeof value === "object" && value !== null) {
-              const row = value as { readonly delivery?: unknown; readonly seqs?: unknown };
+              const row = unpackRow<{ readonly delivery?: unknown; readonly seqs?: unknown }>(
+                value,
+                viewInputBase(view ?? "", name, (seq) => entries.get(seq)),
+              );
               if (row.seqs === undefined) continue;
               data.set(key, row.delivery);
               inputs += 1;

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import { type BuildCacheOptions, buildCacheRef, resolveBuildCache } from "./BuildCache.ts";
 import { Docker, dockerContextName, dockerPhysicalName } from "./Docker.ts";
 import type { Providers } from "./Providers.ts";
@@ -344,9 +345,16 @@ export const ImageProvider = () =>
           };
         }),
         delete: Effect.fn(({ olds, output }) =>
-          docker.image
-            .remove(output.imageRef, undefined, dockerContextName(olds.context))
-            .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void)),
+          docker.image.remove(output.imageRef, undefined, dockerContextName(olds.context)).pipe(
+            // A container of a service removed just before can still hold
+            // the image while the engine reaps it.
+            Effect.retry({
+              while: (error) => error.reason._tag === "Busy",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 10,
+            }),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+          ),
         ),
       });
     }),
