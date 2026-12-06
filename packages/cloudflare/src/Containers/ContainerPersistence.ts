@@ -1,6 +1,7 @@
 import { Callbacks } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { FileEntry, Files } from "alchemy/Sandbox";
+import { pullWorkspace, pushWorkspace, type WorkspaceStore } from "alchemy/SandboxWorkspace";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,12 +17,7 @@ import type {
   ContainerSnapshot,
   ContainerStartError,
 } from "./ContainerClient.ts";
-import {
-  makeWorkspaceStore,
-  pullWorkspace,
-  pushWorkspace,
-  type WorkspaceStore,
-} from "./ContainerWorkspace.ts";
+import { containerTransport, makeWorkspaceStore } from "./ContainerWorkspace.ts";
 
 /** What a container starts with, apart from the image or snapshot it starts from. */
 export type PersistentContainerStartOptions = Omit<
@@ -39,6 +35,13 @@ export interface ContainerWorkspaceOptions {
    * @default ["node_modules"]
    */
   readonly exclude?: ReadonlyArray<string>;
+  /**
+   * Leave out what git ignores, in every repository under the directory.
+   * Those files stay on the container's disk, where a snapshot still saves
+   * them. It needs `git` in the image; without it every file is kept.
+   * @default true
+   */
+  readonly gitignore?: boolean;
   /**
    * When the container's files are copied to storage. `"command"` copies
    * what changed as each command ends, before its result is returned, so a
@@ -181,7 +184,10 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
   const pendingKey = `alchemy:container-workspace-pending:${id}`;
   const workspace = options.workspace;
   const root = workspace?.directory.replace(/\/+$/, "");
-  const exclude = workspace?.exclude ?? ["node_modules"];
+  const selection = {
+    exclude: workspace?.exclude ?? ["node_modules"],
+    gitignore: workspace?.gitignore ?? true,
+  };
   let cachedStore: WorkspaceStore | undefined;
   /** Made on first use: the instance's SQLite exists only at runtime. */
   const store = () => (cachedStore ??= makeWorkspaceStore(state.storage.sql.raw, id));
@@ -210,6 +216,8 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
 
   const rootExec = (cmd: string[], execOptions?: ContainerExecOptions) =>
     client.exec(cmd, { user: "0:0", ...execOptions });
+  /** How the workspace's copy reaches the container. */
+  const transport = containerTransport(rootExec);
 
   const start: PersistentContainer["start"] = Effect.gen(function* () {
     if (yield* client.running) {
@@ -232,7 +240,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
       // A restored snapshot already has the files, unless they were written here since.
       const pending = yield* state.storage.get<boolean>(pendingKey);
       if (!restored || pending === true) {
-        yield* pushWorkspace(rootExec, store(), root, exclude);
+        yield* pushWorkspace(transport, store(), root, selection);
         yield* state.storage.delete(pendingKey);
       }
     }
@@ -246,7 +254,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
     }
     if (root !== undefined) {
       const upTo = ended;
-      yield* pullWorkspace(rootExec, store(), root, exclude);
+      yield* pullWorkspace(transport, store(), root, selection);
       synced = upTo;
     }
     if (options.snapshot !== false) {
@@ -303,7 +311,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
             Effect.gen(function* () {
               if (synced >= mine || !(yield* client.running)) return;
               const upTo = ended;
-              yield* pullWorkspace(rootExec, store(), root, exclude);
+              yield* pullWorkspace(transport, store(), root, selection);
               synced = upTo;
             }),
           );
@@ -395,8 +403,9 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
   const read = (path: string) =>
     Effect.flatMap(stored(path), (at) => {
       if (at === undefined) return run("read", path, ["cat", "--", path]);
-      const bytes = at.store.read(at.relative);
-      return bytes === undefined ? Effect.fail(missing("read", path)) : Effect.succeed(bytes);
+      return Effect.flatMap(at.store.read(at.relative), (bytes) =>
+        bytes === undefined ? Effect.fail(missing("read", path)) : Effect.succeed(bytes),
+      );
     });
 
   const files: PersistentContainer["files"] = {
@@ -416,8 +425,10 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
             ),
           );
         }
-        at.store.write({ path: at.relative, kind: "file", mode: 0o644 }, bytes, -1);
-        return pending;
+        return Effect.andThen(
+          at.store.write({ path: at.relative, kind: "file", mode: 0o644 }, bytes, -1),
+          pending,
+        );
       }),
     list: (path) =>
       Effect.flatMap(stored(`${path.replace(/\/+$/, "")}/.`), (at) => {
@@ -438,19 +449,21 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
           );
         }
         const prefix = at.relative === "." ? "" : at.relative.replace(/\/\.$/, "/");
-        const entries = new Map<string, FileEntry>();
-        for (const file of at.store.list()) {
-          if (!file.path.startsWith(prefix)) continue;
-          const [name, ...rest] = file.path.slice(prefix.length).split("/");
-          if (name === undefined || name === "") continue;
-          entries.set(
-            name,
-            rest.length > 0
-              ? { path: `${base}/${name}`, type: "directory" }
-              : { path: `${base}/${name}`, type: file.kind, size: file.size },
-          );
-        }
-        return Effect.succeed([...entries.values()]);
+        return Effect.map(at.store.list, (stored) => {
+          const entries = new Map<string, FileEntry>();
+          for (const file of stored) {
+            if (!file.path.startsWith(prefix)) continue;
+            const [name, ...rest] = file.path.slice(prefix.length).split("/");
+            if (name === undefined || name === "") continue;
+            entries.set(
+              name,
+              rest.length > 0
+                ? { path: `${base}/${name}`, type: "directory" }
+                : { path: `${base}/${name}`, type: file.kind, size: file.size },
+            );
+          }
+          return [...entries.values()];
+        });
       }),
     stat: (path) =>
       Effect.flatMap(stored(path), (at) => {
@@ -465,24 +478,28 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
             },
           );
         }
-        const file = at.store.stat(at.relative);
-        if (file !== undefined) {
-          return Effect.succeed<FileEntry>({ path, type: file.kind, size: file.size });
-        }
-        return at.store.list().some((other) => other.path.startsWith(`${at.relative}/`))
-          ? Effect.succeed<FileEntry>({ path, type: "directory" })
-          : Effect.fail(missing("stat", path));
+        return Effect.gen(function* () {
+          const file = yield* at.store.stat(at.relative);
+          if (file !== undefined) {
+            return { path, type: file.kind, size: file.size } satisfies FileEntry;
+          }
+          return (yield* at.store.list).some((other) => other.path.startsWith(`${at.relative}/`))
+            ? ({ path, type: "directory" } satisfies FileEntry)
+            : yield* missing("stat", path);
+        });
       }),
     remove: (path) =>
       Effect.flatMap(stored(path), (at) => {
         if (at === undefined)
           return Effect.asVoid(run("remove", path, ["rm", "-rf", "--", path], undefined, true));
-        for (const file of at.store.list()) {
-          if (file.path === at.relative || file.path.startsWith(`${at.relative}/`)) {
-            at.store.remove(file.path, true);
+        return Effect.gen(function* () {
+          for (const file of yield* at.store.list) {
+            if (file.path === at.relative || file.path.startsWith(`${at.relative}/`)) {
+              yield* at.store.remove(file.path, true);
+            }
           }
-        }
-        return pending;
+          yield* pending;
+        });
       }),
     makeDir: (path) =>
       Effect.flatMap(stored(path), (at) =>
@@ -505,7 +522,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           yield* stop;
           yield* state.storage.delete([key, pendingKey]);
-          if (root !== undefined) store().clear();
+          if (root !== undefined) yield* store().clear;
         }),
       ),
     ),

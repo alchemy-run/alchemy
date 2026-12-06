@@ -177,7 +177,7 @@ export class Base extends Cloudflare.Container<Base>()("Base", {
 
 What a command changed is copied out as the command ends, before its result is returned, so a container that dies loses nothing a finished command wrote. The files are copied back in when a container starts without a snapshot, or after a file was written to storage while it was stopped. The copy uses `find`, `stat` and `tar`, which the image has to have. While the container is stopped, [`AI.Sandbox`](/ai/sandboxes) reads and writes a file in the workspace from storage, without starting it.
 
-Directories named `node_modules` are left out, wherever they are, and stay on the container's disk for the snapshot to save. Name others with `exclude`:
+What git ignores is left out: in every repository under the directory, the copy takes the files git tracks or would add, and the repository's `.git`. It needs `git` in the image, and `gitignore: false` turns it off. Directories named `node_modules` are left out too, wherever they are. What is left out stays on the container's disk for the snapshot to save. Name other directories with `exclude`:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
