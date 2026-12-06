@@ -136,7 +136,6 @@ test.provider(
       yield* stack.deploy(
         Effect.gen(function* () {
           return yield* GCP.Run.Job("NoRetry", {
-            jobId: created.jobId,
             location: "us-central1",
             maxRetries: 0,
             containers: [

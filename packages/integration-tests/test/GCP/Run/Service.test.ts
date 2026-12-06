@@ -139,11 +139,10 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deployStep = (step: string, serviceId?: string) =>
+      const deployStep = (step: string) =>
         stack.deploy(
           Effect.gen(function* () {
             return yield* GCP.Run.Service("Defaults", {
-              ...(serviceId ? { serviceId } : {}),
               location: "us-central1",
               labels: { step },
               template: {
@@ -167,7 +166,7 @@ test.provider(
       const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
       expect(first.latestCreatedRevision).toEqual(expect.any(String));
 
-      yield* deployStep("two", created.serviceId);
+      yield* deployStep("two");
       const second = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
       expect(second.labels?.step).toEqual("two");
       expect(second.latestCreatedRevision).toEqual(first.latestCreatedRevision);
