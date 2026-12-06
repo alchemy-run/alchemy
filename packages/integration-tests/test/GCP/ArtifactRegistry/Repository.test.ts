@@ -2,9 +2,11 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as artifactregistry from "@distilled.cloud/gcp/artifactregistry_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { pushDockerVersion } from "./registry.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -47,8 +49,6 @@ test.provider(
       expect(created.labels).toMatchObject({ env: "test" });
       expect(created.immutableTags).toEqual(false);
       expect(created.registryUri).toEqual(expect.any(String));
-      // The size changes with every push on its own, so storing it would read as drift.
-      expect(created).not.toHaveProperty("sizeBytes");
 
       const fetched = yield* artifactregistry.getProjectsLocationsRepositories({
         name: created.name,
@@ -101,5 +101,49 @@ test.provider(
   {
     tags: ["provider:gcp", "provider:gcp:artifactregistry", "live"],
     timeout: 90_000,
+  },
+);
+
+// #3854: the repository's size grows with every push. A push is not drift on
+// the repository.
+test.provider(
+  "drift reads a repository as unchanged after an image push",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const repo = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.ArtifactRegistry.Repository("Images", {
+            location: "us-central1",
+            format: "DOCKER",
+          });
+        }),
+      );
+
+      const before = yield* artifactregistry.getProjectsLocationsRepositories({ name: repo.name });
+      yield* pushDockerVersion(repo, "drift");
+      const after = yield* artifactregistry
+        .getProjectsLocationsRepositories({ name: repo.name })
+        .pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (live) => live.sizeBytes !== before.sizeBytes,
+            times: 15,
+          }),
+        );
+      expect(after.sizeBytes).not.toEqual(before.sizeBytes);
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.Images?.action).toEqual("unchanged");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(repo.name)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:gcp", "provider:gcp:artifactregistry", "live"],
+    timeout: 120_000,
   },
 );
