@@ -1176,6 +1176,45 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       ]);
     });
 
+    it("records an index read as a step of the attribute", () => {
+      const list = Output.of(vpc) as any;
+      expect(of(list.subnets[0].id)).toEqual([direct("Vpc", "subnets", "0", "id")]);
+    });
+
+    it("names a resource by its FQN, not its logical id", () => {
+      const nested = fakeResource<"Test.Vpc", { vpcId: string }>("Test.Vpc", "Network/Vpc", "Vpc");
+      expect(of((Output.of(nested) as any).vpcId)).toEqual([direct("Network/Vpc", "vpcId")]);
+    });
+
+    // What a repair relies on: reading `attr` from the resource's attributes
+    // gives the value evaluation puts at `path`.
+    it.effect("points at the value evaluation resolves it to", () =>
+      provideState(
+        Effect.gen(function* () {
+          const read = (value: unknown, path: ReadonlyArray<string | number>) =>
+            path.reduce<any>((current, key) => current?.[key], value);
+          const props = {
+            vpcId: vpcOut.vpcId,
+            whole: vpc,
+            nested: [{ name: vpcOut.tags.name }, queueOut.arn],
+            first: (vpcOut as any).subnets[0].id,
+          };
+          const attributes = {
+            Vpc: { vpcId: "vpc-1", tags: { name: "main" }, subnets: [{ id: "subnet-1" }] },
+            Queue: { arn: "arn:queue" },
+          };
+          const resolved = yield* Output.evaluate(props, attributes);
+          const refs = Output.references(props);
+          expect(refs).toHaveLength(5);
+          for (const ref of refs) {
+            expect(read(resolved, ref.path)).toEqual(
+              read(attributes[ref.fqn as keyof typeof attributes], ref.attr),
+            );
+          }
+        }),
+      ),
+    );
+
     it("starts paths at the one given", () => {
       expect(Output.references(vpcOut.vpcId, ["props", "vpcId"])).toEqual([
         { path: ["props", "vpcId"], fqn: "Vpc", attr: ["vpcId"] },
@@ -1190,7 +1229,9 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(of(id.pipe(Output.mapEffect((id) => Effect.succeed(id))))).toEqual([
         computed("Vpc", "vpcId"),
       ]);
-      expect(of(id.pipe(Output.flatMap(() => queueOut.arn)))).toEqual([computed("Vpc", "vpcId")]);
+      expect(of(id.pipe(Output.flatMap((id) => Output.literal(id))))).toEqual([
+        computed("Vpc", "vpcId"),
+      ]);
     });
 
     it("names each attribute it reads", () => {
@@ -1217,6 +1258,20 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
         computed("Vpc"),
       ]);
       expect(of(Output.all(vpcOut.vpcId))).toEqual([computed("Vpc", "vpcId")]);
+    });
+
+    it("records where it sits in nested objects and arrays", () => {
+      expect(
+        Output.references({ env: [{ url: vpcOut.vpcId.pipe(Output.map((id) => `x://${id}`)) }] }),
+      ).toEqual([{ path: ["env", 0, "url"], fqn: "Vpc", attr: ["vpcId"], computed: true }]);
+    });
+
+    // Like dependencies, references come from the expression as declared: what
+    // a `flatMap` returns only exists once it runs.
+    it("does not see what a flatMap returns", () => {
+      expect(of(vpcOut.vpcId.pipe(Output.flatMap(() => queueOut.arn)))).toEqual([
+        computed("Vpc", "vpcId"),
+      ]);
     });
 
     it("names the attributes a lookup is given", () => {
