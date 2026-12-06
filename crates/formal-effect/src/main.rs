@@ -63,7 +63,11 @@ fn main() {
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
     if request.proofs {
-        let solver = request.solver.clone().unwrap_or_else(|| "z3".to_string());
+        // What the program is given goes with it, each part after a tab.
+        let solver = std::iter::once(request.solver.clone().unwrap_or_else(|| "z3".to_string()))
+            .chain(request.solver_args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("\t");
         let (checks, relations, whole) = prove::prove(&model, &solver);
         for at in whole {
             proved[at] = true;

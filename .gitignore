@@ -73,6 +73,9 @@ examples/cloudflare-worker/src/scratch.ts
 /packages/*/THIRD_PARTY_LICENSES.md
 /packages/alchemy/README.md
 
+# The native engine, built for each platform by the release.
+/packages/formal-effect/bin/*/
+
 !/packages/alchemy/bin/cli.js
 !/packages/alchemy/bin/alchemy.js
 !/packages/alchemy/bin/exec.js

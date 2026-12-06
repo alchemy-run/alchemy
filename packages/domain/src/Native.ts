@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 /**
  * Checks a model with the native engine in `crates/formal-effect`.
@@ -172,12 +174,16 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
-   * The solver's program. Where it is not found nothing is proved, and every
-   * rule stands as the search left it.
-   * @default "z3", on the path
+   * The solver's program. Left out, it is `z3` where that is on the path,
+   * and otherwise the solver `@alchemy.run/formal-effect` depends on, built
+   * for WebAssembly: nothing has to be installed.
    */
   readonly solver?: string;
-  /** The engine's program: the one built in this repository, left out. */
+  /**
+   * The engine's program. Left out, it is the one `FORMAL_EFFECT_BINARY`
+   * names, the one built in this repository, or the one
+   * `@alchemy.run/formal-effect` ships for this platform.
+   */
   readonly binary?: string;
 }
 
@@ -578,8 +584,57 @@ const answersOf = (shape: unknown, scope: Required<Scope>): ReadonlyArray<Sample
   return made;
 };
 
-const built = (): string =>
-  fileURLToPath(new URL("../../../crates/target/release/formal-effect", import.meta.url));
+/** Where `@alchemy.run/formal-effect` is installed: the engine and a solver come with it. */
+const packaged = (): string | undefined => {
+  try {
+    return dirname(
+      createRequire(import.meta.url).resolve("@alchemy.run/formal-effect/package.json"),
+    );
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The engine's program: `FORMAL_EFFECT_BINARY` where it is set, then the one
+ * built in this repository, then the one `@alchemy.run/formal-effect` ships
+ * for this platform. `undefined` where there is none.
+ */
+export const binary = (): string | undefined => {
+  const named = process.env.FORMAL_EFFECT_BINARY;
+  if (named !== undefined && named !== "") return named;
+  const local = fileURLToPath(
+    new URL("../../../crates/target/release/formal-effect", import.meta.url),
+  );
+  if (existsSync(local)) return local;
+  const home = packaged();
+  const shipped =
+    home === undefined
+      ? undefined
+      : join(home, "bin", `${process.platform}-${process.arch}`, "formal-effect");
+  return shipped !== undefined && existsSync(shipped) ? shipped : undefined;
+};
+
+/** Whether a program is on the path. */
+const onPath = (program: string): boolean =>
+  (process.env.PATH ?? "")
+    .split(delimiter)
+    .some((dir) => dir !== "" && existsSync(join(dir, program)));
+
+/**
+ * The solver a proof asks: `z3` where it is installed. Where it is not, the
+ * one `@alchemy.run/formal-effect` depends on, built for WebAssembly and run
+ * under Node: it answers the same, about twice as slowly.
+ */
+export const solver = (): { readonly solver?: string; readonly solverArgs?: Array<string> } => {
+  if (onPath("z3")) return {};
+  const home = packaged();
+  if (home === undefined) return {};
+  return {
+    solver: process.versions.bun === undefined ? process.execPath : "node",
+    solverArgs: [join(home, "bin", "z3.mjs")],
+  };
+};
 
 /** What the engine is started with: see `crates/formal-effect/src/model.rs`. */
 export const request = (model: Model.Any, options: Options) => {
@@ -762,7 +817,7 @@ export const request = (model: Model.Any, options: Options) => {
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
-    ...(options.solver === undefined ? {} : { solver: options.solver }),
+    ...(options.solver === undefined ? solver() : { solver: options.solver }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
     decisions: definitions.definitions.decisions.map((decision) => ({
       name: decision.name,
@@ -861,16 +916,19 @@ const ANY = 4_294_967_295;
 /** Check a model natively: one request in, one report out. */
 export const check = (model: Model.Any, options: Options): Effect.Effect<Report, NativeError> =>
   Effect.callback<Report, NativeError>((resume) => {
-    const binary = options.binary ?? built();
-    if (!existsSync(binary))
+    const program = options.binary ?? binary();
+    if (program === undefined || !existsSync(program))
       return resume(
         Effect.fail(
           new NativeError({
-            reason: `${binary} is not built: run \`cargo build --release\` in crates/`,
+            reason:
+              program === undefined
+                ? `the engine has no program for ${process.platform}-${process.arch}: build one with \`cargo build --release\` in crates/ of github.com/alchemy-run/alchemy, and name it in FORMAL_EFFECT_BINARY`
+                : `${program} is not there: the engine's program`,
           }),
         ),
       );
-    const child = spawn(binary, [], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(program, [], { stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.on("data", (chunk) => (out += chunk));

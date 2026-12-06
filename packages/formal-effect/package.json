@@ -21,6 +21,7 @@
     "directory": "packages/formal-effect"
   },
   "files": [
+    "bin",
     "lib",
     "src"
   ],

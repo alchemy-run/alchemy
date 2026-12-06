@@ -77,6 +77,9 @@ pub struct Request {
     pub proofs: bool,
     /// The solver's program: `z3` on the path, left out.
     pub solver: Option<String>,
+    /// What the solver's program is given before `-in`: the script, where the program runs one.
+    #[serde(default, rename = "solverArgs")]
+    pub solver_args: Vec<String>,
     /// The program of a checker an engine hands the model to: `warpspec` on the path, left out.
     pub checker: Option<String>,
     /// The request names no values to try: they are made from the shapes it gives.

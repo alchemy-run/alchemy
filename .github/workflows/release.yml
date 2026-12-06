@@ -28,8 +28,14 @@ env:
   ALCHEMY_REPO: alchemy-run/alchemy
 
 jobs:
+  # The engine `Verify.model` runs, for each platform: packed into @alchemy.run/formal-effect.
+  engine:
+    name: Native engine
+    uses: ./.github/workflows/engine.yml
+
   build:
     name: Build and pack
+    needs: engine
     runs-on: blacksmith-8vcpu-ubuntu-2404
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
@@ -67,6 +73,22 @@ jobs:
 
       - name: Build release packages
         run: pnpm build:pkg
+
+      - name: Download the native engine
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: formal-effect-*
+          path: packages/formal-effect/bin
+          merge-multiple: true
+
+      # An artifact keeps no file modes, and every platform has to be there.
+      - name: Check the native engine
+        run: |
+          set -euo pipefail
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64; do
+            chmod +x "packages/formal-effect/bin/$platform/formal-effect"
+          done
+          (echo '{}' | packages/formal-effect/bin/linux-x64/formal-effect || true) | grep -q '"failed"'
 
       - name: Pack release artifacts
         run: |

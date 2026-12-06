@@ -1602,3 +1602,75 @@ it.effect("with no scope, a search is run with values the engine makes", () =>
     });
   }),
 );
+
+it.effect(
+  "with no z3 installed, the solver that comes with the package proves the same",
+  () =>
+    Effect.gen(function* () {
+      const options = {
+        source: new URL("./fixtures/Rush.model.ts", import.meta.url),
+        apis: [RushApi],
+        scope,
+        depth: 1,
+      };
+      const standing = (report: Native.Report) =>
+        Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      const installed = yield* Native.check(Rush, options);
+      expect(Object.values(standing(installed))).toContain("proved");
+      // A path with nothing on it: the engine is given Node and the solver built for
+      // WebAssembly, and a rule proved with one is proved with the other.
+      const path = process.env.PATH;
+      const without = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          process.env.PATH = "/nowhere";
+        }),
+        () =>
+          Effect.gen(function* () {
+            const sent = Native.request(Rush, options) as {
+              readonly solver?: string;
+              readonly solverArgs?: ReadonlyArray<string>;
+            };
+            expect(sent.solver).toBe(process.execPath);
+            expect(sent.solverArgs?.[0]).toMatch(/formal-effect\/bin\/z3\.mjs$/);
+            return yield* Native.check(Rush, options);
+          }),
+        () =>
+          Effect.sync(() => {
+            process.env.PATH = path;
+          }),
+      );
+      expect(standing(without)).toEqual(standing(installed));
+      // Where z3 is installed it is the one asked: nothing is said of a solver.
+      expect(
+        (Native.request(Rush, options) as { readonly solver?: string }).solver,
+      ).toBeUndefined();
+    }),
+  120_000,
+);
+
+it.effect("the engine's program is the one named, and a missing one says so", () =>
+  Effect.gen(function* () {
+    const named = process.env.FORMAL_EFFECT_BINARY;
+    const failed = yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        process.env.FORMAL_EFFECT_BINARY = "/nowhere/formal-effect";
+      }),
+      () =>
+        Effect.gen(function* () {
+          expect(Native.binary()).toBe("/nowhere/formal-effect");
+          return yield* Native.check(Depots, {
+            source: new URL("./fixtures/Depot.model.ts", import.meta.url),
+            apis: [DepotsApi],
+          }).pipe(Effect.flip);
+        }),
+      () =>
+        Effect.sync(() => {
+          if (named === undefined) delete process.env.FORMAL_EFFECT_BINARY;
+          else process.env.FORMAL_EFFECT_BINARY = named;
+        }),
+    );
+    expect(failed.reason).toBe("/nowhere/formal-effect is not there: the engine's program");
+    // Left unnamed, it is the one built here.
+    expect(Native.binary()).toMatch(/crates\/target\/release\/formal-effect$/);
+  }),
+);

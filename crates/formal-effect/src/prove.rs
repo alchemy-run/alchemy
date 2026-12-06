@@ -7727,7 +7727,10 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
         script.push_str(&query.text);
         script.push_str("(check-sat)\n(pop)\n");
     }
-    let mut child = Process::new(solver)
+    // The program, and what it is given before what it reads: each part after a tab.
+    let mut parts = solver.split('\t');
+    let mut child = Process::new(parts.next().unwrap_or("z3"))
+        .args(parts)
         .arg("-in")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
