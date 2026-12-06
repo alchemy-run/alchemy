@@ -1,9 +1,9 @@
-import type * as runtime from "@cloudflare/workers-types";
+import { makeD1Client } from "alchemy/Workers/Workerd/D1";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
 import type { Database } from "./Database.ts";
-import { type QueryDatabaseClient, PreparedStatement, QueryDatabase } from "./QueryDatabase.ts";
+import { QueryDatabase } from "./QueryDatabase.ts";
 
 export const QueryDatabaseBinding = Layer.effect(
   QueryDatabase,
@@ -24,20 +24,7 @@ export const QueryDatabaseBinding = Layer.effect(
         });
       }
 
-      const rawEff = Effect.sync(
-        () => (env as Record<string, runtime.D1Database>)[database.LogicalId]!,
-      );
-
-      return {
-        raw: rawEff,
-        prepare: (query: string) => new PreparedStatement(query, [], rawEff),
-        exec: (query: string) =>
-          Effect.flatMap(rawEff, (raw) => Effect.promise(() => raw.exec(query))),
-        batch: <T = unknown>(statements: PreparedStatement[]) =>
-          Effect.flatMap(rawEff, (raw) =>
-            Effect.promise(() => raw.batch<T>(statements.map((s) => s._build(raw)))),
-          ),
-      } satisfies QueryDatabaseClient;
+      return makeD1Client(env, database.LogicalId);
     });
   }),
 );
