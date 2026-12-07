@@ -94,8 +94,6 @@ export type DnsAuthorization = Resource<
     dnsResourceRecordData: string | undefined;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -299,8 +297,10 @@ const toAttrs = (auth: certificatemanager.DnsAuthorization, project: string) => 
     dnsResourceRecordName: auth.dnsResourceRecord?.name,
     dnsResourceRecordType: auth.dnsResourceRecord?.type,
     dnsResourceRecordData: auth.dnsResourceRecord?.data,
+    // `updateTime` is left out on purpose: Certificate Manager advances it
+    // when managed certificates using this authorization activate or renew,
+    // which would read as drift on an untouched authorization.
     createTime: auth.createTime,
-    updateTime: auth.updateTime,
   };
 };
 

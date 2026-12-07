@@ -172,6 +172,9 @@
       "path": "./packages/effect-cluster/tsconfig.json"
     },
     {
+      "path": "./packages/workerd/tsconfig.json"
+    },
+    {
       "path": "./packages/e2b/tsconfig.json"
     },
     {

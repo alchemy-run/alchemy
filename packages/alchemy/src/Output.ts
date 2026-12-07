@@ -547,6 +547,37 @@ export const refTarget = (ref: RefExpr<any>): ResourceLike | undefined =>
   boundRefs.get(rawExpr(ref));
 
 /**
+ * The Output a plan got by running a `flatMap`'s function on its resolved
+ * source. Until the source resolves, nothing can say what the `flatMap`
+ * reads; once the plan has run it, {@link upstream} and {@link references}
+ * look through the `flatMap` to what its function returned.
+ */
+const flatMapExpansions = new WeakMap<object, unknown>();
+
+/** Record what `expr`'s function returned for its resolved source. */
+export const expandFlatMap = (expr: FlatMapExpr<any, any, any, any>, output: unknown): void => {
+  flatMapExpansions.set(rawExpr(expr), output);
+};
+
+/** What `expr`'s function returned, once a plan has run it. */
+export const flatMapExpansion = (expr: FlatMapExpr<any, any, any, any>): unknown =>
+  flatMapExpansions.get(rawExpr(expr));
+
+/** Every `flatMap` in `value`, through the expressions and plain data {@link upstream} walks. */
+export const flatMapsIn = (
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): FlatMapExpr<any, any, any, any>[] =>
+  isExpr(value)
+    ? [
+        ...(isFlatMapExpr(value) ? [value] : []),
+        ...inputsOf(value).flatMap((input) => flatMapsIn(input, seen)),
+      ]
+    : isPlainData(value) && !alreadySeen(value, seen)
+      ? Object.values(value).flatMap((child) => flatMapsIn(child, seen))
+      : [];
+
+/**
  * Every {@link RefExpr} reachable from `value` through the same expression and
  * plain-data structure {@link upstream} walks. Refs a `flatMap` produces at
  * evaluation time are not reachable, as for any upstream.
@@ -915,6 +946,93 @@ export const evaluateAvailable = (
     return expr;
   });
 
+/**
+ * Where a value in a resource's props or binding data came from another
+ * resource. State records these beside the resolved value, so `drift` can
+ * resolve it again after that resource is recreated.
+ */
+export interface Reference {
+  /** Where the value sits in the props or binding data. */
+  readonly path: ReadonlyArray<string | number>;
+  /** The resource it came from. */
+  readonly fqn: string;
+  /** The attribute it reads, as a path into that resource's attributes (`[]` is all of them). */
+  readonly attr: ReadonlyArray<string | number>;
+  /**
+   * Set when the value is computed from the attribute (`Output.map`,
+   * `interpolate`) instead of being it. Only the program can compute it again.
+   */
+  readonly computed?: true;
+}
+
+type Attribute = Pick<Reference, "fqn" | "attr">;
+
+/** The attribute `value` is, when all it does is read one from a resource. */
+const attributeOf = (value: unknown): Attribute | undefined => {
+  if (isResource(value)) return { fqn: value.FQN, attr: [] };
+  if (isResourceExpr(value)) return { fqn: value.src.FQN, attr: [] };
+  if (isNamedExpr(value)) return attributeOf(value.expr);
+  if (isRefExpr(value)) {
+    // A ref to a resource of another stack or stage is not this stack's to repair.
+    const target = refTarget(value);
+    return target && { fqn: target.FQN, attr: [] };
+  }
+  if (isPropExpr(value)) {
+    const source = attributeOf(value.expr);
+    const key: unknown = value.identifier;
+    return source && (typeof key === "string" || typeof key === "number")
+      ? { fqn: source.fqn, attr: [...source.attr, key] }
+      : undefined;
+  }
+  return undefined;
+};
+
+/** What a computed `expr` is computed from: an `all`'s members, or the one value it wraps. */
+const inputsOf = (expr: any): ReadonlyArray<unknown> =>
+  isAllExpr(expr)
+    ? expr.outs
+    : isPropExpr(expr) ||
+        isApplyExpr(expr) ||
+        isEffectExpr(expr) ||
+        isFlatMapExpr(expr) ||
+        isNamedExpr(expr)
+      ? [expr.expr]
+      : [];
+
+/**
+ * Every {@link Reference} in `value`: a resource's unresolved props or binding
+ * data. A value that is an attribute gives one reference; a computed value
+ * gives one for each attribute it reads, marked `computed`.
+ */
+export const references = (
+  value: unknown,
+  path: ReadonlyArray<string | number> = [],
+  ancestors: ReadonlySet<object> = new Set(),
+): Reference[] => {
+  if (isResource(value) || isExpr(value)) {
+    const attribute = attributeOf(value);
+    if (attribute) return [{ path, ...attribute }];
+    const read = inputsOf(value)
+      .flatMap((input) => references(input))
+      .map(({ fqn, attr }): Reference => ({ path, fqn, attr, computed: true }));
+    // A `flatMap`'s value is what its function returned for its source.
+    const expansion = isFlatMapExpr(value) ? flatMapExpansion(value) : undefined;
+    const refs =
+      expansion === undefined ? read : [...read, ...references(expansion, path, ancestors)];
+    // An attribute read twice is one reference.
+    return [
+      ...new Map(
+        refs.map((ref) => [JSON.stringify([ref.fqn, ref.attr, ref.computed === true]), ref]),
+      ).values(),
+    ];
+  }
+  if (!isPlainData(value) || ancestors.has(value)) return [];
+  const nested = new Set(ancestors).add(value);
+  return Array.isArray(value)
+    ? value.flatMap((item, index) => references(item, [...path, index], nested))
+    : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
+};
+
 export const hasOutputs = (value: any): value is Output<any, any> =>
   Object.keys(upstreamAny(value)).length > 0;
 
@@ -977,7 +1095,13 @@ export const upstream = <E extends Output<any, any>>(
     return upstream(expr.expr, seen);
   } else if (isAllExpr(expr)) {
     return Object.assign({}, ...expr.outs.map((out) => upstream(out, seen)));
-  } else if (isEffectExpr(expr) || isApplyExpr(expr) || isFlatMapExpr(expr) || isNamedExpr(expr)) {
+  } else if (isFlatMapExpr(expr)) {
+    const expansion = flatMapExpansion(expr);
+    return {
+      ...upstream(expr.expr, seen),
+      ...(expansion === undefined ? {} : resolveUpstream(expansion, seen)),
+    };
+  } else if (isEffectExpr(expr) || isApplyExpr(expr) || isNamedExpr(expr)) {
     return upstream(expr.expr, seen);
   } else if (isPlainData(expr)) {
     if (alreadySeen(expr, seen)) {
