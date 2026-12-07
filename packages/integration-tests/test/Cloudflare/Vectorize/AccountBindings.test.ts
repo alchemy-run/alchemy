@@ -155,7 +155,7 @@ const send = (method: "GET" | "POST" | "DELETE", url: string) =>
   );
 
 /** An answer the call didn't expect. Nothing retries it but the waits below, each for what it met. */
-class Unexpected extends Data.TaggedError("Unexpected")<{ status: number; body: unknown }> {
+class Unexpected extends Data.TaggedError("Unexpected")<{ status: number; body: any }> {
   override get message() {
     return `${this.status} ${JSON.stringify(this.body)?.slice(0, 400)}`;
   }
@@ -170,30 +170,13 @@ const ok = (method: "GET" | "POST" | "DELETE", url: string) =>
   );
 
 /**
- * Delete, through the Worker, any database left under `name` by an
- * interrupted run, so each case starts from none.
- */
-const deleteNamed = (url: string, name: string) =>
-  Effect.gen(function* () {
-    const found: { id: string; name: string }[] = yield* ok(
-      "GET",
-      `${url}/databases?name=${encodeURIComponent(name)}`,
-    );
-    for (const db of found.filter((db) => db.name === name)) {
-      yield* ok("DELETE", `${url}/databases/${db.id}`);
-    }
-  });
-
-/**
  * A create right after a delete of the same name answers IndexAlreadyExists
  * for a few seconds (measured ~6 s): retry that only.
  */
-const afterDelete = <A, R>(create: Effect.Effect<A, NotServing | Unexpected | Error, R>) =>
+const afterDelete = <A, R>(create: Effect.Effect<A, NotServing | Unexpected, R>) =>
   create.pipe(
     Effect.retry({
-      while: (e) =>
-        e instanceof Unexpected &&
-        (e.body as { _tag?: string } | null)?._tag === "IndexAlreadyExists",
+      while: (e) => e._tag === "Unexpected" && e.body?._tag === "IndexAlreadyExists",
       schedule: Schedule.max([Schedule.spaced("2 seconds"), Schedule.recurs(8)]),
     }),
   );
@@ -209,12 +192,19 @@ describe.sequential("Vectorize account bindings", () => {
       expect(made.name).toBe(name);
       expect(made.dimensions).toBe(64);
       expect(made.metric).toBe("cosine");
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const live = yield* vectorize.getIndex({ accountId, indexName: name });
+      expect(live.config?.dimensions).toBe(64);
       expect((yield* ok("GET", `${url}/indexes/${name}`)).name).toBe(name);
       expect((yield* ok("GET", `${url}/indexes`)).map((i: { name: string }) => i.name)).toContain(
         name,
       );
       yield* ok("DELETE", `${url}/indexes/${name}`);
       expect(yield* ok("GET", `${url}/indexes/${name}`)).toBeNull();
+      const gone = yield* vectorize
+        .getIndex({ accountId, indexName: name })
+        .pipe(Effect.catchTag(["NotFound", "Gone"], () => Effect.succeed(undefined)));
+      expect(gone).toBeUndefined();
       // Deleting a missing index succeeds.
       yield* ok("DELETE", `${url}/indexes/${name}`);
     }),
@@ -259,7 +249,7 @@ describe.sequential("Vectorize account bindings", () => {
       // Vectorize takes lowercase letters, digits and hyphens (measured).
       const refused = yield* send("POST", `${url}/indexes/${"Bad_Name"}`);
       expect(refused.status).toBe(500);
-      expect((refused.body as { _tag?: string })._tag).toBe("IndexInvalidName");
+      expect(refused.body._tag).toBe("IndexInvalidName");
     }),
     { tags, timeout: 180_000 },
   );
@@ -278,23 +268,20 @@ describe.sequential("Vectorize account bindings", () => {
     { tags, timeout: 180_000 },
   );
 
-  test.provider(
+  test(
     "ReadVectorize lists and reads indexes",
-    () =>
-      Effect.gen(function* () {
-        const { tokenUrl, stage } = yield* stack;
-        const { accountId } = yield* yield* CloudflareEnvironment;
-        const name = yield* indexName(stage, "meta");
-        yield* vectorize
-          .createIndex({ accountId, name, config: { dimensions: 32, metric: "cosine" } })
-          .pipe(Effect.catchTag("IndexAlreadyExists", () => Effect.void));
-        expect(
-          (yield* ok("GET", `${tokenUrl}/metadata`)).map((i: { name: string }) => i.name),
-        ).toContain(name);
-        expect((yield* ok("GET", `${tokenUrl}/metadata/${name}`)).name).toBe(name);
-        yield* vectorize.deleteIndex({ accountId, indexName: name });
-        expect(yield* ok("GET", `${tokenUrl}/metadata/${name}`)).toBeNull();
-      }),
+    Effect.gen(function* () {
+      const { tokenUrl, stage } = yield* stack;
+      const name = yield* indexName(stage, "meta");
+      yield* ok("DELETE", `${tokenUrl}/indexes/${name}`);
+      const made = yield* afterDelete(ok("POST", `${tokenUrl}/indexes/${name}`));
+      expect(
+        (yield* ok("GET", `${tokenUrl}/metadata`)).map((i: { name: string }) => i.name),
+      ).toContain(name);
+      expect(yield* ok("GET", `${tokenUrl}/metadata/${name}`)).toEqual(made);
+      yield* ok("DELETE", `${tokenUrl}/indexes/${name}`);
+      expect(yield* ok("GET", `${tokenUrl}/metadata/${name}`)).toBeNull();
+    }),
     { tags, timeout: 180_000 },
   );
 
