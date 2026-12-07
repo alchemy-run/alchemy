@@ -148,6 +148,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Resources: l("boxes"),
   Concepts: l("book-text"),
   Sandboxes: l("box"),
+  "Daytona v2": b("daytona"),
   Events: l("bell"),
   Clusters: l("network"),
   Workloads: l("container"),

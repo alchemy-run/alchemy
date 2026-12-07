@@ -1214,6 +1214,18 @@ Daytona sandboxes from Workers and Lambda: what Daytona is, organizations and sc
 
 - [Telemetry, webhooks and audit](https://alchemy.run/daytona/observability/telemetry) — Send a Daytona organization's sandbox logs, traces and metrics to your backend, get webhooks for sandbox events, and read usage and the audit log from a Worker.
 
+## Daytona — Daytona v2
+
+Daytona's project-scoped v2 API (`@alchemy.run/daytona/v2`): projects and project API keys, images and sandboxes, programs in a sandbox, the toolbox, memory snapshots, volumes, secrets and registries, previews, network policy, regions, webhooks and telemetry.
+
+- [Daytona v2](https://alchemy.run/daytona/v2) — Daytona's project-scoped v2 API — projects inside organizations, images and memory snapshots, regions, the toolbox and how fast a sandbox starts — how it differs from v0, how to sign in, and a quick example.
+- [Projects and API keys](https://alchemy.run/daytona/v2/projects-and-keys) — How a Daytona v2 organization holds projects, how your profile picks the project a deploy goes to, the project API key each host gets, members, roles and service accounts, and deploying from CI.
+- [Images and sandboxes](https://alchemy.run/daytona/v2/sandboxes) — Build Daytona v2 images from a registry, a Dockerfile or a warm sandbox, declare long-lived sandboxes in your Stack, and create, find, wake and delete sandboxes per request or per person from any Worker or Lambda.
+- [Programs in a sandbox](https://alchemy.run/daytona/v2/programs) — Run a program you write inside a Daytona v2 sandbox, as an Effect class with bindings or a plain async fetch handler, redeploy it without losing the sandbox, and keep binding keys out of a sandbox that runs code you don't trust.
+- [Toolbox](https://alchemy.run/daytona/v2/toolbox) — Drive a Daytona v2 sandbox from its handle — commands, processes, terminals, files, git, code interpreter sessions, ports, a desktop for computer use, metrics and state events.
+- [Snapshots, volumes and secrets](https://alchemy.run/daytona/v2/storage) — Capture a Daytona v2 sandbox's memory and disk in a snapshot, share files through disk or bucket volumes, give sandboxes credentials they can use but not read, and pull images from a private registry.
+- [Previews, network and regions](https://alchemy.run/daytona/v2/networking) — Reach a port inside a Daytona v2 sandbox through a preview URL, limit what a sandbox can reach, run sandboxes in a region or a private region of your own, and follow your organization through webhooks, telemetry and audit logs.
+
 ## Modal
 
 Modal runs code in containers, with GPUs on demand: Functions and Servers that scale from zero, Sandboxes created while your code runs, and Volumes, Dicts, Queues and Secrets beside them.
@@ -1542,4 +1554,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~349 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~351 KB) — only fetch it when you need to locate a specific resource's reference page.

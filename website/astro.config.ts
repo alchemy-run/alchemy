@@ -1611,6 +1611,18 @@ export default defineConfig({
                 { label: "Telemetry, webhooks & audit", link: "/daytona/observability/telemetry" },
               ],
             },
+            {
+              label: "Daytona v2",
+              items: [
+                { label: "Overview", link: "/daytona/v2" },
+                { label: "Projects & API keys", link: "/daytona/v2/projects-and-keys" },
+                { label: "Images & sandboxes", link: "/daytona/v2/sandboxes" },
+                { label: "Programs in a sandbox", link: "/daytona/v2/programs" },
+                { label: "Toolbox", link: "/daytona/v2/toolbox" },
+                { label: "Snapshots, volumes & secrets", link: "/daytona/v2/storage" },
+                { label: "Previews, network & regions", link: "/daytona/v2/networking" },
+              ],
+            },
             providerResourcesEntry("Daytona", "DaytonaV2"),
           ],
         },

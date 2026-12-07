@@ -1,0 +1,210 @@
+---
+title: Toolbox
+description: Drive a Daytona v2 sandbox from its handle — commands, processes, terminals, files, git, code interpreter sessions, ports, a desktop for computer use, metrics and state events.
+---
+
+import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+
+The **toolbox** is the API inside every Daytona v2 sandbox. A daemon in the sandbox runs your commands, processes, terminals and file operations. Your calls reach it through Daytona's toolbox proxy, which checks the key each call carries.
+
+## Every call goes through the toolbox proxy
+
+<Boundaries
+  nodes={[
+    { id: "worker", label: "your Worker", type: "project API key", col: 0, row: 0 },
+    { id: "proxy", label: "toolbox proxy", type: "checks the key", col: 0, row: 1 },
+    { id: "daemon", label: "daemon", type: "exec · files · pty", col: 0, row: 2, tone: "accent" },
+    { id: "server", label: "node server.js", type: "still running", col: 1, row: 2 },
+  ]}
+  zones={[
+    { id: "daytona", label: "Daytona", nodes: ["proxy"], labelAt: "right" },
+    { id: "sandbox", label: "sandbox", nodes: ["daemon", "server"], tone: "warn", labelAt: "right" },
+  ]}
+  links={[
+    { from: "worker", to: "proxy", label: "start" },
+    { from: "proxy", to: "daemon" },
+    { from: "daemon", to: "server", label: "runs" },
+  ]}
+  caption="A toolbox call goes through Daytona's proxy with your key, and the daemon inside the sandbox runs it. A process it started keeps running between calls."
+/>
+
+Get a handle from `CreateSandbox` (`create`, `getOrCreate`, `get`) or from `ConnectSandbox` for a sandbox your Stack declares. See [Images and sandboxes](/daytona/v2/sandboxes). The snippets below run inside a host's `fetch` or another Effect, with `sandbox` as the handle.
+
+## Run a command
+
+```typescript
+const result = yield* sandbox.exec("npm test", { cwd: "/home/daytona/repo", env: { CI: "1" } });
+// { exitCode, stdout, stderr, result }
+```
+
+A non-zero exit comes back in `exitCode`; it doesn't fail the Effect. `result` is stdout and stderr together. An array runs as an argument vector, with no shell to quote for:
+
+```typescript
+yield* sandbox.exec(["git", "commit", "-m", message], { cwd: "/home/daytona/repo" });
+```
+
+With `timeout`, a command that runs too long fails with `DaytonaV2.ProcessTimedOut`.
+
+## Start a process
+
+```typescript
+const proc = yield* sandbox.start("head -n1");
+yield* proc.write("ping\n");
+const exit = yield* proc.wait;
+const output = yield* Stream.runCollect(proc.output);
+```
+
+`start` returns while the process runs. `output` streams its chunks, each with its `fd` (`stdout` or `stderr`) and bytes, `write` types into its stdin, `wait` resolves with its exit code, and `kill("SIGKILL")` ends it, after which `wait` fails with `DaytonaV2.ProcessTerminated`.
+
+`sandbox.processes` is Daytona's own process API. It names and tags processes, so you can list them and stop a group at once:
+
+```typescript
+yield* sandbox.processes.createProcess({ kind: "exec", shellCommand: "pnpm dev", name: "dev", tag: "servers" });
+yield* sandbox.processes.killProcesses({ tag: "servers", timeoutMs: 10_000 });
+```
+
+## Open a terminal
+
+```typescript
+const pty = yield* sandbox.pty.open({ cols: 80, rows: 24 });
+yield* pty.resize({ cols: 120, rows: 40 });
+yield* pty.write("pnpm install && exit\n");
+yield* pty.output.pipe(Stream.decodeText(), Stream.runForEach(Console.log));
+const exit = yield* pty.wait;
+```
+
+Without `command`, the terminal runs the user's shell. `kill` ends it, and `pty.attach(processId)` reconnects to one that still runs. The connection closes with its scope.
+
+## Read and write files
+
+```typescript
+yield* sandbox.files.makeDir("/home/daytona/out");
+yield* sandbox.files.write("/home/daytona/out/report.json", JSON.stringify(report));
+const text = yield* sandbox.files.readText("/home/daytona/out/report.json");
+const entries = yield* sandbox.files.list("/home/daytona/out");
+```
+
+`files` also has `read` for bytes, `stat` and `remove`. Reading a missing file fails with `FileNotFound`.
+
+## Watch a directory
+
+```typescript
+yield* sandbox.files.watch("/home/daytona/repo/src").pipe(
+  Stream.filter((e) => e.event === "fs"),
+  Stream.runForEach((e) => Effect.log(e.data.type, e.data.name)),
+);
+```
+
+The stream sends a `start` event once it's watching, then an `fs` event for each change.
+
+## Move many files at once
+
+`sandbox.fs` is Daytona's own file API, with bulk transfer, search and replace:
+
+```typescript
+yield* sandbox.fs.uploadFiles({
+  files: [
+    { path: "/home/daytona/repo/.env", content: "PORT=3000\n" },
+    { path: "/home/daytona/repo/logo.png", content: pngBytes },
+  ],
+});
+const results = yield* sandbox.fs.downloadFiles({ paths: ["/home/daytona/out/a.json", "/home/daytona/out/b.json"] });
+const hits = yield* sandbox.fs.findInFiles({ path: "/home/daytona/repo/src", pattern: "TODO" });
+```
+
+A path that can't be downloaded comes back with an error `code` instead of `data`; the rest still download.
+
+## Use git
+
+```typescript
+const path = "/home/daytona/repo";
+yield* sandbox.git.cloneGit({ url: "https://github.com/octocat/Hello-World", path });
+yield* sandbox.git.createBranch({ path, name: "fix" });
+yield* sandbox.git.checkoutGit({ path, branch: "fix" });
+yield* sandbox.git.addGit({ path, files: ["README"] });
+yield* sandbox.git.commitGit({ path, message: "fix", author: "Bot", email: "bot@acme.dev" });
+const status = yield* sandbox.git.getGitStatus({ path });
+```
+
+`cloneGit` takes `username` and `password` for a private repository, and `branch` or `depth`.
+
+## Run code in a session
+
+A **session** is a code interpreter that keeps its state from one run to the next. Its kernel is `python`, `typescript` or `javascript`:
+
+```typescript
+const session = yield* sandbox.sessions.createSession({ kernel: "python" });
+const run = yield* sandbox.processes.createProcess({ kind: "code", sessionId: session.id, code: "x = 41" });
+yield* sandbox.processes.waitProcess({ id: run.id, timeoutMs: 30_000 });
+const next = yield* sandbox.processes.createProcess({ kind: "code", sessionId: session.id, code: "print(x + 1)" });
+yield* sandbox.processes.waitProcess({ id: next.id, timeoutMs: 30_000 });
+const logs = yield* sandbox.processes.getProcessLogs({ id: next.id });
+yield* sandbox.sessions.deleteSession({ id: session.id });
+```
+
+Each run is a process in the session. Its output is in `getProcessLogs`, as frames on `stdout` and `stderr` channels.
+
+## Reach a port
+
+```typescript
+yield* sandbox.waitUntilReady({ port: 3000 });
+const port = yield* sandbox.getTcpPort(3000);
+const res = yield* port.fetch(HttpClientRequest.get("/health"));
+```
+
+`getTcpPort` exposes the port on a preview URL and returns it with its token, and `fetch` sends the token for you. `sandbox.ports.listPorts({})` lists the ports something listens on. For URLs other people open, see [Previews, network and regions](/daytona/v2/networking).
+
+## Drive a desktop
+
+`computerUse` starts an XFCE desktop in the sandbox on demand, and drives its mouse, keyboard and screen. The sandbox needs 2 GiB of memory (`memoryMib: 2048`):
+
+```typescript
+const cu = sandbox.computerUse;
+yield* cu.startComputerUse();
+yield* cu.getComputerUseStatus().pipe(
+  Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until: (s) => s.desktop === "ready", times: 45 }),
+);
+yield* cu.mouseClick({ x: 400, y: 300 });
+yield* cu.keyboardType({ text: "echo hello" });
+yield* cu.keyboardKey({ key: "Return" });
+const shot = yield* cu.screenshot(); // base64 PNG in shot.screenshot
+```
+
+`computerUse` also drags and scrolls, presses hotkeys, lists windows, takes compressed or partial screenshots, and records the screen. `stopComputerUse` stops the desktop. A sandbox can instead be created with a desktop through its `desktop` prop, but Daytona offers that per organization, and without it the deploy fails with `FeatureNotEnabled`.
+
+## Read what's running
+
+```typescript
+const info = yield* sandbox.info.getInfo(); // working directory and toolbox version
+const metrics = yield* sandbox.system.getSystemMetrics(); // CPU, memory and disk use
+yield* sandbox.env.setEnv({ env: { LOG_LEVEL: "debug" } });
+const docker = yield* sandbox.docker.getDockerStatus({});
+```
+
+`env.setEnv` changes the environment of commands run after it, and `{ unset: ["LOG_LEVEL"] }` removes a variable.
+
+## Follow its state
+
+```typescript
+const conn = yield* sandbox.watchEvents();
+yield* conn.events.pipe(
+  Stream.runForEach((frame) =>
+    frame.type === "snapshot" || frame.type === "event" ? Effect.log(frame.status) : Effect.void,
+  ),
+);
+```
+
+`watchEvents` opens a socket that sends the sandbox's status as it changes: `stopped`, `paused`, `running`. `CreateSandbox`'s `connectEvents` follows many sandboxes at once.
+
+## Hand out a link or a narrow token
+
+```typescript
+const file = yield* sandbox.signSandboxFileUrl({
+  method: "GET",
+  path: "/home/daytona/out/report.json",
+  expires_at: "2026-12-31T00:00:00Z",
+});
+const access = yield* sandbox.mintSandboxAccessToken({ body: { operations: ["toolbox:exec"], ttl_seconds: 600 } });
+```
+
+A signed file URL downloads one file with no key. A sandbox access token works on this sandbox only, for the operations and ports it lists, and expires within 24 hours. `rotateSandboxSigningKey` stops every file link signed before it from working.

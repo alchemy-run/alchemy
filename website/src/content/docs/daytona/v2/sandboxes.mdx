@@ -1,0 +1,204 @@
+---
+title: Images and sandboxes
+description: Build Daytona v2 images from a registry, a Dockerfile or a warm sandbox, declare long-lived sandboxes in your Stack, and create, find, wake and delete sandboxes per request or per person from any Worker or Lambda.
+---
+
+import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+
+A Daytona v2 **sandbox** is an isolated Linux machine booted from an image. It's **ephemeral** unless you make it **persistent**: an ephemeral sandbox lives until its timeout and is then deleted, while a persistent one can stop, keeping its disk, or pause, keeping its memory and running processes too, and come back later.
+
+## A persistent sandbox stops, pauses and wakes
+
+<StateMachine
+  states={[
+    { id: "stopped", label: "stopped", type: "disk kept", col: 0, row: 0 },
+    { id: "running", label: "running", col: 1, row: 0, start: true, tone: "accent" },
+    { id: "paused", label: "paused", type: "memory kept", col: 2, row: 0 },
+    { id: "deleted", label: "deleted", col: 1, row: 1, end: true, tone: "danger" },
+  ]}
+  transitions={[
+    { from: "running", to: "stopped", label: "stop", bend: 0.7 },
+    { from: "stopped", to: "running", label: "start 0.6–0.85 s", bend: 0.7 },
+    { from: "running", to: "paused", label: "pause", bend: 0.7 },
+    { from: "paused", to: "running", label: "resume ~2.5 s", bend: 0.7 },
+    { from: "running", to: "deleted", label: "delete" },
+  ]}
+  caption="A persistent sandbox stops or pauses on request, when it's idle, or when its timeout runs out, and wakes again with its disk, or its memory too. A stopped one wakes fastest. An ephemeral sandbox only runs, and is deleted when its timeout runs out."
+/>
+
+## Build an image
+
+An **image** is the filesystem a sandbox boots from. Pull one from a registry:
+
+```typescript title="src/Images.ts"
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+
+export const Base = DaytonaV2.Image("Base", { image: "node:22-bookworm" });
+```
+
+Or have Daytona build a Dockerfile, with `context` for a local directory it uploads, and `build.args` for its `ARG`s:
+
+```typescript
+export const App = DaytonaV2.Image("App", {
+  context: "./sandbox",
+  build: { args: { NODE_ENV: "production" } },
+});
+```
+
+`dockerfile` takes a path, or inline content with `Dockerfile.inline` from `@alchemy.run/docker`. A private registry needs its credentials declared first, as a [Registry](/daytona/v2/storage#pull-from-a-private-registry).
+
+## Capture a warm image
+
+A **warm image** boots a sandbox from `from`, runs `run` in it, and captures its filesystem, once, at deploy. Sandboxes from it start with the work already done:
+
+```typescript
+export const Warm = DaytonaV2.Image("Warm", {
+  from: Base,
+  run: [
+    "git clone https://github.com/alchemy-run/alchemy /home/daytona/alchemy",
+    "cd /home/daytona/alchemy && pnpm install",
+  ],
+});
+```
+
+A command that exits non-zero fails the deploy. Images can't change in Daytona, so changing what an image is built from replaces it. An image's `CMD` or `ENTRYPOINT` runs on every boot, including after a stop and start; `sandbox.getSandboxLogs()` reads its output.
+
+## Declare a sandbox
+
+A sandbox in your Stack lives as long as the Stack: a shared dev box, a preview environment, or a sandbox that runs your [own program](/daytona/v2/programs).
+
+```typescript title="src/DevBox.ts"
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import { Base } from "./Images.ts";
+
+export const DevBox = DaytonaV2.Sandbox("DevBox", {
+  image: Base,
+  persistent: true,
+  cpu: 2,
+  memoryMib: 4096,
+  lifecyclePolicy: { idleExpiry: "30 minutes", onIdleTimeout: "stop", wakeOnRequest: true },
+});
+```
+
+`cpu` counts cores, and one core is two vCPUs. Labels, ports, secrets, network policy, lifecycle policy and `state` change in place. The image, size, region, mounts and `persistent` are fixed when Daytona creates the sandbox, so changing one replaces it. Leave out `image` to boot Daytona's default image.
+
+Set `state: "stopped"` or `"paused"` to keep a persistent sandbox there between deploys.
+
+## Set its lifetime
+
+Every sandbox has a `timeout`, and it can't be turned off. It restarts on every start and resume, and when it runs out, `onTimeout` stops, pauses or deletes the sandbox. `idleExpiry` with `onIdleTimeout` does the same after a stretch with no activity, of at least 60 seconds.
+
+```typescript
+lifecyclePolicy: {
+  idleExpiry: "15 minutes",
+  onIdleTimeout: "stop",
+  timeout: "8 hours",
+  onTimeout: "stop",
+  wakeOnRequest: true,
+},
+```
+
+What you leave out comes from the project's [lifecycle defaults](/daytona/v2/projects-and-keys#set-a-projects-defaults-and-limits), then from Daytona's: a 300 second timeout, after which an ephemeral sandbox is deleted and a persistent one paused. That's short, so set the timeout yourself. A sandbox that runs [a program](/daytona/v2/programs#it-runs-until-its-timeout) gets a longer default. `wakeOnRequest` starts a stopped persistent sandbox when traffic reaches its toolbox or a preview.
+
+## Stop rather than pause
+
+A stopped sandbox wakes in 0.6–0.85 seconds, a paused one in about 2.5. Pause only the sandboxes whose memory and running processes must survive, like an agent halfway through a task. A sandbox with a volume mounted can't pause.
+
+Daytona v2 has no archive, so there is no `autoArchiveInterval`: stop or pause a sandbox to keep it cheaply. It has no warm pools either.
+
+## Create sandboxes while your app runs
+
+Most apps create sandboxes as requests arrive: one per person, tenant, job or agent. `CreateSandbox` takes the image they boot from by default:
+
+```typescript title="src/Api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Warm } from "./Images.ts";
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+    return {
+      fetch: Effect.gen(function* () {
+        const sandbox = yield* sandboxes.create({
+          cpu: 2,
+          memoryMib: 4096,
+          env: { NODE_ENV: "test" },
+          lifecyclePolicy: { timeout: "10 minutes", onTimeout: "delete" },
+        });
+        const out = yield* sandbox.exec("node -v");
+        yield* sandboxes.delete(sandbox.sandboxId);
+        return yield* HttpServerResponse.json(out);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),
+) {}
+```
+
+`create` waits until the sandbox runs and returns its [handle](/daytona/v2/toolbox). It takes most of a declared sandbox's settings, and `image` or `snapshot` to boot from something else. Every sandbox the binding creates is labelled with your Stack and stage, and `{ prefix: "job-" }` keeps the binding to sandboxes named `job-*`. `delete` succeeds when the sandbox is already gone.
+
+## One sandbox per person
+
+Daytona v2 sandbox names aren't unique, so look one up by name with `getOrCreate`:
+
+```typescript
+const sandbox = yield* sandboxes.getOrCreate(`dev-${user}`, {
+  persistent: true,
+  labels: { user },
+  lifecyclePolicy: { idleExpiry: "15 minutes", onIdleTimeout: "stop", timeout: "8 hours", onTimeout: "stop" },
+});
+```
+
+It finds the live sandbox labelled `name=dev-sam`, and starts or resumes it if it's stopped or paused. Otherwise it creates one, with an idempotency key made from the name and the request, so two requests for `dev-sam` at once get the same sandbox. That holds only for the same binding and the same options, so keep per-request data out of them.
+
+## Return before the sandbox runs
+
+```typescript
+const accepted = yield* sandboxes.create({ wait: false });
+// later, for example in another request:
+const sandbox = yield* sandboxes.waitUntilRunning(accepted.sandboxId);
+```
+
+With `wait: false`, `create` returns as soon as Daytona accepts the sandbox, with its ID and a `pending` status.
+
+## Wait until a server answers
+
+`running` means the machine booted. A server that the image's `CMD` or your code starts comes up after that:
+
+```typescript
+yield* sandbox.waitUntilReady({ port: 3000 }, { timeout: "1 minute" });
+yield* sandbox.waitUntilReady({ command: "test -f /tmp/ready" });
+```
+
+A port check works for ports 3000 to 9999. A check that doesn't pass in time fails with `SandboxNotReady`.
+
+## Find and stop sandboxes
+
+```typescript
+const page = yield* sandboxes.search({ labels: { user } });
+for (const item of page.sandboxes) {
+  const sandbox = yield* sandboxes.get(item.id);
+  if (sandbox) yield* sandbox.stopSandbox();
+}
+```
+
+Search results can lag a change by a moment. A handle also has `startSandbox`, `pauseSandbox`, `resumeSandbox`, `restartSandbox`, which loses memory and processes, and `forkSandbox`, which copies a running persistent sandbox, memory included.
+
+## Reach a sandbox from your Stack
+
+A host reaches a declared sandbox with `ConnectSandbox`:
+
+```typescript
+const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
+// in a request:
+yield* devBox.startSandbox();
+const result = yield* devBox.exec("pnpm test", { cwd: "/home/daytona/repo" });
+```
+
+Provide `DaytonaV2.ConnectSandboxHttp`. The handle has the whole [toolbox](/daytona/v2/toolbox) and can start, stop, pause, resume and fork the sandbox, but not delete it: the Stack owns it.
+
+macOS sandboxes run on reserved Macs, a paid rental these docs don't cover.

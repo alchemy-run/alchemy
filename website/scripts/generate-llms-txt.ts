@@ -975,6 +975,22 @@ const SECTIONS: Section[] = [
     pages: { directory: "daytona/observability" },
   },
   {
+    heading: "Daytona — Daytona v2",
+    intro:
+      "Daytona's project-scoped v2 API (`@alchemy.run/daytona/v2`): projects and project API keys, images and sandboxes, programs in a sandbox, the toolbox, memory snapshots, volumes, secrets and registries, previews, network policy, regions, webhooks and telemetry.",
+    pages: {
+      slugs: [
+        "daytona/v2/index",
+        "daytona/v2/projects-and-keys",
+        "daytona/v2/sandboxes",
+        "daytona/v2/programs",
+        "daytona/v2/toolbox",
+        "daytona/v2/storage",
+        "daytona/v2/networking",
+      ],
+    },
+  },
+  {
     heading: "Modal",
     intro:
       "Modal runs code in containers, with GPUs on demand: Functions and Servers that scale from zero, Sandboxes created while your code runs, and Volumes, Dicts, Queues and Secrets beside them.",
