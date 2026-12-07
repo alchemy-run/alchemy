@@ -41,7 +41,6 @@ import {
   mergeContainerEnv,
   clearStaleBoundVolumes,
   connectBoundVolumes,
-  hasStaleBoundNetwork,
   mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
@@ -1579,9 +1578,7 @@ const makeServiceProvider = () =>
         news.traffic !== undefined &&
         trafficFingerprint(current.traffic) !== trafficFingerprint(news.traffic);
       Object.assign(template, clearStaleBoundVolumes(template, current.template));
-      const templateChanged =
-        hasStaleBoundNetwork(template, current.template) ||
-        templateNeedsSync(template, current.template);
+      const templateChanged = templateNeedsSync(template, current.template);
 
       if (
         labelsChanged ||

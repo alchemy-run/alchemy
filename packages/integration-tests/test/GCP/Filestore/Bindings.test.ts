@@ -6,10 +6,14 @@ import * as Core from "@alchemy.run/test/Core";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as file from "@distilled.cloud/gcp/file_v1";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { expectProbe } from "../bindingHost.ts";
 import FilestoreBindingsHostUnmounted from "./fixtures/bindings-host-unmounted.ts";
 import FilestoreBindingsHost, { Nfs, Nightly } from "./fixtures/bindings-host.ts";
+import FilestoreMountJobUnmounted from "./fixtures/mount-job-unmounted.ts";
+import FilestoreMountJob from "./fixtures/mount-job.ts";
 import FilestoreSnapshotBindingsHost, { Snap, ZonalNfs } from "./fixtures/snapshot-host.ts";
 
 const testOptions = { providers: GCP.providers() };
@@ -23,6 +27,10 @@ const runLifecycle = !!process.env.GCP_TEST_SLOW && !process.env.FAST;
 // testing project lacks (limit 0); InstancesSnapshot.test.ts pins the typed
 // StorageQuotaExceeded rejection.
 const runSnapshot = runLifecycle && !!process.env.GCP_TEST_FILESTORE_ENTERPRISE;
+
+let jobName: string;
+
+class ExecutionNotDone extends Data.TaggedError("ExecutionNotDone")<{}> {}
 
 let hostName: string;
 let baseUrl: string;
@@ -68,11 +76,13 @@ describe.skipIf(!runLifecycle)(
         const out = yield* sharedStack.deploy(
           Effect.gen(function* () {
             const host = yield* FilestoreBindingsHost;
+            const job = yield* FilestoreMountJob;
             const instance = yield* Nfs;
             const backup = yield* Nightly;
             return {
               uri: host.uri,
               host: host.name,
+              job: job.name,
               serviceAccount: host.serviceAccount,
               instance: instance.name,
               backup: backup.name,
@@ -81,6 +91,7 @@ describe.skipIf(!runLifecycle)(
         );
         baseUrl = out.uri!;
         hostName = out.host;
+        jobName = out.job;
         hostAccount = out.serviceAccount!;
         instanceName = out.instance;
         backupName = out.backup;
@@ -154,6 +165,40 @@ describe.skipIf(!runLifecycle)(
       );
     });
 
+    describe("MountInstance on a Job", () => {
+      test.provider(
+        "a job's execution writes to the share over NFS",
+        (_stack) =>
+          Effect.gen(function* () {
+            // The job declares no networking: the mount gave it egress.
+            const job = yield* cloudrun.getProjectsLocationsJobs({ name: jobName });
+            expect(job.template?.template?.vpcAccess?.networkInterfaces?.[0]?.network).toContain(
+              "default",
+            );
+
+            const operation = yield* cloudrun.runProjectsLocationsJobs({ name: jobName });
+            const execution = yield* cloudrun
+              .getProjectsLocationsJobsExecutions({ name: String(operation.metadata?.name) })
+              .pipe(
+                Effect.filterOrFail(
+                  (item) => (item.completionTime ?? "").length > 0,
+                  () => new ExecutionNotDone(),
+                ),
+                Effect.retry({
+                  while: (error) => error._tag === "ExecutionNotDone",
+                  schedule: Schedule.spaced("10 seconds"),
+                  times: 36,
+                }),
+              );
+            expect(execution.succeededCount).toEqual(1);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:filestore", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
+
     describe("MountInstance removed", () => {
       test.provider(
         "redeploying without the mount removes its volume and VPC egress",
@@ -162,6 +207,7 @@ describe.skipIf(!runLifecycle)(
             yield* sharedStack.deploy(
               Effect.gen(function* () {
                 const host = yield* FilestoreBindingsHostUnmounted;
+                yield* FilestoreMountJobUnmounted;
                 return { uri: host.uri };
               }),
             );
@@ -169,6 +215,12 @@ describe.skipIf(!runLifecycle)(
             expect(host.template?.vpcAccess?.networkInterfaces ?? []).toEqual([]);
             expect(host.template?.volumes ?? []).toEqual([]);
             expect(host.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
+
+            // A job keeps undeclared settings as they are, so it must drop
+            // the egress its mount added by itself.
+            const job = yield* cloudrun.getProjectsLocationsJobs({ name: jobName });
+            expect(job.template?.template?.vpcAccess?.networkInterfaces ?? []).toEqual([]);
+            expect(job.template?.template?.volumes ?? []).toEqual([]);
           }),
         {
           tags: ["provider:gcp", "provider:gcp:filestore", "live"],

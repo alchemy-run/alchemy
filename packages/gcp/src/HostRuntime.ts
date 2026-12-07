@@ -391,9 +391,11 @@ export const clearStaleBoundVolumes = <T extends MountTemplate>(
 
 /**
  * Whether the live template still has the VPC egress an NFS mount added
- * though no mount needs it and the user declares none. Cloud Run rejects
- * an empty `vpcAccess`, so the host removes it by sending its template
- * without one.
+ * though no mount needs it and the user declares none. A Job keeps its
+ * observed `vpcAccess` when none is declared, so it must drop this one
+ * explicitly, by sending its template without `vpcAccess` (Cloud Run
+ * rejects an empty one). A Service or WorkerPool replaces its whole
+ * template, so removing the mount's volume removes the egress too.
  */
 export const hasStaleBoundNetwork = (
   template: { vpcAccess?: unknown },
