@@ -232,6 +232,32 @@ export class RunTests extends AI.Tool<RunTests>()("run_tests", {
 }) {}
 ```
 
+### Make a call with an outside effect safe to run again
+
+A tool that sends a message or charges a card fits neither setting as it is. With `replay: "safe"`, a crash after the send and before its result is stored sends it again. Without it, the model is told the call was interrupted and may make a new call that sends it again. Key the effect on the call instead. A rerun answers the same call, so it has the same `callId`: claim the id in your own store before the effect, and return the stored result when the id is claimed already.
+
+```typescript
+export class SendText extends AI.Tool<SendText>()("send_text", {
+  description: "Send a text message to the customer.",
+  parameters: Schema.Struct({ to: Schema.String, text: Schema.String }),
+  success: Schema.Struct({ messageId: Schema.String }),
+  replay: "safe",
+}) {}
+
+export const SendTextLive = SendText.make(
+  Effect.gen(function* () {
+    const sent = yield* SentTexts; // your store: one row per key, written before the send
+    const sms = yield* Sms;
+    return Effect.fn(function* ({ to, text }) {
+      const { conversationId, callId } = yield* AI.ToolCall;
+      return yield* sent.once(`${conversationId}/${callId}`, sms.send({ to, text }));
+    });
+  }),
+);
+```
+
+`once` claims the key, runs the send, and stores its result. For a key it has seen, it returns the stored result and does not send. When the send fails before the provider accepts it, release the claim so the rerun can send. When the provider may have accepted it, keep the claim, so no rerun sends a second message.
+
 ## Declare only a name
 
 A tool declared with only a name has no schema of its own. Its Layer brings the description, the schema and the handler:
