@@ -3874,36 +3874,45 @@ describe("from deleting state", { tags: ["unit", "local"] }, () => {
     }),
   );
 
-  test.provider("check adoption before replacing an interrupted deletion", (stack) =>
+  test.provider("roll back a refused replacement after an interrupted deletion", (stack) =>
     Effect.gen(function* () {
-      // 1. Create initial resource
-      yield* Effect.gen(function* () {
-        yield* TestResource("A", { replaceString: "original" });
-      }).pipe(stack.deploy);
-      expect((yield* getState("A"))?.status).toEqual("created");
-
-      // 2. Try to delete but fail
-      yield* stack.destroy().pipe(hook({ delete: () => Effect.fail(new ResourceFailure()) }));
-      expect((yield* getState("A"))?.status).toEqual("deleting");
-
+      const deploy = (replaceString: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const resource = yield* TestResource("A", { replaceString });
+            return resource.replaceString;
+          }),
+        );
+      yield* deploy("original");
+      yield* stack.destroy().pipe(hook(failOn("A", "delete")));
       const previous = yield* getState("A");
-      const replacement = Effect.gen(function* () {
-        const A = yield* TestResource("A", { replaceString: "new" });
-        return A.replaceString;
-      });
-      const refused = yield* stack
-        .deploy(replacement)
-        .pipe(hook({ read: () => Effect.succeed(Unowned({ replaceString: "new" })) }), Effect.flip);
-      expect(refused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
-      expect(yield* getState("A")).toMatchObject({
-        status: "replacing",
-        old: { status: "deleting", attr: previous?.attr },
-      });
+      expect(previous?.status).toBe("deleting");
 
-      expect(yield* stack.deploy(replacement)).toEqual("new");
+      const refused = yield* deploy("new").pipe(
+        hook({ read: () => Effect.succeed(Unowned({ replaceString: "new" })) }),
+        Effect.flip,
+      );
+      expect(refused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
+      expect(yield* getState("A")).toEqual(previous);
+
+      let deleted = false;
+      const rolledBack = yield* deploy("original").pipe(
+        hook({
+          delete: () =>
+            Effect.sync(() => {
+              deleted = true;
+            }),
+        }),
+      );
+      expect(rolledBack).toBe("original");
+      expect(deleted).toBe(false);
+      expect((yield* getState("A"))?.instanceId).toBe(previous?.instanceId);
+
+      yield* stack.destroy().pipe(hook(failOn("A", "delete")));
+      expect(yield* deploy("new")).toBe("new");
       const current = yield* getState("A");
-      expect(current?.status).toEqual("created");
-      expect(current?.instanceId).not.toEqual(previous?.instanceId);
+      expect(current?.status).toBe("created");
+      expect(current?.instanceId).not.toBe(previous?.instanceId);
     }),
   );
 });
@@ -4162,6 +4171,55 @@ describe("dependent resources (A -> B)", { tags: ["unit", "local"] }, () => {
   });
 
   describe("failures during collectGarbage", () => {
+    test.provider(
+      "retry and roll back a failed update while replacement cleanup is pending",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.deploy(TestResource("A", { string: "original", replaceString: "initial" }));
+          const deploy = (string: string) =>
+            stack.deploy(TestResource("A", { string, replaceString: "replacement" }));
+          yield* deploy("applied").pipe(hook(failOn("A", "delete")));
+
+          const replaced = yield* getState<ReplacedResourceState>("A");
+          expect(replaced).toMatchObject({ status: "replaced", props: { string: "applied" } });
+          let rejectedUpdates = 0;
+          const rejected = deploy("rejected").pipe(
+            hook({
+              update: () =>
+                Effect.sync(() => {
+                  rejectedUpdates++;
+                }).pipe(Effect.andThen(new ResourceFailure())),
+            }),
+          );
+          yield* rejected;
+          expect(yield* getState("A")).toMatchObject({
+            status: "replaced",
+            props: { string: "applied" },
+            pendingUpdate: true,
+            old: replaced?.old,
+          });
+          yield* rejected;
+          expect(rejectedUpdates).toBe(2);
+
+          let rolledBack = false;
+          const output = yield* deploy("applied").pipe(
+            hook({
+              update: () =>
+                Effect.sync(() => {
+                  rolledBack = true;
+                }),
+            }),
+          );
+          expect(rolledBack).toBe(true);
+          expect(output.string).toBe("applied");
+          expect(yield* getState("A")).toMatchObject({
+            status: "created",
+            instanceId: replaced?.instanceId,
+            props: { string: "applied" },
+          });
+        }),
+    );
+
     test.provider("A replaced, B updated, old A delete fails - recovery cleans up", (stack) =>
       Effect.gen(function* () {
         yield* Effect.gen(function* () {

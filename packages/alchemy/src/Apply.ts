@@ -841,23 +841,7 @@ const executeNode = (
           // generation. Only `restart` is allowed to mint a new instance id.
           return node.state.instanceId;
         }
-        const id = yield* generateInstanceId();
-        yield* commit<ReplacingResourceState>({
-          status: "replacing",
-          fqn,
-          logicalId,
-          instanceId: id,
-          downstream: node.downstream,
-          props: node.props,
-          providerVersion: node.provider.version ?? 0,
-          resourceType: node.resource.Type,
-          bindings: excludeDeletedBindings(node.bindings),
-          old: node.state,
-          deleteFirst: node.deleteFirst,
-          removalPolicy: node.resource.RemovalPolicy,
-          providerMode: node.mode,
-        });
-        return id;
+        return yield* generateInstanceId();
       } else if (node.state?.instanceId) {
         return node.state.instanceId;
       }
@@ -1084,11 +1068,10 @@ const executeNode = (
 
       yield* node.state.status === "replaced"
         ? commit<ReplacedResourceState>({
-            // Keep the replacement wrapper intact while changing the live
-            // replacement props; GC still has older generations to delete.
+            // Keep the live generation's applied props and its cleanup
+            // backlog until reconcile confirms the update.
             ...node.state,
-            attr: node.state.attr,
-            props: news,
+            pendingUpdate: true,
             removalPolicy: node.resource.RemovalPolicy,
             providerMode: node.mode,
           })
@@ -1140,10 +1123,11 @@ const executeNode = (
         .pipe(instrumentLifecycle("update", fqn, node.resource.Type, logicalId, instanceId));
 
       if (node.state.status === "replaced") {
+        const { pendingUpdate: _, ...replaced } = node.state;
         yield* commit<ReplacedResourceState>({
           // The live replacement changed, but cleanup of older generations still
           // has to continue afterwards.
-          ...node.state,
+          ...replaced,
           attr,
           props: news,
           // Resolved payload, not raw `node.bindings` — see create commit.
@@ -1221,30 +1205,32 @@ const executeNode = (
         return;
       }
 
-      let replState: ReplacingResourceState;
-      if (node.state.status !== "replacing" || node.restart) {
-        // `restart` deliberately nests the previous top-level replacement state
-        // into `old`, creating a new outer generation to replace it.
-        replState = yield* commit<ReplacingResourceState>({
-          status: "replacing",
-          fqn,
-          logicalId,
-          instanceId,
-          resourceType: node.resource.Type,
-          props: node.props,
-          bindings: excludeDeletedBindings(node.bindings),
-          attr: undefined,
-          providerVersion: node.provider.version ?? 0,
-          deleteFirst: node.deleteFirst,
-          old: node.state,
-          downstream: node.downstream,
-          removalPolicy: node.resource.RemovalPolicy,
-          providerMode: node.mode,
-        });
-      } else {
-        // Resume the same replacement generation after an interrupted apply.
-        replState = node.state;
-      }
+      const resumed = node.state.status === "replacing" && !node.restart ? node.state : undefined;
+      const replacement: Omit<ReplacingResourceState, "namespace"> = {
+        status: "replacing",
+        fqn,
+        logicalId,
+        instanceId,
+        resourceType: node.resource.Type,
+        props: node.props,
+        bindings: excludeDeletedBindings(node.bindings),
+        attr: resumed?.attr,
+        providerVersion: node.provider.version ?? 0,
+        deleteFirst: node.deleteFirst,
+        old: resumed?.old ?? node.state,
+        downstream: node.downstream,
+        removalPolicy: node.resource.RemovalPolicy,
+        providerMode: node.mode,
+      };
+      let checkpointed = resumed !== undefined;
+      const checkpointReplacement = Effect.fn(function* () {
+        // A refused admission must leave the previous generation available
+        // for rollback. Persist the replacement before its first mutation.
+        if (!checkpointed) {
+          yield* commit<ReplacingResourceState>(replacement);
+          checkpointed = true;
+        }
+      });
 
       // ── delete-first replacements ──
       //
@@ -1297,10 +1283,10 @@ const executeNode = (
         yield* scopedSession.note(
           "Deleting previous resource before creating its replacement (deleteFirst)...",
         );
-        yield* deleteOldGenerations(replState.old);
+        yield* deleteOldGenerations(replacement.old);
       });
 
-      let attr: any = replState.attr;
+      let attr: any = replacement.attr;
 
       // ── replacement admission ──
       //
@@ -1319,7 +1305,7 @@ const executeNode = (
           fqn,
           logicalId,
           instanceId,
-          replState.old?.attr,
+          replacement.old?.attr,
         );
         if (observed === undefined) return;
         if (Unowned.is(observed) && !node.deferredAdoption?.adopt) {
@@ -1358,7 +1344,7 @@ const executeNode = (
           fqn,
           logicalId,
           instanceId,
-          replState.old?.attr,
+          replacement.old?.attr,
         );
         admitted = observation !== "unresolved";
         if (!admitted && node.deleteFirst && !node.deferredAdoption?.adopt) {
@@ -1382,6 +1368,7 @@ const executeNode = (
       // about to run, so a failed upstream never leaves the resource missing.
       let deletedFirst = false;
       if (node.deleteFirst && inCycle) {
+        yield* checkpointReplacement();
         yield* deleteFirst();
         deletedFirst = true;
       }
@@ -1393,6 +1380,7 @@ const executeNode = (
       }
 
       if (inCycle && node.provider.precreate && attr === undefined) {
+        yield* checkpointReplacement();
         yield* report("pre-creating");
         attr = yield* node.provider
           .precreate({
@@ -1405,22 +1393,10 @@ const executeNode = (
           })
           .pipe(instrumentLifecycle("precreate", fqn, node.resource.Type, logicalId, instanceId));
         yield* commit<ReplacingResourceState>({
-          status: "replacing",
-          fqn,
-          logicalId,
-          instanceId,
-          resourceType: node.resource.Type,
-          props: node.props,
+          ...replacement,
           // A stub for an unresolved identity claims nothing. Leave the
           // checkpoint without it, so a retry checks the identity again.
           attr: admitted ? attr : undefined,
-          providerVersion: node.provider.version ?? 0,
-          bindings: excludeDeletedBindings(node.bindings),
-          downstream: node.downstream,
-          old: replState.old,
-          deleteFirst: node.deleteFirst,
-          removalPolicy: node.resource.RemovalPolicy,
-          providerMode: node.mode,
         });
         yield* storeAndSignal({ output: attr, props: {}, bindings: [], instanceId });
       }
@@ -1442,6 +1418,7 @@ const executeNode = (
       if (!admitted) {
         yield* admit(news);
       }
+      yield* checkpointReplacement();
       if (node.deleteFirst && !deletedFirst) {
         yield* deleteFirst();
       }
@@ -1496,7 +1473,7 @@ const executeNode = (
           downstream: node.downstream,
           // Preserve the remaining backlog exactly as-is. GC is responsible for
           // popping one generation at a time until the chain is exhausted.
-          old: replState.old,
+          old: replacement.old,
           deleteFirst: node.deleteFirst,
           removalPolicy: node.resource.RemovalPolicy,
           providerMode: node.mode,

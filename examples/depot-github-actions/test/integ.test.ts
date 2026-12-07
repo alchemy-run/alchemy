@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Projects from "@distilled.cloud/depot/projects";
 import * as Actions from "@distilled.cloud/github/actions";
 import { adopt } from "alchemy/AdoptPolicy";
+import { State } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -43,18 +44,27 @@ test.provider.skipIf(!enabled)(
             expect((yield* Actions.getRepoVariable(location)).value).toBe("existing");
 
             const original = { ...location, name: `${variableName}_ORIGINAL` };
-            yield* stack.deploy(
+            const manageOriginal = (value: string) =>
               GitHub.Variable("ProjectId", {
                 owner,
                 repository,
                 name: original.name,
-                value: "managed",
+                value,
                 requireAdoption: true,
-              }),
-            );
+              });
+            yield* stack.deploy(manageOriginal("managed"));
+            const state = yield* yield* State.pipe(Effect.provide(stack.state));
+            const key = { stack: stack.name, stage: stack.stage, fqn: "ProjectId" };
+            const managed = yield* state.get(key);
+            if (managed?.status !== "created") throw new Error("Missing managed variable state");
+            // Simulate interruption after destroy's checkpoint but before its DELETE.
+            yield* state.set({ ...key, value: { ...managed, status: "deleting" } });
             const moveRefused = yield* stack.deploy(build).pipe(Effect.flip);
             expect(moveRefused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
             expect((yield* Actions.getRepoVariable(original)).value).toBe("managed");
+
+            yield* stack.deploy(manageOriginal("restored").pipe(adopt(true)));
+            expect((yield* Actions.getRepoVariable(original)).value).toBe("restored");
             yield* stack.destroy();
             expect((yield* Actions.getRepoVariable(location)).value).toBe("existing");
 

@@ -1001,6 +1001,9 @@ const makePlan = <A>(
         } else if (diff.action === "replace") {
           return { ...nothing, replace: diff };
         }
+        if (oldState.status === "replaced" && oldState.pendingUpdate) {
+          return surviving;
+        }
         // `--force` upgrades this resource's noop to an update (see the
         // diff mapping in the resource-graph pass below), so its
         // `reconcile` WILL re-run and may produce fresh attributes —
@@ -2183,9 +2186,10 @@ const makePlan = <A>(
         }
       } else if (oldState.status === "replaced") {
         // The new resource already exists. Noop means "just let GC finish",
-        // update means "mutate the current replacement before GC finishes",
-        // and replace means "the current replacement also became obsolete".
-        if (diff.action === "noop") {
+        // unless an update was interrupted. In either update case, reconcile
+        // the current replacement before GC finishes.
+        // A replacement diff means the current replacement became obsolete.
+        if (diff.action === "noop" && !oldState.pendingUpdate) {
           // this is the stable case - noop means just continue cleaning up the replacement
           return Node<Replace>({
             action: "replace",
@@ -2193,7 +2197,7 @@ const makePlan = <A>(
             props: applyProps,
             state: oldState,
           });
-        } else if (diff.action === "update") {
+        } else if (diff.action !== "replace") {
           // the replacement has been created but now also needs to be updated
           // the resource provider should:
           // 1. Update the newly created replacement resource
