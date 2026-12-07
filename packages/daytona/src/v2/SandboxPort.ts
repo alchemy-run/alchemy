@@ -118,9 +118,13 @@ export const SandboxPortProvider = () =>
         if (previous !== undefined && previous.sandboxId === sandboxId && previous.port === port) {
           return attrs;
         }
+        // A port its Sandbox claims is never offered for adoption: reconcile
+        // then refuses it as a create would.
+        const sandbox = yield* sandboxes.getSandbox({ sandbox_id: sandboxId });
+        if (parsePortsLabel(sandbox.labels?.[PORTS_LABEL]).includes(port)) return undefined;
         return Unowned(attrs);
       }),
-      reconcile: Effect.fn(function* ({ news, output }) {
+      reconcile: Effect.fn(function* ({ news, olds, output }) {
         const sandboxId = resolved(news.sandbox).sandboxId;
         const desiredPublic = news.public ?? false;
         const current = yield* previews
@@ -129,7 +133,7 @@ export const SandboxPortProvider = () =>
         // The Sandbox resource claims its ports before exposing them, and
         // removes the ones it claims; refuse them on create or adoption, so
         // neither resource deletes the other's.
-        if (output === undefined) {
+        if (output === undefined || olds === undefined) {
           const sandbox = yield* sandboxes.getSandbox({ sandbox_id: sandboxId });
           if (parsePortsLabel(sandbox.labels?.[PORTS_LABEL]).includes(news.port)) {
             return yield* new PortClaimedBySandbox({ sandboxId, port: news.port });
