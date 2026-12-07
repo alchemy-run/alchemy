@@ -600,6 +600,7 @@ export default defineConfig({
               label: "Workers",
               items: [
                 { label: "Workers", link: "/cloudflare/compute/workers" },
+                { label: "Entrypoints", link: "/cloudflare/compute/entrypoints" },
                 { label: "Code updates", link: "/cloudflare/compute/code-updates" },
                 {
                   label: "Gradual deployments",

@@ -205,6 +205,9 @@ Worker that only binds it. For external clients across a trust
 boundary, where payloads need schema validation before they touch your
 code, reach for [Effect RPC](/cloudflare/apis/effect-rpc) instead.
 
+A Worker can also export named classes beside its default export, each
+bound on its own. See [Worker entrypoints](/cloudflare/compute/entrypoints).
+
 :::note
 [Runtime](/infrastructure-as-effects/runtime#three-ways-to-declare-a-runtime)
 covers the three declaration forms, and
@@ -799,6 +802,6 @@ object.
 
 ## Where next
 
-Workers have more to them than one chapter covers. [Code updates](/cloudflare/compute/code-updates) explains what a deploy does to running Workers, and [Gradual deployments](/cloudflare/compute/gradual-deployments) rolls versions out a share at a time. [Python Workers](/cloudflare/compute/python-workers), [Workers Cache](/cloudflare/compute/cache), [Rate limiting](/cloudflare/compute/rate-limiting), [Browser rendering](/cloudflare/compute/browser-rendering), [Worker Loader](/cloudflare/compute/worker-loader) and [Workers for Platforms](/cloudflare/compute/workers-for-platforms) each add one capability.
+Workers have more to them than one chapter covers. [Worker entrypoints](/cloudflare/compute/entrypoints) exports named classes beside the default export. [Code updates](/cloudflare/compute/code-updates) explains what a deploy does to running Workers, and [Gradual deployments](/cloudflare/compute/gradual-deployments) rolls versions out a share at a time. [Python Workers](/cloudflare/compute/python-workers), [Workers Cache](/cloudflare/compute/cache), [Rate limiting](/cloudflare/compute/rate-limiting), [Browser rendering](/cloudflare/compute/browser-rendering), [Worker Loader](/cloudflare/compute/worker-loader) and [Workers for Platforms](/cloudflare/compute/workers-for-platforms) each add one capability.
 
 Every Worker prop is in the [Worker reference](/providers/cloudflare/workers/worker).
