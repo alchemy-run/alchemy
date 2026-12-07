@@ -1431,11 +1431,20 @@ export const SandboxProvider = () =>
                         (b.data.mounts === undefined || known(b.data.mounts)))),
                 )
               : newBindings === undefined);
-          // A mounted volume's id is stable, so an unresolved one in props means
-          // the volume is being created or replaced. Mounts are fixed at create.
-          // (Binding mounts aren't checked here: a binding cycle's first pass
-          // always sees them unresolved.)
-          const mountsPending = !known(props.mounts);
+          // A mounted volume's id is stable, so an unresolved one, in props or in
+          // a `MountVolume` binding's mounts, means the volume is being created or
+          // replaced. Mounts are fixed at create. (A binding or payload that isn't
+          // plain data yet says nothing about its mounts, so it doesn't count.)
+          const mountsPending =
+            !known(props.mounts) ||
+            (Array.isArray(newBindings) &&
+              (newBindings as ReadonlyArray<unknown>).some(
+                (b) =>
+                  isPlainObject(b) &&
+                  isPlainObject(b.data) &&
+                  b.data.mounts !== undefined &&
+                  !known(b.data.mounts),
+              ));
           // Compare with what the sandbox actually mounts (saved at create) when
           // known: after a mounted volume is replaced, the old bindings already
           // carry the new id while the sandbox still mounts the old one.
