@@ -21,7 +21,7 @@ import cloudflare_workers from "./cloudflare_workers.ts";
 import { makeRpcStub } from "./Rpc.ts";
 import { Worker, type WorkerEntrypoints, type WorkerShape } from "./Worker.ts";
 import { bindWorkerSource } from "./WorkerBinding.ts";
-import { WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
+import { type WorkerEnvironment, WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
 
 export type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
 
@@ -462,11 +462,14 @@ const hostEntrypoint = Effect.fn(function* <Shape, Req>(
 const loopbackOf = (name: string) =>
   cloudflare_workers.pipe(Effect.map(({ exports }) => (exports as Record<string, unknown>)[name]));
 
+/** An Effect of a native stub: the loopback, or a service binding read from `env`. */
+type StubSource = Effect.Effect<unknown, never, WorkerEnvironment>;
+
 /**
  * A typed client over a native stub. Its property names are the entrypoint's
  * methods, so the stub itself is carried under `FetcherSource`.
  */
-const makeClient = (source: Effect.Effect<unknown, never, unknown>): object =>
+const makeClient = (source: StubSource): object =>
   new Proxy(makeRpcStub<object>(source), {
     get: (target, prop, receiver) =>
       prop === FetcherSource ? source : Reflect.get(target, prop, receiver),
@@ -479,11 +482,7 @@ const makeClient = (source: Effect.Effect<unknown, never, unknown>): object =>
  * callable with `{ props }`; through a service binding each call is forwarded
  * with its props (`ENTRYPOINT_WITH_PROPS`).
  */
-const makeBinding = (
-  name: string,
-  source: Effect.Effect<unknown, never, unknown>,
-  props: PropsSchema | undefined,
-): object =>
+const makeBinding = (name: string, source: StubSource, props: PropsSchema | undefined): object =>
   props === undefined
     ? makeClient(source)
     : (value: unknown) =>
@@ -554,7 +553,7 @@ const declareEntrypoint = <Req>(
   // the requirement to the Worker that provides the Layer.
   class Tag extends Context.Service<Tag, object>()(`Cloudflare.WorkerEntrypoint(${name})`) {}
   const binding = Effect.sync(() => makeBinding(name, loopbackOf(name), schema));
-  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Layer is required, not read
+  // The Layer is required, not read.
   return class extends effectClass(binding as Effect.Effect<object, never, Tag>) {
     static readonly [HostedExport] = name;
     static from = from;
