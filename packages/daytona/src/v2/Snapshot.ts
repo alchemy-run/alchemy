@@ -201,7 +201,10 @@ export const SnapshotProvider = () =>
         if (!isResolved(props.sandbox)) {
           return {
             action: "replace",
-            deleteFirst: props.name !== undefined && props.name === output.name,
+            // Create first only with a generated name; an explicit one that is
+            // pending may resolve back to the same name.
+            deleteFirst:
+              props.name !== undefined && (!isResolved(props.name) || props.name === output.name),
           } as const;
         }
         if (!isResolved(news)) return undefined;
