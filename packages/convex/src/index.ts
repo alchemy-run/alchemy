@@ -21,7 +21,11 @@ export * from "./Deployment.ts";
 export * from "./DeployKey.ts";
 export * from "./EnvironmentVariables.ts";
 export * from "./Action.ts";
+export * from "./Crons.ts";
 export * from "./Function.ts";
+export * from "./Http.ts";
+export * as Meta from "./Meta.ts";
+export * from "./Middleware.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export * from "./Functions.ts";
@@ -36,6 +40,7 @@ export * from "./RunMutation.ts";
 export * from "./RunQuery.ts";
 export * from "./RunQueryBatch.ts";
 export * from "./Serve.ts";
+export * as Storage from "./Storage.ts";
 export * from "./Table.ts";
 export {
   Bytes,

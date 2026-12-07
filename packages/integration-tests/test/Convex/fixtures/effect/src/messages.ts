@@ -1,5 +1,6 @@
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Schema from "effect/Schema";
+import { RequireUser, Traced } from "./middleware.ts";
 
 export const Messages = Convex.Table(
   "messages",
@@ -50,4 +51,24 @@ export class Summarize extends Convex.Action<Summarize>()("messages:summarize", 
 export class WhoAmI extends Convex.Query<WhoAmI>()("messages:whoami", {
   args: Schema.Struct({}),
   returns: Schema.NullOr(Schema.String),
+}) {}
+
+/** Logs, then returns a number that only repeats when Convex serves it from its cache. */
+export class Logged extends Convex.Query<Logged>()("messages:logged", {
+  args: Schema.Struct({}),
+  returns: Schema.Number,
+}) {}
+
+/** Returns its own path, which middleware gave it. */
+export class CallPath extends Convex.Query<CallPath>()("messages:callPath", {
+  args: Schema.Struct({}),
+  returns: Schema.String,
+  middleware: [Traced],
+}) {}
+
+/** Only for a signed-in caller. */
+export class Secret extends Convex.Mutation<Secret>()("messages:secret", {
+  args: Schema.Struct({}),
+  returns: Schema.String,
+  middleware: [Traced, RequireUser],
 }) {}

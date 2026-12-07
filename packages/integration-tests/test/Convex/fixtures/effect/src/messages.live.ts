@@ -6,15 +6,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import {
   AddMessage,
+  CallPath,
+  Secret,
   AddThenFail,
   EmptyChannel,
   GetMessage,
   ListMessages,
+  Logged,
   MarkDelivered,
   Messages,
   Summarize,
   WhoAmI,
 } from "./messages.ts";
+import { RequireUserLive, TracedLive } from "./middleware.live.ts";
+import { CurrentCall } from "./middleware.ts";
 
 const ListMessagesLive = Layer.succeed(
   ListMessages,
@@ -83,7 +88,34 @@ const WhoAmILive = Layer.succeed(
   }),
 );
 
+const LoggedLive = Layer.succeed(
+  Logged,
+  Effect.fn(function* () {
+    yield* Effect.log("reading");
+    return Math.random();
+  }),
+);
+
+const CallPathLive = Layer.succeed(
+  CallPath,
+  Effect.fn(function* () {
+    return (yield* CurrentCall).path;
+  }),
+);
+
+const SecretLive = Layer.succeed(
+  Secret,
+  Effect.fn(function* () {
+    return `secret for ${(yield* CurrentCall).path}`;
+  }),
+);
+
 export const MessagesLive = Layer.mergeAll(
+  LoggedLive,
+  CallPathLive,
+  SecretLive,
+  TracedLive,
+  RequireUserLive,
   ListMessagesLive,
   GetMessageLive,
   AddMessageLive,
