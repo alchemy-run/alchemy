@@ -6749,3 +6749,55 @@ describe("binding changes across a cycle", { tags: ["unit", "local"] }, () => {
     }),
   );
 });
+
+// #4080: `drift` has no program, so a deploy records where each prop and
+// binding value came from. The plan reads that off the declarations.
+describe("references", { tags: ["unit", "local"] }, () => {
+  test(
+    "a node carries where its props and bindings come from, even from an unchanged upstream",
+    Effect.gen(function* () {
+      yield* seed({
+        A: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "A",
+          fqn: "A",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "a" },
+          attr: { string: "a" },
+          downstream: [],
+          bindings: [],
+        },
+      });
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a" });
+        yield* TestResource("B", {
+          string: A.string,
+          stringArray: ["plain", A.string.pipe(Output.map((value) => `${value}!`))],
+        });
+        const target = yield* BindingTarget("Target", { name: "target" });
+        yield* target.bind("Env", { env: { A: A.string, FLAG: "on" } });
+      }).pipe(makePlan);
+
+      // A is a noop: its Outputs are already values in B's planned props.
+      expect(plan.resources.A).toMatchObject({ action: "noop" });
+      expect(plan.resources.B).toMatchObject({
+        props: { string: "a", stringArray: ["plain", "a!"] },
+        refs: {
+          props: [
+            { path: ["string"], fqn: "A", attr: ["string"] },
+            { path: ["stringArray", 1], fqn: "A", attr: ["string"], computed: true },
+          ],
+          bindings: {},
+        },
+      });
+      expect(plan.resources.Target!.refs).toEqual({
+        props: [],
+        bindings: { Env: [{ path: ["env", "A"], fqn: "A", attr: ["string"] }] },
+      });
+      expect(plan.resources.A!.refs).toEqual({ props: [], bindings: {} });
+    }),
+  );
+});

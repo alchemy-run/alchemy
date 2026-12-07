@@ -1,11 +1,10 @@
 import * as Binding from "alchemy/Binding";
 import type { Input } from "alchemy/Input";
+import type { ReadWriteNamespaceClient } from "alchemy/Workers/Workerd/KV";
 import * as Effect from "effect/Effect";
 import type { InstantNamespace } from "./InstantNamespace.ts";
 import type { ReadWriteInstantNamespaceClient } from "./InstantNamespaceTypes.ts";
 import type { Namespace } from "./Namespace.ts";
-import type { ReadNamespaceClient } from "./ReadNamespace.ts";
-import type { WriteNamespaceClient } from "./WriteNamespace.ts";
 
 /**
  * Bind a {@link Namespace} to a Worker with read + write access and obtain
@@ -46,5 +45,4 @@ export const ReadWriteNamespace = Binding.Service<ReadWriteNamespace>(
   "Cloudflare.KVNamespace.ReadWrite",
 );
 
-export interface ReadWriteNamespaceClient<Key extends string = string>
-  extends ReadNamespaceClient<Key>, WriteNamespaceClient<Key> {}
+export type { ReadWriteNamespaceClient } from "alchemy/Workers/Workerd/KV";

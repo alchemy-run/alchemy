@@ -76,6 +76,7 @@ import {
   type RanActionState,
   type ReplacedResourceState,
   type ReplacingResourceState,
+  type ResourceReferences,
   type ResourceState,
   type StateStoreError,
   type UpdatedResourceState,
@@ -153,6 +154,11 @@ export interface ApplyNodeBase<
   renamedFrom?: string[] | undefined;
   /** Preserve the FQN-reuse exclusion across generations and state transitions. */
   adoptionBlocked?: "migrated-fqn";
+  /**
+   * Where the declared props and binding data come from other resources.
+   * Apply persists them beside the values they resolve to, for `drift`.
+   */
+  refs?: ResourceReferences;
 }
 
 export interface Create<R extends ResourceLike = ResourceLike> extends ApplyNodeBase<R> {
@@ -1883,6 +1889,17 @@ const makePlan = <A>(
           mode,
           renamedFrom,
           adoptionBlocked: reusesMigratedFqn ? "migrated-fqn" : undefined,
+          // From the declarations, not `applyProps`: an unchanged upstream's
+          // Outputs are already values there.
+          refs: {
+            props: Output.references(resource.Props),
+            bindings: Object.fromEntries(
+              (stack.bindings[fqn] ?? []).map((binding) => [
+                binding.sid,
+                Output.references(binding.data),
+              ]),
+            ),
+          },
           deferredAdoption:
             (provider.read || provider.observe) &&
             !reusesMigratedFqn &&

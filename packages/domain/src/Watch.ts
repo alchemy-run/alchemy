@@ -24,6 +24,7 @@ import {
   type Subscription,
   type ViewEntry,
   type StoredViewSnapshot,
+  withCursor,
 } from "./Platform.ts";
 import type * as Read from "./Read.ts";
 import { readRpcs } from "./ReadRpcs.ts";
@@ -83,7 +84,14 @@ interface Item {
   readonly value: () => Option.Option<unknown>;
   /** A marker (`CaughtUp`) right after a judged item: it needs no judging of its own. */
   readonly marker?: true;
+  /** Where a client that has it resumes from: its entry's seq. */
+  readonly cursor?: number;
 }
+
+/** Values one `Chunk` frame carries at most: a long history goes out in pages. */
+export const PAGE_VALUES = 100;
+/** Bytes of encoded values one `Chunk` frame carries at most, past its first value. */
+export const PAGE_BYTES = 256 * 1024;
 
 /**
  * Judge each item in order and encode what passes: one `Chunk` of the kept
@@ -104,8 +112,19 @@ const encode = (
     const rpc = subscription.mode === "watch" ? rpcs.watch : rpcs.events;
     const codecs = codecsOf(rpc);
     const context = yield* RequestContext.restore(subscription.context);
-    const values: Array<unknown> = [];
+    const messages: Array<Json> = [];
+    // A page of encoded values, and where a client that has it resumes from.
+    let page: Array<Json> = [];
+    let bytes = 0;
+    const flush = (at: number) => {
+      if (page.length === 0) return;
+      messages.push({ _tag: "Chunk", requestId: subscription.requestId, values: page, cursor: at });
+      page = [];
+      bytes = 0;
+    };
     let rejection: Option.Option<unknown> = Option.none();
+    // Where the items judged so far leave the read.
+    let reached = subscription.cursor;
     for (const item of items) {
       if (validate && !item.marker) {
         const judged = yield* validate({ mode: subscription.mode, key: ref }, item.state).pipe(
@@ -118,16 +137,19 @@ const encode = (
         }
       }
       const value = item.value();
-      if (Option.isSome(value)) values.push(value.value);
+      if (Option.isSome(value)) {
+        const [encoded] = (yield* codecs.chunk([value.value])) as ReadonlyArray<Json>;
+        const size = JSON.stringify(encoded).length;
+        if (page.length >= PAGE_VALUES || (page.length > 0 && bytes + size > PAGE_BYTES)) {
+          flush(reached);
+        }
+        page.push(encoded);
+        bytes += size;
+      }
+      if (item.cursor !== undefined) reached = item.cursor;
     }
-    const messages: Array<Json> = [];
-    if (values.length > 0) {
-      messages.push({
-        _tag: "Chunk",
-        requestId: subscription.requestId,
-        values: yield* codecs.chunk(values),
-      });
-    }
+    // The last page resumes where the push leaves the read.
+    flush(Option.isSome(rejection) ? subscription.cursor : cursor);
     if (Option.isSome(rejection)) {
       messages.push({
         _tag: "Exit",
@@ -215,6 +237,7 @@ export const viewPush =
       const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
       const items = yield* Effect.forEach(fresh, (stored) =>
         Effect.map(kernel.decodeViewEntry(view, stored), (decoded): Item => ({
+          cursor: stored.seq,
           state: decoded.state,
           value: () =>
             matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
@@ -268,6 +291,7 @@ export const streamPush =
       // Each entry is judged as the key's latest entry at that point.
       const items = yield* Effect.forEach(fresh, (stored) =>
         Effect.map(kernel.decodeStreamEntry(stored), (decoded): Item => ({
+          cursor: stored.seq,
           state: decoded,
           value: () =>
             matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
@@ -302,7 +326,7 @@ export const serveSocket = (
     const writer = yield* socket.writer;
     let current = subscription;
     const send = (message: Json) =>
-      writer.write(JSON.stringify({ ...(message as object), cursor: current.cursor }));
+      writer.write(JSON.stringify(withCursor(message, current.cursor)));
     if (subscription.refused !== undefined) {
       yield* send({
         _tag: "Exit",
