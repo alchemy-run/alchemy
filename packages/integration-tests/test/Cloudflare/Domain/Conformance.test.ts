@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { conformance, rebuild, waitForReady } from "../../Domain/conformance/conformance.ts";
+import { throughput } from "../../Domain/conformance/throughput.ts";
 import Stack, { StackV1 } from "./fixtures/conformance-stack.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -19,6 +20,12 @@ describe("Domain on Cloudflare", { tags: ["provider:cloudflare", "live"] }, () =
   afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
 
   conformance({ test, url: Effect.map(stack, ({ url }) => url), kind: "live" });
+  throughput({
+    test,
+    kind: "live",
+    label: "Cloudflare",
+    url: Effect.map(stack, ({ url }) => url),
+  });
   // Last: it redeploys the front.
   rebuild({
     test,

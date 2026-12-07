@@ -574,6 +574,10 @@ export default defineConfig({
               link: "/cloudflare/local-development",
             },
             {
+              label: "Migrating from Wrangler",
+              link: "/cloudflare/migrating-from-wrangler",
+            },
+            {
               label: "Tutorial",
               items: [{ autogenerate: { directory: "cloudflare/tutorial" } }],
             },

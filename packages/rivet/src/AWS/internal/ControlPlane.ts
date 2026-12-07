@@ -23,7 +23,7 @@ import { Namespace } from "../../Namespace.ts";
 import { Network } from "../Network.ts";
 
 /** The engine release AWS control planes run by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 /** Where each instance mounts its disk, and where the engine stores its log. */
 export const DATA_PATH = "/var/lib/rivet";
@@ -54,7 +54,7 @@ export interface ControlPlaneProps {
   diskSize?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**
