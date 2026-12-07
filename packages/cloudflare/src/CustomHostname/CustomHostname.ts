@@ -318,7 +318,14 @@ export const CustomHostnameProvider = () =>
     diff: Effect.fn(function* ({ olds = {}, news }) {
       const o = olds as Props;
       const n = news as Props;
-      if (o.hostname !== undefined && o.hostname !== n.hostname) {
+      // Cloudflare stores a hostname lowercased and finds it in any case
+      // (measured), so a change of case alone names the same hostname.
+      if (
+        o.hostname !== undefined &&
+        (typeof o.hostname === "string" && typeof n.hostname === "string"
+          ? o.hostname.toLowerCase() !== n.hostname.toLowerCase()
+          : o.hostname !== n.hostname)
+      ) {
         return { action: "replace" } as const;
       }
       // zoneId is Input<string>; compare only once both sides are
@@ -456,13 +463,17 @@ const observeById = (zoneId: string, customHostnameId: string) =>
     Effect.catchTag("CustomHostnameNotFound", () => Effect.undefined),
   );
 
-// Locate an existing custom hostname by exact hostname. The API only
-// offers a `contain` filter, so an exact client-side match is applied on
-// top.
+// Locate an existing custom hostname by hostname, in any case: Cloudflare
+// stores a hostname lowercased and refuses the same name in another case as a
+// duplicate (measured). The `exact` filter finds a hostname at once, in any
+// case; the `contain` search can miss one created a few seconds before (up to
+// ~4 s, measured).
 const findByHostname = (zoneId: string, hostname: string) =>
-  customHostnames.listCustomHostnames.items({ zoneId, hostname: { contain: hostname } }).pipe(
+  customHostnames.listCustomHostnames.items({ zoneId, hostname: { exact: hostname } }).pipe(
     Stream.runCollect,
-    Effect.map((chunk) => Array.from(chunk).find((h) => h.hostname === hostname)),
+    Effect.map((chunk) =>
+      Array.from(chunk).find((h) => h.hostname.toLowerCase() === hostname.toLowerCase()),
+    ),
     Effect.map((found) => (found === undefined ? undefined : narrowHostname(found))),
   );
 
