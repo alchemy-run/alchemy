@@ -45,10 +45,13 @@ const isSandboxHost = (value: unknown): value is Sandbox =>
  * `CreateSandbox.create({ mounts })`. It holds no credential and mints no key.
  *
  * Daytona fixes a sandbox's mounts when it is created, so adding or removing
- * a mount on a sandbox program replaces the sandbox. A sandbox with a volume
- * mounted can't be paused or snapshotted, and a bucket volume mounts only in
- * an image with CA certificates (`ca-certificates`); slim images such as
- * `node:22-bookworm-slim` leave them out and the sandbox fails to start.
+ * a mount on a sandbox program replaces the sandbox. Replacing a mounted
+ * volume (e.g. renaming it) takes two deploys: the first replaces the volume
+ * and fails with `SandboxMountsChanged`, and the next replaces the sandbox.
+ * A sandbox with a volume mounted can't be paused or snapshotted, and a
+ * bucket volume mounts only in an image with CA certificates
+ * (`ca-certificates`); slim images such as `node:22-bookworm-slim` leave them
+ * out and the sandbox fails to start.
  *
  * ### Mounting a Volume in a Sandbox Program
  * **Example:** Serve files from a persistent volume

@@ -977,7 +977,7 @@ export class SandboxMountsChanged extends Data.TaggedError("DaytonaV2.SandboxMou
   readonly sandboxId: string;
 }> {
   override get message() {
-    return `Daytona v2 sandbox ${this.sandboxId} mounts a volume that changed or was replaced; mounts are fixed at create, so deploy again to replace the sandbox`;
+    return `Daytona v2 sandbox ${this.sandboxId} mounts a volume that changed or was replaced. Mounts are fixed at create, so replacing a mounted volume takes two deploys: this one replaced the volume, and the next deploy replaces the sandbox`;
   }
 }
 

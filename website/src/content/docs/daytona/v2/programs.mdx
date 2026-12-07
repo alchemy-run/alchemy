@@ -139,7 +139,7 @@ export default class MySandbox extends DaytonaV2.Sandbox<MySandbox>()(
 ) {}
 ```
 
-The volume joins the sandbox's mounts, so adding or removing one replaces the sandbox. A sandbox with a volume mounted can't pause or be snapshotted. See [Snapshots, volumes and secrets](/daytona/v2/storage#share-files-with-a-volume).
+The volume joins the sandbox's mounts, so adding or removing one replaces the sandbox. Replacing the mounted volume itself takes two deploys: the first replaces the volume and fails with `SandboxMountsChanged`, and the next replaces the sandbox. A sandbox with a volume mounted can't pause or be snapshotted. See [Snapshots, volumes and secrets](/daytona/v2/storage#share-files-with-a-volume).
 
 ## Run work beside the server
 
