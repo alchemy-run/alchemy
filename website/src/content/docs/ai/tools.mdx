@@ -258,6 +258,8 @@ export const SendTextLive = SendText.make(
 
 `once` claims the key, runs the send, and stores its result. For a key it has seen, it returns the stored result and does not send. When the send fails before the provider accepts it, release the claim so the rerun can send. When the provider may have accepted it, keep the claim, so no rerun sends a second message.
 
+A crash between the send and storing its result leaves a key that is claimed and has no result. When the provider takes an idempotency key, pass it the same key and send again: the provider drops the duplicate and returns the first result. Otherwise fail the call with an error that says the message may have been sent, so the model does not send it again.
+
 ## Declare only a name
 
 A tool declared with only a name has no schema of its own. Its Layer brings the description, the schema and the handler:
