@@ -10684,7 +10684,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
   interface Named extends Resource<
     "Test.Named",
     { name: string },
-    { name: string },
+    { name: string; description?: string },
     { self: string }
   > {}
   const Named = Resource<Named>("Test.Named");
@@ -10731,6 +10731,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       cloud.events.push(`reconcile ${news.name}`);
       cloud.owners.set(news.name, id);
       if (cloud.crash.has(news.name)) return yield* new ResourceFailure();
+      if (news.name === "old") return { name: news.name, description: "dev: preview workflow" };
       return { name: news.name };
     }),
     delete: Effect.fn(function* ({ output }) {
@@ -10893,7 +10894,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       expect(checkpoint).toMatchObject({
         status: "replacing",
         attr: undefined,
-        old: { attr: { name: "old" } },
+        old: { attr: { name: "old", description: "dev: preview workflow" } },
       });
 
       cloud.events.length = 0;

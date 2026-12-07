@@ -283,6 +283,7 @@ export const apply = <P extends Plan>(
   | Output.MissingSourceError
   | StateStoreError
   | DestroyError
+  | ReplacementIdentityPendingCleanup
   | CredentialsRequired
   | AuthError
   | NeedsReauth
@@ -1315,10 +1316,12 @@ const executeNode = (
         if (node.deleteFirst || key === undefined) return;
         const identity = observed[key];
         if (identity === undefined || identity === null || identity === "") return;
-        const mode = node.mode ?? "live";
         let old = replacement.old;
         for (;;) {
-          if (old.attr?.[key] === identity && stampedMode(old) === mode) {
+          if (
+            old.attr?.[key] === identity &&
+            (node.mode === undefined || stampedMode(old) === node.mode)
+          ) {
             return yield* new ReplacementIdentityPendingCleanup({
               message:
                 `Cannot replace resource '${fqn}' (${node.resource.Type}): ` +

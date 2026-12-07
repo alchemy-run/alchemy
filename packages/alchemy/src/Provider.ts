@@ -315,7 +315,7 @@ export interface ProviderService<
    */
   stables?: Extract<keyof Res["Attributes"], string>[];
   /**
-   * An attribute containing the immutable cloud ID, unique within this
+   * An attribute containing the immutable cloud ID or key, unique within this
    * provider's scope. Create-first admission refuses a read or observation
    * with an ID already queued for cleanup under the same logical resource.
    */
@@ -353,7 +353,7 @@ export interface ProviderService<
    *
    * The attributes may be partial. During a replacement, `previous` holds
    * the attributes of the generation being replaced: report a resource that
-   * is that generation as owned. Include the cloud ID when declaring a
+   * is that generation as owned. Include the cloud identity when declaring a
    * {@link replacementIdentity}.
    *
    * Without {@link read}, the engine also calls `observe` with resolved props

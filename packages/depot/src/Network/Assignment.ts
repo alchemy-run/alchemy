@@ -80,6 +80,7 @@ export const AssignmentProvider = () =>
         );
       return {
         stables: ["assignmentId"],
+        replacementIdentity: "assignmentId",
         nuke: { dependsOn: ["Depot.Network.Profile", "Depot.Build.Project"] },
         list: () => list({}).pipe(Effect.map(({ assignments }) => assignments)),
         lookup: find,

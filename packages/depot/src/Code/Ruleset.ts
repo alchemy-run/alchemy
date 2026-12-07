@@ -79,6 +79,7 @@ export const RulesetProvider = () =>
         );
       return {
         stables: ["repositoryId", "rulesetId"],
+        replacementIdentity: "rulesetId",
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
           if (!("repositoryId" in news) || !isResolved(news.repositoryId)) {

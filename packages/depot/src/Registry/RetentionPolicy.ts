@@ -61,6 +61,7 @@ export const RetentionPolicyProvider = () =>
         );
       return {
         stables: ["repository"],
+        replacementIdentity: "repository",
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
           if (!("repository" in news) || !isResolved(news.repository))

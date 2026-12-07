@@ -140,6 +140,7 @@ export const TrustPolicyProvider = () =>
 
       return {
         stables: ["trustPolicyId", "projectId"],
+        replacementIdentity: "trustPolicyId",
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
           if (!("projectId" in news) || !isResolved(news.projectId))
