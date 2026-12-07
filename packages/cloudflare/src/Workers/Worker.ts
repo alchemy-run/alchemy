@@ -868,7 +868,7 @@ export interface WorkerProps<
    */
   codeUpdateStrategy?: WorkerCodeUpdateStrategy;
   /**
-   * Tracks Durable Object and Workflow exports and captured SQL migrations
+   * Tracks Durable Object, Workflow and named entrypoint exports and captured SQL migrations
    * for Effect-native Workers only.
    * Populated automatically from bindings; do not set manually.
    * @internal

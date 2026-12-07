@@ -38,11 +38,34 @@ export class PropsMinter extends Cloudflare.DurableObject<PropsMinter>()(
 ) {}
 
 /**
+ * A named entrypoint implemented with Effect: the Worker's bundle exports it
+ * as `class Api extends WorkerEntrypoint`. `fetch` echoes the call's
+ * `ctx.props`; `greet` and `getProps` are RPC methods, and `viaDo` uses a
+ * Durable Object the entrypoint's init resolved.
+ */
+export class Api extends Cloudflare.Entrypoint<Api>()(
+  "Api",
+  Effect.gen(function* () {
+    const exec = yield* Cloudflare.WorkerExecutionContext;
+    const minters = yield* PropsMinter;
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text(`props=${JSON.stringify(yield* exec.props)}`);
+      }),
+      greet: (name: string) => Effect.succeed(`hello ${name} from Effect Api`),
+      getProps: () => exec.props,
+      viaDo: () => minters.getByName("default").mint(),
+    };
+  }),
+) {}
+
+/**
  * Fixture worker for `WorkerEntrypoint.test.ts`.
  *
  * `GET /props` echoes `WorkerExecutionContext.props`. `GET /mint` mints a
  * `default` loopback stub with props from the fetch handler and fetches
- * `/props` through it; `GET /mint-do` does the same from a Durable Object.
+ * `/props` through it; `GET /mint-named` does the same through the named
+ * Effect entrypoint `Api`; `GET /mint-do` does it from a Durable Object.
  * `GET /missing` asks for an entrypoint the Worker does not export.
  */
 export default class EntrypointPropsWorker extends Cloudflare.Worker<EntrypointPropsWorker>()(
@@ -53,6 +76,7 @@ export default class EntrypointPropsWorker extends Cloudflare.Worker<EntrypointP
   Effect.gen(function* () {
     const minters = yield* PropsMinter;
     const exec = yield* Cloudflare.WorkerExecutionContext;
+    yield* Api;
 
     return {
       fetch: Effect.gen(function* () {
@@ -67,6 +91,10 @@ export default class EntrypointPropsWorker extends Cloudflare.Worker<EntrypointP
             .default({ props: TENANT_PROPS })
             .pipe(Effect.orDie);
           return HttpServerResponse.text(`via-worker:${yield* fetchProps(entrypoint)}`);
+        }
+        if (url.pathname === "/mint-named") {
+          const entrypoint = yield* exec.exports.Api({ props: TENANT_PROPS }).pipe(Effect.orDie);
+          return HttpServerResponse.text(`via-named:${yield* fetchProps(entrypoint)}`);
         }
         if (url.pathname === "/mint-do") {
           return HttpServerResponse.text(`via-do:${yield* minters.getByName("default").mint()}`);

@@ -129,16 +129,12 @@ const routes = (variant: "effect" | "async") => [
     path: "/mint-do",
     expected: `via-do:${TENANT}`,
   },
-  // Effect Workers export only `default`; a named entrypoint is a native class.
-  ...(variant === "async"
-    ? [
-        {
-          name: "a Worker handler mints a named entrypoint stub with props",
-          path: "/mint-named",
-          expected: `via-named:${TENANT}`,
-        },
-      ]
-    : []),
+  // The Effect Worker's `Api` is a `Cloudflare.Entrypoint`; the async one's a native class.
+  {
+    name: "a Worker handler mints a named entrypoint stub with props",
+    path: "/mint-named",
+    expected: `via-named:${TENANT}`,
+  },
   {
     name: "an entrypoint the Worker does not export is unavailable",
     path: "/missing",
@@ -167,3 +163,40 @@ for (const variant of ["effect", "async"] as const) {
     },
   );
 }
+
+// A plain Worker bound to the Effect Worker's `Cloudflare.Entrypoint` by name.
+describe(
+  "Effect named entrypoint through a service binding",
+  { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
+  () => {
+    const routes = [
+      {
+        name: "an RPC method on the Effect entrypoint answers",
+        path: "/greet?name=alice",
+        expected: "hello alice from Effect Api",
+      },
+      {
+        name: "the Effect entrypoint calls a Durable Object its init resolved",
+        path: "/via-do",
+        expected: TENANT,
+      },
+      {
+        name: "the Effect entrypoint's fetch handler answers",
+        path: "/fetch",
+        expected: "via-fetch:props=",
+      },
+    ];
+    for (const route of routes) {
+      test(
+        route.name,
+        Effect.gen(function* () {
+          const { callerUrl } = yield* propsStack;
+          yield* expectUrlContains(`${callerUrl}${route.path}`, route.expected, {
+            label: `caller ${route.path}`,
+          });
+        }).pipe(logLevel),
+        { timeout: 180_000 },
+      );
+    }
+  },
+);

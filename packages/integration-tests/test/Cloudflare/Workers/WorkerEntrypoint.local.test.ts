@@ -8,7 +8,10 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
 import EntrypointPropsWorker from "./fixtures/entrypoint-props/effect-worker.ts";
-import { AsyncEntrypointPropsWorker } from "./fixtures/entrypoint-props/stack.ts";
+import {
+  AsyncEntrypointPropsWorker,
+  EffectEntrypointCaller,
+} from "./fixtures/entrypoint-props/stack.ts";
 import type { Api } from "./fixtures/worker-entrypoint-binding/entrypoint-target-worker.ts";
 
 // `dev: true` runs local providers behind the RPC sidecar proxy by default,
@@ -140,6 +143,7 @@ test.provider(
       const tenant = `props=${JSON.stringify({ tenant: "acme" })}`;
       expect(yield* getTextReady(`${deployed.url}/props`)).toBe("props={}");
       expect(yield* getTextReady(`${deployed.url}/mint`)).toBe(`via-worker:${tenant}`);
+      expect(yield* getTextReady(`${deployed.url}/mint-named`)).toBe(`via-named:${tenant}`);
       expect(yield* getTextReady(`${deployed.url}/mint-do`)).toBe(`via-do:${tenant}`);
       expect(yield* getTextReady(`${deployed.url}/missing`)).toBe(
         "EntrypointUnavailableError:Missing",
@@ -154,6 +158,46 @@ test.provider(
       expect(yield* getTextReady(`${asyncDeployed.url}/mint-named`)).toBe(`via-named:${tenant}`);
       expect(yield* getTextReady(`${asyncDeployed.url}/mint-do`)).toBe(`via-do:${tenant}`);
       expect(yield* getTextReady(`${asyncDeployed.url}/missing`)).toBe("undefined:Missing");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/**
+ * A plain Worker binds the Effect Worker's `Cloudflare.Entrypoint` by name.
+ * Local workerd delivers the binding's `props`, so the entrypoint's
+ * `ctx.props` is checked end to end here.
+ */
+test.provider(
+  "local service binding reaches an Effect named entrypoint with its props",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const target = yield* EntrypointPropsWorker;
+          return yield* EffectEntrypointCaller(target);
+        }),
+      );
+      expect(deployed.url).toMatch(/^http:\/\/localhost:\d+$/);
+
+      expect(yield* getTextReady(`${deployed.url}/greet?name=alice`)).toBe(
+        "hello alice from Effect Api",
+      );
+      expect(yield* getTextReady(`${deployed.url}/props`)).toBe(
+        JSON.stringify({ tenant: "caller" }),
+      );
+      expect(yield* getTextReady(`${deployed.url}/fetch`)).toBe(
+        `via-fetch:props=${JSON.stringify({ tenant: "caller" })}`,
+      );
+      expect(yield* getTextReady(`${deployed.url}/via-do`)).toBe(
+        `props=${JSON.stringify({ tenant: "acme" })}`,
+      );
 
       yield* stack.destroy();
     }).pipe(logLevel),

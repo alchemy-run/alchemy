@@ -16,6 +16,7 @@ export * from "./DurableObjectBridge.ts";
 export * from "./DurableObjectState.ts";
 export * from "./DurableObjectStorage.ts";
 export * from "./EmailEventSource.ts";
+export * from "./Entrypoint.ts";
 export * from "./Fetch.ts";
 export * from "./HttpServer.ts";
 export * from "./InferEnv.ts";
