@@ -3,14 +3,68 @@ import { stableValue } from "./stable.ts";
 
 type Input = ArrayBuffer | Uint8Array | string;
 
-export const sha256 = (input: Input) =>
-  Effect.promise(async () => {
-    const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(input));
-    const hashArray = Array.from(new Uint8Array(digest));
-    return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-  });
+const encoder = new TextEncoder();
+const HEX: ReadonlyArray<string> = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, "0"),
+);
 
-export const sha256Object = (input: object) => sha256(JSON.stringify(stableValue(input)));
+type SyncHasher = (input: Input) => string;
+
+const resolveSyncHasher = (): SyncHasher | undefined => {
+  const bun = (
+    globalThis as {
+      readonly Bun?: {
+        readonly CryptoHasher?: new (alg: string) => {
+          update(data: Input): { digest(encoding: "hex"): string };
+        };
+      };
+    }
+  ).Bun;
+  if (typeof bun?.CryptoHasher === "function") {
+    const CryptoHasher = bun.CryptoHasher;
+    return (input) => new CryptoHasher("sha256").update(input).digest("hex");
+  }
+  const getBuiltinModule = (
+    globalThis as {
+      readonly process?: {
+        readonly getBuiltinModule?: (id: string) => {
+          readonly createHash?: (alg: string) => {
+            update(data: Uint8Array | string): { digest(encoding: "hex"): string };
+          };
+        };
+      };
+    }
+  ).process?.getBuiltinModule;
+  const createHash =
+    typeof getBuiltinModule === "function"
+      ? getBuiltinModule("node:crypto")?.createHash
+      : undefined;
+  if (typeof createHash === "function") {
+    return (input) =>
+      createHash("sha256")
+        .update(input instanceof ArrayBuffer ? new Uint8Array(input) : input)
+        .digest("hex");
+  }
+  return undefined;
+};
+
+const syncSha256 = resolveSyncHasher();
+
+export const sha256 = (input: Input): Effect.Effect<string> =>
+  syncSha256 !== undefined
+    ? Effect.sync(() => syncSha256(input))
+    : Effect.promise(async () => {
+        const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(input));
+        const bytes = new Uint8Array(digest);
+        let hex = "";
+        for (let i = 0; i < bytes.length; i++) hex += HEX[bytes[i]!]!;
+        return hex;
+      });
+
+export const sha256Object = (input: object): Effect.Effect<string> =>
+  syncSha256 !== undefined
+    ? Effect.sync(() => syncSha256(JSON.stringify(stableValue(input))))
+    : sha256(JSON.stringify(stableValue(input)));
 
 /**
  * Stable sha256 hex digest of a resolved Task input. Unlike
@@ -26,7 +80,7 @@ const toArrayBuffer = (input: Input) => {
     return input;
   }
   if (typeof input === "string") {
-    return new TextEncoder().encode(input);
+    return encoder.encode(input);
   }
   return input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength) as ArrayBuffer;
 };

@@ -1,9 +1,9 @@
 import { CurrentActivity, intoStoredResult, makeCurrentActivity } from "alchemy/WorkflowEncoding";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { Workflow, WorkflowEngine } from "effect/workflow";
@@ -108,10 +108,9 @@ export const make = (host: Host): WorkflowEngine.WorkflowEngine["Service"] => {
           return Effect.withFiber((fiber) => fiber.pipe(Fiber.interrupt, Effect.interruptible));
         }),
         intoStoredResult,
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(WorkflowEngine.WorkflowInstance, instance),
-            Layer.succeed(WorkflowEngine.WorkflowEngine, engine),
+        Effect.provideContext(
+          Context.make(WorkflowEngine.WorkflowInstance, instance).pipe(
+            Context.add(WorkflowEngine.WorkflowEngine, engine),
           ),
         ),
         Effect.flatMap((result) => {
@@ -201,10 +200,9 @@ export const make = (host: Host): WorkflowEngine.WorkflowEngine["Service"] => {
         activityInstance.interrupted = instance.interrupted;
         const result = yield* activity.executeEncoded.pipe(
           Workflow.intoResult,
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(WorkflowEngine.WorkflowInstance, activityInstance),
-              Layer.succeed(
+          Effect.provideContext(
+            Context.make(WorkflowEngine.WorkflowInstance, activityInstance).pipe(
+              Context.add(
                 CurrentActivity,
                 makeCurrentActivity(instance.workflow._tag, instance.executionId, activity.name),
               ),

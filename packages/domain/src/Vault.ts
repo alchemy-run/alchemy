@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 import { VaultError } from "./VaultError.ts";
 
 export { VaultError } from "./VaultError.ts";
@@ -75,11 +76,106 @@ export { VaultError } from "./VaultError.ts";
  *
  * @primitive
  */
+const SEALED_AST = Symbol.for("alchemy/Domain/Vault/Sealed");
+
+const sealedAstCache = new WeakMap<SchemaAST.AST, boolean>();
+
+/**
+ * Whether values encoded by `ast` could contain a {@link SealedJson} object
+ * anywhere in their JSON tree. Conservative: returns `true` for explicit
+ * {@link make} schemas, structs with both `subject` and `box` fields, open
+ * records/maps, `Unknown`/`Any`/`ObjectKeyword`, and unencoded declarations.
+ * When `false`, runtime tree walks (`withoutSealed`, `settle`, `findPlain`)
+ * can be skipped in O(1).
+ *
+ * @internal
+ */
+export const mayContainSealed = (ast: SchemaAST.AST, seen?: Set<SchemaAST.AST>): boolean => {
+  const topLevel = seen === undefined;
+  if (topLevel) {
+    const cached = sealedAstCache.get(ast);
+    if (cached !== undefined) return cached;
+  }
+  const active = seen ?? new Set<SchemaAST.AST>();
+  const check = (node: SchemaAST.AST): boolean => mayContainSealed(node, active);
+  let result: boolean;
+  if ((ast.annotations as Record<PropertyKey, unknown> | undefined)?.[SEALED_AST] === true) {
+    result = true;
+  } else if (ast.encoding !== undefined && ast.encoding.length > 0) {
+    result = check(ast.encoding[ast.encoding.length - 1]!.to);
+  } else {
+    switch (ast._tag) {
+      case "Unknown":
+      case "Any":
+      case "ObjectKeyword":
+      case "Declaration":
+        result = true;
+        break;
+      case "Objects": {
+        if (ast.indexSignatures.length > 0 || ast.propertySignatures.length === 0) {
+          result = true;
+          break;
+        }
+        let hasSubject = false;
+        let hasBox = false;
+        let nested = false;
+        for (let i = 0; i < ast.propertySignatures.length; i++) {
+          const prop = ast.propertySignatures[i]!;
+          if (prop.name === "subject") hasSubject = true;
+          else if (prop.name === "box") hasBox = true;
+          if (!nested && check(prop.type)) nested = true;
+        }
+        result = (hasSubject && hasBox) || nested;
+        break;
+      }
+      case "Arrays": {
+        result = false;
+        for (let i = 0; i < ast.elements.length; i++) {
+          if (check(ast.elements[i]!)) {
+            result = true;
+            break;
+          }
+        }
+        if (!result) {
+          for (let i = 0; i < ast.rest.length; i++) {
+            if (check(ast.rest[i]!)) {
+              result = true;
+              break;
+            }
+          }
+        }
+        break;
+      }
+      case "Union": {
+        result = false;
+        for (let i = 0; i < ast.types.length; i++) {
+          if (check(ast.types[i]!)) {
+            result = true;
+            break;
+          }
+        }
+        break;
+      }
+      case "Suspend": {
+        if (active.has(ast)) return false;
+        active.add(ast);
+        result = check(ast.thunk());
+        break;
+      }
+      default:
+        result = false;
+        break;
+    }
+  }
+  if (topLevel) sealedAstCache.set(ast, result);
+  return result;
+};
+
 export const make = <S extends Schema.Top>(value: S): SealedSchema<S> => {
   const json = Schema.toCodecJson(value as Schema.Top) as unknown as Schema.Codec<unknown, unknown>;
   // oxlint-disable-next-line effecttsgo/schema-sync -- `plain` builds a value in a client, where nothing is an Effect
   const encode = Schema.encodeUnknownSync(json);
-  return Object.assign(SealedJson.annotate({}), {
+  return Object.assign(SealedJson.annotate({ [SEALED_AST]: true }), {
     value,
     plain: (subject: string, plain: S["Type"]) => ({
       subject,
@@ -161,39 +257,48 @@ export class Vault extends Context.Service<
   }
 >()("alchemy/Domain/Vault") {}
 
+const vaultCodecCache = new WeakMap<Schema.Top, Schema.Codec<unknown, string>>();
+
+const vaultCodecOf = (schema: Schema.Top): Schema.Codec<unknown, string> => {
+  let cached = vaultCodecCache.get(schema);
+  if (cached === undefined) {
+    cached = Schema.toCodecJson(schema).pipe(Schema.fromJsonString) as unknown as Schema.Codec<
+      unknown,
+      string
+    >;
+    vaultCodecCache.set(schema, cached);
+  }
+  return cached;
+};
+
 /** The schema-aware half of a Vault, over what encrypts and decrypts text. @internal */
 export const vaultOver = (text: {
   readonly seal: (subject: string, plain: string) => Effect.Effect<string, VaultError>;
   readonly open: (subject: string, box: string) => Effect.Effect<Option.Option<string>, VaultError>;
   readonly shred: (subject: string) => Effect.Effect<void, VaultError>;
 }): Vault["Service"] => {
-  const codecOf = (schema: Schema.Top) =>
-    Schema.toCodecJson(schema).pipe(Schema.fromJsonString) as unknown as Schema.Codec<
-      unknown,
-      string
-    >;
   const invalid = (subject: string) => () =>
     VaultError.make({ subject, reason: "the value does not match its schema" });
   return {
-    seal: Effect.fn(function* (sealed, subject, value) {
-      const plain = yield* Schema.encodeUnknownEffect(codecOf(sealed.value))(value).pipe(
+    seal: Effect.fnUntraced(function* (sealed, subject, value) {
+      const plain = yield* Schema.encodeUnknownEffect(vaultCodecOf(sealed.value))(value).pipe(
         Effect.mapError(invalid(subject)),
       );
       return { subject, box: yield* text.seal(subject, plain) };
     }),
-    open: Effect.fn(function* (sealed, value) {
+    open: Effect.fnUntraced(function* (sealed, value) {
       const plain = value.box.startsWith(PLAIN)
         ? Option.some(value.box.slice(PLAIN.length))
         : yield* text.open(value.subject, value.box);
       if (Option.isNone(plain)) return Option.none();
       return Option.some(
-        yield* Schema.decodeEffect(codecOf(sealed.value))(plain.value).pipe(
+        yield* Schema.decodeEffect(vaultCodecOf(sealed.value))(plain.value).pipe(
           Effect.mapError(invalid(value.subject)),
         ),
       );
     }),
     shred: text.shred,
-    settle: Effect.fn(function* (sealed) {
+    settle: Effect.fnUntraced(function* (sealed) {
       if (!sealed.box.startsWith(PLAIN)) return sealed;
       return {
         subject: sealed.subject,
@@ -242,23 +347,58 @@ export const VaultTest: Layer.Layer<Vault> = Layer.sync(Vault, () => {
 });
 
 const isSealedJson = (value: object): value is SealedJson => {
-  const keys = Object.keys(value);
-  return (
-    keys.length === 2 &&
-    typeof (value as SealedJson).subject === "string" &&
-    typeof (value as SealedJson).box === "string"
-  );
+  if (
+    typeof (value as SealedJson).subject !== "string" ||
+    typeof (value as SealedJson).box !== "string"
+  ) {
+    return false;
+  }
+  let count = 0;
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key) && ++count > 2) return false;
+  }
+  return count === 2;
 };
 
 /** The first value in `json` still waiting to be sealed, if any. @internal */
 export const findPlain = (json: unknown): SealedJson | undefined => {
   if (typeof json !== "object" || json === null) return undefined;
+  if (Array.isArray(json)) {
+    for (let i = 0; i < json.length; i++) {
+      const found = findPlain(json[i]);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
   if (isSealedJson(json)) return isPlain(json) ? json : undefined;
-  for (const value of Array.isArray(json) ? json : Object.values(json)) {
-    const found = findPlain(value);
-    if (found) return found;
+  const record = json as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const val = record[key];
+    if (typeof val === "object" && val !== null) {
+      const found = findPlain(val);
+      if (found !== undefined) return found;
+    }
   }
   return undefined;
+};
+
+const hasSealed = (json: unknown): boolean => {
+  if (typeof json !== "object" || json === null) return false;
+  if (Array.isArray(json)) {
+    for (let i = 0; i < json.length; i++) {
+      if (hasSealed(json[i])) return true;
+    }
+    return false;
+  }
+  if (isSealedJson(json)) return true;
+  const record = json as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const val = record[key];
+    if (typeof val === "object" && val !== null && hasSealed(val)) return true;
+  }
+  return false;
 };
 
 /**
@@ -268,12 +408,21 @@ export const findPlain = (json: unknown): SealedJson | undefined => {
  * @internal
  */
 export const withoutSealed = (json: unknown): unknown => {
-  if (typeof json !== "object" || json === null) return json;
-  if (isSealedJson(json)) return { sealed: json.subject };
-  if (Array.isArray(json)) return json.map(withoutSealed);
-  return Object.fromEntries(
-    Object.entries(json).map(([key, value]) => [key, withoutSealed(value)]),
-  );
+  if (!hasSealed(json)) return json;
+  const strip = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null) return value;
+    if (Array.isArray(value)) return value.map(strip);
+    if (isSealedJson(value)) return { sealed: value.subject };
+    const out: Record<string, unknown> = {};
+    const record = value as Record<string, unknown>;
+    for (const key in record) {
+      if (Object.prototype.hasOwnProperty.call(record, key)) {
+        out[key] = strip(record[key]);
+      }
+    }
+    return out;
+  };
+  return strip(json);
 };
 
 /**

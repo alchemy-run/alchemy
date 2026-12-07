@@ -36,7 +36,7 @@ export const observeOps = (
               "domain.outcome": Exit.isSuccess(exit) ? "ok" : "failed",
             }),
           ),
-          Effect.withSpan(`Domain.external ${system}.${op}`, {
+          Telemetry.withSpan(`Domain.external ${system}.${op}`, {
             kind: "client",
             attributes: { "domain.system": system, "domain.operation": op },
           }),
@@ -72,7 +72,7 @@ const recordOps = (
   Object.fromEntries(
     Object.entries(impl).map(([op, call]) => [
       op,
-      Effect.fn(function* (args: unknown) {
+      Effect.fnUntraced(function* (args: unknown) {
         const recorder = yield* CallRecorder;
         return yield* recorder ? recorder.record(system, op, args, call(args)) : call(args);
       }),
@@ -138,6 +138,8 @@ const makeCheck = (
   };
 };
 
+const compiledChecksCache = new WeakMap<object, Map<string, Readonly<Record<string, OpChecks>>>>();
+
 /**
  * Build the checks for every operation of a system, once: its arguments, its
  * success value and its typed error.
@@ -148,8 +150,11 @@ export const compileChecks = (
   system: string,
   ops: Readonly<Record<string, OpSpec>>,
 ): Effect.Effect<Readonly<Record<string, OpChecks>>> =>
-  Effect.sync(() =>
-    Object.fromEntries(
+  Effect.sync(() => {
+    let bySystem = compiledChecksCache.get(ops);
+    const cached = bySystem?.get(system);
+    if (cached !== undefined) return cached;
+    const built = Object.fromEntries(
       Object.entries(ops).map(([op, spec]) => [
         op,
         {
@@ -164,8 +169,14 @@ export const compileChecks = (
           error: makeCheck(system, op, "error", errorSchema(spec)),
         } satisfies OpChecks,
       ]),
-    ),
-  );
+    );
+    if (bySystem === undefined) {
+      bySystem = new Map();
+      compiledChecksCache.set(ops, bySystem);
+    }
+    bySystem.set(system, built);
+    return built;
+  });
 
 /**
  * Check every call against its operation's built checks: the arguments before

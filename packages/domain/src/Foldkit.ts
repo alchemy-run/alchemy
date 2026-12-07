@@ -321,25 +321,52 @@ const queryDefinition = (api: Api.Any, query: Query.Any, Message: Schema.Top) =>
   });
 };
 
+const isConsistencyTimeout = Schema.is(View.ConsistencyTimeout);
+const isCommandIdReused = Schema.is(DomainCommand.CommandIdReused);
+
+interface FailurePredicates {
+  readonly rejects: ReadonlyArray<(u: unknown) => boolean>;
+  readonly middlewares: ReadonlyArray<(u: unknown) => boolean>;
+}
+
+const queryPredicates = new WeakMap<Query.Any, FailurePredicates>();
+const commandPredicates = new WeakMap<DomainCommand.Any, FailurePredicates>();
+
 const classifyQueryFailure = (query: Query.Any, error: unknown) => {
-  if ((query.definition.rejects ?? []).some((rejection) => Schema.is(rejection)(error))) {
-    return { _tag: "Rejected", rejection: error };
+  let preds = queryPredicates.get(query);
+  if (preds === undefined) {
+    preds = {
+      rejects: (query.definition.rejects ?? []).map((rejection) => Schema.is(rejection)),
+      middlewares: query.middleware.map((middleware) => Schema.is(middleware.error)),
+    };
+    queryPredicates.set(query, preds);
   }
-  if (query.middleware.some((middleware) => Schema.is(middleware.error)(error))) {
-    return { _tag: "Denied", error };
+  for (let i = 0; i < preds.rejects.length; i++) {
+    if (preds.rejects[i]!(error)) return { _tag: "Rejected", rejection: error };
   }
-  if (Schema.is(View.ConsistencyTimeout)(error)) return { _tag: "TimedOut" };
+  for (let i = 0; i < preds.middlewares.length; i++) {
+    if (preds.middlewares[i]!(error)) return { _tag: "Denied", error };
+  }
+  if (isConsistencyTimeout(error)) return { _tag: "TimedOut" };
   return { _tag: "Unknown" };
 };
 
 const classifyFailure = (command: DomainCommand.Any, error: unknown) => {
-  if (command.rejects.some((rejection) => Schema.is(rejection)(error))) {
-    return { _tag: "Rejected", rejection: error };
+  let preds = commandPredicates.get(command);
+  if (preds === undefined) {
+    preds = {
+      rejects: command.rejects.map((rejection) => Schema.is(rejection)),
+      middlewares: command.middleware.map((middleware) => Schema.is(middleware.error)),
+    };
+    commandPredicates.set(command, preds);
   }
-  if (command.middleware.some((middleware) => Schema.is(middleware.error)(error))) {
-    return { _tag: "Denied", error };
+  for (let i = 0; i < preds.rejects.length; i++) {
+    if (preds.rejects[i]!(error)) return { _tag: "Rejected", rejection: error };
   }
-  if (Schema.is(DomainCommand.CommandIdReused)(error)) return { _tag: "Reused" };
+  for (let i = 0; i < preds.middlewares.length; i++) {
+    if (preds.middlewares[i]!(error)) return { _tag: "Denied", error };
+  }
+  if (isCommandIdReused(error)) return { _tag: "Reused" };
   return { _tag: "Unknown" };
 };
 

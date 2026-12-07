@@ -57,7 +57,7 @@ const observeRun =
         }),
       ),
       Effect.annotateLogs(attributes),
-      Effect.withSpan(`Domain.saga ${name}`, {
+      Telemetry.withSpan(`Domain.saga ${name}`, {
         kind: "consumer",
         root: true,
         attributes,
