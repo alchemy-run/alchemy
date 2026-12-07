@@ -29,6 +29,7 @@ test.provider.skipIf(!enabled)(
       const current = upstreamRegistries.find(({ id }) => id === updated.id);
       expect(current?.upstreamUrl).toContain("quay.io");
       expect(current).toMatchObject({ username: "", hasPassword: false });
+      expect((yield* deploy("https://quay.io")).id).toBe(created.id);
       yield* stack.destroy();
       const after = yield* Api.listUpstreamRegistries({});
       expect(after.upstreamRegistries.some(({ id }) => id === updated.id)).toBe(false);

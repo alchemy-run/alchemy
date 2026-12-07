@@ -54,8 +54,11 @@ const authType = (type: UpstreamProps["authType"]) =>
     ? "UPSTREAM_REGISTRY_AUTH_TYPE_BASIC"
     : type;
 
-const nameChanged = (name: string | undefined, oldName?: string, liveName?: string) =>
-  name === undefined ? oldName !== undefined : name !== (liveName ?? oldName);
+const upstreamConflict = () =>
+  new ProviderConflict({
+    resource: "upstream registry",
+    reason: "The existing Depot upstream registry has a different name or authentication type.",
+  });
 
 export const UpstreamProvider = () =>
   Provider.effect(
@@ -77,44 +80,59 @@ export const UpstreamProvider = () =>
         stables: ["id", "name"],
         list: () => list({}).pipe(Effect.map(({ upstreamRegistries }) => upstreamRegistries)),
         lookup: find,
-        diff: Effect.fn(function* ({ olds, news, output }) {
-          if (!("upstreamUrl" in news) || !isResolved(news.name))
-            return { action: "replace", deleteFirst: true } as const;
-          if (
-            nameChanged(news.name, olds.name, output?.name) ||
+        diff: Effect.fn(function* ({ id, olds, news, output }) {
+          if (!("upstreamUrl" in news)) return { action: "replace", deleteFirst: true } as const;
+          const previousName = output?.name ?? olds.name;
+          const changesAuth =
             !isResolved(news.authType) ||
-            authType(news.authType) !== authType(output?.authType ?? olds.authType)
-          ) {
+            authType(news.authType) !== authType(output?.authType ?? olds.authType);
+
+          if (!isResolved(news.name))
+            return { action: "replace", deleteFirst: changesAuth } as const;
+
+          const name = news.name ?? (olds.name === undefined ? undefined : yield* physicalName(id));
+          if ((name !== undefined && name !== previousName) || changesAuth) {
             return {
               action: "replace",
-              deleteFirst: news.name !== undefined && news.name === (output?.name ?? olds.name),
+              deleteFirst: news.name !== undefined && news.name === previousName,
             } as const;
           }
         }),
-        read: Effect.fn(function* ({ id, olds, output, previous }) {
+        read: Effect.fn(function* ({ id, olds, output, previous, deleteFirst }) {
           if (output) return yield* find({ id: output.id });
           const name = olds?.name ?? (yield* physicalName(id));
           const registry = yield* find({ name });
-          if (registry && registry.id === previous?.id) {
-            if (authType(registry.authType) === authType(olds?.authType))
-              return yield* new ProviderConflict({
-                resource: "upstream registry",
-                reason:
-                  "The replacement resolves to the current Depot upstream registry. Deploy again once its identity inputs have resolved.",
-              });
-            return registry;
+          if (!registry) return;
+          const authMatches = authType(registry.authType) === authType(olds?.authType);
+
+          if (registry.id === previous?.id) {
+            if (deleteFirst && !authMatches) return registry;
+            return yield* new ProviderConflict({
+              resource: "upstream registry",
+              reason:
+                "The replacement resolves to the current Depot upstream registry. Deploy again once its identity inputs have resolved.",
+            });
           }
-          return registry && olds?.name !== undefined ? Unowned(registry) : registry;
+          if (!authMatches) return yield* upstreamConflict();
+          if (deleteFirst)
+            return yield* new ProviderConflict({
+              resource: "upstream registry",
+              reason:
+                "The Depot upstream registry already exists at the replacement destination. Deploy again with resolved identity inputs to adopt it.",
+            });
+          return olds?.name !== undefined ? Unowned(registry) : registry;
         }),
         reconcile: Effect.fn(function* ({ id, news, olds, output }) {
           const current = output && (yield* find({ id: output.id }));
           const name = news.name ?? (yield* physicalName(id));
           if (
-            olds &&
-            (nameChanged(news.name, olds.name, output?.name) ||
-              authType(news.authType) !== authType(output?.authType ?? olds.authType))
+            (current &&
+              (current.name !== name || authType(news.authType) !== authType(current.authType))) ||
+            (olds &&
+              (name !== (output?.name ?? olds.name ?? name) ||
+                authType(news.authType) !== authType(output?.authType ?? olds.authType)))
           )
-            return yield* new ProviderConflict({ resource: "upstream registry" });
+            return yield* upstreamConflict();
           const response = current
             ? yield* update({
                 upstreamRegistryId: current.id,

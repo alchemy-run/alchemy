@@ -62,7 +62,19 @@ const identityChanged = (
   output?: Api.Repository,
 ) =>
   news.github?.toLowerCase() !== (output?.github?.repository ?? olds.github)?.toLowerCase() ||
-  (news.name === undefined ? olds.name !== undefined : news.name !== (output?.name ?? olds.name));
+  (news.name !== undefined && news.name !== (output?.name ?? olds.name));
+
+const repositoryMatches = (repository: Api.Repository, props?: RepositoryProps) =>
+  props?.github
+    ? repository.github?.repository.toLowerCase() === props.github.toLowerCase()
+    : !repository.github && (props?.name === undefined || repository.name === props.name);
+
+const repositoryConflict = () =>
+  new ProviderConflict({
+    resource: "Code repository",
+    reason:
+      "The existing Depot Code repository has a different name, repository kind, or GitHub source.",
+  });
 
 export const RepositoryProvider = () =>
   Provider.effect(
@@ -105,13 +117,16 @@ export const RepositoryProvider = () =>
         stables: ["repositoryId"],
         list: () => Api.listRepositories.items({}).pipe(Stream.runCollect),
         lookup: find,
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ id, news, olds, output }) {
           if (
             !(isResolved(news) || "github" in news || "name" in news || "defaultBranch" in news) ||
             !isResolved(news.github) ||
-            !isResolved(news.name) ||
-            identityChanged({ github: news.github, name: news.name }, olds, output)
+            !isResolved(news.name)
           )
+            return { action: "replace" } as const;
+
+          const name = news.name ?? (olds.name === undefined ? undefined : yield* physicalName(id));
+          if (identityChanged({ github: news.github, name }, olds, output))
             return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ id, olds, output, previous }) {
@@ -126,12 +141,18 @@ export const RepositoryProvider = () =>
               reason:
                 "The replacement resolves to the current Depot Code repository. Deploy again once its identity inputs have resolved.",
             });
+          if (!repositoryMatches(repository, olds)) return yield* repositoryConflict();
           return olds?.github || olds?.name ? Unowned(repository) : repository;
         }),
         reconcile: Effect.fn(function* ({ id, news, olds, output }) {
-          if (olds && identityChanged(news, olds, output))
-            return yield* new ProviderConflict({ resource: "Code repository" });
+          const name =
+            news.name ?? (olds?.name === undefined ? undefined : yield* physicalName(id));
           const current = output && (yield* find({ repositoryId: output.repositoryId }));
+          if (
+            (olds && identityChanged({ github: news.github, name }, olds, output)) ||
+            (current && !repositoryMatches(current, news))
+          )
+            return yield* repositoryConflict();
           if (current) return yield* ready(current);
           const response = news.github
             ? yield* create({ github: { repository: news.github } })

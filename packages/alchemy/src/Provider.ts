@@ -294,6 +294,8 @@ export interface ProviderService<
      * this previous generation as owned, not `Unowned`.
      */
     previous?: Res["Attributes"];
+    /** Whether this replacement deletes previous generations before reconcile. */
+    deleteFirst?: boolean;
   }): Effect.Effect<Res["Attributes"] | undefined, ProviderError, ReadReq>;
   /**
    * Find a resource this stack does not manage by the key the resource

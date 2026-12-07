@@ -107,8 +107,11 @@ export const ProjectProvider = () =>
             }).pipe(none);
             current = yield* requireResource(response.project, "CreateProject");
             if (name === generated) return current;
-            // Keep the ID recoverable after the project leaves its generated name.
-            if (checkpointOutput) yield* checkpointOutput(current);
+          }
+          // The planner can recover a project by its generated name without
+          // saving its ID. Persist it before any rename leaves that name.
+          if (current.name === generated && name !== generated && checkpointOutput) {
+            yield* checkpointOutput(current);
           }
 
           const response = yield* update({

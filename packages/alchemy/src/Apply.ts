@@ -238,10 +238,19 @@ const observeResolved = Effect.fn(function* (
   logicalId: string,
   instanceId: string,
   previous?: any,
+  deleteFirst?: boolean,
 ) {
   if (node.provider.read) {
     return yield* node.provider
-      .read({ id: logicalId, fqn, instanceId, olds: news, output: undefined, previous })
+      .read({
+        id: logicalId,
+        fqn,
+        instanceId,
+        olds: news,
+        output: undefined,
+        previous,
+        deleteFirst,
+      })
       .pipe(instrumentLifecycle("read", fqn, node.resource.Type, logicalId, instanceId));
   }
   const observed = yield* node.provider.observe!({
@@ -1314,6 +1323,7 @@ const executeNode = (
           logicalId,
           instanceId,
           replacement.old?.attr,
+          node.deleteFirst,
         );
         if (observed === undefined) return;
         if (Unowned.is(observed) && !node.deferredAdoption?.adopt) {
@@ -1374,8 +1384,10 @@ const executeNode = (
       // without `observe`; the check above refuses an unresolved one.
       // Otherwise the previous generation survives until reconcile is
       // about to run, so a failed upstream never leaves the resource missing.
-      let deletedFirst = false;
-      if (node.deleteFirst && inCycle) {
+      // Any persisted replacement output was acquired after delete-first succeeded.
+      // A repeated delete by name could otherwise remove the new generation.
+      let deletedFirst = node.deleteFirst && resumed?.attr !== undefined;
+      if (node.deleteFirst && inCycle && !deletedFirst) {
         yield* checkpointReplacement();
         yield* deleteFirst();
         deletedFirst = true;

@@ -12377,54 +12377,69 @@ describe("incomplete interrupted-create checkpoints", { tags: ["unit", "local"] 
 
 describe("reconcile output checkpoints", { tags: ["unit", "local"] }, () => {
   const Named =
-    Resource<Resource<"Test.CheckpointedName", { version: number }, { remoteId: string }>>(
-      "Test.CheckpointedName",
-    );
-  class Remote extends Context.Service<Remote, Set<string>>()("Test.CheckpointedName.Remote") {}
+    Resource<
+      Resource<
+        "Test.CheckpointedName",
+        { version: number; deleteFirst: boolean },
+        { key: string; remoteId: string }
+      >
+    >("Test.CheckpointedName");
+  class Remote extends Context.Service<Remote, Map<string, string>>()(
+    "Test.CheckpointedName.Remote",
+  ) {}
   const providers = Provider.succeed(Named, {
     diff: Effect.fn(function* ({ olds, news }) {
-      if ("version" in news && isResolved(news.version) && news.version !== olds.version)
-        return { action: "replace" };
+      if (isResolved(news) && news.version !== olds.version)
+        return { action: "replace", deleteFirst: news.deleteFirst };
     }),
-    reconcile: Effect.fn(function* ({ output, checkpointOutput }) {
-      if (output) return output;
+    reconcile: Effect.fn(function* ({ id, news, instanceId, output, checkpointOutput }) {
       const remote = yield* Remote;
-      const remoteId = `remote-${remote.size + 1}`;
-      remote.add(remoteId);
+      const key = news.deleteFirst ? id : instanceId;
+      if (output) {
+        expect(remote.get(key)).toBe(output.remoteId);
+        return output;
+      }
+      remote.set(key, instanceId);
       expect(checkpointOutput).toBeDefined();
-      yield* checkpointOutput!({ remoteId });
+      yield* checkpointOutput!({ key, remoteId: instanceId });
       return yield* new ResourceFailure();
     }),
     delete: Effect.fn(function* ({ output }) {
       const remote = yield* Remote;
-      remote.delete(output.remoteId);
+      remote.delete(output.key);
     }),
-  }).pipe(Layer.provideMerge(Layer.sync(Remote, () => new Set<string>())));
+  }).pipe(Layer.provideMerge(Layer.sync(Remote, () => new Map<string, string>())));
   const { test } = Test.make({ providers });
 
-  test.provider("resume an interrupted create or replacement with its acquired output", (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const remote = yield* Remote;
-      const first = Named("Project", { version: 1 });
-      const second = Named("Project", { version: 2 });
-      expect((yield* stack.deploy(first).pipe(Effect.flip))._tag).toBe("ResourceFailure");
-      expect(yield* getState("Project")).toMatchObject({
-        status: "creating",
-        attr: { remoteId: "remote-1" },
-      });
-      expect((yield* stack.deploy(first)).remoteId).toBe("remote-1");
+  for (const deleteFirst of [false, true]) {
+    test.provider(
+      `resume an interrupted create or replacement with its acquired output (deleteFirst=${deleteFirst})`,
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const remote = yield* Remote;
+          const first = Named("Project", { version: 1, deleteFirst });
+          const second = Named("Project", { version: 2, deleteFirst });
+          expect((yield* stack.deploy(first).pipe(Effect.flip))._tag).toBe("ResourceFailure");
+          const creating = yield* getState<CreatingResourceState>("Project");
+          expect(creating).toMatchObject({
+            status: "creating",
+            attr: { remoteId: creating.instanceId },
+          });
+          expect((yield* stack.deploy(first)).remoteId).toBe(creating.instanceId);
 
-      expect((yield* stack.deploy(second).pipe(Effect.flip))._tag).toBe("ResourceFailure");
-      expect(yield* getState("Project")).toMatchObject({
-        status: "replacing",
-        attr: { remoteId: "remote-2" },
-        old: { attr: { remoteId: "remote-1" } },
-      });
-      expect((yield* stack.deploy(second)).remoteId).toBe("remote-2");
-      expect([...remote]).toEqual(["remote-2"]);
-      yield* stack.destroy();
-      expect(remote.size).toBe(0);
-    }),
-  );
+          expect((yield* stack.deploy(second).pipe(Effect.flip))._tag).toBe("ResourceFailure");
+          const replacing = yield* getState<ReplacingResourceState>("Project");
+          expect(replacing).toMatchObject({
+            status: "replacing",
+            attr: { remoteId: replacing.instanceId },
+            old: { attr: { remoteId: creating.instanceId } },
+          });
+          expect((yield* stack.deploy(second)).remoteId).toBe(replacing.instanceId);
+          expect([...remote.values()]).toEqual([replacing.instanceId]);
+          yield* stack.destroy();
+          expect(remote.size).toBe(0);
+        }),
+    );
+  }
 });

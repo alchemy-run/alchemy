@@ -16,6 +16,7 @@ test.provider.skipIf(!enabled)(
       const first = yield* deploy();
       const pinned = yield* deploy(first.name);
       expect(pinned.repositoryId).toBe(first.repositoryId);
+      expect((yield* deploy()).repositoryId).toBe(first.repositoryId);
       const replacementName = `alchemy-depot-replacement-${stage}`;
       const second = yield* deploy(replacementName);
       expect(second.repositoryId).not.toBe(first.repositoryId);

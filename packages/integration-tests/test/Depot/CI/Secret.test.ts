@@ -2,6 +2,7 @@ import * as Depot from "@alchemy.run/depot";
 import { expect } from "@alchemy.run/test";
 import * as Api from "@distilled.cloud/depot/ci-secrets";
 import { adopt } from "alchemy/AdoptPolicy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { enabled, test } from "../setup.ts";
@@ -35,9 +36,40 @@ test.provider.skipIf(!enabled)(
       const removed = yield* Api.getSecretVariant({ id: rotated.id }).pipe(Effect.flip);
       expect(removed._tag).toBe("DepotNotFound");
 
-      yield* stack.destroy();
-      const missing = yield* Api.getSecretVariant({ id: widened.id }).pipe(Effect.flip);
-      expect(missing._tag).toBe("DepotNotFound");
+      const lateName = Effect.gen(function* () {
+        const source = yield* Depot.Build.Project("NameSource", {});
+        return yield* Depot.CI.Secret("Secret", {
+          name: Output.map(source.projectId, () => name),
+          variantName: "renamed",
+          value: Redacted.make("new-audience-value"),
+        });
+      });
+      const refused = yield* stack.deploy(lateName).pipe(Effect.flip);
+      expect(refused._tag).toBe("DepotProviderConflict");
+      expect((yield* stack.deploy(lateName)).id).toBe(widened.id);
+
+      const foreign = yield* Api.createSecretVariant({
+        secretName: name,
+        variantName: "foreign",
+        value: Redacted.make("external-fixture"),
+        attributes,
+      });
+      const foreignId = foreign.variant?.id;
+      expect(foreignId).toBeDefined();
+      yield* Effect.gen(function* () {
+        const adopted = yield* stack.deploy(
+          Effect.gen(function* () {
+            yield* Depot.Build.Project("NameSource", {});
+            return yield* secret("foreign", "rotated-foreign-value", attributes).pipe(adopt(true));
+          }),
+        );
+        expect(adopted.id).toBe(foreignId);
+        const missing = yield* Api.getSecretVariant({ id: widened.id }).pipe(Effect.flip);
+        expect(missing._tag).toBe("DepotNotFound");
+        yield* stack.destroy();
+      }).pipe(
+        Effect.ensuring(Api.deleteSecretVariant({ variantId: foreignId }).pipe(Effect.ignore)),
+      );
 
       const seeded = yield* Api.createSecretVariant({
         secretName: name,

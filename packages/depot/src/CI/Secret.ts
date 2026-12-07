@@ -91,10 +91,17 @@ export const SecretProvider = () =>
           if (
             !isResolved(news.attributes) ||
             !sameSelectors(output?.attributes ?? olds.attributes, news.attributes)
-          )
-            return { action: "replace", deleteFirst: true } as const;
+          ) {
+            return {
+              action: "replace",
+              // Distinct variant names and selectors can coexist under one secret.
+              deleteFirst:
+                !isResolved(news.variantName) ||
+                news.variantName === (output?.name ?? olds.variantName),
+            } as const;
+          }
         }),
-        read: Effect.fn(function* ({ olds, output, previous }) {
+        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           if (output) return yield* byId(output.id);
           const variants = yield* variantsByName(olds.name);
           const matching = variants.filter(
@@ -109,11 +116,32 @@ export const SecretProvider = () =>
                 "The requested variant name and selectors identify different variants of the Depot CI secret.",
             });
           const variant = matching[0];
-          return variant && variant.id !== previous?.id ? Unowned(variant) : variant;
+          if (!variant) return;
+
+          const selectorsMatch = sameSelectors(variant.attributes, olds.attributes);
+          if (variant.id === previous?.id) {
+            if (deleteFirst && !selectorsMatch) return variant;
+            return yield* new ProviderConflict({
+              resource: "CI secret variant",
+              reason:
+                "The replacement resolves to the current Depot CI secret variant. Deploy again once its identity inputs have resolved.",
+            });
+          }
+          if (deleteFirst)
+            return yield* new ProviderConflict({
+              resource: "CI secret variant",
+              reason:
+                "The Depot CI secret variant already exists at the replacement destination. Deploy again with resolved identity inputs to adopt it.",
+            });
+          return Unowned(variant);
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
           if (olds && olds.name !== news.name)
-            return yield* new ProviderConflict({ resource: "CI secret variant" });
+            return yield* new ProviderConflict({
+              resource: "CI secret variant",
+              reason:
+                "The Depot CI secret name changed during an update. Deploy again to replace the variant.",
+            });
           const metadata = {
             description: news.description ?? "",
             attributes: news.attributes ?? [],
