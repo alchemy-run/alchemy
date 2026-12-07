@@ -83,6 +83,7 @@ export const SecretProvider = () =>
 
       return {
         stables: ["id", "secretId"],
+        replacementIdentity: "id",
         lookup: find,
         diff: Effect.fn(function* ({ olds, news, output }) {
           if (!("name" in news) || !isResolved(news.name))
@@ -132,6 +133,12 @@ export const SecretProvider = () =>
               resource: "CI secret variant",
               reason:
                 "The Depot CI secret variant already exists at the replacement destination. Deploy again with resolved identity inputs to adopt it.",
+            });
+          if (deleteFirst === false && !selectorsMatch)
+            return yield* new ProviderConflict({
+              resource: "CI secret variant",
+              reason:
+                "The Depot CI secret variant at the replacement destination uses different selectors. Use matching selectors or choose a different variant.",
             });
           return Unowned(variant);
         }),

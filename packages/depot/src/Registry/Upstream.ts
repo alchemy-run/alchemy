@@ -78,6 +78,7 @@ export const UpstreamProvider = () =>
         );
       return {
         stables: ["id", "name"],
+        replacementIdentity: "id",
         list: () => list({}).pipe(Effect.map(({ upstreamRegistries }) => upstreamRegistries)),
         lookup: find,
         diff: Effect.fn(function* ({ id, olds, news, output }) {
@@ -124,7 +125,9 @@ export const UpstreamProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, news, olds, output }) {
           const current = output && (yield* find({ id: output.id }));
-          const name = news.name ?? (yield* physicalName(id));
+          // A logical rename keeps the generated physical name recorded in state.
+          const recordedName = olds && olds.name === undefined ? output?.name : undefined;
+          const name = news.name ?? recordedName ?? (yield* physicalName(id));
           if (
             (current &&
               (current.name !== name || authType(news.authType) !== authType(current.authType))) ||

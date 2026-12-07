@@ -10701,6 +10701,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
     }
   >()("ReplacementAdmissionCloud") {}
   const providers = Provider.succeed(Named, {
+    replacementIdentity: "name",
     diff: Effect.fn(function* ({ olds, news }) {
       if (isResolved(news) && olds.name === news.name) return undefined;
       return { action: "replace" as const, deleteFirst: (yield* Cloud).deleteFirst };
@@ -10878,6 +10879,34 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       expect(cloud.events).toEqual(["read target", "reconcile target", "delete old"]);
       expect(cloud.outputs).toEqual([{ name: "target" }]);
       expect(cloud.owners.get("target")).toBe("Subject");
+      yield* stack.destroy();
+    }),
+  );
+
+  test.provider("a failed replacement cannot adopt a generation awaiting cleanup", (stack) =>
+    Effect.gen(function* () {
+      const cloud = yield* setup(stack);
+      cloud.crash.add("fresh");
+      const failed = yield* stack.deploy(resolvesDuringApply("fresh")).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ResourceFailure" });
+      const checkpoint = yield* getState("Subject");
+      expect(checkpoint).toMatchObject({
+        status: "replacing",
+        attr: undefined,
+        old: { attr: { name: "old" } },
+      });
+
+      cloud.events.length = 0;
+      const rollback = yield* stack
+        .deploy(resolvesDuringApply("old").pipe(adopt(true)))
+        .pipe(Effect.flip);
+      expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+      expect(cloud.events).toEqual(["read old"]);
+      expect(cloud.owners.get("old")).toBe("Subject");
+      expect(yield* getState("Subject")).toEqual(checkpoint);
+
+      cloud.crash.clear();
+      yield* stack.deploy(resolvesDuringApply("fresh"));
       yield* stack.destroy();
     }),
   );

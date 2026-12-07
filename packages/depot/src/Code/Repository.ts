@@ -115,6 +115,7 @@ export const RepositoryProvider = () =>
 
       return {
         stables: ["repositoryId"],
+        replacementIdentity: "repositoryId",
         list: () => Api.listRepositories.items({}).pipe(Stream.runCollect),
         lookup: find,
         diff: Effect.fn(function* ({ id, news, olds, output }) {

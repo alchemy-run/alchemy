@@ -68,6 +68,15 @@ export class UnverifiableReplacement extends Data.TaggedError("UnverifiableRepla
   logicalId?: string;
 }> {}
 
+/** A create-first replacement resolved to an older generation awaiting cleanup. */
+export class ReplacementIdentityPendingCleanup extends Data.TaggedError(
+  "ReplacementIdentityPendingCleanup",
+)<{
+  message: string;
+  resourceType: string;
+  logicalId: string;
+}> {}
+
 /**
  * Private symbol used to brand attribute objects returned by `read` as
  * "exists in cloud, but not owned by this stack/stage/logical-id".

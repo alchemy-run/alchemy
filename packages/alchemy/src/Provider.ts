@@ -314,6 +314,12 @@ export interface ProviderService<
    * Properties that are always stable across any update.
    */
   stables?: Extract<keyof Res["Attributes"], string>[];
+  /**
+   * An attribute containing the immutable cloud ID, unique within this
+   * provider's scope. Create-first admission refuses a read or observation
+   * with an ID already queued for cleanup under the same logical resource.
+   */
+  replacementIdentity?: Extract<keyof Res["Attributes"], string>;
   diff?(input: {
     id: string;
     /**
@@ -347,7 +353,8 @@ export interface ProviderService<
    *
    * The attributes may be partial. During a replacement, `previous` holds
    * the attributes of the generation being replaced: report a resource that
-   * is that generation as owned. The engine compares no attributes itself.
+   * is that generation as owned. Include the cloud ID when declaring a
+   * {@link replacementIdentity}.
    *
    * Without {@link read}, the engine also calls `observe` with resolved props
    * to check an identity before `reconcile` claims it.

@@ -1,6 +1,7 @@
 import * as Depot from "@alchemy.run/depot";
 import { expect } from "@alchemy.run/test";
 import * as Api from "@distilled.cloud/depot/registry";
+import { renamedFrom } from "alchemy/Rename";
 import * as Effect from "effect/Effect";
 import { enabled, test } from "../setup.ts";
 
@@ -30,6 +31,13 @@ test.provider.skipIf(!enabled)(
       expect(current?.upstreamUrl).toContain("quay.io");
       expect(current).toMatchObject({ username: "", hasPassword: false });
       expect((yield* deploy("https://quay.io")).id).toBe(created.id);
+      const renamed = yield* stack.deploy(
+        Depot.Registry.Upstream("Renamed", { upstreamUrl: "https://ghcr.io" }).pipe(
+          renamedFrom("Upstream"),
+        ),
+      );
+      expect(renamed).toMatchObject({ id: created.id, name: created.name });
+      expect(renamed.upstreamUrl).toContain("ghcr.io");
       yield* stack.destroy();
       const after = yield* Api.listUpstreamRegistries({});
       expect(after.upstreamRegistries.some(({ id }) => id === updated.id)).toBe(false);

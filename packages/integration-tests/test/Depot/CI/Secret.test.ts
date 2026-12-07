@@ -57,12 +57,21 @@ test.provider.skipIf(!enabled)(
       const foreignId = foreign.variant?.id;
       expect(foreignId).toBeDefined();
       yield* Effect.gen(function* () {
-        const adopted = yield* stack.deploy(
+        const replaceWithForeign = (selectors: Api.Attribute[]) =>
           Effect.gen(function* () {
             yield* Depot.Build.Project("NameSource", {});
-            return yield* secret("foreign", "rotated-foreign-value", attributes).pipe(adopt(true));
-          }),
-        );
+            return yield* secret("foreign", "rotated-foreign-value", selectors).pipe(adopt(true));
+          });
+        const incompatible = yield* stack
+          .deploy(replaceWithForeign([{ key: "branch", value: "staging" }]))
+          .pipe(Effect.flip);
+        expect(incompatible).toMatchObject({
+          _tag: "DepotProviderConflict",
+          message: expect.stringContaining("uses different selectors"),
+        });
+        expect((yield* stack.deploy(lateName.pipe(adopt(true)))).id).toBe(widened.id);
+
+        const adopted = yield* stack.deploy(replaceWithForeign(attributes));
         expect(adopted.id).toBe(foreignId);
         const missing = yield* Api.getSecretVariant({ id: widened.id }).pipe(Effect.flip);
         expect(missing._tag).toBe("DepotNotFound");

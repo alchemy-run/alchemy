@@ -12,6 +12,7 @@ import type { ActionLike } from "./Action.ts";
 import { makeResolveContext } from "./ActionRuntimeContext.ts";
 import {
   OwnedBySomeoneElse,
+  ReplacementIdentityPendingCleanup,
   stripUnowned,
   Unowned,
   Unresolved,
@@ -199,6 +200,7 @@ const observeBeforePrecreate = Effect.fn(function* (
   logicalId: string,
   instanceId: string,
   previous?: any,
+  validateIdentity?: (observed: any) => Effect.Effect<void, ReplacementIdentityPendingCleanup>,
 ) {
   if (node.provider.observe === undefined || node.deferredAdoption === undefined) {
     return "unchecked" as const;
@@ -207,6 +209,9 @@ const observeBeforePrecreate = Effect.fn(function* (
     .observe({ id: logicalId, fqn, instanceId, news, previous })
     .pipe(instrumentLifecycle("observe", fqn, node.resource.Type, logicalId, instanceId));
   if (observed === Unresolved) return "unresolved" as const;
+  if (observed !== undefined && validateIdentity) {
+    yield* validateIdentity(stripUnowned(observed));
+  }
   if (observed !== undefined && Unowned.is(observed) && !node.deferredAdoption.adopt) {
     return yield* new OwnedBySomeoneElse({
       message:
@@ -1305,6 +1310,29 @@ const executeNode = (
 
       let attr: any = replacement.attr;
 
+      const validateIdentity = Effect.fn(function* (observed: Record<string, unknown>) {
+        const key = node.provider.replacementIdentity;
+        if (node.deleteFirst || key === undefined) return;
+        const identity = observed[key];
+        if (identity === undefined || identity === null || identity === "") return;
+        const mode = node.mode ?? "live";
+        let old = replacement.old;
+        for (;;) {
+          if (old.attr?.[key] === identity && stampedMode(old) === mode) {
+            return yield* new ReplacementIdentityPendingCleanup({
+              message:
+                `Cannot replace resource '${fqn}' (${node.resource.Type}): ` +
+                "the destination belongs to an older generation awaiting cleanup. " +
+                "Use a different destination or finish cleanup before reusing it.",
+              resourceType: node.resource.Type,
+              logicalId,
+            });
+          }
+          if (old.status !== "replacing" && old.status !== "replaced") return;
+          old = old.old;
+        }
+      });
+
       // ── replacement admission ──
       //
       // The replacement may resolve to a physical identity that already
@@ -1326,6 +1354,8 @@ const executeNode = (
           node.deleteFirst,
         );
         if (observed === undefined) return;
+        const observedAttr = stripUnowned(observed);
+        yield* validateIdentity(observedAttr);
         if (Unowned.is(observed) && !node.deferredAdoption?.adopt) {
           return yield* new OwnedBySomeoneElse({
             message:
@@ -1340,7 +1370,7 @@ const executeNode = (
         // A delete-first target may be the previous generation itself, which
         // is about to be deleted — never hand its attributes to reconcile.
         // Reconcile keeps a precreated stub as its output.
-        if (!node.deleteFirst) attr ??= stripUnowned(observed);
+        if (!node.deleteFirst) attr ??= observedAttr;
       });
 
       // A cycle precreates on the props its upstreams outside the cycle
@@ -1363,6 +1393,7 @@ const executeNode = (
           logicalId,
           instanceId,
           replacement.old?.attr,
+          validateIdentity,
         );
         admitted = observation !== "unresolved";
         if (!admitted && node.deleteFirst && !node.deferredAdoption?.adopt) {
