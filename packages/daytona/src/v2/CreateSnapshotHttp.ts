@@ -55,10 +55,14 @@ export const CreateSnapshotHttp = Layer.effect(
                   })
                   .pipe(
                     Effect.map((created) => created.id),
+                    // A retried capture finds its own snapshot; one of the same name
+                    // captured from another sandbox is a real conflict.
                     Effect.catchTag("Conflict", (err) =>
                       getSnapshot(input.name).pipe(
                         Effect.flatMap((existing) =>
-                          existing !== undefined ? Effect.succeed(existing.id) : Effect.fail(err),
+                          existing !== undefined && existing.sandbox_id === input.sandboxId
+                            ? Effect.succeed(existing.id)
+                            : Effect.fail(err),
                         ),
                       ),
                     ),
