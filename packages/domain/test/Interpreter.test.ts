@@ -1,8 +1,10 @@
 import * as Interpreter from "@alchemy.run/domain/Prove/internal/Interpreter";
+import type { Loader } from "@alchemy.run/domain/Prove/internal/Source";
 import type { Node } from "@alchemy.run/domain/Prove/internal/Value";
 import * as Value from "@alchemy.run/domain/Prove/internal/Value";
 import { expect, it } from "@effect/vitest";
 import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 
 // The interpreter's helpers, on what no file the tables write gives them.
 
@@ -30,3 +32,48 @@ it("a template of plain parts is plain, and a key is named by what it is", () =>
   expect(Interpreter.keyNameOf({ type: "Literal", value: 1 } as unknown as Node)).toBe("1");
   expect(Interpreter.keyNameOf({ type: "TemplateLiteral" } as unknown as Node)).toBeUndefined();
 });
+
+it.effect("a whole number written into a string is its decimal text, not an uninterpreted function", () =>
+  Effect.gen(function* () {
+    // A loader that is never used: this expression imports nothing.
+    const loader: Loader = {
+      load: () => Effect.die("not loaded in this test"),
+      adopt: () => {},
+      parse: () => Effect.die("not parsed in this test"),
+      opaque: () => undefined,
+      opaques: () => [],
+      assume: () => {},
+      resolve: () => Effect.succeed(undefined),
+      runtime: () => Effect.succeed(undefined),
+    };
+    const interpreter = Interpreter.make(loader, new Value.Run([]));
+    const module = {
+      path: "test.ts",
+      source: "",
+      lineStarts: [0],
+      program: {} as Node,
+      declarations: new Map(),
+      imports: new Map(),
+      stars: [],
+      resolved: new Map(),
+      exports: {},
+    } satisfies Value.Module;
+    const env: Value.Env = {
+      scope: { variables: new Map([["n", Value.term("Int", "n")]]), parent: undefined },
+      module,
+    };
+    const node = {
+      type: "BinaryExpression",
+      operator: "+",
+      left: { type: "Identifier", name: "n" },
+      right: { type: "Literal", value: ":" },
+    } as unknown as Node;
+    const result = yield* interpreter.evaluate(node, env);
+    expect(result._tag).toBe("Term");
+    if (result._tag !== "Term") return;
+    // A whole number's text is `str.from_int` of the number, with the sign
+    // written out: the solver reads the text exactly, so a template over a
+    // number (see #4153) is not an uninterpreted `String of Int` it gives up on.
+    expect(result.term.text).toContain("str.from_int");
+    expect(result.term.text).not.toContain("String of Int");
+  }));
