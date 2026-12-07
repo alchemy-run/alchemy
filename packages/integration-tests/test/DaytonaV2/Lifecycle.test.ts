@@ -94,6 +94,8 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
         placeholder: true,
         delivered: true,
         otherHostBlocked: true,
+        secretDeleted: "deleted",
+        secretGone: true,
       });
     }),
     { timeout: 300_000, retry: 0 },

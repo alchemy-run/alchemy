@@ -159,7 +159,8 @@ export default class LifecycleHost extends DaytonaV2.Sandbox<LifecycleHost>()(
       }),
       // A secret reaches only its allowed hosts; the sandbox sees a placeholder.
       secret: Effect.gen(function* () {
-        const name = fxSecretName(stage);
+        // Its own name: the bindings suite probes `fxSecretName(stage)` concurrently.
+        const name = `${fxSecretName(stage)}_LIFECYCLE`;
         const value = `fx-${stage}-value`;
         yield* secrets.set({
           name,
@@ -185,11 +186,21 @@ export default class LifecycleHost extends DaytonaV2.Sandbox<LifecycleHost>()(
         const blocked = yield* box.exec(
           `node -e "fetch('https://example.com').then(() => console.log('open'), () => console.log('blocked'))"`,
         );
+        // Delete the sandbox, then the secret it used: Daytona can refuse to
+        // delete a secret while a sandbox using it is still going away.
+        yield* plain.delete(box.sandboxId);
+        const secretDeleted = yield* secrets.delete(name).pipe(
+          Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }),
+          Effect.as("deleted"),
+          Effect.catch((e) => Effect.succeed(String(e))),
+        );
         return {
           placeholder: seen.length > 0 && seen !== value,
           delivered: sent.stdout.trim() === "200",
           sentOutput: `${sent.stdout}${sent.stderr}`.slice(0, 300),
           otherHostBlocked: blocked.stdout.trim() === "blocked",
+          secretDeleted,
+          secretGone: (yield* secrets.get(name)) === undefined,
         };
       }),
     };
