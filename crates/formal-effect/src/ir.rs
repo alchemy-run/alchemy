@@ -268,6 +268,8 @@ pub enum Op {
 
 pub struct Function {
     pub params: Vec<Pattern>,
+    /// `...rest`: what takes the arguments past the ones named.
+    pub rest: Option<Pattern>,
     pub body: Body,
     pub generator: bool,
     /// What it was written as, as one number: two functions written the same are the same
@@ -286,6 +288,8 @@ pub enum Pattern {
     Object(Vec<(Key, Pattern)>, Option<Box<Pattern>>),
     /// Each item it takes, in order, and what takes the items left over.
     Array(Vec<Pattern>, Option<Box<Pattern>>),
+    /// `a = 1`: what it takes, and what it is given where that is not there.
+    Default(Box<Pattern>, Box<Expr>),
     Ignore,
 }
 
@@ -495,6 +499,19 @@ impl Value {
             Value::Bool(value) => Some(if *value { "true" } else { "false" }.to_string()),
             Value::Null => Some("null".to_string()),
             Value::Undef => Some("undefined".to_string()),
+            // A list is its items with commas between, and nothing for one that is not there.
+            Value::Arr(items) => {
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    parts.push(match item {
+                        Value::Null | Value::Undef => String::new(),
+                        other => other.text()?,
+                    });
+                }
+                Some(parts.join(","))
+            }
+            // An object with no class of its own says only that it is one.
+            Value::Obj(obj) if obj.class.is_none() => Some("[object Object]".to_string()),
             _ => None,
         }
     }
@@ -526,10 +543,13 @@ impl Value {
             Value::Arr(items) => {
                 serde_json::Value::Array(items.iter().map(|item| item.json(names)).collect())
             }
+            // A report writes fields by name, so that one value is always written one way.
             Value::Obj(obj) => serde_json::Value::Object(
                 obj.fields
                     .iter()
                     .map(|(name, value)| (names.text(*name).to_string(), value.json(names)))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+                    .into_iter()
                     .collect(),
             ),
             Value::Fn(_) => serde_json::Value::String("<function>".into()),

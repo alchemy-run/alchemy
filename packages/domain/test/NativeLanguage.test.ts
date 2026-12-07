@@ -56,22 +56,6 @@ const notRun = {
   "a statement the engine does not run: WhileStatement": ["Page.ALoopRunsWhileItHolds"],
   // `f(...list)`.
   "an expression the engine does not run: SpreadElement": ["Page.TheMostOfAList"],
-  // A value a name takes where none is given: `(b = 1) =>`, `{ b = 1 }`, `[, c = 1]`.
-  "which is not declared in the model's file": [
-    "Page.AShorthandField",
-    "Page.ANamedFieldAndTheRest",
-    "Page.AListTakenApart",
-    "Page.AShortListTakenApart",
-    "Page.AnArgumentLeftOutTakesWhatItIsGiven",
-    "Page.AnArgumentThatIsNotThereTakesItToo",
-    "Page.TheRestOfTheArguments",
-    "Blot.AnArgumentLeftOutIsNothing",
-  ],
-  // A list written into text.
-  "a template that writes out something that is no text or number": [
-    "Page.AnObjectKeepsTheOrderItWasWrittenIn",
-    "Blot.AnObjectSortsItsKeys",
-  ],
 } as const;
 
 it.effect(

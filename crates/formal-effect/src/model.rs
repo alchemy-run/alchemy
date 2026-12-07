@@ -781,7 +781,8 @@ fn value_of(json: &serde_json::Value, names: &Names) -> Value {
                 .iter()
                 .filter_map(|(name, value)| names.find(name).map(|name| (name, value_of(value, names))))
                 .collect();
-            fields.sort_by_key(|(name, _)| *name);
+            // In the order it was written in, as the request gives it.
+            fields.dedup_by_key(|(name, _)| *name);
             Value::Obj(Arc::new(Obj { class: None, fields }))
         }
         serde_json::Value::Null => Value::Null,
@@ -1483,6 +1484,7 @@ impl Model {
                         rule: Value::Fn(Arc::new(Closure {
                             function: Arc::new(Function {
                                 params: vec![Pattern::Name(state)],
+                                rest: None,
                                 body: Body::Expr(body),
                                 generator: false,
                                 written: 0,

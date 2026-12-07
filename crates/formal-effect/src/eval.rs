@@ -239,10 +239,19 @@ impl Program {
         match pattern {
             Pattern::Name(name) => Ok(env.with(*name, value)),
             Pattern::Ignore => Ok(env),
+            // What is not there takes what it is given in its place: `null` is there.
+            Pattern::Default(inner, given) => {
+                let value = match value {
+                    Value::Undef => self.eval(given, &env, &mut None)?,
+                    value => value,
+                };
+                self.bind(inner, value, env)
+            }
             Pattern::Array(patterns, rest) => {
                 let items: &[Value] = match &value {
                     Value::Arr(items) => items,
-                    _ => &[],
+                    // JavaScript throws where there is nothing to take apart.
+                    _ => return unread(0, "a list taken apart that is no list, which throws"),
                 };
                 let mut env = env;
                 for (at, inner) in patterns.iter().enumerate() {
@@ -268,6 +277,10 @@ impl Program {
                     taken.push(key);
                     let field = match &value {
                         Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
+                        // JavaScript throws where there is nothing to take apart.
+                        Value::Undef | Value::Null => {
+                            return unread(0, "null or undefined taken apart, which throws")
+                        }
                         _ => Value::Undef,
                     };
                     env = self.bind(inner, field, env)?;
@@ -316,6 +329,9 @@ impl Program {
         let mut args = args.into_iter();
         for pattern in &closure.function.params {
             env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env)?;
+        }
+        if let Some(rest) = &closure.function.rest {
+            env = self.bind(rest, Value::Arr(Arc::new(args.collect())), env)?;
         }
         match &closure.function.body {
             Body::Expr(expr) => self.eval(expr, &env, host),
@@ -483,6 +499,13 @@ impl Program {
             Lib::Member(module, member) => {
                 let module = self.names.text(*module);
                 let member = self.names.text(*member);
+                // Nothing of the library is run that the table does not name.
+                if !crate::support::library(module, member) {
+                    return unread(
+                        line,
+                        format!("{module}.{member}, which the engine has no model for"),
+                    );
+                }
                 match (module, member) {
                     ("Effect", "all") => Ok(lib(Lib::Effect(Effect::All(first(&mut args))))),
                     ("Effect", "forEach") => match first(&mut args) {
@@ -508,12 +531,21 @@ impl Program {
                     }
                     ("Result", "succeed") => Ok(self.tagged("Success", "success", first(&mut args))),
                     ("Result", "fail") => Ok(self.tagged("Failure", "failure", first(&mut args))),
-                    ("Option", "some") => Ok(self.tagged("Some", "value", first(&mut args))),
+                    ("Option", "some") => Ok(self.some(first(&mut args))),
                     ("Option", "none") => Ok(self.tagged("None", "value", Value::Undef)),
-                    ("Option", "fromNullable" | "fromNullishOr" | "fromNullOr" | "fromUndefinedOr") => {
-                        Ok(match first(&mut args) {
-                            Value::Null | Value::Undef => self.tagged("None", "value", Value::Undef),
-                            value => self.tagged("Some", "value", value),
+                    // Each takes for nothing only what its name says: `fromNullOr(undefined)`
+                    // is something.
+                    ("Option", "fromNullishOr" | "fromNullOr" | "fromUndefinedOr") => {
+                        let value = first(&mut args);
+                        let nothing = matches!(
+                            (&value, member),
+                            (Value::Null, "fromNullishOr" | "fromNullOr")
+                                | (Value::Undef, "fromNullishOr" | "fromUndefinedOr")
+                        );
+                        Ok(if nothing {
+                            self.tagged("None", "value", Value::Undef)
+                        } else {
+                            self.some(value)
                         })
                     }
                     ("Option", "isSome" | "isNone") => Ok(Value::Bool(
@@ -561,8 +593,18 @@ impl Program {
                         _ => self.tagged("None", "value", Value::Undef),
                     }),
                     // A function of a list, called with the list first, is the list's own.
-                    ("Array", _) if matches!(args.first(), Some(Value::Arr(_))) => {
+                    // What a list is asked, with the list first: the ones the library
+                    // takes the same way a list does.
+                    ("Array", "map" | "filter" | "flatMap" | "some" | "every")
+                        if matches!(args.first(), Some(Value::Arr(_))) =>
+                    {
                         let list = args.remove(0);
+                        self.method(&list, self.names.met(member), args, line, host)
+                    }
+                    // `Array.reduce(list, from, f)`: what it starts from comes before the function.
+                    ("Array", "reduce") if matches!(args.first(), Some(Value::Arr(_))) && args.len() == 3 => {
+                        let list = args.remove(0);
+                        args.swap(0, 1);
                         self.method(&list, self.names.met(member), args, line, host)
                     }
                     ("Stream", "make") => Ok(lib(Lib::Stream(Arc::new(args)))),
@@ -642,8 +684,8 @@ impl Program {
                     },
                     ("Object", "keys" | "values" | "entries") => match first(&mut args) {
                         Value::Obj(obj) => Ok(Value::Arr(Arc::new(
-                            obj.fields
-                                .iter()
+                            self.listed(&obj)
+                                .into_iter()
                                 .map(|(key, value)| {
                                     let key = Value::str(self.names.text(*key));
                                     match member {
@@ -974,6 +1016,7 @@ impl Program {
         let Value::Arr(items) = receiver else {
             return unread(line, format!(".{name} of something that is no list"));
         };
+        let given = !args.is_empty();
         let function = if args.is_empty() {
             Value::Undef
         } else {
@@ -1076,7 +1119,7 @@ impl Program {
             }
             "concat" => {
                 let mut out = items.as_ref().clone();
-                for other in std::iter::once(function).chain(args) {
+                for other in std::iter::once(function).take(usize::from(given)).chain(args) {
                     match other {
                         Value::Arr(inner) => out.extend(inner.iter().cloned()),
                         other => out.push(other),
@@ -1090,6 +1133,13 @@ impl Program {
 
     /// An instance of a class of the model: its fields, and the tag it was declared with.
     /// `{ _tag, [key]: value }`: how the library writes an option and a result.
+    /// `Option.some(value)`: it holds its value even where that is not there.
+    fn some(&self, value: Value) -> Value {
+        let mut fields = vec![(self.tag, Value::str("Some")), (self.names.met("value"), value)];
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    }
+
     fn tagged(&self, tag: &str, key: &str, value: Value) -> Value {
         let mut fields = vec![(self.tag, Value::str(tag))];
         if !matches!(value, Value::Undef) {
@@ -1100,23 +1150,60 @@ impl Program {
     }
 
     pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {
-        let mut fields: Vec<(Sym, Value)> = match given {
+        let fields: Vec<(Sym, Value)> = match given {
             Some(Value::Obj(obj)) => obj.fields.clone(),
             _ => Vec::new(),
         };
-        let tag = self
-            .module
-            .classes
-            .get(&class)
-            .map(|declared| declared.tag)
-            .unwrap_or(class);
-        fields.retain(|(name, _)| *name != self.tag);
-        fields.push((self.tag, Value::str(self.names.text(tag))));
-        fields.sort_by_key(|(name, _)| *name);
         Value::Obj(Arc::new(Obj {
             class: Some(class),
-            fields,
+            fields: self.instance(class, fields),
         }))
+    }
+
+    /// The fields of an instance of a class, in the order an instance holds them: its tag,
+    /// then its fields as the class declares them, whatever order they were given in.
+    pub(crate) fn instance(&self, class: Sym, mut given: Vec<(Sym, Value)>) -> Vec<(Sym, Value)> {
+        let declared = self.module.classes.get(&class);
+        let tag = declared.map(|declared| declared.tag).unwrap_or(class);
+        given.retain(|(name, _)| *name != self.tag);
+        let mut fields = Vec::with_capacity(given.len() + 1);
+        fields.push((self.tag, Value::str(self.names.text(tag))));
+        if let Some(order) = declared.and_then(|declared| declared.order.as_ref()) {
+            for name in order {
+                if let Some(at) = given.iter().position(|(held, _)| held == name) {
+                    fields.push(given.remove(at));
+                }
+            }
+        }
+        fields.append(&mut given);
+        fields
+    }
+
+    /// An object's fields in the order JavaScript lists them: the ones named by a whole
+    /// number first, from the least, then the rest as they were written.
+    fn listed<'o>(&self, obj: &'o Obj) -> Vec<&'o (Sym, Value)> {
+        let place = |name: Sym| {
+            let text = self.names.text(name);
+            let whole = !text.is_empty()
+                && text.len() <= 10
+                && text.bytes().all(|byte| byte.is_ascii_digit())
+                && (text == "0" || !text.starts_with('0'));
+            whole
+                .then(|| text.parse::<u64>().ok())
+                .flatten()
+                .filter(|at| *at < 4_294_967_295)
+        };
+        let mut numbered: Vec<(u64, &(Sym, Value))> = obj
+            .fields
+            .iter()
+            .filter_map(|field| place(field.0).map(|at| (at, field)))
+            .collect();
+        numbered.sort_by_key(|(at, _)| *at);
+        numbered
+            .into_iter()
+            .map(|(_, field)| field)
+            .chain(obj.fields.iter().filter(|field| place(field.0).is_none()))
+            .collect()
     }
 
     /// Change the part of a value an optic leads to. A value the optic does not lead into is left as it is.
@@ -1472,8 +1559,7 @@ impl Program {
                         }
                     }
                 }
-                // A state is kept in one order of its fields, so that the same state is the same value.
-                out.sort_by_key(|(name, _)| *name);
+                // An object holds its fields in the order they were written, as JavaScript does.
                 Ok(Value::Obj(Arc::new(Obj {
                     class: None,
                     fields: out,
@@ -1572,6 +1658,14 @@ impl Program {
                 }
                 self.call(&callee, values, *line, host)
             }
+            // Only what the model declares is made here: `new Date()` is not.
+            Expr::New(class, _) if !self.module.classes.contains_key(class) => unread(
+                0,
+                format!(
+                    "new {}, which the model does not declare",
+                    self.names.text(*class)
+                ),
+            ),
             Expr::New(class, args) => {
                 let given = match args.first() {
                     Some(arg) => Some(self.eval(arg, env, host)?),

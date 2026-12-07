@@ -99,6 +99,10 @@ impl Reading<'_> {
         match pattern {
             Pattern::Name(name) => self.scope.push((*name, of)),
             Pattern::Ignore => {}
+            Pattern::Default(inner, given) => {
+                self.expr(given);
+                self.bind(inner, of);
+            }
             Pattern::Object(fields, rest) => {
                 for (key, inner) in fields {
                     match key {
@@ -139,6 +143,9 @@ impl Reading<'_> {
         let depth = self.scope.len();
         for (at, pattern) in function.params.iter().enumerate() {
             self.bind(pattern, given.get(at).copied().flatten());
+        }
+        if let Some(rest) = &function.rest {
+            self.bind(rest, None);
         }
         match &function.body {
             Body::Expr(expr) => self.expr(expr),
@@ -347,6 +354,7 @@ pub fn of_each(names: &Names, rule: &Value, aggregates: &[Sym]) -> Option<(Sym, 
     let given = names.met("a state");
     let of_state = Function {
         params: vec![Pattern::Name(given)],
+        rest: None,
         body: Body::Expr(Expr::Call(
             Box::new(Expr::Function(each.clone())),
             vec![Expr::Object(vec![Field::One(state, Expr::Var(given, *line))])],
@@ -376,6 +384,10 @@ impl Through {
     fn pattern(&mut self, pattern: &Pattern) {
         match pattern {
             Pattern::Name(_) | Pattern::Ignore => {}
+            Pattern::Default(inner, given) => {
+                self.expr(given);
+                self.pattern(inner);
+            }
             Pattern::Object(fields, rest) => {
                 for (key, inner) in fields {
                     if let Key::Computed(expr) = key {
@@ -459,7 +471,7 @@ impl Through {
                 }
             }
             Expr::Function(function) => {
-                for pattern in &function.params {
+                for pattern in function.params.iter().chain(&function.rest) {
                     self.pattern(pattern);
                 }
                 match &function.body {

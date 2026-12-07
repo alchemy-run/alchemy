@@ -11,6 +11,7 @@ mod model;
 mod prove;
 mod reads;
 mod scope;
+mod support;
 
 use ir::Sym;
 use std::io::Read;
@@ -20,6 +21,11 @@ use std::io::Read;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // What it runs and what it refuses, for the tests and the docs: asked with no request.
+    if std::env::args().any(|arg| arg == "--support") {
+        println!("{}", support::json());
+        return;
+    }
     let mut input = String::new();
     if let Err(error) = std::io::stdin().read_to_string(&mut input) {
         fail(&format!("the request could not be read: {error}"));

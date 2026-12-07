@@ -1304,9 +1304,8 @@ pub(super) fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
                 })
                 .collect();
         }
-        for mut fields in inputs {
-            fields.push((program.tag, Value::str(program.names.text(command.tag))));
-            fields.sort_by_key(|(name, _)| *name);
+        for fields in inputs {
+            let fields = program.instance(command.class, fields);
             let value = Value::Obj(Arc::new(Obj {
                 class: Some(command.class),
                 fields,

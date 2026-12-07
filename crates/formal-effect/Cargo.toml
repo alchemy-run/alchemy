@@ -17,7 +17,8 @@ oxc_parser = "0.161"
 oxc_span = "0.161"
 serde = { version = "1", features = ["derive", "rc"] }
 # Numbers are read back as exactly the ones written: the default reads some a digit off.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+# And an object keeps the order its fields were written in, which JavaScript does too.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 rustc-hash = "2"
 rayon = "1.12"
 mimalloc = { version = "0.1", default-features = false }

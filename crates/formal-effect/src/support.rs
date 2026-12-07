@@ -1,0 +1,358 @@
+//! What the engine runs, and what it refuses: one table.
+//!
+//! The reader and the evaluator ask it before they run anything. A form with no row here, or
+//! with a row that says it is refused, is reported as code that was not run: nothing is run
+//! by a default. `formal-effect --support` prints the table, and the tests hold every row to
+//! what the real code does (`packages/domain/test/NativeSupport.test.ts`).
+
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+/// One thing a model's code can be written with.
+pub struct Row {
+    /// What kind of thing: `syntax`, `literal`, `binary`, `logical`, `unary`, `method`,
+    /// `library`.
+    pub kind: &'static str,
+    pub name: &'static str,
+    /// Run as JavaScript runs it, or refused and reported.
+    pub runs: bool,
+    /// What it is, in a few words: for a row that is refused, what to write instead.
+    pub what: &'static str,
+}
+
+const fn runs(kind: &'static str, name: &'static str, what: &'static str) -> Row {
+    Row {
+        kind,
+        name,
+        runs: true,
+        what,
+    }
+}
+
+const fn refused(kind: &'static str, name: &'static str, what: &'static str) -> Row {
+    Row {
+        kind,
+        name,
+        runs: false,
+        what,
+    }
+}
+
+pub const ROWS: &[Row] = &[
+    // Expressions.
+    runs("syntax", "ArrayExpression", "[a, ...b]"),
+    runs("syntax", "ArrowFunctionExpression", "(a) => b"),
+    runs("syntax", "FunctionExpression", "function (a) { return b }"),
+    runs("syntax", "BinaryExpression", "a + b: see the operators"),
+    runs("syntax", "LogicalExpression", "a && b: see the operators"),
+    runs("syntax", "UnaryExpression", "!a: see the operators"),
+    runs("syntax", "CallExpression", "f(a)"),
+    runs("syntax", "ChainExpression", "a?.b, a?.[b], a?.(b)"),
+    runs("syntax", "ConditionalExpression", "a ? b : c"),
+    runs("syntax", "Identifier", "a name"),
+    runs("syntax", "Literal", "see the literals"),
+    runs("syntax", "MemberExpression", "a.b, a[b]"),
+    runs(
+        "syntax",
+        "NewExpression",
+        "new Event(fields), of a class the model declares",
+    ),
+    runs("syntax", "ObjectExpression", "{ a, b: c, [d]: e, ...f }"),
+    runs("syntax", "ParenthesizedExpression", "(a)"),
+    runs("syntax", "TemplateLiteral", "`a${b}`"),
+    runs("syntax", "YieldExpression", "yield* effect, in Effect.gen"),
+    runs("syntax", "TSAsExpression", "a as T"),
+    runs("syntax", "TSSatisfiesExpression", "a satisfies T"),
+    runs("syntax", "TSNonNullExpression", "a!"),
+    runs("syntax", "TSTypeAssertion", "<T>a"),
+    refused(
+        "syntax",
+        "AssignmentExpression",
+        "a = b, a += b: declare another name",
+    ),
+    refused("syntax", "UpdateExpression", "a++: declare another name"),
+    refused("syntax", "AwaitExpression", "await: yield an effect"),
+    refused("syntax", "SequenceExpression", "a, b"),
+    refused("syntax", "TaggedTemplateExpression", "tag`a`"),
+    refused("syntax", "ThisExpression", "this"),
+    refused("syntax", "Super", "super"),
+    refused("syntax", "ClassExpression", "class {}"),
+    refused("syntax", "ImportExpression", "import(a)"),
+    refused("syntax", "MetaProperty", "import.meta"),
+    refused("syntax", "TSInstantiationExpression", "f<T>"),
+    // Statements.
+    runs("syntax", "BlockStatement", "{ ... }"),
+    runs("syntax", "BreakStatement", "break, with no label"),
+    runs("syntax", "EmptyStatement", ";"),
+    runs("syntax", "ExpressionStatement", "a;"),
+    runs("syntax", "ForOfStatement", "for (const a of list)"),
+    runs("syntax", "IfStatement", "if (a) b; else c"),
+    runs("syntax", "ReturnStatement", "return a"),
+    runs("syntax", "SwitchStatement", "switch (a) { case b: }"),
+    runs("syntax", "VariableDeclaration", "const a = b"),
+    refused("syntax", "ContinueStatement", "continue: filter the list first"),
+    refused("syntax", "ForStatement", "for (;;): loop over a list"),
+    refused("syntax", "ForInStatement", "for (a in b): loop over Object.keys"),
+    refused("syntax", "WhileStatement", "while: loop over a list"),
+    refused("syntax", "DoWhileStatement", "do while: loop over a list"),
+    refused("syntax", "LabeledStatement", "a label"),
+    refused("syntax", "ThrowStatement", "throw: fail with a rejection"),
+    refused("syntax", "TryStatement", "try: catch a rejection of an effect"),
+    refused(
+        "syntax",
+        "FunctionDeclaration",
+        "function a() {}, inside a function: write const a = () =>",
+    ),
+    refused("syntax", "ClassDeclaration", "class A {}, inside a function"),
+    refused("syntax", "DebuggerStatement", "debugger"),
+    // Patterns: what a name is given.
+    runs("syntax", "ObjectPattern", "const { a, b: c, ...rest } = d"),
+    runs("syntax", "ArrayPattern", "const [a, , b, ...rest] = c"),
+    runs("syntax", "RestElement", "...rest, in a pattern"),
+    runs("syntax", "SpreadElement", "...a, in a list or an object"),
+    runs(
+        "syntax",
+        "AssignmentPattern",
+        "a = 1 in a pattern: what it takes where none is given",
+    ),
+    // Literals.
+    runs("literal", "string", "\"a\""),
+    runs("literal", "number", "1.5"),
+    runs("literal", "boolean", "true"),
+    runs("literal", "null", "null"),
+    runs("literal", "undefined", "undefined"),
+    refused("literal", "bigint", "1n"),
+    refused("literal", "regex", "/a/"),
+    // Operators.
+    runs(
+        "binary",
+        "===",
+        "the same, as JavaScript says: 0 is -0, and NaN is not itself",
+    ),
+    runs("binary", "!==", "not the same"),
+    runs(
+        "binary",
+        "<",
+        "before: numbers, or text by its halves of sixteen bits",
+    ),
+    runs("binary", "<=", "before or the same"),
+    runs("binary", ">", "after"),
+    runs("binary", ">=", "after or the same"),
+    runs("binary", "+", "adds numbers, and joins where either side is text"),
+    runs("binary", "-", "takes away"),
+    runs("binary", "*", "multiplies"),
+    runs("binary", "/", "divides"),
+    runs("binary", "%", "the remainder, with the sign of what is divided"),
+    runs("binary", "== null", "nothing: null or undefined"),
+    runs("binary", "!= null", "not nothing"),
+    refused(
+        "binary",
+        "==",
+        "between two things that are not nothing: write ===",
+    ),
+    refused(
+        "binary",
+        "!=",
+        "between two things that are not nothing: write !==",
+    ),
+    refused("binary", "**", "a power"),
+    refused("binary", "&", "bits"),
+    refused("binary", "|", "bits"),
+    refused("binary", "^", "bits"),
+    refused("binary", "<<", "bits"),
+    refused("binary", ">>", "bits"),
+    refused("binary", ">>>", "bits"),
+    refused(
+        "binary",
+        "in",
+        "a in b: read the field and compare it with undefined",
+    ),
+    refused("binary", "instanceof", "a instanceof B: compare its _tag"),
+    runs("logical", "&&", "the first that is false, or the last"),
+    runs("logical", "||", "the first that is true, or the last"),
+    runs("logical", "??", "the first that is not nothing"),
+    runs("unary", "!", "not"),
+    runs("unary", "-", "the number, negated"),
+    runs("unary", "+", "the number"),
+    runs("unary", "void", "undefined"),
+    refused(
+        "unary",
+        "typeof",
+        "typeof a: compare its _tag, or compare it with undefined",
+    ),
+    refused("unary", "delete", "delete a.b: make an object without it"),
+    refused("unary", "~", "bits"),
+    // What a list is asked.
+    runs("method", "map", "list.map((item, at) => ...)"),
+    runs("method", "filter", "list.filter((item, at) => ...)"),
+    runs("method", "flatMap", "list.flatMap((item, at) => ...)"),
+    runs("method", "every", "list.every((item, at) => ...)"),
+    runs("method", "some", "list.some((item, at) => ...)"),
+    runs("method", "find", "list.find((item, at) => ...)"),
+    runs("method", "reduce", "list.reduce((sum, item, at) => ..., from)"),
+    runs("method", "includes", "list.includes(item)"),
+    runs("method", "concat", "list.concat(other)"),
+    runs("method", "length", "list.length, text.length"),
+    // The library.
+    runs("library", "Math.abs", ""),
+    runs("library", "Math.floor", ""),
+    runs("library", "Math.ceil", ""),
+    runs("library", "Math.round", "a half rounds up"),
+    runs("library", "Math.trunc", ""),
+    runs("library", "Math.max", ""),
+    runs("library", "Math.min", ""),
+    runs("library", "Object.keys", ""),
+    runs("library", "Object.values", ""),
+    runs("library", "Object.entries", ""),
+    runs("library", "Array.isArray", ""),
+    runs("library", "Array.of", ""),
+    runs("library", "Array.make", ""),
+    runs("library", "Array.empty", ""),
+    runs("library", "Array.head", ""),
+    runs("library", "Array.last", ""),
+    runs("library", "Array.fromOption", ""),
+    runs(
+        "library",
+        "Array.map",
+        "Array.map(list, f): what a list is asked, with the list first",
+    ),
+    runs("library", "Array.filter", ""),
+    runs("library", "Array.flatMap", ""),
+    runs("library", "Array.some", ""),
+    runs("library", "Array.every", ""),
+    runs("library", "Array.reduce", "Array.reduce(list, from, f)"),
+    runs("library", "Option.some", ""),
+    runs("library", "Option.none", ""),
+    runs("library", "Option.fromNullishOr", ""),
+    runs("library", "Option.fromNullOr", ""),
+    runs("library", "Option.fromUndefinedOr", ""),
+    runs("library", "Option.isSome", ""),
+    runs("library", "Option.isNone", ""),
+    runs("library", "Option.getOrUndefined", ""),
+    runs("library", "Option.getOrNull", ""),
+    runs("library", "Option.getOrElse", ""),
+    runs("library", "Result.succeed", ""),
+    runs("library", "Result.fail", ""),
+    runs("library", "Result.isSuccess", ""),
+    runs("library", "Result.isFailure", ""),
+    runs("library", "Exit.isSuccess", ""),
+    runs("library", "Exit.isFailure", ""),
+    runs("library", "Effect.gen", ""),
+    runs("library", "Effect.fn", ""),
+    runs("library", "Effect.fnUntraced", ""),
+    runs("library", "Effect.succeed", ""),
+    runs("library", "Effect.fail", ""),
+    runs("library", "Effect.sync", ""),
+    runs("library", "Effect.all", ""),
+    runs("library", "Effect.forEach", ""),
+    runs("library", "Effect.sleep", ""),
+    runs("library", "Effect.map", ""),
+    runs("library", "Effect.flatMap", ""),
+    runs("library", "Effect.andThen", ""),
+    runs("library", "Effect.tap", ""),
+    runs("library", "Effect.as", ""),
+    runs("library", "Effect.asVoid", ""),
+    runs("library", "Effect.result", ""),
+    runs("library", "Effect.orDie", ""),
+    runs("library", "Effect.ignore", ""),
+    runs("library", "Effect.catchTag", ""),
+    runs("library", "Effect.catch", ""),
+    runs("library", "Effect.catchAll", ""),
+    runs("library", "Effect.orElse", ""),
+    runs("library", "Effect.orElseSucceed", ""),
+    runs("library", "Effect.filterOrFail", ""),
+    runs("library", "Effect.provideService", ""),
+    runs("library", "Effect.void", ""),
+    runs(
+        "library",
+        "Effect.annotateCurrentSpan",
+        "what only a trace sees changes nothing a rule reads",
+    ),
+    runs(
+        "library",
+        "Effect.log",
+        "what only a log sees changes nothing a rule reads",
+    ),
+    runs("library", "Effect.logInfo", ""),
+    runs("library", "Effect.logDebug", ""),
+    runs("library", "Effect.logWarning", ""),
+    runs("library", "Effect.logError", ""),
+    runs("library", "DurableClock.sleep", ""),
+    runs("library", "DurableDeferred.make", ""),
+    runs("library", "DurableDeferred.await", ""),
+    runs("library", "Workflow.addFinalizer", ""),
+    runs("library", "Activity.make", ""),
+    runs("library", "Stream.make", ""),
+    runs("library", "Stream.fromIterable", ""),
+    runs("library", "Stream.filter", ""),
+    runs("library", "Stream.map", ""),
+    runs("library", "Stream.runHead", ""),
+    runs("library", "Stream.runCollect", ""),
+    runs("library", "Stream.runDrain", ""),
+    runs("library", "Optic.id", ""),
+    runs("library", "Optic.replace", ""),
+    runs("library", "DateTime.formatIsoDate", ""),
+    runs("library", "DateTime.formatIsoDateUtc", ""),
+    runs("library", "DateTime.toEpochMillis", ""),
+    runs("library", "Domain.Relation", ""),
+    runs("library", "Domain.Vault", ""),
+    runs("library", "Domain.*", "what declares a part of the model"),
+    runs("library", "Layer.*", "what builds a part of the model"),
+    runs(
+        "library",
+        "Schema.*",
+        "a schema: what it makes is the value it is given",
+    ),
+];
+
+/// Whether a form of this kind and name is run.
+pub fn row(kind: &str, name: &str) -> Option<&'static Row> {
+    ROWS.iter().find(|row| row.kind == kind && row.name == name)
+}
+
+/// Whether the reader lowers a form: it has a row, and the row says it is run.
+pub fn runs_form(kind: &str, name: &str) -> bool {
+    row(kind, name).is_some_and(|row| row.runs)
+}
+
+/// Whether `Module.member` of the library is run.
+pub fn library(module: &str, member: &str) -> bool {
+    static NAMED: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    static WHOLE: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        ROWS.iter()
+            .filter(|row| row.kind == "library" && row.runs && !row.name.ends_with(".*"))
+            .map(|row| row.name)
+            .collect()
+    });
+    let whole = WHOLE.get_or_init(|| {
+        ROWS.iter()
+            .filter(|row| row.kind == "library" && row.runs)
+            .filter_map(|row| row.name.strip_suffix(".*"))
+            .collect()
+    });
+    if whole.contains(module) {
+        return true;
+    }
+    let mut name = String::with_capacity(module.len() + member.len() + 1);
+    name.push_str(module);
+    name.push('.');
+    name.push_str(member);
+    named.contains(name.as_str())
+}
+
+/// The table, as the tests and the docs read it.
+pub fn json() -> serde_json::Value {
+    serde_json::Value::Array(
+        ROWS.iter()
+            .map(|row| {
+                serde_json::json!({
+                    "kind": row.kind,
+                    "name": row.name,
+                    "runs": row.runs,
+                    "what": row.what,
+                })
+            })
+            .collect(),
+    )
+}

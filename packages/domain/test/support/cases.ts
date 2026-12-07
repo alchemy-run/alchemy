@@ -1,0 +1,419 @@
+/**
+ * A case for each row of the engine's support table (`formal-effect --support`).
+ *
+ * Each is an expression that is true when JavaScript runs it, over the state `s` the
+ * generated model holds and the helpers below. The test writes it into a model twice, as a
+ * rule and as its opposite, and holds the engine to JavaScript on both: the rule stands, and
+ * its opposite is broken. A case of a row the engine refuses is one it has to say it did
+ * not run.
+ */
+export interface Case {
+  /** The rows it runs through, as `kind:name`. */
+  readonly rows: ReadonlyArray<string>;
+  /** True in JavaScript. */
+  readonly js: string;
+  /** The engine refuses it: neither the rule nor its opposite is looked at. */
+  readonly refused?: true;
+}
+
+/** What the state of the generated model holds once it is lit. */
+export const state = `{
+  zero: 0,
+  one: 1,
+  two: 2,
+  half: 0.5,
+  less: -1,
+  text: "abc",
+  empty: "",
+  list: [3, 1, 2],
+  none: [],
+  words: ["b", "a"],
+  nothing: null,
+  pair: { b: 1, a: 2 },
+  flag: true,
+}`;
+
+/** Functions the cases call: each is written once, at the top of the generated model. */
+export const helpers = `
+const ONE = 1;
+const noFunction = undefined;
+const inc = (a) => a + 1;
+const same = (a, b) => (a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b);
+const tag = (strings) => strings[0];
+const ident = <T,>(a: T): T => a;
+const self = { v: 1, get() { return this.v; } };
+class Plain {}
+const blocky = (a) => { const b = a; { const b = 5; inc(b); } return b; };
+const firstBig = (list) => { for (const item of list) { if (item > 2) return item; } return 0; };
+const stopAt = (list) => { for (const item of list) { if (item < 3) break; return 9; } return 7; };
+const emptyStatement = (a) => { ; return a; };
+const expressionStatement = (a) => { a + 1; return a; };
+const branch = (a) => { if (a > 1) return "big"; else if (a === 1) return "one"; return "small"; };
+const turn = (n) => { switch (n) { case 1: return "one"; case 2: case 3: return "few"; default: return "many"; } };
+const declared = (a) => { const b = a + 1, c = b + 1; let d; return d === undefined ? c : 0; };
+const assigned = (a) => { let b = a; b = b + 1; return b; };
+const updated = (a) => { let b = a; b++; return b; };
+const skipping = (list) => { const kept = []; for (const item of list) { if (item === 1) continue; return item; } return kept.length; };
+const counting = (n) => { for (let at = 0; at < n; at = at + 1) { return at; } return n; };
+const keysOf = (o) => { for (const key in o) { return key; } return ""; };
+const whiling = (n) => { while (n > 0) { return n; } return 0; };
+const doing = (n) => { do { return n; } while (n > 0); };
+const labelled = (list) => { outer: for (const item of list) { break outer; } return 1; };
+const throwing = (a) => { try { throw 1; } catch { return a; } };
+const innerFunction = (a) => { function f(b) { return b + 1; } return f(a); };
+const innerClass = (a) => { class Inner {} return Inner ? a : 0; };
+const debugged = (a) => { debugger; return a; };
+const defaulted = (a, b = a + 1, ...rest) => a + b + rest.length;
+const varred = (a) => { var b = a; return b; };
+const getter = { get v() { return 1; } };
+`;
+
+export const cases: ReadonlyArray<Case> = [
+  // Expressions.
+  {
+    rows: ["syntax:ArrayExpression", "syntax:SpreadElement"],
+    js: "[s.one, ...s.list, ...s.none].length === 4",
+  },
+  { rows: ["syntax:ArrayExpression"], js: "[s.one, s.two][1] === 2 && [].length === 0" },
+  {
+    rows: ["syntax:ArrowFunctionExpression"],
+    js: "((a) => a + 1)(s.one) === 2 && ((a) => { return a; })(s.two) === 2",
+  },
+  { rows: ["syntax:FunctionExpression"], js: "(function (a) { return a + 1; })(s.one) === 2" },
+  {
+    rows: ["syntax:CallExpression", "syntax:Identifier"],
+    js: "inc(s.one) === 2 && inc(inc(ONE)) === 3",
+  },
+  {
+    rows: ["syntax:CallExpression"],
+    js: "inc() !== inc() && defaulted(1) === 3 && defaulted(1, 2, 3, 4) === 5",
+  },
+  {
+    rows: ["syntax:ChainExpression"],
+    js: "s.nothing?.x === undefined && s.pair?.a === 2 && s.words[9]?.length === undefined && s.nothing?.[0] === undefined",
+  },
+  {
+    rows: ["syntax:ChainExpression"],
+    js: "noFunction?.(1) === undefined && s.nothing?.x.y.z === undefined && s.nothing?.f() === undefined",
+  },
+  {
+    rows: ["syntax:ConditionalExpression"],
+    js: "(s.one > s.zero ? 'a' : 'b') === 'a' && (s.zero ? 1 : s.one ? 2 : 3) === 2",
+  },
+  {
+    rows: ["syntax:MemberExpression"],
+    js: "s.pair.a === 2 && s.pair['a'] === 2 && s.list[0] === 3 && s.list[s.one] === 1",
+  },
+  {
+    rows: ["syntax:MemberExpression"],
+    js: "s.pair.missing === undefined && s.text.missing === undefined && s.one.missing === undefined",
+  },
+  { rows: ["syntax:NewExpression"], js: "new Lit({})._tag === 'Lit'" },
+  {
+    rows: ["syntax:ObjectExpression", "syntax:SpreadElement"],
+    js: "({ a: s.one, ['b' + s.one]: 2, ...s.pair }).b1 === 2 && ({ a: 9, ...s.pair }).a === 2 && ({ ...s.pair, a: 9 }).a === 9",
+  },
+  {
+    rows: ["syntax:ObjectExpression"],
+    js: "({ one: s.one, 2: 'two', 'three four': 3 })['three four'] === 3 && ({ 2: 'two' })[2] === 'two'",
+  },
+  { rows: ["syntax:ObjectExpression"], js: "({ f(a) { return a + 1; } }).f(s.one) === 2" },
+  {
+    rows: ["syntax:ParenthesizedExpression"],
+    js: "(s.one) === 1 && ((s.one + s.two) * s.two) === 6",
+  },
+  {
+    rows: ["syntax:TemplateLiteral"],
+    js: "`${s.one}-${s.text}` === '1-abc' && `plain` === 'plain' && `${s.list}` === '3,1,2' && `${s.flag}${s.nothing}${s.list[9]}` === 'truenullundefined'",
+  },
+  { rows: ["syntax:TSAsExpression"], js: "(s.one as number) === 1" },
+  { rows: ["syntax:TSSatisfiesExpression"], js: "(s.one satisfies number) === 1" },
+  { rows: ["syntax:TSNonNullExpression"], js: "s.one! === 1" },
+  { rows: ["syntax:TSTypeAssertion"], js: "(<number>s.one) === 1" },
+  { rows: ["syntax:AssignmentExpression"], js: "assigned(s.one) === 2", refused: true },
+  { rows: ["syntax:UpdateExpression"], js: "updated(s.one) === 2", refused: true },
+  { rows: ["syntax:AwaitExpression"], js: "(async () => await 1)() !== undefined", refused: true },
+  { rows: ["syntax:SequenceExpression"], js: "(s.zero, s.one) === 1", refused: true },
+  { rows: ["syntax:TaggedTemplateExpression"], js: "tag`a` === 'a'", refused: true },
+  { rows: ["syntax:ThisExpression"], js: "self.get() === 1", refused: true },
+  {
+    rows: ["syntax:ClassExpression", "syntax:Super"],
+    js: "new (class extends Plain { constructor() { super(); } })() !== undefined",
+    refused: true,
+  },
+  { rows: ["syntax:ImportExpression"], js: "import('effect/Schema') !== undefined", refused: true },
+  { rows: ["syntax:MetaProperty"], js: "import.meta !== undefined", refused: true },
+  { rows: ["syntax:TSInstantiationExpression"], js: "(ident<number>)(s.one) === 1", refused: true },
+
+  // Statements.
+  { rows: ["syntax:BlockStatement"], js: "blocky(s.one) === 1" },
+  {
+    rows: ["syntax:ForOfStatement", "syntax:ReturnStatement"],
+    js: "firstBig(s.list) === 3 && firstBig(s.none) === 0",
+  },
+  {
+    rows: ["syntax:BreakStatement", "syntax:ForOfStatement"],
+    js: "stopAt(s.list) === 9 && stopAt([1, 5]) === 7",
+  },
+  { rows: ["syntax:EmptyStatement"], js: "emptyStatement(s.one) === 1" },
+  { rows: ["syntax:ExpressionStatement"], js: "expressionStatement(s.one) === 1" },
+  {
+    rows: ["syntax:IfStatement", "syntax:ReturnStatement"],
+    js: "branch(2) + branch(s.one) + branch(s.zero) === 'bigonesmall'",
+  },
+  {
+    rows: ["syntax:SwitchStatement"],
+    js: "turn(s.one) + turn(2) + turn(3) + turn(9) === 'onefewfewmany'",
+  },
+  { rows: ["syntax:VariableDeclaration"], js: "declared(s.one) === 3" },
+  { rows: ["syntax:VariableDeclaration"], js: "varred(s.one) === 1", refused: true },
+  { rows: ["syntax:ContinueStatement"], js: "skipping([1, 3]) === 3", refused: true },
+  { rows: ["syntax:ForStatement"], js: "counting(s.two) === 0", refused: true },
+  { rows: ["syntax:ForInStatement"], js: "keysOf(s.pair) === 'b'", refused: true },
+  { rows: ["syntax:WhileStatement"], js: "whiling(s.two) === 2", refused: true },
+  { rows: ["syntax:DoWhileStatement"], js: "doing(s.two) === 2", refused: true },
+  { rows: ["syntax:LabeledStatement"], js: "labelled(s.list) === 1", refused: true },
+  {
+    rows: ["syntax:ThrowStatement", "syntax:TryStatement"],
+    js: "throwing(s.one) === 1",
+    refused: true,
+  },
+  { rows: ["syntax:FunctionDeclaration"], js: "innerFunction(s.one) === 2", refused: true },
+  { rows: ["syntax:ClassDeclaration"], js: "innerClass(s.one) === 1", refused: true },
+  { rows: ["syntax:DebuggerStatement"], js: "debugged(s.one) === 1", refused: true },
+  { rows: ["syntax:ObjectExpression"], js: "getter.v === 1", refused: true },
+
+  // Patterns.
+  {
+    rows: ["syntax:ObjectPattern", "syntax:RestElement"],
+    js: "(({ a, ...rest }) => a + Object.keys(rest).length)(s.pair) === 3",
+  },
+  {
+    rows: ["syntax:ObjectPattern"],
+    js: "(({ a: renamed, ['b']: other }) => renamed + other)(s.pair) === 3",
+  },
+  {
+    rows: ["syntax:ArrayPattern", "syntax:RestElement"],
+    js: "(([x, , z, ...r]) => x + z + r.length)([1, 2, 3, 4, 5]) === 6",
+  },
+  {
+    rows: ["syntax:AssignmentPattern"],
+    js: "(([x, y = 9]) => x + y)([1]) === 10 && (({ a, c = 5 }) => a + c)(s.pair) === 7 && ((a, b = a + 1) => a + b)(s.one) === 3 && ((a = 4) => a)(null) === null",
+  },
+  {
+    rows: ["syntax:RestElement"],
+    js: "((a, ...rest) => rest.length)(1, 2, 3) === 2 && ((...rest) => rest.length)() === 0",
+  },
+
+  // Literals.
+  { rows: ["literal:string", "syntax:Literal"], js: "'a\\nb'.length === 3 && \"q\" === 'q'" },
+  { rows: ["literal:number", "syntax:Literal"], js: "1.5 + 0x10 + 1e2 + 1_000 === 1117.5" },
+  { rows: ["literal:boolean", "syntax:Literal"], js: "true !== false" },
+  { rows: ["literal:null", "syntax:Literal"], js: "null === s.nothing" },
+  { rows: ["literal:undefined"], js: "undefined === s.list[9] && undefined !== null" },
+  { rows: ["literal:bigint"], js: "1n === 1n", refused: true },
+  { rows: ["literal:regex"], js: "/a/.test('a')", refused: true },
+
+  // Operators: one of each here, and every pairing of kinds in the matrix the test makes.
+  { rows: ["binary:===", "syntax:BinaryExpression"], js: "s.one === 1 && !(s.one === s.two)" },
+  { rows: ["binary:!==", "syntax:BinaryExpression"], js: "s.one !== 2 && !(s.one !== 1)" },
+  { rows: ["binary:<"], js: "s.one < s.two && !(s.two < s.one) && 'a' < 'b'" },
+  { rows: ["binary:<="], js: "s.one <= s.one && !(s.two <= s.one)" },
+  { rows: ["binary:>"], js: "s.two > s.one && !(s.one > s.two)" },
+  { rows: ["binary:>="], js: "s.two >= s.two && !(s.one >= s.two)" },
+  {
+    rows: ["binary:+"],
+    js: "s.one + s.two === 3 && s.text + s.one === 'abc1' && s.one + s.text === '1abc'",
+  },
+  { rows: ["binary:-"], js: "s.one - s.two === -1" },
+  { rows: ["binary:*"], js: "s.two * s.half === 1" },
+  { rows: ["binary:/"], js: "s.one / s.two === 0.5" },
+  { rows: ["binary:%"], js: "(s.two + 5) % 3 === 1 && (0 - 7) % 3 === -1" },
+  {
+    rows: ["binary:== null"],
+    js: "s.nothing == null && s.list[9] == null && !(s.zero == null) && !(s.empty == null) && undefined == s.nothing",
+  },
+  { rows: ["binary:!= null"], js: "s.zero != null && !(s.nothing != null) && null != s.one" },
+  { rows: ["binary:=="], js: "s.one == 1", refused: true },
+  { rows: ["binary:!="], js: "s.one != 2", refused: true },
+  { rows: ["binary:**"], js: "s.two ** 2 === 4", refused: true },
+  { rows: ["binary:&"], js: "(s.one & 1) === 1", refused: true },
+  { rows: ["binary:|"], js: "(s.one | 2) === 3", refused: true },
+  { rows: ["binary:^"], js: "(s.one ^ 1) === 0", refused: true },
+  { rows: ["binary:<<"], js: "s.one << 1 === 2", refused: true },
+  { rows: ["binary:>>"], js: "s.two >> 1 === 1", refused: true },
+  { rows: ["binary:>>>"], js: "s.two >>> 1 === 1", refused: true },
+  { rows: ["binary:in"], js: "'a' in s.pair", refused: true },
+  { rows: ["binary:instanceof"], js: "s.list instanceof Object", refused: true },
+  {
+    rows: ["logical:&&", "syntax:LogicalExpression"],
+    js: "(s.one && s.zero && 'x') === 0 && (s.one && 'x') === 'x'",
+  },
+  {
+    rows: ["logical:||", "syntax:LogicalExpression"],
+    js: "(s.zero || s.empty || 'x') === 'x' && (s.zero || s.empty) === ''",
+  },
+  {
+    rows: ["logical:??", "syntax:LogicalExpression"],
+    js: "(s.zero ?? 5) === 0 && (s.nothing ?? 5) === 5 && (s.list[9] ?? 5) === 5",
+  },
+  {
+    rows: ["unary:!", "syntax:UnaryExpression"],
+    js: "!s.zero && !s.empty && !s.nothing && !!s.none && !!s.pair",
+  },
+  {
+    rows: ["unary:-", "syntax:UnaryExpression"],
+    js: "-s.one === s.less && -s.nothing === 0 && same(-s.zero, 0 * -1)",
+  },
+  {
+    rows: ["unary:+", "syntax:UnaryExpression"],
+    js: "+s.one === 1 && +s.flag === 1 && +s.nothing === 0 && same(+s.list[9], 0 / 0)",
+  },
+  { rows: ["unary:void", "syntax:UnaryExpression"], js: "void s.one === undefined" },
+  { rows: ["unary:typeof"], js: "typeof s.one === 'number'", refused: true },
+  {
+    rows: ["unary:delete"],
+    js: "(() => { const o = { a: 1 }; delete o.a; return o.a === undefined; })()",
+    refused: true,
+  },
+  { rows: ["unary:~"], js: "~s.zero === -1", refused: true },
+
+  // What a list is asked.
+  { rows: ["method:map"], js: "`${s.list.map((item, at) => item * at)}` === '0,1,4'" },
+  { rows: ["method:filter"], js: "`${s.list.filter((item, at) => item > 1 && at > 0)}` === '2'" },
+  {
+    rows: ["method:flatMap"],
+    js: "`${s.list.flatMap((item, at) => [item, [at]])}` === '3,0,1,1,2,2' && s.list.flatMap((item) => item).length === 3",
+  },
+  {
+    rows: ["method:every"],
+    js: "s.list.every((item) => item > 0) && !s.list.every((item, at) => at < 2) && s.none.every(() => false)",
+  },
+  {
+    rows: ["method:some"],
+    js: "s.list.some((item, at) => item === 2 && at === 2) && !s.none.some(() => true)",
+  },
+  {
+    rows: ["method:find"],
+    js: "s.list.find((item) => item < 3) === 1 && s.list.find((item, at) => at === 2) === 2 && s.list.find(() => false) === undefined",
+  },
+  {
+    rows: ["method:reduce"],
+    js: "s.list.reduce((sum, item) => sum + item, 0) === 6 && s.list.reduce((sum, item) => sum + item) === 6 && s.list.reduce((sum, item, at) => sum + at, '') === '012'",
+  },
+  {
+    rows: ["method:includes"],
+    js: "s.list.includes(2) && !s.list.includes(9) && s.words.includes('a') && [0 / 0].includes(0 / 0) && [0].includes(0 * -1)",
+  },
+  {
+    rows: ["method:concat"],
+    js: "`${s.list.concat([7], 8, [[9]])}` === '3,1,2,7,8,9' && s.list.concat().length === 3",
+  },
+  {
+    rows: ["method:length"],
+    js: "s.list.length === 3 && s.text.length === 3 && s.none.length === 0 && '😀'.length === 2",
+  },
+
+  // The library, where what it gives can be told without running an effect.
+  { rows: ["library:Math.abs"], js: "Math.abs(s.less) === 1 && Math.abs(-1 / 0) === 1 / 0" },
+  { rows: ["library:Math.floor"], js: "Math.floor(-s.half) === -1 && Math.floor(1.9) === 1" },
+  {
+    rows: ["library:Math.ceil"],
+    js: "Math.ceil(s.half) === 1 && same(Math.ceil(-s.half), 0 * -1)",
+  },
+  {
+    rows: ["library:Math.round"],
+    js: "Math.round(2.5) === 3 && Math.round(-2.5) === -2 && Math.round(0.49999999999999994) === 0",
+  },
+  { rows: ["library:Math.trunc"], js: "Math.trunc(-1.9) === -1 && Math.trunc(1.9) === 1" },
+  {
+    rows: ["library:Math.max"],
+    js: "Math.max(s.one, s.two, s.less) === 2 && Math.max() === -1 / 0 && same(Math.max(1, 0 / 0), 0 / 0)",
+  },
+  {
+    rows: ["library:Math.min"],
+    js: "Math.min(s.one, s.two, s.less) === -1 && Math.min() === 1 / 0",
+  },
+  {
+    rows: ["library:Object.keys"],
+    js: "`${Object.keys(s.pair)}` === 'b,a' && `${Object.keys({ b: 1, 2: 1, a: 1, 1: 1 })}` === '1,2,b,a' && Object.keys({}).length === 0",
+  },
+  { rows: ["library:Object.values"], js: "`${Object.values(s.pair)}` === '1,2'" },
+  { rows: ["library:Object.entries"], js: "`${Object.entries(s.pair)}` === 'b,1,a,2'" },
+  {
+    rows: ["library:Array.isArray"],
+    js: "Array.isArray(s.list) && !Array.isArray(s.pair) && !Array.isArray(s.text) && !Array.isArray(s.nothing)",
+  },
+  { rows: ["library:Array.of"], js: "`${Array.of(s.one)}` === '1'" },
+  { rows: ["library:Array.make"], js: "`${Array.make(s.one, s.two)}` === '1,2'" },
+  { rows: ["library:Array.empty"], js: "Array.empty().length === 0" },
+  {
+    rows: ["library:Array.head"],
+    js: "Option.isSome(Array.head(s.list)) && Option.isNone(Array.head(s.none)) && Option.getOrNull(Array.head(s.list)) === 3",
+  },
+  {
+    rows: ["library:Array.last"],
+    js: "Option.getOrNull(Array.last(s.list)) === 2 && Option.isNone(Array.last(s.none))",
+  },
+  {
+    rows: ["library:Array.fromOption"],
+    js: "`${Array.fromOption(Option.some(s.one))}` === '1' && Array.fromOption(Option.none()).length === 0",
+  },
+  {
+    rows: ["library:Array.map"],
+    js: "`${Array.map(s.list, (item, at) => item + at)}` === '3,2,4'",
+  },
+  { rows: ["library:Array.filter"], js: "`${Array.filter(s.list, (item) => item > 1)}` === '3,2'" },
+  {
+    rows: ["library:Array.some", "library:Array.every"],
+    js: "Array.some(s.list, (item) => item === 2) && Array.every(s.list, (item) => item > 0)",
+  },
+  {
+    rows: ["library:Array.flatMap"],
+    js: "`${Array.flatMap(s.list, (item) => [item, item])}` === '3,3,1,1,2,2'",
+  },
+  {
+    rows: ["library:Array.reduce"],
+    js: "Array.reduce(s.list, 0, (sum, item) => sum + item) === 6 && Array.reduce(s.list, '', (sum, item, at) => sum + at) === '012'",
+  },
+  {
+    rows: ["library:Option.some", "library:Option.isSome"],
+    js: "Option.isSome(Option.some(s.one)) && !Option.isSome(Option.none()) && Option.isSome(Option.some(null))",
+  },
+  {
+    rows: ["library:Option.none", "library:Option.isNone"],
+    js: "Option.isNone(Option.none()) && !Option.isNone(Option.some(s.zero))",
+  },
+  {
+    rows: ["library:Option.fromNullishOr"],
+    js: "Option.isNone(Option.fromNullishOr(s.nothing)) && Option.isNone(Option.fromNullishOr(s.list[9])) && Option.isSome(Option.fromNullishOr(s.zero))",
+  },
+  {
+    rows: ["library:Option.fromNullOr"],
+    js: "Option.isNone(Option.fromNullOr(s.nothing)) && Option.isSome(Option.fromNullOr(s.list[9])) && Option.isSome(Option.fromNullOr(s.empty))",
+  },
+  {
+    rows: ["library:Option.fromUndefinedOr"],
+    js: "Option.isNone(Option.fromUndefinedOr(s.list[9])) && Option.isSome(Option.fromUndefinedOr(s.nothing))",
+  },
+  {
+    rows: ["library:Option.getOrUndefined"],
+    js: "Option.getOrUndefined(Option.some(s.one)) === 1 && Option.getOrUndefined(Option.none()) === undefined",
+  },
+  {
+    rows: ["library:Option.getOrNull"],
+    js: "Option.getOrNull(Option.some(s.one)) === 1 && Option.getOrNull(Option.none()) === null",
+  },
+  {
+    rows: ["library:Option.getOrElse"],
+    js: "Option.getOrElse(Option.some(s.one), () => 5) === 1 && Option.getOrElse(Option.none(), () => 5) === 5",
+  },
+  {
+    rows: ["library:Result.succeed", "library:Result.isSuccess"],
+    js: "Result.isSuccess(Result.succeed(s.one)) && !Result.isSuccess(Result.fail(s.one))",
+  },
+  {
+    rows: ["library:Result.fail", "library:Result.isFailure"],
+    js: "Result.isFailure(Result.fail(s.one)) && !Result.isFailure(Result.succeed(s.one))",
+  },
+];

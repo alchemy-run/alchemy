@@ -42,6 +42,10 @@ pub struct Declared {
     pub tag: Sym,
     /// The object it was declared with, lowered: an aggregate's holds `decide` and `evolve`.
     pub definition: Option<Expr>,
+    /// The fields an event, a rejection or a command is declared with, in the order they are
+    /// written: the order an instance holds them in, whatever order it was made with.
+    /// Nothing where they are not written out where the class is declared.
+    pub order: Option<Vec<Sym>>,
 }
 
 /// One file of a model, lowered.
@@ -188,6 +192,53 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                         .map(|node| lowering.expr(node)),
                     _ => None,
                 };
+                // The fields it is declared with, where they are written out: an object, or a
+                // name the file gives one. A command's are its `input`.
+                let written = |node: &Json| -> Option<Vec<String>> {
+                    let node = if node["type"] == "Identifier" {
+                        tree["body"].as_array()?.iter().find_map(|statement| {
+                            let declaration = if statement["type"] == "ExportNamedDeclaration" {
+                                &statement["declaration"]
+                            } else {
+                                statement
+                            };
+                            declaration["declarations"]
+                                .as_array()?
+                                .iter()
+                                .find_map(|declarator| {
+                                    (declarator["id"]["name"] == node["name"]).then(|| &declarator["init"])
+                                })
+                        })?
+                    } else {
+                        node
+                    };
+                    if node["type"] != "ObjectExpression" {
+                        return None;
+                    }
+                    node["properties"]
+                        .as_array()?
+                        .iter()
+                        .map(|property| {
+                            if property["type"] == "SpreadElement" || property["computed"] == true {
+                                return None;
+                            }
+                            property["key"]["name"]
+                                .as_str()
+                                .or(property["key"]["value"].as_str())
+                                .map(str::to_string)
+                        })
+                        .collect()
+                };
+                let fields = arguments.and_then(|list| list.get(1));
+                let order = match (kind, fields) {
+                    (Kind::Command, Some(fields)) => fields["properties"]
+                        .as_array()
+                        .and_then(|all| all.iter().find(|property| property["key"]["name"] == "input"))
+                        .and_then(|input| written(&input["value"])),
+                    (Kind::Event | Kind::Rejection, Some(fields)) => written(fields),
+                    _ => None,
+                }
+                .map(|names| names.iter().map(|name| lowering.names.of(name)).collect());
                 let sym = lowering.names.of(name);
                 let tag = lowering.names.of(tag);
                 module.classes.insert(
@@ -196,6 +247,7 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                         kind,
                         tag,
                         definition,
+                        order,
                     },
                 );
             }
@@ -293,6 +345,11 @@ impl Lowering<'_> {
             }
             // A parameter with a type and nothing else is its name.
             Some("TSParameterProperty") => self.pattern(&node["parameter"]),
+            // `a = 1`: the value it takes where none is given.
+            Some("AssignmentPattern") => Pattern::Default(
+                Box::new(self.pattern(&node["left"])),
+                Box::new(self.expr(&node["right"])),
+            ),
             _ => {
                 let line = self.line(node);
                 self.unread.push(Unread {
@@ -305,14 +362,20 @@ impl Lowering<'_> {
     }
 
     fn function(&mut self, node: &Json) -> Arc<Function> {
-        let params = node["params"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|param| self.pattern(param))
-            .collect();
+        let mut params: Vec<Pattern> = Vec::new();
+        let mut rest = None;
+        for param in node["params"].as_array().into_iter().flatten() {
+            if param["type"] == "RestElement" {
+                rest = Some(self.pattern(&param["argument"]));
+            } else {
+                params.push(self.pattern(param));
+            }
+        }
         let body = &node["body"];
-        let body = if body["type"] == "BlockStatement" {
+        let body = if node["async"] == true {
+            // What it gives is a promise, which nothing here waits for.
+            Body::Expr(self.no(node, "an async function: yield an effect"))
+        } else if body["type"] == "BlockStatement" {
             Body::Block(self.block(body))
         } else {
             Body::Expr(self.expr(body))
@@ -335,6 +398,7 @@ impl Lowering<'_> {
         };
         Arc::new(Function {
             params,
+            rest,
             body,
             generator: node["generator"] == true,
             written,
@@ -351,14 +415,32 @@ impl Lowering<'_> {
     }
 
     fn stmt(&mut self, node: &Json) -> Vec<Stmt> {
+        let form = node["type"].as_str().unwrap_or("?");
+        if !crate::support::runs_form("syntax", form) {
+            let what = format!("a statement the engine does not run: {form}");
+            return vec![Stmt::Expr(self.no(node, &what))];
+        }
         match node["type"].as_str() {
+            // `var` is declared for the whole function, wherever it is written.
+            Some("VariableDeclaration") if node["kind"] == "var" => {
+                vec![Stmt::Expr(self.no(node, "var: write const"))]
+            }
             Some("VariableDeclaration") => node["declarations"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|declarator| {
                     let pattern = self.pattern(&declarator["id"]);
-                    Stmt::Let(pattern, self.expr(&declarator["init"]))
+                    // `let a;` is not there until it is given something.
+                    let init = &declarator["init"];
+                    Stmt::Let(
+                        pattern,
+                        if init.is_null() {
+                            Expr::Lit(Value::Undef)
+                        } else {
+                            self.expr(init)
+                        },
+                    )
                 })
                 .collect(),
             Some("ExpressionStatement") => vec![Stmt::Expr(self.expr(&node["expression"]))],
@@ -380,9 +462,17 @@ impl Lowering<'_> {
                 };
                 vec![Stmt::If(test, then, otherwise)]
             }
-            Some("BlockStatement") => self.block(node),
+            // What a block declares is gone at its end: it is run as a branch always taken.
+            Some("BlockStatement") => {
+                vec![Stmt::If(
+                    Expr::Lit(Value::Bool(true)),
+                    self.block(node),
+                    Vec::new(),
+                )]
+            }
             Some("EmptyStatement") => Vec::new(),
             Some("BreakStatement") if node["label"].is_null() => vec![Stmt::Break],
+            Some("BreakStatement") => vec![Stmt::Expr(self.no(node, "a break to a label"))],
             Some("ForOfStatement")
                 if node["await"] != true
                     && node["left"]["type"] == "VariableDeclaration"
@@ -443,6 +533,11 @@ impl Lowering<'_> {
     }
 
     fn expr(&mut self, node: &Json) -> Expr {
+        let form = node["type"].as_str().unwrap_or("?");
+        if !crate::support::runs_form("syntax", form) {
+            let what = format!("an expression the engine does not run: {form}");
+            return self.no(node, &what);
+        }
         match node["type"].as_str() {
             Some("Literal") => match &node["value"] {
                 Json::String(text) => Expr::Lit(Value::str(text)),
@@ -494,6 +589,9 @@ impl Lowering<'_> {
                     .map(|property| {
                         if property["type"] == "SpreadElement" {
                             Field::Spread(self.expr(&property["argument"]))
+                        } else if matches!(property["kind"].as_str(), Some("get" | "set")) {
+                            // What it reads is worked out when it is read, not when it is written.
+                            Field::Spread(self.no(property, "a getter or a setter: write a field"))
                         } else if property["computed"] == true {
                             Field::Computed(self.expr(&property["key"]), self.expr(&property["value"]))
                         } else {
@@ -515,7 +613,11 @@ impl Lowering<'_> {
                 match node["operator"].as_str() {
                     Some("&&") => Expr::And(left, right),
                     Some("||") => Expr::Or(left, right),
-                    _ => Expr::Coalesce(left, right),
+                    Some("??") => Expr::Coalesce(left, right),
+                    other => {
+                        let what = format!("the operator {}", other.unwrap_or("?"));
+                        self.no(node, &what)
+                    }
                 }
             }
             // `x == null` is true of nothing and of what is not there, and of nothing else:

@@ -779,6 +779,11 @@ impl<'m> Run<'m> {
         match pattern {
             Pattern::Name(name) => Ok(scope.with(*name, value)),
             Pattern::Ignore => Ok(scope),
+            // What is there is taken as it is: what is not is run, not followed.
+            Pattern::Default(inner, _) => match value {
+                S::Val(Value::Undef) => Err(No::Unproved),
+                value => self.bind(inner, value, scope),
+            },
             Pattern::Object(fields, rest) => {
                 if rest.is_some() {
                     return Err(No::Unproved);
@@ -817,6 +822,10 @@ impl<'m> Run<'m> {
 
     fn apply(&mut self, function: &Function, scope: &Scope, args: Vec<S>) -> P<S> {
         if self.depth >= DEPTH {
+            return Err(No::Unproved);
+        }
+        // The arguments past the ones named are run, not followed.
+        if function.rest.is_some() {
             return Err(No::Unproved);
         }
         self.depth += 1;
@@ -2518,6 +2527,10 @@ fn free(function: &Function) -> Vec<Sym> {
             match pattern {
                 Pattern::Name(name) => self.bound.push(*name),
                 Pattern::Ignore => {}
+                Pattern::Default(inner, given) => {
+                    self.expr(given);
+                    self.pattern(inner);
+                }
                 Pattern::Object(fields, rest) => {
                     for (key, inner) in fields {
                         if let Key::Computed(expr) = key {
@@ -2541,7 +2554,7 @@ fn free(function: &Function) -> Vec<Sym> {
         }
         fn function(&mut self, function: &Function) {
             let depth = self.bound.len();
-            for pattern in &function.params {
+            for pattern in function.params.iter().chain(&function.rest) {
                 self.pattern(pattern);
             }
             match &function.body {
