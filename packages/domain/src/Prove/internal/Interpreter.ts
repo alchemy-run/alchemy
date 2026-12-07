@@ -2913,10 +2913,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
               ? ({ sort: "String", text: `(ite ${v.term.text} "true" "false")` } as const)
               : v._tag === "Term" && v.term.sort === "Int" && v.big !== true
                 ? ({
-                  sort: "String",
-                  text:
-                    `(str.++ (ite (< ${v.term.text} 0) "-" "") (str.from_int (abs ${v.term.text})))`,
-                } as const)
+                    sort: "String",
+                    text: `(str.++ (ite (< ${v.term.text} 0) "-" "") (str.from_int (abs ${v.term.text})))`,
+                  } as const)
                 : v._tag === "Term" && (v.term.sort === "Int" || v.term.sort === "Real")
                   ? current.run.apply(
                       `String of ${v.term.sort}`,

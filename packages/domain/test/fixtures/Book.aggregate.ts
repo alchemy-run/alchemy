@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 const Month = Schema.Int.check(Schema.isBetween({ minimum: 24_000, maximum: 119_999 }));
 
-export class Opened extends Domain.Event("Opened", { month: Month, ownerId: Schema.String }) {}
+export class Opened extends Domain.Event("Opened", { key: Schema.String }) {}
 
 export class Open extends Domain.Command("Open", {
   input: { month: Month, ownerId: Schema.String },
@@ -11,25 +11,21 @@ export class Open extends Domain.Command("Open", {
 }) {}
 
 /**
- * A book opened once, keyed by a template over the month: the key is the
- * month's text, a colon, and the owner. The prover reads the template
- * exactly (see #4153): a whole number's text is `str.from_int` of the
- * number, so `keyOf` is not reported as failing.
- *
- * Note: the id is a plain string, not a branded `BookId.make(...)` — the
- * prover does not model `.make` on a schema, so a brand would hide the
- * template behaviour under an unrelated "not supported" instead.
+ * A book keyed by a template over a whole number: the month's text, a colon,
+ * and the owner. Its rule holds only because a month is written with at
+ * least five digits, so proving it needs the exact text of the number.
  */
 export class Book extends Domain.Aggregate("Book", {
   id: Schema.String,
-  state: Schema.Struct({ month: Schema.NullOr(Month) }),
-  initial: { month: null },
+  state: Schema.Struct({ key: Schema.NullOr(Schema.String) }),
+  initial: { key: null },
+  invariants: { KeyHasTheMonth: (book) => book.key === null || book.key.length >= 6 },
   commands: [Open],
   keyOf: (cmd) => `${cmd.month}:${cmd.ownerId}`,
   decide: {
-    Open: (_, command) => [new Opened({ month: command.month, ownerId: command.ownerId })],
+    Open: (_, __, { id }) => [new Opened({ key: id })],
   },
   evolve: {
-    Opened: (_, event) => ({ month: event.month }),
+    Opened: (_, event) => ({ key: event.key }),
   },
 }) {}
