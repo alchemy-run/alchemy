@@ -114,7 +114,7 @@ export const KeyValueStoreProvider = () =>
         return yield* cloudfront.describeKeyValueStore({ Name: name }).pipe(
           Effect.flatMap((current) =>
             current.KeyValueStore?.Status === "PROVISIONING"
-              ? Effect.fail(new KeyValueStoreProvisioning({ name }))
+              ? Effect.fail(new KeyValueStoreProvisioning({ keyValueStoreName: name }))
               : Effect.succeed(current),
           ),
           Effect.retry({
@@ -252,10 +252,10 @@ export const KeyValueStoreProvider = () =>
  * The key value store was still provisioning after the provider stopped waiting.
  */
 export class KeyValueStoreProvisioning extends Data.TaggedError("KeyValueStoreProvisioning")<{
-  name: string;
+  keyValueStoreName: string;
 }> {
   override get message() {
-    return `CloudFront KeyValueStore '${this.name}' is still PROVISIONING`;
+    return `CloudFront KeyValueStore '${this.keyValueStoreName}' is still PROVISIONING`;
   }
 }
 
