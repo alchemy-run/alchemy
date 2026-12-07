@@ -67,6 +67,7 @@ import {
   Worker,
   type WorkerProps,
   type WorkerRouteConfig,
+  type WorkerUploadMetadata,
   type WorkerVersionAffinity,
 } from "./Worker.ts";
 import { getCacheBinding, getCronBindings, resolveObservability } from "./WorkerAsyncBindings.ts";
@@ -992,6 +993,39 @@ export const putWorkerScript = (params: {
         Effect.retry({ while: retryableScriptPut, schedule: bindingTargetNotFoundRetrySchedule() }),
       );
   });
+
+/**
+ * The shape a dispatch-namespace Worker's upload records as its
+ * `uploadMetadata` attribute: the metadata it was uploaded with, without what
+ * belongs to this one script rather than its shape. Tags carry Alchemy's
+ * ownership, secret values must not land in state or in a Worker that reads
+ * the attribute, and assets need their own upload session.
+ *
+ * @internal
+ */
+const namespacedUploadMetadata = (
+  metadata: workers.PutScriptRequest["metadata"],
+): WorkerUploadMetadata => {
+  const {
+    tags: _tags,
+    annotations: _annotations,
+    assets: _assets,
+    keepAssets: _keepAssets,
+    keepBindings: _keepBindings,
+    bodyPart: _bodyPart,
+    usageModel: _usageModel,
+    ...shape
+  } = metadata;
+  return {
+    ...shape,
+    bindings: metadata.bindings?.filter(
+      (binding) =>
+        binding.type !== "secret_text" &&
+        binding.type !== "secret_key" &&
+        binding.type !== "assets",
+    ),
+  };
+};
 
 /**
  * Delete a Worker script, routing to the dispatch-namespace endpoint when
@@ -4082,6 +4116,8 @@ export const LiveWorkerProvider = () =>
           logpush?: boolean | null;
           /** The immutable script id (Cloudflare's script "tag"). */
           tag?: string | null;
+          /** Cloudflare's hash of the uploaded code. */
+          etag?: string | null;
         };
         // A gradual rollout (`version.traffic` < 100) deploys through the
         // versions API instead of the full-cutover script PUT. That's only
@@ -4315,6 +4351,10 @@ export const LiveWorkerProvider = () =>
             // `streaming_tail_consumers`; record what this deploy uploaded.
             streamingTailConsumers,
             secretNames: uploadedSecretNames,
+            // Settings drop service-binding props and the Durable Object
+            // declarations; record the shape this deploy uploaded.
+            uploadMetadata: namespacedUploadMetadata(metadata),
+            etag: worker.etag ?? undefined,
             hash,
           } satisfies Worker["Attributes"];
         }
@@ -4730,6 +4770,15 @@ export const LiveWorkerProvider = () =>
           if (metadataHash !== output.hash?.metadata) {
             return true;
           }
+        }
+        // A dispatch-namespace Worker deployed before Alchemy recorded
+        // `uploadMetadata` and `etag` lacks them, and an unchanged Worker
+        // would never record them: update once.
+        if (
+          output.namespace !== undefined &&
+          (output.uploadMetadata === undefined || output.etag === undefined)
+        ) {
+          return true;
         }
         // Assets-only Worker — there is no bundle to hash. A stored bundle
         // hash means the Worker previously had a script and is being
@@ -5516,6 +5565,11 @@ export const LiveWorkerProvider = () =>
                 // Which secrets Alchemy uploaded is provider-managed state: the
                 // live list also holds secrets set outside Alchemy.
                 secretNames: output?.secretNames,
+                // Not observable either: settings drop service-binding props
+                // and the Durable Object declarations.
+                uploadMetadata: output?.uploadMetadata,
+                // Observed: code changed outside Alchemy changes it.
+                etag: script.script?.etag ?? undefined,
                 // The bundle hash is computed locally during deployment and
                 // cannot be reconstructed from Cloudflare's read APIs.
                 hash: output?.hash,

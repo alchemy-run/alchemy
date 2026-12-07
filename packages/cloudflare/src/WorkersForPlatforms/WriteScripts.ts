@@ -1,4 +1,3 @@
-import type * as workers from "@distilled.cloud/cloudflare/workers";
 import type * as wfp from "@distilled.cloud/cloudflare/workers-for-platforms";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -6,6 +5,7 @@ import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { SecretError } from "../SecretsStore/ReadSecret.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
+import type { WorkerUploadMetadata } from "../Workers/Worker.ts";
 
 /** A script in a dispatch namespace, as Cloudflare lists it. */
 export interface ScriptInfo {
@@ -41,7 +41,7 @@ export interface ScriptContent {
 /** What a script uploads with: Cloudflare's metadata part, and the modules it names. */
 export interface ScriptUpload {
   /** Bindings, compatibility date, tags, migrations and the rest of Cloudflare's upload metadata. */
-  metadata: workers.PutScriptMetadata;
+  metadata: WorkerUploadMetadata;
   modules: ScriptModule[];
   /** The module in `modules` that exports the handlers. Overrides `metadata.mainModule`. */
   mainModule: string;
