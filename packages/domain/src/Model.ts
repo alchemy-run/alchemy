@@ -1198,10 +1198,10 @@ const build = <A, E, R>(
                 if (run.kind === "apply") {
                   const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
                   for (let at = 0; at < inputs.length; at += size) {
+                    const chunk = inputs.slice(at, at + size);
                     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                    yield* (
-                      implementation.handle(inputs.slice(at, at + size)) as Effect.Effect<void>
-                    ).pipe(Effect.provideService(HeldAppends, appends.service));
+                    const handled = implementation.handle(chunk) as Effect.Effect<void>;
+                    yield* handled.pipe(Effect.provideService(HeldAppends, appends.service));
                   }
                   continue;
                 }
