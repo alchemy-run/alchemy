@@ -10952,6 +10952,42 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  test.provider("cleanup can recover a retired key from props without saved output", (stack) =>
+    Effect.gen(function* () {
+      const cloud = yield* Cloud;
+      yield* stack.destroy();
+      const deploy = (name: string) => stack.deploy(named({ name }));
+      yield* deploy("old");
+
+      cloud.crash.add("second");
+      expect(yield* deploy("second").pipe(Effect.flip)).toMatchObject({ _tag: "ResourceFailure" });
+      cloud.crash.delete("second");
+
+      cloud.lostDeletes.add("second");
+      expect(yield* deploy("fresh").pipe(Effect.flip)).toBeInstanceOf(DestroyError);
+      cloud.lostDeletes.delete("second");
+      expect(cloud.owners.has("second")).toBe(false);
+      const checkpoint = yield* getState("Subject");
+      expect(checkpoint).toMatchObject({
+        status: "replaced",
+        attr: { name: "fresh" },
+        old: { status: "replacing", props: { name: "second" }, attr: undefined },
+      });
+
+      cloud.events.length = 0;
+      const rollback = yield* deploy("second").pipe(Effect.flip);
+      expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+      expect(cloud.events).toEqual(["read second"]);
+      expect(yield* getState("Subject")).toEqual(checkpoint);
+
+      yield* deploy("fresh");
+      yield* deploy("second");
+      expect(cloud.owners.get("second")).toBe("Subject");
+      expect(cloud.owners.has("fresh")).toBe(false);
+      yield* stack.destroy();
+    }),
+  );
+
   test.provider("an absent replacement target is created normally", (stack) =>
     Effect.gen(function* () {
       const cloud = yield* setup(stack);

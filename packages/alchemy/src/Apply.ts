@@ -1313,6 +1313,7 @@ const executeNode = (
 
       const identityConfig = node.provider.replacementIdentity;
       const key = typeof identityConfig === "string" ? identityConfig : identityConfig?.attribute;
+      const prop = typeof identityConfig === "object" ? identityConfig.prop : undefined;
       const validateIdentity = Effect.fn(function* (identity: unknown) {
         if (node.deleteFirst || key === undefined) return;
         if ((typeof identity !== "string" && typeof identity !== "number") || identity === "") {
@@ -1320,8 +1321,18 @@ const executeNode = (
         }
         let old = replacement.old;
         for (;;) {
+          // Cleanup can recover an interrupted generation by its saved props.
+          const oldIdentity =
+            old.attr === undefined &&
+            prop !== undefined &&
+            node.provider.read !== undefined &&
+            node.resource.RemovalPolicy !== "retain" &&
+            old.adoptionBlocked !== "migrated-fqn" &&
+            !old.propsIncomplete
+              ? old.props?.[prop]
+              : old.attr?.[key];
           if (
-            old.attr?.[key] === identity &&
+            oldIdentity === identity &&
             (node.mode === undefined || stampedMode(old) === node.mode)
           ) {
             return yield* new ReplacementIdentityPendingCleanup({
@@ -1340,9 +1351,7 @@ const executeNode = (
       const validateObservedIdentity = (observed: Record<string, unknown>) =>
         key === undefined ? Effect.void : validateIdentity(observed[key]);
       const validateRequestedIdentity = (props: Record<string, unknown>) =>
-        typeof identityConfig === "object"
-          ? validateIdentity(props?.[identityConfig.prop])
-          : Effect.void;
+        prop === undefined ? Effect.void : validateIdentity(props?.[prop]);
 
       // ── replacement admission ──
       //
