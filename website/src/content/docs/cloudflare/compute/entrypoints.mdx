@@ -1,6 +1,6 @@
 ---
 title: Worker entrypoints
-description: Export named WorkerEntrypoint classes from a Worker beside its default export, bind each one from another Worker with a typed client, implement them as Layers, and declare the props their callers pass.
+description: Declare named WorkerEntrypoint classes as class tags, add them to a Worker beside its default export, and bind them from other Workers, from the Worker's own code, or as the route for a Container's outbound requests.
 ---
 import Tree from "../../../../components/diagrams/Tree.astro";
 
@@ -9,9 +9,11 @@ also export named classes, each with its own methods, called **entrypoints**.
 An entrypoint has no URL: another Worker reaches it through a service binding
 that names the class, and calls its methods over
 [RPC](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/).
+A Container can send its outbound requests to one too.
 
-Take two Workers. `Api` exports an entrypoint named `Gateway`, and `Caller`
-binds it.
+Take one Worker, `Api`, that exports an entrypoint named `Gateway`. Another
+Worker binds it, and a container that one of `Api`'s Durable Objects runs
+sends its requests to it.
 
 <Tree
   nodes={[
@@ -19,37 +21,64 @@ binds it.
     { id: "caller", label: "Caller", type: "Worker", parent: "acct", icon: "square-function" },
     {
       id: "api", label: "Api", type: "Worker", parent: "acct", icon: "square-function",
-      areas: ["gateway default"], phoneAreas: ["default gateway"],
+      areas: ["default agent", "gateway agent"], colGap: 4.5, phoneAreas: ["gateway default", "agent agent"],
     },
-    { id: "default", label: "default", type: "export · fetch", parent: "api" },
     { id: "gateway", label: "Gateway", type: "entrypoint · greet", parent: "api", tone: "accent" },
+    { id: "default", label: "default", type: "export · fetch", parent: "api" },
+    { id: "agent", label: "Agent", type: "Durable Object", parent: "api", icon: "box" },
+    { id: "sandbox", label: "Sandbox", type: "container", parent: "agent", icon: "container" },
   ]}
-  links={[{ from: "caller", to: "gateway", label: "binds" }]}
-  caption="Api's URL reaches only its default export. Caller's binding names Gateway, so its calls run Gateway's methods and never touch the default export."
+  links={[
+    { from: "caller", to: "gateway", label: "binds" },
+    { from: "sandbox", to: "gateway", label: "egress" },
+  ]}
+  caption="Api's URL reaches only its default export. Caller's binding names Gateway, and Agent's container sends its outbound requests to Gateway, so neither touches the default export."
 />
 
 ## Declare an entrypoint
 
-An entrypoint is a class with a name and an Effect that returns its methods.
+An entrypoint is a class tag: a name and the shape of its methods. Workers
+that call it import the class, so it carries no implementation.
 
 ```typescript title="src/gateway.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Effect from "effect/Effect";
+import type * as Effect from "effect/Effect";
 
-export class Gateway extends Cloudflare.WorkerEntrypoint<Gateway>()(
-  "Gateway",
+export class Gateway extends Cloudflare.WorkerEntrypoint<
+  Gateway,
+  { greet: (name: string) => Effect.Effect<string> }
+>()("Gateway") {}
+```
+
+## Implement it
+
+`Gateway.make` builds the Layer that implements it. Its Effect runs in the
+Worker that exports the entrypoint, so it binds resources the same way that
+Worker's own program does.
+
+```typescript title="src/api.ts"
+export const GatewayLive = Gateway.make(
   Effect.succeed({
     greet: (name: string) => Effect.succeed(`hello ${name}`),
   }),
+);
+```
+
+An entrypoint can also be declared with its implementation, with no Layer.
+Every Worker that imports the class then carries the implementation in its
+bundle.
+
+```typescript
+export class Admin extends Cloudflare.WorkerEntrypoint<Admin>()(
+  "Admin",
+  Effect.succeed({ whoami: () => Effect.succeed("Admin") }),
 ) {}
 ```
 
-The Effect runs in the Worker that exports the entrypoint, so it binds
-resources the same way the Worker's own program does.
+## Add it to a Worker
 
-## Export it from a Worker
-
-List the class under `entrypoints` when you declare the Worker.
+List the class under `entrypoints`, and provide its Layer to the Worker's
+program.
 
 ```typescript title="src/api.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -61,19 +90,31 @@ export class Api extends Cloudflare.Worker<Api>()("Api", {
   entrypoints: [Gateway],
 }) {}
 
+export const GatewayLive = Gateway.make(
+  Effect.succeed({
+    greet: (name: string) => Effect.succeed(`hello ${name}`),
+  }),
+);
+
 export default Api.make(
   { main: import.meta.url },
   Effect.succeed({
     fetch: Effect.succeed(HttpServerResponse.text("the default export")),
-  }),
+  }).pipe(Effect.provide(GatewayLive)),
 );
 ```
 
-The deployed Worker now exports `class Gateway extends WorkerEntrypoint`
-beside its default export. The Worker's program doesn't mention `Gateway`:
-the list is what exports it.
+The deployed Worker exports `class Gateway extends WorkerEntrypoint` beside
+its default export. The program doesn't mention `Gateway`: the list is what
+exports it. A Worker that lists a class no Layer implements fails to deploy
+with `WorkerHostedNotImplemented`, which names the class.
 
-## Call it from another Worker
+## Bind it
+
+Another Worker binds the entrypoint with `.from`, and the Worker that exports
+it yields the class. Either way the client's methods are Effects.
+
+### From another Worker
 
 `Gateway.from(Api)` gives the Worker a binding to `Api`'s `Gateway` and
 returns a client whose methods are Effects.
@@ -124,52 +165,10 @@ export default Alchemy.Stack(
 );
 ```
 
-## Implement it as a Layer
+### From the Worker that exports it
 
-`Caller` imports `Gateway` to bind it, and a class declared with its
-implementation carries that implementation into `Caller`'s bundle. To keep it
-out, declare the class with only the shape of its methods.
-
-```typescript title="src/gateway.ts"
-import * as Cloudflare from "@alchemy.run/cloudflare";
-import type * as Effect from "effect/Effect";
-
-export class Gateway extends Cloudflare.WorkerEntrypoint<
-  Gateway,
-  { greet: (name: string) => Effect.Effect<string> }
->()("Gateway") {}
-```
-
-`Gateway.make` builds the Layer that implements it. Provide that Layer to the
-program of the Worker that lists the class.
-
-```diff lang="typescript" title="src/api.ts"
-export class Api extends Cloudflare.Worker<Api>()("Api", {
-  entrypoints: [Gateway],
-}) {}
-
-+export const GatewayLive = Gateway.make(
-+  Effect.succeed({
-+    greet: (name: string) => Effect.succeed(`hello ${name}`),
-+  }),
-+);
-
-export default Api.make(
-  { main: import.meta.url },
-  Effect.succeed({
-    fetch: Effect.succeed(HttpServerResponse.text("the default export")),
--  }),
-+  }).pipe(Effect.provide(GatewayLive)),
-);
-```
-
-`Caller` doesn't change. A Worker that lists a class no Layer implements
-fails to deploy with `WorkerHostedNotImplemented`, which names the class.
-
-## Call the Worker's own entrypoint
-
-Inside the Worker that exports it, yield the class to get the same client.
-It calls the entrypoint in process, with no binding.
+Inside `Api`, and in its Durable Objects, yield the class to get the same
+client. It calls the entrypoint in process, with no binding.
 
 ```typescript title="src/api.ts"
 export default Api.make(
@@ -186,7 +185,7 @@ export default Api.make(
 );
 ```
 
-## Declare props
+### With props
 
 A call can arrive with **props**: values the caller attaches to a client,
 separate from the arguments of any one method. A client made for one tenant
@@ -207,7 +206,7 @@ export class Gateway extends Cloudflare.WorkerEntrypoint<
 }) {}
 ```
 
-The entrypoint yields `Gateway.props` once, and reads the current call's
+The implementation yields `Gateway.props` once, and reads the current call's
 props from it.
 
 ```typescript title="src/api.ts"
@@ -216,49 +215,49 @@ export const GatewayLive = Gateway.make(
     const props = yield* Gateway.props;
     return {
       greet: (name: string) =>
-        props.pipe(Effect.map(({ tenant }) => `hello ${name} from ${tenant}`)),
+        props.pipe(
+          Effect.map(({ tenant }) => `hello ${name} from ${tenant}`),
+        ),
     };
   }),
 );
 ```
 
+Binding an entrypoint that declares props now returns a function instead of
+a client. Call it with the props to get a client that carries them. Props
+are checked against the class, and there is no client to call without them.
 A call whose props don't match the schema fails with
 `WorkerEntrypointPropsError`.
 
-## Pass props
+### Props set once or per request
 
-Binding an entrypoint that declares props returns a function instead of a
-client. Call it with the props to get a client that carries them.
+Make a client once, when the Worker starts, to use the same props on every
+call.
 
-```typescript title="src/caller.ts"
-export default class Caller extends Cloudflare.Worker<Caller>()(
-  "Caller",
-  { main: import.meta.url },
-  Effect.gen(function* () {
-    const gateway = yield* Gateway.from(Api);
+```typescript
+const gateway = yield* Gateway.from(Api);
+const acme = gateway({ tenant: "acme" });
 
-    return {
-      fetch: Effect.gen(function* () {
-        return HttpServerResponse.text(
-          yield* gateway({ tenant: "acme" }).greet("sam"),
-        );
-      }),
-    };
-  }),
-) {}
+yield* acme.greet("sam");
 ```
 
-The props are checked against the class, and there is no client to call
-without them. Each call of `gateway(...)` carries its own props, so one
-request can act for `acme` and the next for another tenant. The same holds
-in the Worker that exports the entrypoint, where `yield* Gateway` returns the
-function.
+Or make one per request.
 
-## Route a container's requests through an entrypoint
+```typescript
+const request = yield* HttpServerRequest;
+const tenant = request.headers["x-tenant"] ?? "guest";
 
-A Durable Object can yield an entrypoint of the Worker that hosts it, and
-hand a client to its container as the route for outbound requests. The
-container can send requests through the client but can't change its props.
+yield* gateway({ tenant }).greet("sam");
+```
+
+Making a client is cheap: nothing connects until a method runs. Both work the
+same way with `yield* Gateway` in the Worker that exports it.
+
+### From a container's egress
+
+A Durable Object of the Worker that exports the entrypoint can hand a client
+to its container as the route for outbound requests. The container can send
+requests through the client but can't change its props.
 
 ```typescript title="src/agent.ts"
 export class Agent extends Cloudflare.DurableObject<Agent>()(
@@ -273,7 +272,7 @@ export class Agent extends Cloudflare.DurableObject<Agent>()(
           .start()
           .pipe(
             Effect.andThen(
-              sandbox.interceptOutboundHttp("api.example.com", gateway({ tenant })),
+              sandbox.interceptOutboundHttps("api.example.com", gateway({ tenant })),
             ),
           ),
     });
@@ -281,9 +280,10 @@ export class Agent extends Cloudflare.DurableObject<Agent>()(
 ) {}
 ```
 
-The Worker that hosts `Agent` provides `GatewayLive`. A request the
-container sends to `api.example.com` arrives at `Gateway`'s `fetch` handler
-with `{ tenant }` as its props.
+`Api` provides `GatewayLive`. A request the container sends to
+`api.example.com` arrives at `Gateway`'s `fetch` handler with `{ tenant }` as
+its props. Only the Worker's own entrypoints work here: a client bound from
+another Worker can't be handed to a container.
 
 ## Bind an entrypoint of an async Worker
 
@@ -311,5 +311,6 @@ env: { API: Cloudflare.WorkerEntrypoint<Api>(target, "Api") },
 ## Where next
 
 - [Workers](/cloudflare/compute/workers): the default export, RPC methods and bindings.
+- [Containers](/cloudflare/compute/containers): run a container from a Durable Object.
 - [Bind to another Worker's Durable Object](/cloudflare/compute/cross-worker-durable-object): the same `.from(Worker)` pattern for Durable Objects, listed under `objects`.
 - [Effect RPC](/cloudflare/apis/effect-rpc): schema-checked RPC between Workers.
