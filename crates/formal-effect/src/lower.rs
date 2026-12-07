@@ -99,6 +99,111 @@ struct Lowering<'a> {
     chain: u32,
     /// Whether a field named `version` was read anywhere.
     versioned: bool,
+    /// The function being lowered, and each one around it: what each may give another
+    /// value to.
+    scopes: Vec<Scope>,
+}
+
+/// What a function may give another value to: a name it declares itself, that no function
+/// written inside it reads. A function inside holds the name as it was when the function
+/// was made, where JavaScript has it see every later value, so such a name is not followed.
+#[derive(Default)]
+struct Scope {
+    declared: std::collections::HashSet<String>,
+    shared: std::collections::HashSet<String>,
+}
+
+/// The names a pattern declares.
+fn declared(pattern: &Json, out: &mut std::collections::HashSet<String>) {
+    match pattern["type"].as_str() {
+        Some("Identifier") => {
+            if let Some(name) = pattern["name"].as_str() {
+                out.insert(name.to_string());
+            }
+        }
+        Some("ObjectPattern") => {
+            for property in pattern["properties"].as_array().into_iter().flatten() {
+                if property["type"] == "RestElement" {
+                    declared(&property["argument"], out);
+                } else {
+                    declared(&property["value"], out);
+                }
+            }
+        }
+        Some("ArrayPattern") => {
+            for element in pattern["elements"].as_array().into_iter().flatten() {
+                declared(element, out);
+            }
+        }
+        Some("AssignmentPattern") => declared(&pattern["left"], out),
+        Some("RestElement") => declared(&pattern["argument"], out),
+        Some("TSParameterProperty") => declared(&pattern["parameter"], out),
+        _ => {}
+    }
+}
+
+/// Every name written anywhere under a node.
+fn named(node: &Json, out: &mut std::collections::HashSet<String>) {
+    match node {
+        Json::Object(fields) => {
+            if fields.get("type").and_then(Json::as_str) == Some("Identifier") {
+                if let Some(name) = fields.get("name").and_then(Json::as_str) {
+                    out.insert(name.to_string());
+                }
+            }
+            for value in fields.values() {
+                named(value, out);
+            }
+        }
+        Json::Array(items) => items.iter().for_each(|item| named(item, out)),
+        _ => {}
+    }
+}
+
+/// What a function declares and gives other values to, less what the functions inside it do.
+fn scope_of(function: &Json) -> Scope {
+    fn walk(
+        node: &Json,
+        scope: &mut Scope,
+        assigned: &mut std::collections::HashSet<String>,
+        inner: &mut std::collections::HashSet<String>,
+    ) {
+        match node {
+            Json::Object(fields) => {
+                match fields.get("type").and_then(Json::as_str) {
+                    Some("ArrowFunctionExpression" | "FunctionExpression" | "FunctionDeclaration") => {
+                        named(node, inner);
+                        return;
+                    }
+                    Some("VariableDeclarator") => declared(&node["id"], &mut scope.declared),
+                    Some("AssignmentExpression") => {
+                        if let Some(name) = node["left"]["name"].as_str() {
+                            assigned.insert(name.to_string());
+                        }
+                    }
+                    Some("UpdateExpression") => {
+                        if let Some(name) = node["argument"]["name"].as_str() {
+                            assigned.insert(name.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+                for value in fields.values() {
+                    walk(value, scope, assigned, inner);
+                }
+            }
+            Json::Array(items) => items.iter().for_each(|item| walk(item, scope, assigned, inner)),
+            _ => {}
+        }
+    }
+    let mut scope = Scope::default();
+    for param in function["params"].as_array().into_iter().flatten() {
+        declared(param, &mut scope.declared);
+    }
+    let (mut assigned, mut inner) = Default::default();
+    walk(&function["body"], &mut scope, &mut assigned, &mut inner);
+    scope.shared = assigned.intersection(&inner).cloned().collect();
+    scope
 }
 
 fn kind_of(name: &str) -> Kind {
@@ -145,6 +250,7 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         unread: Vec::new(),
         chain: 0,
         versioned: false,
+        scopes: Vec::new(),
     };
     let mut module = Module {
         classes: FxHashMap::default(),
@@ -381,6 +487,7 @@ impl Lowering<'_> {
                 params.push(self.pattern(param));
             }
         }
+        self.scopes.push(scope_of(node));
         let body = &node["body"];
         let body = if node["async"] == true {
             // What it gives is a promise, which nothing here waits for.
@@ -406,6 +513,7 @@ impl Lowering<'_> {
                 _ => 0,
             }
         };
+        self.scopes.pop();
         Arc::new(Function {
             params,
             rest,
@@ -453,7 +561,61 @@ impl Lowering<'_> {
                     )
                 })
                 .collect(),
+            // A name given another value, as a statement of its own.
+            Some("ExpressionStatement")
+                if matches!(
+                    node["expression"]["type"].as_str(),
+                    Some("AssignmentExpression" | "UpdateExpression")
+                ) =>
+            {
+                vec![self.assign(&node["expression"])]
+            }
             Some("ExpressionStatement") => vec![Stmt::Expr(self.expr(&node["expression"]))],
+            Some("ContinueStatement") if node["label"].is_null() => vec![Stmt::Continue],
+            Some("ContinueStatement") => vec![Stmt::Expr(self.no(node, "a continue to a label"))],
+            Some("WhileStatement" | "DoWhileStatement") => {
+                let test = self.expr(&node["test"]);
+                let body = self.branch(&node["body"]);
+                vec![Stmt::Loop(
+                    test,
+                    body,
+                    Vec::new(),
+                    node["type"] == "DoWhileStatement",
+                )]
+            }
+            // `for (init; test; update)`: what `init` declares is the loop's own.
+            Some("ForStatement") => {
+                let mut block = if node["init"].is_null() {
+                    Vec::new()
+                } else if node["init"]["type"] == "VariableDeclaration" {
+                    self.stmt(&node["init"])
+                } else if matches!(
+                    node["init"]["type"].as_str(),
+                    Some("AssignmentExpression" | "UpdateExpression")
+                ) {
+                    vec![self.assign(&node["init"])]
+                } else {
+                    vec![Stmt::Expr(self.expr(&node["init"]))]
+                };
+                let test = if node["test"].is_null() {
+                    Expr::Lit(Value::Bool(true))
+                } else {
+                    self.expr(&node["test"])
+                };
+                let step = if node["update"].is_null() {
+                    Vec::new()
+                } else if matches!(
+                    node["update"]["type"].as_str(),
+                    Some("AssignmentExpression" | "UpdateExpression")
+                ) {
+                    vec![self.assign(&node["update"])]
+                } else {
+                    vec![Stmt::Expr(self.expr(&node["update"]))]
+                };
+                let body = self.branch(&node["body"]);
+                block.push(Stmt::Loop(test, body, step, false));
+                vec![Stmt::If(Expr::Lit(Value::Bool(true)), block, Vec::new())]
+            }
             Some("ReturnStatement") => {
                 let argument = &node["argument"];
                 vec![Stmt::Return(if argument.is_null() {
@@ -525,6 +687,65 @@ impl Lowering<'_> {
         }
     }
 
+    /// `name = value`, `name += value`, `name++`: a name of this function given another
+    /// value. Only a name the function declares itself, that no function inside it reads.
+    fn assign(&mut self, node: &Json) -> Stmt {
+        let update = node["type"] == "UpdateExpression";
+        let target = if update { &node["argument"] } else { &node["left"] };
+        let Some(name) = target["name"].as_str().filter(|_| target["type"] == "Identifier") else {
+            return Stmt::Expr(self.no(
+                node,
+                "a field or a place given another value: make another object or list",
+            ));
+        };
+        let allowed = match self.scopes.last() {
+            Some(scope) if !scope.declared.contains(name) => {
+                Err("a name given another value that the function around it does not declare")
+            }
+            Some(scope) if scope.shared.contains(name) => {
+                Err("a name given another value that a function inside reads")
+            }
+            Some(_) => Ok(()),
+            None => Err("a name given another value outside a function"),
+        };
+        if let Err(why) = allowed {
+            return Stmt::Expr(self.no(node, why));
+        }
+        let sym = self.names.of(name);
+        let held = || Box::new(Expr::Var(sym, 0));
+        let operator = node["operator"].as_str().unwrap_or("");
+        if update {
+            // `n++` and `n--`: the number it is, and one more or less.
+            let number = Box::new(Expr::Neg(Box::new(Expr::Neg(held()))));
+            let by = if operator == "++" {
+                Binary::Add
+            } else {
+                Binary::Sub
+            };
+            return Stmt::Assign(
+                sym,
+                Expr::Binary(by, number, Box::new(Expr::Lit(Value::Num(1.0)))),
+            );
+        }
+        let right = Box::new(self.expr(&node["right"]));
+        let value = match operator {
+            "=" => *right,
+            "+=" => Expr::Binary(Binary::Add, held(), right),
+            "-=" => Expr::Binary(Binary::Sub, held(), right),
+            "*=" => Expr::Binary(Binary::Mul, held(), right),
+            "/=" => Expr::Binary(Binary::Div, held(), right),
+            "%=" => Expr::Binary(Binary::Rem, held(), right),
+            "??=" => Expr::Coalesce(held(), right),
+            "||=" => Expr::Or(held(), right),
+            "&&=" => Expr::And(held(), right),
+            other => {
+                let what = format!("the operator {other}");
+                return Stmt::Expr(self.no(node, &what));
+            }
+        };
+        Stmt::Assign(sym, value)
+    }
+
     fn branch(&mut self, node: &Json) -> Vec<Stmt> {
         if node["type"] == "BlockStatement" {
             self.block(node)
@@ -533,17 +754,32 @@ impl Lowering<'_> {
         }
     }
 
+    /// The arguments of a call: `...list` among them is each of its items.
     fn list(&mut self, nodes: &Json) -> Vec<Expr> {
         nodes
             .as_array()
             .into_iter()
             .flatten()
-            .map(|node| self.expr(node))
+            .map(|node| {
+                if node["type"] == "SpreadElement" {
+                    Expr::Spread(Box::new(self.expr(&node["argument"])))
+                } else {
+                    self.expr(node)
+                }
+            })
             .collect()
     }
 
     fn expr(&mut self, node: &Json) -> Expr {
         let form = node["type"].as_str().unwrap_or("?");
+        // A name is given another value by a statement of its own: one inside an expression
+        // gives its value too, and in an order the engine does not follow.
+        if matches!(form, "AssignmentExpression" | "UpdateExpression") {
+            return self.no(
+                node,
+                "a name given another value inside an expression: write it as a statement of its own",
+            );
+        }
         if !crate::support::runs_form("syntax", form) {
             let what = format!("an expression the engine does not run: {form}");
             return self.no(node, &what);

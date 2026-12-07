@@ -187,7 +187,13 @@ impl Reading<'_> {
                         self.block(body);
                     }
                 }
-                Stmt::Break => {}
+                Stmt::Break | Stmt::Continue => {}
+                Stmt::Assign(_, expr) => self.expr(expr),
+                Stmt::Loop(test, body, step, _) => {
+                    self.expr(test);
+                    self.block(body);
+                    self.block(step);
+                }
             }
         }
         self.scope.truncate(depth);
@@ -287,7 +293,9 @@ impl Reading<'_> {
                 self.expr(left);
                 self.expr(right);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => self.expr(inner),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+                self.expr(inner)
+            }
             Expr::Template(_, values) => {
                 for value in values {
                     self.expr(value);
@@ -442,7 +450,13 @@ impl Through {
                         self.block(body);
                     }
                 }
-                Stmt::Break => {}
+                Stmt::Break | Stmt::Continue => {}
+                Stmt::Assign(_, expr) => self.expr(expr),
+                Stmt::Loop(test, body, step, _) => {
+                    self.expr(test);
+                    self.block(body);
+                    self.block(step);
+                }
             }
         }
     }
@@ -514,7 +528,9 @@ impl Through {
                 self.expr(left);
                 self.expr(right);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => self.expr(inner),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+                self.expr(inner)
+            }
             Expr::Template(_, values) => {
                 for value in values {
                     self.expr(value);

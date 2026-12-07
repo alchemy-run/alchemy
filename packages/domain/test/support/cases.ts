@@ -66,6 +66,27 @@ const debugged = (a) => { debugger; return a; };
 const defaulted = (a, b = a + 1, ...rest) => a + b + rest.length;
 const varred = (a) => { var b = a; return b; };
 const getter = { get v() { return 1; } };
+const band = (n) => { let out = ""; switch (n) { case 1: out = out + "one"; case 2: out += "two"; break; default: out += "many"; case 3: out += "three"; } return out; };
+const summed = (list) => { let sum = 0; for (const item of list) { if (item > 2) continue; sum += item; } return sum; };
+const counted = (most) => { let count = 0; for (let at = 0; at < most; at++) count += at; return count; };
+const stepped = () => { let seen = ""; for (let at = 10; at > 0; at -= 4) { if (at === 6) continue; seen += at; } return seen; };
+const forever = () => { let turns = 0; for (;;) { turns++; if (turns > 3) break; } return turns; };
+const halved = (from) => { let left = from; let steps = 0; while (left > 1) { left = left / 2; steps++; } return steps; };
+const once = (n) => { let turns = 0; do { turns++; } while (turns < n); return turns; };
+const nested = () => { let found = 0; for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) { if (b > a) break; found++; } } return found; };
+const branched = (a) => { let out = "none"; if (a > 1) { out = "big"; } else if (a === 1) { let inner = "one"; out = inner; } return out; };
+const defaulting = (a) => { let b = a; b ??= 5; let c = 0; c ||= 7; let d = 1; d &&= 9; let e = 10; e -= 1; e *= 2; e /= 3; e %= 4; return b + "," + c + "," + d + "," + e; };
+const shadowed = (a) => { let b = a; { let b = 5; b = b + 1; } return b; };
+const early = (list) => { let seen = 0; for (const item of list) { seen++; if (item === 1) return seen; } return -1; };
+const inExpression = (a) => { let b = a; const c = (b = b + 1); return b + c; };
+const postfix = (a) => { let b = a; const c = b++; return b + c; };
+const sharedWithInner = (a) => { let b = a; const read = () => b; b = b + 1; return read(); };
+const givenByInner = (a) => { let b = a; const bump = () => { b = b + 1; }; bump(); return b; };
+const fieldGiven = (a) => { const o = { v: a }; o.v = 2; return o.v; };
+const placeGiven = (a) => { const l = [a]; l[0] = 2; return l[0]; };
+let outer = 1;
+const outerGiven = () => { outer = 2; return outer; };
+const spreading = (a, b, c) => a + b * 10 + (c ?? 0) * 100;
 `;
 
 export const cases: ReadonlyArray<Case> = [
@@ -87,6 +108,10 @@ export const cases: ReadonlyArray<Case> = [
   {
     rows: ["syntax:CallExpression"],
     js: "inc() !== inc() && defaulted(1) === 3 && defaulted(1, 2, 3, 4) === 5",
+  },
+  {
+    rows: ["syntax:CallExpression", "syntax:SpreadElement"],
+    js: "spreading(...s.list) === 213 && spreading(s.one, ...s.none, ...[2]) === 21 && Math.max(...s.list) === 3",
   },
   {
     rows: ["syntax:ChainExpression"],
@@ -130,8 +155,27 @@ export const cases: ReadonlyArray<Case> = [
   { rows: ["syntax:TSSatisfiesExpression"], js: "(s.one satisfies number) === 1" },
   { rows: ["syntax:TSNonNullExpression"], js: "s.one! === 1" },
   { rows: ["syntax:TSTypeAssertion"], js: "(<number>s.one) === 1" },
-  { rows: ["syntax:AssignmentExpression"], js: "assigned(s.one) === 2", refused: true },
-  { rows: ["syntax:UpdateExpression"], js: "updated(s.one) === 2", refused: true },
+  {
+    rows: ["syntax:AssignmentExpression"],
+    js: "assigned(s.one) === 2 && branched(2) + branched(s.one) + branched(s.zero) === 'bigonenone'",
+  },
+  {
+    rows: ["syntax:AssignmentExpression"],
+    js: "defaulting(s.nothing) === '5,7,9,2' && shadowed(s.one) === 1",
+  },
+  {
+    rows: ["syntax:AssignmentExpression", "syntax:SwitchStatement"],
+    js: "band(s.one) + '|' + band(2) + '|' + band(3) + '|' + band(7) === 'onetwo|two|three|manythree'",
+  },
+  { rows: ["syntax:UpdateExpression"], js: "updated(s.one) === 2" },
+  // Another value given where the order it is given in is not followed.
+  { rows: ["syntax:AssignmentExpression"], js: "inExpression(s.one) === 4", refused: true },
+  { rows: ["syntax:UpdateExpression"], js: "postfix(s.one) === 3", refused: true },
+  { rows: ["syntax:AssignmentExpression"], js: "sharedWithInner(s.one) === 2", refused: true },
+  { rows: ["syntax:AssignmentExpression"], js: "givenByInner(s.one) === 2", refused: true },
+  { rows: ["syntax:AssignmentExpression"], js: "fieldGiven(s.one) === 2", refused: true },
+  { rows: ["syntax:AssignmentExpression"], js: "placeGiven(s.one) === 2", refused: true },
+  { rows: ["syntax:AssignmentExpression"], js: "outerGiven() === 2", refused: true },
   { rows: ["syntax:AwaitExpression"], js: "(async () => await 1)() !== undefined", refused: true },
   { rows: ["syntax:SequenceExpression"], js: "(s.zero, s.one) === 1", refused: true },
   { rows: ["syntax:TaggedTemplateExpression"], js: "tag`a` === 'a'", refused: true },
@@ -167,11 +211,31 @@ export const cases: ReadonlyArray<Case> = [
   },
   { rows: ["syntax:VariableDeclaration"], js: "declared(s.one) === 3" },
   { rows: ["syntax:VariableDeclaration"], js: "varred(s.one) === 1", refused: true },
-  { rows: ["syntax:ContinueStatement"], js: "skipping([1, 3]) === 3", refused: true },
-  { rows: ["syntax:ForStatement"], js: "counting(s.two) === 0", refused: true },
+  {
+    rows: ["syntax:ContinueStatement", "syntax:ForOfStatement"],
+    js: "skipping([1, 3]) === 3 && summed([1, 5, 2, 9]) === 3",
+  },
+  {
+    rows: ["syntax:ForStatement"],
+    js: "counting(s.two) === 0 && counted(4) === 6 && counted(s.zero) === 0 && forever() === 4",
+  },
+  {
+    rows: ["syntax:ForStatement", "syntax:ContinueStatement"],
+    js: "stepped() === '102' && nested() === 6",
+  },
+  {
+    rows: ["syntax:ForOfStatement", "syntax:ReturnStatement"],
+    js: "early(s.list) === 2 && early(s.none) === -1",
+  },
   { rows: ["syntax:ForInStatement"], js: "keysOf(s.pair) === 'b'", refused: true },
-  { rows: ["syntax:WhileStatement"], js: "whiling(s.two) === 2", refused: true },
-  { rows: ["syntax:DoWhileStatement"], js: "doing(s.two) === 2", refused: true },
+  {
+    rows: ["syntax:WhileStatement"],
+    js: "whiling(s.two) === 2 && halved(8) === 3 && halved(s.one) === 0",
+  },
+  {
+    rows: ["syntax:DoWhileStatement"],
+    js: "doing(s.two) === 2 && once(s.zero) === 1 && once(3) === 3",
+  },
   { rows: ["syntax:LabeledStatement"], js: "labelled(s.list) === 1", refused: true },
   {
     rows: ["syntax:ThrowStatement", "syntax:TryStatement"],

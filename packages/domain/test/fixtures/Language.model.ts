@@ -209,6 +209,8 @@ export class Page extends Domain.Aggregate("Page", {
     AnArgumentThatIsNotThereTakesItToo: (p) => !p.written || given(1, undefined) === 3,
     TheRestOfTheArguments: (p) => !p.written || given(1, 2, 3, 4) === 5,
     AFunctionKeepsWhatItWasMadeWith: (p) => !p.written || adder(2)(p.one) === 3,
+    // What the engine does not run: it says so, and the rule is not passed.
+    ATextIsText: (p) => !p.written || typeof p.text === "string",
     AFunctionReturnsEarly: (p) =>
       !p.written || early(2) + early(p.one) + early(p.zero) === "bigonesmall",
   },
@@ -261,14 +263,23 @@ export class EditDraft extends Domain.Command("EditDraft", {
   events: [DraftEdited],
 }) {}
 
-/** Its handler counts with a loop the engine does not run: the command is never sent. */
+/** Counts, and gives nothing where counting throws: the engine does not run a `try`. */
+const guarded = (most: number): number => {
+  try {
+    return counted(most);
+  } catch {
+    return 0;
+  }
+};
+
+/** Its handler counts inside a `try`, which the engine does not run: the command is never sent. */
 export class Draft extends Domain.Aggregate("Draft", {
   id: Schema.String,
   state: Schema.Struct({ marks: Schema.Number }),
   initial: { marks: 0 },
   commands: [EditDraft],
   keyOf: (cmd) => cmd.draftId,
-  decide: { EditDraft: () => [new DraftEdited({ marks: counted(4) })] },
+  decide: { EditDraft: () => [new DraftEdited({ marks: guarded(4) })] },
   evolve: { DraftEdited: (_, event) => ({ marks: event.marks }) },
   invariants: { HasFewMarks: (draft) => draft.marks < 6 },
 }) {}

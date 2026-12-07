@@ -107,6 +107,8 @@ pub struct Frame {
     pub name: Sym,
     pub value: Value,
     pub parent: Env,
+    /// How many names are in scope with this one.
+    depth: u32,
 }
 
 impl Env {
@@ -115,7 +117,44 @@ impl Env {
             name,
             value,
             parent: self.clone(),
+            depth: self.depth() + 1,
         })))
+    }
+    /// How many names are in scope.
+    pub fn depth(&self) -> u32 {
+        self.0.as_ref().map_or(0, |frame| frame.depth)
+    }
+    /// The scope as it is once a block ends: what the block declared is gone, and what it
+    /// gave another value to keeps it.
+    pub fn cut(&self, depth: u32) -> Env {
+        let mut at = self;
+        while at.depth() > depth {
+            match &at.0 {
+                Some(frame) => at = &frame.parent,
+                None => break,
+            }
+        }
+        at.clone()
+    }
+    /// The scope with a name given another value: the nearest of that name, wherever it
+    /// was declared. Nothing where no such name is in scope.
+    pub fn assign(&self, name: Sym, value: Value) -> Option<Env> {
+        let frame = self.0.as_ref()?;
+        if frame.name == name {
+            return Some(Env(Some(Arc::new(Frame {
+                name,
+                value,
+                parent: frame.parent.clone(),
+                depth: frame.depth,
+            }))));
+        }
+        let parent = frame.parent.assign(name, value)?;
+        Some(Env(Some(Arc::new(Frame {
+            name: frame.name,
+            value: frame.value.clone(),
+            parent,
+            depth: frame.depth,
+        }))))
     }
     pub fn get(&self, name: Sym) -> Option<&Value> {
         let mut at = &self.0;
@@ -303,6 +342,12 @@ pub enum Stmt {
     /// `for (const item of list)`: the body, once for each.
     Each(Pattern, Expr, Vec<Stmt>),
     Break,
+    /// `name = value`, as a statement: a name the function declares is given another value.
+    Assign(Sym, Expr),
+    /// `while`, `do while` and `for (;;)`: the test, the body, what is run after each turn,
+    /// and whether the body runs once before the test.
+    Loop(Expr, Vec<Stmt>, Vec<Stmt>, bool),
+    Continue,
 }
 
 pub enum Expr {
@@ -320,6 +365,8 @@ pub enum Expr {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Coalesce(Box<Expr>, Box<Expr>),
+    /// `...list`, among the arguments of a call.
+    Spread(Box<Expr>),
     Not(Box<Expr>),
     Neg(Box<Expr>),
     /// `yield* effect`: run it, and go on with what it gives.

@@ -42,24 +42,9 @@ const definitionOf = (aggregate: unknown): Definition =>
  * What the engine does not run yet, by what stops it. Each is reported, and none is passed:
  * a rule that leaves this list is one the engine now runs, and has to agree on.
  */
-const notRun = {
-  // `x = y`, `x += y` and `x++`: a name given another value.
-  "an expression the engine does not run: AssignmentExpression": [
-    "Page.ASwitchRunsOnThroughTheNextCase",
-    "Page.ASwitchStopsAtABreak",
-    "Page.ASwitchFallsBackToDefaultAndRunsOn",
-    "Page.ASwitchMatchesAfterDefault",
-    "Page.ALoopStopsAtABreak",
-    "Blot.ASwitchStopsAtEachCase",
-    "Blot.ADefaultRunsLast",
-    "Blot.ALoopRunsToItsEnd",
-  ],
-  "a statement the engine does not run: ContinueStatement": ["Page.ALoopSkipsAtAContinue"],
-  "a statement the engine does not run: ForStatement": ["Page.ALoopCountsUp"],
-  "a statement the engine does not run: WhileStatement": ["Page.ALoopRunsWhileItHolds"],
-  // `f(...list)`.
-  "an expression the engine does not run: SpreadElement": ["Page.TheMostOfAList"],
-} as const;
+const notRun: Record<string, ReadonlyArray<string>> = {
+  "the operator typeof": ["Page.ATextIsText"],
+};
 
 it.effect(
   "the language is what JavaScript makes of it, and what the engine does not run it says",
@@ -81,7 +66,7 @@ it.effect(
         expect(rule(written), name).toBe(false);
       }
 
-      const skipped = Object.values(notRun).flat() as ReadonlyArray<string>;
+      const skipped = Object.values(notRun).flat();
       for (const proofs of [false, true]) {
         const report = yield* Native.check(Language, { source, apis: [LanguageApi], proofs });
         const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
@@ -120,10 +105,10 @@ it.effect(
       const verified = yield* Verify.report(Language, { source, apis: [LanguageApi] });
       expect(Verify.verified(verified)).toBe(false);
       expect(verified.undone).toContain(
-        "Page.ALoopCountsUp was not looked at: the engine does not run it, and says why above",
+        "Page.ATextIsText was not looked at: the engine does not run it, and says why above",
       );
       expect(Verify.render(verified)).toContain(
-        "Page.ALoopCountsUp is a rule the engine does not run: Language.model.ts:",
+        "Page.ATextIsText is a rule the engine does not run: Language.model.ts:",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
@@ -140,14 +125,14 @@ it.effect(
         draft.decide.EditDraft!(draft.initial, new EditDraft({ draftId: "d" }))[0],
       );
       expect(draft.invariants.HasFewMarks!(edited)).toBe(false);
-      // The engine does not run the loop that counts them, so the command is never sent and
-      // the rule is never broken. It says so, and the verification fails on it.
+      // The engine does not run the `try` they are counted in, so the command is never sent
+      // and the rule is never broken. It says so, and the verification fails on it.
       const report = yield* Verify.report(Drafts, { source, apis: [DraftsApi] });
       expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
         ["Draft.HasFewMarks", "checked"],
       ]);
       expect(report.unread).toHaveLength(1);
-      expect(report.unread[0]).toContain("a statement the engine does not run: ForStatement");
+      expect(report.unread[0]).toContain("a statement the engine does not run: TryStatement");
       expect(Verify.verified(report)).toBe(false);
       expect(report.undone).toEqual([`not run: ${report.unread[0]}`]);
       const failed = yield* Effect.flip(Verify.model(Drafts, { source, apis: [DraftsApi] }));

@@ -32,8 +32,12 @@ pub type Res<T> = Result<T, Stop>;
 enum Flow {
     Next,
     Break,
+    Continue,
     Return(Value),
 }
+
+/// The most turns a loop is run for: past it, the loop is said not to have been run.
+const TURNS: u32 = 1_000_000;
 
 /// What running an effect asks of an engine.
 pub trait Host {
@@ -363,7 +367,7 @@ impl Program {
     ) -> Res<Option<Value>> {
         match self.flow(statements, env, host)? {
             Flow::Return(value) => Ok(Some(value)),
-            Flow::Next | Flow::Break => Ok(None),
+            Flow::Next | Flow::Break | Flow::Continue => Ok(None),
         }
     }
 
@@ -384,14 +388,62 @@ impl Program {
                     }));
                 }
                 Stmt::Break => return Ok(Flow::Break),
+                Stmt::Continue => return Ok(Flow::Continue),
+                // A name is given another value where it was declared: a block that ends
+                // keeps what it gave the names outside it.
+                Stmt::Assign(name, expr) => {
+                    let value = self.eval(expr, env, host)?;
+                    match env.assign(*name, value) {
+                        Some(next) => *env = next,
+                        None => {
+                            return unread(
+                                0,
+                                format!(
+                                    "{} given another value, which no function here declares",
+                                    self.names.text(*name)
+                                ),
+                            )
+                        }
+                    }
+                }
+                Stmt::Loop(test, body, step, first) => {
+                    let depth = env.depth();
+                    let mut first = *first;
+                    let mut turns = 0u32;
+                    loop {
+                        if !first && !self.eval(test, env, host)?.truthy() {
+                            break;
+                        }
+                        first = false;
+                        let mut inner = env.clone();
+                        let flow = self.flow(body, &mut inner, host);
+                        *env = inner.cut(depth);
+                        match flow? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            returned => return Ok(returned),
+                        }
+                        let mut inner = env.clone();
+                        let flow = self.flow(step, &mut inner, host);
+                        *env = inner.cut(depth);
+                        flow?;
+                        turns += 1;
+                        if turns > TURNS {
+                            return unread(0, "a loop that goes on past a million turns");
+                        }
+                    }
+                }
                 Stmt::Each(pattern, list, body) => {
                     let Value::Arr(items) = self.eval(list, env, host)? else {
                         return unread(0, "a loop over something that is no list");
                     };
+                    let depth = env.depth();
                     for item in items.iter() {
                         let mut inner = self.bind(pattern, item.clone(), env.clone())?;
-                        match self.flow(body, &mut inner, host)? {
-                            Flow::Next => {}
+                        let flow = self.flow(body, &mut inner, host);
+                        *env = inner.cut(depth);
+                        match flow? {
+                            Flow::Next | Flow::Continue => {}
                             Flow::Break => break,
                             returned => return Ok(returned),
                         }
@@ -403,8 +455,11 @@ impl Program {
                     } else {
                         otherwise
                     };
+                    let depth = env.depth();
                     let mut inner = env.clone();
-                    match self.flow(branch, &mut inner, host)? {
+                    let flow = self.flow(branch, &mut inner, host);
+                    *env = inner.cut(depth);
+                    match flow? {
                         Flow::Next => {}
                         other => return Ok(other),
                     }
@@ -428,9 +483,12 @@ impl Program {
                     }
                     let from = from.or_else(|| cases.iter().position(|(test, _)| test.is_none()));
                     if let Some(from) = from {
+                        let depth = env.depth();
                         let mut inner = env.clone();
                         for (_, body) in &cases[from..] {
-                            match self.flow(body, &mut inner, host)? {
+                            let flow = self.flow(body, &mut inner, host);
+                            *env = inner.cut(depth);
+                            match flow? {
                                 Flow::Next => {}
                                 Flow::Break => break,
                                 returned => return Ok(returned),
@@ -1691,7 +1749,14 @@ impl Program {
                 let callee = self.eval(callee, env, host)?;
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
-                    values.push(self.eval(arg, env, host)?);
+                    match arg {
+                        // `f(...list)`: each item is an argument.
+                        Expr::Spread(list) => match self.eval(list, env, host)? {
+                            Value::Arr(items) => values.extend(items.iter().cloned()),
+                            _ => return unread(*line, "arguments spread out of something that is no list"),
+                        },
+                        arg => values.push(self.eval(arg, env, host)?),
+                    }
                 }
                 self.call(&callee, values, *line, host)
             }
@@ -1762,6 +1827,7 @@ impl Program {
                 self.perform(&effect, 0, host)
             }
             Expr::Unread(line, what) => unread(*line, what.to_string()),
+            Expr::Spread(_) => unread(0, "... where nothing is spread into"),
             Expr::Template(texts, values) => {
                 let mut out = String::new();
                 for (at, text) in texts.iter().enumerate() {

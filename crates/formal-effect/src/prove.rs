@@ -1743,6 +1743,9 @@ impl<'m> Run<'m> {
                     }
                 }
                 Stmt::Break => return Ok(Flow::Break),
+                // A name given another value, and a loop with no list to end it, are run and
+                // not followed.
+                Stmt::Assign(..) | Stmt::Loop(..) | Stmt::Continue => return Err(No::Unproved),
             }
         }
         Ok(Flow::Next)
@@ -1942,6 +1945,8 @@ impl<'m> Run<'m> {
                 let effect = self.expr(inner, scope)?;
                 self.perform(effect)
             }
+            // The arguments a list is spread into are run, not followed.
+            Expr::Spread(_) => Err(No::Unproved),
             Expr::Unread(..) => Err(No::Unproved),
         }
     }
@@ -2622,7 +2627,13 @@ fn free(function: &Function) -> Vec<Sym> {
                         self.block(body);
                         self.bound.truncate(depth);
                     }
-                    Stmt::Break => {}
+                    Stmt::Break | Stmt::Continue => {}
+                    Stmt::Assign(_, expr) => self.expr(expr),
+                    Stmt::Loop(test, body, step, _) => {
+                        self.expr(test);
+                        self.block(body);
+                        self.block(step);
+                    }
                 }
             }
             self.bound.truncate(depth);
@@ -2682,7 +2693,9 @@ fn free(function: &Function) -> Vec<Sym> {
                     self.expr(left);
                     self.expr(right);
                 }
-                Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => self.expr(inner),
+                Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+                    self.expr(inner)
+                }
                 Expr::Template(_, values) => {
                     for value in values {
                         self.expr(value);
@@ -6254,7 +6267,9 @@ pub(crate) fn mentions(expr: &Expr, name: Sym) -> bool {
                     })
             }
             Stmt::Each(_, list, body) => mentions(list, name) || block(body, name),
-            Stmt::Break => false,
+            Stmt::Break | Stmt::Continue => false,
+            Stmt::Assign(_, expr) => mentions(expr, name),
+            Stmt::Loop(test, body, step, _) => mentions(test, name) || block(body, name) || block(step, name),
         })
     }
     match expr {
@@ -6282,7 +6297,9 @@ pub(crate) fn mentions(expr: &Expr, name: Sym) -> bool {
         | Expr::And(left, right)
         | Expr::Or(left, right)
         | Expr::Coalesce(left, right) => mentions(left, name) || mentions(right, name),
-        Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => mentions(inner, name),
+        Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+            mentions(inner, name)
+        }
         Expr::Template(_, values) => values.iter().any(|value| mentions(value, name)),
     }
 }
@@ -9009,7 +9026,11 @@ pub fn lists_read(rule: &Value) -> Option<Vec<Sym>> {
                     })
             }
             Stmt::Each(_, list, body) => read(list, model, out) && block(body, model, out),
-            Stmt::Break => true,
+            Stmt::Break | Stmt::Continue => true,
+            Stmt::Assign(_, expr) => read(expr, model, out),
+            Stmt::Loop(test, body, step, _) => {
+                read(test, model, out) && block(body, model, out) && block(step, model, out)
+            }
         })
     }
     fn read(expr: &Expr, model: Sym, out: &mut Vec<Sym>) -> bool {
@@ -9049,7 +9070,9 @@ pub fn lists_read(rule: &Value) -> Option<Vec<Sym>> {
             | Expr::And(left, right)
             | Expr::Or(left, right)
             | Expr::Coalesce(left, right) => read(left, model, out) && read(right, model, out),
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => read(inner, model, out),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+                read(inner, model, out)
+            }
             Expr::Template(_, values) => values.iter().all(|value| read(value, model, out)),
         }
     }
@@ -9337,7 +9360,13 @@ fn signalled(model: &Model) -> Vec<Arc<str>> {
                     given(list, names, out);
                     block(body, names, out);
                 }
-                Stmt::Break => {}
+                Stmt::Break | Stmt::Continue => {}
+                Stmt::Assign(_, expr) => given(expr, names, out),
+                Stmt::Loop(test, body, step, _) => {
+                    given(test, names, out);
+                    block(body, names, out);
+                    block(step, names, out);
+                }
             }
         }
     }
@@ -9385,7 +9414,9 @@ fn signalled(model: &Model) -> Vec<Arc<str>> {
                 given(left, names, out);
                 given(right, names, out);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) => given(inner, names, out),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+                given(inner, names, out)
+            }
             Expr::Template(_, values) => values.iter().for_each(|value| given(value, names, out)),
         }
     }

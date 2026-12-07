@@ -169,10 +169,10 @@ it.effect(
       expect(rules.NoPurseHoldsTwo!.trace).toEqual([
         'OpenPurse {"_tag":"OpenPurse","amount":2,"id":"a"}',
       ]);
-      // A rule that counts with `++` is not run, and the report says so: it is not passed off as kept.
+      // A rule that counts inside a `try` is not run, and the report says so: it is not passed off as kept.
       expect(rules.CountedWithALoop).toMatchObject({ standing: "skipped" });
       expect(report.unread).toEqual([
-        "CountedWithALoop is a rule the engine does not run: Split.model.ts:16: an expression the engine does not run: UpdateExpression",
+        "CountedWithALoop is a rule the engine does not run: Split.model.ts:15: a statement the engine does not run: TryStatement",
       ]);
     }),
   60_000,
