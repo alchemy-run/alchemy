@@ -112,9 +112,12 @@ export const Uploads = Cloudflare.R2.Bucket("Uploads", {
 ## Adopt a Bucket
 
 A Bucket made outside Alchemy is [adopted](/cli/adopting-resources) by
-declaring its name. The deploy that adopts it sets its custom domains,
-CORS rules, lifecycle rules and `r2.dev` access from the declaration, and
-removes any you leave out, so declare the ones it has.
+declaring its name. The deploy that adopts it sets its CORS rules,
+lifecycle rules and `r2.dev` access from the declaration and removes any
+you leave out, so declare the ones it has. Custom domains you declare are
+attached; ones the Bucket already has stay attached until you declare and
+then remove them. Lock rules and Local Uploads are left alone until you
+declare `locks` or `localUploads`.
 
 ## Delete a Bucket
 

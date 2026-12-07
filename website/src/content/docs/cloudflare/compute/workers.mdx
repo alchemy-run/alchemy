@@ -717,7 +717,7 @@ to the declaration, so declare what the live Worker has:
   (`crons`, `domain`). Once declared, the list is the whole list: a cron
   or hostname the live Worker has and the list doesn't is removed.
 
-Two things differ from the Worker Wrangler deployed.
+Three things differ from the Worker Wrangler deployed.
 
 **Its runtime flags.** A Worker Alchemy bundles gets
 `new_module_registry` unless `legacy_module_registry` is set. A Worker
@@ -753,7 +753,7 @@ Wrangler's `remote: true` does.
 
 **Its build.** Alchemy bundles `main` with rolldown, minified, and
 uploads the source maps with it, so an exception's stack trace in a tail
-points at your source files (measured), as Wrangler's
+points at your source files, as Wrangler's
 `upload_source_maps` does; Cloudflare applies the same maps in Workers
 Logs. To turn compression off, keeping
 the dead-code removal that strips deploy-time branches:
