@@ -16,6 +16,7 @@ import * as Alchemist from "alchemy/Alchemist";
 import * as Output from "alchemy/Output";
 import { StateStoreError, type ResourceState, type StateService } from "alchemy/State";
 import { SEALED_PREFIX } from "alchemy/State/StateEncryption";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -537,25 +538,28 @@ test.provider(
           expect(yield* formatRecord(storage.tableName)).toBeUndefined();
 
           yield* state.setOutput({ stack: STACK, stage, value: { url: "u" } });
-          expect(yield* formatRecord(storage.tableName)).toBe("1");
+          expect(yield* formatRecord(storage.tableName)).toBe(String(STATE_STORE_FORMAT));
         }),
       );
 
       // A store a later version wrote is refused before anything is read.
+      const newer = STATE_STORE_FORMAT + 1;
       yield* dynamodb.putItem({
         TableName: storage.tableName,
-        Item: { PK: { S: "STORE" }, SK: { S: "FORMAT" }, format: { N: "2" } },
+        Item: { PK: { S: "STORE" }, SK: { S: "FORMAT" }, format: { N: String(newer) } },
       });
       yield* Effect.scoped(
         Effect.gen(function* () {
           const state = yield* makeStore(storage);
           const error = yield* state.getOutput({ stack: STACK, stage }).pipe(Effect.flip);
-          expect(error.message).toContain("format 2, newer than this version of alchemy's");
+          expect(error.message).toContain(`format ${newer}, newer than this version of alchemy's`);
           const refused = yield* state
             .setOutput({ stack: STACK, stage, value: { url: "v" } })
             .pipe(Effect.flip);
-          expect(refused.message).toContain("format 2, newer than this version of alchemy's");
-          expect(yield* formatRecord(storage.tableName)).toBe("2");
+          expect(refused.message).toContain(
+            `format ${newer}, newer than this version of alchemy's`,
+          );
+          expect(yield* formatRecord(storage.tableName)).toBe(String(newer));
         }),
       );
 
