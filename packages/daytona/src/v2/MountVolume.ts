@@ -42,7 +42,11 @@ const isSandboxHost = (value: unknown): value is Sandbox =>
  * Inside a `DaytonaV2.Sandbox` program, attaches the volume mount directly to
  * that sandbox. Inside any other host (Worker, Lambda, container), resolves
  * the volume ID and returns a {@link VolumeMount} entry for
- * `CreateSandbox.create({ mounts })`.
+ * `CreateSandbox.create({ mounts })`. It holds no credential and mints no key.
+ *
+ * Daytona fixes a sandbox's mounts when it is created, so adding or removing
+ * a mount on a sandbox program replaces the sandbox. A sandbox with a volume
+ * mounted can't be paused or snapshotted.
  *
  * ### Mounting a Volume in a Sandbox Program
  * **Example:** Serve files from a persistent volume
@@ -63,15 +67,38 @@ const isSandboxHost = (value: unknown): value is Sandbox =>
  * ```
  *
  * ### Mounting a Volume in Runtime-Created Sandboxes
- * **Example:** Attach a shared cache to every sandbox created at runtime
+ * **Example:** A Worker that attaches a shared cache to every sandbox it creates
  * ```typescript
- * const init = Effect.gen(function* () {
- *   const sandboxes = yield* DaytonaV2.CreateSandbox();
- *   const cache = yield* DaytonaV2.MountVolume(Cache, { path: "/cache" });
- *   return { sandboxes, cache };
- * }).pipe(
- *   Effect.provide(Layer.mergeAll(DaytonaV2.CreateSandboxHttp, DaytonaV2.MountVolumeLive)),
- * );
+ * export const Cache = DaytonaV2.Volume("Cache", { sizeGib: 20 });
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: resolves the volume ID at deploy
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox();
+ *     const cache = yield* DaytonaV2.MountVolume(Cache, { path: "/cache" });
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const box = yield* sandboxes.create({ mounts: [cache] });
+ *         return yield* HttpServerResponse.json({ sandboxId: box.sandboxId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(
+ *     Effect.provide(Layer.mergeAll(DaytonaV2.CreateSandboxHttp, DaytonaV2.MountVolumeLive)),
+ *   ),
+ * ) {}
+ * ```
+ *
+ * **Example:** Mount a subdirectory read-only from a bucket volume
+ * ```typescript
+ * // init: `readOnly` applies to bucket volumes only
+ * const models = yield* DaytonaV2.MountVolume(Models, {
+ *   path: "/models",
+ *   subpath: "llama",
+ *   readOnly: true,
+ * });
  * ```
  *
  * @binding

@@ -117,7 +117,7 @@ yield* sandbox.waitUntilReady({ command: "test -f /tmp/ready" }); // a command t
 | Restart | `sandbox.restartSandbox()` | Memory and processes are lost. |
 | Delete | `sandboxes.delete(sandboxId)` | Succeeds if the sandbox is already gone. |
 
-v2 has no archive operation, so there is no `autoArchive`. To keep a sandbox cheaply, stop it (disk kept) or pause it (memory kept).
+v2 has no archive operation, so there is no `autoArchive`. To keep a sandbox cheaply, stop it (disk kept) or pause it (memory kept). Prefer stop: it wakes in 0.6–0.85 s, a paused sandbox in ~2.5 s (see [fast starts](#images-snapshots-and-fast-starts)).
 
 ## Images, snapshots and fast starts
 
@@ -137,6 +137,8 @@ Time from the request until the sandbox runs commands, as the `Lifecycle` suite 
 | Restore a memory snapshot | ~2.7 s |
 
 Daytona's `status` and `started_at` fields can lag a second or two behind the sandbox: a sandbox that already runs commands may still read `pending` or `assigned`. The bindings return at the first `running`.
+
+A stopped sandbox wakes fastest: starting it takes 0.6–0.85 s, against ~2.5 s to resume a paused one. So stop idle sandboxes (`onIdleTimeout: "stop"`, `onTimeout: "stop"`) unless their memory and running processes must survive; pause only those.
 
 A resumed or restored sandbox comes back with its processes running, so it can serve sooner than a cold boot whose server still has to start.
 

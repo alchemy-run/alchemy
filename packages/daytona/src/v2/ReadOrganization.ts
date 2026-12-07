@@ -1,60 +1,14 @@
 import * as audit from "@distilled.cloud/daytona/v2/audit";
 import * as billing from "@distilled.cloud/daytona/v2/billing";
-import type { Credentials } from "@distilled.cloud/daytona/v2/Credentials";
 import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as regions from "@distilled.cloud/daytona/v2/regions";
 import * as roles from "@distilled.cloud/daytona/v2/roles";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import { fromRuntimeConfig } from "./Credentials.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
 import { pick, scopeModule, type OrganizationFixed, type ScopedModule } from "./internal/Scoped.ts";
-import { OrgApiKey } from "./OrgApiKey.ts";
-
-/**
- * Organization-scoped runtime access, backed by a least-privilege
- * {@link OrgApiKey}.
- */
-interface DaytonaV2OrgAccess {
-  readonly authorize: <A, E, R>(
-    effect: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, Exclude<R, Credentials | HttpClient.HttpClient> | RuntimeContext>;
-  readonly orgId: Effect.Effect<string, never, RuntimeContext>;
-}
-
-/**
- * Resolve once when an org-scoped binding's layer is built: mints (at deploy)
- * and reads back (at runtime) a least-privilege {@link OrgApiKey}.
- */
-const makeOrgAccess = Effect.gen(function* () {
-  const Key = yield* OrgApiKey;
-  return Effect.fn(function* (purpose: string, permissions: string[]) {
-    const host = yield* Binding.Host;
-    const key = yield* Key(`${host?.LogicalId ?? ""}${purpose}OrgApiKey`, { permissions });
-    const token = yield* key.token;
-    const apiBaseUrl = yield* key.apiBaseUrl;
-    const orgId = yield* key.orgId;
-
-    const authorize = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.gen(function* () {
-        const base = yield* apiBaseUrl;
-        const creds = fromRuntimeConfig({
-          token: yield* token,
-          apiBaseUrl: base,
-          toolboxBaseUrl: `${base.replace(/\/+$/, "")}/toolbox`,
-        });
-        return yield* effect.pipe(Effect.provide(Layer.mergeAll(creds, FetchHttpClient.layer)));
-      });
-
-    return {
-      authorize,
-      orgId,
-    } satisfies DaytonaV2OrgAccess;
-  });
-});
 
 // Strictly limited to read-only endpoints that accept `org_key` authentication
 // in Daytona v2's OpenAPI specification.
@@ -91,17 +45,43 @@ export interface ReadOrganizationClient
  * (audit logs & action vocabulary, region billing multipliers, private
  * regions, runners, roles, and permissions) from any runtime host.
  *
- * Mints a least-privilege {@link OrgApiKey} with `read:audit`, `read:billing`,
- * `read:regions`, and `read:runners`. For project-key reads (`catalog`,
+ * Mints an {@link OrgApiKey} for the host with `read:audit`,
+ * `read:billing`, `read:regions`, and `read:runners`, bound into the host's
+ * env as `Redacted`. Daytona v2 signs no workload identity a host could
+ * federate with, so a key is the only way in. For project-key reads (`catalog`,
  * public `listRegions`, `getOrgLimits`, sandbox usage & budgets), use
  * {@link ReadUsage}.
  *
+ * Minting the organization key needs a signed-in Daytona v2 session at
+ * deploy.
+ *
  * ### Reading Audit Logs and Private Regions
- * **Example:** Query recent organization audit events from a Worker
+ * **Example:** A Worker that returns recent organization audit events
  * ```typescript
- * const org = yield* DaytonaV2.ReadOrganization();
- * const logs = yield* org.listAuditLogs({ limit: 20 });
- * const regions = yield* org.listOrganizationRegions();
+ * export default class Audit extends Cloudflare.Worker<Audit>()(
+ *   "Audit",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: mints the host's organization API key at deploy
+ *     const org = yield* DaytonaV2.ReadOrganization();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const logs = yield* org.listAuditLogs({ limit: 20 });
+ *         const regions = yield* org.listOrganizationRegions();
+ *         return yield* HttpServerResponse.json({ logs, regions });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(DaytonaV2.ReadOrganizationHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Roles and Permissions
+ * **Example:** List the organization's roles
+ * ```typescript
+ * // runtime
+ * const { roles } = yield* org.listRoles({});
+ * const permissions = yield* org.listPermissions({});
  * ```
  *
  * @binding
@@ -119,15 +99,13 @@ export const ReadOrganization = Binding.Service<ReadOrganization>("DaytonaV2.Rea
 export const ReadOrganizationHttp = Layer.effect(
   ReadOrganization,
   Effect.gen(function* () {
-    const access = yield* makeOrgAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* () {
-      const { authorize, orgId } = yield* access("ReadOrg", [
-        "read:audit",
-        "read:billing",
-        "read:regions",
-        "read:runners",
-      ]);
-      const fixed = Effect.map(orgId, (org_id) => ({ org_id }));
+      const key = yield* bind`ReadOrg`({
+        orgPermissions: ["read:audit", "read:billing", "read:regions", "read:runners"],
+      });
+      const authorize = withCredentials(key);
+      const fixed = Effect.map(key.orgId, (org_id) => ({ org_id }));
       return {
         ...scopeModule<OrgAuditOps, OrganizationFixed>(
           pick(organizations, ORG_AUDIT_OPS),
@@ -146,7 +124,7 @@ export const ReadOrganizationHttp = Layer.effect(
         ),
         ...scopeModule<RoleReadOps, never>(pick(roles, ROLE_READ_OPS), {}, authorize),
         ...scopeModule<typeof audit, never>(audit, {}, authorize),
-        orgId,
+        orgId: key.orgId,
       } satisfies ReadOrganizationClient;
     });
   }),

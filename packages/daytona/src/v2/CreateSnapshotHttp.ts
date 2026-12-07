@@ -8,7 +8,7 @@ import {
   type CreateSnapshotOptions,
 } from "./CreateSnapshot.ts";
 import { NameOutsidePrefix } from "./CreateVolume.ts";
-import { makeProjectAccess } from "./DaytonaBindings.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
 import {
   deleteSnapshotById,
   getSnapshot,
@@ -16,19 +16,24 @@ import {
   waitForSnapshot,
 } from "./internal/Snapshots.ts";
 
-/** {@link CreateSnapshot} over Daytona v2's HTTP API; works on any host. */
+/**
+ * {@link CreateSnapshot} over Daytona v2's HTTP API; works on any host.
+ *
+ * Binds a key with `read:snapshots`, `write:snapshots`, `delete:snapshots`,
+ * and `write:sandboxes` (capturing a snapshot acts on its source sandbox).
+ * Daytona v2 keys hold project permissions only, so the key reaches every
+ * snapshot in the project; `prefix` narrows the client, not the key.
+ */
 export const CreateSnapshotHttp = Layer.effect(
   CreateSnapshot,
   Effect.gen(function* () {
-    const access = yield* makeProjectAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* (options?: CreateSnapshotOptions) {
       const prefix = options?.prefix;
-      const { authorize } = yield* access("Snapshots", [
-        "read:snapshots",
-        "write:snapshots",
-        "delete:snapshots",
-        "write:sandboxes",
-      ]);
+      const key = yield* bind`Snapshots`({
+        permissions: ["read:snapshots", "write:snapshots", "delete:snapshots", "write:sandboxes"],
+      });
+      const authorize = withCredentials(key);
 
       const checkPrefix = (name: string) =>
         prefix !== undefined && !name.startsWith(prefix)

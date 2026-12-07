@@ -66,7 +66,27 @@ export interface RegistryLookup {
 /**
  * Private container registry credentials in a Daytona v2 project, keyed by
  * `host`. Daytona matches the image's registry host automatically when
- * pulling private images into {@link Image} or {@link Sandbox}.
+ * pulling private images into {@link Image} or {@link Sandbox}, so nothing
+ * references the registry directly; declare it before the images that pull
+ * from it.
+ *
+ * :::caution
+ * A project holds one set of credentials per host, and changing `host`
+ * replaces them. Docker Hub aliases (`docker.io`, `registry-1.docker.io`,
+ * `registry.hub.docker.com`) are the same host, `index.docker.io`.
+ * `username`, `password`, `kind` and `description` update in place; the
+ * password is written on every deploy, since Daytona never returns it.
+ * :::
+ *
+ * ### Docker Hub
+ * **Example:** Pull private Docker Hub images with an access token
+ * ```typescript
+ * export const DockerHub = DaytonaV2.Registry("DockerHub", {
+ *   host: "docker.io",
+ *   username: "acme",
+ *   password: Config.Redacted("DOCKERHUB_TOKEN"),
+ * });
+ * ```
  *
  * ### GitHub Container Registry
  * **Example:** Authenticate to GHCR with a personal access token
@@ -79,7 +99,7 @@ export interface RegistryLookup {
  * });
  * ```
  *
- * ### Amazon ECR via IAM Role
+ * ### Amazon ECR
  * **Example:** Let Daytona assume an IAM role without storing static keys
  * ```typescript
  * export const Ecr = DaytonaV2.Registry("Ecr", {
@@ -87,6 +107,32 @@ export interface RegistryLookup {
  *   kind: "ecr_role",
  *   username: "arn:aws:iam::123456789012:role/daytona-ecr-pull",
  * });
+ * ```
+ *
+ * ### Rotating Credentials
+ * **Example:** Read the token from config and redeploy to rotate it
+ * ```typescript
+ * // Changing the token updates the credentials in place.
+ * export const Ghcr = DaytonaV2.Registry("Ghcr", {
+ *   host: "ghcr.io",
+ *   kind: "ghcr",
+ *   username: "acme-bot",
+ *   password: Config.Redacted("GHCR_TOKEN_2026_12"),
+ *   description: "acme-bot read:packages token",
+ * });
+ * ```
+ *
+ * ### Pulling a Private Image
+ * **Example:** Boot a sandbox from an image on GHCR
+ * ```typescript
+ * export const Ghcr = DaytonaV2.Registry("Ghcr", {
+ *   host: "ghcr.io",
+ *   kind: "ghcr",
+ *   username: "acme-org",
+ *   password: Config.Redacted("GHCR_TOKEN"),
+ * });
+ * export const Agent = DaytonaV2.Image("Agent", { image: "ghcr.io/acme-org/agent:1.4.2" });
+ * export const Runner = DaytonaV2.Sandbox("Runner", { image: Agent });
  * ```
  *
  * ### Looking up an Existing Registry

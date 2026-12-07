@@ -61,14 +61,52 @@ export interface CreateSnapshotOptions {
  * Capture, search, and delete Daytona v2 full sandbox snapshots at runtime
  * from any host.
  *
- * Mints a least-privilege {@link ProjectApiKey} with `read:snapshots`,
- * `write:snapshots`, `delete:snapshots`, and `write:sandboxes`.
+ * Mints a project-wide {@link ProjectApiKey} with `read:snapshots`,
+ * `write:snapshots`, `delete:snapshots`, and `write:sandboxes`. Daytona v2
+ * signs no workload identity a host could federate with, so the host gets its
+ * own key, kept `Redacted` in its environment. Snapshots captured at runtime
+ * are not deleted when the stack is destroyed.
+ *
+ * Only a running or paused persistent Linux sandbox with no volume mounted
+ * can be captured. Restoring a snapshot takes about 2.7 s and brings back its
+ * running processes.
+ *
+ * ### Binding to a Host
+ * **Example:** A Worker that checkpoints a user's sandbox
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+ *     const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const sandbox = yield* sandboxes.getOrCreate("agent", { persistent: true });
+ *         const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: "ckpt-agent" });
+ *         return yield* HttpServerResponse.json({ snapshotId: saved.snapshotId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(DaytonaV2.CreateSandboxHttp, DaytonaV2.CreateSnapshotHttp))),
+ * ) {}
+ * ```
  *
  * ### Capturing a Sandbox Checkpoint
- * **Example:** Save a warm agent checkpoint at runtime
+ * **Example:** Save a warm agent checkpoint and restore it later
  * ```typescript
- * const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
+ * // runtime
  * const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: `ckpt-${runId}` });
+ * const restored = yield* sandboxes.create({ snapshot: saved.name });
+ * ```
+ *
+ * ### Cleaning Up Checkpoints
+ * **Example:** Delete every checkpoint of a finished run
+ * ```typescript
+ * // runtime: `delete` waits until the snapshot is gone
+ * const page = yield* snaps.search({ name_prefix: `ckpt-${runId}` });
+ * yield* Effect.forEach(page.snapshots, (s) => snaps.delete(s.id));
  * ```
  *
  * @binding

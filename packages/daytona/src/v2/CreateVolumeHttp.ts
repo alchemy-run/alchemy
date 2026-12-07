@@ -8,7 +8,7 @@ import {
   type CreateVolumeClient,
   type CreateVolumeOptions,
 } from "./CreateVolume.ts";
-import { makeProjectAccess } from "./DaytonaBindings.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
 import {
   deleteVolumeById,
   ensureVolume,
@@ -17,18 +17,23 @@ import {
   toVolumeAttributes,
 } from "./internal/Volumes.ts";
 
-/** {@link CreateVolume} over Daytona v2's HTTP API; works on any host. */
+/**
+ * {@link CreateVolume} over Daytona v2's HTTP API; works on any host.
+ *
+ * Binds a key with `read:volumes`, `write:volumes` and `delete:volumes`.
+ * Daytona v2 keys hold project permissions only, so the key reaches every
+ * volume in the project; `prefix` narrows the client, not the key.
+ */
 export const CreateVolumeHttp = Layer.effect(
   CreateVolume,
   Effect.gen(function* () {
-    const access = yield* makeProjectAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* (options?: CreateVolumeOptions) {
       const prefix = options?.prefix;
-      const { authorize } = yield* access("Volumes", [
-        "read:volumes",
-        "write:volumes",
-        "delete:volumes",
-      ]);
+      const key = yield* bind`Volumes`({
+        permissions: ["read:volumes", "write:volumes", "delete:volumes"],
+      });
+      const authorize = withCredentials(key);
 
       const checkPrefix = (name: string) =>
         prefix !== undefined && !name.startsWith(prefix)

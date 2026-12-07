@@ -4,21 +4,26 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { CreateSecret, type CreateSecretClient, type CreateSecretOptions } from "./CreateSecret.ts";
 import { NameOutsidePrefix } from "./CreateVolume.ts";
-import { makeProjectAccess } from "./DaytonaBindings.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
 import { ensureSecret, getSecretByName, toSecretAttributes } from "./internal/Secrets.ts";
 
-/** {@link CreateSecret} over Daytona v2's HTTP API; works on any host. */
+/**
+ * {@link CreateSecret} over Daytona v2's HTTP API; works on any host.
+ *
+ * Binds a key with `read:secrets`, `write:secrets` and `delete:secrets`.
+ * Daytona v2 keys hold project permissions only, so the key reaches every
+ * secret in the project; `prefix` narrows the client, not the key.
+ */
 export const CreateSecretHttp = Layer.effect(
   CreateSecret,
   Effect.gen(function* () {
-    const access = yield* makeProjectAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* (options?: CreateSecretOptions) {
       const prefix = options?.prefix;
-      const { authorize } = yield* access("Secrets", [
-        "read:secrets",
-        "write:secrets",
-        "delete:secrets",
-      ]);
+      const key = yield* bind`Secrets`({
+        permissions: ["read:secrets", "write:secrets", "delete:secrets"],
+      });
+      const authorize = withCredentials(key);
 
       const checkPrefix = (name: string) =>
         prefix !== undefined && !name.startsWith(prefix)

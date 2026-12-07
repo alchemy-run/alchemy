@@ -144,7 +144,7 @@ export const RegionProvider = () =>
         const orgId = yield* organizationIdFor(undefined);
         const all = yield* cpAuth(
           regions.listOrganizationRegions.items({ org_id: orgId }).pipe(Stream.runCollect),
-        ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
+        );
         return Array.from(all).map((r) => toAttributes(orgId, r));
       }),
       diff: Effect.fn(function* ({ news, output }) {

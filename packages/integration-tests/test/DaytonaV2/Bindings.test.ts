@@ -1,11 +1,16 @@
 import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as apiKeys from "@distilled.cloud/daytona/v2/api_keys";
+import * as State from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import type * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import ExistingKeyHost from "./fixtures/bindings/existingKeyHost.ts";
 import BindingsHost from "./fixtures/bindings/host.ts";
+import { RedeployHostV1, RedeployHostV2 } from "./fixtures/bindings/redeployHost.ts";
 import { fxName, fxSecretName, Target } from "./fixtures/bindings/resources.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
@@ -19,6 +24,45 @@ const getJson = (url: string) =>
       Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }),
     )) as Record<string, unknown>;
   });
+
+interface KeyRow {
+  readonly keyId: string;
+  readonly projectId: string;
+  readonly name: string;
+}
+
+/** The project keys the stack's bindings minted, from the stack's state. */
+const stateKeys = (stack: {
+  readonly name: string;
+  readonly stage: string;
+  readonly state: Layer.Layer<State.State>;
+}) =>
+  Effect.gen(function* () {
+    const state = yield* yield* State.State;
+    const at = { stack: stack.name, stage: stack.stage };
+    const keys: KeyRow[] = [];
+    for (const fqn of yield* state.list(at)) {
+      const row = yield* state.get({ ...at, fqn });
+      if (
+        State.isResourceState(row) &&
+        row.resourceType === "DaytonaV2.ProjectApiKey" &&
+        row.attr
+      ) {
+        keys.push(row.attr as KeyRow);
+      }
+    }
+    return keys.sort((a, b) => a.keyId.localeCompare(b.keyId));
+  }).pipe(Effect.provide(stack.state));
+
+/** Live (unrevoked) keys in `projectId` with one of `names`, read out of band. */
+const liveKeys = (projectId: string, names: ReadonlyArray<string>) =>
+  DaytonaV2.withControlPlaneAuth("DaytonaV2.Bindings.test")(
+    apiKeys.listProjectApiKeys.items({ project_id: projectId }).pipe(
+      Stream.filter((k) => names.includes(k.name) && !k.revoked_at),
+      Stream.runCollect,
+      Effect.map((all) => Array.from(all, (k) => k.id).sort((a, b) => a.localeCompare(b))),
+    ),
+  );
 
 // Each binding mints a least-privilege ProjectApiKey at deploy, which needs a
 // user session (a signed-in profile).
@@ -91,6 +135,52 @@ test.provider.skipIf(!process.env.DAYTONA_V2_API_KEY)(
       });
 
       yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+);
+
+// Redeploying the host keeps each binding's key: same key ids, no second key
+// under the same name, and the bindings still work with the bound tokens.
+test.provider(
+  "redeploying a binding host keeps its keys and its bindings working, and destroy revokes them",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (version: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            yield* Target;
+            return yield* version === "v1" ? RedeployHostV1 : RedeployHostV2;
+          }),
+        );
+      const exercise = (url: string, version: string) =>
+        Effect.gen(function* () {
+          expect(yield* getJson(`${url}/version`)).toEqual({ version });
+          expect(yield* getJson(`${url}/connect`)).toEqual({ stdout: "connected" });
+          expect(yield* getJson(`${url}/secret`)).toEqual({ stored: true });
+        });
+
+      const first = yield* deploy("v1");
+      yield* exercise(first.url!, "v1");
+      const minted = yield* stateKeys(stack);
+      // ConnectSandbox(Target) and CreateSecret each mint one key.
+      expect(minted).toHaveLength(2);
+      const projectId = minted[0]!.projectId;
+      const names = minted.map((k) => k.name);
+      const ids = minted.map((k) => k.keyId);
+      expect(yield* liveKeys(projectId, names)).toEqual(ids);
+
+      const second = yield* deploy("v2");
+      // The same host, with its program restarted on the new env.
+      expect(second.sandboxId).toBe(first.sandboxId);
+      expect(second.program?.envHash).not.toBe(first.program?.envHash);
+      yield* exercise(second.url!, "v2");
+      expect((yield* stateKeys(stack)).map((k) => k.keyId)).toEqual(ids);
+      expect(yield* liveKeys(projectId, names)).toEqual(ids);
+
+      yield* stack.destroy();
+      expect(yield* liveKeys(projectId, names)).toEqual([]);
     }),
   { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
 );

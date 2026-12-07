@@ -74,30 +74,97 @@ export interface SnapshotLookup {
 }
 
 /**
- * A Daytona v2 full snapshot: captures both memory and disk state of a
- * running or paused Linux {@link Sandbox}, so new sandboxes can resume
- * instantaneously from that exact point via `DaytonaV2.Sandbox({ snapshot })`.
+ * A Daytona v2 full snapshot (`snap_...`): the memory and disk state of a
+ * running or paused persistent Linux {@link Sandbox}, captured at deploy.
+ * Sandboxes restored from it come back with their running processes, so they
+ * can serve sooner than a cold boot whose server still has to start.
+ * Restoring takes about 2.7 s; starting a stopped sandbox (0.6–0.85 s) or
+ * booting an {@link Image} cold (~0.75 s) is faster when you don't need the
+ * memory.
  *
- * Distinct from {@link Image}, which builds or pulls container/VM filesystem
- * images. Snapshots are immutable: changing `name` or `sandbox` replaces the
- * snapshot.
+ * Distinct from {@link Image}, which builds or pulls a filesystem to boot
+ * from (what Daytona v0 called a snapshot).
+ *
+ * :::caution
+ * Only a persistent (`persistent: true`) Linux sandbox with no volume
+ * mounted can be captured. Snapshots are immutable: changing `name` or
+ * `sandbox` replaces the snapshot, and the old one is deleted.
+ * :::
  *
  * ### Capturing a Sandbox Snapshot
+ * The snapshot is captured once, on the first deploy. Later deploys keep it
+ * even when the source sandbox changes; change `name` to capture again.
+ *
  * **Example:** Capture a warm sandbox's memory and disk state
  * ```typescript
+ * export const DevBox = DaytonaV2.Sandbox("DevBox", { image: Base, persistent: true });
+ *
  * export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", {
  *   sandbox: DevBox,
  * });
+ * ```
  *
+ * **Example:** Name it, and capture again by changing the name
+ * ```typescript
+ * export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", {
+ *   name: "agent-warm-v2",
+ *   sandbox: DevBox,
+ * });
+ * ```
+ *
+ * ### Restoring a Declared Sandbox
+ * A restored sandbox keeps the snapshot's resources, env, secrets, network
+ * policy and volumes. Setting `image`, `cpu`, `memoryMib`, `diskMib`,
+ * `persistent`, `mounts` or (without `main`) `env` beside `snapshot` fails
+ * with `SnapshotRestoreUnsupportedProps`.
+ *
+ * **Example:** Boot a sandbox from the checkpoint
+ * ```typescript
  * export const Restored = DaytonaV2.Sandbox("Restored", {
  *   snapshot: Checkpoint,
+ *   labels: { role: "agent" },
  * });
+ * ```
+ *
+ * ### Restoring at Request Time
+ * **Example:** Make the snapshot the boot source of runtime sandboxes
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox(Checkpoint);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime: restores memory and disk, processes already running
+ *         const sandbox = yield* sandboxes.create({
+ *           lifecyclePolicy: { timeout: "15 minutes", onTimeout: "delete" },
+ *         });
+ *         return yield* HttpServerResponse.json({ sandboxId: sandbox.sandboxId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Capturing at Request Time
+ * Use the {@link CreateSnapshot} binding to checkpoint sandboxes a host
+ * created; those snapshots aren't part of the stack.
+ *
+ * **Example:** Checkpoint a runtime sandbox
+ * ```typescript
+ * // init
+ * const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
+ * // runtime
+ * const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: `ckpt-${runId}` });
  * ```
  *
  * ### Looking up an Existing Snapshot
  * **Example:** Reference a snapshot managed outside this stack
  * ```typescript
  * const checkpoint = DaytonaV2.Snapshot.lookup({ id: "warm-agent-v1" });
+ * export const FromCheckpoint = DaytonaV2.Sandbox("FromCheckpoint", { snapshot: checkpoint });
  * ```
  *
  * @resource

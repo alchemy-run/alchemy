@@ -2,7 +2,7 @@ import * as migration from "@distilled.cloud/daytona/v2/migration";
 import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeProjectAccess } from "./DaytonaBindings.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
 import { scopeModule, type ScopedModule } from "./internal/Scoped.ts";
 
 export type MigrateV0Client = ScopedModule<typeof migration, never>;
@@ -12,14 +12,44 @@ export type MigrateV0Client = ScopedModule<typeof migration, never>;
  * runtime host (`listV0Sandboxes`, `getV0MigrationSummary`,
  * `createV0SandboxImport`).
  *
- * Mints a least-privilege {@link ProjectApiKey} with `read:sandboxes` and
- * `write:sandboxes`.
+ * Mints a {@link ProjectApiKey} for the host with `read:sandboxes` and
+ * `write:sandboxes`, bound into the host's env as `Redacted`. Daytona v2 signs
+ * no workload identity a host could federate with, so a key is the only way
+ * in, and its permissions are project-wide (Daytona v2 keys can't be scoped
+ * to single sandboxes).
  *
- * ### Listing and Importing v0 Sandboxes
- * **Example:** Check migration status from a Worker
+ * ### Checking Migration Status
+ * **Example:** A Worker that reports the v0 migration summary
  * ```typescript
- * const migrate = yield* DaytonaV2.MigrateV0();
- * const summary = yield* migrate.getV0MigrationSummary();
+ * export default class Migrate extends Cloudflare.Worker<Migrate>()(
+ *   "Migrate",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const migrate = yield* DaytonaV2.MigrateV0();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const summary = yield* migrate.getV0MigrationSummary();
+ *         return yield* HttpServerResponse.json(summary);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(DaytonaV2.MigrateV0Http)),
+ * ) {}
+ * ```
+ *
+ * ### Importing v0 Sandboxes
+ * An imported sandbox starts without the values of its v0 secret variables
+ * (`secret_env_vars`), since v0 never hands them over: set them on it.
+ *
+ * **Example:** Import every importable v0 sandbox on the first page
+ * ```typescript
+ * // runtime
+ * const page = yield* migrate.listV0Sandboxes({ limit: 50 });
+ * const imports = yield* Effect.forEach(
+ *   page.sandboxes.filter((s) => s.importable && !s.imported_sandbox_id),
+ *   (s) => migrate.createV0SandboxImport({ v0_id: s.v0_id }),
+ * );
  * ```
  *
  * @binding
@@ -37,10 +67,10 @@ export const MigrateV0 = Binding.Service<MigrateV0>("DaytonaV2.MigrateV0");
 export const MigrateV0Http = Layer.effect(
   MigrateV0,
   Effect.gen(function* () {
-    const access = yield* makeProjectAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* () {
-      const { authorize } = yield* access("MigrateV0", ["read:sandboxes", "write:sandboxes"]);
-      return scopeModule<typeof migration, never>(migration, {}, authorize);
+      const key = yield* bind`MigrateV0`({ permissions: ["read:sandboxes", "write:sandboxes"] });
+      return scopeModule<typeof migration, never>(migration, {}, withCredentials(key));
     });
   }),
 );

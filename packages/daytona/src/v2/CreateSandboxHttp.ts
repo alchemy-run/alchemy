@@ -21,7 +21,7 @@ import {
   type ScopedSandboxEventsConnection,
 } from "./CreateSandbox.ts";
 import { NameOutsidePrefix } from "./CreateVolume.ts";
-import { makeOwnerLabels, makeProjectAccess, withOwnerLabels } from "./DaytonaBindings.ts";
+import { Bind, makeOwnerLabels, withCredentials, withOwnerLabels } from "./DaytonaBindings.ts";
 import type { Image } from "./Image.ts";
 import { toLifecyclePolicyRequest, toNetworkPolicyRequest } from "./internal/Policies.ts";
 import { volumeIdOf } from "./internal/Volumes.ts";
@@ -98,11 +98,19 @@ const isBaseResource = (
   "Type" in value &&
   (value.Type === "DaytonaV2.Image" || value.Type === "DaytonaV2.Snapshot");
 
-/** {@link CreateSandbox} over Daytona v2's HTTP API; works on any host. */
+/**
+ * {@link CreateSandbox} over Daytona v2's HTTP API; works on any host.
+ *
+ * Binds a key with `read:sandboxes`, `write:sandboxes`, `delete:sandboxes`,
+ * and `read:secrets` (attaching a project secret, or naming one as proxy
+ * credentials), unless the binding is given an existing key. Daytona v2 keys
+ * hold project permissions only, so the key reaches every sandbox in the
+ * project; `prefix` narrows the client, not the key.
+ */
 export const CreateSandboxHttp = Layer.effect(
   CreateSandbox,
   Effect.gen(function* () {
-    const access = yield* makeProjectAccess;
+    const bind = yield* Bind;
     const random = yield* SecureRandom.SecureRandom;
     return Effect.fn(function* (
       baseOrOptions?: Image | Snapshot | CreateSandboxOptions,
@@ -119,20 +127,20 @@ export const CreateSandboxHttp = Layer.effect(
           : Effect.void;
       const matchesPrefix = (name: string | null | undefined) =>
         prefix === undefined || (name !== undefined && name !== null && name.startsWith(prefix));
-      const purpose = `${base?.LogicalId ?? ""}Sandboxes`;
-      const { authorize } = yield* access(
-        purpose,
-        [
+      const key = yield* bind`${base?.LogicalId ?? ""}Sandboxes`({
+        permissions: [
           "read:sandboxes",
           "write:sandboxes",
           "delete:sandboxes",
           // Attaching a project secret, or naming one as proxy credentials, needs it.
           "read:secrets",
         ],
-        options?.apiKey === undefined || "apiKey" in options.apiKey
-          ? options?.apiKey
-          : { apiKey: options.apiKey },
-      );
+        apiKey:
+          options?.apiKey === undefined || "apiKey" in options.apiKey
+            ? options?.apiKey
+            : { apiKey: options.apiKey },
+      });
+      const authorize = withCredentials(key);
       const ownerLabels = yield* makeOwnerLabels;
       const isSnapshot = base?.Type === "DaytonaV2.Snapshot";
       const baseName = base ? yield* base.name : undefined;

@@ -73,23 +73,54 @@ export interface CreateVolumeOptions {
  * Create, search, and delete Daytona v2 disk or bucket volumes at runtime
  * from any host (e.g. one persistent home volume per user).
  *
- * Mints a least-privilege {@link ProjectApiKey} with `read:volumes`,
- * `write:volumes`, and `delete:volumes`.
+ * Mints a project-wide {@link ProjectApiKey} with `read:volumes`,
+ * `write:volumes`, and `delete:volumes`. Daytona v2 signs no workload identity
+ * a host could federate with, so the host gets its own key, kept `Redacted`
+ * in its environment. Volumes created at runtime are not deleted when the
+ * stack is destroyed.
+ *
+ * A sandbox with a volume mounted can't be paused or snapshotted, and a
+ * volume can't be deleted while a sandbox mounts it.
  *
  * ### Per-User Persistent Volume
- * **Example:** Mount a user's persistent disk volume into their sandbox
+ * **Example:** A Worker that mounts each user's disk volume into their sandbox
  * ```typescript
- * const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
- * const sandboxes = yield* DaytonaV2.CreateSandbox(Base);
- * return {
- *   fetch: Effect.gen(function* () {
- *     const home = yield* volumes.getOrCreate({ name: `user-${userId}`, sizeGib: 20 });
- *     const box = yield* sandboxes.create({
- *       mounts: [{ volume: home, path: "/home/daytona/work" }],
- *     });
- *     return yield* HttpServerResponse.json({ sandboxId: box.sandboxId });
- *   }),
- * };
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox(Base);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const request = yield* HttpServerRequest;
+ *         const userId = request.headers["x-user-id"] ?? "anonymous";
+ *         const home = yield* volumes.getOrCreate({ name: `user-${userId}`, sizeGib: 20 });
+ *         const box = yield* sandboxes.create({
+ *           mounts: [{ volume: home, path: "/home/daytona/work" }],
+ *         });
+ *         return yield* HttpServerResponse.json({ sandboxId: box.sandboxId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(DaytonaV2.CreateVolumeHttp, DaytonaV2.CreateSandboxHttp))),
+ * ) {}
+ * ```
+ *
+ * ### Bucket Volumes
+ * **Example:** A Daytona-managed bucket per tenant
+ * ```typescript
+ * // runtime: omit `bucket` for a Daytona-managed bucket
+ * const files = yield* volumes.getOrCreate({ name: `user-${tenantId}-files`, type: "bucket" });
+ * ```
+ *
+ * ### Deleting a User's Volume
+ * **Example:** Delete the sandbox first, then the volume
+ * ```typescript
+ * // runtime: `delete` succeeds when the volume is already gone
+ * yield* sandboxes.delete(box.sandboxId);
+ * yield* volumes.delete(`user-${userId}`);
  * ```
  *
  * @binding

@@ -6,12 +6,25 @@ import * as Effect from "effect/Effect";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 
+const cpAuth = DaytonaV2.withControlPlaneAuth("DaytonaV2.Project.test");
+
 const find = (projectId: string) =>
-  DaytonaV2.withControlPlaneAuth("DaytonaV2.Project.test")(
+  cpAuth(
     projects
       .getProject({ project_id: projectId })
       .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
   );
+
+/** The project's concurrent sandbox limit and ephemeral idle timeout, read from Daytona. */
+const settingsOf = (projectId: string) =>
+  Effect.all({
+    maxConcurrentVms: cpAuth(projects.getProjectLimits({ project_id: projectId })).pipe(
+      Effect.map((l) => l.sandboxes.concurrent.limit),
+    ),
+    ephemeralIdleSeconds: cpAuth(
+      projects.getProjectLifecyclePolicy({ project_id: projectId }),
+    ).pipe(Effect.map((p) => p.policy.ephemeral.idle_timeout_seconds)),
+  });
 
 // Control-plane resources need a user session; a project API key can't manage
 // them (the provider fails with UserSessionRequired). Sign the profile in with
@@ -30,9 +43,13 @@ test.provider(
           },
         }),
       );
-      expect(created.projectId).toBeDefined();
       const observed = yield* find(created.projectId);
+      expect(observed?.id).toBe(created.projectId);
       expect(observed?.name).toBe(created.name);
+      expect(yield* settingsOf(created.projectId)).toEqual({
+        maxConcurrentVms: 5,
+        ephemeralIdleSeconds: 900,
+      });
 
       const updated = yield* stack.deploy(
         DaytonaV2.Project("Staging", {
@@ -43,6 +60,10 @@ test.provider(
         }),
       );
       expect(updated.projectId).toBe(created.projectId);
+      expect(yield* settingsOf(created.projectId)).toEqual({
+        maxConcurrentVms: 10,
+        ephemeralIdleSeconds: 1800,
+      });
 
       yield* stack.destroy();
       expect(yield* find(created.projectId)).toBeUndefined();

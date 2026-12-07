@@ -67,14 +67,34 @@ export type Webhooks = Resource<
  * export const Events = DaytonaV2.Webhooks("Events", {});
  * ```
  *
+ * Add endpoints and pick event types in the Daytona portal; the v2 API can't
+ * create endpoints.
+ *
  * ### Verifying a Delivery in a Worker
- * **Example:** Verify Svix signature and decode a `v2.*` event
+ * Delivery order isn't guaranteed, so order events by `occurred_at`, and drop
+ * repeats by their `svix-id` header.
+ *
+ * **Example:** Verify the Svix signature and decode a `v2.*` event
  * ```typescript
- * const event = yield* DaytonaV2.constructEvent({
- *   payload: yield* request.text,
- *   headers: request.headers,
- *   secret: signingSecret,
- * });
+ * export default class Hooks extends Cloudflare.Worker<Hooks>()(
+ *   "Hooks",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: reading the secret here binds it into the Worker
+ *     const secret = yield* Config.Redacted("DAYTONA_WEBHOOK_SECRET"); // the endpoint's whsec_… secret
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const payload = yield* request.text;
+ *         const event = yield* DaytonaV2.constructEvent({ payload, headers: request.headers, secret });
+ *         if (Option.isSome(event) && event.value.type === "v2.sandbox.status_changed") {
+ *           yield* Effect.logInfo(`${event.value.sandbox.id} is ${event.value.sandbox.status}`);
+ *         }
+ *         return HttpServerResponse.empty({ status: 204 });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }),
+ * ) {}
  * ```
  *
  * @resource

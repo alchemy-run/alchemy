@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { CreateImage, type CreateImageClient, type CreateImageOptions } from "./CreateImage.ts";
 import { NameOutsidePrefix } from "./CreateVolume.ts";
-import { makeOwnerLabels, makeProjectAccess } from "./DaytonaBindings.ts";
+import { Bind, makeOwnerLabels, withCredentials } from "./DaytonaBindings.ts";
 import {
   buildImage,
   checkRuntimeDockerfile,
@@ -14,21 +14,33 @@ import {
   waitForImage,
 } from "./internal/Images.ts";
 
-/** {@link CreateImage} over Daytona v2's HTTP API; works on any host. */
+/**
+ * {@link CreateImage} over Daytona v2's HTTP API; works on any host.
+ *
+ * Binds a key with `read:images`, `write:images`, `delete:images`, and
+ * `read:sandboxes`, `write:sandboxes`, `delete:sandboxes`: a build from a
+ * Dockerfile runs in a temporary sandbox the binding creates and deletes, and
+ * a capture reads its source sandbox. Daytona v2 keys hold project
+ * permissions only, so the key reaches every image and sandbox in the
+ * project; `prefix` narrows the client, not the key.
+ */
 export const CreateImageHttp = Layer.effect(
   CreateImage,
   Effect.gen(function* () {
-    const access = yield* makeProjectAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* (options?: CreateImageOptions) {
       const prefix = options?.prefix;
-      const { authorize } = yield* access("Images", [
-        "read:images",
-        "write:images",
-        "delete:images",
-        "read:sandboxes",
-        "write:sandboxes",
-        "delete:sandboxes",
-      ]);
+      const key = yield* bind`Images`({
+        permissions: [
+          "read:images",
+          "write:images",
+          "delete:images",
+          "read:sandboxes",
+          "write:sandboxes",
+          "delete:sandboxes",
+        ],
+      });
+      const authorize = withCredentials(key);
       const ownerLabels = yield* makeOwnerLabels;
 
       const checkPrefix = (name: string) =>

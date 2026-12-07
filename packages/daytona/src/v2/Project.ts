@@ -112,16 +112,96 @@ export interface ProjectLookup {
  * snapshots, volumes, secrets, registries, budgets, lifecycle defaults,
  * concurrency limits, and project API keys.
  *
- * ### Creating a Project with Budget and Limits
- * **Example:** Dedicated staging project with a $50/month cap
+ * A stack's sandboxes, images and other project resources go into the
+ * project of the stack's credentials. Declare a `Project` to create another
+ * one and manage its settings, members and keys.
+ *
+ * :::caution
+ * Managing projects needs a signed-in Daytona v2 session
+ * (`alchemy profile edit --add DaytonaV2`, then **Sign in**); with an API key
+ * the deploy fails with `UserSessionRequired`. Changing `organization`
+ * replaces the project; every other prop updates in place.
+ * :::
+ *
+ * ### Creating a Project
+ * **Example:** A project with a generated name
+ * ```typescript
+ * export const Sandboxes = DaytonaV2.Project("Sandboxes", {});
+ * ```
+ *
+ * **Example:** A named staging project (`"default"` is reserved)
+ * ```typescript
+ * export const Staging = DaytonaV2.Project("Staging", { name: "staging" });
+ * ```
+ *
+ * ### Budgets
+ * Set `monthlyBudgetCents` to cap the project's monthly spend; omit it or set
+ * `null` to remove the cap.
+ *
+ * **Example:** A $50/month cap
  * ```typescript
  * export const Staging = DaytonaV2.Project("Staging", {
  *   name: "staging",
  *   monthlyBudgetCents: 5000,
- *   limits: { maxConcurrentVms: 20, maxConcurrentBuilds: 4 },
+ * });
+ * ```
+ *
+ * ### Lifecycle Defaults
+ * Sandboxes in the project that don't set their own `lifecyclePolicy` take
+ * these defaults; Daytona's platform default is a 300 s timeout. A stopped
+ * sandbox starts in about 0.6–0.85 s, a paused one resumes in about 2.5 s, so
+ * prefer `"stop"` unless memory and running processes must survive.
+ *
+ * **Example:** Stop idle persistent sandboxes and wake them on traffic
+ * ```typescript
+ * export const Staging = DaytonaV2.Project("Staging", {
+ *   name: "staging",
  *   lifecyclePolicy: {
  *     ephemeral: { idleTimeout: "15 minutes", timeout: "2 hours" },
+ *     persistent: {
+ *       idleTimeout: "30 minutes",
+ *       onIdleTimeout: "stop",
+ *       timeout: "8 hours",
+ *       onTimeout: "stop",
+ *       wakeOnRequest: true,
+ *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Concurrency Limits
+ * **Example:** At most 20 sandboxes and 4 image builds at once
+ * ```typescript
+ * export const Staging = DaytonaV2.Project("Staging", {
+ *   name: "staging",
+ *   limits: { maxConcurrentVms: 20, maxConcurrentBuilds: 4 },
+ * });
+ * ```
+ *
+ * ### Zero Data Retention
+ * Switching to `"zdr"` is one-way and needs the organization's ZDR
+ * entitlement; the deploy waits until the policy is effective.
+ *
+ * **Example:** A ZDR project
+ * ```typescript
+ * export const Regulated = DaytonaV2.Project("Regulated", { dataPolicy: "zdr" });
+ * ```
+ *
+ * ### Members, Service Accounts and Keys
+ * **Example:** Grant a user and a CI service account access, and mint a key
+ * ```typescript
+ * export const Staging = DaytonaV2.Project("Staging", { name: "staging" });
+ * export const CiBot = DaytonaV2.ServiceAccount("CiBot", { roles: ["developer"] });
+ *
+ * export const Alice = DaytonaV2.ProjectMember("Alice", { project: Staging, userId: "usr_123" });
+ * export const CiAccess = DaytonaV2.ProjectServiceAccount("CiAccess", {
+ *   project: Staging,
+ *   serviceAccount: CiBot,
+ * });
+ * export const CiKey = DaytonaV2.ProjectApiKey("CiKey", {
+ *   project: Staging,
+ *   serviceAccount: CiBot,
+ *   permissions: ["read:sandboxes", "write:sandboxes"],
  * });
  * ```
  *
@@ -129,6 +209,10 @@ export interface ProjectLookup {
  * **Example:** Reference a project managed outside this stack
  * ```typescript
  * const prod = DaytonaV2.Project.lookup({ id: "prj_123" });
+ * export const ProdKey = DaytonaV2.ProjectApiKey("ProdKey", {
+ *   project: prod,
+ *   permissions: ["read:sandboxes"],
+ * });
  * ```
  *
  * @resource
@@ -186,7 +270,7 @@ export const ProjectProvider = () =>
         );
         const all = yield* cpAuth(
           projects.listProjects.items({ org_id: orgId }).pipe(Stream.runCollect),
-        ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
+        );
         return Array.from(all)
           .filter((p) => !p.default && p.id !== activeProjectId)
           .map((p) => toAttributes(p, undefined));

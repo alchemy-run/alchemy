@@ -109,12 +109,23 @@ export interface VolumeLookup {
 }
 
 /**
- * A Daytona v2 volume: persistent storage mounted into sandboxes at a path.
- * Supports `"disk"` volumes (persistent scratch disks with configurable
- * `sizeGib`) and `"bucket"` volumes (Daytona-managed or external S3 buckets).
+ * A Daytona v2 volume (`vol_...`): storage mounted into sandboxes at a path.
+ * A `"disk"` volume is a persistent scratch disk sized by `sizeGib`; a
+ * `"bucket"` volume is object storage, either a Daytona-managed bucket or
+ * your own S3-compatible one.
  *
- * Volumes are immutable in Daytona v2: changing `name`, `type`, `sizeGib`,
- * or `bucket` replaces the volume.
+ * Each sandbox works on its own copy of a volume, and writes reach the
+ * volume in the background. Other sandboxes see changes only after they pull
+ * (`sandbox.volumes.pullVolume(...)`), so don't keep a live SQLite database,
+ * or anything else that relies on file locks, on a volume.
+ *
+ * :::caution
+ * Volumes are immutable in Daytona v2: changing `name`, `type`, `sizeGib`
+ * or `bucket` replaces the volume, and a replaced disk volume's data is gone.
+ * A sandbox's mounts are fixed when it is created, so sandboxes that mount
+ * the volume are replaced too. A volume in `error` never recovers, so the
+ * next deploy replaces it.
+ * :::
  *
  * ### Creating a Disk Volume
  * **Example:** A 20 GiB shared build cache
@@ -125,9 +136,20 @@ export interface VolumeLookup {
  * });
  * ```
  *
+ * **Example:** The default 100 GiB disk, with a fixed name
+ * ```typescript
+ * export const Home = DaytonaV2.Volume("Home", { name: "team-home" });
+ * ```
+ *
  * ### Creating a Bucket Volume
+ * **Example:** A Daytona-managed bucket
+ * ```typescript
+ * export const Artifacts = DaytonaV2.Volume("Artifacts", { type: "bucket" });
+ * ```
+ *
  * **Example:** Mount an external S3 bucket via IAM role
  * ```typescript
+ * // Daytona assumes the role with your organization ID as ExternalId.
  * export const Datasets = DaytonaV2.Volume("Datasets", {
  *   type: "bucket",
  *   bucket: {
@@ -136,6 +158,96 @@ export interface VolumeLookup {
  *     credentials: { roleArn: "arn:aws:iam::123456789012:role/daytona-s3" },
  *   },
  * });
+ * ```
+ *
+ * **Example:** An S3-compatible bucket with access keys held in project secrets
+ * ```typescript
+ * export const R2Key = DaytonaV2.Secret("R2Key", {
+ *   name: "R2_ACCESS_KEY_ID",
+ *   value: Config.Redacted("R2_ACCESS_KEY_ID"),
+ *   allowedDomains: ["*.r2.cloudflarestorage.com"],
+ * });
+ * export const R2Secret = DaytonaV2.Secret("R2Secret", {
+ *   name: "R2_SECRET_ACCESS_KEY",
+ *   value: Config.Redacted("R2_SECRET_ACCESS_KEY"),
+ *   allowedDomains: ["*.r2.cloudflarestorage.com"],
+ * });
+ *
+ * export const Media = DaytonaV2.Volume("Media", {
+ *   type: "bucket",
+ *   bucket: {
+ *     name: "media",
+ *     endpoint: "https://<account-id>.r2.cloudflarestorage.com",
+ *     prefix: "uploads/",
+ *     pathStyle: true,
+ *     credentials: { accessKeySecret: R2Key, secretKeySecret: R2Secret },
+ *   },
+ * });
+ * ```
+ *
+ * ### Mounting into a Sandbox
+ * A volume mounts at most once per sandbox; use `subpath` to mount parts of
+ * it. `readOnly` works on bucket volumes only. A sandbox with a volume
+ * mounted can't be paused or snapshotted.
+ *
+ * **Example:** A declared sandbox with a cache and a read-only dataset
+ * ```typescript
+ * export const Builder = DaytonaV2.Sandbox("Builder", {
+ *   image: Base,
+ *   mounts: [
+ *     { volume: Cache, path: "/cache", subpath: "pnpm" },
+ *     { volume: Datasets, path: "/datasets", readOnly: true },
+ *   ],
+ * });
+ * ```
+ *
+ * ### Binding to a Runtime
+ * `MountVolume` resolves the volume at deploy and needs no key. Pass the
+ * mount to sandboxes the host creates.
+ *
+ * **Example:** A Worker that mounts the cache into every sandbox it creates
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox(Base);
+ *     const cache = yield* DaytonaV2.MountVolume(Cache, { path: "/cache" });
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const box = yield* sandboxes.create({ mounts: [cache] });
+ *         return yield* HttpServerResponse.json({ sandboxId: box.sandboxId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(
+ *     Effect.provide(Layer.mergeAll(DaytonaV2.CreateSandboxHttp, DaytonaV2.MountVolumeLive)),
+ *   ),
+ * ) {}
+ * ```
+ *
+ * ### Runtime Operations
+ * **Example:** Pull the latest writes into a running sandbox
+ * ```typescript
+ * // runtime: `home` from `CreateVolume.getOrCreate`, mounted in `box`
+ * yield* box.volumes.pullVolume({ volumeId: home.volumeId, requestId: `pull-${runId}` });
+ * ```
+ *
+ * ### Keeping the Data
+ * Destroying the stack deletes the volume and its data; deleting fails while
+ * a sandbox still mounts it.
+ *
+ * **Example:** Keep the volume when the stack goes away
+ * ```typescript
+ * import * as RemovalPolicy from "alchemy/RemovalPolicy";
+ *
+ * const home = yield* DaytonaV2.Volume("Home", { sizeGib: 50 }).pipe(RemovalPolicy.retain());
+ * ```
+ *
+ * **Example:** Refuse any deploy that would replace or delete it
+ * ```typescript
+ * const home = yield* DaytonaV2.Volume("Home", { sizeGib: 50 }).pipe(RemovalPolicy.protect());
  * ```
  *
  * ### Looking up an Existing Volume

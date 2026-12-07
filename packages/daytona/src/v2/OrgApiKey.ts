@@ -123,7 +123,7 @@ export const OrgApiKeyProvider = () =>
         const orgId = yield* organizationIdFor(undefined);
         const keys = yield* cpAuth(
           apiKeys.listOrgApiKeys.items({ org_id: orgId }).pipe(Stream.runCollect),
-        ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
+        );
         const active = Array.from(keys).filter((k) => !k.revoked_at);
         if (active.length === 0) return [];
         const apiBaseUrl = yield* apiRoot;

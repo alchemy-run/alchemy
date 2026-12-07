@@ -42,10 +42,11 @@ test.provider.skipIf(!createOrgs)(
           return { org, role };
         }),
       );
-      expect(created.org.orgId).toBeDefined();
       expect(created.role.projectPermissions).toEqual(["read:sandboxes"]);
       const observed = yield* find(created.org.orgId);
       expect(observed?.id).toBe(created.org.orgId);
+      expect(observed?.name).toBe(created.org.name);
+      expect(observed?.preview_warning_disabled).toBe(true);
 
       yield* stack.destroy();
       expect(yield* find(created.org.orgId)).toBeUndefined();

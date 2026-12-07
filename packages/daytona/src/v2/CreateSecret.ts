@@ -55,19 +55,62 @@ export interface CreateSecretOptions {
  * Create, update, search, and delete Daytona v2 project secrets at runtime
  * from any host (e.g. per-tenant API keys injected only to allowed hosts).
  *
- * Mints a least-privilege {@link ProjectApiKey} with `read:secrets`,
- * `write:secrets`, and `delete:secrets`.
+ * Mints a project-wide {@link ProjectApiKey} with `read:secrets`,
+ * `write:secrets`, and `delete:secrets`. Daytona v2 signs no workload identity
+ * a host could federate with, so the host gets its own key, kept `Redacted`
+ * in its environment. Secrets set at runtime are not deleted when the stack
+ * is destroyed; delete them with `delete(name)`.
+ *
+ * ### Binding to a Host
+ * **Example:** A Worker that stores a tenant's GitHub token
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: Daytona names secrets like environment variables, [A-Za-z_][A-Za-z0-9_]*
+ *     const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const request = yield* HttpServerRequest;
+ *         const body = yield* request.json;
+ *         const { tenantId, token } = yield* Schema.decodeUnknownEffect(
+ *           Schema.Struct({ tenantId: Schema.String, token: Schema.String }),
+ *         )(body);
+ *         const stored = yield* secrets.set({
+ *           name: `TENANT_${tenantId}_GH`,
+ *           value: Redacted.make(token),
+ *           allowedDomains: ["api.github.com"],
+ *         });
+ *         return yield* HttpServerResponse.json({ name: stored.name });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(DaytonaV2.CreateSecretHttp)),
+ * ) {}
+ * ```
  *
  * ### Per-Tenant Secret Injection
- * **Example:** Store a tenant's token scoped to `api.github.com`
+ * The sandbox sees a placeholder in the variable; Daytona substitutes the
+ * value only in requests to the secret's `allowedDomains`.
+ *
+ * **Example:** Attach the tenant's secret to the sandbox you create for them
  * ```typescript
- * // Daytona names secrets like environment variables: [A-Za-z_][A-Za-z0-9_]*
+ * // init
  * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
- * yield* secrets.set({
- *   name: `TENANT_${tenantId}_GH`,
- *   value: ghToken,
- *   allowedDomains: ["api.github.com"],
- * });
+ * const sandboxes = yield* DaytonaV2.CreateSandbox(Base);
+ * // runtime: the variable name must be the secret's name
+ * const name = `TENANT_${tenantId}_GH`;
+ * yield* secrets.set({ name, value: ghToken, allowedDomains: ["api.github.com"] });
+ * const sandbox = yield* sandboxes.create({ secrets: { [name]: name } });
+ * ```
+ *
+ * ### Rotating and Removing
+ * **Example:** Rotate a value, then delete it when the tenant leaves
+ * ```typescript
+ * // runtime: `set` updates an existing secret in place
+ * yield* secrets.set({ name, value: newToken, allowedDomains: ["api.github.com"] });
+ * yield* secrets.delete(name);
  * ```
  *
  * @binding

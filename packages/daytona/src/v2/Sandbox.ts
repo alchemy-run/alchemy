@@ -333,18 +333,55 @@ export type SandboxRuntimeContext = HostRuntimeContext;
 /**
  * A Daytona v2 sandbox: an isolated Linux or macOS VM with its own
  * filesystem, processes, preview ports, secrets, and egress network policy.
+ * The stack owns the sandbox: it creates it, converges its labels, ports,
+ * secrets, network and lifecycle policy, and run `state` in place, and
+ * deletes it on destroy. It does not own the {@link Image}, {@link Snapshot}
+ * or {@link Volume} it boots from or mounts; declare those separately.
  *
- * Ships in two runtime forms when `main` is set:
+ * It takes three forms:
+ * - **A plain sandbox** (no `main`): a dev box, preview environment or agent
+ *   workspace you reach at runtime with `ConnectSandbox`.
+ * - **Async form** (`DaytonaV2.Sandbox("Api", { main: "./src/api.ts", env })`):
+ *   bundles an ordinary `{ fetch(request, env) }` module, served with Node on
+ *   `port`, with typed `DaytonaV2.InferEnv<typeof Api>`. Nothing from
+ *   Alchemy or Effect is bundled.
  * - **Effect class form** (`class Api extends DaytonaV2.Sandbox<Api>()(...)`):
  *   resolves Alchemy bindings at deploy time and runs an Effect HTTP server
- *   or background `host.run` loops inside the sandbox.
- * - **Async form** (`DaytonaV2.Sandbox("Api", { main: "./src/api.ts", env })`):
- *   bundles an ordinary `{ fetch(request, env) }` handler with typed
- *   `DaytonaV2.InferEnv<typeof Api>`.
+ *   and background `host.run` loops inside the sandbox.
+ *
+ * With `main`, Alchemy bundles the program, uploads it into the sandbox, runs
+ * it with `node`, and exposes `port` as `url`. A code or `env` change
+ * restarts the program in place without replacing the sandbox.
+ *
+ * :::caution[Every sandbox has a wall-clock timeout]
+ * `lifecyclePolicy.timeout` can't be turned off, and it restarts on every
+ * start and resume. Left unset it comes from the project's lifecycle
+ * defaults, else Daytona's 300 s, after which an ephemeral sandbox is deleted
+ * and a persistent one paused. A sandbox with `main` defaults instead to the
+ * longest timeout the organization allows (its plan's cap, such as 24
+ * hours); after that its `onTimeout` action runs, so set `persistent`,
+ * `onTimeout` and `wakeOnRequest` for a server that should come back on
+ * traffic.
+ * :::
+ *
+ * :::caution[A program must listen within 60 seconds]
+ * The program runs with the image's `node`, and Daytona's default image has
+ * none: boot from an image that has it, such as a `DaytonaV2.Image` of
+ * `node:22-bookworm`. The deploy fails with `ProgramStartFailed`, showing the
+ * end of stderr, when the process exits or doesn't listen on `port` within
+ * 60 seconds.
+ * :::
+ *
+ * :::caution[Mounts are fixed when the sandbox is created]
+ * Changing `mounts`, or a program's `MountVolume` bindings, replaces the
+ * sandbox. A sandbox with a volume mounted can't be paused or snapshotted.
+ * :::
  *
  * ### Creating a Linux Sandbox
  * **Example:** Persistent Linux dev box from an image
  * ```typescript
+ * export const Base = DaytonaV2.Image("Base", { image: "node:22-bookworm" });
+ *
  * export const DevBox = DaytonaV2.Sandbox("DevBox", {
  *   image: Base,
  *   persistent: true,
@@ -358,9 +395,39 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * });
  * ```
  *
- * ### Restoring from a Snapshot
- * **Example:** Resume instantaneously from a full memory+disk snapshot
+ * ### Stopping and Pausing
+ * A stopped sandbox wakes fastest: starting one takes about 0.6–0.85 s,
+ * while resuming a paused one takes about 2.5 s. Stop keeps the disk; pause
+ * also keeps memory and running processes. Prefer stop unless memory and
+ * running processes must survive. Both need `persistent: true`.
+ *
+ * **Example:** Keep a dev box stopped between sessions
  * ```typescript
+ * export const DevBox = DaytonaV2.Sandbox("DevBox", {
+ *   image: Base,
+ *   persistent: true,
+ *   state: "stopped",
+ * });
+ * ```
+ *
+ * **Example:** Pause an agent whose processes must survive idle time
+ * ```typescript
+ * export const Agent = DaytonaV2.Sandbox("Agent", {
+ *   image: Base,
+ *   persistent: true,
+ *   lifecyclePolicy: { idleExpiry: "10 minutes", onIdleTimeout: "pause" },
+ * });
+ * ```
+ *
+ * ### Restoring from a Snapshot
+ * Restoring a full memory and disk snapshot takes about 2.7 s and brings back
+ * its running processes. The sandbox keeps the snapshot's resources, env,
+ * secrets, network policy and volumes.
+ *
+ * **Example:** Boot from a checkpoint captured at deploy
+ * ```typescript
+ * export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", { sandbox: DevBox });
+ *
  * export const Restored = DaytonaV2.Sandbox("Restored", {
  *   snapshot: Checkpoint,
  * });
@@ -380,6 +447,12 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ### Network Policy and Secrets
  * **Example:** Default-deny egress with allowed domains and injected secrets
  * ```typescript
+ * export const NpmToken = DaytonaV2.Secret("NpmToken", {
+ *   name: "NPM_TOKEN",
+ *   value: Config.Redacted("NPM_TOKEN"),
+ *   allowedDomains: ["registry.npmjs.org"],
+ * });
+ *
  * export const Locked = DaytonaV2.Sandbox("Locked", {
  *   image: Base,
  *   secrets: { NPM_TOKEN: NpmToken },
@@ -411,6 +484,27 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * });
  * ```
  *
+ * ### Async Sandbox Program
+ * **Example:** Plain async `{ fetch }` handler with `InferEnv`
+ * ```typescript
+ * // alchemy.run.ts
+ * export const Ping = DaytonaV2.Sandbox("Ping", {
+ *   image: Base,
+ *   main: "./src/ping.ts",
+ *   public: true,
+ *   env: { GREETING: "hello" },
+ * });
+ * export type PingEnv = DaytonaV2.InferEnv<typeof Ping>;
+ *
+ * // src/ping.ts
+ * import type { PingEnv } from "../alchemy.run.ts";
+ * export default {
+ *   async fetch(_request: Request, env: PingEnv) {
+ *     return new Response(env.GREETING);
+ *   },
+ * };
+ * ```
+ *
  * ### Effect Sandbox Program
  * A sandbox can run code that isn't yours, so a binding that carries a
  * credential (`CreateSandboxHttp`, `ConnectSandboxHttp`, …) keeps it in a
@@ -436,32 +530,193 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ) {}
  * ```
  *
- * ### Async Sandbox Program
- * **Example:** Plain async `{ fetch }` handler with `InferEnv`
+ * **Example:** A background loop beside the HTTP server
  * ```typescript
- * // alchemy.run.ts
- * export const Ping = DaytonaV2.Sandbox("Ping", {
- *   image: Base,
- *   main: "./src/ping.ts",
- *   public: true,
- *   env: { GREETING: "hello" },
- * });
- * export type PingEnv = DaytonaV2.InferEnv<typeof Ping>;
+ * import { ServerHost } from "alchemy/Runtime/ServerHost";
  *
- * // src/ping.ts
- * import type { PingEnv } from "../alchemy.run.ts";
- * export default {
- *   async fetch(_request: Request, env: PingEnv) {
- *     return new Response(env.GREETING);
- *   },
- * };
+ * export default class Poller extends DaytonaV2.Sandbox<Poller>()(
+ *   "Poller",
+ *   { image: Base, main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const host = yield* ServerHost;
+ *     yield* host.run(
+ *       Effect.logInfo("tick").pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+ *     );
+ *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+ *   }),
+ * ) {}
  * ```
  *
- * ### Runtime Bindings
- * **Example:** Connect to this sandbox from a Worker or Lambda
+ * ### Configuration
+ * **Example:** A public program on port 8080
  * ```typescript
- * const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
- * const result = yield* devBox.exec("uname -a");
+ * export const Api = DaytonaV2.Sandbox("Api", {
+ *   image: Base,
+ *   main: "./src/api.ts",
+ *   port: 8080, // written to PORT and exposed as `url`
+ *   public: true, // no preview token needed
+ * });
+ * ```
+ *
+ * **Example:** A server that pauses on its timeout and wakes on traffic
+ * ```typescript
+ * export const Api = DaytonaV2.Sandbox("Api", {
+ *   image: Base,
+ *   main: "./src/api.ts",
+ *   persistent: true,
+ *   lifecyclePolicy: { timeout: "8 hours", onTimeout: "pause", wakeOnRequest: true },
+ * });
+ * ```
+ *
+ * **Example:** Resources, region and interruptible capacity
+ * ```typescript
+ * export const Batch = DaytonaV2.Sandbox("Batch", {
+ *   image: Base,
+ *   cpu: 4, // 1 core = 2 vCPUs
+ *   coresMax: 8,
+ *   memoryMib: 8192,
+ *   diskMib: 20480,
+ *   regionId: "eu",
+ *   spot: true,
+ * });
+ * ```
+ *
+ * **Example:** Program environment
+ * ```typescript
+ * // Changing `env` restarts the program in place.
+ * export const Api = DaytonaV2.Sandbox("Api", {
+ *   image: Base,
+ *   main: "./src/api.ts",
+ *   env: { LOG_LEVEL: "debug", UPSTREAM_URL: "https://api.example.com" },
+ * });
+ * ```
+ *
+ * ### Packaging
+ * `main` is bundled with rolldown into one ESM file for Node at deploy, and
+ * only the bundle is uploaded. Install system packages and anything the
+ * program runs as a separate process into its {@link Image} with `run`.
+ * `build` takes rolldown `input` / `output` overrides.
+ *
+ * **Example:** Serve a named export, minified with source maps
+ * ```typescript
+ * export const Api = DaytonaV2.Sandbox("Api", {
+ *   image: Base,
+ *   main: "./src/server.ts",
+ *   handler: "api", // `export const api = { fetch }`
+ *   build: { output: { minify: true, sourcemap: true } },
+ * });
+ * ```
+ *
+ * **Example:** Tools the program shells out to, installed in the image
+ * ```typescript
+ * export const Tools = DaytonaV2.Image("Tools", {
+ *   from: Base,
+ *   run: ["apt-get update && apt-get install -y ffmpeg"],
+ * });
+ * export const Transcoder = DaytonaV2.Sandbox("Transcoder", { image: Tools, main: "./src/transcode.ts" });
+ * ```
+ *
+ * ### Sandbox Bindings
+ * A program can create sandboxes of its own, or drive a declared one. Each
+ * binding mints a project API key for this sandbox at deploy.
+ *
+ * **Example:** Create per-request sandboxes from a sandbox program
+ * ```typescript
+ * export default class Orchestrator extends DaytonaV2.Sandbox<Orchestrator>()(
+ *   "Orchestrator",
+ *   { image: Base, main: import.meta.url, public: true },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox(Base, { prefix: "job-" });
+ *     const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const job = yield* sandboxes.create({ name: "job-build" });
+ *         const out = yield* job.exec("node -v");
+ *         yield* sandboxes.delete(job.sandboxId);
+ *         const status = yield* devBox.exec("git status");
+ *         return yield* HttpServerResponse.json({ out, status });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(
+ *     Effect.provide(
+ *       Layer.mergeAll(
+ *         DaytonaV2.CreateSandboxHttp,
+ *         DaytonaV2.ConnectSandboxHttp,
+ *         // This sandbox runs only our code, so its keys may live in it.
+ *         Gateway.Unprotected,
+ *       ),
+ *     ),
+ *   ),
+ * ) {}
+ * ```
+ *
+ * ### Image and Snapshot Bindings
+ * **Example:** Checkpoint and capture the sandboxes a program creates
+ * ```typescript
+ * // init
+ * const images = yield* DaytonaV2.CreateImage({ prefix: "job-" });
+ * const snapshots = yield* DaytonaV2.CreateSnapshot({ prefix: "job-" });
+ * // runtime
+ * const image = yield* images.capture({ sandboxId: job.sandboxId, name: "job-warm" });
+ * const snap = yield* snapshots.capture({ sandboxId: job.sandboxId, name: "job-ckpt" });
+ * // provide DaytonaV2.CreateImageHttp and DaytonaV2.CreateSnapshotHttp
+ * ```
+ *
+ * ### Secret Bindings
+ * **Example:** Store a per-user token and attach it to the user's sandbox
+ * ```typescript
+ * // init
+ * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "USER_" });
+ * // runtime
+ * yield* secrets.set({ name: `USER_${id}_GH`, value: token, allowedDomains: ["api.github.com"] });
+ * const box = yield* sandboxes.create({ secrets: { [`USER_${id}_GH`]: `USER_${id}_GH` } });
+ * // provide DaytonaV2.CreateSecretHttp
+ * ```
+ *
+ * ### Volume Bindings
+ * **Example:** Mount a declared volume, and create one per user
+ * ```typescript
+ * // init: MountVolume attaches the volume to this sandbox; it needs no key
+ * const data = yield* DaytonaV2.MountVolume(Data, { path: "/data" });
+ * const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
+ * // runtime
+ * const home = yield* volumes.getOrCreate({ name: `user-${id}`, sizeGib: 10 });
+ * const box = yield* sandboxes.create({ mounts: [{ volume: home, path: "/home/daytona/work" }] });
+ * // provide DaytonaV2.MountVolumeLive and DaytonaV2.CreateVolumeHttp
+ * ```
+ *
+ * ### Usage and Organization Bindings
+ * **Example:** Read spend and audit logs
+ * ```typescript
+ * // init
+ * const usage = yield* DaytonaV2.ReadUsage();
+ * const org = yield* DaytonaV2.ReadOrganization();
+ * // runtime
+ * const budget = yield* usage.getUsageBudget();
+ * const logs = yield* org.listAuditLogs({ limit: 20 });
+ * // provide DaytonaV2.ReadUsageHttp and DaytonaV2.ReadOrganizationHttp
+ * ```
+ *
+ * ### Connecting from Another Host
+ * **Example:** Drive this sandbox from a Worker
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const result = yield* devBox.exec("uname -a");
+ *         return yield* HttpServerResponse.json(result);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(DaytonaV2.ConnectSandboxHttp)),
+ * ) {}
  * ```
  *
  * ### Looking up an Existing Sandbox
@@ -482,6 +737,9 @@ export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRu
   transformProps: (_id, props: SandboxProps) =>
     Effect.gen(function* () {
       if (globalThis.__ALCHEMY_RUNTIME__) return props;
+      // `Effect.isEffect` narrows to `Effect<unknown, unknown, unknown>`, which
+      // drops the declaration's attribute type. A `Ref` prop's Effect arm is
+      // `Effect<T, never, Providers>` (see `internal/Ref.ts`), so restore it.
       const ref = <T>(value: T) =>
         Effect.isEffect(value)
           ? (value as unknown as Effect.Effect<T, never, Providers>)

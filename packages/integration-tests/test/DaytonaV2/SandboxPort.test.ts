@@ -51,7 +51,10 @@ test.provider(
       const moved = yield* stack.deploy(app(9091, true));
       expect(moved.exposed.port).toBe(9091);
       expect(moved.box.sandboxId).toBe(created.box.sandboxId);
-      expect(yield* findPort(created.box.sandboxId, 9091)).toBeDefined();
+      const exposed9091 = yield* findPort(created.box.sandboxId, 9091);
+      expect(exposed9091?.port).toBe(9091);
+      expect(exposed9091?.public).toBe(true);
+      expect(exposed9091?.url).toBe(moved.exposed.url);
       expect(yield* findPort(created.box.sandboxId, 9090)).toBeUndefined();
 
       yield* stack.destroy();

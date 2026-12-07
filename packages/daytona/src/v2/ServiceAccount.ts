@@ -130,7 +130,7 @@ export const ServiceAccountProvider = () =>
         const orgId = yield* organizationIdFor(undefined);
         const all = yield* cpAuth(
           serviceAccounts.listServiceAccounts.items({ org_id: orgId }).pipe(Stream.runCollect),
-        ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
+        );
         return Array.from(all)
           .filter((sa) => !sa.archived_at)
           .map(toAttributes);

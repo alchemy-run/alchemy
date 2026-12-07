@@ -93,20 +93,65 @@ export interface CreateImageOptions {
  * any host (e.g. a warm base image per repository, or a disk-only checkpoint
  * of a running sandbox).
  *
- * Mints a least-privilege {@link ProjectApiKey} with `read:images`,
+ * Mints a project-wide {@link ProjectApiKey} with `read:images`,
  * `write:images`, `delete:images`, and (for captures and `from` builds)
- * `read:sandboxes`, `write:sandboxes`, `delete:sandboxes`.
+ * `read:sandboxes`, `write:sandboxes`, `delete:sandboxes`. Daytona v2 signs no
+ * workload identity a host could federate with, so the host gets its own key,
+ * kept `Redacted` in its environment. Images created at runtime are not
+ * deleted when the stack is destroyed.
  *
- * ### Building a Repository Image on Demand
- * **Example:** Build once per repository and boot sandboxes from it
+ * ### Binding to a Host
+ * **Example:** A Worker that builds an image per repository and boots from it
  * ```typescript
- * const images = yield* DaytonaV2.CreateImage({ prefix: "repo-" });
- * const base =
- *   (yield* images.get(`repo-${slug}`)) ??
- *   (yield* images.create({
- *     name: `repo-${slug}`,
- *     dockerfile: "FROM node:22-bookworm\nRUN npm i -g pnpm",
- *   }));
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const images = yield* DaytonaV2.CreateImage({ prefix: "repo-" });
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const request = yield* HttpServerRequest;
+ *         const slug = new URL(request.url, "http://api").pathname.slice(1);
+ *         const name = `repo-${slug}`;
+ *         const image =
+ *           (yield* images.get(name)) ??
+ *           (yield* images.create({
+ *             name,
+ *             dockerfile: "FROM node:22-bookworm\nRUN npm i -g pnpm",
+ *           }));
+ *         const sandbox = yield* sandboxes.create({ image: image.name });
+ *         return yield* HttpServerResponse.json({ sandboxId: sandbox.sandboxId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(DaytonaV2.CreateImageHttp, DaytonaV2.CreateSandboxHttp))),
+ * ) {}
+ * ```
+ *
+ * ### Building from a Registry Image or Dockerfile
+ * **Example:** Pull a registry image
+ * ```typescript
+ * // runtime: waits until the image is `ready`
+ * const image = yield* images.create({ name: "repo-alpine", image: "alpine:3.20" });
+ * ```
+ *
+ * **Example:** Read the build logs of a slow image
+ * ```typescript
+ * // runtime
+ * const logs = yield* images.buildLogsUrl("repo-acme");
+ * ```
+ *
+ * ### Capturing a Sandbox's Disk
+ * A captured image keeps the disk only. Capture a {@link CreateSnapshot}
+ * instead to keep memory and running processes too.
+ *
+ * **Example:** Capture a prepared sandbox and boot new ones from it
+ * ```typescript
+ * // runtime
+ * const image = yield* images.capture({ sandboxId: sandbox.sandboxId, name: `repo-${slug}-warm` });
+ * const next = yield* sandboxes.create({ image: image.name });
  * ```
  *
  * @binding

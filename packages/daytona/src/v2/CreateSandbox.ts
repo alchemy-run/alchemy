@@ -335,12 +335,62 @@ export interface CreateSandboxClient {
  *
  * Mints a {@link ProjectApiKey} with `read:sandboxes`, `write:sandboxes`,
  * `delete:sandboxes` and `read:secrets` (or uses the `apiKey` option), and stamps `alchemy.stack`, `alchemy.stage` and
- * `alchemy.id` labels on every sandbox it creates.
+ * `alchemy.id` labels on every sandbox it creates. Daytona v2 signs no
+ * workload identity a host could federate with, so the host gets its own
+ * key, kept `Redacted` in its environment. The key is project-wide: `prefix`
+ * narrows what the binding's client touches, not what the key may do.
+ *
+ * ### Binding to a Host
+ * **Example:** A Worker that creates sandboxes from a deploy-time image
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: mints the host's project API key at deploy
+ *     const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const sandbox = yield* sandboxes.create({
+ *           lifecyclePolicy: { timeout: "10 minutes", onTimeout: "delete" },
+ *         });
+ *         const out = yield* sandbox.exec("node -v");
+ *         return yield* HttpServerResponse.json(out);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),
+ * ) {}
+ * ```
+ *
+ * **Example:** Keep the binding to sandboxes named `agent-*`
+ * ```typescript
+ * // init: no base image, so sandboxes boot Daytona's default image
+ * const sandboxes = yield* DaytonaV2.CreateSandbox({ prefix: "agent-" });
+ * ```
+ *
+ * ### Deploying Without a User Session
+ * Minting a key needs a signed-in Daytona v2 session at deploy. Pass an
+ * existing project API key to deploy from CI with an API key only.
+ *
+ * **Example:** Use the deploy's own key instead of minting one
+ * ```typescript
+ * // init: read with Config.Redacted so it binds to the host as a secret
+ * const apiKey = yield* Config.Redacted("DAYTONA_V2_API_KEY");
+ * const sandboxes = yield* DaytonaV2.CreateSandbox(Warm, { apiKey });
+ * ```
  *
  * ### One Sandbox per User
+ * A stopped sandbox wakes fastest: starting one takes about 0.6–0.85 s,
+ * while resuming a paused one takes about 2.5 s. Stop idle sandboxes
+ * (`onIdleTimeout: "stop"`) unless their memory and running processes must
+ * survive; pause them only then.
+ *
  * **Example:** Get or create `dev-{user}`, stopped after 15 idle minutes
  * ```typescript
+ * // init
  * const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+ * // runtime
  * const sandbox = yield* sandboxes.getOrCreate(`dev-${user}`, {
  *   persistent: true,
  *   labels: { user },

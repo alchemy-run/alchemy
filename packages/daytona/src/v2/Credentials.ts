@@ -57,16 +57,6 @@ export class AuthContext extends Context.Service<AuthContext, Effect.Effect<Reso
 ) {}
 
 /**
- * Build a `Credentials` layer from a pre-validated runtime config (minted
- * `ProjectApiKey` or `OrgApiKey` attributes stored in `RuntimeContext`).
- */
-export const fromRuntimeConfig = (config: Config) =>
-  Layer.effect(
-    Credentials,
-    check(config).pipe(Effect.map((checked) => Effect.succeed(checked))),
-  ).pipe(Layer.orDie);
-
-/**
  * A `Credentials` + `AuthContext` layer that resolves Daytona v2 credentials
  * through the Alchemy AuthProvider for the current profile.
  */

@@ -35,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as OAuthClient from "./internal/OAuthClient.ts";
 
 export const DAYTONA_V2_AUTH_PROVIDER_NAME = "DaytonaV2";
@@ -180,13 +181,15 @@ const pick = <A>(
 /** Pick the organization and project the session acts on. */
 const selectProject = (accessToken: Redacted.Redacted<string>) =>
   Effect.gen(function* () {
-    const orgs = yield* organizations.listOrgs({ limit: 200 });
-    const orgId = yield* pick("organization", orgs.organizations, (o) => ({
+    const orgs = yield* organizations.listOrgs.items({ limit: 200 }).pipe(Stream.runCollect);
+    const orgId = yield* pick("organization", Array.from(orgs), (o) => ({
       value: o.id,
       label: o.name,
     }));
-    const page = yield* projects.listProjects({ org_id: orgId, limit: 200 });
-    const projectId = yield* pick("project", page.projects, (p) => ({
+    const projectList = yield* projects.listProjects
+      .items({ org_id: orgId, limit: 200 })
+      .pipe(Stream.runCollect);
+    const projectId = yield* pick("project", Array.from(projectList), (p) => ({
       value: p.id,
       label: p.name,
     }));

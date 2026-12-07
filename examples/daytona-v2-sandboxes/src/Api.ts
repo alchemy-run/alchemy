@@ -47,7 +47,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const url = new URL(request.url, "http://api");
 
         if (request.method === "POST" && url.pathname === "/run") {
-          return yield* HttpServerResponse.json(yield* run(yield* request.text));
+          const command = yield* request.text;
+          const result = yield* run(command);
+          return yield* HttpServerResponse.json(result);
         }
 
         const user = /^\/users\/([a-z0-9-]+)$/.exec(url.pathname)?.[1];
@@ -62,7 +64,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const [, owner, file] = match as unknown as [string, string, string];
           const sandbox = yield* userSandbox(owner);
           if (request.method === "PUT") {
-            yield* sandbox.files.write(`${REPO}/${file}`, yield* request.text);
+            const body = yield* request.text;
+            yield* sandbox.files.write(`${REPO}/${file}`, body);
           }
           const content = yield* sandbox.files.readText(`${REPO}/${file}`);
           return yield* HttpServerResponse.json({ sandboxId: sandbox.sandboxId, content });

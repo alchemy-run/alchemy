@@ -118,7 +118,7 @@ export const OrganizationInvitationProvider = () =>
         const orgId = yield* organizationIdFor(undefined);
         const all = yield* cpAuth(
           organizations.listOrgInvitations.items({ org_id: orgId }).pipe(Stream.runCollect),
-        ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
+        );
         return Array.from(all)
           .filter((inv) => inv.status === "pending")
           .map(toAttributes);

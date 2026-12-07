@@ -97,14 +97,82 @@ export type ProjectApiKey = Resource<
  * host automatically with only the permissions they need.
  *
  * The token is returned only when created and stored as `Redacted` in state.
- * Changing `project`, `name`, `permissions`, `expiresAt`, or `serviceAccount`
- * mints a new key and revokes the old one; `syncToV0` updates in place.
+ * Destroying the resource revokes the key.
+ *
+ * :::caution
+ * Minting a key needs a signed-in Daytona v2 session at deploy; with an API
+ * key the deploy fails with `UserSessionRequired`. Changing `project`,
+ * `name`, `permissions`, `expiresAt`, or `serviceAccount` mints a new key and
+ * revokes the old one, so every consumer of `token` must be redeployed with
+ * it; `syncToV0` updates in place.
+ * :::
  *
  * ### Minting a Scoped Project Key
+ * Permissions are `<action>:<object>` strings such as `read:sandboxes`,
+ * `write:images` or `delete:volumes`; `DaytonaV2.ReadOrganization`'s
+ * `listPermissions` returns the full catalog.
+ *
  * **Example:** A key limited to sandbox management
  * ```typescript
  * const key = yield* DaytonaV2.ProjectApiKey("SandboxWorker", {
  *   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
+ * });
+ * ```
+ *
+ * **Example:** A read-only key in another project
+ * ```typescript
+ * export const Staging = DaytonaV2.Project("Staging", { name: "staging" });
+ * export const Reader = DaytonaV2.ProjectApiKey("Reader", {
+ *   project: Staging,
+ *   permissions: ["read:sandboxes", "read:images"],
+ * });
+ * ```
+ *
+ * ### Handing the Token to a Host
+ * Runtime bindings mint their own keys; mint one yourself for code that
+ * calls Daytona without them, such as an async Worker using Daytona's SDK.
+ *
+ * **Example:** Bind the token to a Worker as a secret
+ * ```typescript
+ * const key = yield* DaytonaV2.ProjectApiKey("ApiKey", {
+ *   permissions: ["read:sandboxes", "write:sandboxes"],
+ * });
+ * const api = yield* Cloudflare.Worker("Api", {
+ *   main: "./src/api.ts",
+ *   env: { DAYTONA_API_KEY: key.token },
+ * });
+ * ```
+ *
+ * ### Service Account Keys
+ * **Example:** A key owned by a CI service account instead of the deployer
+ * ```typescript
+ * export const CiBot = DaytonaV2.ServiceAccount("CiBot", { roles: ["developer"] });
+ * export const CiKey = DaytonaV2.ProjectApiKey("CiKey", {
+ *   serviceAccount: CiBot,
+ *   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
+ * });
+ * ```
+ *
+ * ### Expiry and Rotation
+ * **Example:** Rotate by moving the expiry forward
+ * ```typescript
+ * // Changing `expiresAt` mints a new key and revokes the old one.
+ * export const CiKey = DaytonaV2.ProjectApiKey("CiKey", {
+ *   permissions: ["read:sandboxes", "write:sandboxes"],
+ *   expiresAt: "2027-03-01T00:00:00Z",
+ * });
+ * ```
+ *
+ * ### Daytona v0 Key Sync
+ * Daytona copies eligible v2 keys to v0 by default, and the v0 copy can read
+ * every sandbox, snapshot and registry in the organization. Alchemy keys
+ * stay v2-only unless you set `syncToV0`.
+ *
+ * **Example:** Let a key also work against the v0 API during a migration
+ * ```typescript
+ * export const Bridge = DaytonaV2.ProjectApiKey("Bridge", {
+ *   permissions: ["read:sandboxes"],
+ *   syncToV0: true,
  * });
  * ```
  *
@@ -178,7 +246,7 @@ export const ProjectApiKeyProvider = () =>
         if (ctx === undefined || ctx.projectId === undefined) return [];
         const keys = yield* cpAuth(
           apiKeys.listProjectApiKeys.items({ project_id: ctx.projectId }).pipe(Stream.runCollect),
-        ).pipe(Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed([])));
+        );
         const active = Array.from(keys).filter((k) => !k.revoked_at && k.id !== ctx.keyId);
         if (active.length === 0) return [];
         const endpoints = yield* currentEndpoints;

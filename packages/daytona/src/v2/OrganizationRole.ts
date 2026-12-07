@@ -119,9 +119,7 @@ export const OrganizationRoleProvider = () =>
       stables: ["roleId", "orgId", "kind"],
       list: Effect.fn(function* () {
         const orgId = yield* organizationIdFor(undefined);
-        const res = yield* cpAuth(roles.listOrganizationRoles({ org_id: orgId })).pipe(
-          Effect.catchTag("DaytonaV2.UserSessionRequired", () => Effect.succeed({ roles: [] })),
-        );
+        const res = yield* cpAuth(roles.listOrganizationRoles({ org_id: orgId }));
         return res.roles.filter((r) => r.kind === "custom").map((r) => toAttributes(orgId, r));
       }),
       diff: Effect.fn(function* ({ news, output }) {
