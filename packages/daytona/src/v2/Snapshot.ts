@@ -194,7 +194,16 @@ export const SnapshotProvider = () =>
         return Array.from(all).map(toSnapshotAttributes);
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // A sandbox's ID is stable, so an unresolved source on an existing
+        // snapshot means the sandbox is being created or replaced: capture it again.
+        if (!isResolved(news.sandbox)) {
+          return {
+            action: "replace",
+            deleteFirst: news.name !== undefined && news.name === output.name,
+          } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const name = yield* resolveName(
           id,
           news.name,
