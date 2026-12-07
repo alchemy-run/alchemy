@@ -250,6 +250,14 @@ export type JobProps = PlatformProps & {
    * VPC Access configuration for the task.
    */
   vpcAccess?: JobVpcAccess;
+  /**
+   * Volumes to make available to containers (for example Cloud SQL instances,
+   * secrets, `emptyDir`, GCS, or NFS). Names match
+   * `containers[*].volumeMounts[*].name`. Changing them updates the job in
+   * place; `[]` removes every volume.
+   * @default the job's existing volumes are left unmanaged
+   */
+  volumes?: cloudrun.GoogleCloudRunV2VolumeList;
 };
 
 export type Job = Resource<
@@ -380,6 +388,37 @@ export type JobShape =
  *     {
  *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
  *       env: [{ name: "STAGE", value: "prod" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * ### Mounting volumes
+ * Declare volumes on the job and mount them by name in a container. Leaving
+ * `volumes` out keeps whatever volumes the job already has; `volumes: []`
+ * removes them.
+ *
+ * **Example:** In-memory scratch space
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
+ *   containers: [
+ *     {
+ *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
+ *       volumeMounts: [{ name: "scratch", mountPath: "/scratch" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Cloud SQL socket
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "cloudsql", cloudSqlInstance: { instances: [db.connectionName] } }],
+ *   containers: [
+ *     {
+ *       image,
+ *       volumeMounts: [{ name: "cloudsql", mountPath: "/cloudsql" }],
  *     },
  *   ],
  * });
@@ -652,6 +691,23 @@ const comparableEnv = (env: cloudrun.GoogleCloudRunV2EnvVarList | undefined) =>
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 
+const comparableVolumeMounts = (
+  mounts:
+    | readonly {
+        name?: string | undefined;
+        mountPath?: string | undefined;
+        subPath?: string | undefined;
+      }[]
+    | undefined,
+) =>
+  [...(mounts ?? [])]
+    .map((mount) => ({
+      name: mount.name ?? "",
+      mountPath: mount.mountPath ?? "",
+      subPath: mount.subPath ?? "",
+    }))
+    .sort((left, right) => left.mountPath.localeCompare(right.mountPath));
+
 const comparableContainers = (containers: JobContainer[] | undefined) =>
   (containers ?? []).map((container) => ({
     name: container.name ?? "",
@@ -661,6 +717,10 @@ const comparableContainers = (containers: JobContainer[] | undefined) =>
     env: comparableEnv(toApiContainers([container])[0]?.env),
     workingDir: container.workingDir ?? "",
     limits: container.resources?.limits ? tagRecord(container.resources.limits) : {},
+    volumeMounts:
+      container.volumeMounts !== undefined
+        ? comparableVolumeMounts(container.volumeMounts)
+        : undefined,
   }));
 
 const comparableObservedContainers = (
@@ -677,6 +737,10 @@ const comparableObservedContainers = (
       env: comparableEnv(container.env),
       workingDir: container.workingDir ?? "",
       limits: user?.resources?.limits ? tagRecord(container.resources?.limits) : {},
+      volumeMounts:
+        user?.volumeMounts !== undefined
+          ? comparableVolumeMounts(container.volumeMounts)
+          : undefined,
     };
   });
 
@@ -699,7 +763,7 @@ const desiredTemplate = (
       executionEnvironment: news.executionEnvironment ?? task?.executionEnvironment,
       encryptionKey: news.encryptionKey ?? task?.encryptionKey,
       vpcAccess: news.vpcAccess ?? task?.vpcAccess,
-      volumes: task?.volumes,
+      volumes: news.volumes ?? task?.volumes,
       gpuZonalRedundancyDisabled: task?.gpuZonalRedundancyDisabled,
       nodeSelector: task?.nodeSelector,
     },
@@ -1043,6 +1107,9 @@ const makeJobProvider = () =>
       const vpcChanged =
         news.vpcAccess !== undefined &&
         stable(news.vpcAccess) !== stable(current.template?.template?.vpcAccess);
+      const volumesChanged =
+        news.volumes !== undefined &&
+        stable(news.volumes) !== stable(current.template?.template?.volumes ?? []);
       const launchStageChanged =
         news.launchStage !== undefined && (current.launchStage ?? "GA") !== news.launchStage;
       const binaryAuthorizationChanged =
@@ -1068,6 +1135,7 @@ const makeJobProvider = () =>
         executionEnvironmentChanged ||
         encryptionKeyChanged ||
         vpcChanged ||
+        volumesChanged ||
         launchStageChanged ||
         binaryAuthorizationChanged ||
         executionLabelsChanged ||

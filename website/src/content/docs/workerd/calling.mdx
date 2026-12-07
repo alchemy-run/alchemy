@@ -1,0 +1,123 @@
+---
+title: Calling a Worker
+description: How a Worker calls another Worker of its pool — typed RPC methods with bindWorker, plain HTTP with Fetch, and a Durable Object class another Worker hosts.
+---
+
+Workers of one pool call each other through bindings. A call goes from isolate to isolate inside one instance: it never touches the network, and needs no address or credential.
+
+## Call a Worker's methods
+
+Declare the Worker that is called apart from its implementation. The declaration says what its methods are, and is all a caller imports:
+
+```typescript title="src/backend.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import type * as Effect from "effect/Effect";
+
+export class Backend extends Workerd.Worker<
+  Backend,
+  { greet: (name: string) => Effect.Effect<string> }
+>()("Backend") {}
+```
+
+Its implementation is a Layer, in a file of its own:
+
+```typescript title="src/backend-live.ts"
+import * as Effect from "effect/Effect";
+import { Backend } from "./backend.ts";
+import { Default } from "./cluster.ts";
+
+export default Backend.make(
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      greet: (name: string) => Effect.succeed(`hello ${name}`),
+    };
+  }).pipe(Effect.provide(Default)),
+);
+```
+
+`Workerd.bindWorker` gives the caller a typed client of the methods:
+
+```typescript title="src/front.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Backend } from "./backend.ts";
+import { Default } from "./cluster.ts";
+
+export default class Front extends Workerd.Worker<Front>()(
+  "Front",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const backend = yield* Workerd.bindWorker(Backend);
+
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text(yield* backend.greet("sam"));
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+The Stack provides the implementation:
+
+```typescript title="alchemy.run.ts"
+Effect.gen(function* () {
+  const front = yield* Front;
+  yield* Backend;
+  return { url: front.url };
+}).pipe(Effect.provide(BackendLive));
+```
+
+A method's typed failure reaches the caller as the same failure, and a method that returns a Stream is a Stream on the other side.
+
+A Worker declared with its implementation inline can be bound too, as long as its implementation binds nothing of its own: the caller's bundle holds whatever the declaration holds.
+
+## Send a request
+
+`Workerd.Fetch` binds another Worker and sends it an HTTP request:
+
+```typescript title="src/front.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Backend } from "./backend.ts";
+import { Default } from "./cluster.ts";
+
+export default class Front extends Workerd.Worker<Front>()(
+  "Front",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const backend = yield* Workerd.Fetch(yield* Backend);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const response = yield* backend(HttpClientRequest.get("http://backend/health"));
+        return HttpServerResponse.text(yield* response.text);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.FetchBinding))),
+) {}
+```
+
+## Call a Durable Object another Worker hosts
+
+A class is hosted by one Worker. Another Worker of the pool reaches its instances with `from`:
+
+```typescript title="src/reports.ts"
+const counters = yield* Counter.from(Api);
+const visits = yield* counters.getByName("visits").get();
+```
+
+## Both Workers must be on one pool
+
+workerd binds a Worker by its name within one configuration, which is one pool's. A Worker on another pool, or anything outside workerd, calls a Worker at its `url`.
+
+## Retry a call that failed in transit
+
+In a cluster, a call to an object can fail once when the instance that ran the object stops. The stub finds the object on its next call. Alchemy retries such a call for you when the stub was made with `getByName`, so give methods that change state an id that makes a repeat harmless.
+
+See [Leaders and durability](/workerd/leaders-and-durability).
