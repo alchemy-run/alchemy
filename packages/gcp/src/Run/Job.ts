@@ -1052,9 +1052,12 @@ const makeJobProvider = () =>
         ),
         observedTask,
       );
-      const connected = yield* connectBoundVolumes(
-        { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
-        hostBindings,
+      const connected = clearStaleBoundVolumes(
+        yield* connectBoundVolumes(
+          { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
+          hostBindings,
+        ),
+        observedTask,
       );
       const effectiveNews: JobProps = {
         ...news,
@@ -1135,7 +1138,7 @@ const makeJobProvider = () =>
         (current.template?.template?.encryptionKey ?? "") !== news.encryptionKey;
       const vpcChanged =
         effectiveNews.vpcAccess !== undefined &&
-        stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess);
+        stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess ?? {});
       const volumesChanged =
         effectiveNews.volumes !== undefined &&
         stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);

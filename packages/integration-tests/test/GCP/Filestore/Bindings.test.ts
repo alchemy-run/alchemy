@@ -8,6 +8,7 @@ import * as file from "@distilled.cloud/gcp/file_v1";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as Effect from "effect/Effect";
 import { expectProbe } from "../bindingHost.ts";
+import FilestoreBindingsHostUnmounted from "./fixtures/bindings-host-unmounted.ts";
 import FilestoreBindingsHost, { Nfs, Nightly } from "./fixtures/bindings-host.ts";
 import FilestoreSnapshotBindingsHost, { Snap, ZonalNfs } from "./fixtures/snapshot-host.ts";
 
@@ -57,6 +58,8 @@ describe.skipIf(!runLifecycle)(
   "Filestore Bindings",
   {
     tags: ["provider:gcp", "provider:gcp:filestore", "provider:gcp:run", "live"],
+    // The last case redeploys the shared host without its mount.
+    sequential: true,
   },
   () => {
     beforeAll(
@@ -143,6 +146,29 @@ describe.skipIf(!runLifecycle)(
             expect(out.sourceInstance).toEqual(direct.sourceInstance);
             expect(out.sourceFileShare).toEqual("share1");
             expect(yield* hostProjectRoles(hostAccount)).toEqual(expectedRoles);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:filestore", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
+
+    describe("MountInstance removed", () => {
+      test.provider(
+        "redeploying without the mount removes its volume and VPC egress",
+        (_stack) =>
+          Effect.gen(function* () {
+            yield* sharedStack.deploy(
+              Effect.gen(function* () {
+                const host = yield* FilestoreBindingsHostUnmounted;
+                return { uri: host.uri };
+              }),
+            );
+            const host = yield* cloudrun.getProjectsLocationsServices({ name: hostName });
+            expect(host.template?.vpcAccess?.networkInterfaces ?? []).toEqual([]);
+            expect(host.template?.volumes ?? []).toEqual([]);
+            expect(host.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
           }),
         {
           tags: ["provider:gcp", "provider:gcp:filestore", "live"],

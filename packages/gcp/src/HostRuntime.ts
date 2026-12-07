@@ -236,6 +236,7 @@ export const CLOUD_SQL_VOLUME = "cloudsql";
 export const CLOUD_SQL_MOUNT_PATH = "/cloudsql";
 
 type MountTemplate = {
+  vpcAccess?: { networkInterfaces?: Array<{ tags?: string[] }> };
   volumes?: Array<{
     name?: string;
     cloudSqlInstance?: { instances?: string[] };
@@ -244,6 +245,17 @@ type MountTemplate = {
     volumeMounts?: Array<{ name?: string; mountPath?: string }>;
   }>;
 };
+
+/**
+ * Network tag on the Direct VPC egress interface an NFS mount gives its
+ * host, so a later deploy can tell it from one the user configured.
+ */
+export const BOUND_NETWORK_TAG = "alchemy-mount";
+
+const hasBoundNetwork = (template: MountTemplate | undefined) =>
+  (template?.vpcAccess?.networkInterfaces ?? []).some((item) =>
+    (item.tags ?? []).includes(BOUND_NETWORK_TAG),
+  );
 
 /** Prefix of the volume names Alchemy gives bound volumes. */
 const BOUND_VOLUME_PREFIX = "alchemy-";
@@ -355,25 +367,31 @@ export const mountBoundVolumes = <T extends MountTemplate>(
 };
 
 /**
- * When the live template still has volumes a binding that is now gone
- * attached, make the desired template state its volumes and main-container
- * mounts explicitly (an empty list rather than "unmanaged"), so the host
- * sees the difference and removes them.
+ * When the live template still has what a binding that is now gone
+ * attached (volumes, mounts, the egress an NFS mount added), make the
+ * desired template state them explicitly (empty rather than "unmanaged"),
+ * so the host sees the difference and removes them.
  */
 export const clearStaleBoundVolumes = <T extends MountTemplate>(
   template: T,
   observed: MountTemplate | undefined,
 ): T => {
-  const stale =
+  const staleVolumes =
     (observed?.volumes ?? []).some(isBoundVolume) ||
     (observed?.containers?.[0]?.volumeMounts ?? []).some(isBoundVolume);
-  if (!stale) return template;
+  const staleNetwork = template.vpcAccess === undefined && hasBoundNetwork(observed);
+  if (!staleVolumes && !staleNetwork) return template;
   return {
     ...template,
-    volumes: template.volumes ?? [],
-    containers: template.containers?.map((container, index) =>
-      index === 0 ? { ...container, volumeMounts: container.volumeMounts ?? [] } : container,
-    ),
+    ...(staleNetwork ? { vpcAccess: {} } : {}),
+    ...(staleVolumes
+      ? {
+          volumes: template.volumes ?? [],
+          containers: template.containers?.map((container, index) =>
+            index === 0 ? { ...container, volumeMounts: container.volumeMounts ?? [] } : container,
+          ),
+        }
+      : {}),
   };
 };
 
@@ -404,14 +422,14 @@ export const connectBoundVolumes = <T extends NetworkTemplate>(
 ): Effect.Effect<T, BoundNetworkConflict> =>
   Effect.gen(function* () {
     const volumes = bindings.flatMap((binding) => binding.data?.volumes ?? []);
-    const interfaces = new Map<string, { network: string; subnetwork?: string }>();
+    const interfaces = new Map<string, { network: string; subnetwork?: string; tags: string[] }>();
     for (const volume of volumes) {
       if (volume.network === undefined || volume.network === "") continue;
       interfaces.set(
         `${volume.network}/${volume.subnetwork ?? ""}`,
         volume.subnetwork === undefined
-          ? { network: volume.network }
-          : { network: volume.network, subnetwork: volume.subnetwork },
+          ? { network: volume.network, tags: [BOUND_NETWORK_TAG] }
+          : { network: volume.network, subnetwork: volume.subnetwork, tags: [BOUND_NETWORK_TAG] },
       );
     }
     const next = { ...template };
