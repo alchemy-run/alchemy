@@ -1542,7 +1542,7 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Say what the words of a business mean: classes and properties defined over a Domain model, from which SQL tables and views, a lake, a property graph, a catalog's glossary and an agent's tools are derived.
 
-- [Ontology](https://alchemy.run/ontology) — Say what the words of your business mean, once. Define classes and properties over your Domain model, and derive SQL tables and views, a lake, a property graph, a catalog's glossary and an agent's tools from the definitions.
+- [Ontology](https://alchemy.run/ontology) — Say what the words of your business mean, once. Define classes and properties over your Domain model, and derive SQL tables and views, a lake, a property graph and a catalog's glossary from the definitions.
 - [What is an ontology?](https://alchemy.run/ontology/what-is-an-ontology) — The concepts of an ontology: individuals, classes, properties, defined classes, facts and rules, and how one definition of a business's words lays out every store that holds its data.
 - [Class](https://alchemy.run/ontology/class) — A class is a kind of thing. Name one, say what it is a kind of, define it with an expression over properties, or state rules every member must keep.
 - [Property](https://alchemy.run/ontology/property) — A property is what can be said of a thing. Declare its domain and range, say how many values it has, derive it from other properties, and name the events that state it.
@@ -1576,7 +1576,6 @@ Say what the words of a business mean: classes and properties defined over a Dom
 - [Unity Catalog](https://alchemy.run/ontology/unity-catalog) — Register an ontology's lake in Unity Catalog, with each definition kept as a property of the table.
 - [Data lake on AWS](https://alchemy.run/ontology/data-lake-aws) — Keep an ontology's data lake on AWS. Write its rows to an Iceberg table of an S3 table bucket, ask Athena what it holds, and describe it in the Glue Data Catalog's business glossary.
 - [Data lake on Cloudflare](https://alchemy.run/ontology/data-lake-cloudflare) — Keep an ontology's data lake on Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
-- [Agents](https://alchemy.run/ontology/agents) — Give an AI.Process an ontology's classes and properties to read. Each term becomes tools whose descriptions carry its definition, and every call reads as whoever the session acts for.
 - [Exporting OWL](https://alchemy.run/ontology/owl) — An ontology's expressions are OWL 2's. Print a term as the sentence it is, and export the whole ontology as functional syntax or Turtle for the tools that read OWL.
 
 ## API reference

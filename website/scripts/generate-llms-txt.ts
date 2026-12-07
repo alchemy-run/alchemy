@@ -1332,7 +1332,6 @@ const SECTIONS: Section[] = [
         "ontology/unity-catalog",
         "ontology/data-lake-aws",
         "ontology/data-lake-cloudflare",
-        "ontology/agents",
         "ontology/owl",
       ],
     },

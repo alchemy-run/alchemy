@@ -31,4 +31,4 @@ yield* store.members(Overdrawn);
 program.pipe(Effect.provide(Ontology.MemoryStore(BankOntology)));
 ```
 
-`@alchemy.run/ontology/Facts` keeps an ontology's store up to date from a Domain model's events, and `@alchemy.run/ontology/Mention` gives an `AI.Process` tools that read it as whoever the session acts for.
+`@alchemy.run/ontology/Facts` keeps an ontology's store up to date from a Domain model's events.

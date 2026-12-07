@@ -2216,10 +2216,7 @@ export default defineConfig({
             },
             {
               label: "Clients",
-              items: [
-                { label: "Agents", link: "/ontology/agents" },
-                { label: "Exporting OWL", link: "/ontology/owl" },
-              ],
+              items: [{ label: "Exporting OWL", link: "/ontology/owl" }],
             },
           ],
         },
