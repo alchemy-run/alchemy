@@ -69,6 +69,7 @@ export * from "./ListMemoryRecordsHttp.ts";
 export * from "./ListSessions.ts";
 export * from "./ListSessionsHttp.ts";
 export * from "./Memory.ts";
+export * from "./ObjectHost.ts";
 export * from "./OAuth2CredentialProvider.ts";
 export * from "./PaymentManager.ts";
 export * from "./RetrieveMemoryRecords.ts";

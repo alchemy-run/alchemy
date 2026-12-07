@@ -8,8 +8,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import ClaudeRuntimeCallerLive, { ClaudeRuntimeCaller } from "./fixtures/claude-runtime/caller.ts";
-import ClaudeRuntimeLive, { ClaudeRuntime } from "./fixtures/claude-runtime/program.ts";
+import ClaudeRuntimeCaller from "./fixtures/claude-runtime/caller.ts";
 import { pushingCases } from "./pushing.ts";
 
 // GitHub: the gateway pushes to a repository with the provider's token.
@@ -33,7 +32,7 @@ const call = Effect.fn(function* (path: string, query: Record<string, string> = 
 });
 
 describe.skipIf(!!process.env.FAST).sequential(
-  "processes on Claude Code, hosted on an AgentCore Runtime",
+  "processes on Claude Code, each session in an AgentCore Runtime microVM, called from a Lambda",
   {
     tags: [
       "provider:aws",
@@ -50,10 +49,9 @@ describe.skipIf(!!process.env.FAST).sequential(
         yield* sharedStack.destroy();
         const { functionUrl } = yield* sharedStack.deploy(
           Effect.gen(function* () {
-            yield* ClaudeRuntime;
             const caller = yield* ClaudeRuntimeCaller;
             return { functionUrl: caller.functionUrl };
-          }).pipe(Effect.provide(Layer.mergeAll(ClaudeRuntimeLive, ClaudeRuntimeCallerLive))),
+          }),
         );
         baseUrl = functionUrl!.replace(/\/+$/, "");
         yield* call("ping").pipe(

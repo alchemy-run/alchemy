@@ -10,10 +10,12 @@ import { BunHttpServer, HttpServer } from "alchemy/Http";
 import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import {
   entrypointLayer,
+  entrypointTag,
   resolveProgram,
   runProcess,
   stackFromEnv,
 } from "alchemy/Runtime/Bootstrap";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -21,6 +23,8 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import { RuntimeHost } from "../BedrockAgentCore/RuntimeHost.ts";
 
 /**
  * The program's server, which also answers the service's health check:
@@ -56,9 +60,27 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
     Logger.layer([Logger.consolePretty()]),
   );
 
+  // The runtime the program is: its default export, or the one a Layer
+  // exported as the default holds (`AgentCore.layerObjectHost`).
+  const self = Layer.effectContext(
+    Effect.gen(function* () {
+      let hosted: Context.Context<never> | undefined;
+      const built = yield* Layer.build(entrypointLayer(entrypoint)).pipe(
+        Effect.provideService(RuntimeHost, {
+          host: (context) => Effect.sync(() => void (hosted = context)),
+        }),
+      );
+      if (Option.isSome(Context.getOption(built, entrypointTag))) return built;
+      if (hosted !== undefined) return Context.merge(built, hosted);
+      return yield* Effect.die(
+        new Error("The program's default export is neither a runtime nor a Layer that holds one."),
+      );
+    }),
+  );
+
   const program = resolveProgram("program").pipe(
     Effect.provide(
-      entrypointLayer(entrypoint).pipe(
+      self.pipe(
         Layer.provideMerge(stackFromEnv),
         // The runtime's role, wherever the microVM offers its credentials.
         Layer.provideMerge(Credentials.fromChain()),

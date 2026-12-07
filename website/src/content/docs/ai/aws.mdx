@@ -252,7 +252,7 @@ export default Agent.make(
     main: import.meta.filename,
     docker: {
       base: "node:22-bookworm",
-      setup: ["npm install -g bun @anthropic-ai/claude-code"],
+      setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
     },
     platformVersion: "V2",
     filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],

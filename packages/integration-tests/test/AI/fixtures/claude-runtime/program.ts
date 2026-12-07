@@ -1,19 +1,15 @@
 /**
- * Processes on Claude Code, hosted on an AgentCore Runtime: each session of
- * the runtime is a microVM that runs this program, and Claude Code runs
- * beside it there, as a process of its own. The microVM's role is the only
- * credential in it.
+ * Processes on Claude Code, hosted on an AgentCore Runtime: each session is
+ * a microVM that runs this program, and Claude Code runs beside it there, as
+ * a process of its own. The microVM's role is the only credential in it.
  */
 import * as AI from "@alchemy.run/ai";
 import * as AIAWS from "@alchemy.run/ai/AWS";
 import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
-import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Gitter, GitterLive, Pusher, PusherLive, PushLive, pushing } from "../pushing.ts";
+import { GitterLive, PusherLive, PushLive, pushing } from "../pushing.ts";
 
 /** Where the runtime keeps a session's files across its microVMs. */
 const WORKSPACE = "/mnt/workspace";
@@ -47,7 +43,7 @@ const CountLinesLive = CountLines.make(
   }),
 );
 
-class Coder extends AI.Process<Coder>()("Coder", {}) {}
+export class Coder extends AI.Process<Coder>()("Coder", {}) {}
 
 const CoderLive = Coder.toLayer({
   description: "Run commands, add numbers and count lines.",
@@ -82,57 +78,21 @@ const Live = Layer.mergeAll(CoderLive, PusherLive, GitterLive).pipe(
   pushing,
 );
 
-export class ClaudeRuntime extends AgentCore.Runtime<ClaudeRuntime>()("ClaudeRuntime") {}
-
-export default ClaudeRuntime.make(
+/**
+ * Every session of every process here in a microVM of its own: a session
+ * of the runtime `ClaudeRuntime`, which loads this file.
+ */
+export default AIAWS.RuntimeSessions(
+  "ClaudeRuntime",
   {
     main: import.meta.filename,
     docker: {
       base: "node:22-bookworm",
-      setup: ["npm install -g bun @anthropic-ai/claude-code"],
+      setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
     },
     // Mounts need the second platform version.
     platformVersion: "V2",
     filesystemConfigurations: [{ sessionStorage: { mountPath: WORKSPACE } }],
   },
-  Effect.gen(function* () {
-    const processes = {
-      Coder: yield* Coder,
-      Pusher: yield* Pusher,
-      Gitter: yield* Gitter,
-    };
-
-    return {
-      // An invocation arrives as `POST /invocations`, in the microVM of its session.
-      fetch: Effect.gen(function* () {
-        const request = yield* HttpServerRequest;
-        const { path, query } = (yield* request.json) as {
-          path: string;
-          query: Record<string, string>;
-        };
-        const [name, action] = path.split("/");
-        const process = processes[name as keyof typeof processes];
-        if (process === undefined) return HttpServerResponse.text("not found", { status: 404 });
-        const key = query.session ?? "";
-        const session = process.get(key);
-
-        if (action === "prompt") {
-          return yield* HttpServerResponse.json(yield* session.prompt(query.text!));
-        }
-        if (action === "history") {
-          return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));
-        }
-        if (action === "delete") {
-          yield* process.delete(key);
-          return yield* HttpServerResponse.json(yield* session.history());
-        }
-        return HttpServerResponse.text("not found", { status: 404 });
-      }).pipe(
-        Effect.catchTag("HarnessError", (error) =>
-          HttpServerResponse.json({ error: error.message }, { status: 502 }),
-        ),
-        Effect.orDie,
-      ),
-    };
-  }).pipe(Effect.provide(Live)),
+  Live,
 );

@@ -8,5 +8,6 @@
 export * from "./AgentCoreHarness.ts";
 export * from "./ClaudeHarness.ts";
 export * from "./Model.ts";
+export * from "./RuntimeSessions.ts";
 export * from "./Sandboxes.ts";
 export * from "./Storage.ts";

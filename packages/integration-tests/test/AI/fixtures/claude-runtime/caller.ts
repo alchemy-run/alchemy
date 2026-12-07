@@ -1,54 +1,56 @@
-import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
+/**
+ * A Function that holds none of the processes: each call to a session goes
+ * to that session's microVM, with `InvokeAgentRuntime` as this Function's
+ * role. It is granted nothing of the processes'.
+ */
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Stream from "effect/Stream";
-import { ClaudeRuntime } from "./program.ts";
+import { Gitter, Pusher } from "../pushing.ts";
+import ClaudeRuntimeSessions, { Coder } from "./program.ts";
 
-/** A Function that invokes the runtime with its own role: a session of its is a microVM. */
-export class ClaudeRuntimeCaller extends Lambda.Function<ClaudeRuntimeCaller>()(
+export default class ClaudeRuntimeCaller extends Lambda.Function<ClaudeRuntimeCaller>()(
   "ClaudeRuntimeCaller",
-) {}
-
-export default ClaudeRuntimeCaller.make(
-  {
-    main: import.meta.filename,
-    functionUrl: true,
-    // One request waits for a whole turn of Claude Code.
-    timeout: Duration.minutes(5),
-  },
+  // One request waits for a whole turn of Claude Code.
+  { main: import.meta.filename, functionUrl: true, timeout: Duration.minutes(5) },
   Effect.gen(function* () {
-    const invoke = yield* AgentCore.InvokeAgentRuntime(yield* ClaudeRuntime);
+    const processes = {
+      Coder: yield* Coder,
+      Pusher: yield* Pusher,
+      Gitter: yield* Gitter,
+    };
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.originalUrl);
         if (url.pathname === "/ping") return yield* HttpServerResponse.json({ ok: true });
-        const query = Object.fromEntries(url.searchParams);
-        const response = yield* invoke({
-          // A session id is at least 33 characters.
-          runtimeSessionId: `alchemy-claude-runtime-${query.session ?? ""}-`.padEnd(33, "0"),
-          payload: JSON.stringify({ path: url.pathname.slice(1), query }),
-        });
-        const body =
-          response.response === undefined
-            ? ""
-            : yield* response.response.pipe(Stream.decodeText(), Stream.mkString);
-        return HttpServerResponse.text(body, {
-          status: response.statusCode ?? 200,
-          contentType: "application/json",
-        });
+        const [name, action] = url.pathname.slice(1).split("/");
+        const process = processes[name as keyof typeof processes];
+        if (process === undefined) return HttpServerResponse.text("not found", { status: 404 });
+        const key = url.searchParams.get("session") ?? "";
+        const session = process.get(key);
+
+        if (action === "prompt") {
+          return yield* HttpServerResponse.json(
+            yield* session.prompt(url.searchParams.get("text") ?? ""),
+          );
+        }
+        if (action === "history") {
+          return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));
+        }
+        if (action === "delete") {
+          yield* process.delete(key);
+          return yield* HttpServerResponse.json(yield* session.history());
+        }
+        return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(
-        Effect.catch((error) =>
-          HttpServerResponse.json(
-            { error: "_tag" in error ? error._tag : "Error", message: String(error.message ?? "") },
-            { status: 502 },
-          ),
+        // Answer with the failure, so a case can say what went wrong.
+        Effect.catchCause((cause) =>
+          Effect.succeed(HttpServerResponse.text(String(cause), { status: 500 })),
         ),
-        Effect.orDie,
       ),
     };
-  }).pipe(Effect.provide(AgentCore.InvokeAgentRuntimeHttp)),
-);
+  }).pipe(Effect.provide(ClaudeRuntimeSessions)),
+) {}

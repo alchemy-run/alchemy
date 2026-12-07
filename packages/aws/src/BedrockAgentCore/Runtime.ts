@@ -103,7 +103,7 @@ export interface RuntimeProps extends PlatformProps {
     base?: string;
     /**
      * Commands run as root while the image is built, before the program is
-     * copied in: `["npm install -g bun @anthropic-ai/claude-code"]`. They
+     * copied in: `["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"]`. They
      * run in the ARM64 image, so the machine that deploys needs Docker's
      * emulation (Docker Desktop has it; a Linux runner needs QEMU's
      * `binfmt`).
