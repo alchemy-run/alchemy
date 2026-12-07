@@ -5905,6 +5905,22 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/daytona-v2-program:
+    dependencies:
+      '@alchemy.run/daytona':
+        specifier: workspace:*
+        version: link:../../packages/daytona
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
   examples/daytona-v2-sandboxes:
     dependencies:
       '@alchemy.run/cloudflare':

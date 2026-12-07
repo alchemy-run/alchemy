@@ -10,9 +10,14 @@ const DEFAULT_WAIT_TIMEOUT_MS = 300_000;
 /** Per-poll cap on a single `waitProcess` HTTP long-poll (60 seconds) to avoid proxy timeouts. */
 const WAIT_POLL_CHUNK_MS = 60_000;
 
-/** A sandbox process timed out before exiting. */
+/**
+ * A process ran past its `timeout` (`exec`, `start`'s `wait`) and was killed
+ * with `SIGKILL`. Catch it with `Effect.catchTag("DaytonaV2.ProcessTimedOut", …)`.
+ */
 export class ProcessTimedOut extends Data.TaggedError("DaytonaV2.ProcessTimedOut")<{
+  /** The Daytona process ID. */
   readonly processId: string;
+  /** The daemon's reason, `"timed_out"`. */
   readonly reason: string;
 }> {
   override get message() {
@@ -20,10 +25,18 @@ export class ProcessTimedOut extends Data.TaggedError("DaytonaV2.ProcessTimedOut
   }
 }
 
-/** A sandbox process terminated without a normal exit code (e.g. signaled or lost). */
+/**
+ * A process ended without an exit code: killed by a signal (reason
+ * `"signaled"`, as after `kill()`), lost (`"lost"`), or failed to start
+ * (`"failed"`). `exec` and `start`'s `wait` fail
+ * with it. Catch it with `Effect.catchTag("DaytonaV2.ProcessTerminated", …)`.
+ */
 export class ProcessTerminated extends Data.TaggedError("DaytonaV2.ProcessTerminated")<{
+  /** The Daytona process ID. */
   readonly processId: string;
+  /** The daemon's reason: `"signaled"`, `"lost"`, `"failed"`, or `"unknown"` without one. */
   readonly reason: string;
+  /** The signal that ended it, such as `"SIGKILL"`, when signaled. */
   readonly signal?: string;
 }> {
   override get message() {

@@ -129,6 +129,7 @@ const examples = [
   "./examples/azure-website-waku",
   "./examples/daytona-sandboxes",
   "./examples/daytona-v2-sandboxes",
+  "./examples/daytona-v2-program",
   "./examples/fly-app",
   "./examples/fly-service",
   "./examples/fly-website-vite",

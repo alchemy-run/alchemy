@@ -107,12 +107,24 @@ export interface SandboxNetworkPolicy {
   };
 }
 
+// Declared here rather than re-aliased from distilled, so a program's inferred
+// `DaytonaV2.Sandbox` type names them through this package.
+
+/** Sandbox class: `"linux"` or `"macos"`. */
+export type SandboxClass = "linux" | "macos";
+
+/** What a lifecycle timeout does to a sandbox: `stop`, `pause` or `delete`. */
+export type LifecycleAction = "stop" | "pause" | "delete";
+
+/** Linux desktop configuration for a sandbox. */
+export interface DesktopConfig extends sandboxes.DesktopConfig {}
+
 /** Automatic idle and wall-clock lifecycle policy for a Daytona v2 sandbox. */
 export interface SandboxLifecyclePolicy {
   /** Idle duration before `onIdleTimeout` runs (minimum 60 s; `0` or `-1` clears). */
   idleExpiry?: Duration.Input;
   /** Action on idle expiry (`stop`, `pause`, `delete`). */
-  onIdleTimeout?: sandboxes.LifecycleAction;
+  onIdleTimeout?: LifecycleAction;
   /**
    * Maximum lifetime before `onTimeout` runs. It can't be turned off, and it
    * restarts on every start and resume.
@@ -121,7 +133,7 @@ export interface SandboxLifecyclePolicy {
    */
   timeout?: Duration.Input;
   /** Action on timeout (`stop`, `pause`, `delete`). */
-  onTimeout?: sandboxes.LifecycleAction;
+  onTimeout?: LifecycleAction;
   /** Wake a stopped persistent Linux sandbox on incoming preview/toolbox traffic. */
   wakeOnRequest?: boolean;
 }
@@ -144,7 +156,7 @@ export interface SandboxProps extends PlatformProps {
    * Sandbox class: `"linux"` (default) or `"macos"`. Changing it replaces the sandbox.
    * @default "linux"
    */
-  class?: sandboxes.SandboxClass;
+  class?: SandboxClass;
   /**
    * Image to boot from (a `DaytonaV2.Image`, `{ name }`, or image name/ID).
    * Omit on Linux to boot the platform default image. Changing it replaces
@@ -177,7 +189,7 @@ export interface SandboxProps extends PlatformProps {
   /** Preferred CPU type (Linux). Changing replaces. */
   cpuType?: string;
   /** Linux desktop configuration (`xfce` or `gnome`). Changing replaces. */
-  desktop?: sandboxes.DesktopConfig;
+  desktop?: DesktopConfig;
   /** Mac reservation ID, or `"new"` to reserve one with the sandbox (macOS only; a paid, per-period rental). Changing replaces. */
   reservation?: string;
   /** Auto-renew a reservation bought via `reservation: "new"` (macOS only). Changing replaces. */
@@ -265,7 +277,7 @@ export interface SandboxAttributes {
   /** Sandbox name. */
   name: string;
   /** Sandbox class (`linux` or `macos`). */
-  class: sandboxes.SandboxClass;
+  class: SandboxClass;
   /** Current lifecycle status (`running`, `stopped`, `paused`, …). */
   status: string;
   /** Region the sandbox runs in. */

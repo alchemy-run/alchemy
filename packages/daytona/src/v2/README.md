@@ -2,10 +2,10 @@
 
 [Daytona v2](https://www.daytona.io) for [Alchemy](https://alchemy.run): sandboxes, images, snapshots, volumes, secrets and projects on Daytona's project-scoped API (`https://api.daytona.com`), built on [`@distilled.cloud/daytona/v2`](https://github.com/alchemy-run/distilled).
 
-It installs beside `@alchemy.run/daytona` (v0), so v0 stacks keep working while new ones target v2. See [Moving from v0](#moving-from-v0).
+It ships in `@alchemy.run/daytona` beside v0 (`@alchemy.run/daytona`), imported from `@alchemy.run/daytona/v2`, so v0 stacks keep working while new ones target v2. See [Moving from v0](#moving-from-v0).
 
 ```sh
-pnpm add alchemy @alchemy.run/daytona/v2 effect
+pnpm add alchemy @alchemy.run/daytona effect
 ```
 
 ## Sign in
@@ -79,7 +79,7 @@ Provide `DaytonaV2.CreateSandboxHttp` on the host. At deploy, the binding mints 
 | `ports` | Ports exposed at start | none |
 | `mounts` | Volumes (`MountVolume` references or `CreateVolume` handles) | none |
 | `spot`, `user` | Interruptible capacity; default OS user | `false`; image default |
-| `createTimeout` | How long it may take to reach `running` | 1 hour |
+| `createTimeout` | How long `create` waits for `running` | 5 minutes (Daytona's own limit is 1 hour) |
 | `idempotencyKey` | `Idempotency-Key` for the create | new per call |
 | `wait` | Wait for `running`; `false` returns an `AcceptedSandbox` as soon as Daytona accepts the create | `true` |
 
@@ -149,7 +149,7 @@ A resumed or restored sandbox comes back with its processes running, so it can s
 ```typescript
 export const OpenAI = DaytonaV2.Secret("OpenAI", {
   name: "OPENAI_API_KEY",
-  value: Redacted.make(process.env.OPENAI_API_KEY!),
+  value: Config.Redacted("OPENAI_API_KEY"),
   allowedDomains: ["api.openai.com"],
 });
 ```
