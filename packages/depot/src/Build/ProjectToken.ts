@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { physicalName, tokenSecret } from "../internal.ts";
+import { physicalName, ProviderConflict, tokenSecret } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface ProjectTokenProps {
@@ -90,7 +90,9 @@ export const ProjectTokenProvider = () =>
         nuke: { skip: true },
         diff: ({ olds, news }) =>
           Effect.succeed(
-            isResolved(news) && olds.projectId !== news.projectId
+            !("projectId" in news) ||
+              !isResolved(news.projectId) ||
+              olds.projectId !== news.projectId
               ? ({ action: "replace" } as const)
               : undefined,
           ),
@@ -105,6 +107,8 @@ export const ProjectTokenProvider = () =>
           return Option.isSome(token) ? { ...token.value, projectId: olds.projectId } : undefined;
         }),
         reconcile: Effect.fn(function* ({ id, news, output }) {
+          if (output && output.projectId !== news.projectId)
+            return yield* new ProviderConflict({ resource: "project token" });
           const name = yield* physicalName(id);
           const description = news.description ? `${name} ${news.description}` : name;
           const current = output && (yield* find(output));

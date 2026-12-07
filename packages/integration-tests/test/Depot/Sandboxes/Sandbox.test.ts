@@ -4,6 +4,7 @@ import * as Api from "@distilled.cloud/depot/sandboxes";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { enabled, runtime, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
@@ -11,12 +12,18 @@ test.provider.skipIf(!enabled)(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const sandbox = yield* stack.deploy(
-        Depot.Sandboxes.Sandbox("BaseImage", {
-          disableTailnet: true,
-          timeoutMinutes: 5,
-        }),
+      const program = Depot.Sandboxes.Sandbox("BaseImage", {
+        disableTailnet: true,
+        timeoutMinutes: 5,
+      });
+      const sandbox = yield* stack.deploy(program);
+      const { expiresAt } = sandbox;
+      expect(expiresAt).toBeDefined();
+      const expiredPlan = yield* TestClock.setTime(Date.parse(expiresAt!) + 1).pipe(
+        Effect.andThen(stack.plan(program)),
+        Effect.provide(TestClock.layer()),
       );
+      expect(Object.values(expiredPlan.resources)[0]?.action).toBe("replace");
       const events = yield* Api.runCommand
         .stream({
           sandbox: { id: sandbox.sandboxId },
@@ -57,5 +64,5 @@ test.provider.skipIf(!enabled)(
       );
       expect(terminal(status)).toBe(true);
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );

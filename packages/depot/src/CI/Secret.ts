@@ -1,12 +1,11 @@
 import * as Api from "@distilled.cloud/depot/ci-secrets";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
-import { requireResource } from "../internal.ts";
+import { ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface SecretLookup {
@@ -21,7 +20,10 @@ export interface SecretProps extends SecretLookup {
   value: Redacted.Redacted<string>;
   /** Description displayed by Depot. */
   description?: string;
-  /** Variant selectors, such as a repository, environment, branch, or workflow. */
+  /**
+   * Variant selectors, such as a repository, environment, branch, or workflow.
+   * Changing selectors replaces the variant so its new value and audience take effect together.
+   */
   attributes?: Api.Attribute[];
 }
 
@@ -53,6 +55,12 @@ export type Secret = Resource<
  */
 export const Secret = Resource<Secret>("Depot.CI.Secret");
 
+const selectors = (attributes: Api.Attribute[] = []) =>
+  attributes.map(({ key, value }) => JSON.stringify([key, value])).sort();
+
+const sameSelectors = (left?: Api.Attribute[], right?: Api.Attribute[]) =>
+  deepEqual(selectors(left), selectors(right));
+
 export const SecretProvider = () =>
   Provider.effect(
     Secret,
@@ -68,28 +76,40 @@ export const SecretProvider = () =>
           Effect.map(({ variant }) => variant),
           Effect.catchTag("DepotNotFound", () => Effect.undefined),
         );
-      const find = ({ name, variantName }: SecretLookup) =>
+      const variantsByName = (name: string) =>
         get({ name }).pipe(
-          Effect.map((response) =>
-            response.secret?.variants.find((variant) => variant.name === variantName),
-          ),
-          Effect.catchTag("DepotNotFound", () => Effect.undefined),
+          Effect.map(({ secret }) => secret?.variants ?? []),
+          Effect.catchTag("DepotNotFound", () => Effect.succeed([])),
+        );
+      const find = ({ name, variantName }: SecretLookup) =>
+        variantsByName(name).pipe(
+          Effect.map((variants) => variants.find(({ name }) => name === variantName)),
         );
 
       return {
         stables: ["id", "secretId"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (isResolved(news) && news.name !== olds.name) {
-            return { action: "replace" } as const;
-          }
+          if (!("name" in news) || !isResolved(news.name))
+            return { action: "replace", deleteFirst: true } as const;
+          if (news.name !== olds.name) return { action: "replace" } as const;
+          if (!isResolved(news.attributes) || !sameSelectors(olds.attributes, news.attributes))
+            return { action: "replace", deleteFirst: true } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           if (output) return yield* byId(output.id);
-          const variant = yield* find(olds);
-          return variant && variant.id !== previous?.id ? Unowned(variant) : variant;
+          const variants = yield* variantsByName(olds.name);
+          const matching = variants.filter(
+            (variant) =>
+              variant.name === olds.variantName ||
+              sameSelectors(variant.attributes, olds.attributes),
+          );
+          const foreign = matching.find(({ id }) => id !== previous?.id);
+          return foreign ? Unowned(foreign) : matching[0];
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
+          if (olds && olds.name !== news.name)
+            return yield* new ProviderConflict({ resource: "CI secret variant" });
           const metadata = {
             description: news.description ?? "",
             attributes: news.attributes ?? [],
@@ -104,15 +124,25 @@ export const SecretProvider = () =>
             });
             return yield* requireResource(response.variant, "CreateSecretVariant");
           }
+          // Publishing a new audience separately from the value could expose
+          // either value to the wrong workflows. Selector changes replace the variant.
+          if (!sameSelectors(current.attributes, news.attributes))
+            return yield* new ProviderConflict({ resource: "CI secret variant selectors" });
+          // The value is write-only. Reapply it even when the last recorded
+          // props match, since an interrupted write may have reached Depot.
+          const updated = yield* updateValue({ variantId: current.id, value: news.value });
+          const variant = yield* requireResource(updated.variant, "UpdateSecretVariantValue");
+          if (
+            variant.name === news.variantName &&
+            (variant.description ?? "") === metadata.description
+          )
+            return variant;
           const response = yield* updateMetadata({
             variantId: current.id,
             name: news.variantName,
             ...metadata,
           });
-          const variant = yield* requireResource(response.variant, "UpdateSecretVariantMetadata");
-          if (Equal.equals(news.value, olds?.value)) return variant;
-          const updated = yield* updateValue({ variantId: current.id, value: news.value });
-          return yield* requireResource(updated.variant, "UpdateSecretVariantValue");
+          return yield* requireResource(response.variant, "UpdateSecretVariantMetadata");
         }),
         delete: ({ output }) =>
           remove({ variantId: output.id }).pipe(

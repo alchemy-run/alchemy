@@ -12,7 +12,7 @@ test.provider.skipIf(!enabled)(
       const deploy = (variantName: string, value: string) =>
         stack.deploy(
           Depot.CI.Variable("Variable", {
-            name: "ALCHEMY_DEPOT_TEST_VARIABLE",
+            name: `ALCHEMY_DEPOT_VARIABLE_${stack.stage.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`,
             variantName,
             value,
           }),
@@ -27,5 +27,5 @@ test.provider.skipIf(!enabled)(
       const missing = yield* Api.getVariableVariant({ id: created.id }).pipe(Effect.flip);
       expect(missing._tag).toBe("DepotNotFound");
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );

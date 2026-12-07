@@ -63,8 +63,9 @@ export const RetentionPolicyProvider = () =>
         stables: ["repository"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (isResolved(news) && olds.repository !== news.repository)
-            return { action: "replace" } as const;
+          if (!("repository" in news) || !isResolved(news.repository))
+            return { action: "replace", deleteFirst: true } as const;
+          if (olds.repository !== news.repository) return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           const policy = yield* find(olds);
@@ -73,9 +74,11 @@ export const RetentionPolicyProvider = () =>
             : policy;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
+          if (output && output.repository !== news.repository)
+            return yield* new ProviderConflict({ resource: "retention policy" });
           const current = yield* find({ repository: news.repository });
           if (current && !output)
-            return yield* Effect.fail(new ProviderConflict({ resource: "retention policy" }));
+            return yield* new ProviderConflict({ resource: "retention policy" });
           if (
             current?.enabled &&
             current.keepCount === news.keepCount &&

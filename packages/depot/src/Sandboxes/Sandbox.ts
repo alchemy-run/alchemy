@@ -3,6 +3,7 @@ import * as Api from "@distilled.cloud/depot/sandboxes";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -98,8 +99,13 @@ export const SandboxProvider = () =>
       return {
         stables: ["sandboxId", "organizationId"],
         lookup: ({ sandboxId }) => find(sandboxId),
-        diff: Effect.fn(function* ({ olds, news }) {
-          if (isResolved(news) && !deepEqual(olds, news)) return { action: "replace" } as const;
+        diff: Effect.fn(function* ({ olds, news, output }) {
+          if (!isResolved(news) || !deepEqual(olds, news)) return { action: "replace" } as const;
+          if (
+            output?.expiresAt !== undefined &&
+            Date.parse(output.expiresAt) <= (yield* Clock.currentTimeMillis)
+          )
+            return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ id, output }) {
           const name = yield* physicalName(id);

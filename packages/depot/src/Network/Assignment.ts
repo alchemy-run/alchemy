@@ -84,8 +84,11 @@ export const AssignmentProvider = () =>
         list: () => list({}).pipe(Effect.map(({ assignments }) => assignments)),
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (isResolved(news) && scopeKey(olds) !== scopeKey(news))
-            return { action: "replace" } as const;
+          if (!("product" in news)) return { action: "replace", deleteFirst: true } as const;
+          const { profileId: _, ...scope } = news;
+          if (!isResolved<AssignmentScope>(scope))
+            return { action: "replace", deleteFirst: true } as const;
+          if (scopeKey(olds) !== scopeKey(scope)) return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           const current = yield* find(olds);
@@ -94,9 +97,11 @@ export const AssignmentProvider = () =>
             : current;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
+          if (output && scopeKey(output) !== scopeKey(news))
+            return yield* new ProviderConflict({ resource: "network assignment" });
           const current = yield* find(news);
           if (current && current.assignmentId !== output?.assignmentId) {
-            return yield* Effect.fail(new ProviderConflict({ resource: "network assignment" }));
+            return yield* new ProviderConflict({ resource: "network assignment" });
           }
           if (current?.profileId === news.profileId) return current;
           const response = yield* set(news);

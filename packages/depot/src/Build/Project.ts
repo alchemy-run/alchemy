@@ -1,12 +1,13 @@
 import { Credentials } from "@distilled.cloud/depot/Credentials";
 import * as Api from "@distilled.cloud/depot/projects";
+import { none } from "@distilled.cloud/depot/Retry";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { physicalName, requireResource } from "../internal.ts";
+import { physicalName, ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface ProjectProps {
@@ -73,8 +74,8 @@ export const ProjectProvider = () =>
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
         );
-      const nullableNumber = (value: number | undefined, old: number | undefined) =>
-        value === undefined ? (old === undefined ? undefined : { null: null }) : { value };
+      const nullableNumber = (value: number | undefined, live: number | undefined) =>
+        value === undefined ? (live === undefined ? undefined : { null: null }) : { value };
 
       return {
         stables: ["projectId", "organizationId"],
@@ -86,9 +87,13 @@ export const ProjectProvider = () =>
           const project = yield* byName(name);
           return project && olds?.name !== undefined ? Unowned(project) : project;
         }),
-        reconcile: Effect.fn(function* ({ id, news, olds, output }) {
+        reconcile: Effect.fn(function* ({ id, news, output }) {
           const name = news.name ?? (yield* physicalName(id));
           const current = output && (yield* byId(output.projectId));
+          // Depot can return an existing project from create. A missing
+          // managed ID is no evidence that the project now using its name is ours.
+          if (!current && (yield* byName(name)))
+            return yield* new ProviderConflict({ resource: "build project" });
           const { organizationId } = yield* credentials;
           const response = current
             ? yield* update({
@@ -98,11 +103,11 @@ export const ProjectProvider = () =>
                 projectId: current.projectId,
                 buildTimeoutMinutes: nullableNumber(
                   news.buildTimeoutMinutes,
-                  olds?.buildTimeoutMinutes,
+                  current.buildTimeoutMinutes,
                 ),
                 maxConcurrentBuilds: nullableNumber(
                   news.maxConcurrentBuilds,
-                  olds?.maxConcurrentBuilds,
+                  current.maxConcurrentBuilds,
                 ),
               })
             : yield* create({
@@ -110,7 +115,7 @@ export const ProjectProvider = () =>
                 name,
                 organizationId,
                 regionId: news.regionId ?? "us-east-1",
-              });
+              }).pipe(none);
           return yield* requireResource(
             response.project,
             current ? "UpdateProject" : "CreateProject",

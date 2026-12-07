@@ -142,11 +142,19 @@ export const TrustPolicyProvider = () =>
         stables: ["trustPolicyId", "projectId"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (
-            isResolved(news) &&
-            (news.projectId !== olds.projectId || sourceKey(olds.source) !== sourceKey(news.source))
-          )
-            return { action: "replace" } as const;
+          if (!("projectId" in news) || !isResolved(news.projectId))
+            return { action: "replace", deleteFirst: true } as const;
+          if (news.projectId !== olds.projectId) return { action: "replace" } as const;
+          if (!("provider" in news.source))
+            return { action: "replace", deleteFirst: true } as const;
+          const identity = {
+            ...news.source,
+            allowPublicPullRequests: undefined,
+            protectedRefsOnly: undefined,
+          };
+          if (!isResolved<TrustSource>(identity))
+            return { action: "replace", deleteFirst: true } as const;
+          if (sourceKey(olds.source) !== sourceKey(identity)) return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           const current = yield* find(olds);
@@ -156,6 +164,8 @@ export const TrustPolicyProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const { projectId, source } = news;
+          if (output && (output.projectId !== projectId || !matches(source, output)))
+            return yield* new ProviderConflict({ resource: "trust policy" });
           const current = yield* find(news);
           if (current && current.trustPolicyId === output?.trustPolicyId) {
             const settings =
@@ -177,8 +187,7 @@ export const TrustPolicyProvider = () =>
             const policy = yield* requireResource(response.trustPolicy, "UpdateTrustPolicy");
             return { ...policy, projectId };
           }
-          if (current)
-            return yield* Effect.fail(new ProviderConflict({ resource: "trust policy" }));
+          if (current) return yield* new ProviderConflict({ resource: "trust policy" });
           const response = yield* add({ projectId, ...createSource(source) }).pipe(none);
           const policy = yield* requireResource(response.trustPolicy, "AddTrustPolicy");
           return { ...policy, projectId };

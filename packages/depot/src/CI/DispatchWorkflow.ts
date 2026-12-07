@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/ci";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 
@@ -15,11 +16,13 @@ export interface DispatchWorkflow extends Binding.Service<
   DispatchWorkflow,
   "Depot.CI.DispatchWorkflow",
   (
-    repository: string,
+    repository: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
     (
       request: DispatchWorkflowRequest,
-    ) => Effect.Effect<Api.DispatchWorkflowResponse, Api.DispatchWorkflowError, RuntimeContext>
+    ) => Effect.Effect<Api.DispatchWorkflowResponse, Api.DispatchWorkflowError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

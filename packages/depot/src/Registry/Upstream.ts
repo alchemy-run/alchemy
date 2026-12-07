@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import { physicalName, requireResource } from "../internal.ts";
+import { physicalName, ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface UpstreamProps {
@@ -70,7 +70,9 @@ export const UpstreamProvider = () =>
         list: () => list({}).pipe(Effect.map(({ upstreamRegistries }) => upstreamRegistries)),
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (isResolved(news) && (olds.name !== news.name || olds.authType !== news.authType)) {
+          if (!("upstreamUrl" in news) || !isResolved(news.name) || !isResolved(news.authType))
+            return { action: "replace", deleteFirst: olds.name !== undefined } as const;
+          if (olds.name !== news.name || olds.authType !== news.authType) {
             return {
               action: "replace",
               deleteFirst: olds.name !== undefined && olds.name === news.name,
@@ -85,9 +87,11 @@ export const UpstreamProvider = () =>
             ? Unowned(registry)
             : registry;
         }),
-        reconcile: Effect.fn(function* ({ id, news, output }) {
+        reconcile: Effect.fn(function* ({ id, news, olds, output }) {
           const current = output && (yield* find({ id: output.id }));
           const name = news.name ?? (yield* physicalName(id));
+          if (olds && (olds.name !== news.name || olds.authType !== news.authType))
+            return yield* new ProviderConflict({ resource: "upstream registry" });
           const response = current
             ? yield* update({
                 upstreamRegistryId: current.id,

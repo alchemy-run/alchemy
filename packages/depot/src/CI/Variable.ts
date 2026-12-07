@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { requireResource } from "../internal.ts";
+import { ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface VariableLookup {
@@ -78,16 +78,18 @@ export const VariableProvider = () =>
         stables: ["id", "variableId"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (isResolved(news) && news.name !== olds.name) {
-            return { action: "replace" } as const;
-          }
+          if (!("name" in news) || !isResolved(news.name))
+            return { action: "replace", deleteFirst: true } as const;
+          if (news.name !== olds.name) return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           if (output) return yield* byId(output.id);
           const variant = yield* find(olds);
           return variant && variant.id !== previous?.id ? Unowned(variant) : variant;
         }),
-        reconcile: Effect.fn(function* ({ news, output }) {
+        reconcile: Effect.fn(function* ({ news, olds, output }) {
+          if (olds && olds.name !== news.name)
+            return yield* new ProviderConflict({ resource: "CI variable variant" });
           const metadata = {
             description: news.description ?? "",
             attributes: news.attributes ?? [],

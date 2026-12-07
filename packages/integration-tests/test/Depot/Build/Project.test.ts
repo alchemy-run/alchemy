@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 import { enabled, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
-  "create, update, and delete a Depot build project and its project token",
+  "create, update, and delete a Depot build project and move its token and trust policy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -22,27 +22,54 @@ test.provider.skipIf(!enabled)(
       });
       const listBuilds =
         yield* Deferred.make<Effect.Success<ReturnType<typeof Depot.Build.ListBuilds>>>();
-      const deploy = (name: string, description: string) =>
+      const deploy = (name: string, description: string, move = false) =>
         stack.deploy(
           Effect.gen(function* () {
             const project = yield* Depot.Build.Project("Images", { name });
+            const target = move ? yield* Depot.Build.Project("Second", {}) : project;
             const token = yield* Depot.Build.ProjectToken("BuildClient", {
-              projectId: project.projectId,
+              projectId: target.projectId,
               description,
+            });
+            const trust = yield* Depot.Build.TrustPolicy("BuildFromCI", {
+              projectId: target.projectId,
+              source: {
+                provider: "github",
+                owner: process.env.DEPOT_TEST_GITHUB_OWNER ?? "alchemy-test",
+                repository: process.env.DEPOT_TEST_GITHUB_REPOSITORY ?? "depot-fixture",
+              },
             });
             const client = yield* Depot.Build.ListBuilds(project.projectId).pipe(
               Effect.provide(Depot.Build.ListBuildsHttp),
               Effect.provide(runtime),
             );
             yield* Deferred.succeed(listBuilds, client);
-            return { projectId: project.projectId, tokenId: token.tokenId, env: host.env };
+            return {
+              projectId: project.projectId,
+              targetId: target.projectId,
+              tokenId: token.tokenId,
+              trustPolicyId: trust.trustPolicyId,
+              env: host.env,
+            };
           }),
         );
-      const ids = yield* deploy("alchemy-depot-project-test", "Initial test token");
-      const updated = yield* deploy("alchemy-depot-project-renamed", "Updated test token");
+      const ids = yield* deploy(`alchemy-depot-project-${stack.stage}`, "Initial test token");
+      // Simulate an interrupted update that set limits before its response was lost.
+      const seeded = yield* Api.updateProject({
+        projectId: ids.projectId,
+        buildTimeoutMinutes: { value: 5 },
+        maxConcurrentBuilds: { value: 2 },
+      });
+      expect(seeded.project?.buildTimeoutMinutes).toBe(5);
+      expect(seeded.project?.maxConcurrentBuilds).toBe(2);
+
+      const renamed = `alchemy-depot-renamed-${stack.stage}`;
+      const updated = yield* deploy(renamed, "Updated test token");
       expect(updated).toEqual(ids);
       const fetched = yield* Api.getProject({ projectId: ids.projectId });
-      expect(fetched.project?.name).toBe("alchemy-depot-project-renamed");
+      expect(fetched.project?.name).toBe(renamed);
+      expect(fetched.project?.buildTimeoutMinutes).toBeUndefined();
+      expect(fetched.project?.maxConcurrentBuilds).toBeUndefined();
       const tokens = yield* Api.listTokens
         .items({ projectId: ids.projectId })
         .pipe(Stream.runCollect);
@@ -54,9 +81,33 @@ test.provider.skipIf(!enabled)(
       const page = yield* client({ pageSize: 1 }).pipe(Effect.provide(runtime));
       expect(page.builds).toEqual([]);
 
+      const moved = yield* deploy(renamed, "Moved test token", true);
+      expect(moved.projectId).toBe(ids.projectId);
+      expect(moved.targetId).not.toBe(ids.projectId);
+      expect(moved.tokenId).not.toBe(ids.tokenId);
+      expect(moved.trustPolicyId).not.toBe(ids.trustPolicyId);
+      const oldTokens = yield* Api.listTokens
+        .items({ projectId: ids.projectId })
+        .pipe(Stream.runCollect);
+      const oldTrust = yield* Api.listTrustPolicies
+        .items({ projectId: ids.projectId })
+        .pipe(Stream.runCollect);
+      expect(oldTokens.some(({ tokenId }) => tokenId === ids.tokenId)).toBe(false);
+      expect(oldTrust.some(({ trustPolicyId }) => trustPolicyId === ids.trustPolicyId)).toBe(false);
+      const newTokens = yield* Api.listTokens
+        .items({ projectId: moved.targetId })
+        .pipe(Stream.runCollect);
+      const newTrust = yield* Api.listTrustPolicies
+        .items({ projectId: moved.targetId })
+        .pipe(Stream.runCollect);
+      expect(newTokens.some(({ tokenId }) => tokenId === moved.tokenId)).toBe(true);
+      expect(newTrust.some(({ trustPolicyId }) => trustPolicyId === moved.trustPolicyId)).toBe(
+        true,
+      );
+
       yield* stack.destroy();
       const missing = yield* Api.getProject({ projectId: ids.projectId }).pipe(Effect.flip);
       expect(missing._tag).toBe("DepotNotFound");
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );

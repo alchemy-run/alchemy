@@ -33,7 +33,7 @@ test.provider.skipIf(!enabled)(
       const after = yield* Api.listUpstreamRegistries({});
       expect(after.upstreamRegistries.some(({ id }) => id === updated.id)).toBe(false);
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );
 
 test.provider.skipIf(!enabled)(
@@ -52,7 +52,7 @@ test.provider.skipIf(!enabled)(
               : primary;
             const upstream = target === "alternate" ? alternate : primary;
             return yield* Depot.Registry.Repository("Mirror", {
-              repository: "alchemy-depot-test/mirror",
+              repository: `alchemy-depot-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}/mirror`,
               upstream: {
                 upstreamRegistryId: upstream.id,
                 upstreamRepository: "oras-project/oras",
@@ -69,5 +69,5 @@ test.provider.skipIf(!enabled)(
       expect(yield* deploy("primary", true)).toEqual(mirror);
       yield* stack.destroy();
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );

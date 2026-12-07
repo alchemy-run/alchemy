@@ -6,14 +6,14 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { physicalName, requireResource, waitForReady } from "../internal.ts";
+import { physicalName, ProviderConflict, requireResource, waitForReady } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export type RepositoryProps =
   | {
       /** Name of the standalone repository. Defaults to a generated name. */
       name?: string;
-      /** Initial default branch. */
+      /** Default branch on creation. Later changes leave the existing repository intact. */
       defaultBranch?: string;
       github?: never;
     }
@@ -37,7 +37,7 @@ export type Repository = Resource<
 
 /**
  * A standalone Depot Code repository or a mirror of a repository on GitHub.
- * Changes to the repository source, name, or initial branch replace the repository.
+ * Changes to the repository source or name replace the repository.
  *
  * ### Creating a standalone repository
  * **Example:** Start a repository on main
@@ -99,28 +99,30 @@ export const RepositoryProvider = () =>
         lookup: find,
         diff: Effect.fn(function* ({ news, olds }) {
           if (
-            isResolved(news) &&
-            olds &&
-            (news.github?.toLowerCase() !== olds.github?.toLowerCase() ||
-              news.name !== olds.name ||
-              (news.defaultBranch ?? "main") !== (olds.defaultBranch ?? "main"))
-          ) {
-            return {
-              action: "replace",
-              deleteFirst: olds.name !== undefined && olds.name === news.name,
-            } as const;
-          }
+            !(isResolved(news) || "github" in news || "name" in news || "defaultBranch" in news) ||
+            !isResolved(news.github) ||
+            !isResolved(news.name) ||
+            news.github?.toLowerCase() !== olds.github?.toLowerCase() ||
+            news.name !== olds.name
+          )
+            return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ id, olds, output, previous }) {
           if (output) return yield* find({ repositoryId: output.repositoryId });
           const repository = yield* findByProps(id, olds);
-          return repository &&
-            (olds?.github || olds?.name) &&
-            repository.repositoryId !== previous?.repositoryId
-            ? Unowned(repository)
-            : repository;
+          if (!repository) return;
+          // An unresolved name or source may designate the original repository.
+          // Refuse the replacement before cleanup can remove its Git history.
+          if (repository.repositoryId === previous?.repositoryId)
+            return yield* new ProviderConflict({ resource: "Code repository" });
+          return olds?.github || olds?.name ? Unowned(repository) : repository;
         }),
-        reconcile: Effect.fn(function* ({ id, news, output }) {
+        reconcile: Effect.fn(function* ({ id, news, olds, output }) {
+          if (
+            olds &&
+            (news.github?.toLowerCase() !== olds.github?.toLowerCase() || news.name !== olds.name)
+          )
+            return yield* new ProviderConflict({ resource: "Code repository" });
           const current = output && (yield* find({ repositoryId: output.repositoryId }));
           if (current) return yield* ready(current);
           const response = news.github

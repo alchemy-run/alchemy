@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/ci";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 
@@ -9,11 +10,13 @@ export interface ListRuns extends Binding.Service<
   ListRuns,
   "Depot.CI.ListRuns",
   (
-    repository: string,
+    repository: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
     (
       request: ListRunsRequest,
-    ) => Effect.Effect<Api.ListRunsResponse, Api.ListRunsError, RuntimeContext>
+    ) => Effect.Effect<Api.ListRunsResponse, Api.ListRunsError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

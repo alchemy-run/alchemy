@@ -84,11 +84,11 @@ export const RepositoryProvider = () =>
       return {
         stables: ["repository"],
         lookup: find,
-        diff: ({ olds, news }) =>
+        diff: ({ olds, news, output }) =>
           Effect.succeed(
             "repository" in news &&
               isResolved(news.repository) &&
-              olds.repository !== news.repository
+              (output?.repository ?? olds.repository) !== news.repository
               ? ({ action: "replace" } as const)
               : undefined,
           ),
@@ -99,6 +99,8 @@ export const RepositoryProvider = () =>
             : current;
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
+          if (output && output.repository !== news.repository)
+            return yield* new ProviderConflict({ resource: "registry repository" });
           if (olds && !deepEqual(olds.upstream, news.upstream)) {
             return yield* new ProviderConflict({
               resource: "repository with an immutable upstream",

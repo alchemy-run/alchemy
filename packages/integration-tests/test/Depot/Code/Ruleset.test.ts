@@ -9,7 +9,8 @@ test.provider.skipIf(!enabled)(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const program = (name: string, repositoryName = "alchemy-depot-ruleset-test") =>
+      const stage = stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const program = (name: string, repositoryName = `alchemy-depot-ruleset-${stage}`) =>
         Effect.gen(function* () {
           const repository = yield* Depot.Code.Repository("Repository", { name: repositoryName });
           yield* Depot.Code.Ruleset("Generated", { repositoryId: repository.repositoryId });
@@ -24,7 +25,7 @@ test.provider.skipIf(!enabled)(
       const key = { repositoryId: updated.repositoryId, rulesetId: updated.rulesetId };
       const { ruleset } = yield* Api.getRepositoryRuleset(key);
       expect(ruleset?.name).toBe("Updated");
-      const replacement = program("Updated", "alchemy-depot-ruleset-replacement");
+      const replacement = program("Updated", `alchemy-depot-rule-new-${stage}`);
       const plan = yield* stack.plan(replacement);
       const rulesets = Object.values(plan.resources).filter(
         ({ resource }) => resource.Type === Depot.Code.Ruleset.Type,
@@ -51,5 +52,5 @@ test.provider.skipIf(!enabled)(
       const missing = yield* Api.getRepositoryRuleset(replacementKey).pipe(Effect.flip);
       expect(missing._tag).toBe("DepotNotFound");
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );

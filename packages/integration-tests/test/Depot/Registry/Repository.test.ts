@@ -1,39 +1,69 @@
 import * as Depot from "@alchemy.run/depot";
 import { expect } from "@alchemy.run/test";
 import * as Api from "@distilled.cloud/depot/registry";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { enabled, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
-  "create an image repository and update its retention policy",
+  "move a retention policy without overwriting a foreign destination policy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (keepCount: number) =>
+      const group = `alchemy-depot-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`;
+      const repository = `${group}/images`;
+      const destination = `${group}/images-new`;
+      const deploy = (keepCount: number, move = false) =>
         stack.deploy(
           Effect.gen(function* () {
-            const repository = yield* Depot.Registry.Repository("Images", {
-              repository: "alchemy-depot-test/images",
+            yield* Depot.Registry.Repository("Images", { repository });
+            yield* Depot.Registry.Repository("Destination", { repository: destination });
+            const count = move
+              ? Output.map(
+                  (yield* Depot.Build.Project("CountSource", {})).projectId,
+                  () => keepCount,
+                )
+              : keepCount;
+            return yield* Depot.Registry.RetentionPolicy("Retention", {
+              repository: move ? destination : repository,
+              keepCount: count,
             });
-            yield* Depot.Registry.RetentionPolicy("Retention", {
-              repository: repository.repository,
-              keepCount,
-            });
-            return repository.repository;
           }),
         );
-      const repository = yield* deploy(10);
-      expect(yield* deploy(20)).toBe(repository);
+      yield* deploy(10);
+      expect((yield* deploy(20)).repository).toBe(repository);
       const { policy } = yield* Api.getRetentionPolicy({ repository });
       expect(policy?.keepCount).toBe(20);
+
+      yield* Api.upsertRetentionPolicy({ repository: destination, enabled: true, keepCount: 100 });
+      yield* Effect.gen(function* () {
+        const refused = yield* deploy(1, true).pipe(Effect.flip);
+        expect(refused._tag).toBe("OwnedBySomeoneElse");
+        const foreign = yield* Api.getRetentionPolicy({ repository: destination });
+        expect(foreign.policy?.keepCount).toBe(100);
+        const original = yield* Api.getRetentionPolicy({ repository });
+        expect(original.policy?.keepCount).toBe(20);
+      }).pipe(
+        Effect.ensuring(Api.deleteRetentionPolicy({ repository: destination }).pipe(Effect.orDie)),
+      );
+
+      expect((yield* deploy(1, true)).repository).toBe(destination);
+      const moved = yield* Api.getRetentionPolicy({ repository: destination });
+      expect(moved.policy?.keepCount).toBe(1);
+      const previous = yield* Api.getRetentionPolicy({ repository }).pipe(
+        Effect.map(({ policy }) => policy?.repository),
+        Effect.catchTag("DepotNotFound", () => Effect.undefined),
+      );
+      expect(previous).not.toBe(repository);
+
       yield* stack.destroy();
       const remaining = yield* Api.listRepositories
         .items({ query: repository })
         .pipe(Stream.runCollect);
       expect(remaining.some(({ name }) => name === repository)).toBe(false);
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );
 
 // Depot must enable registry access-token creation through the organization API.
@@ -52,8 +82,11 @@ test.provider.skipIf(!enabled || process.env.DEPOT_TEST_REGISTRY_TOKENS !== "1")
             });
           }),
         );
-      const initial = yield* deploy("push", "alchemy-depot-test/token-push");
-      const pullRepository = "alchemy-depot-test/token-pull";
+      const initial = yield* deploy(
+        "push",
+        `alchemy-depot-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}/token-push`,
+      );
+      const pullRepository = `alchemy-depot-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}/token-pull`;
       const updated = yield* deploy("pull", pullRepository);
       expect(updated.tokenId).not.toBe(initial.tokenId);
       const tokens = yield* Api.listTokens.items({}).pipe(Stream.runCollect);
@@ -68,5 +101,5 @@ test.provider.skipIf(!enabled || process.env.DEPOT_TEST_REGISTRY_TOKENS !== "1")
         false,
       );
     }),
-  { timeout: 90_000 },
+  { tags: ["provider:depot", "live"], timeout: 90_000 },
 );
