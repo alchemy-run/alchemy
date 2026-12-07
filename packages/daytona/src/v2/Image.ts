@@ -39,7 +39,8 @@ export interface ImageBuild {
 export interface ImageProps {
   /**
    * Project-unique image name. If omitted, a unique name is generated from
-   * the stack, stage, and logical ID. Changing it replaces the image.
+   * the stack, stage, and logical ID. Changing it replaces the image: Daytona
+   * refuses to rename a named image.
    */
   name?: string;
   /**
@@ -165,6 +166,8 @@ export interface ImageLookup {
  * ### Capturing a Warm Base
  * **Example:** Pre-clone a repo and install dependencies once
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Warm = DaytonaV2.Image("Warm", {
  *   from: Base,
  *   run: [
@@ -258,7 +261,8 @@ export const ImageProvider = () =>
     Effect.succeed({
       stables: ["imageId", "createdAt"],
       list: Effect.fn(function* () {
-        const all = yield* images.listImages
+        // `GET /images` is not served (410 Gone); search lists the same images.
+        const all = yield* images.searchImages
           .items({ platform: "false", anonymous: false })
           .pipe(Stream.runCollect);
         return Array.from(all).map((img) => toImageAttributes(img, ""));

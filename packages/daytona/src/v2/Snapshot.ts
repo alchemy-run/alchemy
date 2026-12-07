@@ -97,6 +97,8 @@ export interface SnapshotLookup {
  *
  * **Example:** Capture a warm sandbox's memory and disk state
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const DevBox = DaytonaV2.Sandbox("DevBox", { image: Base, persistent: true });
  *
  * export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", {
@@ -106,6 +108,8 @@ export interface SnapshotLookup {
  *
  * **Example:** Name it, and capture again by changing the name
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
  * export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", {
  *   name: "agent-warm-v2",
  *   sandbox: DevBox,
@@ -120,6 +124,8 @@ export interface SnapshotLookup {
  *
  * **Example:** Boot a sandbox from the checkpoint
  * ```typescript
+ * import { Checkpoint } from "./sandboxes.ts";
+ *
  * export const Restored = DaytonaV2.Sandbox("Restored", {
  *   snapshot: Checkpoint,
  *   labels: { role: "agent" },
@@ -129,6 +135,8 @@ export interface SnapshotLookup {
  * ### Restoring at Request Time
  * **Example:** Make the snapshot the boot source of runtime sandboxes
  * ```typescript
+ * import { Checkpoint } from "./sandboxes.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },
@@ -155,8 +163,11 @@ export interface SnapshotLookup {
  * **Example:** Checkpoint a runtime sandbox
  * ```typescript
  * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
  * const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
  * // runtime
+ * const runId = "run-42";
+ * const sandbox = yield* sandboxes.getOrCreate("agent", { persistent: true });
  * const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: `ckpt-${runId}` });
  * ```
  *
@@ -178,7 +189,8 @@ export const SnapshotProvider = () =>
     Effect.succeed({
       stables: ["snapshotId", "createdAt"],
       list: Effect.fn(function* () {
-        const all = yield* snapshots.listSnapshots.items({}).pipe(Stream.runCollect);
+        // `GET /snapshots` answers `Gone` on current deployments; search is the list.
+        const all = yield* snapshots.searchSnapshots.items({}).pipe(Stream.runCollect);
         return Array.from(all).map(toSnapshotAttributes);
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {

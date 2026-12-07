@@ -44,8 +44,11 @@ export interface CreateVolumeClient {
   get(
     idOrName: string,
   ): Effect.Effect<VolumeAttributes | undefined, volumes.GetVolumeError, RuntimeContext>;
-  /** List volumes in the project. */
-  list(): Effect.Effect<VolumeAttributes[], volumes.ListVolumesError, RuntimeContext>;
+  /**
+   * List the project's volumes (within `prefix`, when set). Backed by volume
+   * search, so a volume created or deleted a moment ago may not show yet.
+   */
+  list(): Effect.Effect<VolumeAttributes[], volumes.SearchVolumesError, RuntimeContext>;
   /** Search volumes with filters. */
   search(
     input?: volumes.SearchVolumesRequest,
@@ -85,6 +88,8 @@ export interface CreateVolumeOptions {
  * ### Per-User Persistent Volume
  * **Example:** A Worker that mounts each user's disk volume into their sandbox
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },
@@ -111,15 +116,23 @@ export interface CreateVolumeOptions {
  * ### Bucket Volumes
  * **Example:** A Daytona-managed bucket per tenant
  * ```typescript
+ * // init
+ * const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
  * // runtime: omit `bucket` for a Daytona-managed bucket
+ * const tenantId = "acme";
  * const files = yield* volumes.getOrCreate({ name: `user-${tenantId}-files`, type: "bucket" });
  * ```
  *
  * ### Deleting a User's Volume
  * **Example:** Delete the sandbox first, then the volume
  * ```typescript
+ * // init
+ * const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
  * // runtime: `delete` succeeds when the volume is already gone
- * yield* sandboxes.delete(box.sandboxId);
+ * const userId = "alice";
+ * const sandboxId = "sbx_123"; // the sandbox that mounts `user-alice`
+ * yield* sandboxes.delete(sandboxId);
  * yield* volumes.delete(`user-${userId}`);
  * ```
  *

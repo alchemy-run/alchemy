@@ -86,16 +86,20 @@ export const CreateImageHttp = Layer.effect(
             ),
           ),
         list: (input) =>
-          authorize(
-            images.listImages.items(input ?? {}).pipe(
-              Stream.runCollect,
-              Effect.map((all) =>
-                Array.from(all)
-                  .filter((img) => matchesPrefix(img.name))
-                  .map((img) => toImageAttributes(img, "")),
-              ),
-            ),
-          ),
+          Effect.gen(function* () {
+            if (prefix !== undefined && input?.name_prefix !== undefined) {
+              yield* checkPrefix(input.name_prefix);
+            }
+            // `GET /images` is not served (410 Gone); search lists the same images.
+            const all = yield* authorize(
+              images.searchImages
+                .items({ ...input, name_prefix: input?.name_prefix ?? prefix })
+                .pipe(Stream.runCollect),
+            );
+            return Array.from(all)
+              .filter((img) => matchesPrefix(img.name))
+              .map((img) => toImageAttributes(img, ""));
+          }),
         search: (input) =>
           Effect.gen(function* () {
             if (prefix !== undefined && input?.name_prefix !== undefined) {
@@ -110,6 +114,17 @@ export const CreateImageHttp = Layer.effect(
             return prefix === undefined
               ? page
               : { ...page, images: page.images.filter((img) => matchesPrefix(img.name)) };
+          }),
+        builds: (idOrName) =>
+          Effect.gen(function* () {
+            if (prefix !== undefined) {
+              const found = yield* authorize(getImage(idOrName));
+              yield* checkPrefix(found?.name ?? idOrName);
+            }
+            const all = yield* authorize(
+              images.listImageBuilds.items({ id: idOrName }).pipe(Stream.runCollect),
+            );
+            return Array.from(all);
           }),
         buildLogsUrl: (idOrName) =>
           Effect.gen(function* () {

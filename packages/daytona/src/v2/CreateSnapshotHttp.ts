@@ -74,7 +74,7 @@ export const CreateSnapshotHttp = Layer.effect(
           ),
         list: (input) =>
           authorize(
-            snapshots.listSnapshots.items(input ?? {}).pipe(
+            snapshots.searchSnapshots.items({ ...input, name_prefix: prefix }).pipe(
               Stream.runCollect,
               Effect.map((all) =>
                 Array.from(all)

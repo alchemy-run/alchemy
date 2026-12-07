@@ -53,7 +53,8 @@ export const CreateSecretHttp = Layer.effect(
               ),
         list: () =>
           authorize(
-            secrets.listSecrets.items({}).pipe(
+            // `GET /secrets` is retired (410 Gone); search narrows by the prefix server-side.
+            secrets.searchSecrets.items(prefix === undefined ? {} : { name_prefix: prefix }).pipe(
               Stream.runCollect,
               Effect.map((all) =>
                 Array.from(all)

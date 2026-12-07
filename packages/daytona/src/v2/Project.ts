@@ -57,14 +57,17 @@ export interface ProjectProps {
   name?: string;
   /**
    * Monthly spend limit in US cents (100 to 100,000,000,000). Omit or set
-   * `null` to remove the budget. Updated in place.
+   * `null` to remove the budget. Updated in place. Needs the organization
+   * plan's `project_budgets` entitlement; without it the deploy fails with
+   * `EntitlementRequired`.
    */
   monthlyBudgetCents?: number | null;
   /**
    * Project data policy (`"zdr"` for Zero Data Retention). Switching to
-   * `"zdr"` is one-way via the API and requires organization ZDR entitlement
-   * (Daytona's current API rejects writes until ZDR is enabled for the org).
-   * Updated in place.
+   * `"zdr"` is one-way via the API and requires the organization's ZDR
+   * entitlement. Daytona doesn't offer the switch yet: declaring `"zdr"`
+   * fails the deploy with `FeatureNotEnabled`, while `"standard"`, every
+   * project's default, changes nothing. Updated in place.
    */
   dataPolicy?: projects.DataPolicy;
   /** Default lifecycle policy for sandboxes in this project. Updated in place. */

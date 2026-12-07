@@ -62,7 +62,7 @@ export const CreateVolumeHttp = Layer.effect(
           ),
         list: () =>
           authorize(
-            volumes.listVolumes.items({}).pipe(
+            volumes.searchVolumes.items({ name_prefix: prefix }).pipe(
               Stream.runCollect,
               Effect.map((all) =>
                 Array.from(all)

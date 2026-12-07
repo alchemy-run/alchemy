@@ -76,6 +76,8 @@ export type Webhooks = Resource<
  *
  * **Example:** Verify the Svix signature and decode a `v2.*` event
  * ```typescript
+ * import * as Option from "effect/Option";
+ *
  * export default class Hooks extends Cloudflare.Worker<Hooks>()(
  *   "Hooks",
  *   { main: import.meta.url },

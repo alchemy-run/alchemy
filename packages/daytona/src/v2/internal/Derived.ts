@@ -48,8 +48,9 @@ const baseImageRefOf = Effect.fn(function* (image: string | undefined) {
     if (existing?.source?.type === "registry") return existing.source.ref;
     return existing?.name ?? image;
   }
+  // `GET /images` is not served (410 Gone); search lists the platform's images.
   const all = Array.from(
-    yield* images.listImages.items({ platform: "true" }).pipe(Stream.runCollect),
+    yield* images.searchImages.items({ platform: "true" }).pipe(Stream.runCollect),
   );
   const def = all.find((i) => i.default) ?? all[0];
   if (def?.source?.type === "registry") return def.source.ref;

@@ -51,6 +51,8 @@ export type ProjectMember = Resource<
  * ### Adding a Project Member
  * **Example:** Grant a user access to the staging project
  * ```typescript
+ * import { Staging } from "./project.ts";
+ *
  * export const AliceStaging = DaytonaV2.ProjectMember("AliceStaging", {
  *   project: Staging,
  *   userId: "usr_123",

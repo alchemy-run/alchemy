@@ -61,6 +61,8 @@ export interface VolumeProps {
   /**
    * Volume storage backend: `"disk"` (persistent scratch disk) or `"bucket"`
    * (managed or external S3 object storage). Changing it replaces the volume.
+   * Disk volumes need the organization's `disk_volumes` feature; without it
+   * the deploy fails with `FeatureNotEnabled`.
    * @default "disk"
    */
   type?: volumes.VolumeType;
@@ -188,10 +190,15 @@ export interface VolumeLookup {
  * ### Mounting into a Sandbox
  * A volume mounts at most once per sandbox; use `subpath` to mount parts of
  * it. `readOnly` works on bucket volumes only. A sandbox with a volume
- * mounted can't be paused or snapshotted.
+ * mounted can't be paused or snapshotted. Mounting a bucket volume needs CA
+ * certificates in the sandbox's image (`ca-certificates`): a slim image
+ * without them, such as `node:22-bookworm-slim`, fails to start.
  *
  * **Example:** A declared sandbox with a cache and a read-only dataset
  * ```typescript
+ * import { Base } from "./images.ts";
+ * import { Cache, Datasets } from "./volumes.ts";
+ *
  * export const Builder = DaytonaV2.Sandbox("Builder", {
  *   image: Base,
  *   mounts: [
@@ -207,6 +214,9 @@ export interface VolumeLookup {
  *
  * **Example:** A Worker that mounts the cache into every sandbox it creates
  * ```typescript
+ * import { Base } from "./images.ts";
+ * import { Cache } from "./volumes.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },
@@ -230,7 +240,13 @@ export interface VolumeLookup {
  * ### Runtime Operations
  * **Example:** Pull the latest writes into a running sandbox
  * ```typescript
- * // runtime: `home` from `CreateVolume.getOrCreate`, mounted in `box`
+ * // init
+ * const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
+ * // runtime
+ * const runId = "run-42";
+ * const home = yield* volumes.getOrCreate({ name: "user-alice", sizeGib: 20 });
+ * const box = yield* sandboxes.create({ mounts: [{ volume: home, path: "/home/daytona/work" }] });
  * yield* box.volumes.pullVolume({ volumeId: home.volumeId, requestId: `pull-${runId}` });
  * ```
  *
@@ -247,6 +263,8 @@ export interface VolumeLookup {
  *
  * **Example:** Refuse any deploy that would replace or delete it
  * ```typescript
+ * import * as RemovalPolicy from "alchemy/RemovalPolicy";
+ *
  * const home = yield* DaytonaV2.Volume("Home", { sizeGib: 50 }).pipe(RemovalPolicy.protect());
  * ```
  *
@@ -300,7 +318,8 @@ export const VolumeProvider = () =>
     Effect.succeed({
       stables: ["volumeId", "createdAt"],
       list: Effect.fn(function* () {
-        const all = yield* volumes.listVolumes.items({}).pipe(Stream.runCollect);
+        // `GET /volumes` answers `Gone` on current deployments; search is the list.
+        const all = yield* volumes.searchVolumes.items({}).pipe(Stream.runCollect);
         return Array.from(all).filter(isLive).map(toVolumeAttributes);
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {

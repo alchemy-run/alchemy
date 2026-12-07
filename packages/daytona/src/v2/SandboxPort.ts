@@ -51,6 +51,8 @@ export type SandboxPort = Resource<
  * ### Exposing a Port
  * **Example:** Expose a dev server on port 8080 publicly
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
  * export const WebPreview = DaytonaV2.SandboxPort("WebPreview", {
  *   sandbox: DevBox,
  *   port: 8080,

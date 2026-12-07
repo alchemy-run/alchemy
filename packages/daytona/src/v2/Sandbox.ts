@@ -403,6 +403,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Keep a dev box stopped between sessions
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const DevBox = DaytonaV2.Sandbox("DevBox", {
  *   image: Base,
  *   persistent: true,
@@ -412,6 +414,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Pause an agent whose processes must survive idle time
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Agent = DaytonaV2.Sandbox("Agent", {
  *   image: Base,
  *   persistent: true,
@@ -426,6 +430,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Boot from a checkpoint captured at deploy
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
  * export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", { sandbox: DevBox });
  *
  * export const Restored = DaytonaV2.Sandbox("Restored", {
@@ -447,6 +453,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ### Network Policy and Secrets
  * **Example:** Default-deny egress with allowed domains and injected secrets
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const NpmToken = DaytonaV2.Secret("NpmToken", {
  *   name: "NPM_TOKEN",
  *   value: Config.Redacted("NPM_TOKEN"),
@@ -466,6 +474,9 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ### Mounting Volumes
  * **Example:** Attach disk and read-only bucket volumes
  * ```typescript
+ * import { Base } from "./images.ts";
+ * import { Cache, Datasets } from "./volumes.ts";
+ *
  * export const Builder = DaytonaV2.Sandbox("Builder", {
  *   image: Base,
  *   mounts: [
@@ -478,6 +489,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ### Exposing Preview Ports
  * **Example:** Expose port 8080 with a preview URL
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Preview = DaytonaV2.Sandbox("Preview", {
  *   image: Base,
  *   ports: [{ port: 8080, public: true }],
@@ -488,6 +501,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * **Example:** Plain async `{ fetch }` handler with `InferEnv`
  * ```typescript
  * // alchemy.run.ts
+ * import { Base } from "./images.ts";
+ *
  * export const Ping = DaytonaV2.Sandbox("Ping", {
  *   image: Base,
  *   main: "./src/ping.ts",
@@ -514,6 +529,10 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Effect HTTP server with mounted volume
  * ```typescript
+ * import * as FileSystem from "effect/FileSystem";
+ * import { Base } from "./images.ts";
+ * import { Data } from "./volumes.ts";
+ *
  * export default class Agent extends DaytonaV2.Sandbox<Agent>()(
  *   "Agent",
  *   { image: Base, main: import.meta.url, public: true },
@@ -524,7 +543,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *       fetch: Effect.gen(function* () {
  *         const entries = yield* fs.readDirectory(data.path);
  *         return yield* HttpServerResponse.json(entries);
- *       }),
+ *       }).pipe(Effect.orDie),
  *     };
  *   }).pipe(Effect.provide(DaytonaV2.MountVolumeLive)),
  * ) {}
@@ -533,6 +552,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * **Example:** A background loop beside the HTTP server
  * ```typescript
  * import { ServerHost } from "alchemy/Runtime/ServerHost";
+ * import { Base } from "./images.ts";
  *
  * export default class Poller extends DaytonaV2.Sandbox<Poller>()(
  *   "Poller",
@@ -550,6 +570,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ### Configuration
  * **Example:** A public program on port 8080
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Api = DaytonaV2.Sandbox("Api", {
  *   image: Base,
  *   main: "./src/api.ts",
@@ -560,6 +582,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** A server that pauses on its timeout and wakes on traffic
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Api = DaytonaV2.Sandbox("Api", {
  *   image: Base,
  *   main: "./src/api.ts",
@@ -570,6 +594,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Resources, region and interruptible capacity
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Batch = DaytonaV2.Sandbox("Batch", {
  *   image: Base,
  *   cpu: 4, // 1 core = 2 vCPUs
@@ -583,6 +609,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Program environment
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * // Changing `env` restarts the program in place.
  * export const Api = DaytonaV2.Sandbox("Api", {
  *   image: Base,
@@ -599,6 +627,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Serve a named export, minified with source maps
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Api = DaytonaV2.Sandbox("Api", {
  *   image: Base,
  *   main: "./src/server.ts",
@@ -609,6 +639,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Tools the program shells out to, installed in the image
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Tools = DaytonaV2.Image("Tools", {
  *   from: Base,
  *   run: ["apt-get update && apt-get install -y ffmpeg"],
@@ -622,6 +654,10 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *
  * **Example:** Create per-request sandboxes from a sandbox program
  * ```typescript
+ * import * as Gateway from "alchemy/Gateway";
+ * import { Base } from "./images.ts";
+ * import { DevBox } from "./sandboxes.ts";
+ *
  * export default class Orchestrator extends DaytonaV2.Sandbox<Orchestrator>()(
  *   "Orchestrator",
  *   { image: Base, main: import.meta.url, public: true },
@@ -656,35 +692,44 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * **Example:** Checkpoint and capture the sandboxes a program creates
  * ```typescript
  * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox({ prefix: "job-" });
  * const images = yield* DaytonaV2.CreateImage({ prefix: "job-" });
  * const snapshots = yield* DaytonaV2.CreateSnapshot({ prefix: "job-" });
  * // runtime
+ * const job = yield* sandboxes.create({ name: "job-build", persistent: true });
  * const image = yield* images.capture({ sandboxId: job.sandboxId, name: "job-warm" });
  * const snap = yield* snapshots.capture({ sandboxId: job.sandboxId, name: "job-ckpt" });
- * // provide DaytonaV2.CreateImageHttp and DaytonaV2.CreateSnapshotHttp
+ * // provide DaytonaV2.CreateSandboxHttp, DaytonaV2.CreateImageHttp and DaytonaV2.CreateSnapshotHttp
  * ```
  *
  * ### Secret Bindings
  * **Example:** Store a per-user token and attach it to the user's sandbox
  * ```typescript
  * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
  * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "USER_" });
  * // runtime
+ * const id = "alice";
+ * const token = Redacted.make("ghp_...");
  * yield* secrets.set({ name: `USER_${id}_GH`, value: token, allowedDomains: ["api.github.com"] });
  * const box = yield* sandboxes.create({ secrets: { [`USER_${id}_GH`]: `USER_${id}_GH` } });
- * // provide DaytonaV2.CreateSecretHttp
+ * // provide DaytonaV2.CreateSandboxHttp and DaytonaV2.CreateSecretHttp
  * ```
  *
  * ### Volume Bindings
  * **Example:** Mount a declared volume, and create one per user
  * ```typescript
+ * import { Data } from "./volumes.ts";
+ *
  * // init: MountVolume attaches the volume to this sandbox; it needs no key
  * const data = yield* DaytonaV2.MountVolume(Data, { path: "/data" });
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
  * const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
  * // runtime
+ * const id = "alice";
  * const home = yield* volumes.getOrCreate({ name: `user-${id}`, sizeGib: 10 });
  * const box = yield* sandboxes.create({ mounts: [{ volume: home, path: "/home/daytona/work" }] });
- * // provide DaytonaV2.MountVolumeLive and DaytonaV2.CreateVolumeHttp
+ * // provide DaytonaV2.MountVolumeLive, DaytonaV2.CreateSandboxHttp and DaytonaV2.CreateVolumeHttp
  * ```
  *
  * ### Usage and Organization Bindings
@@ -702,6 +747,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * ### Connecting from Another Host
  * **Example:** Drive this sandbox from a Worker
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },

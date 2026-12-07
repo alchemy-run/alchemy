@@ -53,16 +53,31 @@ export interface CreateImageClient {
   get(
     idOrName: string,
   ): Effect.Effect<ImageAttributes | undefined, images.GetImageError, RuntimeContext>;
-  /** List images in the project. */
+  /**
+   * List the project's images, every page. Reads the search index, so an
+   * image created a moment ago can take a few seconds to appear.
+   */
   list(
-    input?: Omit<images.ListImagesRequest, "cursor">,
-  ): Effect.Effect<ImageAttributes[], images.ListImagesError, RuntimeContext>;
+    input?: Omit<images.SearchImagesRequest, "cursor">,
+  ): Effect.Effect<ImageAttributes[], images.SearchImagesError | NameOutsidePrefix, RuntimeContext>;
   /** Search images with filters. */
   search(
     input?: images.SearchImagesRequest,
   ): Effect.Effect<
     images.ImageSearchPage,
     images.SearchImagesError | NameOutsidePrefix,
+    RuntimeContext
+  >;
+  /**
+   * List an image's builds, newest first: one per run of its Dockerfile on a
+   * builder, with its status, duration and failure cause. An image pulled from
+   * a registry or captured from a sandbox has none.
+   */
+  builds(
+    idOrName: string,
+  ): Effect.Effect<
+    images.ImageBuild[],
+    images.ListImageBuildsError | images.GetImageError | NameOutsidePrefix,
     RuntimeContext
   >;
   /** Get the build logs URL for an image. */
@@ -133,14 +148,27 @@ export interface CreateImageOptions {
  * ### Building from a Registry Image or Dockerfile
  * **Example:** Pull a registry image
  * ```typescript
+ * // init
+ * const images = yield* DaytonaV2.CreateImage({ prefix: "repo-" });
  * // runtime: waits until the image is `ready`
  * const image = yield* images.create({ name: "repo-alpine", image: "alpine:3.20" });
  * ```
  *
  * **Example:** Read the build logs of a slow image
  * ```typescript
+ * // init
+ * const images = yield* DaytonaV2.CreateImage({ prefix: "repo-" });
  * // runtime
  * const logs = yield* images.buildLogsUrl("repo-acme");
+ * ```
+ *
+ * **Example:** Check why the last build failed
+ * ```typescript
+ * // init
+ * const images = yield* DaytonaV2.CreateImage({ prefix: "repo-" });
+ * // runtime: builds come newest first
+ * const [last] = yield* images.builds("repo-acme");
+ * if (last?.status === "failed") yield* Effect.logWarning(`${last.cause}: ${last.error}`);
  * ```
  *
  * ### Capturing a Sandbox's Disk
@@ -149,7 +177,13 @@ export interface CreateImageOptions {
  *
  * **Example:** Capture a prepared sandbox and boot new ones from it
  * ```typescript
+ * // init
+ * const images = yield* DaytonaV2.CreateImage({ prefix: "repo-" });
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
  * // runtime
+ * const slug = "acme";
+ * const sandbox = yield* sandboxes.getOrCreate(`repo-${slug}`);
+ * yield* sandbox.exec("pnpm install", { cwd: "/home/daytona/repo" });
  * const image = yield* images.capture({ sandboxId: sandbox.sandboxId, name: `repo-${slug}-warm` });
  * const next = yield* sandboxes.create({ image: image.name });
  * ```

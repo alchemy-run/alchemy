@@ -79,6 +79,8 @@ export interface ReadOrganizationClient
  * ### Roles and Permissions
  * **Example:** List the organization's roles
  * ```typescript
+ * // init
+ * const org = yield* DaytonaV2.ReadOrganization();
  * // runtime
  * const { roles } = yield* org.listRoles({});
  * const permissions = yield* org.listPermissions({});

@@ -16,7 +16,11 @@ export interface OrganizationProps {
   name?: string;
   /** Maximum sandbox timeout cap for the organization (`null` clears to plan/platform max). Updated in place. */
   maxSandboxTimeout?: Duration.Input | null;
-  /** Disable the preview warning page for every sandbox preview (requires entitlement). Updated in place. */
+  /**
+   * Disable the preview warning page for every sandbox preview. Updated in
+   * place. Needs the plan's `preview_warning_opt_out` entitlement; without it
+   * the deploy fails with `EntitlementRequired`.
+   */
   previewWarningDisabled?: boolean;
   /** Disable audit log capture for the organization. Updated in place. */
   auditDisabled?: boolean;

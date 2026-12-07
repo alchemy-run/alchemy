@@ -108,6 +108,9 @@ export interface SecretLookup {
  * ### Attaching to a Sandbox
  * **Example:** Expose the secret under its environment variable
  * ```typescript
+ * import { Base } from "./images.ts";
+ * import { NpmToken } from "./secrets.ts";
+ *
  * export const DevBox = DaytonaV2.Sandbox("DevBox", {
  *   image: Base,
  *   secrets: { NPM_TOKEN: NpmToken },
@@ -116,6 +119,8 @@ export interface SecretLookup {
  *
  * **Example:** Attach it to sandboxes a Worker creates
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },
@@ -157,6 +162,8 @@ export interface SecretLookup {
  * // init
  * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
  * // runtime
+ * const id = "acme";
+ * const token = Redacted.make("ghp_...");
  * yield* secrets.set({ name: `TENANT_${id}_GH`, value: token, allowedDomains: ["api.github.com"] });
  * ```
  *
@@ -169,6 +176,8 @@ export interface SecretLookup {
  * ### Looking up an Existing Secret
  * **Example:** Reference a secret managed outside this stack
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * const apiKey = DaytonaV2.Secret.lookup({ name: "OPENAI_KEY" });
  * export const Agent = DaytonaV2.Sandbox("Agent", { image: Base, secrets: { OPENAI_KEY: apiKey } });
  * ```
@@ -193,7 +202,8 @@ export const SecretProvider = () =>
     Effect.succeed({
       stables: ["name", "createdAt"],
       list: Effect.fn(function* () {
-        const all = yield* secrets.listSecrets.items({}).pipe(Stream.runCollect);
+        // `GET /secrets` is retired (410 Gone); search lists the same secrets.
+        const all = yield* secrets.searchSecrets.items({}).pipe(Stream.runCollect);
         return Array.from(all).map((s) => toSecretAttributes(s, ""));
       }),
       diff: Effect.fn(function* ({ id, news, output }) {

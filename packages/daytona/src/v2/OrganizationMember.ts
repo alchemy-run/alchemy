@@ -80,12 +80,19 @@ export class OrganizationMemberNotFound extends Data.TaggedError(
  * before Alchemy changed them; set `removeOnDestroy: true` to remove the
  * member from the organization on destroy.
  *
+ * Daytona refuses any change to the signed-in user's own membership
+ * (`Forbidden`), so manage other members; declaring yourself with the roles
+ * you already hold changes nothing.
+ *
  * ### Managing Member Roles
  * **Example:** Assign a custom role to a team member
  * ```typescript
- * export const Alice = DaytonaV2.OrganizationMember("Alice", {
+ * import { SandboxDev } from "./project.ts";
+ *
+ * const role = yield* SandboxDev;
+ * const alice = yield* DaytonaV2.OrganizationMember("Alice", {
  *   userId: "usr_123",
- *   roles: [SandboxDev.roleId],
+ *   roles: [role.roleId],
  * });
  * ```
  *
@@ -226,17 +233,28 @@ export const OrganizationMemberProvider = () =>
           );
           return;
         }
-        if (output.originalRoles.length > 0) {
-          yield* cpAuth(
-            organizations
-              .updateMember({
-                org_id: output.orgId,
-                user_id: output.userId,
-                roles: output.originalRoles,
-              })
-              .pipe(Effect.catchTag("NotFound", () => Effect.void)),
-          );
+        if (output.originalRoles.length === 0) return;
+        // Observe before restoring: skip the call when the member already holds
+        // the original roles (Daytona refuses any change to the caller's own
+        // membership, even a no-op one) or has left the organization.
+        const current = yield* findMember(output.orgId, output.userId).pipe(
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        );
+        if (
+          current === undefined ||
+          deepEqual(sorted(current.roles), sorted(output.originalRoles))
+        ) {
+          return;
         }
+        yield* cpAuth(
+          organizations
+            .updateMember({
+              org_id: output.orgId,
+              user_id: output.userId,
+              roles: output.originalRoles,
+            })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+        );
       }),
     }),
   );

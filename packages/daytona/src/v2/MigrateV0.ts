@@ -44,6 +44,8 @@ export type MigrateV0Client = ScopedModule<typeof migration, never>;
  *
  * **Example:** Import every importable v0 sandbox on the first page
  * ```typescript
+ * // init
+ * const migrate = yield* DaytonaV2.MigrateV0();
  * // runtime
  * const page = yield* migrate.listV0Sandboxes({ limit: 50 });
  * const imports = yield* Effect.forEach(

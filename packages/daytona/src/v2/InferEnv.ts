@@ -7,10 +7,12 @@ import type * as Effect from "effect/Effect";
  *
  * @example
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const Api = DaytonaV2.Sandbox("Api", {
  *   image: Base,
  *   main: "./src/server.ts",
- *   env: { DATABASE_URL: db.connectionUri },
+ *   env: { DATABASE_URL: "postgres://app@db.internal:5432/app" },
  * });
  * export type ApiEnv = DaytonaV2.InferEnv<typeof Api>;
  * ```

@@ -26,6 +26,10 @@
  * env.
  *
  * ```ts
+ * import { DaytonaBindings, type Sandbox } from "@alchemy.run/daytona/v2";
+ * import * as sandboxes from "@distilled.cloud/daytona/v2/sandboxes";
+ * import * as Effect from "effect/Effect";
+ *
  * Effect.gen(function* () {
  *   const bind = yield* DaytonaBindings.Bind;
  *   return Effect.fn(function* (sandbox: Sandbox) {

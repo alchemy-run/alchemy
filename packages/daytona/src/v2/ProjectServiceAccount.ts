@@ -52,6 +52,8 @@ export type ProjectServiceAccount = Resource<
  * ### Adding a Service Account to a Project
  * **Example:** Authorize a CI bot service account on a project
  * ```typescript
+ * import { CiBot, Staging } from "./project.ts";
+ *
  * export const BotAccess = DaytonaV2.ProjectServiceAccount("BotAccess", {
  *   project: Staging,
  *   serviceAccount: CiBot,

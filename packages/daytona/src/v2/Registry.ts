@@ -167,7 +167,8 @@ const normalizeRegistryHost = (host: string): string => {
 };
 
 // The live API answers `GET /registries/{host}` with 404 even for a registry
-// it just stored (seen 2026-12-02), so observe through the list instead.
+// it just stored (seen 2026-12-02, again 2026-12-07), so observe through the
+// list instead.
 const getRegistryByHost = (host: string) => {
   const wanted = normalizeRegistryHost(host);
   return registries.listRegistries.items({}).pipe(

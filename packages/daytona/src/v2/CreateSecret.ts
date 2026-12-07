@@ -30,8 +30,11 @@ export interface CreateSecretClient {
   get(
     name: string,
   ): Effect.Effect<SecretAttributes | undefined, secrets.GetSecretError, RuntimeContext>;
-  /** List secrets in the project. */
-  list(): Effect.Effect<SecretAttributes[], secrets.ListSecretsError, RuntimeContext>;
+  /**
+   * List secrets in the project (within `prefix`, when set). Backed by search,
+   * so a secret set a moment ago can take a few seconds to appear.
+   */
+  list(): Effect.Effect<SecretAttributes[], secrets.SearchSecretsError, RuntimeContext>;
   /** Search secrets with filters. */
   search(
     input?: secrets.SearchSecretsRequest,
@@ -96,10 +99,14 @@ export interface CreateSecretOptions {
  *
  * **Example:** Attach the tenant's secret to the sandbox you create for them
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * // init
  * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
  * const sandboxes = yield* DaytonaV2.CreateSandbox(Base);
  * // runtime: the variable name must be the secret's name
+ * const tenantId = "acme";
+ * const ghToken = Redacted.make("ghp_...");
  * const name = `TENANT_${tenantId}_GH`;
  * yield* secrets.set({ name, value: ghToken, allowedDomains: ["api.github.com"] });
  * const sandbox = yield* sandboxes.create({ secrets: { [name]: name } });
@@ -108,7 +115,11 @@ export interface CreateSecretOptions {
  * ### Rotating and Removing
  * **Example:** Rotate a value, then delete it when the tenant leaves
  * ```typescript
+ * // init
+ * const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
  * // runtime: `set` updates an existing secret in place
+ * const name = "TENANT_acme_GH";
+ * const newToken = Redacted.make("ghp_...");
  * yield* secrets.set({ name, value: newToken, allowedDomains: ["api.github.com"] });
  * yield* secrets.delete(name);
  * ```

@@ -20,6 +20,8 @@ import type { ConnectedSandbox } from "./SandboxClient.ts";
  * ### Running Commands in a Deployed Sandbox
  * **Example:** A Worker that runs tests inside a persistent dev box
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
  * export const DevBox = DaytonaV2.Sandbox("DevBox", { image: Base, persistent: true });
  *
  * export default class Api extends Cloudflare.Worker<Api>()(
@@ -47,6 +49,10 @@ import type { ConnectedSandbox } from "./SandboxClient.ts";
  *
  * **Example:** Stop after the work is done, start on the next request
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
+ * // init
+ * const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
  * // runtime
  * yield* devBox.startSandbox();
  * const result = yield* devBox.exec("git pull && pnpm build", { cwd: "/home/daytona/repo" });
@@ -56,6 +62,8 @@ import type { ConnectedSandbox } from "./SandboxClient.ts";
  * ### Proxying a Preview Port
  * **Example:** Forward requests through a Worker to port 3000
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
  * // init
  * const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
  * return {

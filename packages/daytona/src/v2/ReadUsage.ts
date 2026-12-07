@@ -63,7 +63,10 @@ export interface ReadUsageClient
  * ### Sandbox Usage and Limits
  * **Example:** Read one sandbox's CPU and memory, and the organization's limits
  * ```typescript
+ * // init
+ * const metrics = yield* DaytonaV2.ReadUsage();
  * // runtime
+ * const sandboxId = "sbx_123";
  * const sample = yield* metrics.getSandboxUsage({ sandbox_id: sandboxId });
  * const orgId = yield* metrics.orgId;
  * const limits = orgId === undefined ? undefined : yield* metrics.getOrgLimits({ org_id: orgId });

@@ -30,10 +30,14 @@ export interface CreateSnapshotClient {
   get(
     idOrName: string,
   ): Effect.Effect<SnapshotAttributes | undefined, snapshots.GetSnapshotError, RuntimeContext>;
-  /** List snapshots in the project. */
+  /**
+   * List the project's snapshots (within `prefix`, when set), optionally by
+   * exact `name` or source `sandbox_id`. Backed by snapshot search, so a
+   * snapshot captured or deleted a moment ago may not show yet.
+   */
   list(
-    input?: Omit<snapshots.ListSnapshotsRequest, "cursor">,
-  ): Effect.Effect<SnapshotAttributes[], snapshots.ListSnapshotsError, RuntimeContext>;
+    input?: Pick<snapshots.SearchSnapshotsRequest, "name" | "sandbox_id" | "limit">,
+  ): Effect.Effect<SnapshotAttributes[], snapshots.SearchSnapshotsError, RuntimeContext>;
   /** Search snapshots with filters. */
   search(
     input?: snapshots.SearchSnapshotsRequest,
@@ -74,6 +78,8 @@ export interface CreateSnapshotOptions {
  * ### Binding to a Host
  * **Example:** A Worker that checkpoints a user's sandbox
  * ```typescript
+ * import { Warm } from "./images.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },
@@ -96,7 +102,14 @@ export interface CreateSnapshotOptions {
  * ### Capturing a Sandbox Checkpoint
  * **Example:** Save a warm agent checkpoint and restore it later
  * ```typescript
+ * import { Warm } from "./images.ts";
+ *
+ * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+ * const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
  * // runtime
+ * const runId = "run-42";
+ * const sandbox = yield* sandboxes.getOrCreate("agent", { persistent: true });
  * const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: `ckpt-${runId}` });
  * const restored = yield* sandboxes.create({ snapshot: saved.name });
  * ```
@@ -104,7 +117,10 @@ export interface CreateSnapshotOptions {
  * ### Cleaning Up Checkpoints
  * **Example:** Delete every checkpoint of a finished run
  * ```typescript
+ * // init
+ * const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
  * // runtime: `delete` waits until the snapshot is gone
+ * const runId = "run-42";
  * const page = yield* snaps.search({ name_prefix: `ckpt-${runId}` });
  * yield* Effect.forEach(page.snapshots, (s) => snaps.delete(s.id));
  * ```

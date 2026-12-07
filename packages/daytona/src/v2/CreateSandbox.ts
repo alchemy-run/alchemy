@@ -343,6 +343,8 @@ export interface CreateSandboxClient {
  * ### Binding to a Host
  * **Example:** A Worker that creates sandboxes from a deploy-time image
  * ```typescript
+ * import { Warm } from "./images.ts";
+ *
  * export default class Api extends Cloudflare.Worker<Api>()(
  *   "Api",
  *   { main: import.meta.url },
@@ -375,6 +377,8 @@ export interface CreateSandboxClient {
  *
  * **Example:** Use the deploy's own key instead of minting one
  * ```typescript
+ * import { Warm } from "./images.ts";
+ *
  * // init: read with Config.Redacted so it binds to the host as a secret
  * const apiKey = yield* Config.Redacted("DAYTONA_V2_API_KEY");
  * const sandboxes = yield* DaytonaV2.CreateSandbox(Warm, { apiKey });
@@ -388,9 +392,12 @@ export interface CreateSandboxClient {
  *
  * **Example:** Get or create `dev-{user}`, stopped after 15 idle minutes
  * ```typescript
+ * import { Warm } from "./images.ts";
+ *
  * // init
  * const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
  * // runtime
+ * const user = "alice";
  * const sandbox = yield* sandboxes.getOrCreate(`dev-${user}`, {
  *   persistent: true,
  *   labels: { user },
@@ -407,6 +414,9 @@ export interface CreateSandboxClient {
  * ### Ephemeral Sandbox per Request
  * **Example:** Boot, run a command, and delete when the request ends
  * ```typescript
+ * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
+ * // runtime
  * const sandbox = yield* Effect.acquireRelease(
  *   sandboxes.create({ lifecyclePolicy: { timeout: "10 minutes", onTimeout: "delete" } }),
  *   (s) => sandboxes.delete(s.sandboxId).pipe(Effect.ignore),
@@ -417,6 +427,9 @@ export interface CreateSandboxClient {
  * ### Return Before the Sandbox Runs
  * **Example:** Accept the create now, connect later
  * ```typescript
+ * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
+ * // runtime
  * // Returns as soon as Daytona accepts the create (status `pending`).
  * const accepted = yield* sandboxes.create({ wait: false });
  * // Later, e.g. in another request:
@@ -426,6 +439,12 @@ export interface CreateSandboxClient {
  * ### Waiting Until a Server Answers
  * **Example:** Wait for the dev server the image's entrypoint starts
  * ```typescript
+ * import { Warm } from "./images.ts";
+ *
+ * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+ * // runtime
+ * const branch = "main";
  * const sandbox = yield* sandboxes.getOrCreate(`preview-${branch}`, { ports: [3000] });
  * yield* sandbox.waitUntilReady({ port: 3000 }, { timeout: "1 minute" });
  * const port = yield* sandbox.getTcpPort(3000);
@@ -434,6 +453,9 @@ export interface CreateSandboxClient {
  * ### Secrets and a Locked-Down Network
  * **Example:** Attach a project secret and allow egress to one API only
  * ```typescript
+ * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
+ * // runtime
  * const sandbox = yield* sandboxes.create({
  *   // OPENAI_API_KEY holds a placeholder; Daytona swaps in the value only on
  *   // requests to the secret's allowedDomains.
@@ -448,6 +470,10 @@ export interface CreateSandboxClient {
  * ### Finding, Stopping and Deleting
  * **Example:** Find a user's sandboxes by label and stop them
  * ```typescript
+ * // init
+ * const sandboxes = yield* DaytonaV2.CreateSandbox();
+ * // runtime
+ * const user = "alice";
  * const page = yield* sandboxes.search({ labels: { user } });
  * for (const item of page.sandboxes) {
  *   const sandbox = yield* sandboxes.get(item.id);

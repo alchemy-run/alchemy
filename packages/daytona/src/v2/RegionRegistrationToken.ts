@@ -71,6 +71,8 @@ export type RegionRegistrationToken = Resource<
  * ### Creating a Runner Registration Token
  * **Example:** Issue a 10-node enrollment token
  * ```typescript
+ * import { PrivateUs } from "./project.ts";
+ *
  * export const RunnerToken = DaytonaV2.RegionRegistrationToken("RunnerToken", {
  *   region: PrivateUs,
  *   maxUses: 10,

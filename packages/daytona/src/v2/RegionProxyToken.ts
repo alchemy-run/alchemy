@@ -61,6 +61,8 @@ export type RegionProxyToken = Resource<
  * ### Creating a Region Proxy Token
  * **Example:** Issue a proxy credential for a private region
  * ```typescript
+ * import { PrivateUs } from "./project.ts";
+ *
  * export const ProxyToken = DaytonaV2.RegionProxyToken("ProxyToken", {
  *   region: PrivateUs,
  *   noExpiry: true,
