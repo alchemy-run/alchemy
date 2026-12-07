@@ -1,11 +1,14 @@
+import * as Explore from "@alchemy.run/domain/Explore";
 import * as Prove from "@alchemy.run/domain/Prove";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Bin, Bins, BinsApi } from "./fixtures/Bins.model.ts";
 import { Defaults } from "./fixtures/Defaults.aggregate.ts";
 import { NoteByField, NoteByKind } from "./fixtures/Pad.decision.ts";
 
 const pad = { source: new URL("./fixtures/Pad.decision.ts", import.meta.url) };
+const bins = { source: new URL("./fixtures/Bins.model.ts", import.meta.url), depth: 1 };
 
 it.effect(
   "a side of a test no inputs reach is not a path",
@@ -16,6 +19,30 @@ it.effect(
       expect(report.paths).toBe(26);
       expect(report.schema).toEqual({ _tag: "Proved" });
       expect(Prove.decisionProved(report)).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "the explorer of an aggregate takes no side of a test no inputs reach",
+  () =>
+    Effect.gen(function* () {
+      // Thirteen tests of one string: fourteen paths, of 8192. Past 4096 the rule is not proved.
+      const report = yield* Explore.report(Bin, bins);
+      expect(report.invariants).toMatchObject([{ name: "AtMostOne", proved: true }]);
+      expect(report.sequences).toBe(14);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "the explorer of a model takes no side of a test no inputs reach",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Explore.report(Bins, { ...bins, apis: [BinsApi] });
+      expect(report.invariants).toMatchObject([
+        { aggregate: "Bin", name: "AtMostOne", proved: true, unproved: undefined },
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

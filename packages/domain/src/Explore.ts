@@ -25,6 +25,7 @@ import type { Found, Move, Story } from "./Explore/internal/Search.ts";
 import * as Search from "./Explore/internal/Search.ts";
 import type * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
+import * as Check from "./Prove/internal/Check.ts";
 import * as Interpreter from "./Prove/internal/Interpreter.ts";
 import * as Paths from "./Prove/internal/Paths.ts";
 import * as Smt from "./Prove/internal/Smt.ts";
@@ -236,6 +237,7 @@ const reportModel = (
     const loader = yield* Source.loader(options);
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
+    interpreter.current.feasible = Check.feasible(solver);
     loader.adopt(model);
     const located = yield* ModelSearch.locate(
       loader,
@@ -297,6 +299,7 @@ const reportAggregate = (
     const { loader, definition } = yield* Paths.load(aggregate, options.source, options);
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
+    interpreter.current.feasible = Check.feasible(solver);
     const depth = options.depth ?? 3;
     const found = yield* Search.search(solver, interpreter, aggregate, definition, {
       depth,
