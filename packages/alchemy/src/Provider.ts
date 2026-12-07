@@ -315,11 +315,18 @@ export interface ProviderService<
    */
   stables?: Extract<keyof Res["Attributes"], string>[];
   /**
-   * An attribute containing the immutable cloud ID or key, unique within this
+   * An attribute containing the immutable cloud ID or key (string or number), unique within this
    * provider's scope. Create-first admission refuses a read or observation
    * with an ID already queued for cleanup under the same logical resource.
+   * If deletion uses a reusable key, also declare the prop containing that key
+   * so admission can refuse it even when the previous generation is absent.
    */
-  replacementIdentity?: Extract<keyof Res["Attributes"], string>;
+  replacementIdentity?:
+    | Extract<keyof Res["Attributes"], string>
+    | {
+        attribute: Extract<keyof Res["Attributes"], string>;
+        prop: Extract<keyof Props<Res>, string>;
+      };
   diff?(input: {
     id: string;
     /**

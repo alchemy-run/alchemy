@@ -83,7 +83,7 @@ export const RepositoryProvider = () =>
 
       return {
         stables: ["repository"],
-        replacementIdentity: "repository",
+        replacementIdentity: { attribute: "repository", prop: "repository" },
         lookup: find,
         diff: ({ olds, news, output }) =>
           Effect.succeed(

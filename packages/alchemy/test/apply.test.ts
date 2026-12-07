@@ -10698,10 +10698,12 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       deleteFirst: boolean;
       /** Names whose reconcile succeeds in the cloud, then dies before returning. */
       crash: Set<string>;
+      /** Names deleted in the cloud before their delete response fails. */
+      lostDeletes: Set<string>;
     }
   >()("ReplacementAdmissionCloud") {}
   const providers = Provider.succeed(Named, {
-    replacementIdentity: "name",
+    replacementIdentity: { attribute: "name", prop: "name" },
     diff: Effect.fn(function* ({ olds, news }) {
       if (isResolved(news) && olds.name === news.name) return undefined;
       return { action: "replace" as const, deleteFirst: (yield* Cloud).deleteFirst };
@@ -10738,6 +10740,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       const cloud = yield* Cloud;
       cloud.events.push(`delete ${output.name}`);
       cloud.owners.delete(output.name);
+      if (cloud.lostDeletes.has(output.name)) return yield* new ResourceFailure();
     }),
   }).pipe(
     Layer.provideMerge(
@@ -10749,6 +10752,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
           outputs: [],
           deleteFirst: false,
           crash: new Set<string>(),
+          lostDeletes: new Set<string>(),
         })),
       ),
     ),
@@ -10786,6 +10790,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
     yield* stack.destroy();
     cloud.owners.clear();
     cloud.crash.clear();
+    cloud.lostDeletes.clear();
     cloud.deleteFirst = false;
     yield* stack.deploy(resolvesDuringApply("old"));
     cloud.owners.set("target", "SomeoneElse");
@@ -10908,6 +10913,41 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
 
       cloud.crash.clear();
       yield* stack.deploy(resolvesDuringApply("fresh"));
+      yield* stack.destroy();
+    }),
+  );
+
+  test.provider("cleanup must finish before recreating a retired key", (stack) =>
+    Effect.gen(function* () {
+      const cloud = yield* setup(stack);
+      cloud.lostDeletes.add("old");
+      const failed = yield* stack.deploy(resolvesDuringApply("fresh")).pipe(Effect.flip);
+      expect(failed).toBeInstanceOf(DestroyError);
+      expect(cloud.owners.has("old")).toBe(false);
+      expect(cloud.owners.has("fresh")).toBe(true);
+      const checkpoint = yield* getState("Subject");
+      expect(checkpoint).toMatchObject({
+        status: "replaced",
+        attr: { name: "fresh" },
+        old: { attr: { name: "old" } },
+      });
+
+      cloud.events.length = 0;
+      const rollback = yield* stack.deploy(resolvesDuringApply("old")).pipe(Effect.flip);
+      expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+      expect(cloud.events).toEqual(["read old"]);
+      expect(yield* getState("Subject")).toEqual(checkpoint);
+
+      cloud.lostDeletes.clear();
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* TestResource("Name", { string: "fresh" });
+          return yield* named({ name: "fresh" });
+        }),
+      );
+      yield* stack.deploy(resolvesDuringApply("old"));
+      expect(cloud.owners.get("old")).toBe("Subject");
+      expect(cloud.owners.has("fresh")).toBe(false);
       yield* stack.destroy();
     }),
   );

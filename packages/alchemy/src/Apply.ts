@@ -1311,11 +1311,13 @@ const executeNode = (
 
       let attr: any = replacement.attr;
 
-      const validateIdentity = Effect.fn(function* (observed: Record<string, unknown>) {
-        const key = node.provider.replacementIdentity;
+      const identityConfig = node.provider.replacementIdentity;
+      const key = typeof identityConfig === "string" ? identityConfig : identityConfig?.attribute;
+      const validateIdentity = Effect.fn(function* (identity: unknown) {
         if (node.deleteFirst || key === undefined) return;
-        const identity = observed[key];
-        if (identity === undefined || identity === null || identity === "") return;
+        if ((typeof identity !== "string" && typeof identity !== "number") || identity === "") {
+          return;
+        }
         let old = replacement.old;
         for (;;) {
           if (
@@ -1325,7 +1327,7 @@ const executeNode = (
             return yield* new ReplacementIdentityPendingCleanup({
               message:
                 `Cannot replace resource '${fqn}' (${node.resource.Type}): ` +
-                "the destination belongs to an older generation awaiting cleanup. " +
+                "the destination's identity is queued for cleanup from an older generation. " +
                 "Use a different destination or finish cleanup before reusing it.",
               resourceType: node.resource.Type,
               logicalId,
@@ -1335,6 +1337,12 @@ const executeNode = (
           old = old.old;
         }
       });
+      const validateObservedIdentity = (observed: Record<string, unknown>) =>
+        key === undefined ? Effect.void : validateIdentity(observed[key]);
+      const validateRequestedIdentity = (props: Record<string, unknown>) =>
+        typeof identityConfig === "object"
+          ? validateIdentity(props?.[identityConfig.prop])
+          : Effect.void;
 
       // ── replacement admission ──
       //
@@ -1356,9 +1364,10 @@ const executeNode = (
           replacement.old?.attr,
           node.deleteFirst,
         );
+        const observedAttr = observed === undefined ? undefined : stripUnowned(observed);
+        if (observedAttr !== undefined) yield* validateObservedIdentity(observedAttr);
+        yield* validateRequestedIdentity(props);
         if (observed === undefined) return;
-        const observedAttr = stripUnowned(observed);
-        yield* validateIdentity(observedAttr);
         if (Unowned.is(observed) && !node.deferredAdoption?.adopt) {
           return yield* new OwnedBySomeoneElse({
             message:
@@ -1382,6 +1391,8 @@ const executeNode = (
 
       if (!admitted && isResolved(precreateProps)) {
         yield* admit(precreateProps);
+      } else if (inCycle) {
+        yield* validateRequestedIdentity(precreateProps);
       }
 
       // A cycle precreates before its props resolve, so `observe` admits the
@@ -1396,7 +1407,7 @@ const executeNode = (
           logicalId,
           instanceId,
           replacement.old?.attr,
-          validateIdentity,
+          validateObservedIdentity,
         );
         admitted = observation !== "unresolved";
         if (!admitted && node.deleteFirst && !node.deferredAdoption?.adopt) {
@@ -1472,6 +1483,8 @@ const executeNode = (
 
       if (!admitted) {
         yield* admit(news);
+      } else {
+        yield* validateRequestedIdentity(news);
       }
       yield* checkpointReplacement();
       if (node.deleteFirst && !deletedFirst) {
