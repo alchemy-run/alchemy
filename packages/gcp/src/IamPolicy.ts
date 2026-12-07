@@ -11,6 +11,7 @@ import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as containeranalysis from "@distilled.cloud/gcp/containeranalysis_v1";
 import * as dataproc from "@distilled.cloud/gcp/dataproc_v1";
 import * as iam from "@distilled.cloud/gcp/iam_v1";
+import * as iap from "@distilled.cloud/gcp/iap_v1";
 import * as ml from "@distilled.cloud/gcp/ml_v1";
 import * as privateca from "@distilled.cloud/gcp/privateca_v1";
 import type { GcpOpContext } from "@distilled.cloud/gcp/Protocol";
@@ -24,6 +25,7 @@ import * as workstations from "@distilled.cloud/gcp/workstations_v1";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 
 /**
  * The subset of a Google IAM `Policy` Alchemy reads and writes. Every
@@ -82,6 +84,8 @@ export type GcpIamResourceKind =
   | "containeranalysis.note"
   | "dataproc.cluster"
   | "iam.serviceAccount"
+  | "iap.web"
+  | "iap.webBackendService"
   | "kms.cryptoKey"
   | "ml.model"
   | "privateca.caPool"
@@ -140,6 +144,24 @@ const bodyStyle =
 
 const bucketName = (name: string) =>
   name.replace(/^projects\/_\/buckets\//, "").replace(/^buckets\//, "");
+
+const iapWebName = (name: string): string => {
+  if (name.includes("/iap_web")) return name;
+  return name.startsWith("projects/") ? `${name}/iap_web` : `projects/${name}/iap_web`;
+};
+
+const iapWebBackendServiceName = (name: string): string => {
+  if (name.includes("/iap_web/")) return name;
+  const globalMatch = /projects\/([^/]+)\/global\/backendServices\/([^/]+)/.exec(name);
+  if (globalMatch) {
+    return `projects/${globalMatch[1]}/iap_web/compute/services/${globalMatch[2]}`;
+  }
+  const regionalMatch = /projects\/([^/]+)\/regions\/([^/]+)\/backendServices\/([^/]+)/.exec(name);
+  if (regionalMatch) {
+    return `projects/${regionalMatch[1]}/iap_web/compute-${regionalMatch[2]}/services/${regionalMatch[3]}`;
+  }
+  return name;
+};
 
 const computeInstance = (name: string): IamPolicyTarget => {
   const match = /projects\/([^/]+)\/zones\/([^/]+)\/instances\/([^/]+)/.exec(name);
@@ -295,6 +317,9 @@ const TARGETS: Record<GcpIamResourceKind, (name: string) => IamPolicyTarget> = {
     iam.getIamPolicyProjectsServiceAccounts,
     iam.setIamPolicyProjectsServiceAccounts,
   ),
+  "iap.web": (name) => bodyStyle(iap.getIamPolicyV1, iap.setIamPolicyV1)(iapWebName(name)),
+  "iap.webBackendService": (name) =>
+    bodyStyle(iap.getIamPolicyV1, iap.setIamPolicyV1)(iapWebBackendServiceName(name)),
   "kms.cryptoKey": queryStyle(
     kms.getIamPolicyProjectsLocationsKeyRingsCryptoKeys,
     kms.setIamPolicyProjectsLocationsKeyRingsCryptoKeys,
@@ -437,9 +462,40 @@ const rewrite = (
 };
 
 /**
- * Read-modify-write one resource's IAM policy under its etag, re-reading
- * on a concurrent-write `Conflict` (Cloud Storage: `IamPolicyEtagMismatch`)
- * so parallel host deploys converge
+ * One writer at a time per policy within this process. A stack that grants
+ * many roles on one resource (a project, say) would otherwise start every
+ * read-modify-write at once: one write wins each round, the rest fail on a
+ * stale etag and retry on the same schedule, and past a handful of grants
+ * the last ones run out of retries.
+ */
+const policyWriters = new Map<string, Semaphore.Semaphore>();
+
+const policyWriter = (kind: GcpIamResourceKind, name: string) => {
+  const key = `${kind}\u0000${name}`;
+  let writer = policyWriters.get(key);
+  if (writer === undefined) {
+    writer = Semaphore.makeUnsafe(1);
+    policyWriters.set(key, writer);
+  }
+  return writer;
+};
+
+/**
+ * Run `effect` as this process's only writer of one resource's IAM policy,
+ * in turn with every role grant {@link updateIamMembership} makes on it.
+ * For writers of other parts of the policy, such as a project's audit
+ * configs.
+ */
+export const withIamPolicyWriter =
+  (kind: GcpIamResourceKind, name: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    policyWriter(kind, targetName(kind, name)).withPermit(effect);
+
+/**
+ * Read-modify-write one resource's IAM policy under its etag. Writes to one
+ * policy from this process run one at a time; a write from elsewhere still
+ * surfaces as a concurrent-write `Conflict` (Cloud Storage:
+ * `IamPolicyEtagMismatch`) and is re-read, so parallel host deploys converge
  * instead of failing. A freshly created service account can take a few
  * seconds to become a valid policy member, surfaced as `BadRequest`.
  */
@@ -452,7 +508,9 @@ export const updateIamMembership = (options: {
   /** Manage the bindings carrying exactly this condition. */
   condition?: IamCondition;
 }) => {
-  const target = TARGETS[options.kind](targetName(options.kind, options.name));
+  const resourceName = targetName(options.kind, options.name);
+  const target = TARGETS[options.kind](resourceName);
+  const writer = policyWriter(options.kind, resourceName);
   const member = principal(options.member);
   const add = new Set(options.add ?? []);
   const remove = new Set(options.remove ?? []);
@@ -486,7 +544,7 @@ export const updateIamMembership = (options: {
         : Effect.fail(new IamPolicyNotConverged({ resourceName: options.name })),
     ),
   );
-  return write.pipe(
+  return writer.withPermit(write).pipe(
     Effect.andThen(confirmed),
     Effect.retry({
       while: (error) => error._tag === "GCP.IamPolicyNotConverged",
