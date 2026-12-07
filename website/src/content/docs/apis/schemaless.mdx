@@ -105,14 +105,31 @@ const greeting = yield* target.greet(name); // typed from Greeter's Shape
 
 ## How a call travels
 
-One wire protocol, two carriers. Where the platform provides a native structured-clone channel (Cloudflare service bindings and Durable Object stubs, for example), calls ride it directly and values move by structured clone. Everywhere else — Containers and MicroVMs among them — a generic fetch transport carries the call: each method invocation is a `POST {base}/__rpc__/{name}` whose body is the JSON-encoded argument array, and the response is a JSON value, a JSON error envelope, or an NDJSON stream flagged by a response header:
+One wire protocol, two carriers. Where the platform provides a native structured-clone channel (Cloudflare service bindings and Durable Object stubs, for example), calls ride it directly and values move by structured clone. Everywhere else — Fly, Cloud Run, Modal, Railway, Containers and MicroVMs among them — a fetch transport carries the call as a `POST {base}/__rpc__/{name}`.
+
+Every call is a versioned request. Beside the method and its arguments it carries metadata, which today is the caller's `traceparent` (see [Traces across runtimes](/infrastructure-as-effects/telemetry#traces-across-runtimes)):
 
 ```typescript
-// packages/alchemy/src/Rpc.ts
-/** Path prefix under which RPC methods are dispatched. */
-export const RPC_PATH_PREFIX = "/__rpc__/";
-/** Response header flag marking an NDJSON streamed body (vs a JSON value). */
-export const RPC_STREAM_HEADER = "x-alchemy-rpc-stream";
+interface RpcRequest {
+  readonly v: 1;
+  readonly method: string;
+  readonly args: ReadonlyArray<unknown>;
+  readonly meta: Record<string, string>;
+}
+```
+
+On the fetch transport the version is the `x-alchemy-rpc: 1` header and each metadata entry is an `x-alchemy-meta-<key>` header, so the body is only the arguments. On Cloudflare's native channel the request goes to a reserved method, `stub["~alchemy/rpc/increment"](request)`, and only to hosts the stack proves run Alchemy: the same Worker, or an Effect Worker class you bind (`Counter.from(WorkerA)`, `bindWorker(Api)`). A callee refuses a version it doesn't speak. A callee on an older Alchemy still gets called: the caller falls back to the plain call.
+
+The body starts as JSON and switches to [CBOR](https://www.rfc-editor.org/rfc/rfc8949) once the callee answers with `x-alchemy-rpc-accept: cbor, json`. CBOR keeps `Uint8Array`, `bigint`, `Date`, `Map`, `Set` and `undefined` intact, where JSON base64-tags bytes and loses the rest. A value is one CBOR item. A stream, or a value with a `Stream` inside it (an upload's `Body`), is a CBOR sequence whose chunks are raw bytes.
+
+The same codec works as Effect RPC serialization:
+
+```typescript
+import * as Cbor from "alchemy/Cbor";
+
+const protocol = RpcClient.layerProtocolHttp({ url }).pipe(
+  Layer.provide(Cbor.layerRpcSerialization),
+);
 ```
 
 Per-call protocol overhead is sub-millisecond — benchmarked in the wire-protocol test suite.
@@ -160,7 +177,7 @@ The codec rules: tagged errors keep `_tag` and all own enumerable fields, and ar
 
 ## Limits, and why there is no validation
 
-Arguments and results must survive the wire codec: structured clone on the native channel, JSON on the fetch transport. Stream elements must be JSON values or `Uint8Array` (binary is base64-tagged on the fetch transport so it round-trips). Functions and callbacks don't serialize. Class identity is always stripped. And because every property access on a stub dispatches remotely (bar the host's own `fetch`/`connect` pass-through), there are no local fields — the stub is only its methods.
+Arguments and results must survive the wire codec: structured clone on the native channel, CBOR or JSON on the fetch transport. Stream elements must be CBOR- or JSON-encodable values or `Uint8Array`. Functions and callbacks don't serialize. Class identity is always stripped. And because every property access on a stub dispatches remotely (bar the host's own `fetch`/`connect` pass-through), there are no local fields — the stub is only its methods.
 
 There is zero runtime validation anywhere in the stub or the server. That is the point — no schema to maintain, no per-request decode cost — and the trade-off: nothing sanitizes what arrives. Both sides are your code, deployed together and typed from the same Shape, which is why that trade is safe internally. At a trust boundary — external callers, versioned APIs, untrusted input — reach for schema-validated [Effect RPC](/apis/effect-rpc) instead.
 

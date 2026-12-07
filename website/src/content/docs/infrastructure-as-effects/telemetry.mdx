@@ -200,6 +200,57 @@ const object = yield* bucket
   .pipe(Effect.withSpan("bucket.get", { attributes: { key } }));
 ```
 
+## Traces across runtimes
+
+A call from one runtime to another continues the caller's trace. The
+callee's spans nest under the span that made the call, so one request
+through a Worker, a Durable Object in another script and a Cloud Run
+service reads as one trace. There's nothing to turn on; each binding
+carries the context:
+
+```typescript
+// Cloudflare: a Durable Object in another script, and a service binding
+const counters = yield* Counter.from(WorkerA);
+const api = yield* Cloudflare.Workers.bindWorker(Api);
+
+// Fly, Cloud Run, Modal, Railway
+const users = yield* Fly.bindService(Users);
+const quotes = yield* GCP.Run.InvokeService(Quotes);
+const embed = yield* Modal.InvokeFunction(Embed);
+const query = yield* Railway.bindService(Query);
+
+// Lambda, invoked synchronously
+const invoke = yield* AWS.Lambda.InvokeFunction(Resize);
+
+// the Durable Object's spans are children of this one
+yield* counters.getByName("a").increment().pipe(Effect.withSpan("count"));
+```
+
+Each call carries the caller's `traceparent` beside its arguments, never
+in them. Over HTTP it travels as an `x-alchemy-meta-traceparent` header,
+so a proxy that rewrites `traceparent` (Modal's ingress does) doesn't
+break the chain. On Cloudflare's native RPC it travels through a
+reserved method, `~alchemy/rpc/<method>`, and Cloudflare's own logs and
+traces still name your method. Lambda reads it from the synchronous
+Invoke's client context.
+
+A few calls still start a new trace on the callee:
+
+- **Asynchronous Lambda invokes.** Lambda drops the client context of an
+  `Event` invoke.
+- **Cloudflare hosts Alchemy can't see.** A Durable Object reached by a
+  script name or a `Config`, or an async-form Worker, gets your exact
+  arguments and nothing else, because nothing proves it understands the
+  reserved method.
+- **Callees on an older Alchemy**, during a deploy or a gradual rollout.
+  The call succeeds, untraced, until the callee is updated.
+- **Workers traced with `Cloudflare.Telemetry()`.** Cloudflare starts a
+  new trace for every Worker and Durable Object event. Use an OTLP
+  exporter to see a call chain as one trace.
+
+See [How a call travels](/apis/schemaless#how-a-call-travels) for the
+wire protocol.
+
 ## Custom exporters
 
 `Alchemy.Telemetry.layer` installs any Layer that provides a
