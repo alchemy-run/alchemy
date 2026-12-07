@@ -14,6 +14,6 @@ export const Target = () =>
         entrypoint: "Api",
         props: { tenant: "self" },
       }),
-      SELF_DEFAULT: Cloudflare.WorkerEntrypoint(),
+      SELF_DEFAULT: Cloudflare.Workers.Self,
     },
   });

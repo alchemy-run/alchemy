@@ -37,7 +37,7 @@ export class Admin extends WorkerEntrypoint {
  * GET /self-greet?name=foo  →  `Api.greet(name)` through the self binding
  * GET /self-props           →  JSON of `Api`'s `ctx.props` via the self binding
  * GET /self-default         →  this Worker's default export through
- *                              `Cloudflare.WorkerEntrypoint()` (`SELF_DEFAULT`)
+ *                              `Cloudflare.Workers.Self` (`SELF_DEFAULT`)
  */
 export default {
   async fetch(

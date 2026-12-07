@@ -64,7 +64,7 @@ export const makeWorkerBridge = (
 
 /**
  * Makes a factory of named `WorkerEntrypoint` classes, one per
- * `Cloudflare.Entrypoint` the Worker declares: `EntrypointBridge("Gateway")`
+ * `Cloudflare.WorkerEntrypoint` the Worker declares: `EntrypointBridge("Gateway")`
  * is the class the generated entry exports as `Gateway`. Each call runs
  * through the same per-event pipeline as the default export (a request
  * scope, telemetry, `WorkerExecutionContext` with this call's `ctx.props`).

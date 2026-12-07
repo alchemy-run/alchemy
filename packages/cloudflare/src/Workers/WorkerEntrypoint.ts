@@ -1,8 +1,26 @@
 import type { Rpc } from "@cloudflare/workers-types";
+import type { Dependencies } from "alchemy/Dependencies";
 import type { Input } from "alchemy/Input";
 import { isResourceOfType } from "alchemy/Resource";
-import type { Worker } from "./Worker.ts";
-import { WorkerTypeId } from "./WorkerRuntime.ts";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import { effectClass } from "alchemy/Util/effect";
+import { EventLifetime } from "alchemy/Workers/EventLifetime";
+import type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
+import type { ConfigError } from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Scope from "effect/Scope";
+import * as Tracer from "effect/Tracer";
+import cloudflare_workers from "./cloudflare_workers.ts";
+import { makeRpcStub } from "./Rpc.ts";
+import { Worker, type WorkerShape } from "./Worker.ts";
+import { bindWorker } from "./WorkerBinding.ts";
+import { WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
+
+export type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
 
 type WorkerEntrypointTypeId = "Cloudflare.WorkerEntrypoint";
 const WorkerEntrypointTypeId: WorkerEntrypointTypeId = "Cloudflare.WorkerEntrypoint";
@@ -119,8 +137,7 @@ export interface WorkerEntrypointBinding<
  * ### Binding This Worker's Own Entrypoints
  * Leave out the Worker to bind an entrypoint of the Worker that declares
  * the binding (Wrangler's `services: [{ binding, service: <this worker>,
- * entrypoint }]`). With no name, it binds the default export, the same as
- * `Cloudflare.Workers.Self`.
+ * entrypoint }]`). The Worker's default export is `Cloudflare.Workers.Self`.
  *
  * **Example:** Bind this Worker's McpEntrypoint and default export
  * ```typescript
@@ -131,7 +148,7 @@ export interface WorkerEntrypointBinding<
  *   main: "./src/worker.ts",
  *   env: {
  *     MCP: Cloudflare.WorkerEntrypoint<McpEntrypoint>("McpEntrypoint"),
- *     SELF: Cloudflare.WorkerEntrypoint(),
+ *     SELF: Cloudflare.Workers.Self,
  *   },
  * });
  * ```
@@ -165,26 +182,238 @@ export interface WorkerEntrypointBinding<
  * }
  * ```
  *
+ * ### Declaring an Entrypoint in an Effect Worker
+ * An Effect Worker's entry module is generated, so its named entrypoints
+ * are declared like Durable Objects: a class whose Effect returns the
+ * entrypoint's `fetch` and `connect` handlers and RPC methods. Yield it in
+ * the Worker's Effect to export the class from the Worker's bundle. The
+ * Effect runs once per isolate, beside the Worker's own; each call gets
+ * its own request scope, and `Cloudflare.WorkerExecutionContext` holds the
+ * call's `ctx.props`.
+ *
+ * **Example:** Declare the entrypoint and its implementation together
+ * ```typescript
+ * export class Gateway extends Cloudflare.WorkerEntrypoint<Gateway>()(
+ *   "Gateway",
+ *   Effect.gen(function* () {
+ *     const ctx = yield* Cloudflare.WorkerExecutionContext;
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const { tenant } = yield* ctx.props;
+ *         return HttpServerResponse.text(`tenant: ${String(tenant)}`);
+ *       }),
+ *       greet: (name: string) => Effect.succeed(`hello ${name}`),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** Export it from the Worker
+ * ```typescript
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // exports `class Gateway extends WorkerEntrypoint` from the bundle
+ *     yield* Gateway;
+ *     return {
+ *       fetch: Effect.succeed(HttpServerResponse.text("default")),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * ### Providing an Entrypoint as a Layer
+ * A Worker that binds an entrypoint imports its class. Declare the class
+ * without an implementation and give the implementation to the host Worker
+ * as a Layer, so only the host's bundle carries it. Declare the host Worker
+ * the same way, and list the entrypoint as its third type argument: that is
+ * what lets another Worker bind it.
+ *
+ * **Example:** Declare the class
+ * ```typescript
+ * // gateway.ts
+ * export class Gateway extends Cloudflare.WorkerEntrypoint<
+ *   Gateway,
+ *   { greet: (name: string) => Effect.Effect<string> }
+ * >()("Gateway") {}
+ * ```
+ *
+ * **Example:** Implement it and provide it to the host Worker
+ * ```typescript
+ * // api.ts
+ * export const GatewayLive = Gateway.make(
+ *   Effect.gen(function* () {
+ *     const counters = yield* Counter;
+ *     return {
+ *       greet: (name: string) =>
+ *         counters.getByName(name).increment().pipe(Effect.map((n) => `hello ${name} #${n}`)),
+ *     };
+ *   }),
+ * );
+ *
+ * export class Api extends Cloudflare.Worker<Api, {}, Gateway>()("Api") {}
+ *
+ * export default Api.make(
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     yield* Gateway;
+ *     return { fetch: Effect.succeed(HttpServerResponse.text("default")) };
+ *   }).pipe(Effect.provide(GatewayLive)),
+ * );
+ * ```
+ *
+ * ### Calling an Entrypoint from an Effect Worker
+ * `Gateway.from(worker)` binds the entrypoint of the Worker that exports it
+ * and returns a client whose methods are Effects. It type-checks when the
+ * Worker lists the entrypoint in its third type argument. Inside the host
+ * Worker, `yield* Gateway` returns the same client over workerd's
+ * `ctx.exports` loopback, which deploys no binding.
+ *
+ * **Example:** Bind another Worker's entrypoint
+ * ```typescript
+ * export default class Caller extends Cloudflare.Worker<Caller>()(
+ *   "Caller",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const gateway = yield* Gateway.from(Api);
+ *     return {
+ *       fetch: gateway.greet("sam").pipe(Effect.map((text) => HttpServerResponse.text(text))),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** Deliver ctx.props with the binding
+ * ```typescript
+ * const gateway = yield* Gateway.from(Api, { props: { tenant: "acme" } });
+ * ```
+ *
  * @resource
  * @product Workers
  * @category Workers & Compute
  */
 export interface WorkerEntrypointFunction {
-  /** An entrypoint of this Worker: its default export, or the named class. */
+  /** A named entrypoint of an Effect Worker, implemented by a Layer (`.make`). */
+  <Self, Shape>(): <Name extends string>(name: Name) => WorkerEntrypointClass<Self, Shape, Self>;
+  /** A named entrypoint of an Effect Worker, declared with its implementation. */
+  <Self>(): <Shape extends WorkerShape, Req = never>(
+    name: string,
+    impl: Effect.Effect<Shape, ConfigError, Req>,
+  ) => Effect.Effect<Shape, ConfigError, Worker | Req> & {
+    new (_: never): Shape;
+    from: WorkerEntrypointFrom<Self, Shape>;
+  };
+  /** A binding to an entrypoint of this Worker: the named class. */
   <Entrypoint extends Rpc.WorkerEntrypointBranded | undefined = undefined>(
-    entrypointOrOptions?: string | WorkerEntrypointOptions,
+    entrypointOrOptions: string | WorkerEntrypointOptions,
   ): WorkerEntrypointBinding<NoInfer<Entrypoint>>;
-  /** An entrypoint of another Worker: its default export, or the named class. */
+  /** A binding to an entrypoint of another Worker: its default export, or the named class. */
   <Entrypoint extends Rpc.WorkerEntrypointBranded | undefined = undefined>(
     worker: Worker,
     entrypointOrOptions?: string | WorkerEntrypointOptions,
   ): WorkerEntrypointBinding<NoInfer<Entrypoint>>;
 }
 
-export const WorkerEntrypoint: WorkerEntrypointFunction = (
-  workerOrEntrypoint?: Worker | string | WorkerEntrypointOptions,
-  entrypointOrOptions?: string | WorkerEntrypointOptions,
+/**
+ * The class `Cloudflare.WorkerEntrypoint<Self, Shape>()(name)` returns. Yield
+ * it in the host Worker to export the entrypoint; `make` builds the Layer
+ * that implements it.
+ */
+export type WorkerEntrypointClass<Self, Shape, Req> = Effect.Effect<Shape, never, Worker | Req> & {
+  new (_: never): Shape;
+  /** Bind this entrypoint of the Worker that exports it. */
+  from: WorkerEntrypointFrom<Self, Shape>;
+  /** The Layer implementing the entrypoint, provided to its host Worker. */
+  make<ImplReq = never>(
+    impl: Effect.Effect<WorkerEntrypointImpl<Shape>, ConfigError, ImplReq>,
+  ): Layer.Layer<Self, ConfigError, Worker | ImplReq>;
+};
+
+/**
+ * What implements an entrypoint's `Shape`: each handler and method may also
+ * use what every call runs with, which the caller's client never sees.
+ */
+export type WorkerEntrypointImpl<Shape> = {
+  [K in keyof Shape]: Shape[K] extends (
+    ...args: infer Args
+  ) => Effect.Effect<infer A, infer E, infer R>
+    ? (...args: Args) => Effect.Effect<A, E, R | RuntimeContext | Scope.Scope>
+    : Shape[K] extends Effect.Effect<infer A, infer E, infer R>
+      ? Effect.Effect<A, E, R | RuntimeContext | Scope.Scope>
+      : Shape[K];
+};
+
+/** `Gateway.from(worker)`: a client of the entrypoint `worker` exports. */
+export type WorkerEntrypointFrom<Self, Shape> = <Req = never>(
+  worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
+  options?: Pick<WorkerEntrypointOptions, "props">,
+) => Effect.Effect<Shape, never, Worker | Req>;
+
+export const isEntrypointExport = (value: unknown): value is EntrypointExport =>
+  typeof value === "object" && (value as { kind?: unknown } | null)?.kind === "entrypoint";
+
+/**
+ * Export an entrypoint from the surrounding Worker and return a client of
+ * it over workerd's `ctx.exports` loopback.
+ */
+const hostEntrypoint = Effect.fn(function* <Shape, Req>(
+  name: string,
+  impl: Effect.Effect<Shape, ConfigError, Req>,
+) {
+  const worker = yield* Worker;
+  const shape = yield* impl;
+  // Handlers run with the services the Effect resolved, minus what the
+  // bridge supplies per call (the same set a Worker's own listeners leave out).
+  const services = (yield* Effect.context<never>()).pipe(
+    Context.omit(
+      ConfigProvider.ConfigProvider,
+      EventLifetime,
+      Layer.CurrentMemoMap,
+      Logger.CurrentLoggers,
+      RuntimeContext,
+      Scope.Scope,
+      Tracer.ParentSpan,
+      Tracer.Tracer,
+      WorkerExecutionContext,
+    ),
+  );
+  yield* worker.export(name, {
+    kind: "entrypoint",
+    shape: (shape ?? {}) as Record<string, unknown>,
+    services,
+  } satisfies EntrypointExport);
+  return makeRpcStub<Shape>(
+    cloudflare_workers.pipe(
+      Effect.map(({ exports }) => (exports as Record<string, unknown>)[name]),
+    ),
+  );
+});
+
+/** `WorkerEntrypoint<Self>()`: the declaration of a named entrypoint. */
+const declareEntrypoint = <Req>(name: string, impl?: Effect.Effect<object, ConfigError, Req>) => {
+  const from = (worker: Worker, options?: Pick<WorkerEntrypointOptions, "props">) =>
+    bindWorker<object>(worker, { ...options, entrypoint: name });
+  if (impl !== undefined) {
+    return class extends effectClass(hostEntrypoint(name, impl)) {
+      static from = from;
+    };
+  }
+  // Yielding the class resolves the tag, which runs the Layer `make` built
+  // and so exports the entrypoint from the Worker that provides it.
+  class Tag extends Context.Service<Tag, object>()(`Cloudflare.WorkerEntrypoint(${name})`) {}
+  return class extends effectClass(Tag) {
+    static from = from;
+    static make = <ImplReq>(impl: Effect.Effect<object, ConfigError, ImplReq>) =>
+      Layer.effect(Tag, hostEntrypoint(name, impl));
+  };
+};
+
+export const WorkerEntrypoint: WorkerEntrypointFunction = ((
+  ...args: [(Worker | string | WorkerEntrypointOptions)?, (string | WorkerEntrypointOptions)?]
 ) => {
+  if (args.length === 0) return declareEntrypoint;
+  const [workerOrEntrypoint, entrypointOrOptions] = args;
   // A Worker resource carries its `Type`; a bare name or options object
   // names an entrypoint of this Worker. A `Worker.ref(...)` is a callable
   // Output proxy (`typeof` is "function"), so match on `Type` rather than
@@ -201,7 +430,7 @@ export const WorkerEntrypoint: WorkerEntrypointFunction = (
     entrypoint: options.entrypoint,
     props: options.props,
   };
-};
+}) as WorkerEntrypointFunction;
 
 /** Structural guard for {@link WorkerEntrypointBinding} `env` values. */
 export const isWorkerEntrypoint = (value: unknown): value is WorkerEntrypointBinding<any> =>

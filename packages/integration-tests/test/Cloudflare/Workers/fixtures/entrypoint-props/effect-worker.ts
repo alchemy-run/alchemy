@@ -43,7 +43,7 @@ export class PropsMinter extends Cloudflare.DurableObject<PropsMinter>()(
  * `ctx.props`; `greet` and `getProps` are RPC methods, and `viaDo` uses a
  * Durable Object the entrypoint's init resolved.
  */
-export class Api extends Cloudflare.Entrypoint<Api>()(
+export class Api extends Cloudflare.WorkerEntrypoint<Api>()(
   "Api",
   Effect.gen(function* () {
     const exec = yield* Cloudflare.WorkerExecutionContext;

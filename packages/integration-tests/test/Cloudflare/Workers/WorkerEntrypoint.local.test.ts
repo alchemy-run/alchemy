@@ -12,6 +12,8 @@ import {
   AsyncEntrypointPropsWorker,
   EffectEntrypointCaller,
 } from "./fixtures/entrypoint-props/stack.ts";
+import GatewayCaller from "./fixtures/tagged-entrypoint/caller.ts";
+import GatewayHostLive from "./fixtures/tagged-entrypoint/host.ts";
 import type { Api } from "./fixtures/worker-entrypoint-binding/entrypoint-target-worker.ts";
 
 // `dev: true` runs local providers behind the RPC sidecar proxy by default,
@@ -168,7 +170,7 @@ test.provider(
 );
 
 /**
- * A plain Worker binds the Effect Worker's `Cloudflare.Entrypoint` by name.
+ * A plain Worker binds the Effect Worker's named entrypoint by name.
  * Local workerd delivers the binding's `props`, so the entrypoint's
  * `ctx.props` is checked end to end here.
  */
@@ -198,6 +200,33 @@ test.provider(
       expect(yield* getTextReady(`${deployed.url}/via-do`)).toBe(
         `props=${JSON.stringify({ tenant: "acme" })}`,
       );
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/**
+ * An Effect Worker binds another Effect Worker's entrypoints with
+ * `Entrypoint.from(worker, { props })`. Local workerd delivers the props.
+ */
+test.provider(
+  "local Entrypoint.from(worker) reaches Effect named entrypoints with props",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(GatewayCaller.pipe(Effect.provide(GatewayHostLive)));
+      expect(deployed.url).toMatch(/^http:\/\/localhost:\d+$/);
+
+      expect(yield* getTextReady(`${deployed.url}/greet?name=bob`)).toBe("hello bob from Gateway");
+      expect(yield* getTextReady(`${deployed.url}/props`)).toBe(
+        JSON.stringify({ tenant: "caller" }),
+      );
+      expect(yield* getTextReady(`${deployed.url}/whoami`)).toBe("Admin");
 
       yield* stack.destroy();
     }).pipe(logLevel),

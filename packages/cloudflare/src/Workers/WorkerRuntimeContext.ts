@@ -4,9 +4,9 @@ import {
 } from "alchemy/Workers/Workerd/WorkerRuntimeContext";
 import type { WorkflowExport } from "../Workflows/Workflow.ts";
 import type { DurableObjectExport } from "./DurableObject.ts";
-import type { EntrypointExport } from "./Entrypoint.ts";
 import type { SqlMigrationsExport } from "./SqlMigrationsRuntime.ts";
 import { WebhookHostLive } from "./WebhookHost.ts";
+import type { EntrypointExport } from "./WorkerEntrypoint.ts";
 import { WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
 
 export type { WorkerRuntimeContext } from "alchemy/Workers/Workerd/WorkerRuntimeContext";

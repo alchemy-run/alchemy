@@ -566,17 +566,16 @@ deploy together in one deploy, from nothing (see
 
 ### This Worker's default export
 
-`Cloudflare.WorkerEntrypoint()` with no arguments binds the Worker to itself:
+`Cloudflare.Workers.Self` binds the Worker to itself:
 
 ```typescript
 const api = yield* Cloudflare.Worker("Api", {
   main: "./src/target.ts",
-  env: { SELF: Cloudflare.WorkerEntrypoint() },
+  env: { SELF: Cloudflare.Workers.Self },
 });
 ```
 
 `env.SELF.fetch(request)` re-enters the Worker's own `export default`.
-`Cloudflare.Workers.Self` is the same binding.
 
 ### This Worker's named entrypoint
 

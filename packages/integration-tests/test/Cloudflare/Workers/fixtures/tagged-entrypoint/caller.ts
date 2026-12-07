@@ -1,0 +1,52 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Gateway } from "./gateway.ts";
+import { Admin, GatewayHost } from "./host.ts";
+
+/**
+ * Effect Worker binding two entrypoints of another Effect Worker with
+ * `Entrypoint.from(worker)`.
+ *
+ * GET /greet?name=foo  →  `Gateway.greet(name)`
+ * GET /props           →  JSON of `Gateway`'s `ctx.props`
+ * GET /count           →  `Gateway.count()`, which calls a Durable Object
+ * GET /whoami          →  `Admin.whoami()`
+ */
+export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
+  "GatewayCaller",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const gateway = yield* Gateway.from(GatewayHost, { props: { tenant: "caller" } });
+    const admin = yield* Admin.from(GatewayHost);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const url = new URL(request.url, "http://x");
+        if (url.pathname === "/greet") {
+          return HttpServerResponse.text(
+            yield* gateway.greet(url.searchParams.get("name") ?? "world"),
+          );
+        }
+        if (url.pathname === "/props") {
+          return yield* HttpServerResponse.json(yield* gateway.getProps());
+        }
+        if (url.pathname === "/count") {
+          return HttpServerResponse.text(String(yield* gateway.count()));
+        }
+        if (url.pathname === "/whoami") {
+          return HttpServerResponse.text(yield* admin.whoami());
+        }
+        return HttpServerResponse.text("caller up");
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.succeed(
+            HttpServerResponse.text(`caller failed: ${String(cause)}`, { status: 500 }),
+          ),
+        ),
+      ),
+    };
+  }),
+) {}
