@@ -295,11 +295,13 @@ export const makeS3State = (options: S3StateOptions = {}) =>
             return configuredKey ?? (yield* resolveStateKey({ name: options.name, store }));
           }),
         );
-        const ensure = Effect.flatMap(keyArn, (arn) =>
-          ensureStateBucket(bucketName, region, {
-            ...options,
-            encryption: options.encryption ?? stateBucketEncryption(arn),
-          }),
+        // The bucket's default encryption, which each object is also written with.
+        const encryption = Effect.map(
+          keyArn,
+          (arn) => options.encryption ?? stateBucketEncryption(arn),
+        );
+        const ensure = Effect.flatMap(encryption, (encryption) =>
+          ensureStateBucket(bucketName, region, { ...options, encryption }),
         );
         // First use creates the bucket (except in CI); every use but a
         // read-only one converges its settings.
@@ -308,14 +310,16 @@ export const makeS3State = (options: S3StateOptions = {}) =>
             ? Effect.void
             : ensure
           : Provisioning.deployMissing(store, ensure);
-        // What each object is written with, as the bucket's default would.
-        const encryption = (
-          options.encryption
-            ? Effect.succeed(options.encryption)
-            : Effect.map(keyArn, stateBucketEncryption)
-        ).pipe(Effect.provideContext(context), Effect.mapError(toError));
         return {
-          objects: s3Objects(bucketName, run, encryption),
+          objects: s3Objects(
+            bucketName,
+            run,
+            encryption.pipe(
+              Effect.map(objectEncryption),
+              Effect.provideContext(context),
+              Effect.mapError(toError),
+            ),
+          ),
           keyArn: keyArn.pipe(Effect.provideContext(context), Effect.mapError(toError)),
         };
       }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
@@ -340,7 +344,11 @@ export const makeS3State = (options: S3StateOptions = {}) =>
 const s3Objects = (
   bucket: string,
   run: <A, E>(effect: Effect.Effect<A, E, S3Deps>) => Effect.Effect<A, StateStoreError>,
-  encryption: Effect.Effect<BucketEncryption, StateStoreError>,
+  /**
+   * How each object is encrypted. Sent on every write, so it holds whether
+   * or not S3 has applied the bucket's just-changed default yet.
+   */
+  encryption: Effect.Effect<ReturnType<typeof objectEncryption>, StateStoreError>,
 ): BucketObjects => ({
   listKeys: (prefix) =>
     run(
@@ -380,42 +388,41 @@ const s3Objects = (
       ),
     ),
   write: (key, body, condition) =>
-    Effect.flatMap(encryption, (encryption) =>
-      run(
-        s3
-          .putObject({
+    run(
+      encryption.pipe(
+        Effect.flatMap((encryption) =>
+          s3.putObject({
             Bucket: bucket,
             Key: key,
             Body: body,
             ContentType: "application/json",
-            ...objectEncryption(encryption),
+            ...encryption,
             ...(condition === undefined
               ? {}
               : "ifAbsent" in condition
                 ? { IfNoneMatch: "*" }
                 : { IfMatch: condition.ifVersion }),
-          })
-          .pipe(
-            Effect.flatMap((result) =>
-              result.ETag === undefined
-                ? Effect.fail(
-                    new StateStoreError({
-                      message: `S3 state object '${key}' was written without an ETag`,
-                    }),
-                  )
-                : Effect.succeed<string | undefined>(result.ETag),
-            ),
-            Effect.retry({
-              while: (error) => error._tag === "ConditionalRequestConflict",
-              schedule: Schedule.spaced("200 millis"),
-              times: 4,
-            }),
-            // A lost condition: 412, or 409 after retries.
-            Effect.catchTag(
-              ["PreconditionFailed", "ConditionalRequestConflict"],
-              () => Effect.undefined,
-            ),
-          ),
+          }),
+        ),
+        Effect.flatMap((result) =>
+          result.ETag === undefined
+            ? Effect.fail(
+                new StateStoreError({
+                  message: `S3 state object '${key}' was written without an ETag`,
+                }),
+              )
+            : Effect.succeed<string | undefined>(result.ETag),
+        ),
+        Effect.retry({
+          while: (error) => error._tag === "ConditionalRequestConflict",
+          schedule: Schedule.spaced("200 millis"),
+          times: 4,
+        }),
+        // A lost condition: 412, or 409 after retries.
+        Effect.catchTag(
+          ["PreconditionFailed", "ConditionalRequestConflict"],
+          () => Effect.undefined,
+        ),
       ),
     ),
   delete: (key, ifVersion) =>

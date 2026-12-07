@@ -626,9 +626,8 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       const ref = `${blobPrefix(key.stack, key.stage)}${encodeURIComponent(key.SK)}-${suffix}.json`;
       // Encrypted as the bucket's default would, whether or not S3 has
       // applied a just-changed default yet.
-      const encryption = stateBucketEncryption(
-        yield* target.pipe(Effect.flatMap(({ keyArn }) => keyArn)),
-      );
+      const { keyArn } = yield* target;
+      const encryption = stateBucketEncryption(yield* keyArn);
       yield* use(({ bucket }) =>
         s3.putObject({
           Bucket: bucket,

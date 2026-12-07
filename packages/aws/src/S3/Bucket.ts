@@ -2538,20 +2538,10 @@ export const syncBucketEncryption = Effect.fn(function* (
   previous?: Bucket["Attributes"]["encryption"],
 ) {
   if (!(yield* writeBucketEncryption(bucket, encryption, previous))) return false;
-  const desired = desiredEncryptionRule(encryption);
-  const matches = (rule: s3.ServerSideEncryptionRule | undefined) =>
-    encryptionFingerprint(rule) === encryptionFingerprint(desired);
   // Encryption reads stay stale for well over 8s after a write, notably on a
   // re-created bucket name or right after a bucket-policy change.
-  const observed = yield* readBucketEncryption(bucket).pipe(
-    Effect.repeat({
-      until: matches,
-      schedule: Schedule.spaced("2 seconds"),
-      times: 15,
-    }),
+  const converged = yield* bucketEncryptionMatches(bucket, encryption).pipe(
+    Effect.repeat({ until: Boolean, schedule: Schedule.spaced("2 seconds"), times: 15 }),
   );
-  if (!matches(observed)) {
-    return yield* new BucketEncryptionNotConverged({ bucket });
-  }
-  return true;
+  return converged || (yield* new BucketEncryptionNotConverged({ bucket }));
 });
