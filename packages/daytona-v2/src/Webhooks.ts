@@ -1,0 +1,130 @@
+import * as organizations from "@distilled.cloud/daytona/v2/organizations";
+import { isResolved } from "alchemy/Diff";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
+import * as Effect from "effect/Effect";
+import {
+  movesOrganization,
+  organizationIdFor,
+  withControlPlaneAuth,
+  type OrganizationRef,
+} from "./internal/Context.ts";
+import { declarable } from "./internal/Declared.ts";
+import type { Ref } from "./internal/Ref.ts";
+import type { Providers } from "./Providers.ts";
+
+export {
+  constructEvent,
+  DaytonaWebhookPayloadParseError,
+  DaytonaWebhookSignatureError,
+  isWebhookEventType,
+  verifySignature,
+  WEBHOOK_EVENT_TYPES,
+  type WebhookEvent,
+  type WebhookEventType,
+} from "@distilled.cloud/daytona/v2/Webhooks";
+
+export interface WebhooksProps {
+  /**
+   * Organization to enable webhooks for. Defaults to the credentials'
+   * organization. Changing it replaces the resource.
+   */
+  organization?: Ref<OrganizationRef>;
+}
+
+export interface WebhooksAttributes {
+  /** Organization ID. */
+  orgId: string;
+  /** Whether webhooks are initialized for the organization. */
+  initialized: boolean;
+  /** Whether the Svix application currently has at least one registered endpoint. */
+  hasEndpoints: boolean;
+  /** The Svix application ID Daytona delivers `v2.*` events through. */
+  svixApplicationId: string | undefined;
+}
+
+export type Webhooks = Resource<
+  "DaytonaV2.Webhooks",
+  WebhooksProps,
+  WebhooksAttributes,
+  never,
+  Providers
+>;
+
+/**
+ * Enables Svix webhook delivery for a Daytona v2 organization
+ * (`POST /orgs/{org_id}/webhooks/initialize`). Once initialized, Daytona delivers the
+ * 12 `v2.*` event types (`v2.sandbox.status_changed`, `v2.image.status_changed`,
+ * `v2.snapshot.status_changed`, `v2.volume.status_changed`, `v2.wallet.*`, …),
+ * which you can verify in any Worker or Function with `DaytonaV2.constructEvent`.
+ *
+ * Webhooks cannot be disabled via the API, so destroying this resource leaves
+ * delivery enabled.
+ *
+ * ### Enabling Organization Webhooks
+ * **Example:** Enable webhook delivery
+ * ```typescript
+ * export const Events = DaytonaV2.Webhooks("Events", {});
+ * ```
+ *
+ * ### Verifying a Delivery in a Worker
+ * **Example:** Verify Svix signature and decode a `v2.*` event
+ * ```typescript
+ * const event = yield* DaytonaV2.constructEvent({
+ *   payload: yield* request.text,
+ *   headers: request.headers,
+ *   secret: signingSecret,
+ * });
+ * ```
+ *
+ * @resource
+ * @product Organization
+ */
+export const Webhooks = declarable<Webhooks>()(Resource<Webhooks>("DaytonaV2.Webhooks"));
+
+const toAttributes = (w: organizations.WebhooksStatus): WebhooksAttributes => ({
+  orgId: w.organization_id,
+  initialized: w.initialized,
+  hasEndpoints: w.has_endpoints,
+  svixApplicationId: w.svix_application_id ?? undefined,
+});
+
+const cpAuth = withControlPlaneAuth("DaytonaV2.Webhooks");
+
+export const WebhooksProvider = () =>
+  Provider.effect(
+    Webhooks,
+    Effect.succeed({
+      stables: ["orgId", "svixApplicationId"],
+      nuke: { singleton: true },
+      diff: Effect.fn(function* ({ news, output }) {
+        if (!isResolved(news) || output === undefined) return undefined;
+        if (yield* movesOrganization(news.organization, output)) {
+          return { action: "replace" } as const;
+        }
+      }),
+      read: Effect.fn(function* ({ olds, output }) {
+        const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
+        return yield* cpAuth(
+          organizations.getOrganizationWebhooks({ org_id: orgId }).pipe(
+            Effect.map((w) => (w.initialized ? toAttributes(w) : undefined)),
+            Effect.catchTag(["NotFound", "WebhooksNotConfigured"], () => Effect.undefined),
+          ),
+        );
+      }),
+      reconcile: Effect.fn(function* ({ news }) {
+        const orgId = yield* organizationIdFor(news.organization);
+        const current = yield* cpAuth(
+          organizations
+            .getOrganizationWebhooks({ org_id: orgId })
+            .pipe(Effect.catchTag(["NotFound", "WebhooksNotConfigured"], () => Effect.undefined)),
+        );
+        if (current !== undefined && current.initialized) {
+          return toAttributes(current);
+        }
+        const created = yield* cpAuth(organizations.createOrganizationWebhooks({ org_id: orgId }));
+        return toAttributes(created);
+      }),
+      delete: () => Effect.void,
+    }),
+  );

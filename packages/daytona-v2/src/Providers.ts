@@ -35,6 +35,7 @@ import { Secret, SecretProvider } from "./Secret.ts";
 import { ServiceAccount, ServiceAccountProvider } from "./ServiceAccount.ts";
 import { Snapshot, SnapshotProvider } from "./Snapshot.ts";
 import { Volume, VolumeProvider } from "./Volume.ts";
+import { Webhooks, WebhooksProvider } from "./Webhooks.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("DaytonaV2") {}
 
@@ -69,6 +70,7 @@ export const providers = () =>
       ServiceAccount,
       Snapshot,
       Volume,
+      Webhooks,
     ]),
   ).pipe(
     Layer.provide(
@@ -94,6 +96,7 @@ export const providers = () =>
         ServiceAccountProvider(),
         SnapshotProvider(),
         VolumeProvider(),
+        WebhooksProvider(),
       ),
     ),
     Layer.provideMerge(Credentials.fromAuthProvider()),
