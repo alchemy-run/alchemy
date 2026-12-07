@@ -197,6 +197,14 @@ export class ImageSourceInvalid extends Data.TaggedError("DaytonaV2.ImageSourceI
 
 const hashSource = (value: object) => sha256Object(value);
 
+/** The ID of an upstream `DaytonaV2.Image`, when the ref carries one (a `{ name }` stub doesn't). */
+const imageIdOf = (ref: Ref<ImageRef> | string | undefined): string | undefined => {
+  const value = ref === undefined || typeof ref === "string" ? undefined : resolved(ref);
+  return value !== undefined && "imageId" in value && typeof value.imageId === "string"
+    ? value.imageId
+    : undefined;
+};
+
 const resolveImageRef = (ref: Ref<ImageRef> | string | undefined): string | undefined => {
   if (ref === undefined) return undefined;
   return typeof ref === "string" ? ref : resolved(ref).name;
@@ -235,6 +243,9 @@ const resolveImageSource = Effect.fn(function* (news: ImageProps) {
   const buildHash = yield* hashSource({
     image: source.image,
     baseImage: source.baseImage,
+    // An upstream image rebuilt under the same name has a new ID.
+    baseImageId: imageIdOf(news.baseImage),
+    fromId: imageIdOf(news.from),
     plan: plan?.hash,
     from: source.from,
     run: source.run,
@@ -259,7 +270,8 @@ export const ImageProvider = () =>
   Provider.effect(
     Image,
     Effect.succeed({
-      stables: ["imageId", "createdAt"],
+      // A name change replaces an image, so `name` is stable across updates too.
+      stables: ["imageId", "name", "createdAt"],
       list: Effect.fn(function* () {
         // `GET /images` is not served (410 Gone); search lists the same images.
         const all = yield* images.searchImages
@@ -268,7 +280,19 @@ export const ImageProvider = () =>
         return Array.from(all).map((img) => toImageAttributes(img, ""));
       }),
       diff: Effect.fn(function* ({ id, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // An upstream image's identity is stable, so an unresolved `baseImage` or
+        // `from` on an existing image means it is being rebuilt: build again from it.
+        if (
+          (news.baseImage !== undefined && !isResolved(news.baseImage)) ||
+          (news.from !== undefined && !isResolved(news.from))
+        ) {
+          return {
+            action: "replace",
+            deleteFirst: news.name !== undefined && news.name === output.name,
+          } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const name = yield* resolveName(
           id,
           news.name,
