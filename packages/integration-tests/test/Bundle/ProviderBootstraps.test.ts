@@ -36,6 +36,7 @@ const BOOTSTRAPS = [
   ["@alchemy.run/azure", "@alchemy.run/azure/Bootstrap/WebApp"],
   ["@alchemy.run/azure", "@alchemy.run/azure/Bootstrap/WebAppAsync"],
   ["@alchemy.run/e2b", "@alchemy.run/e2b/Bootstrap"],
+  ["@alchemy.run/daytona-v2", "@alchemy.run/daytona-v2/Bootstrap"],
   ["@alchemy.run/archil", "@alchemy.run/archil/Bootstrap"],
   ["@alchemy.run/boat", "@alchemy.run/boat/Bootstrap"],
   ["@alchemy.run/fly", "@alchemy.run/fly/Bootstrap"],
