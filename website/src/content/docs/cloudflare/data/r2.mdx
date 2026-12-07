@@ -111,25 +111,9 @@ export const Uploads = Cloudflare.R2.Bucket("Uploads", {
 
 ## Adopt a Bucket
 
-Declare a Bucket made outside Alchemy under its live `name` and pipe it
-through [`adopt(true)`](/cli/adopting-resources). The deploy that adopts
-it sets its CORS rules, lifecycle rules and `r2.dev` access from the
-declaration and removes any you leave out, so declare the ones it has:
-
-```typescript title="src/uploads.ts"
-import { adopt } from "alchemy/AdoptPolicy";
-
-export const Uploads = Cloudflare.R2.Bucket("Uploads", {
-  name: "my-existing-bucket",
-  cors: [{ allowedOrigins: ["https://example.com"], allowedMethods: ["GET", "PUT"] }],
-  publicAccess: true,
-}).pipe(adopt(true));
-```
-
-Custom domains you declare in `domains` are attached; ones the Bucket
-already has stay attached until you declare them and then remove them.
-Lock rules and Local Uploads are left alone until you declare `locks` or
-`localUploads`.
+A Bucket made outside Alchemy is adopted by declaring it under its live
+name. See
+[Migrating from Wrangler](/cloudflare/migrating-from-wrangler#adopt-its-r2-buckets).
 
 ## Delete a Bucket
 
