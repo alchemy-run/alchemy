@@ -903,7 +903,7 @@ export interface Report {
   readonly model: string;
   readonly rules: ReadonlyArray<Rule>;
   /** What the engine searched, for the rules no proof settled. */
-  readonly search: Omit<Native.Report, "rules" | "unread">;
+  readonly search: Omit<Native.Report, "rules" | "unread" | "left">;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread: ReadonlyArray<string>;
   /** Each part of the check that was not done. */
@@ -938,6 +938,7 @@ export const report = (
     const {
       rules: found,
       unread,
+      left,
       ...search
     } = yield* Native.check(model, {
       ...engine,
@@ -979,6 +980,9 @@ export const report = (
               ? [`${rule.name} was not looked at: the engine does not run it, and says why above`]
               : [],
         ),
+        // Code the engine did not run is code nothing was said of: a pass would say more
+        // than was checked.
+        ...(unread ?? []).map((what) => `not run: ${what}`),
         ...required(rules, require),
         ...unlocked.reasons,
       ],
@@ -991,6 +995,7 @@ export const report = (
         ...(options.rewrites === false
           ? ["no operator runs a rewrite or a compaction by itself"]
           : []),
+        ...(left ?? []),
       ],
     };
   });

@@ -1506,6 +1506,21 @@ impl Program {
                         }
                         _ => Value::Undef,
                     },
+                    // JavaScript throws here, and the command that did it records nothing.
+                    Value::Undef | Value::Null => {
+                        return unread(
+                            0,
+                            format!(
+                                ".{} read of {}, which throws: write ?. where it may not be there",
+                                self.names.text(*key),
+                                if matches!(object, Value::Null) {
+                                    "null"
+                                } else {
+                                    "undefined"
+                                },
+                            ),
+                        )
+                    }
                     _ => Value::Undef,
                 })
             }
@@ -1542,7 +1557,10 @@ impl Program {
                         .find(&written(*key))
                         .and_then(|key| obj.get(key).cloned())
                         .unwrap_or(Value::Undef)),
-                    (Value::Undef | Value::Null, _) => Ok(Value::Undef),
+                    (Value::Undef | Value::Null, _) => unread(
+                        0,
+                        "a place read of null or undefined, which throws: write ?.[ where it may not be there",
+                    ),
                     _ => unread(0, "a place read with something that is no number and no name"),
                 }
             }

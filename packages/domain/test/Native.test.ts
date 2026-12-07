@@ -1510,7 +1510,9 @@ it.effect(
       // With what an operator runs left out, nothing starts it, and the report says so.
       const left = yield* emptied(false);
       expect(standings(left).SomethingWasWithdrawn).toBe("unreached");
-      expect(left.unread).toEqual([
+      // That is what the options asked for, and not code that could not be run.
+      expect(left.unread ?? []).toEqual([]);
+      expect(left.left).toEqual([
         "Empty is not started: nothing in the model starts it, and what an operator runs is left out",
       ]);
     }),

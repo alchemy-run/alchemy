@@ -3,7 +3,22 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Blot, Language, LanguageApi, Page, WritePage } from "./fixtures/Language.model.ts";
+import {
+  Blot,
+  Draft,
+  Drafts,
+  DraftsApi,
+  EditDraft,
+  Language,
+  LanguageApi,
+  Page,
+  ReadSheaf,
+  Sheaf,
+  Sheaves,
+  SheavesApi,
+  WeighSheaf,
+  WritePage,
+} from "./fixtures/Language.model.ts";
 
 // The engine runs a model's code itself. Of each rule here the real code is asked first, and
 // the engine has to say the same, or say it did not run the rule: never pass one it did not
@@ -125,4 +140,60 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
+);
+
+it.effect(
+  "a handler the engine does not run fails the verification, and is not passed over",
+  () =>
+    Effect.gen(function* () {
+      // The real code edits a draft to six marks, which breaks its rule.
+      const draft = definitionOf(Draft);
+      const edited = draft.evolve.DraftEdited!(
+        draft.initial,
+        draft.decide.EditDraft!(draft.initial, new EditDraft({ draftId: "d" }))[0],
+      );
+      expect(draft.invariants.HasFewMarks!(edited)).toBe(false);
+      // The engine does not run the loop that counts them, so the command is never sent and
+      // the rule is never broken. It says so, and the verification fails on it.
+      const report = yield* Verify.report(Drafts, { source, apis: [DraftsApi] });
+      expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+        ["Draft.HasFewMarks", "checked"],
+      ]);
+      expect(report.unread).toHaveLength(1);
+      expect(report.unread[0]).toContain("a statement the engine does not run: ForStatement");
+      expect(Verify.verified(report)).toBe(false);
+      expect(report.undone).toEqual([`not run: ${report.unread[0]}`]);
+      const failed = yield* Effect.flip(Verify.model(Drafts, { source, apis: [DraftsApi] }));
+      expect(failed._tag).toBe("NotVerified");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a field read of nothing throws, as JavaScript does, and `?.` gives nothing",
+  () =>
+    Effect.gen(function* () {
+      // The real code: one handler throws, and the other breaks the rule.
+      const sheaf = definitionOf(Sheaf);
+      expect(() =>
+        sheaf.decide.ReadSheaf!(sheaf.initial, new ReadSheaf({ sheafId: "s" })),
+      ).toThrow();
+      const weighed = sheaf.evolve.SheafWeighed!(
+        sheaf.initial,
+        sheaf.decide.WeighSheaf!(sheaf.initial, new WeighSheaf({ sheafId: "s" }))[0],
+      );
+      expect(sheaf.invariants.IsNeverWeighed!(weighed)).toBe(false);
+
+      const report = yield* Native.check(Sheaves, { source, apis: [SheavesApi], proofs: false });
+      const rule = report.rules.find((one) => one.name === "Sheaf.IsNeverWeighed")!;
+      // `note?.length ?? 0` is nothing where there is no note: the command goes through.
+      expect(rule.standing).toBe("broken");
+      expect(rule.trace!.map((step) => step.trim())).toEqual([
+        'WeighSheaf {"_tag":"WeighSheaf","sheafId":"sheaf-1"}',
+      ]);
+      // `note!.length` throws: no length of `undefined` is recorded, and the report says it threw.
+      expect(report.unread).toHaveLength(1);
+      expect(report.unread![0]).toContain(".length read of null, which throws");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
 );

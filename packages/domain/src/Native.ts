@@ -244,6 +244,8 @@ export interface Report {
   readonly rules: ReadonlyArray<Rule>;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread?: ReadonlyArray<string>;
+  /** What the options chose to leave out, such as what an operator runs. */
+  readonly left?: ReadonlyArray<string>;
 }
 
 /** The engine could not be started, or could not read the model. */

@@ -81,7 +81,9 @@ it.effect(
         ["Registration.TheNameGoesToWhoRegistered", "transition", "proved"],
         ["Registration.OnlyAFreeNameIsClaimed", "transition", "proved"],
       ]);
-      expect(report.unread).toEqual([
+      // Nothing was left unrun: what an operator runs was left out on purpose.
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.left).toEqual([
         "EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out",
       ]);
       // What an operator runs, a command shorter. Each rewrite by itself, on every customer,

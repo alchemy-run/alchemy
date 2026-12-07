@@ -440,6 +440,8 @@ pub struct Model {
     pub contexts: Vec<(Sym, Vec<Value>)>,
     /// What was left out of the model, and why: the report carries it.
     pub unbuilt: Vec<String>,
+    /// What the request chose to leave out: not a gap in what was checked, but its edge.
+    pub left: Vec<String>,
     pub program: Program,
     pub aggregates: Vec<Aggregate>,
     pub policies: Vec<Reaction>,
@@ -515,6 +517,9 @@ pub struct Report {
     /// Code the engine did not run: what it reports says nothing of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,
+    /// What the request chose to leave out, such as what an operator runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
 }
 
 impl Model {
@@ -1071,6 +1076,7 @@ impl Model {
         }
         let mut sagas = Vec::new();
         let mut unstarted: Vec<String> = Vec::new();
+        let mut left: Vec<String> = Vec::new();
         for name in &request.sagas {
             let Some(sym) = program.names.find(name) else {
                 return Err(format!("{} declares no {name}", request.source));
@@ -1095,9 +1101,16 @@ impl Model {
             };
             let handler = handler(name);
             if !started && starts.is_empty() && !matches!(handler, Value::Undef) {
-                unstarted.push(format!(
-                    "{name} is not started: nothing in the model starts it, and what an operator runs is left out"
-                ));
+                if request.run_rewrites {
+                    // Nothing was given to start it for: it is code that was not run.
+                    unstarted.push(format!(
+                        "{name} is not started: nothing in the model starts it, and no key was made to start it for"
+                    ));
+                } else {
+                    left.push(format!(
+                        "{name} is not started: nothing in the model starts it, and what an operator runs is left out"
+                    ));
+                }
             }
             sagas.push(Saga {
                 name: sym,
@@ -1608,6 +1621,7 @@ impl Model {
             relations,
             contexts,
             unbuilt,
+            left,
             program,
             aggregates,
             policies,

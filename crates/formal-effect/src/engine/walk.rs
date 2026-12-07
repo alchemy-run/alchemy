@@ -142,6 +142,7 @@ impl Engine for Walk {
                 }
                 unread
             },
+            left: model.left.clone(),
         }
     }
 }

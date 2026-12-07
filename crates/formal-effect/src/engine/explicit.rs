@@ -2321,6 +2321,7 @@ impl Engine for Explicit {
                 }
                 unread
             },
+            left: model.left.clone(),
         }
     }
 }

@@ -86,6 +86,9 @@ struct Lowering<'a> {
     file: u32,
     source: &'a str,
     unread: Vec<Unread>,
+    /// How many `?.` chains what is being lowered is inside: there, a part of nothing is
+    /// nothing, where anywhere else JavaScript throws.
+    chain: u32,
 }
 
 fn kind_of(name: &str) -> Kind {
@@ -130,6 +133,7 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         file,
         source,
         unread: Vec::new(),
+        chain: 0,
     };
     let mut module = Module {
         classes: FxHashMap::default(),
@@ -577,23 +581,51 @@ impl Lowering<'_> {
                 }
             },
             Some("MemberExpression") => {
-                let object = Box::new(self.expr(&node["object"]));
+                let object = self.expr(&node["object"]);
+                // Inside a `?.` chain, what is read of nothing is nothing: an object with no
+                // fields stands in for it.
+                let object = Box::new(if self.chain > 0 {
+                    Expr::Coalesce(Box::new(object), Box::new(Expr::Object(Vec::new())))
+                } else {
+                    object
+                });
                 if node["computed"] == true {
                     Expr::Index(object, Box::new(self.expr(&node["property"])))
                 } else {
                     Expr::Member(object, self.key(&node["property"]))
                 }
             }
-            Some("ChainExpression" | "ParenthesizedExpression") => self.expr(&node["expression"]),
+            Some("ChainExpression") => {
+                self.chain += 1;
+                let chained = self.expr(&node["expression"]);
+                self.chain -= 1;
+                chained
+            }
+            Some("ParenthesizedExpression") => self.expr(&node["expression"]),
             Some("TSAsExpression" | "TSSatisfiesExpression" | "TSNonNullExpression" | "TSTypeAssertion") => {
                 self.expr(&node["expression"])
             }
             Some("CallExpression") => {
                 let line = self.line(node);
-                Expr::Call(
+                let call = Expr::Call(
                     Box::new(self.expr(&node["callee"])),
                     self.list(&node["arguments"]),
                     line,
+                );
+                if self.chain == 0 {
+                    return call;
+                }
+                // Inside a `?.` chain, calling what is not there gives nothing: the call is
+                // made only where there is something to call.
+                let callee = self.expr(&node["callee"]);
+                Expr::Cond(
+                    Box::new(Expr::Binary(
+                        Binary::Eq,
+                        Box::new(Expr::Coalesce(Box::new(callee), Box::new(Expr::Lit(Value::Null)))),
+                        Box::new(Expr::Lit(Value::Null)),
+                    )),
+                    Box::new(Expr::Lit(Value::Undef)),
+                    Box::new(call),
                 )
             }
             Some("NewExpression") => match node["callee"]["name"].as_str() {

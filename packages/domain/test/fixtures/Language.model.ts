@@ -252,3 +252,73 @@ export class LanguageApi extends Domain.Api("LanguageApi", {
   streams: [],
   queries: [],
 }) {}
+
+// Handlers the engine does not run, and one that throws. A verification passes none of them.
+
+export class DraftEdited extends Domain.Event("DraftEdited", { marks: Schema.Number }) {}
+export class EditDraft extends Domain.Command("EditDraft", {
+  input: { draftId: Schema.String },
+  events: [DraftEdited],
+}) {}
+
+/** Its handler counts with a loop the engine does not run: the command is never sent. */
+export class Draft extends Domain.Aggregate("Draft", {
+  id: Schema.String,
+  state: Schema.Struct({ marks: Schema.Number }),
+  initial: { marks: 0 },
+  commands: [EditDraft],
+  keyOf: (cmd) => cmd.draftId,
+  decide: { EditDraft: () => [new DraftEdited({ marks: counted(4) })] },
+  evolve: { DraftEdited: (_, event) => ({ marks: event.marks }) },
+  invariants: { HasFewMarks: (draft) => draft.marks < 6 },
+}) {}
+
+export class Drafts extends Domain.Model("Drafts", { aggregates: [Draft] }) {}
+export class DraftsApi extends Domain.Api("DraftsApi", {
+  model: Drafts,
+  commands: ["EditDraft"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+export class SheafRead extends Domain.Event("SheafRead", { length: Schema.Number }) {}
+export class ReadSheaf extends Domain.Command("ReadSheaf", {
+  input: { sheafId: Schema.String },
+  events: [SheafRead],
+}) {}
+export class SheafWeighed extends Domain.Event("SheafWeighed", { length: Schema.Number }) {}
+export class WeighSheaf extends Domain.Command("WeighSheaf", {
+  input: { sheafId: Schema.String },
+  events: [SheafWeighed],
+}) {}
+
+/**
+ * A sheaf with no note yet. Reading the note's length throws in JavaScript, and the command
+ * records nothing; asking for it with `?.` gives nothing, and the command goes through.
+ */
+export class Sheaf extends Domain.Aggregate("Sheaf", {
+  id: Schema.String,
+  state: Schema.Struct({ note: Schema.NullOr(Schema.String), length: Schema.Number }),
+  initial: { note: null, length: -1 },
+  commands: [ReadSheaf, WeighSheaf],
+  keyOf: (cmd) => cmd.sheafId,
+  decide: {
+    ReadSheaf: (sheaf) => [new SheafRead({ length: sheaf.note!.length })],
+    WeighSheaf: (sheaf) => [new SheafWeighed({ length: sheaf.note?.length ?? 0 })],
+  },
+  evolve: {
+    SheafRead: (sheaf, event) => ({ ...sheaf, length: event.length }),
+    SheafWeighed: (sheaf, event) => ({ ...sheaf, length: event.length }),
+  },
+  invariants: { IsNeverWeighed: (sheaf) => sheaf.length !== 0 },
+}) {}
+
+export class Sheaves extends Domain.Model("Sheaves", { aggregates: [Sheaf] }) {}
+export class SheavesApi extends Domain.Api("SheavesApi", {
+  model: Sheaves,
+  commands: ["ReadSheaf", "WeighSheaf"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}

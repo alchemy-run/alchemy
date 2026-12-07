@@ -1000,6 +1000,7 @@ impl Engine for Tla {
             complete,
             rules,
             unread,
+            left: model.left.clone(),
         };
         // A view or a projection is built from what the aggregates record and changes none of
         // them, so the aggregates are written out without it: a rule that reads one is left

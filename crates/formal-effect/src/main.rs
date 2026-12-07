@@ -158,8 +158,12 @@ fn main() {
         _ => engine.check(&model),
     };
     for (rule, proved) in report.rules.iter_mut().zip(proved) {
-        if proved && rule.standing == "checked" {
+        // A proof stands whatever a search could run: what it says of a rule it could not
+        // run is not said of one that is proved.
+        if proved && matches!(rule.standing, "checked" | "skipped") {
             rule.standing = "proved";
+            let unran = format!("{} is a rule the engine does not run: ", rule.name);
+            report.unread.retain(|note| !note.starts_with(&unran));
         }
     }
     lap("done");
