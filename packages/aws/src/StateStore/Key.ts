@@ -92,7 +92,7 @@ export const ensureStateKey = Effect.fn("AWS.state.ensureKey")(function* (alias:
       Effect.retry({
         while: (error) => error._tag === "NotFoundException",
         schedule: Schedule.exponential("200 millis"),
-        times: 8,
+        times: 6,
       }),
       Effect.as(true),
       // Another first caller created the alias; use its key, and drop ours.
