@@ -1,6 +1,6 @@
 ---
 title: AWS
-description: Run processes on Claude Managed Agents for Amazon Bedrock, on an AgentCore harness, or on Claude Code in an AgentCore sandbox. Back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with an IAM role.
+description: Run processes on Claude Managed Agents for Amazon Bedrock, on an AgentCore harness, or on Claude Code in an AgentCore Runtime. Back models with Bedrock, and use AgentCore Runtime sessions as sandboxes. Everything signs with an IAM role.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -205,47 +205,72 @@ const Base = AWS.Bedrock.ToolRunner("MyBase", {
 
 `suspend` then stops the session, which stops paying for it, and its files are there when it is opened again. `remove` empties the directory before it stops the session.
 
-## Run Claude Code in the sandbox
+## Run Claude Code on AgentCore Runtime
 
-`ClaudeCode.Harness` runs the Claude Code CLI itself, headless, in each session's sandbox. Install it in the image, and let the sandbox's role call Claude on Bedrock, so no key enters the sandbox:
+AgentCore Runtime runs an agent inside each session's microVM. `ClaudeCode.Harness` runs the Claude Code CLI itself, headless, and `AI.LocalSandboxes` makes the machine the program runs on its sandbox, so Claude Code is a process beside your program:
 
 ```typescript title="src/Layers.ts"
 import * as AI from "@alchemy.run/ai";
 import * as AIAWS from "@alchemy.run/ai/AWS";
 import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
-import * as AWS from "@alchemy.run/aws";
 import * as Layer from "effect/Layer";
 import { EngineerLive } from "./Engineer.process.ts";
-import { Smart, SmartLive } from "./Models.ts";
-
-const Base = AWS.Bedrock.ToolRunner("MyBase", {
-  packages: ["nodejs", "npm", "git"],
-  setup: ["npm install -g @anthropic-ai/claude-code"],
-  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
-  policyStatements: [
-    {
-      Effect: "Allow",
-      Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-      Resource: [
-        "arn:aws:bedrock:*:*:inference-profile/*.anthropic.*",
-        "arn:aws:bedrock:*::foundation-model/anthropic.*",
-      ],
-    },
-  ],
-});
+import { Smart } from "./Models.ts";
 
 export const Live = EngineerLive.pipe(
   Layer.provide(
     Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
       Layer.provideMerge(
-        Layer.mergeAll(AIAWS.Sandboxes(Base, { persistent: true }), SmartLive),
+        Layer.mergeAll(
+          AI.LocalSandboxes({ directory: "/mnt/workspace" }),
+          AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+        ),
       ),
     ),
   ),
 );
 ```
 
-A session is one Claude Code session in a sandbox of its own, and its transcript is Claude Code's own session file in the working directory.
+`AIAWS.Model` grants the model to the role of the host that provides it. Here that is the runtime's role, which Claude Code calls Bedrock with, so no key enters the microVM.
+
+## Host the processes on the runtime
+
+Give the runtime a `main`, install Claude Code in its image, and mount session storage where the sandboxes are:
+
+```typescript title="src/Agent.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Engineer } from "./Engineer.process.ts";
+import { Live } from "./Layers.ts";
+
+export class Agent extends AWS.BedrockAgentCore.Runtime<Agent>()("Agent") {}
+
+export default Agent.make(
+  {
+    main: import.meta.filename,
+    docker: {
+      base: "node:22-bookworm",
+      setup: ["npm install -g bun @anthropic-ai/claude-code"],
+    },
+    platformVersion: "V2",
+    filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
+  },
+  Effect.gen(function* () {
+    const engineer = yield* Engineer;
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { session, text } = (yield* request.json) as { session: string; text: string };
+        return yield* HttpServerResponse.json(yield* engineer.get(session).prompt(text));
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Live)),
+);
+```
+
+Each `runtimeSessionId` a caller invokes with is a microVM of its own, running this program and Claude Code. A session's transcript is Claude Code's own session file in its working directory, which session storage keeps across the session's microVMs.
 
 ## Give Claude Code your tools
 
@@ -264,7 +289,11 @@ export const EngineerLive = Engineer.toLayer({
 `;
 ```
 
-Claude Code sees your tools as one MCP server in the sandbox. That server holds nothing: it writes each call to a file, your program takes it over the connection it already has to the sandbox, runs the tool with its own bindings, and writes the result back. Nothing in the sandbox can reach your program, and no key of yours is there.
+Claude Code sees your tools as one MCP server, and each call runs in your program with its bindings. On a runtime, your program is in the microVM too: a tool runs as the runtime's role, and a binding that holds a secret fails the deploy unless it runs in a [gateway](/ai/sandbox-gateway).
+
+## Run Claude Code in another sandbox
+
+Keep your program on a Lambda Function and give the harness a sandbox platform's Layer instead: `AIAWS.Sandboxes`, or [another platform's](/ai/sandboxes). Your program then runs Claude Code in the sandbox one command at a time, and your tools stay in the Function.
 
 ## Keep a tool's key in AgentCore Identity
 

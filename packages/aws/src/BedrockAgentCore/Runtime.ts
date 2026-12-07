@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Docker } from "@alchemy.run/docker/Docker";
 import * as control from "@distilled.cloud/aws/bedrock-agentcore-control";
 import * as ecr from "@distilled.cloud/aws/ecr";
@@ -96,10 +97,18 @@ export interface RuntimeProps extends PlatformProps {
    */
   docker?: {
     /**
-     * The base image. It must have `bun`.
+     * The base image. It must have `bun`, unless `setup` installs it.
      * @default "oven/bun:1"
      */
     base?: string;
+    /**
+     * Commands run as root while the image is built, before the program is
+     * copied in: `["npm install -g bun @anthropic-ai/claude-code"]`. They
+     * run in the ARM64 image, so the machine that deploys needs Docker's
+     * emulation (Docker Desktop has it; a Linux runner needs QEMU's
+     * `binfmt`).
+     */
+    setup?: string[];
   };
   /**
    * Network access for the runtime.
@@ -569,11 +578,24 @@ await bootstrap(entrypoint);
       ) {
         const realMain = yield* resolveMainPath(props.main!);
         const context = yield* getStableContextDir(realMain, dotAlchemy, `${id}-image`);
-        const imageUri = `${repositoryUri}:${program.hash}`;
+        const setup = props.docker?.setup ?? [];
+        // What the image is built from beside the program names it too, so
+        // a changed `setup` is a new image.
+        const built =
+          setup.length === 0
+            ? program.hash
+            : yield* Effect.sync(() =>
+                createHash("sha256")
+                  .update(JSON.stringify([program.hash, props.docker?.base, setup]))
+                  .digest("hex")
+                  .slice(0, 32),
+              );
+        const imageUri = `${repositoryUri}:${built}`;
         yield* docker.materialize({
           context,
           dockerfile: [
             `FROM ${props.docker?.base ?? "oven/bun:1"}`,
+            ...setup.map((command) => `RUN ${command}`),
             `WORKDIR /app`,
             `COPY index.mjs /app/index.mjs`,
             // Any other chunks the bundle emitted; a small bundle has none.

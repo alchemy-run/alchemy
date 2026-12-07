@@ -63,7 +63,7 @@ export interface HarnessOptions {
    * The environment Claude Code runs with, beside the sandbox's own. It
    * says how Claude Code reaches a model.
    *
-   * @default { CLAUDE_CODE_USE_BEDROCK: "1" }: Amazon Bedrock, as the role the sandbox runs as
+   * @default { CLAUDE_CODE_USE_BEDROCK: "1", IS_SANDBOX: "1" }: Amazon Bedrock, as the role the sandbox runs as
    */
   readonly env?: Readonly<Record<string, string>>;
   /**
@@ -241,7 +241,9 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
     // Where each session's messages are worked through: it outlives the call that sent one.
     const scope = yield* Scope.make();
     const command = harness.command ?? "claude";
-    const env = harness.env ?? { CLAUDE_CODE_USE_BEDROCK: "1" };
+    // Claude Code runs without asking only where it is told it is in a
+    // sandbox, when the sandbox's user is root.
+    const env = harness.env ?? { CLAUDE_CODE_USE_BEDROCK: "1", IS_SANDBOX: "1" };
 
     const models = new Map<string, string>();
     // Each model as it was provided, with the middleware it lists.
@@ -716,38 +718,30 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
  * in the sandbox can reach your program, and no credential of yours is
  * there. That server needs `node`, which Claude Code needs too.
  *
+ * With `AI.LocalSandboxes` the sandbox is the machine your program runs
+ * on, an AgentCore Runtime session's microVM: Claude Code is a process
+ * beside the program, and both run as the runtime's role.
+ *
  * Messages are worked through one at a time, and which are waiting is
  * remembered for the life of the host.
  *
- * **Example:** Claude Code in AgentCore sandboxes
+ * **Example:** Claude Code beside the program, on an AgentCore Runtime
  * ```typescript
  * import * as AI from "@alchemy.run/ai";
  * import * as AIAWS from "@alchemy.run/ai/AWS";
  * import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
- * import * as AWS from "@alchemy.run/aws";
  * import * as Layer from "effect/Layer";
  * import { EngineerLive } from "./Engineer.process.ts";
  * import { Smart } from "./Models.ts";
  *
- * const Base = AWS.Bedrock.ToolRunner("Base", {
- *   packages: ["nodejs", "npm", "git"],
- *   setup: ["npm install -g @anthropic-ai/claude-code"],
- *   filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
- *   policyStatements: [
- *     {
- *       Effect: "Allow",
- *       Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
- *       Resource: ["*"],
- *     },
- *   ],
- * });
- *
+ * // Provided to a program an `AWS.BedrockAgentCore.Runtime` hosts, whose
+ * // image has Claude Code: each session's microVM runs both.
  * export const Live = EngineerLive.pipe(
  *   Layer.provide(
  *     Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
  *       Layer.provideMerge(
  *         Layer.mergeAll(
- *           AIAWS.Sandboxes(Base, { persistent: true }),
+ *           AI.LocalSandboxes({ directory: "/mnt/workspace" }),
  *           AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
  *         ),
  *       ),
