@@ -61,11 +61,6 @@ const sameRepository = (current: RepositoryAttrs, known: RepositoryAttrs | undef
   (known.createdAt === undefined || current.createdAt === known.createdAt) &&
   (known.scope === undefined || current.scope === known.scope);
 
-const checkUpstream = (olds: RepositoryProps, news: RepositoryProps) =>
-  deepEqual(olds.upstream, news.upstream)
-    ? Effect.void
-    : Effect.fail(new ProviderConflict({ resource: "repository with an immutable upstream" }));
-
 export const RepositoryProvider = () =>
   Provider.effect(
     Repository,
@@ -89,16 +84,14 @@ export const RepositoryProvider = () =>
       return {
         stables: ["repository"],
         lookup: find,
-        diff: Effect.fn(function* ({ olds, news }) {
-          if (
+        diff: ({ olds, news }) =>
+          Effect.succeed(
             "repository" in news &&
-            isResolved(news.repository) &&
-            olds.repository !== news.repository
-          ) {
-            return { action: "replace" } as const;
-          }
-          if (isResolved(news)) yield* checkUpstream(olds, news);
-        }),
+              isResolved(news.repository) &&
+              olds.repository !== news.repository
+              ? ({ action: "replace" } as const)
+              : undefined,
+          ),
         read: Effect.fn(function* ({ olds, output, previous }) {
           const current = yield* find(olds);
           return current && !sameRepository(current, output ?? previous)
@@ -106,7 +99,11 @@ export const RepositoryProvider = () =>
             : current;
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
-          if (olds) yield* checkUpstream(olds, news);
+          if (olds && !deepEqual(olds.upstream, news.upstream)) {
+            return yield* new ProviderConflict({
+              resource: "repository with an immutable upstream",
+            });
+          }
           const current = yield* find(news);
           if (current) {
             if (sameRepository(current, output) && (olds || !news.upstream)) return current;

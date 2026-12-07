@@ -84,7 +84,10 @@ export const RulesetProvider = () =>
           if (!("repositoryId" in news) || !isResolved(news.repositoryId)) {
             // The output may resolve to the original repository. An explicit
             // ruleset name there could match the generation being replaced.
-            return { action: "replace", deleteFirst: true } as const;
+            return {
+              action: "replace",
+              deleteFirst: !("repositoryId" in news) || news.name !== undefined,
+            } as const;
           }
           if (news.repositoryId !== olds.repositoryId) return { action: "replace" } as const;
         }),

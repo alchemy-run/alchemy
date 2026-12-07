@@ -9,23 +9,35 @@ test.provider.skipIf(!enabled)(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (name: string, repositoryName = "alchemy-depot-ruleset-test") =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const repository = yield* Depot.Code.Repository("Repository", { name: repositoryName });
-            return yield* Depot.Code.Ruleset("Main", {
-              repositoryId: repository.repositoryId,
-              name,
-            });
-          }),
-        );
-      const created = yield* deploy("Initial");
-      const updated = yield* deploy("Updated");
+      const program = (name: string, repositoryName = "alchemy-depot-ruleset-test") =>
+        Effect.gen(function* () {
+          const repository = yield* Depot.Code.Repository("Repository", { name: repositoryName });
+          yield* Depot.Code.Ruleset("Generated", { repositoryId: repository.repositoryId });
+          return yield* Depot.Code.Ruleset("Main", {
+            repositoryId: repository.repositoryId,
+            name,
+          });
+        });
+      const created = yield* stack.deploy(program("Initial"));
+      const updated = yield* stack.deploy(program("Updated"));
       expect(updated.rulesetId).toBe(created.rulesetId);
       const key = { repositoryId: updated.repositoryId, rulesetId: updated.rulesetId };
       const { ruleset } = yield* Api.getRepositoryRuleset(key);
       expect(ruleset?.name).toBe("Updated");
-      const replaced = yield* deploy("Updated", "alchemy-depot-ruleset-replacement");
+      const replacement = program("Updated", "alchemy-depot-ruleset-replacement");
+      const plan = yield* stack.plan(replacement);
+      const rulesets = Object.values(plan.resources).filter(
+        ({ resource }) => resource.Type === Depot.Code.Ruleset.Type,
+      );
+      expect(rulesets.find(({ resource }) => resource.LogicalId === "Generated")).toMatchObject({
+        action: "replace",
+        deleteFirst: false,
+      });
+      expect(rulesets.find(({ resource }) => resource.LogicalId === "Main")).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
+      });
+      const replaced = yield* stack.deploy(replacement);
       const replacementKey = {
         repositoryId: replaced.repositoryId,
         rulesetId: replaced.rulesetId,

@@ -3874,7 +3874,7 @@ describe("from deleting state", { tags: ["unit", "local"] }, () => {
     }),
   );
 
-  test.provider("create when props trigger replacement", (stack) =>
+  test.provider("check adoption before replacing an interrupted deletion", (stack) =>
     Effect.gen(function* () {
       // 1. Create initial resource
       yield* Effect.gen(function* () {
@@ -3886,13 +3886,24 @@ describe("from deleting state", { tags: ["unit", "local"] }, () => {
       yield* stack.destroy().pipe(hook({ delete: () => Effect.fail(new ResourceFailure()) }));
       expect((yield* getState("A"))?.status).toEqual("deleting");
 
-      // 3. Re-apply with props that trigger replacement - should recreate
-      const output = yield* Effect.gen(function* () {
+      const previous = yield* getState("A");
+      const replacement = Effect.gen(function* () {
         const A = yield* TestResource("A", { replaceString: "new" });
         return A.replaceString;
-      }).pipe(stack.deploy);
-      expect((yield* getState("A"))?.status).toEqual("created");
-      expect(output).toEqual("new");
+      });
+      const refused = yield* stack
+        .deploy(replacement)
+        .pipe(hook({ read: () => Effect.succeed(Unowned({ replaceString: "new" })) }), Effect.flip);
+      expect(refused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
+      expect(yield* getState("A")).toMatchObject({
+        status: "replacing",
+        old: { status: "deleting", attr: previous?.attr },
+      });
+
+      expect(yield* stack.deploy(replacement)).toEqual("new");
+      const current = yield* getState("A");
+      expect(current?.status).toEqual("created");
+      expect(current?.instanceId).not.toEqual(previous?.instanceId);
     }),
   );
 });

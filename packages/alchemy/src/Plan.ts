@@ -74,6 +74,7 @@ import {
   type ActionState,
   type CreatedResourceState,
   type CreatingResourceState,
+  type DeletingResourceState,
   type RanActionState,
   type ReplacedResourceState,
   type ReplacingResourceState,
@@ -207,6 +208,7 @@ export interface Replace<R extends ResourceLike = ResourceLike> extends ApplyNod
   state:
     | CreatingResourceState
     | CreatedResourceState
+    | DeletingResourceState
     | UpdatingReourceState
     | UpdatedResourceState
     | ReplacingResourceState
@@ -2214,9 +2216,17 @@ const makePlan = <A>(
             state: oldState,
           });
         }
+      } else if (diff.action === "replace") {
+        // A replacement after an interrupted delete still needs admission
+        // at the new identity and cleanup at the previous one.
+        return Node<Replace>({
+          action: "replace",
+          props: applyProps,
+          state: oldState,
+          deleteFirst: diff.deleteFirst ?? false,
+        });
       } else if (oldState.status === "deleting") {
-        // we're in a partially deleted state, it is unclear whether it was or was not deleted
-        // so continue by re-creating it with the same instanceId and desired props
+        // Resume the same identity when its deletion may have only partly completed.
         return Node<Create>({
           action: "create",
           props: applyProps,
@@ -2234,13 +2244,6 @@ const makePlan = <A>(
           props: applyProps,
           state: oldState,
           deletes: diff.deletes,
-        });
-      } else if (diff.action === "replace") {
-        return Node<Replace>({
-          action: "replace",
-          props: applyProps,
-          state: oldState,
-          deleteFirst: diff?.deleteFirst ?? false,
         });
       } else {
         return Node<NoopUpdate>({

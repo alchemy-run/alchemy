@@ -26,17 +26,20 @@ test.provider.skipIf(!enabled)(
 );
 
 test.provider.skipIf(!enabled)(
-  "refuse to change a mirror's upstream when the upstream registry is replaced",
+  "reject an unresolved mirror upstream change and recover with the original upstream",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (name: string) =>
+      const deploy = (target: "primary" | "alternate", addAlternate = false) =>
         stack.deploy(
           Effect.gen(function* () {
-            const upstream = yield* Depot.Registry.Upstream("Upstream", {
-              name,
+            const primary = yield* Depot.Registry.Upstream("Primary", {
               upstreamUrl: "https://ghcr.io",
             });
+            const alternate = addAlternate
+              ? yield* Depot.Registry.Upstream("Alternate", { upstreamUrl: "https://quay.io" })
+              : primary;
+            const upstream = target === "alternate" ? alternate : primary;
             return yield* Depot.Registry.Repository("Mirror", {
               repository: "alchemy-depot-test/mirror",
               upstream: {
@@ -46,12 +49,13 @@ test.provider.skipIf(!enabled)(
             });
           }),
         );
-      yield* deploy("alchemy-depot-test-upstream");
-      const conflict = yield* deploy("alchemy-depot-test-upstream-replacement").pipe(Effect.flip);
+      const mirror = yield* deploy("primary");
+      const conflict = yield* deploy("alternate", true).pipe(Effect.flip);
       expect(conflict).toMatchObject({
         _tag: "DepotProviderConflict",
         resource: "repository with an immutable upstream",
       });
+      expect(yield* deploy("primary", true)).toEqual(mirror);
       yield* stack.destroy();
     }),
   { timeout: 90_000 },

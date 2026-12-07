@@ -153,6 +153,9 @@ class VariableLocationUnresolved extends Data.TaggedError("VariableLocationUnres
   message: string;
 }> {}
 
+const variableEnvironmentKey = (environment: VariableProps["environment"]) =>
+  resolveEnvironmentName(environment)?.toLowerCase();
+
 export const VariableProvider = () =>
   Provider.succeed(Variable, {
     // A variable's entire identity is (host, owner, repository, environment,
@@ -174,10 +177,10 @@ export const VariableProvider = () =>
         return;
       }
       if (
-        location.owner !== olds.owner ||
-        location.repository !== olds.repository ||
-        location.name !== olds.name ||
-        resolveEnvironmentName(location.environment) !== resolveEnvironmentName(olds.environment) ||
+        location.owner.toLowerCase() !== olds.owner?.toLowerCase() ||
+        location.repository.toLowerCase() !== olds.repository?.toLowerCase() ||
+        location.name.toLowerCase() !== olds.name?.toLowerCase() ||
+        variableEnvironmentKey(location.environment) !== variableEnvironmentKey(olds.environment) ||
         (yield* gitHubBaseUrlChanged(olds, location))
       ) {
         return { action: "replace" };
@@ -198,7 +201,7 @@ export const VariableProvider = () =>
       // variable from its old location before converging the new one.
       if (
         olds !== undefined &&
-        resolveEnvironmentName(olds.environment) !== resolveEnvironmentName(news.environment)
+        variableEnvironmentKey(olds.environment) !== variableEnvironmentKey(news.environment)
       ) {
         yield* deleteVariable(olds);
       }
