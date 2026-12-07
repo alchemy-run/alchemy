@@ -4,7 +4,10 @@ import type { HttpEffect } from "alchemy/Http";
 import type { Input } from "alchemy/Input";
 import type { MainRpc, PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { makeDurableObjectClass } from "alchemy/Workers/Workerd/DurableObjectClass";
+import {
+  makeDurableObjectClass,
+  type DurableObjectFromOptions,
+} from "alchemy/Workers/Workerd/DurableObjectClass";
 import type { WebSocket } from "alchemy/Workers/Workerd/WebSocket";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -22,6 +25,7 @@ import {
   type WorkerServices,
 } from "./Worker.ts";
 
+export type { DurableObjectFromOptions } from "alchemy/Workers/Workerd/DurableObjectClass";
 export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
 
 export type DurableObjectId = cf.DurableObjectId;
@@ -129,9 +133,13 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
         "~alchemy/name": Name;
       };
       /** The class as another Worker of the pool hosts it, by that Worker's name or declaration. */
-      from(scriptName: Input<string>): Effect.Effect<DurableObject<Self>, never, Worker>;
+      from(
+        scriptName: Input<string>,
+        options?: DurableObjectFromOptions,
+      ): Effect.Effect<DurableObject<Self>, never, Worker>;
       from<Req = never>(
         worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
+        options?: DurableObjectFromOptions,
       ): Effect.Effect<DurableObject<Self>, never, Worker | Req>;
       make<Req = never>(
         impl: Effect.Effect<

@@ -28,6 +28,18 @@ export interface DurableObjectClassProps {
   readonly errors?: ReadonlyArray<RpcErrorClass> | undefined;
 }
 
+/** Options for `DurableObject.from(worker, options)`. */
+export interface DurableObjectFromOptions {
+  /**
+   * Carry the caller's trace context on every RPC call to the other
+   * script's objects, so the spans an object records join the caller's
+   * trace. Only enable it when the host is an Effect-native Worker: a
+   * plain-JS host receives the context as an extra trailing argument.
+   * @default false
+   */
+  readonly traceContext?: boolean | undefined;
+}
+
 /** What a binding is made for: a class this Worker hosts, or one another script does. */
 export interface DurableObjectBindingTarget<Host, ClassProps, Hosting> {
   readonly host: Host;
@@ -113,6 +125,7 @@ export const makeDurableObjectClass = <
       scriptName?: unknown,
       transferredFrom?: unknown,
       errors?: ReadonlyArray<RpcErrorClass>,
+      traceContext?: boolean,
     ) =>
       Effect.gen(function* () {
         const host = yield* engine.host;
@@ -137,8 +150,13 @@ export const makeDurableObjectClass = <
         // Without a `scriptName` the class is hosted by this Worker, so its
         // `DurableObjectBridge` ships in this bundle and strips the trace
         // context a stub appends. A class in another script may be plain JS
-        // or an older deploy, so its calls carry only the caller's arguments.
-        const stubOptions = { errors, traceContext: scriptName === undefined };
+        // or an older deploy, so its calls carry only the caller's arguments,
+        // unless the caller opts in (`from(worker, { traceContext: true })`)
+        // because it knows the host is an Effect-native Worker.
+        const stubOptions = {
+          errors,
+          traceContext: scriptName === undefined || traceContext === true,
+        };
         const wrap = (ns: cf.DurableObjectNamespace | undefined): any => ({
           // `kind` + `scriptName`/`transferredFrom` let a namespace passed in
           // a Worker's `env` bind as the `durable_object_namespace` it is.
@@ -228,7 +246,7 @@ export const makeDurableObjectClass = <
         static make = (impl: Effect.Effect<Effect.Effect<any>, never, any>) =>
           Layer.effect(tag, make(impl));
 
-        static from = (worker: unknown) => {
+        static from = (worker: unknown, options?: DurableObjectFromOptions) => {
           // Resolve `worker` to an Effect that yields the actual Worker
           // instance (or a plain string scriptName).
           //
@@ -251,6 +269,7 @@ export const makeDurableObjectClass = <
                 typeof w === "string" ? w : engine.scriptNameOf(w),
                 undefined,
                 classProps?.errors,
+                options?.traceContext,
               ),
             ),
           );

@@ -5,7 +5,10 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import type { MainRpc, PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { makeDurableObjectClass } from "alchemy/Workers/Workerd/DurableObjectClass";
+import {
+  makeDurableObjectClass,
+  type DurableObjectFromOptions,
+} from "alchemy/Workers/Workerd/DurableObjectClass";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { HttpServerError } from "effect/http/HttpServerError";
@@ -22,6 +25,7 @@ import { type WebSocket } from "./WebSocket.ts";
 import { isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
 import type { WorkerRuntimeContext } from "./WorkerRuntimeContext.ts";
 
+export type { DurableObjectFromOptions } from "alchemy/Workers/Workerd/DurableObjectClass";
 export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
 
 export type DurableObjectId = cf.DurableObjectId;
@@ -387,9 +391,13 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
         /** @internal */
         "~alchemy/name": Name;
       };
-      from(scriptName: Input<string>): Effect.Effect<DurableObject<Self>, never, Worker>;
+      from(
+        scriptName: Input<string>,
+        options?: DurableObjectFromOptions,
+      ): Effect.Effect<DurableObject<Self>, never, Worker>;
       from<Req = never>(
         worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
+        options?: DurableObjectFromOptions,
       ): Effect.Effect<DurableObject<Self>, never, Worker | Req>;
       make<Req = never>(
         impl: Effect.Effect<
@@ -686,6 +694,20 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * consumer Worker just imports the `Counter` class as a typed
  * identifier. Rolldown tree-shakes `CounterLive` (and its
  * dependencies) out of WorkerB's bundle.
+ *
+ * ### Tracing Calls Across Workers
+ * A call to an object hosted by the same Worker carries the caller's
+ * trace context, so the object's spans join the caller's trace. A
+ * stub from `.from(...)` leaves it out by default, because the host
+ * may be a plain-JS Worker that would receive it as an extra
+ * argument. When the host is an Effect-native Worker, pass
+ * `traceContext: true` and the object's spans are parented on the
+ * caller's span.
+ *
+ * **Example:** Join WorkerA's object spans to WorkerB's trace
+ * ```typescript
+ * const counter = yield* Counter.from(WorkerA, { traceContext: true });
+ * ```
  *
  * ### Using `.from(Self)` Inside the Host
  * Inside the host Worker, `yield* Counter` and
