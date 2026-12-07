@@ -1,4 +1,5 @@
 import * as Modal from "@alchemy.run/modal";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -31,7 +32,12 @@ export default class TracedRpcCaller extends Modal.Server<TracedRpcCaller>()(
           return HttpServerResponse.text(yield* callTraced(fn, tag));
         }
         return HttpServerResponse.text("traced rpc caller ok");
-      }).pipe(Effect.orDie),
+      }).pipe(
+        // The failure in the body, so a failed call says why.
+        Effect.catchCause((cause) =>
+          Effect.succeed(HttpServerResponse.text(Cause.pretty(cause), { status: 500 })),
+        ),
+      ),
     };
   }).pipe(
     Effect.provide(
