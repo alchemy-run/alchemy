@@ -197,10 +197,11 @@ export const SnapshotProvider = () =>
         if (output === undefined) return undefined;
         // A sandbox's ID is stable, so an unresolved source on an existing
         // snapshot means the sandbox is being created or replaced: capture it again.
-        if (!isResolved(news.sandbox)) {
+        const props = news as SnapshotProps;
+        if (!isResolved(props.sandbox)) {
           return {
             action: "replace",
-            deleteFirst: news.name !== undefined && news.name === output.name,
+            deleteFirst: props.name !== undefined && props.name === output.name,
           } as const;
         }
         if (!isResolved(news)) return undefined;

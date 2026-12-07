@@ -283,13 +283,14 @@ export const ImageProvider = () =>
         if (output === undefined) return undefined;
         // An upstream image's identity is stable, so an unresolved `baseImage` or
         // `from` on an existing image means it is being rebuilt: build again from it.
+        const props = news as ImageProps;
         if (
-          (news.baseImage !== undefined && !isResolved(news.baseImage)) ||
-          (news.from !== undefined && !isResolved(news.from))
+          (props.baseImage !== undefined && !isResolved(props.baseImage)) ||
+          (props.from !== undefined && !isResolved<unknown>(props.from))
         ) {
           return {
             action: "replace",
-            deleteFirst: news.name !== undefined && news.name === output.name,
+            deleteFirst: props.name !== undefined && props.name === output.name,
           } as const;
         }
         if (!isResolved(news)) return undefined;
