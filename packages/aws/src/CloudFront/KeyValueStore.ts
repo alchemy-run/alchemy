@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -102,6 +103,30 @@ export const KeyValueStoreProvider = () =>
           .pipe(Effect.catchTag("EntityNotFound", () => Effect.undefined));
       });
 
+      // A new store is `PROVISIONING` for a while (over 45s in some
+      // partitions); until it leaves that state CloudFront refuses to
+      // associate it with a Function or write its keys (#4216).
+      const waitUntilProvisioned = Effect.fn(function* (
+        observed: cloudfront.DescribeKeyValueStoreResult,
+      ) {
+        if (observed.KeyValueStore?.Status !== "PROVISIONING") return observed;
+        const name = observed.KeyValueStore.Name;
+        return yield* cloudfront.describeKeyValueStore({ Name: name }).pipe(
+          Effect.flatMap((current) =>
+            current.KeyValueStore?.Status === "PROVISIONING"
+              ? Effect.fail(new KeyValueStoreProvisioning({ name }))
+              : Effect.succeed(current),
+          ),
+          Effect.retry({
+            // Describe can briefly miss a store that was just created.
+            while: (error) =>
+              error._tag === "KeyValueStoreProvisioning" || error._tag === "EntityNotFound",
+            schedule: Schedule.spaced("2 seconds"),
+            times: 90,
+          }),
+        );
+      });
+
       return {
         stables: ["keyValueStoreId", "keyValueStoreArn", "keyValueStoreName"],
         diff: Effect.fn(function* ({ id, olds, news: _news }) {
@@ -172,15 +197,17 @@ export const KeyValueStoreProvider = () =>
               return yield* Effect.die("createKeyValueStore returned no key value store");
             }
             yield* session.note(created.KeyValueStore.Id);
-            return toAttrs(created.KeyValueStore, name);
+            const ready = yield* waitUntilProvisioned(created);
+            return toAttrs(ready.KeyValueStore ?? created.KeyValueStore, name);
           }
 
           // Sync — patch the observed comment via `updateKeyValueStore`
-          // using the freshly observed ETag.
+          // using the ETag of the provisioned store.
+          const ready = yield* waitUntilProvisioned(observed);
           const updated = yield* cloudfront.updateKeyValueStore({
             Name: observed.KeyValueStore.Name,
             Comment: news.comment ?? "",
-            IfMatch: observed.ETag!,
+            IfMatch: ready.ETag!,
           });
           if (!updated.KeyValueStore) {
             return yield* Effect.die("updateKeyValueStore returned no key value store");
@@ -220,6 +247,17 @@ export const KeyValueStoreProvider = () =>
       };
     }),
   );
+
+/**
+ * The key value store was still provisioning after the provider stopped waiting.
+ */
+export class KeyValueStoreProvisioning extends Data.TaggedError("KeyValueStoreProvisioning")<{
+  name: string;
+}> {
+  override get message() {
+    return `CloudFront KeyValueStore '${this.name}' is still PROVISIONING`;
+  }
+}
 
 const createName = (id: string, props: KeyValueStoreProps) =>
   props.name
