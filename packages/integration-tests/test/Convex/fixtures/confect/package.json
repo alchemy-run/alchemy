@@ -1,0 +1,10 @@
+{
+  "name": "convex-confect-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@confect/core": "*",
+    "@confect/server": "*",
+    "convex": "1.49.0"
+  }
+}

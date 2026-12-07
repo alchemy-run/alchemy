@@ -51,13 +51,13 @@ export const onDeployment = <A, E, R>(url: string, effect: Effect.Effect<A, E, R
 /** The fixture Convex app. */
 export const FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/backend");
 
-/** The fixture Convex app written with Effect declarations and Layers. */
-export const EFFECT_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/effect");
+/** A Confect app. */
+export const CONFECT_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/confect");
 
-/** The fixture Convex app whose action binds an SQS queue. */
-export const EFFECT_BINDINGS_FIXTURE_DIR = NodePath.join(
+/** A Confect app whose Node action binds an SQS queue. */
+export const CONFECT_BINDINGS_FIXTURE_DIR = NodePath.join(
   import.meta.dirname,
-  "fixtures/effect-bindings",
+  "fixtures/confect-bindings",
 );
 
 /** The fixture Convex app for self-hosted backends. */

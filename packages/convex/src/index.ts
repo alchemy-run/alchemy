@@ -20,10 +20,6 @@ export * from "./DefaultEnvironmentVariables.ts";
 export * from "./Deployment.ts";
 export * from "./DeployKey.ts";
 export * from "./EnvironmentVariables.ts";
-export * from "./Action.ts";
-export * from "./Function.ts";
-export * from "./Mutation.ts";
-export * from "./Query.ts";
 export * from "./Functions.ts";
 export * from "./GetCurrentUsage.ts";
 export * from "./ListAuditLogEvents.ts";
@@ -35,15 +31,4 @@ export * from "./RunAction.ts";
 export * from "./RunMutation.ts";
 export * from "./RunQuery.ts";
 export * from "./RunQueryBatch.ts";
-export * from "./Serve.ts";
-export * from "./Table.ts";
-export {
-  Bytes,
-  Id,
-  Int64,
-  UnsupportedSchema,
-  validator,
-  type FieldPathsOf,
-  type ValidatorOf,
-} from "./Value.ts";
 export * from "./UsageLimit.ts";
