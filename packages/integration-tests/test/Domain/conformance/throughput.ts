@@ -3,7 +3,8 @@
  * shape of delivery, run on every platform like the conformance suite. A
  * case imports each instance's events in one command, so the commit is one
  * write and what is timed is delivery: from the last import's reply until
- * every target has every event. The shapes are `latency-model.ts`'s:
+ * every target has every event, timed from the first import (delivery starts
+ * while later instances still import). The shapes are `latency-model.ts`'s:
  *
  * - `one`: a view keyed by its aggregate, from one instance, then from many at once;
  * - `four`: four views of one aggregate;
@@ -75,7 +76,7 @@ export interface Delivery {
   readonly keys: number;
   /** How long the imports took to reply. */
   readonly importMs: number;
-  /** From the last import's reply until every key had its events. */
+  /** From the first import until every key had its events. */
   readonly deliveryMs: number;
   /** Events delivered a second, over every key. */
   readonly eventsPerSecond: number;
@@ -137,7 +138,7 @@ export const delivery = (
         times: Math.ceil(budget / POLL_MS),
       }),
     );
-    const deliveryMs = Math.max((yield* Clock.currentTimeMillis) - imported, 1);
+    const deliveryMs = Math.max((yield* Clock.currentTimeMillis) - start, 1);
     const eventsPerSecond = Math.round((delivered() / deliveryMs) * 1000);
     return {
       events: keys.length * expected,
@@ -184,7 +185,6 @@ export const throughput = ({
   floor = 50,
   unsupported = [],
 }: ThroughputOptions) => {
-  const run = crypto.randomUUID().slice(0, 8);
   for (const { name, shape, instances, title } of CASES) {
     if (unsupported.includes(name)) continue;
     const least = typeof floor === "number" ? floor : (floor[name] ?? 50);
@@ -193,7 +193,9 @@ export const throughput = ({
     test(
       `throughput: ${title}`,
       Effect.gen(function* () {
-        const result = yield* delivery(yield* url, shape, `tp-${run}-${name}`, instances, events);
+        // Fresh instances on every attempt: a retry must not find the last one's delivered.
+        const run = `tp-${crypto.randomUUID().slice(0, 8)}-${name}`;
+        const result = yield* delivery(yield* url, shape, run, instances, events);
         yield* Effect.sync(() =>
           console.log(`BENCH ${JSON.stringify({ platform: label, case: name, ...result })}`),
         );

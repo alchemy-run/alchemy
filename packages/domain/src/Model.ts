@@ -854,8 +854,7 @@ const build = <A, E, R>(
     const validators = new Map<string, Read.AnyValidate>();
     const validatorOf = (name: string) => validators.get(name);
 
-    // A view key is given its share of a batch in one call, in order; every
-    // other target is given its deliveries one at a time, in order.
+    // Each target object is given its share of a batch in one call, in order.
     const deliver = (deliveries: ReadonlyArray<Delivery>): Effect.Effect<void> =>
       Effect.suspend(() => {
         const runs = new Map<string, Array<Delivery>>();
@@ -873,7 +872,7 @@ const build = <A, E, R>(
             if (kind === "view") return viewStores.get(name)!.receive(run[0].key, run);
             const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
             return store
-              ? Effect.forEach(run, (delivery) => store.receive(delivery), { discard: true })
+              ? store.receive(run)
               : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
           },
           { discard: true },

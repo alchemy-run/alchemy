@@ -3025,31 +3025,36 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
   const state = yield* ObjectState;
   const inbox = yield* queue<Delivery>("inbox", ([delivery]) => kit.run(delivery));
   return {
-    receive: (delivery: Delivery) =>
+    receive: (arrived: ReadonlyArray<Delivery>) =>
       reportDefects(
         Effect.gen(function* () {
           // A rewrite's revision is the past changed: what a policy did has happened.
-          if (delivery.revision !== undefined) return;
+          const deliveries = arrived.filter((delivery) => delivery.revision === undefined);
+          if (deliveries.length === 0) return;
           // Listed before its first write.
           yield* ensureRegistered(net, {
             source: registryName("Policy", kit.name),
-            id: delivery.key,
+            id: deliveries[0]!.key,
           });
-          const id = `${delivery.source}:${delivery.seq}`;
           yield* exclusively(
             state.storage.transaction(
               Effect.gen(function* () {
                 // A mark past its window goes first: that delivery runs again.
                 yield* aging.prune(["deliveries"]);
-                // One mark per source: the last seq it delivered, as a source delivers in order.
-                const mark = `seen:${delivery.source}`;
-                const last = yield* state.storage.get<unknown>(mark);
-                if (typeof last === "number" && delivery.seq <= last) return;
-                // Marked before marks were one per source.
-                if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) return;
-                yield* state.storage.put(mark, delivery.seq);
-                yield* aging.stamp("deliveries", mark);
-                yield* inbox.stage([delivery]);
+                const fresh: Array<Delivery> = [];
+                for (const delivery of deliveries) {
+                  // One mark per source: the last seq it delivered, as a source delivers in order.
+                  const mark = `seen:${delivery.source}`;
+                  const last = yield* state.storage.get<unknown>(mark);
+                  if (typeof last === "number" && delivery.seq <= last) continue;
+                  // Marked before marks were one per source.
+                  const id = `${delivery.source}:${delivery.seq}`;
+                  if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) continue;
+                  yield* state.storage.put(mark, delivery.seq);
+                  yield* aging.stamp("deliveries", mark);
+                  fresh.push(delivery);
+                }
+                yield* inbox.stage(fresh);
               }),
             ),
           );
@@ -3481,17 +3486,28 @@ const projectionObject = Effect.fn(function* (
   const keep = (key: string) =>
     ensureRegistered(net, { source: registryName("Projection", kit.name), id: key });
   return {
-    receive: (key: string, delivery: Delivery) =>
+    receive: (key: string, arrived: ReadonlyArray<Delivery>) =>
       reportDefects(
         Effect.gen(function* () {
-          // A rewrite's revisions are taken apart from the key's other inputs.
-          const admitted =
-            delivery.revision !== undefined || (yield* consumerFor(key).admit(target, [delivery]));
+          // A rewrite's revisions are taken apart from the key's other inputs:
+          // while a backfill runs, the key buffers the rest and merges them in order.
+          const live = arrived.filter((delivery) => delivery.revision === undefined);
+          const admitted = live.length > 0 && (yield* consumerFor(key).admit(target, live));
+          const taken = admitted
+            ? arrived
+            : arrived.filter((delivery) => delivery.revision !== undefined);
           // Listed in the directory after the call returns, not before its first
           // write, and after the drain that write arms: due later, it runs after it.
           const list = listAfterCommit(runtime.jobs, key);
-          yield* admitted
-            ? exclusively(state.storage.transaction(Effect.andThen(intake(key, delivery), list)))
+          yield* taken.length > 0
+            ? exclusively(
+                state.storage.transaction(
+                  Effect.andThen(
+                    Effect.forEach(taken, (delivery) => intake(key, delivery), { discard: true }),
+                    list,
+                  ),
+                ),
+              )
             : list;
         }),
       ),
@@ -4338,10 +4354,14 @@ export const makePlatform = <R>(
                   yield* object(runClass(cls), projectionObject(kit, net, consumerPlans, random)),
                 );
                 return {
-                  receive: (delivery) =>
-                    unwrapDefects(
-                      namespace.getByName(delivery.key).receive(delivery.key, delivery),
-                    ),
+                  receive: (deliveries) =>
+                    deliveries.length === 0
+                      ? Effect.void
+                      : unwrapDefects(
+                          namespace
+                            .getByName(deliveries[0]!.key)
+                            .receive(deliveries[0]!.key, deliveries),
+                        ),
                   checkpoints: (key, sources) =>
                     unwrapDefects<Readonly<Record<string, number>>>(
                       namespace.getByName(key).checkpoints(sources),
@@ -4431,8 +4451,10 @@ export const makePlatform = <R>(
                   { kind: "Policy", name: policy.policyName },
                 );
                 return {
-                  receive: (delivery) =>
-                    unwrapDefects(namespace.getByName(delivery.key).receive(delivery)),
+                  receive: (deliveries) =>
+                    deliveries.length === 0
+                      ? Effect.void
+                      : unwrapDefects(namespace.getByName(deliveries[0]!.key).receive(deliveries)),
                 };
               }),
             ),

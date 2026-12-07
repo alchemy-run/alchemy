@@ -1957,13 +1957,18 @@ export const make = (
             kit.history(target, ref.source, ref.id, rows),
           );
           return {
-            receive: (delivery) =>
-              Effect.gen(function* () {
-                // A rewrite's revisions are taken apart from the key's other inputs.
-                if (delivery.revision !== undefined) return yield* intake(delivery);
-                if (yield* consumer(delivery.key).admit(target, [delivery]))
-                  yield* intake(delivery);
-              }),
+            receive: (deliveries) =>
+              Effect.forEach(
+                deliveries,
+                (delivery) =>
+                  Effect.gen(function* () {
+                    // A rewrite's revisions are taken apart from the key's other inputs.
+                    if (delivery.revision !== undefined) return yield* intake(delivery);
+                    if (yield* consumer(delivery.key).admit(target, [delivery]))
+                      yield* intake(delivery);
+                  }),
+                { discard: true },
+              ),
             checkpoints: (key) => Effect.sync(() => ({ ...partition(key).checkpoints })),
             revised: (key, root, source) =>
               Effect.sync(() => partition(key).settled.has(`${root}|${source}`)),
@@ -2125,18 +2130,23 @@ export const make = (
             return found;
           };
           return {
-            receive: (delivery) =>
-              Effect.suspend(() =>
-                exclusively(lockFor(delivery.key))(kit.run(delivery).pipe(pollsWait)).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.sync(() => failures.push(cause)).pipe(
-                      Effect.andThen(Effect.logError(`policy ${kit.name} failed`, cause)),
+            receive: (deliveries) =>
+              Effect.forEach(
+                deliveries,
+                (delivery) =>
+                  Effect.suspend(() =>
+                    exclusively(lockFor(delivery.key))(kit.run(delivery).pipe(pollsWait)).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.sync(() => failures.push(cause)).pipe(
+                          Effect.andThen(Effect.logError(`policy ${kit.name} failed`, cause)),
+                        ),
+                      ),
+                      tracked,
+                      Effect.forkDetach,
+                      Effect.asVoid,
                     ),
                   ),
-                  tracked,
-                  Effect.forkDetach,
-                  Effect.asVoid,
-                ),
+                { discard: true },
               ),
           };
         }),

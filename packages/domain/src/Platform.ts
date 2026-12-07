@@ -1418,8 +1418,8 @@ export interface PolicyKit {
  * What a platform provides for a policy.
  */
 export interface PolicyStore {
-  /** Run deliveries at least once, in order per key. */
-  readonly receive: (delivery: Delivery) => Effect.Effect<void>;
+  /** Run deliveries at least once, in order per key: the deliveries of one call share a key. */
+  readonly receive: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
 }
 
 /**
@@ -1480,10 +1480,11 @@ export interface ProjectionKit {
  */
 export interface ProjectionStore {
   /**
-   * Accept a delivery into its key's input log (dropping one already
+   * Accept deliveries into their key's input log (dropping any already
    * accepted, by source and `seq`), then process the log in order, in batches.
+   * The deliveries of one call share a key.
    */
-  readonly receive: (delivery: Delivery) => Effect.Effect<void>;
+  readonly receive: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /**
    * The last processed `seq` per source stream, for one key. Given `sources`,
    * a host may read only theirs: a key can hear from millions of sources.
