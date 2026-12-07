@@ -12,10 +12,7 @@
  *
  * @module
  */
-import * as RequestContext from "@alchemy.run/domain/RequestContext";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { kindsOf } from "./Evaluate.ts";
 import { type ClassExpression, type NamedClass, type NamedProperty, termOf } from "./Expression.ts";
@@ -32,16 +29,15 @@ export interface Mention<R = never, As = never> {
   readonly "~alchemy/AI/Mention": {
     readonly name: string;
     readonly tools: Effect.Effect<ReadonlyArray<never>, never, R>;
-    readonly as:
-      | ((context: Context.Context<never>) => Effect.Effect<RequestContext.Json>)
-      | undefined;
+    /**
+     * Whether the ontology has `readable` rules: each call then runs with
+     * its session's request context in its fiber, for the rules to read.
+     */
+    readonly acts: boolean;
   };
   /** Phantom: what a session of a process that mentions this must be started as. */
   readonly "~as"?: As;
 }
-
-/** What the session of a tool call acts as (`AI.Acting`), read by its key. */
-class Acting extends Context.Service<Acting, { readonly as: RequestContext.Json }>()("AI.Acting") {}
 
 type Term = NamedClass<string, any> | NamedProperty<string, any, any>;
 
@@ -149,10 +145,7 @@ export const mention = <Name extends string, R>(
     "~alchemy/AI/Mention": {
       name: reads.map((read) => `\`${read.toolName}\``).join(", "),
       // Only a rule can ask who is calling. With none, a session acts as nobody.
-      as:
-        ontology.readable.size > 0
-          ? (context) => RequestContext.capture.pipe(Effect.provideContext(context))
-          : undefined,
+      acts: ontology.readable.size > 0,
       tools: Effect.gen(function* () {
         const context = yield* Effect.context<StoreKey<Name>>();
         return reads.map((read) => ({
@@ -170,17 +163,14 @@ export const mention = <Name extends string, R>(
             success: Schema.toCodecJson(read.success),
             failure: Schema.toCodecJson(Schema.Union([NotReadable, NotListable])),
           },
+          // What a rule asks for is in the fiber: the process runs each call
+          // with what its session was started as, which `~as` requires.
           handler: (payload: never) =>
-            Effect.gen(function* () {
-              const session = Option.getOrUndefined(yield* Effect.serviceOption(Acting));
-              const acting = yield* RequestContext.restore(session?.as ?? {});
-              return yield* read.run(payload).pipe(
-                // Not being allowed is the tool's answer; a store that fails is a defect.
-                Effect.catchTag("StoreError", Effect.die),
-                // What a rule asks for is what the session was started as: `~as` requires it.
-                Effect.provideContext(acting as Context.Context<R>),
-              );
-            }).pipe(Effect.provideContext(context)),
+            read.run(payload).pipe(
+              // Not being allowed is the tool's answer; a store that fails is a defect.
+              Effect.catchTag("StoreError", Effect.die),
+              Effect.provideContext(context),
+            ),
         })) as unknown as ReadonlyArray<never>;
       }),
     },

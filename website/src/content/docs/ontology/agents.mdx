@@ -14,11 +14,11 @@ Put the mention in the process's instructions, with the terms it may read:
 ```typescript title="src/Assistant.process.ts"
 import { mention } from "@alchemy.run/ontology/Mention";
 
-export class Assistant extends (AI.Process<Assistant>()("Assistant", {
+export class Assistant extends AI.Process<Assistant>()("Assistant", {
   description: "Help one customer with their accounts.",
 })`
   Find the customer's overdrawn accounts with ${mention(BankOntology, Overdrawn, HeldBy)}.
-`) {}
+` {}
 ```
 
 The model reads the tools' names in place of the mention:
