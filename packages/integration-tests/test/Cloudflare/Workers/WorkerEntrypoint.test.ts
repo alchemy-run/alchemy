@@ -262,6 +262,11 @@ describe(
         expected: "Admin",
       },
       {
+        name: "another Worker's entrypoint receives the props of each call",
+        path: "/scoped?tenant=acme",
+        expected: "acme",
+      },
+      {
         name: "an entrypoint implemented by a Layer answers without being yielded",
         path: "/echo?text=hi",
         expected: "echo:hi",

@@ -308,6 +308,28 @@ export interface BindWorker {
   ): Effect.Effect<Shape, never, Worker | Req>;
 }
 
+/**
+ * @internal Bind an entrypoint of `workerEff` and return an Effect of its
+ * native stub: workerd's `ctx.exports` loopback when the Worker is the one
+ * being constructed (callable with `{ props }`), its service binding otherwise.
+ */
+export const bindWorkerSource = Effect.fn(function* <Req = never>(
+  workerEff: Worker | Effect.Effect<Worker, never, Req>,
+  entrypoint: string,
+) {
+  const self = yield* Worker;
+  if (isHostWorker(workerEff, self)) {
+    return cloudflare_workers.pipe(
+      Effect.map(({ exports }) => (exports as Record<string, unknown>)[entrypoint]),
+    );
+  }
+  const worker = isYieldableEffectLike(workerEff)
+    ? yield* workerEff as Effect.Effect<Worker, never, Req>
+    : workerEff;
+  const name = yield* declareServiceBinding(self, worker, { entrypoint });
+  return WorkerEnvironment.pipe(Effect.map((env) => (env as Record<string, unknown>)[name]));
+});
+
 export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
   workerEff: Worker | Effect.Effect<Worker, never, Req>,
   options?: WorkerEntrypointOptions,

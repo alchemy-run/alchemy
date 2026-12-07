@@ -49,11 +49,9 @@ export const EchoLive = Echo.make(
 /** The implementation of `Gateway`, provided to the Worker that exports it. */
 export const GatewayLive = Gateway.make(
   Effect.gen(function* () {
-    const exec = yield* Cloudflare.WorkerExecutionContext;
     const tallies = yield* Tally;
     return {
       greet: (name: string) => Effect.succeed(`hello ${name} from Gateway`),
-      getProps: () => exec.props,
       count: () => tallies.getByName("default").increment(),
     };
   }),

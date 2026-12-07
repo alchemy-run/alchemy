@@ -20,6 +20,15 @@ export const _client: Effect.Effect<
   unknown
 > = Gateway.from(Host);
 
+// A Durable Object yields an entrypoint, and its Layer is left to the Worker.
+export class Uses extends Cloudflare.DurableObject<Uses>()(
+  "Uses",
+  Effect.gen(function* () {
+    const gateway = yield* Gateway;
+    return Effect.succeed({ greet: () => gateway.greet("object") });
+  }),
+) {}
+
 // @ts-expect-error `Host` does not list `Other` among its entrypoints.
 export const _unlisted = Other.from(Host);
 
@@ -37,15 +46,16 @@ class ScopedHost extends Cloudflare.Worker<ScopedHost>()("ScopedHost", {
   entrypoints: [Scoped],
 }) {}
 
-// Declared props are passed to `from`, and the client is the entrypoint's shape.
-export const _scoped: Effect.Effect<{ tenant: () => Effect.Effect<string> }, never, unknown> =
-  Scoped.from(ScopedHost, { props: { tenant: "acme" } });
-
-// @ts-expect-error an entrypoint that declares props cannot be bound without them.
-export const _noProps = Scoped.from(ScopedHost);
-
-// @ts-expect-error props are checked against the declaration.
-export const _wrongProps = Scoped.from(ScopedHost, { props: { tenant: 1 } });
+export const _bound = Effect.gen(function* () {
+  // Bound from another Worker, the binding is a function of the props too.
+  const scoped = yield* Scoped.from(ScopedHost);
+  const tenant: Effect.Effect<string> = scoped({ tenant: "acme" }).tenant();
+  // @ts-expect-error there is no client to call without props.
+  scoped.tenant();
+  // @ts-expect-error props are checked against the declaration.
+  scoped({ tenant: 1 });
+  return tenant;
+});
 
 export const _inHost = Effect.gen(function* () {
   // In the host, the binding is a function of the props.

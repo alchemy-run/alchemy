@@ -214,7 +214,7 @@ test.provider(
 
 /**
  * An Effect Worker binds another Effect Worker's entrypoints with
- * `Entrypoint.from(worker, { props })`. Local workerd delivers the props.
+ * `Entrypoint.from(worker)`, and passes props with each call.
  */
 test.provider(
   "local Entrypoint.from(worker) reaches Effect named entrypoints with props",
@@ -226,13 +226,10 @@ test.provider(
       expect(deployed.url).toMatch(/^http:\/\/localhost:\d+$/);
 
       expect(yield* getTextReady(`${deployed.url}/greet?name=bob`)).toBe("hello bob from Gateway");
-      expect(yield* getTextReady(`${deployed.url}/props`)).toBe(
-        JSON.stringify({ tenant: "caller" }),
-      );
       expect(yield* getTextReady(`${deployed.url}/whoami`)).toBe("Admin");
       expect(yield* getTextReady(`${deployed.url}/echo?text=hi`)).toBe("echo:hi");
-      // Declared props, delivered by the binding and decoded by `Scoped.props`.
-      expect(yield* getTextReady(`${deployed.url}/scoped`)).toBe("caller");
+      // Declared props, passed with each call and decoded by `Scoped.props`.
+      expect(yield* getTextReady(`${deployed.url}/scoped?tenant=bob`)).toBe("bob");
 
       yield* stack.destroy();
     }).pipe(logLevel),

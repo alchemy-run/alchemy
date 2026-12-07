@@ -10,20 +10,19 @@ import { Admin, GatewayHost } from "./host.ts";
  * `Entrypoint.from(worker)`.
  *
  * GET /greet?name=foo  →  `Gateway.greet(name)`
- * GET /props           →  JSON of `Gateway`'s `ctx.props`
  * GET /count           →  `Gateway.count()`, which calls a Durable Object
  * GET /whoami          →  `Admin.whoami()`
  * GET /echo?text=foo   →  `Echo.echo(text)`
- * GET /scoped          →  `Scoped.tenant()`, the tenant this binding's props carry
+ * GET /scoped?tenant=foo  →  `Scoped.tenant()`, called with `{ tenant }` as props
  */
 export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
   "GatewayCaller",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const gateway = yield* Gateway.from(GatewayHost, { props: { tenant: "caller" } });
+    const gateway = yield* Gateway.from(GatewayHost);
     const admin = yield* Admin.from(GatewayHost);
     const echo = yield* Echo.from(GatewayHost);
-    const scoped = yield* Scoped.from(GatewayHost, { props: { tenant: "caller" } });
+    const scoped = yield* Scoped.from(GatewayHost);
 
     return {
       fetch: Effect.gen(function* () {
@@ -34,9 +33,6 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
             yield* gateway.greet(url.searchParams.get("name") ?? "world"),
           );
         }
-        if (url.pathname === "/props") {
-          return yield* HttpServerResponse.json(yield* gateway.getProps());
-        }
         if (url.pathname === "/count") {
           return HttpServerResponse.text(String(yield* gateway.count()));
         }
@@ -44,7 +40,8 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
           return HttpServerResponse.text(yield* admin.whoami());
         }
         if (url.pathname === "/scoped") {
-          return HttpServerResponse.text(yield* scoped.tenant());
+          const tenant = url.searchParams.get("tenant") ?? "none";
+          return HttpServerResponse.text(yield* scoped({ tenant }).tenant());
         }
         if (url.pathname === "/echo") {
           return HttpServerResponse.text(yield* echo.echo(url.searchParams.get("text") ?? ""));

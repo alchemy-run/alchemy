@@ -11,7 +11,6 @@ export class Gateway extends Cloudflare.WorkerEntrypoint<
   Gateway,
   {
     greet: (name: string) => Effect.Effect<string>;
-    getProps: () => Effect.Effect<Record<string, unknown>>;
     count: () => Effect.Effect<number>;
   }
 >()("Gateway") {}

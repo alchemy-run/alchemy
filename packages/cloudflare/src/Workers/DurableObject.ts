@@ -21,6 +21,7 @@ import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
 import { isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
+import type { WorkerEntrypointInstance } from "./WorkerEntrypoint.ts";
 import type { WorkerRuntimeContext } from "./WorkerRuntimeContext.ts";
 
 export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
@@ -409,7 +410,8 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
   <Self>(): {
     <
       Shape extends MainRpc<DurableObjectState>,
-      Req extends DurableObjectServices | Container.Application<any> = never,
+      Req extends DurableObjectServices | Container.Application<any> | WorkerEntrypointInstance =
+        never,
     >(
       name: string,
       impl: Effect.Effect<
@@ -422,7 +424,12 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
       never,
       // Only the Containers the object uses: what a Durable Object has
       // anyway (its Worker among them) is left out before looking for them.
-      Worker | Extract<Exclude<Req, DurableObjectServices>, Container.Application<any>>
+      // and the entrypoints it yields, whose Layers the Worker provides.
+      | Worker
+      | Extract<
+          Exclude<Req, DurableObjectServices>,
+          Container.Application<any> | WorkerEntrypointInstance
+        >
     > &
       HostedExport & {
         new (_: never): Shape;

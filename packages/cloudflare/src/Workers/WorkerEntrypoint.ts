@@ -5,7 +5,8 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass } from "alchemy/Util/effect";
 import { EventLifetime } from "alchemy/Workers/EventLifetime";
 import { HostedExport } from "alchemy/Workers/HostedExport";
-import type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
+import { FetcherSource } from "alchemy/Workers/Workerd/Fetcher";
+import { ENTRYPOINT_WITH_PROPS, type EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -19,7 +20,7 @@ import * as Tracer from "effect/Tracer";
 import cloudflare_workers from "./cloudflare_workers.ts";
 import { makeRpcStub } from "./Rpc.ts";
 import { Worker, type WorkerEntrypoints, type WorkerShape } from "./Worker.ts";
-import { bindWorker } from "./WorkerBinding.ts";
+import { bindWorkerSource } from "./WorkerBinding.ts";
 import { WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
 
 export type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
@@ -310,9 +311,9 @@ export interface WorkerEntrypointFunction {
     <Shape extends WorkerShape, Req = never>(
       name: string,
       impl: Effect.Effect<Shape, ConfigError, Req>,
-    ): Effect.Effect<Shape, ConfigError, Worker | Req> &
+    ): Effect.Effect<Shape & FetcherSource, ConfigError, Worker | Req> &
       HostedExport & {
-        new (_: never): Shape;
+        new (_: never): Shape & WorkerEntrypointInstance;
         from: WorkerEntrypointFrom<Self, Shape, never>;
         props: WorkerEntrypointProps<never>;
       };
@@ -322,7 +323,7 @@ export interface WorkerEntrypointFunction {
       impl: Effect.Effect<Shape, ConfigError, Req>,
     ): Effect.Effect<WorkerEntrypointClient<Shape, Props>, ConfigError, Worker | Req> &
       HostedExport & {
-        new (_: never): Shape;
+        new (_: never): Shape & WorkerEntrypointInstance;
         from: WorkerEntrypointFrom<Self, Shape, Props>;
         props: WorkerEntrypointProps<Props>;
       };
@@ -349,7 +350,7 @@ export type WorkerEntrypointClass<Self, Shape, Req, Props> = Effect.Effect<
   Worker | Req
 > &
   HostedExport & {
-    new (_: never): Shape;
+    new (_: never): Shape & WorkerEntrypointInstance;
     /** Bind this entrypoint of the Worker that exports it. */
     from: WorkerEntrypointFrom<Self, Shape, Props>;
     /** The props a call arrived with, yielded in the entrypoint's Construction. */
@@ -374,6 +375,15 @@ export type WorkerEntrypointImpl<Shape> = {
       : Shape[K];
 };
 
+/**
+ * Marks the instance type of an entrypoint class, so a Durable Object can
+ * yield one and leave its Layer to the Worker that hosts both.
+ */
+export interface WorkerEntrypointInstance {
+  /** @internal phantom */
+  readonly "~alchemy/entrypoint": true;
+}
+
 /** What an entrypoint declares beside its name. */
 export interface WorkerEntrypointDeclaration<Props> {
   /**
@@ -389,8 +399,8 @@ export interface WorkerEntrypointDeclaration<Props> {
  * when it declares props, a function from the props to its client.
  */
 export type WorkerEntrypointClient<Shape, Props> = [Props] extends [never]
-  ? Shape
-  : (props: Props) => Shape;
+  ? Shape & FetcherSource
+  : (props: Props) => Shape & FetcherSource;
 
 /**
  * `Gateway.props`: yielded in the entrypoint's Construction, an Effect of the
@@ -403,10 +413,7 @@ export type WorkerEntrypointProps<Props> = Effect.Effect<
 /** `Gateway.from(worker)`: a client of the entrypoint `worker` exports. */
 export type WorkerEntrypointFrom<Self, Shape, Props> = <Req = never>(
   worker: WorkerEntrypoints<Self> | Effect.Effect<WorkerEntrypoints<Self>, never, Req>,
-  ...options: [Props] extends [never]
-    ? [options?: Pick<WorkerEntrypointOptions, "props">]
-    : [options: { props: { [Key in keyof Props]: Input<Props[Key]> } }]
-) => Effect.Effect<Shape, never, Worker | Req>;
+) => Effect.Effect<WorkerEntrypointClient<Shape, Props>, never, Worker | Req>;
 
 /** A call reached an entrypoint with props its declaration does not accept. */
 export class WorkerEntrypointPropsError extends Data.TaggedError("WorkerEntrypointPropsError")<{
@@ -448,27 +455,66 @@ const hostEntrypoint = Effect.fn(function* <Shape, Req>(
     shape: (shape ?? {}) as Record<string, unknown>,
     services,
   } satisfies EntrypointExport);
-  const loopback = cloudflare_workers.pipe(
-    Effect.map(({ exports }) => (exports as Record<string, unknown>)[name]),
-  );
-  if (props === undefined) return makeRpcStub<Shape>(loopback);
-  // An entrypoint that declares props has no client without them: each call
-  // of the binding is a stub carrying its own.
-  const withProps = (value: unknown) =>
-    makeRpcStub<Shape>(
-      Effect.all([loopback, Schema.encodeUnknownEffect(props)(value)]).pipe(
-        Effect.map(([stub, encoded]) =>
-          (stub as (options: { props: unknown }) => unknown)({ props: encoded }),
-        ),
-        Effect.mapError(
-          (error) => new WorkerEntrypointPropsError({ entrypoint: name, message: String(error) }),
-        ),
-        Effect.orDie,
-      ),
-    );
-  // The declaration types this as a function of the props (`WorkerEntrypointClient`).
-  return withProps as Shape;
+  return makeBinding(name, loopbackOf(name), props);
 });
+
+/** workerd's `ctx.exports` loopback to one of this Worker's own entrypoints. */
+const loopbackOf = (name: string) =>
+  cloudflare_workers.pipe(Effect.map(({ exports }) => (exports as Record<string, unknown>)[name]));
+
+/**
+ * A typed client over a native stub. Its property names are the entrypoint's
+ * methods, so the stub itself is carried under `FetcherSource`.
+ */
+const makeClient = (source: Effect.Effect<unknown, never, unknown>): object =>
+  new Proxy(makeRpcStub<object>(source), {
+    get: (target, prop, receiver) =>
+      prop === FetcherSource ? source : Reflect.get(target, prop, receiver),
+    has: (target, prop) => prop === FetcherSource || Reflect.has(target, prop),
+  });
+
+/**
+ * What binding an entrypoint returns: its client, or, when it declares props,
+ * a function from the props to a client that carries them. The loopback is
+ * callable with `{ props }`; through a service binding each call is forwarded
+ * with its props (`ENTRYPOINT_WITH_PROPS`).
+ */
+const makeBinding = (
+  name: string,
+  source: Effect.Effect<unknown, never, unknown>,
+  props: PropsSchema | undefined,
+): object =>
+  props === undefined
+    ? makeClient(source)
+    : (value: unknown) =>
+        makeClient(
+          Effect.all([source, Schema.encodeUnknownEffect(props)(value)]).pipe(
+            Effect.flatMap(([stub, encoded]) =>
+              typeof stub === "function"
+                ? Effect.sync(() =>
+                    (stub as (options: { props: unknown }) => unknown)({ props: encoded }),
+                  )
+                : Effect.succeed(
+                    new Proxy(
+                      {},
+                      {
+                        get:
+                          (_, method) =>
+                          (...args: unknown[]) =>
+                            (stub as Record<string, (...args: unknown[]) => Promise<unknown>>)[
+                              ENTRYPOINT_WITH_PROPS
+                            ](encoded, method, args),
+                      },
+                    ),
+                  ),
+            ),
+            Effect.mapError(
+              (error) =>
+                new WorkerEntrypointPropsError({ entrypoint: name, message: String(error) }),
+            ),
+            Effect.orDie,
+          ),
+        );
 
 type PropsSchema = Schema.Codec<unknown, Record<string, unknown>, never, never>;
 
@@ -480,8 +526,8 @@ const declareEntrypoint = <Req>(
 ) => {
   const impl = Effect.isEffect(optionsOrImpl) ? optionsOrImpl : implWithOptions;
   const schema = Effect.isEffect(optionsOrImpl) ? undefined : optionsOrImpl?.props;
-  const from = (worker: Worker, options?: Pick<WorkerEntrypointOptions, "props">) =>
-    bindWorker<object>(worker, { ...options, entrypoint: name });
+  const from = (worker: Worker) =>
+    Effect.map(bindWorkerSource(worker, name), (source) => makeBinding(name, source, schema));
   // Yielded in Construction, where `WorkerExecutionContext` is the deferred
   // one: the Effect it returns reads the props of the call that runs it.
   const props = Effect.gen(function* () {
@@ -503,9 +549,13 @@ const declareEntrypoint = <Req>(
     };
   }
   // Building the Layer `make` returns exports the entrypoint from the Worker
-  // that provides it. Yielding the class resolves the tag to the client.
+  // that provides it. Yielding the class needs that Layer only in its type:
+  // the binding is the loopback, so a Durable Object can yield it and leave
+  // the requirement to the Worker that provides the Layer.
   class Tag extends Context.Service<Tag, object>()(`Cloudflare.WorkerEntrypoint(${name})`) {}
-  return class extends effectClass(Tag) {
+  const binding = Effect.sync(() => makeBinding(name, loopbackOf(name), schema));
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Layer is required, not read
+  return class extends effectClass(binding as Effect.Effect<object, never, Tag>) {
     static readonly [HostedExport] = name;
     static from = from;
     static props = props;
