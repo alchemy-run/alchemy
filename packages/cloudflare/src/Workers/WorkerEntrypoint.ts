@@ -288,9 +288,49 @@ export interface WorkerEntrypointBinding<
  * ) {}
  * ```
  *
- * **Example:** Deliver ctx.props with the binding
+ * ### Declaring an Entrypoint's Props
+ * An entrypoint can declare the props its calls carry (`ctx.props`) with a
+ * schema. Binding it then returns a function from the props to a client, so
+ * each call carries its own, and the entrypoint reads them back decoded.
+ *
+ * **Example:** Declare the props
  * ```typescript
- * const gateway = yield* Gateway.from(Api, { props: { tenant: "acme" } });
+ * export class Gateway extends Cloudflare.WorkerEntrypoint<
+ *   Gateway,
+ *   { greet: (name: string) => Effect.Effect<string> }
+ * >()("Gateway", {
+ *   props: Schema.Struct({ tenant: Schema.String }),
+ * }) {}
+ * ```
+ *
+ * **Example:** Read them in the entrypoint
+ * ```typescript
+ * export const GatewayLive = Gateway.make(
+ *   Effect.gen(function* () {
+ *     const props = yield* Gateway.props;
+ *     return {
+ *       greet: (name: string) =>
+ *         props.pipe(Effect.map(({ tenant }) => `hello ${name} from ${tenant}`)),
+ *     };
+ *   }),
+ * );
+ * ```
+ *
+ * **Example:** Pass them with a call
+ * ```typescript
+ * // Construction
+ * const gateway = yield* Gateway.from(Api);
+ *
+ * // in a handler
+ * yield* gateway({ tenant: "acme" }).greet("sam");
+ * ```
+ *
+ * **Example:** Route a container's requests through an entrypoint
+ * ```typescript
+ * // in a Durable Object of the Worker that provides `GatewayLive`
+ * const gateway = yield* Gateway;
+ *
+ * yield* sandbox.interceptOutboundHttps("api.example.com", gateway({ tenant }));
  * ```
  *
  * @resource

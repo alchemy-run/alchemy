@@ -188,9 +188,9 @@ export default Api.make(
 
 ## Declare props
 
-A call can arrive with **props**: values set by whoever made the binding,
-which the calling code can't change. Two Workers can bind the same
-entrypoint with different props, and each can only act as itself.
+A call can arrive with **props**: values the caller attaches to a client,
+separate from the arguments of any one method. A client made for one tenant
+keeps acting for that tenant, whoever it is handed to.
 
 Declare them on the class with a schema.
 
@@ -225,32 +225,17 @@ export const GatewayLive = Gateway.make(
 A call whose props don't match the schema fails with
 `WorkerEntrypointPropsError`.
 
-## Pass props from another Worker
+## Pass props
 
-`Gateway.from` takes the props, and they are checked against the class.
-Leaving them out is a type error.
+Binding an entrypoint that declares props returns a function instead of a
+client. Call it with the props to get a client that carries them.
 
-```typescript
-const gateway = yield* Gateway.from(Api, { props: { tenant: "acme" } });
-```
-
-:::note
-`alchemy dev` delivers these props. A deployed binding drops them today,
-because Cloudflare's API for uploading a Worker doesn't accept the field
-yet. The binding itself deploys either way.
-:::
-
-## Pass props inside the Worker
-
-In the Worker that exports it, an entrypoint with props yields a function
-instead of a client. Call it with the props to get a client that carries
-them.
-
-```typescript title="src/api.ts"
-export default Api.make(
+```typescript title="src/caller.ts"
+export default class Caller extends Cloudflare.Worker<Caller>()(
+  "Caller",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const gateway = yield* Gateway;
+    const gateway = yield* Gateway.from(Api);
 
     return {
       fetch: Effect.gen(function* () {
@@ -259,12 +244,46 @@ export default Api.make(
         );
       }),
     };
-  }).pipe(Effect.provide(GatewayLive)),
-);
+  }),
+) {}
 ```
 
-Each call of `gateway(...)` carries its own props, so one request can act
-for `acme` and the next for another tenant.
+The props are checked against the class, and there is no client to call
+without them. Each call of `gateway(...)` carries its own props, so one
+request can act for `acme` and the next for another tenant. The same holds
+in the Worker that exports the entrypoint, where `yield* Gateway` returns the
+function.
+
+## Route a container's requests through an entrypoint
+
+A Durable Object can yield an entrypoint of the Worker that hosts it, and
+hand a client to its container as the route for outbound requests. The
+container can send requests through the client but can't change its props.
+
+```typescript title="src/agent.ts"
+export class Agent extends Cloudflare.DurableObject<Agent>()(
+  "Agent",
+  Effect.gen(function* () {
+    const sandbox = yield* Sandbox;
+    const gateway = yield* Gateway;
+
+    return Effect.succeed({
+      run: (tenant: string) =>
+        sandbox
+          .start()
+          .pipe(
+            Effect.andThen(
+              sandbox.interceptOutboundHttp("api.example.com", gateway({ tenant })),
+            ),
+          ),
+    });
+  }),
+) {}
+```
+
+The Worker that hosts `Agent` provides `GatewayLive`. A request the
+container sends to `api.example.com` arrives at `Gateway`'s `fetch` handler
+with `{ tenant }` as its props.
 
 ## Bind an entrypoint of an async Worker
 
