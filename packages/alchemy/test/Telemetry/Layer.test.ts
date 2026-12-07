@@ -22,19 +22,23 @@ describe("CLI telemetry", { tags: ["unit"] }, () => {
 
       // A command that outlives the 1s export interval and its 3 retries,
       // so the failed export settles while the command is still running.
-      yield* Effect.sleep("5 seconds").pipe(
-        Effect.withSpan("command"),
-        Effect.provide(
-          layerOtlp({}).pipe(
-            Layer.provide(Layer.succeed(HttpClient.HttpClient, unavailable)),
-            Layer.provide(recording),
-          ),
-        ),
-        Effect.provide(recording),
+      // Composed like the CLI's services: telemetry merged last, beside the
+      // CLI's own loggers.
+      const services = Layer.mergeAll(
+        recording,
+        layerOtlp({}).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, unavailable))),
       );
+      yield* Effect.gen(function* () {
+        yield* Effect.log("before export");
+        yield* Effect.sleep("5 seconds");
+        yield* Effect.log("after export");
+        // `recording` also replaces the ambient default logger, which is where
+        // the exporter's warning would otherwise print.
+      }).pipe(Effect.withSpan("command"), Effect.provide(services), Effect.provide(recording));
 
       expect(requests.length).toBeGreaterThan(0);
-      expect(logs).toEqual([]);
+      // The command's own logs still arrive; only the exporter's are dropped.
+      expect(logs).toEqual([["before export"], ["after export"]]);
     }),
   );
 });
