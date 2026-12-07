@@ -257,9 +257,14 @@ describe(
         expected: /^\d+$/,
       },
       {
-        name: "a second entrypoint of the same Worker answers",
+        name: "an entrypoint declared with its implementation answers without being yielded",
         path: "/whoami",
         expected: "Admin",
+      },
+      {
+        name: "an entrypoint implemented by a Layer answers without being yielded",
+        path: "/echo?text=hi",
+        expected: "echo:hi",
       },
     ];
     for (const route of routes) {

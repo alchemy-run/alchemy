@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { Gateway } from "./gateway.ts";
+import { Echo, Gateway } from "./gateway.ts";
 import { Admin, GatewayHost } from "./host.ts";
 
 /**
@@ -13,6 +13,7 @@ import { Admin, GatewayHost } from "./host.ts";
  * GET /props           →  JSON of `Gateway`'s `ctx.props`
  * GET /count           →  `Gateway.count()`, which calls a Durable Object
  * GET /whoami          →  `Admin.whoami()`
+ * GET /echo?text=foo   →  `Echo.echo(text)`
  */
 export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
   "GatewayCaller",
@@ -20,6 +21,7 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
   Effect.gen(function* () {
     const gateway = yield* Gateway.from(GatewayHost, { props: { tenant: "caller" } });
     const admin = yield* Admin.from(GatewayHost);
+    const echo = yield* Echo.from(GatewayHost);
 
     return {
       fetch: Effect.gen(function* () {
@@ -38,6 +40,9 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
         }
         if (url.pathname === "/whoami") {
           return HttpServerResponse.text(yield* admin.whoami());
+        }
+        if (url.pathname === "/echo") {
+          return HttpServerResponse.text(yield* echo.echo(url.searchParams.get("text") ?? ""));
         }
         return HttpServerResponse.text("caller up");
       }).pipe(

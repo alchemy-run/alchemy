@@ -5,6 +5,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import type { MainRpc, PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { HostedExport } from "alchemy/Workers/HostedExport";
 import { makeDurableObjectClass } from "alchemy/Workers/Workerd/DurableObjectClass";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -382,27 +383,28 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
     <Name extends string>(
       name: Name,
       props?: Pick<DurableObjectProps, "className" | "renamedFrom" | "transferredFrom" | "errors">,
-    ): Effect.Effect<DurableObject<Self>, never, Worker | Self> & {
-      new (_: never): Shape & {
-        /** @internal */
-        "~alchemy/name": Name;
+    ): Effect.Effect<DurableObject<Self>, never, Worker | Self> &
+      HostedExport & {
+        new (_: never): Shape & {
+          /** @internal */
+          "~alchemy/name": Name;
+        };
+        from(scriptName: Input<string>): Effect.Effect<DurableObject<Self>, never, Worker>;
+        from<Req = never>(
+          worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
+        ): Effect.Effect<DurableObject<Self>, never, Worker | Req>;
+        make<Req = never>(
+          impl: Effect.Effect<
+            Effect.Effect<Shape, never, RuntimeContext | DurableObjectState | Scope>,
+            never,
+            Req
+          >,
+          // `Exclude` (rather than `DurableObjectServices | Req` inference)
+          // so ambient DO services resolved in the outer init effect never
+          // leak into the host Worker's requirements — mirrors Worker.make's
+          // `Exclude<InitReq, Self | WorkerServices>`.
+        ): Layer.Layer<Self, never, Worker | Exclude<Req, DurableObjectServices>>;
       };
-      from(scriptName: Input<string>): Effect.Effect<DurableObject<Self>, never, Worker>;
-      from<Req = never>(
-        worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
-      ): Effect.Effect<DurableObject<Self>, never, Worker | Req>;
-      make<Req = never>(
-        impl: Effect.Effect<
-          Effect.Effect<Shape, never, RuntimeContext | DurableObjectState | Scope>,
-          never,
-          Req
-        >,
-        // `Exclude` (rather than `DurableObjectServices | Req` inference)
-        // so ambient DO services resolved in the outer init effect never
-        // leak into the host Worker's requirements — mirrors Worker.make's
-        // `Exclude<InitReq, Self | WorkerServices>`.
-      ): Layer.Layer<Self, never, Worker | Exclude<Req, DurableObjectServices>>;
-    };
   };
   <Self>(): {
     <
@@ -421,9 +423,10 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
       // Only the Containers the object uses: what a Durable Object has
       // anyway (its Worker among them) is left out before looking for them.
       Worker | Extract<Exclude<Req, DurableObjectServices>, Container.Application<any>>
-    > & {
-      new (_: never): Shape;
-    };
+    > &
+      HostedExport & {
+        new (_: never): Shape;
+      };
   };
   <Shape>(name: string, props?: DurableObjectBindingProps): DurableObjectLike<Shape>;
   <Shape, InitReq = never>(
@@ -627,21 +630,19 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * other Worker addresses it by `scriptName` and gets a typed stub.
  *
  * To make this type-safe, the **host Worker** must declare the DO
- * as part of its public contract via the third type argument to
- * `Cloudflare.Worker<Self, Bindings, Deps>()`. `Deps` lists what the
- * script hosts for other scripts to bind to: Durable Objects under
- * `objects`, `WorkerEntrypoint` classes under `entrypoints`.
+ * as part of its public contract by listing it beside the Worker's id:
+ * Durable Objects under `objects`, `WorkerEntrypoint` classes under
+ * `entrypoints`.
  *
  * **Example:** Host Worker declares the DO in its contract
  * ```typescript
  * // workerA.ts — hosts Counter
  * import { Counter, CounterLive } from "./object.ts";
  *
- * // `objects: Counter` declares the DO as part of WorkerA's public contract
- * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, { objects: Counter }>()(
- *   "WorkerA",
- *   { main: import.meta.url },
- * ) {}
+ * // `objects: [Counter]` declares the DO as part of WorkerA's public contract
+ * export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+ *   objects: [Counter],
+ * }) {}
  *
  * // WorkerA's Layer also provides the DO's Live implementation.
  * export default WorkerA.make(
@@ -675,7 +676,7 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * ```
  *
  * :::tip
- * The `objects: Counter` in `Worker<WorkerA, {}, { objects: Counter }>` is what makes
+ * Listing `Counter` under `objects` is what makes
  * `Counter.from(WorkerA)` type-check. You can still bind across
  * scripts without it (the runtime works either way), but consumers
  * will get a TypeScript error because `WorkerA` doesn't declare
@@ -714,10 +715,9 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * **Example:** Two hosts, two isolated namespaces
  * ```typescript
  * // workerC.ts — another host of Counter, isolated from WorkerA
- * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, { objects: Counter }>()(
- *   "WorkerC",
- *   { main: import.meta.url },
- * ) {}
+ * export class WorkerC extends Cloudflare.Worker<WorkerC>()("WorkerC", {
+ *   objects: [Counter],
+ * }) {}
  *
  * export default WorkerC.make(
  *   Effect.gen(function* () {

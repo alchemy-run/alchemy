@@ -25,8 +25,10 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { Self as SelfService } from "alchemy/Self";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import type { WebhookHost } from "alchemy/WebhookHost";
+import { HostedExport } from "alchemy/Workers/HostedExport";
 import type { TcpSocket } from "alchemy/Workers/Workerd/Socket";
 import type { ConfigError } from "effect/Config";
+import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
@@ -135,32 +137,133 @@ export type WorkerCodeUpdateStrategy =
     };
 
 /**
- * What a Worker hosts for other Workers to bind, as the third type argument
- * of `Cloudflare.Worker<Self, Shape, Deps>()`:
+ * What a Worker hosts for other Workers to bind, listed beside its id:
  *
  * ```typescript
- * export class Api extends Cloudflare.Worker<
- *   Api,
- *   {},
- *   { objects: Counter; entrypoints: Gateway | Admin }
- * >()("Api") {}
+ * export class Api extends Cloudflare.Worker<Api>()("Api", {
+ *   objects: [Counter],
+ *   entrypoints: [Gateway, Admin],
+ * }) {}
  * ```
  *
- * List several of a kind as a union.
+ * The Worker exports every class listed here, so its program does not yield
+ * them. One declared without an implementation still needs its Layer.
  */
-export interface WorkerDependencies {
-  /** Durable Objects the Worker hosts, bound with `Counter.from(Api)`. */
-  objects?: unknown;
-  /** `WorkerEntrypoint` classes the Worker exports, bound with `Gateway.from(Api)`. */
-  entrypoints?: unknown;
-  /** Containers the Worker's Durable Objects run, deployed with the Worker. */
-  containers?: Container.Application<any>;
-}
+export type WorkerHosts<Objects extends WorkerHosted, Entrypoints extends WorkerHosted> =
+  | {
+      /** Durable Objects the Worker hosts, bound with `Counter.from(Api)`. */
+      objects: Objects;
+      /** `WorkerEntrypoint` classes the Worker exports, bound with `Gateway.from(Api)`. */
+      entrypoints?: Entrypoints;
+    }
+  | { objects?: Objects; entrypoints: Entrypoints };
 
-/** The union a Worker lists under one key of its {@link WorkerDependencies}. */
-export type WorkerDependency<Deps, Key extends keyof WorkerDependencies> = Key extends keyof Deps
-  ? Exclude<Deps[Key], undefined>
+/** Classes a Worker lists under one key of its {@link WorkerHosts}. */
+export type WorkerHosted = ReadonlyArray<HostedExport & (new (_: never) => unknown)>;
+
+/** The union of what the classes of a {@link WorkerHosted} list are instances of. */
+export type WorkerHostedInstance<Hosted extends WorkerHosted> = Hosted[number] extends infer Class
+  ? Class extends new (_: never) => infer Instance
+    ? Instance
+    : never
   : never;
+
+/**
+ * The class `Cloudflare.Worker<Self, Shape>()(id, hosts)` returns: a tag
+ * other Workers import to bind this one, implemented by the Layer `make` builds.
+ */
+export type WorkerTagClass<
+  Self,
+  Shape,
+  Id extends string,
+  Objects extends WorkerHosted,
+  Entrypoints extends WorkerHosted,
+> = Effect.Effect<
+  Worker &
+    Rpc<Self> &
+    Dependencies<WorkerHostedInstance<Objects>> &
+    WorkerEntrypoints<WorkerHostedInstance<Entrypoints>>,
+  never,
+  Self | Providers
+> &
+  Named<Id> &
+  PlatformIdentity<Id> & {
+    new (_: never): MakeShape<Shape, WorkerShape> & Named<Id> & Tag<WorkerTypeId>;
+    of(shape: Shape & WorkerShape): MakeShape<Shape, WorkerShape>;
+    make<PropsReq = never, InitReq = never>(
+      props:
+        | InputProps<WorkerProps>
+        | Effect.Effect<InputProps<WorkerProps>, ConfigError, PropsReq>,
+      impl: Effect.Effect<Shape, ConfigError, InitReq>,
+    ): Layer.Layer<
+      Self,
+      never,
+      | Extract<InitReq | WorkerHostedServices<Objects | Entrypoints>, Container.Application<any>>
+      | Providers
+      | Exclude<PropsReq | InitReq, Self | WorkerServices | Tag<WorkerTypeId>>
+      // The Worker yields a listed class outside its program, so what one
+      // declared with its implementation still needs is the Layer's to ask for.
+      | Exclude<
+          WorkerHostedServices<Objects | Entrypoints>,
+          Self | WorkerServices | Tag<WorkerTypeId> | WorkerHostedInstance<Objects | Entrypoints>
+        >
+    >;
+  };
+
+/** What the classes of a {@link WorkerHosted} list need to be yielded. */
+export type WorkerHostedServices<Hosted extends WorkerHosted> = Hosted[number] extends infer Class
+  ? Class extends Effect.Effect<unknown, unknown, infer Services>
+    ? Services
+    : never
+  : never;
+
+/** A Worker lists a class whose implementation no Layer provided. */
+export class WorkerHostedNotImplemented extends Data.TaggedError("WorkerHostedNotImplemented")<{
+  worker: string;
+  export: string;
+  message: string;
+}> {}
+
+const isWorkerHosts = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  !Effect.isEffect(value) &&
+  (Array.isArray((value as { objects?: unknown }).objects) ||
+    Array.isArray((value as { entrypoints?: unknown }).entrypoints));
+
+/**
+ * The program of a Worker declared with {@link WorkerHosts}: its own, then
+ * each listed class its program did not already export. A class declared with
+ * its implementation is yielded here; one implemented by a Layer was exported
+ * when that Layer was built, so a missing one means the Layer is missing.
+ */
+const hostListed = (
+  id: string,
+  hosts: {
+    objects?: ReadonlyArray<HostedExport & Effect.Effect<unknown>>;
+    entrypoints?: ReadonlyArray<HostedExport & Effect.Effect<unknown>>;
+  },
+  impl: Effect.Effect<unknown>,
+) =>
+  Effect.gen(function* () {
+    const shape = yield* impl;
+    const worker = yield* Worker;
+    for (const hosted of [...(hosts.objects ?? []), ...(hosts.entrypoints ?? [])]) {
+      const name = hosted[HostedExport];
+      if (worker.exported(name)) continue;
+      if ("make" in hosted) {
+        return yield* Effect.die(
+          new WorkerHostedNotImplemented({
+            worker: id,
+            export: name,
+            message: `Worker "${id}" lists "${name}" but nothing implements it: provide the Layer \`${name}.make(...)\` builds to the Worker's program.`,
+          }),
+        );
+      }
+      yield* hosted;
+    }
+    return shape;
+  });
 
 /**
  * Tags a Worker with the `WorkerEntrypoint` classes it exports, so
@@ -3090,36 +3193,39 @@ export const Worker: ResourceClassLike<Worker> & {
    */
   lookup(props: PropsInput<WorkerLookup>): Worker;
 } & Effect.Effect<Worker & WorkerRuntimeContext & RuntimeContext, never, Worker> & {
-    <Self, Shape extends WorkerShape, Deps extends WorkerDependencies = {}>(): {
-      <const Id extends string>(
+    <Self, Shape extends WorkerShape>(): {
+      <const Id extends string>(id: Id): WorkerTagClass<Self, Shape, Id, [], []>;
+      <
+        const Id extends string,
+        const Objects extends WorkerHosted = [],
+        const Entrypoints extends WorkerHosted = [],
+      >(
         id: Id,
-      ): Effect.Effect<
-        Worker &
-          Rpc<Self> &
-          Dependencies<WorkerDependency<Deps, "objects">> &
-          WorkerEntrypoints<WorkerDependency<Deps, "entrypoints">>,
-        never,
-        Self | WorkerDependency<Deps, "containers"> | Providers
-      > &
-        Named<Id> &
-        PlatformIdentity<Id> & {
-          new (_: never): MakeShape<Shape, WorkerShape> & Named<Id> & Tag<WorkerTypeId>;
-          of(shape: Shape & WorkerShape): MakeShape<Shape, WorkerShape>;
-          make<PropsReq = never, InitReq = never>(
-            props:
-              | InputProps<WorkerProps>
-              | Effect.Effect<InputProps<WorkerProps>, ConfigError, PropsReq>,
-            impl: Effect.Effect<Shape, ConfigError, InitReq>,
-          ): Layer.Layer<
-            Self,
-            never,
-            | WorkerDependency<Deps, "containers">
-            | Providers
-            | Exclude<PropsReq | InitReq, Self | WorkerServices | Tag<WorkerTypeId>>
-          >;
-        };
+        hosts: WorkerHosts<Objects, Entrypoints>,
+      ): WorkerTagClass<Self, Shape, Id, Objects, Entrypoints>;
     };
     <Self>(): {
+      /**
+       * A tag with no RPC methods of its own, listing what the Worker hosts
+       * for other Workers to bind:
+       *
+       * ```typescript
+       * export class Api extends Cloudflare.Worker<Api>()("Api", {
+       *   objects: [Counter],
+       *   entrypoints: [Gateway],
+       * }) {}
+       * ```
+       */
+      <
+        const Id extends string,
+        const Objects extends WorkerHosted = [],
+        const Entrypoints extends WorkerHosted = [],
+      >(
+        id: Id,
+        hosts: WorkerHosts<Objects, Entrypoints>,
+      ): WorkerTagClass<Self, {}, Id, Objects, Entrypoints>;
+      /** A tag with no RPC methods of its own, implemented by the Layer `make` builds. */
+      <const Id extends string>(id: Id): WorkerTagClass<Self, {}, Id, [], []>;
       <
         const Id extends string,
         Shape extends WorkerShape,
@@ -3237,6 +3343,7 @@ export const Worker: ResourceClassLike<Worker> & {
               ),
             ),
       createRuntimeContext: (id) => makeWorkerRuntimeContext(id),
+      tagOptions: { is: isWorkerHosts, wrap: hostListed },
       // Drop a `null` main and normalize a path `main` relative to the cwd,
       // then let `domain.dns` naming a non-Cloudflare DNS host compose
       // Cloudflare for SaaS custom hostnames + records and rewrite `domain`

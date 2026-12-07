@@ -14,3 +14,12 @@ export class Gateway extends Cloudflare.WorkerEntrypoint<
     count: () => Effect.Effect<number>;
   }
 >()("Gateway") {}
+
+/**
+ * An entrypoint its host Worker lists and implements with a Layer but never
+ * yields: listing it is what exports it.
+ */
+export class Echo extends Cloudflare.WorkerEntrypoint<
+  Echo,
+  { echo: (text: string) => Effect.Effect<string> }
+>()("Echo") {}

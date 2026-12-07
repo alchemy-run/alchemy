@@ -4,6 +4,7 @@ import { isResourceOfType } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass } from "alchemy/Util/effect";
 import { EventLifetime } from "alchemy/Workers/EventLifetime";
+import { HostedExport } from "alchemy/Workers/HostedExport";
 import type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -226,8 +227,8 @@ export interface WorkerEntrypointBinding<
  * A Worker that binds an entrypoint imports its class. Declare the class
  * without an implementation and give the implementation to the host Worker
  * as a Layer, so only the host's bundle carries it. Declare the host Worker
- * the same way, and list the entrypoint under `entrypoints` in its third type
- * argument: that is what lets another Worker bind it.
+ * the same way, and list the entrypoint under `entrypoints`: that exports it
+ * from the Worker and lets another Worker bind it.
  *
  * **Example:** Declare the class
  * ```typescript
@@ -251,13 +252,14 @@ export interface WorkerEntrypointBinding<
  *   }),
  * );
  *
- * export class Api extends Cloudflare.Worker<Api, {}, { entrypoints: Gateway }>()("Api") {}
+ * export class Api extends Cloudflare.Worker<Api>()("Api", {
+ *   entrypoints: [Gateway],
+ * }) {}
  *
  * export default Api.make(
  *   { main: import.meta.url },
- *   Effect.gen(function* () {
- *     yield* Gateway;
- *     return { fetch: Effect.succeed(HttpServerResponse.text("default")) };
+ *   Effect.succeed({
+ *     fetch: Effect.succeed(HttpServerResponse.text("default")),
  *   }).pipe(Effect.provide(GatewayLive)),
  * );
  * ```
@@ -265,7 +267,7 @@ export interface WorkerEntrypointBinding<
  * ### Calling an Entrypoint from an Effect Worker
  * `Gateway.from(worker)` binds the entrypoint of the Worker that exports it
  * and returns a client whose methods are Effects. It type-checks when the
- * Worker lists the entrypoint under `entrypoints` in its third type argument.
+ * Worker lists the entrypoint under `entrypoints`.
  * Inside the host Worker, `yield* Gateway` returns the same client over workerd's
  * `ctx.exports` loopback, which deploys no binding.
  *
@@ -299,10 +301,11 @@ export interface WorkerEntrypointFunction {
   <Self>(): <Shape extends WorkerShape, Req = never>(
     name: string,
     impl: Effect.Effect<Shape, ConfigError, Req>,
-  ) => Effect.Effect<Shape, ConfigError, Worker | Req> & {
-    new (_: never): Shape;
-    from: WorkerEntrypointFrom<Self, Shape>;
-  };
+  ) => Effect.Effect<Shape, ConfigError, Worker | Req> &
+    HostedExport & {
+      new (_: never): Shape;
+      from: WorkerEntrypointFrom<Self, Shape>;
+    };
   /** A binding to an entrypoint of this Worker: the named class. */
   <Entrypoint extends Rpc.WorkerEntrypointBranded | undefined = undefined>(
     entrypointOrOptions: string | WorkerEntrypointOptions,
@@ -319,15 +322,16 @@ export interface WorkerEntrypointFunction {
  * it in the host Worker to export the entrypoint; `make` builds the Layer
  * that implements it.
  */
-export type WorkerEntrypointClass<Self, Shape, Req> = Effect.Effect<Shape, never, Worker | Req> & {
-  new (_: never): Shape;
-  /** Bind this entrypoint of the Worker that exports it. */
-  from: WorkerEntrypointFrom<Self, Shape>;
-  /** The Layer implementing the entrypoint, provided to its host Worker. */
-  make<ImplReq = never>(
-    impl: Effect.Effect<WorkerEntrypointImpl<Shape>, ConfigError, ImplReq>,
-  ): Layer.Layer<Self, ConfigError, Worker | ImplReq>;
-};
+export type WorkerEntrypointClass<Self, Shape, Req> = Effect.Effect<Shape, never, Worker | Req> &
+  HostedExport & {
+    new (_: never): Shape;
+    /** Bind this entrypoint of the Worker that exports it. */
+    from: WorkerEntrypointFrom<Self, Shape>;
+    /** The Layer implementing the entrypoint, provided to its host Worker. */
+    make<ImplReq = never>(
+      impl: Effect.Effect<WorkerEntrypointImpl<Shape>, ConfigError, ImplReq>,
+    ): Layer.Layer<Self, ConfigError, Worker | ImplReq>;
+  };
 
 /**
  * What implements an entrypoint's `Shape`: each handler and method may also
@@ -395,13 +399,15 @@ const declareEntrypoint = <Req>(name: string, impl?: Effect.Effect<object, Confi
     bindWorker<object>(worker, { ...options, entrypoint: name });
   if (impl !== undefined) {
     return class extends effectClass(hostEntrypoint(name, impl)) {
+      static readonly [HostedExport] = name;
       static from = from;
     };
   }
-  // Yielding the class resolves the tag, which runs the Layer `make` built
-  // and so exports the entrypoint from the Worker that provides it.
+  // Building the Layer `make` returns exports the entrypoint from the Worker
+  // that provides it. Yielding the class resolves the tag to the client.
   class Tag extends Context.Service<Tag, object>()(`Cloudflare.WorkerEntrypoint(${name})`) {}
   return class extends effectClass(Tag) {
+    static readonly [HostedExport] = name;
     static from = from;
     static make = <ImplReq>(impl: Effect.Effect<object, ConfigError, ImplReq>) =>
       Layer.effect(Tag, hostEntrypoint(name, impl));

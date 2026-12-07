@@ -1,8 +1,10 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -14,6 +16,7 @@ import {
 } from "./fixtures/entrypoint-props/stack.ts";
 import GatewayCaller from "./fixtures/tagged-entrypoint/caller.ts";
 import GatewayHostLive from "./fixtures/tagged-entrypoint/host.ts";
+import UnimplementedLive, { Unimplemented } from "./fixtures/tagged-entrypoint/unimplemented.ts";
 import type { Api } from "./fixtures/worker-entrypoint-binding/entrypoint-target-worker.ts";
 
 // `dev: true` runs local providers behind the RPC sidecar proxy by default,
@@ -227,6 +230,32 @@ test.provider(
         JSON.stringify({ tenant: "caller" }),
       );
       expect(yield* getTextReady(`${deployed.url}/whoami`)).toBe("Admin");
+      expect(yield* getTextReady(`${deployed.url}/echo?text=hi`)).toBe("echo:hi");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/** A Worker that lists an entrypoint no Layer implements names it in the failure. */
+test.provider(
+  "a listed entrypoint without its Layer fails the deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const exit = yield* stack
+        .deploy(Unimplemented.pipe(Effect.provide(UnimplementedLive)))
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        expect(Cause.pretty(exit.cause)).toContain(
+          'Worker "Unimplemented" lists "Gateway" but nothing implements it',
+        );
+      }
 
       yield* stack.destroy();
     }).pipe(logLevel),

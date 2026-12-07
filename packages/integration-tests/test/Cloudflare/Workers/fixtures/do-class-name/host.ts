@@ -27,9 +27,9 @@ export const LensObjectLive = LensObject.make(
 
 // Declares `LensObject` in its contract so `LensObject.from(ClassNameHost)`
 // type-checks in `reader.ts`.
-export class ClassNameHost extends Cloudflare.Worker<ClassNameHost, {}, { objects: LensObject }>()(
-  "ClassNameHost",
-) {}
+export class ClassNameHost extends Cloudflare.Worker<ClassNameHost>()("ClassNameHost", {
+  objects: [LensObject],
+}) {}
 
 export default ClassNameHost.make(
   {

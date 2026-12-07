@@ -2,7 +2,8 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { Gateway } from "./gateway.ts";
+import * as Layer from "effect/Layer";
+import { Echo, Gateway } from "./gateway.ts";
 
 /** Counts calls, so `Gateway.count` proves the Layer's binding is on the host. */
 export class Tally extends Cloudflare.DurableObject<Tally>()(
@@ -23,12 +24,19 @@ export class Admin extends Cloudflare.WorkerEntrypoint<Admin>()(
   }),
 ) {}
 
-/** The Worker exporting `Gateway` and `Admin` beside its default export. */
-export class GatewayHost extends Cloudflare.Worker<
-  GatewayHost,
-  {},
-  { objects: Tally; entrypoints: Gateway | Admin }
->()("GatewayHost") {}
+/**
+ * The Worker exporting `Gateway`, `Echo` and `Admin` beside its default
+ * export. Its program yields only `Gateway`, to call it; the list is what
+ * exports the other two.
+ */
+export class GatewayHost extends Cloudflare.Worker<GatewayHost>()("GatewayHost", {
+  entrypoints: [Gateway, Echo, Admin],
+}) {}
+
+/** The implementation of `Echo`. */
+export const EchoLive = Echo.make(
+  Effect.succeed({ echo: (text: string) => Effect.succeed(`echo:${text}`) }),
+);
 
 /** The implementation of `Gateway`, provided to the Worker that exports it. */
 export const GatewayLive = Gateway.make(
@@ -52,7 +60,6 @@ export default GatewayHost.make(
   { main: import.meta.url },
   Effect.gen(function* () {
     const gateway = yield* Gateway;
-    yield* Admin;
 
     return {
       fetch: Effect.gen(function* () {
@@ -68,5 +75,5 @@ export default GatewayHost.make(
         ),
       ),
     };
-  }).pipe(Effect.provide(GatewayLive)),
+  }).pipe(Effect.provide(Layer.mergeAll(GatewayLive, EchoLive))),
 );
