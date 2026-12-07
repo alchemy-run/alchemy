@@ -84,9 +84,18 @@ export const ensureStateKey = Effect.fn("AWS.state.ensureKey")(function* (alias:
     if (keyId === undefined) {
       return yield* new StateStoreError({ message: "KMS created a key without an id" });
     }
+    // Cleanup: a failure here must not hide the outcome it cleans up after,
+    // so it only says how to delete the key by hand.
     const dropKey = kms
       .scheduleKeyDeletion({ KeyId: keyId, PendingWindowInDays: DELETION_WINDOW_DAYS })
-      .pipe(Effect.ignore);
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `AWS state store: could not delete unused KMS key ${keyId} (${error._tag}). ` +
+              `Delete it with 'aws kms schedule-key-deletion --key-id ${keyId}'.`,
+          ),
+        ),
+      );
     const won = yield* kms.createAlias({ AliasName: alias, TargetKeyId: keyId }).pipe(
       // KMS can answer a key it just created as missing for a moment.
       Effect.retry({
