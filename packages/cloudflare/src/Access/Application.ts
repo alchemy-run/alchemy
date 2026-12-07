@@ -477,8 +477,18 @@ export type ApplicationLookup =
  * ```
  *
  * ### MCP server portals
- * **Example:** Gate an MCP portal and the servers it routes to
+ * Gate an MCP server portal with a `mcp_portal` app, and each server behind
+ * it with a `mcp` app. Adding a server to the portal itself is configured
+ * outside Alchemy.
+ *
+ * **Example:** Gate an MCP portal and a server behind it
  * ```typescript
+ * const allowTeam = yield* Cloudflare.Access.Policy("AllowTeam", {
+ *   name: "Allow example.com",
+ *   decision: "allow",
+ *   include: [{ emailDomain: { domain: "example.com" } }],
+ * });
+ *
  * const portal = yield* Cloudflare.Access.McpPortal("Portal", {
  *   portalId: "team",
  *   hostname: "mcp.example.com",
