@@ -1287,19 +1287,34 @@ const build = <A, E, R>(
       caughtUp.set(stream.streamName, caughtUpOf(stream));
     }
 
-    const implemented = new Map<string, Implemented.Site>();
-    for (const [kind, names] of [
-      ["Policy", definitions.policies.map((policy) => policy.policyName)],
-      ["Projection", definitions.projections.map((projection) => projection.projectionName)],
-      ["Saga", sagas.map((saga) => saga.sagaName)],
-    ] as const)
-      for (const name of names) {
-        const site = Implemented.find(implementations as Context.Context<never>, kind, name);
-        if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+    // Resolve implementation source sites lazily: only `Verify` / `Explore` read them.
+    let cachedImplemented: Map<string, Implemented.Site> | undefined;
+    const getImplemented = (): Implemented.Sites => {
+      if (cachedImplemented !== undefined) return cachedImplemented;
+      cachedImplemented = new Map<string, Implemented.Site>();
+      const ctx = implementations as Context.Context<never>;
+      for (let i = 0; i < definitions.policies.length; i++) {
+        const name = definitions.policies[i]!.policyName;
+        const site = Implemented.find(ctx, "Policy", name);
+        if (site !== undefined) cachedImplemented.set(Implemented.idOf("Policy", name), site);
       }
+      for (let i = 0; i < definitions.projections.length; i++) {
+        const name = definitions.projections[i]!.projectionName;
+        const site = Implemented.find(ctx, "Projection", name);
+        if (site !== undefined) cachedImplemented.set(Implemented.idOf("Projection", name), site);
+      }
+      for (let i = 0; i < sagas.length; i++) {
+        const name = sagas[i]!.sagaName;
+        const site = Implemented.find(ctx, "Saga", name);
+        if (site !== undefined) cachedImplemented.set(Implemented.idOf("Saga", name), site);
+      }
+      return cachedImplemented;
+    };
 
     const internals: Internals["Service"] = {
-      implemented,
+      get implemented() {
+        return getImplemented();
+      },
       kernel,
       aggregates: aggregateStores,
       views: viewStores,

@@ -48,6 +48,23 @@ export const siteOf = (stack: string | undefined): Site | undefined => {
 
 const keyOf = (kind: Kind, name: string) => `alchemy/Domain/ImplementedAt/${kind}/${name}`;
 
+interface LazySite {
+  readonly error: Error;
+  resolved: boolean;
+  site: Site | undefined;
+}
+
+const serviceKeys = new Map<string, Context.Service<LazySite, LazySite>>();
+const serviceKeyOf = (kind: Kind, name: string) => {
+  const key = keyOf(kind, name);
+  let found = serviceKeys.get(key);
+  if (found === undefined) {
+    found = Context.Service<LazySite, LazySite>(key);
+    serviceKeys.set(key, found);
+  }
+  return found;
+};
+
 /**
  * `layer`, also carrying where it was written. Call it from `toLayer` itself,
  * so the stack still holds the caller.
@@ -59,13 +76,15 @@ export const at = <A, E, R>(
 ): Layer.Layer<A, E, R> => {
   // Folded to `true` in every bundle, which drops the rest of this file from it.
   if (globalThis.__ALCHEMY_RUNTIME__) return layer;
-  const site = siteOf(new Error("toLayer").stack);
-  if (site === undefined) return layer;
+  // Defer `.stack` formatting and regex parsing until `find` reads the site:
+  // `new Error()` captures raw frames cheaply without invoking prepareStackTrace.
+  const entry: LazySite = { error: new Error("toLayer"), resolved: false, site: undefined };
   // A key per implementation, beside the implementation's own: merging two
   // Layers for one policy keeps the site of the one that wins.
-  // oxlint-disable-next-line effecttsgo/service-not-as-class -- one key per implementation, named at run time
-  const Key = Context.Service<Site, Site>(keyOf(kind, name));
-  return Layer.merge(layer, Layer.succeed(Key, site)) as Layer.Layer<A, E, R>;
+  const Key = serviceKeyOf(kind, name);
+  return Layer.flatMap(layer, (context) =>
+    Layer.succeedContext(Context.add(context, Key, entry)),
+  ) as Layer.Layer<A, E, R>;
 };
 
 /** Where the implementation of `name` in a built Layer was written. */
@@ -73,10 +92,17 @@ export const find = (
   implementations: Context.Context<never>,
   kind: Kind,
   name: string,
-): Site | undefined =>
-  (implementations as Context.Context<unknown>).mapUnsafe.get(keyOf(kind, name)) as
-    | Site
+): Site | undefined => {
+  const entry = (implementations as Context.Context<unknown>).mapUnsafe.get(keyOf(kind, name)) as
+    | LazySite
     | undefined;
+  if (entry === undefined) return undefined;
+  if (!entry.resolved) {
+    entry.site = siteOf(entry.error.stack);
+    entry.resolved = true;
+  }
+  return entry.site;
+};
 
 /** The implementations a model's Layer holds, as `Kind:name`, with where each was written. */
 export type Sites = ReadonlyMap<string, Site>;
