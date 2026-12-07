@@ -3175,6 +3175,9 @@ const projectionObject = Effect.fn(function* (
   });
   const size = kit.options.batch?.size ?? 1;
   const waitMillis = kit.options.batch?.waitMillis ?? 0;
+  // A pass takes up to this many inputs at once: the handler still gets them
+  // `size` at a time, while what a pass records is written once.
+  const take = Math.max(size, CALL_ROWS);
   const lease = yield* drainLease(state, "drain-lease");
   const acquire = lease.acquire;
   // Re-run the drain later: when a short batch has waited long enough, or after a failure.
@@ -3209,7 +3212,7 @@ const projectionObject = Effect.fn(function* (
           const rows = yield* state.storage.list<Accepted>({
             prefix: "in:",
             start: `in:${pad(meta.processed + 1)}`,
-            limit: size,
+            limit: take,
           });
           const run = [...rows.values()];
           if (run.length === 0) return;

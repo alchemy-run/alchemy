@@ -1178,6 +1178,8 @@ const build = <A, E, R>(
         streamStores.get(stream.streamName)!,
       );
       const generation = kernel.generationOf("projection", projection.projectionName);
+      // The handler gets `size` inputs at a time, however many a platform hands a run.
+      const size = Projection.batchMillis(implementation.options)?.size ?? 1;
       projectionStores.set(
         projection.projectionName,
         yield* platform.projection(projection, {
@@ -1195,10 +1197,12 @@ const build = <A, E, R>(
               for (const run of projectionRuns(batch)) {
                 if (run.kind === "apply") {
                   const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
-                  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                  yield* (implementation.handle(inputs) as Effect.Effect<void>).pipe(
-                    Effect.provideService(HeldAppends, appends.service),
-                  );
+                  for (let at = 0; at < inputs.length; at += size) {
+                    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
+                    yield* (
+                      implementation.handle(inputs.slice(at, at + size)) as Effect.Effect<void>
+                    ).pipe(Effect.provideService(HeldAppends, appends.service));
+                  }
                   continue;
                 }
                 const rewrite = implementation.rewrite;
