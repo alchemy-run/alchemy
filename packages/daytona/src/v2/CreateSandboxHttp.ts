@@ -463,23 +463,26 @@ export const CreateSandboxHttp = Layer.effect(
         budget: Duration.Input,
         seen: (status: string) => Effect.Effect<void>,
       ) {
-        const settled =
+        // Long-poll to the next settled state: `wait` returns at `running` or at any
+        // terminal state (`stopped`, `paused`), and another caller may have woken it.
+        const settledSandbox =
           status === "stopping" || status === "pausing"
-            ? (yield* authorize(
+            ? yield* authorize(
                 waitForStatus({
                   kind: "sandbox",
                   id,
                   observe: sandboxes
-                    .getSandbox({ sandbox_id: id, timeout_ms: 30_000 })
+                    .getSandbox({ sandbox_id: id, wait: "running", timeout_ms: 30_000 })
                     .pipe(Effect.tap((s) => seen(s.status))),
-                  // Another caller may have woken it already.
                   want: ["stopped", "paused", "running"],
                   fail: ["failed", "lost", "deleted"],
                   reason: (s) => s.error,
                   budget,
                 }),
-              )).status
-            : status;
+              )
+            : undefined;
+        if (settledSandbox?.status === "running") return wrapSandbox(settledSandbox);
+        const settled = settledSandbox?.status ?? status;
         // A concurrent caller's start or resume wins with 409; then just wait for it.
         if (settled === "stopped") {
           yield* authorize(sandboxes.startSandbox({ sandbox_id: id })).pipe(
@@ -533,6 +536,9 @@ export const CreateSandboxHttp = Layer.effect(
                   .getSandbox({ sandbox_id: listed.id })
                   .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
               );
+              if (existing !== undefined && existing.status === "running") {
+                return wrapSandbox(existing);
+              }
               if (existing !== undefined && !isDead(existing.status)) {
                 return yield* ensureRunning(existing.id, existing.status, input?.createTimeout);
               }
@@ -552,7 +558,14 @@ export const CreateSandboxHttp = Layer.effect(
             return yield* ensureRunning(op.id, op.status, input?.createTimeout);
           }),
         waitUntilRunning: (sandboxId) =>
-          fetchRawAndCheckSandbox(sandboxId).pipe(Effect.andThen(waitAndWrap(sandboxId))),
+          Effect.gen(function* () {
+            // A prefix-scoped binding checks the sandbox first; that read can answer at once.
+            if (prefix !== undefined) {
+              const found = yield* fetchRawAndCheckSandbox(sandboxId);
+              if (found?.status === "running") return wrapSandbox(found);
+            }
+            return yield* waitAndWrap(sandboxId);
+          }),
         createMacos: (input) =>
           Effect.gen(function* () {
             const name = yield* enforceCreateName(input.name);

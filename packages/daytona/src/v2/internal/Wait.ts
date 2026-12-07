@@ -60,7 +60,7 @@ export const waitForStatus = <A extends { readonly status?: string | undefined }
     }),
     Effect.repeat({
       schedule: Schedule.min([
-        Schedule.exponential("500 millis", 1.5),
+        Schedule.exponential("100 millis", 1.5),
         Schedule.spaced("5 seconds"),
       ]).pipe(Schedule.upTo({ duration: budget })),
       until: (a) => a.status !== undefined && options.want.includes(a.status),

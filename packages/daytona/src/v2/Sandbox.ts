@@ -768,7 +768,8 @@ const syncRunState = Effect.fn(function* (current: SandboxInfo, want: SandboxRun
     const settled = yield* waitForStatus({
       kind: "sandbox",
       id,
-      observe: sandboxes.getSandbox({ sandbox_id: id, timeout_ms: 30_000 }),
+      // `wait` long-polls until `running` or a terminal state (`stopped`, `paused`).
+      observe: sandboxes.getSandbox({ sandbox_id: id, wait: "running", timeout_ms: 30_000 }),
       want: ["running", "stopped", "paused"],
       fail: ["failed", "lost", "deleted"],
       reason: (s) => s.error,
