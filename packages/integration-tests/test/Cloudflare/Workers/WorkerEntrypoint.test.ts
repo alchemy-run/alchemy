@@ -283,6 +283,17 @@ describe(
     }
 
     test(
+      "the host Worker calls its own entrypoint with typed props",
+      Effect.gen(function* () {
+        const { hostUrl } = yield* taggedStack;
+        const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+        const res = yield* client.get(`${hostUrl}/self-scoped?tenant=acme`).pipe(coldStartRetry);
+        expect(yield* res.text).toBe("via-self:acme");
+      }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+
+    test(
       "the host Worker calls its own entrypoint through the yielded client",
       Effect.gen(function* () {
         const { hostUrl } = yield* taggedStack;

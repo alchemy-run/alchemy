@@ -231,6 +231,8 @@ test.provider(
       );
       expect(yield* getTextReady(`${deployed.url}/whoami`)).toBe("Admin");
       expect(yield* getTextReady(`${deployed.url}/echo?text=hi`)).toBe("echo:hi");
+      // Declared props, delivered by the binding and decoded by `Scoped.props`.
+      expect(yield* getTextReady(`${deployed.url}/scoped`)).toBe("caller");
 
       yield* stack.destroy();
     }).pipe(logLevel),

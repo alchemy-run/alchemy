@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { Echo, Gateway } from "./gateway.ts";
+import { Echo, Gateway, Scoped } from "./gateway.ts";
 import { Admin, GatewayHost } from "./host.ts";
 
 /**
@@ -14,6 +14,7 @@ import { Admin, GatewayHost } from "./host.ts";
  * GET /count           →  `Gateway.count()`, which calls a Durable Object
  * GET /whoami          →  `Admin.whoami()`
  * GET /echo?text=foo   →  `Echo.echo(text)`
+ * GET /scoped          →  `Scoped.tenant()`, the tenant this binding's props carry
  */
 export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
   "GatewayCaller",
@@ -22,6 +23,7 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
     const gateway = yield* Gateway.from(GatewayHost, { props: { tenant: "caller" } });
     const admin = yield* Admin.from(GatewayHost);
     const echo = yield* Echo.from(GatewayHost);
+    const scoped = yield* Scoped.from(GatewayHost, { props: { tenant: "caller" } });
 
     return {
       fetch: Effect.gen(function* () {
@@ -40,6 +42,9 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
         }
         if (url.pathname === "/whoami") {
           return HttpServerResponse.text(yield* admin.whoami());
+        }
+        if (url.pathname === "/scoped") {
+          return HttpServerResponse.text(yield* scoped.tenant());
         }
         if (url.pathname === "/echo") {
           return HttpServerResponse.text(yield* echo.echo(url.searchParams.get("text") ?? ""));

@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 /**
  * A named entrypoint declared without its implementation. The host Worker
@@ -23,3 +24,14 @@ export class Echo extends Cloudflare.WorkerEntrypoint<
   Echo,
   { echo: (text: string) => Effect.Effect<string> }
 >()("Echo") {}
+
+/**
+ * An entrypoint that declares its props: callers must pass a `tenant`, and
+ * `Scoped.props` reads it back typed.
+ */
+export class Scoped extends Cloudflare.WorkerEntrypoint<
+  Scoped,
+  { tenant: () => Effect.Effect<string> }
+>()("Scoped", {
+  props: Schema.Struct({ tenant: Schema.String }),
+}) {}
