@@ -209,7 +209,15 @@ export default class LifecycleHost extends DaytonaV2.Sandbox<LifecycleHost>()(
         const [, action, name] = new URL(request.url, "http://host").pathname.split("/");
         const scenario = name === undefined ? undefined : scenarios[name];
         if (action === "start" && scenario !== undefined) {
-          yield* Ref.update(jobs, (m) => new Map(m).set(name!, { done: false }));
+          // A start while the scenario still runs (a retried test) is refused, and
+          // the caller polls the running one instead of racing a second.
+          const started = yield* Ref.modify(jobs, (m) => {
+            const current = m.get(name!);
+            return current !== undefined && !current.done
+              ? ([false, m] as const)
+              : ([true, new Map(m).set(name!, { done: false })] as const);
+          });
+          if (!started) return HttpServerResponse.text("running", { status: 409 });
           yield* scenario.pipe(
             Effect.scoped,
             Effect.exit,

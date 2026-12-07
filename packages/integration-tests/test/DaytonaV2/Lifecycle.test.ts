@@ -13,17 +13,25 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 
 /**
  * Run one host scenario: start it once, then poll for its result. A scenario
- * creates and deletes sandboxes, so it is never retried; only the wait for a
- * fresh preview URL to serve is.
+ * creates and deletes sandboxes, so neither its start nor its test is retried
+ * (`retry: 0`); only the wait for a fresh preview URL to serve is. The host
+ * also refuses a second start while a run is going.
  */
 const runScenario = (base: string, name: string) =>
   Effect.gen(function* () {
-    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+    const raw = yield* HttpClient.HttpClient;
+    const client = HttpClient.filterStatusOk(raw);
     const at = (path: string) => new URL(path, base).toString();
     yield* client
       .get(base)
       .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
-    yield* client.get(at(`/start/${name}`));
+    // 202 starts the scenario; 409 means it is already running, so poll that one.
+    const start = yield* raw.get(at(`/start/${name}`));
+    if (start.status !== 202 && start.status !== 409) {
+      return yield* Effect.die(
+        new Error(`starting ${name} answered ${start.status}: ${yield* start.text}`),
+      );
+    }
     const job = (yield* client.get(at(`/result/${name}`)).pipe(
       Effect.flatMap((r) => r.json),
       Effect.repeat({
@@ -65,7 +73,7 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
       });
       yield* Effect.logInfo(`getOrCreate start after stop: ${result.startMs} ms`);
     }),
-    { timeout: 300_000 },
+    { timeout: 300_000, retry: 0 },
   );
 
   test(
@@ -75,7 +83,7 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
       const result = yield* runScenario(url, "entrypoint");
       expect(result).toMatchObject({ before: 1, after: 2, ready: true });
     }),
-    { timeout: 300_000 },
+    { timeout: 300_000, retry: 0 },
   );
 
   test(
@@ -88,7 +96,7 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
         otherHostBlocked: true,
       });
     }),
-    { timeout: 300_000 },
+    { timeout: 300_000, retry: 0 },
   );
 
   test.skipIf(!!process.env.FAST)(
@@ -101,6 +109,6 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
       expect(timings.resumeMs).toBeTypeOf("number");
       yield* Effect.logInfo(`start times (ms): ${JSON.stringify(timings)}`);
     }),
-    { timeout: 300_000 },
+    { timeout: 300_000, retry: 0 },
   );
 });

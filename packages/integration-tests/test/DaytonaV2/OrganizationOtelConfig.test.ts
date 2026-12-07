@@ -46,6 +46,7 @@ test.provider.skipIf(customOtel)(
         .deploy(otel("https://otel.example.com/v1/traces"))
         .pipe(Effect.flip);
       expect(refused).toBeInstanceOf(organizations.EntitlementRequired);
+      expect(refused).toMatchObject({ entitlement: "custom_otel_config" });
       yield* stack.destroy();
     }),
   { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },

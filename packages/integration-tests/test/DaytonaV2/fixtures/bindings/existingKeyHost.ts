@@ -10,8 +10,9 @@ import * as Schedule from "effect/Schedule";
 import { fxName, NodeImage } from "./resources.ts";
 
 /**
- * A deployed host whose `CreateSandbox` uses the deploy's own API key instead
- * of minting one, so it deploys without a user session.
+ * A deployed host whose `CreateSandbox` uses an existing API key, read from
+ * `DAYTONA_V2_API_KEY`, instead of minting one, so the binding needs no user
+ * session at deploy.
  */
 export default class ExistingKeyHost extends DaytonaV2.Sandbox<ExistingKeyHost>()(
   "ExistingKeyHost",

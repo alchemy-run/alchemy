@@ -1,12 +1,22 @@
 import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as Gateway from "alchemy/Gateway";
 import { Stage } from "alchemy/Stage";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import { fxName, fxSecretName, NodeImage, Target } from "./resources.ts";
+
+interface Job {
+  readonly done: boolean;
+  readonly value?: unknown;
+  readonly error?: string;
+}
 
 /**
  * A deployed host exercising the runtime bindings over their HTTP
@@ -25,6 +35,32 @@ export default class BindingsHost extends DaytonaV2.Sandbox<BindingsHost>()(
     const snapshots = yield* DaytonaV2.CreateSnapshot({ prefix: "alchemy-fx-" });
     const usage = yield* DaytonaV2.ReadUsage();
     const org = yield* DaytonaV2.ReadOrganization();
+    // A one-step Dockerfile, so the image has a build to list. The image is
+    // deleted when the scenario ends, pass or fail.
+    const imageScenario = Effect.gen(function* () {
+      const name = fxName(stage, "image");
+      const image = yield* images.create({
+        name,
+        dockerfile: "FROM alpine:3.20\nRUN echo built > /built.txt\n",
+      });
+      const observed = yield* Effect.gen(function* () {
+        const builds = yield* images.builds(image.imageId);
+        // `list` reads the search index, which can lag a fresh image.
+        const listed = yield* images.list({ name }).pipe(
+          Effect.map((all) => all.some((img) => img.imageId === image.imageId)),
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (found) => found,
+            times: 15,
+          }),
+        );
+        return { builds: builds.map((b) => b.status), listed };
+      }).pipe(Effect.ensuring(images.delete(image.imageId).pipe(Effect.ignore)));
+      const after = yield* images.get(image.imageId);
+      return { name: image.name, ...observed, gone: after === undefined };
+    });
+    const imageJob = yield* Ref.make<Job | undefined>(undefined);
+
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -33,11 +69,21 @@ export default class BindingsHost extends DaytonaV2.Sandbox<BindingsHost>()(
           const name = fxSecretName(stage);
           yield* secrets.set({ name, value: Redacted.make("v1"), allowedDomains: ["example.com"] });
           const stored = yield* secrets.get(name);
-          yield* secrets.delete(name);
+          // `list` is backed by search, which lags a change by a few seconds.
+          const listed = yield* secrets.list().pipe(
+            Effect.map((all) => all.some((s) => s.name === name)),
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (found) => found,
+              times: 15,
+            }),
+            Effect.ensuring(secrets.delete(name).pipe(Effect.ignore)),
+          );
           const after = yield* secrets.get(name);
           return yield* HttpServerResponse.json({
             stored: stored?.name,
             domains: stored?.allowedDomains,
+            listed,
             gone: after === undefined,
           });
         }
@@ -51,14 +97,30 @@ export default class BindingsHost extends DaytonaV2.Sandbox<BindingsHost>()(
           const result = yield* target.exec("echo connected");
           return yield* HttpServerResponse.json({ stdout: result.stdout.trim() });
         }
-        if (url.pathname === "/image") {
-          const image = yield* images.create({
-            name: fxName(stage, "image"),
-            image: "alpine:3.20",
-          });
-          yield* images.delete(image.imageId);
-          const after = yield* images.get(image.imageId);
-          return yield* HttpServerResponse.json({ name: image.name, gone: after === undefined });
+        // The image build can outlast one request through the preview proxy, so it
+        // runs in the background: `/start/image` begins it, `/result/image` reports it.
+        if (url.pathname === "/start/image") {
+          // A second start while the build runs (a retried test) polls the running one.
+          const started = yield* Ref.modify(imageJob, (job): readonly [boolean, Job | undefined] =>
+            job !== undefined && !job.done ? [false, job] : [true, { done: false }],
+          );
+          if (!started) return HttpServerResponse.text("running", { status: 409 });
+          yield* imageScenario.pipe(
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              Ref.set(
+                imageJob,
+                Exit.isSuccess(exit)
+                  ? { done: true, value: exit.value }
+                  : { done: true, error: Cause.pretty(exit.cause) },
+              ),
+            ),
+            Effect.forkDetach,
+          );
+          return HttpServerResponse.text("started", { status: 202 });
+        }
+        if (url.pathname === "/result/image") {
+          return yield* HttpServerResponse.json((yield* Ref.get(imageJob)) ?? { done: false });
         }
         if (url.pathname === "/snapshot") {
           const sandboxId = yield* target.sandboxId;

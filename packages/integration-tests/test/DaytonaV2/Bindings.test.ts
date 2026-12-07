@@ -3,9 +3,11 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as apiKeys from "@distilled.cloud/daytona/v2/api_keys";
 import * as State from "alchemy/State";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import ExistingKeyHost from "./fixtures/bindings/existingKeyHost.ts";
@@ -15,14 +17,53 @@ import { fxName, fxSecretName, Target } from "./fixtures/bindings/resources.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 
+/** Wait for a fresh preview URL to serve its index route; only this wait is retried. */
+const waitServing = (url: string) =>
+  Effect.gen(function* () {
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+    yield* client
+      .get(url)
+      .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }));
+  });
+
+/**
+ * GET a behavior route once. Routes create and delete deterministically named
+ * objects, so they are never retried.
+ */
 const getJson = (url: string) =>
   Effect.gen(function* () {
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-    return (yield* client.get(url).pipe(
-      Effect.flatMap((r) => r.json),
-      // A fresh preview URL can take a few seconds to start serving.
-      Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }),
-    )) as Record<string, unknown>;
+    return (yield* client.get(url).pipe(Effect.flatMap((r) => r.json))) as Record<string, unknown>;
+  });
+
+/**
+ * Run a host job: start it once (a 409 means a previous attempt's run is still
+ * going, which is then polled instead of starting a second), then poll its result.
+ */
+const runJob = (base: string, name: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const at = (path: string) => new URL(path, base).toString();
+    const start = yield* client.get(at(`/start/${name}`));
+    if (start.status !== 202 && start.status !== 409) {
+      return yield* Effect.die(
+        new Error(`starting ${name} answered ${start.status}: ${yield* start.text}`),
+      );
+    }
+    const job = (yield* HttpClient.filterStatusOk(client)
+      .get(at(`/result/${name}`))
+      .pipe(
+        Effect.flatMap((r) => r.json),
+        Effect.repeat({
+          schedule: Schedule.spaced("3 seconds"),
+          until: (r) => (r as { done?: boolean }).done === true,
+          times: 50,
+        }),
+      )) as { done: boolean; value?: Record<string, unknown>; error?: string };
+    if (job.error !== undefined)
+      return yield* Effect.die(new Error(`${name} failed:\n${job.error}`));
+    if (!job.done) return yield* Effect.die(new Error(`${name} didn't finish in time`));
+    return job.value ?? {};
   });
 
 interface KeyRow {
@@ -54,9 +95,11 @@ const stateKeys = (stack: {
     return keys.sort((a, b) => a.keyId.localeCompare(b.keyId));
   }).pipe(Effect.provide(stack.state));
 
+const cpAuth = DaytonaV2.withControlPlaneAuth("DaytonaV2.Bindings.test");
+
 /** Live (unrevoked) keys in `projectId` with one of `names`, read out of band. */
 const liveKeys = (projectId: string, names: ReadonlyArray<string>) =>
-  DaytonaV2.withControlPlaneAuth("DaytonaV2.Bindings.test")(
+  cpAuth(
     apiKeys.listProjectApiKeys.items({ project_id: projectId }).pipe(
       Stream.filter((k) => names.includes(k.name) && !k.revoked_at),
       Stream.runCollect,
@@ -81,10 +124,12 @@ test.provider(
         }),
       );
       expect(host.url).toBeTypeOf("string");
+      yield* waitServing(host.url!);
 
       expect(yield* getJson(`${host.url}/secret`)).toEqual({
         stored: fxSecretName(stage),
         domains: ["example.com"],
+        listed: true,
         gone: true,
       });
       expect(yield* getJson(`${host.url}/sandbox`)).toEqual({
@@ -92,8 +137,10 @@ test.provider(
         stdout: "created",
       });
       expect(yield* getJson(`${host.url}/connect`)).toEqual({ stdout: "connected" });
-      expect(yield* getJson(`${host.url}/image`)).toEqual({
+      expect(yield* runJob(host.url!, "image")).toEqual({
         name: fxName(stage, "image"),
+        builds: ["succeeded"],
+        listed: true,
         gone: true,
       });
       expect(yield* getJson(`${host.url}/snapshot`)).toEqual({
@@ -108,35 +155,86 @@ test.provider(
 
       yield* stack.destroy();
     }),
-  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+  { tags: ["provider:daytona-v2", "live"], timeout: 240_000 },
 );
 
-// With an existing key nothing is minted, so an API key deploys it.
-test.provider.skipIf(!process.env.DAYTONA_V2_API_KEY)(
-  "CreateSandbox with an existing apiKey deploys and runs without a user session, and can return before the sandbox runs",
+// The project permissions CreateSandbox's own key would hold.
+const existingKeyPermissions = [
+  "read:sandboxes",
+  "write:sandboxes",
+  "delete:sandboxes",
+  "read:secrets",
+];
+
+/** A project key minted out of band for the test, revoked when its scope closes. */
+const mintExistingKey = (projectId: string, name: string) =>
+  Effect.acquireRelease(
+    cpAuth(
+      apiKeys.createProjectApiKey({
+        project_id: projectId,
+        name,
+        project_permissions: existingKeyPermissions,
+        sync_to_v0: false,
+      }),
+    ),
+    (key) =>
+      cpAuth(apiKeys.revokeProjectApiKey({ project_id: projectId, key_id: key.id })).pipe(
+        Effect.ignore,
+      ),
+  );
+
+// With an existing key the binding mints nothing, so it needs no user session
+// at deploy. The test mints the key out of band and hands it to the host's
+// init as DAYTONA_V2_API_KEY, which the host reads with Config.Redacted.
+test.provider(
+  "CreateSandbox with an existing apiKey mints no key and runs with the given one, and can return before the sandbox runs",
   (stack) =>
     Effect.gen(function* () {
       const stage = stack.stage;
       yield* stack.destroy();
 
-      const host = yield* stack.deploy(ExistingKeyHost);
-      expect(yield* getJson(`${host.url}/sandbox`)).toEqual({
-        name: fxName(stage, "existing-key"),
-        stdout: "created",
-      });
-      // `wait: false` returns the accepted create before the sandbox runs,
-      // still named, labeled and fetchable through the binding.
-      expect(yield* getJson(`${host.url}/accept`)).toEqual({
-        name: fxName(stage, "accepted"),
-        status: "pending",
-        listed: true,
-        owned: true,
-        handle: true,
-      });
+      // The testing profile is a signed-in user, whose session names the project.
+      const { projectId } = yield* yield* DaytonaV2.AuthContext;
+      if (projectId === undefined) return yield* Effect.die("the profile names no project");
+      const keyName = fxName(stage, "existing-api-key");
 
-      yield* stack.destroy();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const key = yield* mintExistingKey(projectId, keyName);
+          const token = Redacted.isRedacted(key.token) ? Redacted.value(key.token) : key.token;
+          const host = yield* stack.deploy(ExistingKeyHost).pipe(
+            Effect.provide(
+              ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ DAYTONA_V2_API_KEY: token }), {
+                asPrimary: true,
+              }),
+            ),
+          );
+          // The binding used the given key, so the deploy minted none.
+          expect(yield* stateKeys(stack)).toEqual([]);
+          expect(yield* liveKeys(projectId, [keyName])).toEqual([key.id]);
+          yield* waitServing(host.url!);
+
+          expect(yield* getJson(`${host.url}/sandbox`)).toEqual({
+            name: fxName(stage, "existing-key"),
+            stdout: "created",
+          });
+          // `wait: false` returns the accepted create before the sandbox runs,
+          // still named, labeled and fetchable through the binding.
+          expect(yield* getJson(`${host.url}/accept`)).toEqual({
+            name: fxName(stage, "accepted"),
+            status: "pending",
+            listed: true,
+            owned: true,
+            handle: true,
+          });
+
+          yield* stack.destroy();
+        }),
+      );
+      // Closing the scope revoked the key.
+      expect(yield* liveKeys(projectId, [keyName])).toEqual([]);
     }),
-  { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
+  { tags: ["provider:daytona-v2", "live"], timeout: 180_000 },
 );
 
 // Redeploying the host keeps each binding's key: same key ids, no second key
@@ -156,6 +254,7 @@ test.provider(
         );
       const exercise = (url: string, version: string) =>
         Effect.gen(function* () {
+          yield* waitServing(url);
           expect(yield* getJson(`${url}/version`)).toEqual({ version });
           expect(yield* getJson(`${url}/connect`)).toEqual({ stdout: "connected" });
           expect(yield* getJson(`${url}/secret`)).toEqual({ stored: true });
