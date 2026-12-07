@@ -463,11 +463,11 @@ export const make = (
 
   const enqueue = (
     deliveries: ReadonlyArray<Delivery>,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) =>
     enqueueWork(
       deliveries.map((delivery) => ({
-        run: deliver(delivery),
+        run: deliver([delivery]),
         label: `${delivery.target.kind} ${delivery.target.name} ← ${delivery.tag} (${delivery.source}#${delivery.seq})`,
         // Only policies write; views and projections keep their queue order.
         lane:

@@ -31,16 +31,19 @@ import {
   WorkLeases,
 } from "alchemy/Workers/ObjectHost";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -620,8 +623,14 @@ const drainLease = Effect.fn(function* (state: ObjectStateShape, lease: string) 
   } satisfies WorkLease;
 });
 
-/** Rows a drain has processed before it deletes them, in one write. */
-const DRAINED_BATCH = 16;
+/** The most rows one call of a drain hands on, and deletes in one write. */
+const CALL_ROWS = 128;
+
+/**
+ * The calls a drain has in flight at once, one per lane: a Worker
+ * invocation runs at most 6 outgoing calls at a time.
+ */
+const LANES = 6;
 
 /**
  * How long one run of a drain's callback works before it hands the rest on to
@@ -635,8 +644,13 @@ const PASS_MS = 5_000;
  * in the same transaction as the state change that produced them, and
  * processed by a durable callback scheduled in that transaction, which
  * survives the instance dying. One drain runs at a time (a storage lease),
- * rows are processed in order, and a row is deleted only after its work
- * succeeds.
+ * and a row is deleted only after its work succeeds.
+ *
+ * Each row belongs to a lane (`lane`; one lane when it is omitted). A lane
+ * has one call to `process` in flight at a time, given its rows in order,
+ * and its next call takes every row of the lane staged meanwhile (up to
+ * `batch`): a busy lane sends more per call instead of falling behind. Lanes
+ * run at once, so a slow target holds up only its own rows.
  *
  * A queue drains only from its callback, as an event of its own, never in
  * the background of the call that staged its rows. A host may drop
@@ -646,7 +660,19 @@ const PASS_MS = 5_000;
  * per hop until the host refuses the call (Cloudflare limits how deep a
  * chain of calls may go).
  */
-const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Effect.Effect<void>) {
+/** An outbox's lanes: one per target object, which takes its deliveries in order. */
+const DELIVERY_LANES = {
+  lane: (delivery: Delivery) => `${delivery.target.kind}\0${delivery.target.name}\0${delivery.key}`,
+  batch: CALL_ROWS,
+};
+
+const queue = Effect.fn(function* <Row>(
+  name: string,
+  process: (rows: ReadonlyArray<Row>) => Effect.Effect<void>,
+  options?: { readonly lane: (row: Row) => string; readonly batch?: number },
+) {
+  const laneOf = options?.lane ?? (() => "");
+  const batch = Math.min(options?.batch ?? 1, CALL_ROWS);
   const state = yield* ObjectState;
   const prefix = `${name}:`;
   const lease = yield* drainLease(state, `${name}-lease`);
@@ -674,27 +700,59 @@ const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Eff
       return;
     }
     const started = yield* Clock.currentTimeMillis;
-    // Processed rows are deleted a batch at a time, and whenever the run
-    // stops: only an instance that dies in between processes a batch again.
-    let processed: Array<string> = [];
-    const settle = Effect.suspend(() => {
-      const keys = processed;
-      processed = [];
-      return keys.length === 0 ? Effect.void : Effect.asVoid(state.storage.delete(keys));
-    });
+    // Rows listed and not yet handed on, by lane, in order.
+    const waiting = new Map<string, Array<readonly [string, Row]>>();
+    const busy = new Set<string>();
+    const ended = yield* Queue.unbounded<void>();
+    let listedThrough: string | undefined;
+    let failure: Cause.Cause<never> | undefined;
+    /** Hand a lane's waiting rows on, and delete them once their work succeeds. */
+    const send = (lane: string) =>
+      Effect.suspend(() => {
+        const rows = waiting.get(lane)!.splice(0, batch);
+        busy.add(lane);
+        return process(rows.map(([, row]) => row)).pipe(
+          Effect.andThen(state.storage.delete(rows.map(([key]) => key))),
+          Effect.exit,
+          Effect.flatMap((exit) => {
+            busy.delete(lane);
+            if (Exit.isFailure(exit)) failure ??= exit.cause as Cause.Cause<never>;
+            return Queue.offer(ended, undefined);
+          }),
+          Effect.forkChild,
+        );
+      });
     const more = yield* Effect.gen(function* () {
       while (true) {
-        const rows = yield* state.storage.list<Row>({ prefix, limit: 128 });
-        if (rows.size === 0) return false;
-        for (const [key, row] of rows) {
-          if ((yield* Clock.currentTimeMillis) - started >= PASS_MS) return true;
-          yield* process(row);
-          processed.push(key);
-          if (processed.length >= DRAINED_BATCH) yield* settle;
+        const late = failure !== undefined || (yield* Clock.currentTimeMillis) - started >= PASS_MS;
+        if (!late) {
+          // What was staged since the last look joins its lane.
+          const page = yield* state.storage.list<Row>({
+            prefix,
+            limit: CALL_ROWS,
+            ...(listedThrough === undefined ? {} : { startAfter: listedThrough }),
+          });
+          for (const [key, row] of page) {
+            listedThrough = key;
+            const lane = laneOf(row);
+            const rows = waiting.get(lane);
+            if (rows === undefined) waiting.set(lane, [[key, row]]);
+            else rows.push([key, row]);
+          }
+          for (const [lane, rows] of waiting) {
+            if (busy.size >= LANES) break;
+            if (rows.length > 0 && !busy.has(lane)) yield* send(lane);
+          }
         }
-        yield* settle;
+        if (busy.size > 0) {
+          yield* Queue.take(ended);
+          continue;
+        }
+        // Nothing in flight: every lane is idle, so nothing is left listed.
+        return late;
       }
-    }).pipe(Effect.ensuring(Effect.andThen(settle, lease.release)));
+    }).pipe(Effect.ensuring(lease.release));
+    if (failure !== undefined) return yield* Effect.failCause(failure);
     // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
     if (more) {
       yield* callback
@@ -1351,7 +1409,7 @@ const aggregateObject = Effect.fn(function* (
   aging: Aging,
 ) {
   const state = withRows(yield* ObjectState, EVENT_ROWS);
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver);
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   /** Index a receipt, and delete a few receipts and cancelled names past their window. */
   const receiptKept = (key: string) =>
     Effect.andThen(aging.stamp("receipts", key), aging.prune(["receipts", "cancelled"]));
@@ -2467,7 +2525,7 @@ const viewObject = Effect.fn(function* (
 ) {
   const state = withRows(yield* ObjectState, ENTRY_ROWS);
   const expiry = yield* makeExpiry;
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver);
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   const stored = state.storage
     .get<StoredViewSnapshot>("snapshot")
     .pipe(Effect.map((s) => s ?? emptySnapshot));
@@ -2965,7 +3023,7 @@ interface ViewRevisions {
 
 const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Backfill.Network) {
   const state = yield* ObjectState;
-  const inbox = yield* queue<Delivery>("inbox", kit.run);
+  const inbox = yield* queue<Delivery>("inbox", ([delivery]) => kit.run(delivery));
   return {
     receive: (delivery: Delivery) =>
       reportDefects(

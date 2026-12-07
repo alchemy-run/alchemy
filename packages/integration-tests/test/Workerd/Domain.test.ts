@@ -68,7 +68,7 @@ describe.skipIf(!!process.env.FAST)(
       // https://github.com/cloudflare/workerd/issues/8275
       unsupported: ["backlog"],
     });
-    // No `latency` here: its steady load trips the same workerd error.
+    // No `latency` or `throughput` here: their steady load trips the same workerd error.
 
     // After the cases that read the model as deployed: it redeploys the Worker.
     rebuild({

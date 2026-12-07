@@ -557,8 +557,11 @@ export interface AggregateKit {
    * route them, without running `decide`: they reach policies like any other.
    */
   readonly record: (input: RecordInput) => Effect.Effect<SeedResult>;
-  /** Route a delivery produced by `handle` to its target's host. */
-  readonly deliver: (delivery: Delivery) => Effect.Effect<void>;
+  /**
+   * Route deliveries produced by `handle` to their targets' hosts, in order
+   * per target. The deliveries a batch holds for one view key reach it in one call.
+   */
+  readonly deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /** The views and projections that consume this aggregate, by `CatchUp.targetId`. */
   readonly targets: ReadonlyArray<string>;
   /** Whether each key of a consumer it feeds hears only from the instance with its own id. */
@@ -1263,8 +1266,8 @@ export interface ViewKit {
     root: string,
     changes: ReadonlyArray<Change<ViewEntry>>,
   ) => Effect.Effect<ReadonlyArray<Delivery>>;
-  /** Route a downstream delivery to its target's host. */
-  readonly deliver: (delivery: Delivery) => Effect.Effect<void>;
+  /** Route downstream deliveries to their targets' hosts, as {@link AggregateKit.deliver}. */
+  readonly deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /** The views and projections that consume this view, by `CatchUp.targetId`. */
   readonly targets: ReadonlyArray<string>;
   /** Whether each key of a consumer it feeds hears only from the instance with its own id. */

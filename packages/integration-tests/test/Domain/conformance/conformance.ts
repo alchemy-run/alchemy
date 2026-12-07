@@ -17,6 +17,7 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import { caseNames } from "../vault/cases.ts";
 import { ConformanceApi, RECEIPT_RETENTION, SECRET } from "./model.ts";
+import { delivery } from "./throughput.ts";
 
 type TestFn = (
   name: string,
@@ -42,6 +43,11 @@ export interface ConformanceOptions {
    * minutes of work with nothing else arriving.
    */
   readonly unsupported?: ReadonlyArray<"backlog">;
+  /**
+   * The fewest events a second an aggregate's imported history may reach its
+   * view at: below it, delivery has regressed (see `throughput.ts`).
+   */
+  readonly deliveryRate?: number;
 }
 
 const fresh = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}`;
@@ -149,6 +155,7 @@ export const conformance = ({
   kind,
   within = 30_000,
   unsupported = [],
+  deliveryRate = 50,
 }: ConformanceOptions) => {
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
@@ -311,6 +318,17 @@ export const conformance = ({
   );
 
   test(
+    "an aggregate's history reaches its views in batches, not an event at a time",
+    Effect.gen(function* () {
+      // Each event also reaches the counter's other views and projections.
+      const result = yield* delivery(yield* url, fresh("delivery"), 1, 500, within);
+      expect(result.delivered).toBe(500);
+      expect(result.eventsPerSecond).toBeGreaterThanOrEqual(deliveryRate);
+    }),
+    options,
+  );
+
+  test(
     "a live read's history arrives in pages, each with the cursor to resume from",
     Effect.gen(function* () {
       const id = fresh("pages");
@@ -318,14 +336,13 @@ export const conformance = ({
       const { version } = yield* call<{ readonly version: number }>(`/import/${id}?n=${EVENTS}`);
       expect(version).toBe(EVENTS);
       // The history is what the view has applied when the read opens; a view
-      // still applying the import sends the rest one push per event. A view
-      // on Cloudflare applies an imported event in a round trip, so its 250
-      // take over a minute.
-      yield* eventually<{ readonly increments: number }>(
+      // still applying the import sends the rest one push per event. The
+      // import reaches the view in batches, so it applies all of it promptly.
+      const total = yield* eventually<{ readonly increments: number }>(
         `/total/${id}`,
         (view) => view.increments === EVENTS,
-        150_000,
       );
+      expect(total.increments).toBe(EVENTS);
       const api = `${yield* url}/api`;
       const frames = yield* liveFrames(api, { tag: "CounterTotal.events", key: id }, EVENTS).pipe(
         Effect.timeout(within),
@@ -352,7 +369,7 @@ export const conformance = ({
       );
       expect(sent).toHaveLength(EVENTS - from);
     }),
-    { ...options, timeout: 240_000 },
+    options,
   );
 
   test(

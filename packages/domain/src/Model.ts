@@ -854,14 +854,30 @@ const build = <A, E, R>(
     const validators = new Map<string, Read.AnyValidate>();
     const validatorOf = (name: string) => validators.get(name);
 
-    const deliver = (delivery: Delivery): Effect.Effect<void> =>
+    // A view key is given its share of a batch in one call, in order; every
+    // other target is given its deliveries one at a time, in order.
+    const deliver = (deliveries: ReadonlyArray<Delivery>): Effect.Effect<void> =>
       Effect.suspend(() => {
-        const { kind, name } = delivery.target;
-        if (kind === "view") return viewStores.get(name)!.receive(delivery.key, [delivery]);
-        const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
-        return store
-          ? store.receive(delivery)
-          : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+        const runs = new Map<string, Array<Delivery>>();
+        for (const delivery of deliveries) {
+          const { kind, name } = delivery.target;
+          const run = kind === "view" ? `view\0${name}\0${delivery.key}` : `${kind}\0${name}`;
+          const held = runs.get(run);
+          if (held === undefined) runs.set(run, [delivery]);
+          else held.push(delivery);
+        }
+        return Effect.forEach(
+          runs.values(),
+          (run) => {
+            const { kind, name } = run[0].target;
+            if (kind === "view") return viewStores.get(name)!.receive(run[0].key, run);
+            const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
+            return store
+              ? Effect.forEach(run, (delivery) => store.receive(delivery), { discard: true })
+              : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+          },
+          { discard: true },
+        );
       });
 
     for (const aggregate of definitions.aggregates) {
