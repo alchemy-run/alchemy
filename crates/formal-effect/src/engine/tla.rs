@@ -1001,6 +1001,7 @@ impl Engine for Tla {
             rules,
             unread,
             left: model.left.clone(),
+            tried: serde_json::Value::Null,
         };
         // A view or a projection is built from what the aggregates record and changes none of
         // them, so the aggregates are written out without it: a rule that reads one is left

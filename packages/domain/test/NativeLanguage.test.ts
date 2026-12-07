@@ -3,6 +3,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Dials, DialsApi } from "./fixtures/Dial.model.ts";
 import {
   Blot,
   Draft,
@@ -16,6 +17,8 @@ import {
   Sheaf,
   Sheaves,
   SheavesApi,
+  Stubs,
+  StubsApi,
   WeighSheaf,
   WritePage,
 } from "./fixtures/Language.model.ts";
@@ -178,6 +181,33 @@ it.effect(
       // `note!.length` throws: no length of `undefined` is recorded, and the report says it threw.
       expect(report.unread).toHaveLength(1);
       expect(report.unread![0]).toContain(".length read of null, which throws");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "what a handler is given is what a real platform gives it, or it is not run",
+  () =>
+    Effect.gen(function* () {
+      // How many events an instance has recorded is part of what `decide` is given: a dial
+      // that sticks on its fourth turn does, though no turn changes its state.
+      for (const proofs of [true, false]) {
+        const report = yield* Native.check(Dials, {
+          source: new URL("./fixtures/Dial.model.ts", import.meta.url),
+          apis: [DialsApi],
+          proofs,
+        });
+        const rule = report.rules.find((one) => one.name === "NoDialSticks")!;
+        expect(rule.standing).toBe("broken");
+        expect(rule.trace).toHaveLength(4);
+      }
+      // The id a command was sent with is given on a real platform, and not here. Read as
+      // `undefined`, the stub would be stamped by nobody and its rule would stand.
+      const stubs = yield* Native.check(Stubs, { source, apis: [StubsApi], proofs: false });
+      expect(stubs.unread).toHaveLength(1);
+      expect(stubs.unread![0]).toContain(
+        ".commandId of what a handler is given, which the engine does not give one",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

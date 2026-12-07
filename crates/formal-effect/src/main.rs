@@ -52,6 +52,17 @@ fn main() {
         }
     }
     lap("values made");
+    // What a search sends, for whoever would send the same to the real model.
+    let tried = serde_json::json!({
+        "commands": request
+            .aggregates
+            .iter()
+            .flat_map(|aggregate| &aggregate.commands)
+            .filter(|command| command.caller)
+            .map(|command| serde_json::json!({ "name": command.name, "fields": command.fields }))
+            .collect::<Vec<_>>(),
+        "contexts": request.contexts,
+    });
     let mut model = match model::Model::load(&request) {
         Ok(model) => model,
         Err(error) => fail(&error),
@@ -172,6 +183,7 @@ fn main() {
             report.unread.retain(|note| !note.starts_with(&unran));
         }
     }
+    report.tried = tried;
     lap("done");
     println!("{}", serde_json::to_string(&report).unwrap());
 }

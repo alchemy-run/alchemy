@@ -55,6 +55,9 @@ pub struct Module {
     pub consts: Vec<(Sym, Expr)>,
     /// What each policy and saga is built with: the argument of `toLayer`.
     pub layers: FxHashMap<Sym, Expr>,
+    /// Some code of the model reads a `version`: how many events an instance has recorded
+    /// is then part of what a handler decides on, and is kept.
+    pub versioned: bool,
     pub unread: Vec<Unread>,
     /// The model's files, each by its name: a place in the code names one by where it is here.
     pub files: Vec<String>,
@@ -77,6 +80,7 @@ impl Module {
             }
         }
         self.unread.extend(other.unread);
+        self.versioned |= other.versioned;
     }
 }
 
@@ -93,6 +97,8 @@ struct Lowering<'a> {
     /// How many `?.` chains what is being lowered is inside: there, a part of nothing is
     /// nothing, where anywhere else JavaScript throws.
     chain: u32,
+    /// Whether a field named `version` was read anywhere.
+    versioned: bool,
 }
 
 fn kind_of(name: &str) -> Kind {
@@ -138,11 +144,13 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         source,
         unread: Vec::new(),
         chain: 0,
+        versioned: false,
     };
     let mut module = Module {
         classes: FxHashMap::default(),
         consts: Vec::new(),
         layers: FxHashMap::default(),
+        versioned: false,
         unread: Vec::new(),
         files: Vec::new(),
         imports: Vec::new(),
@@ -280,6 +288,7 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
             _ => {}
         }
     }
+    module.versioned = lowering.versioned;
     module.unread = lowering.unread;
     Ok(module)
 }
@@ -307,6 +316,7 @@ impl Lowering<'_> {
                 Json::String(text) => text.clone(),
                 other => other.to_string(),
             });
+        self.versioned |= text == "version";
         self.names.of(&text)
     }
 

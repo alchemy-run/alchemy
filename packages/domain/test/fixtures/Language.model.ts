@@ -322,3 +322,35 @@ export class SheavesApi extends Domain.Api("SheavesApi", {
   streams: [],
   queries: [],
 }) {}
+
+export class StubStamped extends Domain.Event("StubStamped", { by: Schema.String }) {}
+export class StampStub extends Domain.Command("StampStub", {
+  input: { stubId: Schema.String },
+  events: [StubStamped],
+}) {}
+
+/**
+ * Its handler reads the id its command was sent with, which a real platform hands it and the
+ * engine does not: read as `undefined`, the rule would hold where it does not.
+ */
+export class Stub extends Domain.Aggregate("Stub", {
+  id: Schema.String,
+  state: Schema.Struct({ by: Schema.String }),
+  initial: { by: "" },
+  commands: [StampStub],
+  keyOf: (cmd) => cmd.stubId,
+  decide: {
+    StampStub: (_, _cmd, { commandId }) => [new StubStamped({ by: commandId ?? "nobody" })],
+  },
+  evolve: { StubStamped: (_, event) => ({ by: event.by }) },
+  invariants: { IsStampedByNobody: (stub) => stub.by === "" || stub.by === "nobody" },
+}) {}
+
+export class Stubs extends Domain.Model("Stubs", { aggregates: [Stub] }) {}
+export class StubsApi extends Domain.Api("StubsApi", {
+  model: Stubs,
+  commands: ["StampStub"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}

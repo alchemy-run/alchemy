@@ -246,6 +246,17 @@ export interface Report {
   readonly unread?: ReadonlyArray<string>;
   /** What the options chose to leave out, such as what an operator runs. */
   readonly left?: ReadonlyArray<string>;
+  /**
+   * What a search sends: each command a caller can send, with the values tried
+   * for each field of its input, and who sends them.
+   */
+  readonly tried?: {
+    readonly commands: ReadonlyArray<{
+      readonly name: string;
+      readonly fields: Readonly<Record<string, ReadonlyArray<unknown>>>;
+    }>;
+    readonly contexts: Readonly<Record<string, ReadonlyArray<unknown>>>;
+  };
 }
 
 /** The engine could not be started, or could not read the model. */

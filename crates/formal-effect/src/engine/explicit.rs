@@ -22,6 +22,9 @@ struct Instance {
     id: Arc<str>,
     state: Value,
     events: Arc<Vec<Value>>,
+    /// How many events it has recorded, where some code of the model reads a `version`:
+    /// nothing otherwise, so that two models that differ only by it are one.
+    version: u32,
 }
 
 /// What something a reaction did came to: kept, so that the reaction run again gets the same.
@@ -105,9 +108,16 @@ fn no(what: impl Into<String>) -> Stop {
     })
 }
 
+/// Something the engine itself hands to the model's code: who an event is from, a model's
+/// instances, a step before and after. A real platform may give more of it than is here,
+/// so a field of it that is not here is not run, where a plain object would read it as
+/// `undefined`.
 fn object(mut fields: Vec<(Sym, Value)>) -> Value {
     fields.sort_by_key(|(name, _)| *name);
-    Value::Obj(Arc::new(Obj { class: None, fields }))
+    Value::Obj(Arc::new(Obj {
+        class: Some(crate::eval::given()),
+        fields,
+    }))
 }
 
 /// What a command is decided with: who sent it.
@@ -534,10 +544,43 @@ fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc
 
 /// `{ now }` and `{ at }`: the time a command is handled at. One, so that a model that reads it runs.
 fn clock(model: &Model, state: &State, key: &str) -> Value {
-    object(vec![(
-        model.program.names.met(key),
-        Value::Num(time(model, state)),
-    )])
+    given(
+        model,
+        vec![(model.program.names.met(key), Value::Num(time(model, state)))],
+    )
+}
+
+/// What the engine hands a handler beside the state and the command. It is not all a real
+/// platform gives one: a field of it that is not here is not run, where a plain object
+/// would read it as `undefined`.
+fn given(model: &Model, fields: Vec<(Sym, Value)>) -> Value {
+    Value::Obj(Arc::new(Obj {
+        class: Some(model.program.given),
+        fields,
+    }))
+}
+
+/// What `decide` is handed of the instance a command is for: the time, the instance's id,
+/// its stream, and how many events it has recorded where the model reads that.
+fn deciding(model: &Model, state: &State, aggregate: Sym, id: &Arc<str>) -> Value {
+    let names = &model.program.names;
+    let mut fields = vec![
+        (names.met("now"), Value::Num(time(model, state))),
+        (model.program.id, Value::Str(id.clone())),
+        (
+            names.met("stream"),
+            Value::str(&format!("{}/{id}", names.text(aggregate))),
+        ),
+    ];
+    if model.versioned {
+        let version = state
+            .instances
+            .iter()
+            .find(|one| one.aggregate == aggregate && one.id == *id)
+            .map_or(0, |one| one.version);
+        fields.push((names.met("version"), Value::Num(f64::from(version))));
+    }
+    given(model, fields)
 }
 
 /// The time it is in a model, in milliseconds.
@@ -621,6 +664,7 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
                     id: id.clone(),
                     state: defined.initial.clone(),
                     events: Arc::new(Vec::new()),
+                    version: 0,
                 },
             );
             at
@@ -640,6 +684,9 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
     }
     let instance = &mut state.instances[at];
     instance.state = next;
+    if model.versioned {
+        instance.version += events.len() as u32;
+    }
     if model.histories.contains(&aggregate) {
         Arc::make_mut(&mut instance.events).extend(events.iter().cloned());
     }
@@ -1036,7 +1083,11 @@ fn apply(
     let events = match decided(
         model,
         decide,
-        vec![current.clone(), command.clone(), clock(model, state, "now")],
+        vec![
+            current.clone(),
+            command.clone(),
+            deciding(model, state, aggregate, &id),
+        ],
         contexts,
     )? {
         Err(rejection) => return Ok(Outcome::Rejected(rejection)),
@@ -2321,6 +2372,7 @@ impl Engine for Explicit {
                 unread
             },
             left: model.left.clone(),
+            tried: serde_json::Value::Null,
         }
     }
 }

@@ -96,6 +96,16 @@ pub struct Program {
     pub id: Sym,
     length: Sym,
     pipe: Sym,
+    /// The class of what the engine itself hands a handler: the time, the instance's id.
+    /// A field of it the engine does not give is not `undefined`: it is not run.
+    pub given: Sym,
+}
+
+/// The class of what the engine itself hands a handler, for code that has no program at hand.
+static GIVEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+pub fn given() -> Sym {
+    Sym(GIVEN.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 fn unread<T>(line: u32, what: impl Into<String>) -> Res<T> {
@@ -143,6 +153,8 @@ impl Program {
         let id = names.of("id");
         let length = names.of("length");
         let pipe = names.of("pipe");
+        let given = names.of("#given");
+        GIVEN.store(given.0, std::sync::atomic::Ordering::Relaxed);
         let mut program = Program {
             names,
             module,
@@ -151,6 +163,7 @@ impl Program {
             id,
             length,
             pipe,
+            given,
         };
         // The module's own functions see each other, whatever order they are written in.
         let consts: Vec<(Sym, Value)> = program
@@ -276,6 +289,9 @@ impl Program {
                     };
                     taken.push(key);
                     let field = match &value {
+                        Value::Obj(obj) if obj.class == Some(self.given) && obj.get(key).is_none() => {
+                            return self.ungiven(key)
+                        }
                         Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
                         // JavaScript throws where there is nothing to take apart.
                         Value::Undef | Value::Null => {
@@ -683,6 +699,11 @@ impl Program {
                         _ => unread(line, "Math of something that is no number"),
                     },
                     ("Object", "keys" | "values" | "entries") => match first(&mut args) {
+                        // What the engine hands a handler is not all a real platform gives.
+                        Value::Obj(obj) if obj.class == Some(self.given) => unread(
+                            line,
+                            "the fields of what a handler is given, which the engine does not give all of",
+                        ),
                         Value::Obj(obj) => Ok(Value::Arr(Arc::new(
                             self.listed(&obj)
                                 .into_iter()
@@ -1133,6 +1154,18 @@ impl Program {
 
     /// An instance of a class of the model: its fields, and the tag it was declared with.
     /// `{ _tag, [key]: value }`: how the library writes an option and a result.
+    /// A field of what a handler is given that the engine does not give: on a real platform
+    /// it is there, so reading it as `undefined` would be another answer.
+    fn ungiven<T>(&self, key: Sym) -> Res<T> {
+        unread(
+            0,
+            format!(
+                ".{} of what a handler is given, which the engine does not give one",
+                self.names.text(key)
+            ),
+        )
+    }
+
     /// `Option.some(value)`: it holds its value even where that is not there.
     fn some(&self, value: Value) -> Value {
         let mut fields = vec![(self.tag, Value::str("Some")), (self.names.met("value"), value)];
@@ -1568,7 +1601,11 @@ impl Program {
             Expr::Member(object, key) => {
                 let object = self.eval(object, env, host)?;
                 Ok(match &object {
-                    Value::Obj(obj) => obj.get(*key).cloned().unwrap_or(Value::Undef),
+                    Value::Obj(obj) => match obj.get(*key) {
+                        Some(held) => held.clone(),
+                        None if obj.class == Some(self.given) => return self.ungiven(*key),
+                        None => Value::Undef,
+                    },
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
                     Value::Str(text) if *key == self.length => Value::Num(text.encode_utf16().count() as f64),
                     Value::Arr(_) => lib(Lib::Method(object.clone(), *key)),

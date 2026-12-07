@@ -481,6 +481,8 @@ pub struct Model {
     /// The aggregates whose instances keep the events they recorded: the ones whose
     /// history some code of the model can read.
     pub histories: Vec<Sym>,
+    /// Some code reads a `version`: each instance keeps how many events it has recorded.
+    pub versioned: bool,
     /// The times a command can be handled at: one where nothing in the model reads the time.
     pub times: Vec<f64>,
 }
@@ -520,6 +522,10 @@ pub struct Report {
     /// What the request chose to leave out, such as what an operator runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// What a search sends: each command a caller can send with the values tried for each
+    /// of its fields, and who sends them.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub tried: serde_json::Value,
 }
 
 impl Model {
@@ -1609,6 +1615,7 @@ impl Model {
                 .filter_map(|(name, ty)| program.names.find(name).map(|sym| (sym, ty.clone())))
                 .collect(),
             histories,
+            versioned: program.module.versioned,
             times,
             walks: request.walks,
             seed: request.seed,

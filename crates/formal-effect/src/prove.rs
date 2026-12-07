@@ -512,6 +512,23 @@ impl<'m> Run<'m> {
         self.any(ty, hint, true)
     }
 
+    /// What `decide` is handed beside the state and the command: the time, and the id of the
+    /// instance the command is for, which is what the aggregate makes of the command. A real
+    /// platform hands it more: a field of it that is not here is not followed.
+    fn deciding(&mut self, aggregate: &Aggregate, sent: &S, now: &str) -> S {
+        let program = self.program;
+        let mut fields = vec![(program.names.met("now"), S::Num(now.to_string(), true))];
+        if let Ok(id @ (S::Str(_) | S::Val(Value::Str(_)))) =
+            self.call(&S::Val(aggregate.key_of.clone()), vec![sent.clone()], 0)
+        {
+            fields.push((program.id, id));
+        }
+        S::Obj(Arc::new(SObj {
+            class: Some(program.given),
+            fields,
+        }))
+    }
+
     /// `checked` says the value was held against its schema, so what the schema says of a
     /// number is known of it: a state is what `evolve` gave, which nothing held against one.
     fn any(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
@@ -758,7 +775,12 @@ impl<'m> Run<'m> {
 
     fn member(&self, object: &S, key: Sym) -> P<S> {
         match object {
-            S::Obj(obj) => Ok(obj.get(key).cloned().unwrap_or(S::Val(Value::Undef))),
+            S::Obj(obj) => match obj.get(key) {
+                Some(held) => Ok(held.clone()),
+                // What a handler is given holds more on a real platform than is followed here.
+                None if obj.class == Some(self.program.given) => Err(No::Unproved),
+                None => Ok(S::Val(Value::Undef)),
+            },
             S::Val(value) => self
                 .program
                 .eval(
@@ -1621,15 +1643,16 @@ impl<'m> Run<'m> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
         // Deciding sends nothing: a reaction's sends are not what is being run here.
         let sends = self.sends.take();
+        let given = self.deciding(aggregate, &sent.clone(), &now);
         let decided = self.call(
             &S::Val(decide.clone()),
-            vec![before.clone(), sent.clone(), clock("now")],
+            vec![before.clone(), sent.clone(), given],
             0,
         );
         let decided = match decided {
@@ -2110,13 +2133,14 @@ impl<'m> Run<'m> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
+        let given = self.deciding(aggregate, &sent.clone(), &now);
         let decided = self.call(
             &S::Val(decide.clone()),
-            vec![before.clone(), sent.clone(), clock("now")],
+            vec![before.clone(), sent.clone(), given],
             0,
         )?;
         // A handler written as an effect is run: one that fails with a rejection records nothing.
@@ -3763,7 +3787,7 @@ impl Run<'_> {
                     };
                     if let Some(evolve) = aggregate.evolve.get(tag) {
                         let clock = S::Obj(Arc::new(SObj {
-                            class: None,
+                            class: Some(program.given),
                             fields: vec![(names.met("at"), S::Num(now.clone(), true))],
                         }));
                         after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
@@ -3860,7 +3884,7 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
@@ -4015,13 +4039,14 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
+        let given = self.deciding(aggregate, &sent.clone(), &now);
         let decided = self.call(
             &S::Val(decide.clone()),
-            vec![before.clone(), sent.clone(), clock("now")],
+            vec![before.clone(), sent.clone(), given],
             0,
         )?;
         let decided = match decided {
@@ -4169,7 +4194,7 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
@@ -4177,9 +4202,10 @@ impl Run<'_> {
         let sends = self.sends.take();
         let chain = self.chain.take();
         self.rejected = None;
+        let given = self.deciding(aggregate, &sent.clone(), &now);
         let decided = self.call(
             &S::Val(decide.clone()),
-            vec![before.clone(), sent.clone(), clock("now")],
+            vec![before.clone(), sent.clone(), given],
             0,
         );
         let decided = match decided {
@@ -6392,7 +6418,7 @@ impl Run<'_> {
         let now = self.name("now");
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = S::Obj(Arc::new(SObj {
-            class: None,
+            class: Some(program.given),
             fields: vec![(names.met("now"), S::Num(now, true))],
         }));
         let sends = self.sends.take();
@@ -6529,13 +6555,14 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
+        let given = self.deciding(aggregate, &sent.clone(), &now);
         let decided = self.call(
             &S::Val(decide.clone()),
-            vec![before.clone(), sent.clone(), clock("now")],
+            vec![before.clone(), sent.clone(), given],
             0,
         )?;
         let decided = match decided {
@@ -7153,7 +7180,7 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = || {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met("at"), S::Num(now.clone(), true))],
             }))
         };
@@ -7244,7 +7271,7 @@ impl Run<'_> {
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 let clock = S::Obj(Arc::new(SObj {
-                    class: None,
+                    class: Some(program.given),
                     fields: vec![(names.met("at"), S::Num(now.clone(), true))],
                 }));
                 after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
@@ -7461,7 +7488,7 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
-                class: None,
+                class: Some(program.given),
                 fields: vec![(names.met(key), S::Num(now.clone(), true))],
             }))
         };
