@@ -91,16 +91,10 @@ export const CreateVolumeHttp = Layer.effect(
           }),
         delete: (idOrName) =>
           Effect.gen(function* () {
-            if (prefix !== undefined) {
-              const found = yield* authorize(getVolume(idOrName));
-              if (found === undefined) return;
-              yield* checkPrefix(found.name);
-              yield* authorize(deleteVolumeById(found.id, { wait: false }));
-              return;
-            }
             // Resolve a name to its id: the delete itself matches ids only.
             const found = yield* authorize(getVolume(idOrName));
             if (found === undefined) return;
+            yield* checkPrefix(found.name);
             yield* authorize(deleteVolumeById(found.id, { wait: false }));
           }),
       };
