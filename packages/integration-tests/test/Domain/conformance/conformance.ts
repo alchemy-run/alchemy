@@ -317,6 +317,15 @@ export const conformance = ({
       const EVENTS = 250;
       const { version } = yield* call<{ readonly version: number }>(`/import/${id}?n=${EVENTS}`);
       expect(version).toBe(EVENTS);
+      // The history is what the view has applied when the read opens; a view
+      // still applying the import sends the rest one push per event. A view
+      // on Cloudflare applies an imported event in a round trip, so its 250
+      // take over a minute.
+      yield* eventually<{ readonly increments: number }>(
+        `/total/${id}`,
+        (view) => view.increments === EVENTS,
+        150_000,
+      );
       const api = `${yield* url}/api`;
       const frames = yield* liveFrames(api, { tag: "CounterTotal.events", key: id }, EVENTS).pipe(
         Effect.timeout(within),
@@ -324,6 +333,8 @@ export const conformance = ({
       // No frame carries more than a page, and each names where its last entry leaves the read.
       const chunks = frames.filter((frame) => frame._tag === "Chunk");
       expect(chunks.length).toBeGreaterThanOrEqual(3);
+      // The whole history arrives in full pages, not an event at a time.
+      expect(chunks.length).toBeLessThanOrEqual(Math.ceil(EVENTS / 100) + 1);
       for (const chunk of chunks) expect(chunk.values!.length).toBeLessThanOrEqual(100);
       const cursors = chunks.map((chunk) => chunk.cursor);
       expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
@@ -341,7 +352,7 @@ export const conformance = ({
       );
       expect(sent).toHaveLength(EVENTS - from);
     }),
-    options,
+    { ...options, timeout: 240_000 },
   );
 
   test(
