@@ -423,3 +423,61 @@ export const replay = async (
   if (rule.kind === "sometimes") return { _tag: reached ? "Reached" : "Unreached" };
   return { _tag: broke ? "Broken" : "Held" };
 };
+
+/**
+ * Send the real model each command, one after another, each with everything that reacts run
+ * to its end, and give back what every instance then holds, by aggregate and id.
+ */
+export const states = async (
+  module: Record<string, unknown>,
+  model: unknown,
+  commands: ReadonlyArray<{ readonly _tag: string }>,
+): Promise<{
+  readonly held: ReadonlyMap<string, unknown>;
+  readonly failures: ReadonlyArray<string>;
+}> => {
+  const given = model as AModel;
+  const layer = layerOf(module, given);
+  const story = Story.make(given as never, { ...(layer ? { layer } : {}) } as never) as (
+    ...steps: ReadonlyArray<unknown>
+  ) => Effect.Effect<void, Error>;
+  const held = new Map<string, unknown>();
+  const failures: Array<string> = [];
+  const read = new Map(
+    given.aggregates.map((one) => [
+      one.aggregateName,
+      Schema.decodeUnknownSync(Schema.toCodecJson(one.definition.state as never) as never) as (
+        held: unknown,
+      ) => unknown,
+    ]),
+  );
+  const exit = await Effect.runPromiseExit(
+    story(
+      loose,
+      probe(({ internals, control, committed }) =>
+        Effect.gen(function* () {
+          held.clear();
+          failures.length = 0;
+          let at = 0;
+          for (const command of commands) {
+            const sending: Effect.Effect<unknown, unknown, never> = internals.commands
+              .get(command._tag)!
+              .send(command as never, { commandId: `sent:${at++}` }) as never;
+            const sent = yield* Effect.exit(sending);
+            if (sent._tag === "Failure")
+              failures.push(`${command._tag}: ${String(sent.cause).slice(0, 200)}`);
+            yield* control.drain;
+          }
+          for (const { aggregate, id } of committed()) {
+            const store = internals.aggregates.get(aggregate)!;
+            held.set(`${aggregate}/${id}`, read.get(aggregate)!((yield* store.state(id)).state));
+          }
+        }).pipe(Effect.mapError(String)),
+      ),
+    ) as Effect.Effect<void, Error, never>,
+  );
+  if (exit._tag === "Failure" && !String(exit.cause).includes("committed events no step asserts")) {
+    failures.push(String(exit.cause).slice(0, 300));
+  }
+  return { held, failures };
+};

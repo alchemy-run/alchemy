@@ -261,8 +261,6 @@ pub const ROWS: &[Row] = &[
     runs("library", "Effect.ignore", ""),
     runs("library", "Effect.catchTag", ""),
     runs("library", "Effect.catch", ""),
-    runs("library", "Effect.catchAll", ""),
-    runs("library", "Effect.orElse", ""),
     runs("library", "Effect.orElseSucceed", ""),
     runs("library", "Effect.filterOrFail", ""),
     runs("library", "Effect.provideService", ""),

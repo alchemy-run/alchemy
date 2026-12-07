@@ -6,6 +6,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { cases, helpers, state } from "./support/cases.ts";
+import { effectCases, effectHelpers } from "./support/effects.ts";
+import { states } from "./support/real.ts";
 
 // What the engine runs is one table (`formal-effect --support`). These tests hold every row
 // of it to what the real code does: a row that is run has a rule that stands and its
@@ -199,13 +201,16 @@ const forms = [
   "RestElement",
 ];
 
-/** Rows whose cases need an effect run, a policy or a saga: held to the real model elsewhere. */
+/**
+ * Rows whose cases need a saga, a clock, a request context or a whole model: the fixture
+ * models run them, and `NativeCorpus.test.ts` holds those to real runs.
+ */
 const elsewhere = (row: Row) =>
-  (row.kind === "library" &&
-    /^(Effect|DurableClock|DurableDeferred|Workflow|Activity|Stream|Optic|DateTime|Domain|Layer|Schema|Exit)\./.test(
-      row.name,
-    )) ||
-  idOf(row) === "syntax:YieldExpression";
+  row.kind === "library" &&
+  (/^(DurableClock|DurableDeferred|Workflow|Activity|Optic|DateTime|Domain|Layer|Schema|Exit)\./.test(
+    row.name,
+  ) ||
+    ["Effect.sleep", "Effect.provideService"].includes(row.name));
 
 it("every form of code has a row, and every row has a case of what it says", () => {
   const syntax = table.filter((row) => row.kind === "syntax").map((row) => row.name);
@@ -216,7 +221,9 @@ it("every form of code has a row, and every row has a case of what it says", () 
   expect(cases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
   // A row that is run has a case that is run, and a row that is refused a case that is refused.
   const covered = (row: Row) =>
-    cases.some((one) => one.rows.includes(idOf(row)) && (one.refused === true) === !row.runs);
+    cases.some((one) => one.rows.includes(idOf(row)) && (one.refused === true) === !row.runs) ||
+    (row.runs && effectCases.some((one) => one.rows.includes(idOf(row))));
+  expect(effectCases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
   expect(
     table.filter((row) => !elsewhere(row) && !covered(row)).map(idOf),
     "rows with no case",
@@ -604,6 +611,160 @@ it.effect(
         "another answer than JavaScript's, or one it did not run",
       ).toEqual([]);
       expect(report.unread ?? [], "what it did not run").toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+/** The table as the engine's README lists it: what is run, and what is refused, by kind. */
+const listed = (): string => {
+  const kinds: ReadonlyArray<readonly [string, string]> = [
+    ["syntax", "Statements and expressions"],
+    ["literal", "Literals"],
+    ["binary", "Operators between two values"],
+    ["logical", "Operators that give one of two values"],
+    ["unary", "Operators on one value"],
+    ["method", "What a list is asked"],
+    ["library", "The library"],
+  ];
+  const code = (row: Row) => `\`${row.name}\``;
+  return kinds
+    .map(([kind, title]) => {
+      const rows = table.filter((row) => row.kind === kind);
+      const refused = rows.filter((row) => !row.runs);
+      return [
+        `**${title}.** Run: ${rows
+          .filter((row) => row.runs)
+          .map(code)
+          .join(", ")}.`,
+        ...(refused.length > 0 ? [`Refused, and reported: ${refused.map(code).join(", ")}.`] : []),
+      ].join(" ");
+    })
+    .join("\n\n");
+};
+
+it("the README lists what the table says", () => {
+  const readme = new URL("../../../crates/formal-effect/README.md", import.meta.url);
+  const text = fs.readFileSync(readme, "utf8");
+  const [begin, end] = ["<!-- support:begin -->", "<!-- support:end -->"];
+  const from = text.indexOf(begin);
+  const to = text.indexOf(end);
+  expect(from).toBeGreaterThan(-1);
+  expect(to).toBeGreaterThan(from);
+  const wanted = `${text.slice(0, from + begin.length)}\n${listed()}\n${text.slice(to)}`;
+  // `UPDATE_SUPPORT=1` writes the list again: otherwise it has to be what the table says.
+  if (process.env.UPDATE_SUPPORT) fs.writeFileSync(readme, wanted);
+  else expect(text).toBe(wanted);
+});
+
+/** A model with a handler for each effect, which records what the effect gives. */
+const effectsModel = (want: ReadonlyArray<string> | undefined) => `// @ts-nocheck
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+export class Nope extends Domain.Rejection("Nope", {}) {}
+export class Other extends Domain.Rejection("Other", {}) {}
+${effectHelpers}
+const WANT = ${JSON.stringify(want ?? [])};
+${effectCases
+  .map(
+    (one, at) => `
+export class Ran${at} extends Domain.Event("Ran${at}", { out: Schema.String }) {}
+export class Run${at} extends Domain.Command("Run${at}", {
+  input: { id: Schema.String },
+  events: [Ran${at}],
+  rejects: [Nope, Other],
+}) {}
+export class Case${at} extends Domain.Aggregate("Case${at}", {
+  id: Schema.String,
+  state: Schema.Struct({ out: Schema.String }),
+  initial: { out: "" },
+  commands: [Run${at}],
+  keyOf: (cmd) => cmd.id,
+  decide: {
+    Run${at}: Effect.fn(function* () {
+      const out = yield* (${one.effect});
+      return [new Ran${at}({ out: \`<\${out}>\` })];
+    }),
+  },
+  evolve: { Ran${at}: (_, event) => ({ out: event.out }) },
+  invariants: {
+    same: (held) => held.out === "" || held.out === WANT[${at}],
+    other: (held) => held.out === "" || held.out !== WANT[${at}],
+  },
+}) {}`,
+  )
+  .join("\n")}
+export class Effects extends Domain.Model("Effects", {
+  aggregates: [${effectCases.map((_, at) => `Case${at}`).join(", ")}],
+}) {}
+export class EffectsApi extends Domain.Api("EffectsApi", {
+  model: Effects,
+  commands: [${effectCases.map((_, at) => `"Run${at}"`).join(", ")}],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+`;
+
+it.effect(
+  "every effect a handler yields gives what the real model records of it",
+  () =>
+    Effect.gen(function* () {
+      fs.mkdirSync(dir, { recursive: true });
+      // The real model first: each handler is run, in memory, and what it recorded is kept.
+      const asked = new URL("Effects.asked.model.ts", dir);
+      fs.writeFileSync(asked, effectsModel(undefined));
+      const real = (yield* Effect.promise(() => import(fileURLToPath(asked)))) as Record<
+        string,
+        unknown
+      >;
+      const ran = yield* Effect.promise(() =>
+        states(
+          real,
+          real.Effects,
+          effectCases.map(
+            (_, at) =>
+              new (real[`Run${at}`] as new (input: unknown) => { readonly _tag: string })({
+                id: "a",
+              }),
+          ),
+        ),
+      );
+      expect(ran.failures, "the real model did not run a case").toEqual([]);
+      const want = effectCases.map(
+        (_, at) => (ran.held.get(`Case${at}/a`) as { readonly out: string } | undefined)?.out,
+      );
+      expect(
+        effectCases
+          .filter((_, at) => want[at] === undefined || want[at] === "")
+          .map((one) => one.effect),
+      ).toEqual([]);
+      // Then the engine, of the same handlers: each records the same.
+      const source = new URL("Effects.model.ts", dir);
+      fs.writeFileSync(source, effectsModel(want as ReadonlyArray<string>));
+      const module = (yield* Effect.promise(() => import(fileURLToPath(source)))) as Record<
+        string,
+        unknown
+      >;
+      const report = yield* Native.check(module.Effects as never, {
+        source,
+        apis: [module.EffectsApi as never],
+        proofs: false,
+      });
+      expect(report.unread ?? [], "what it did not run").toEqual([]);
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(
+        effectCases.flatMap((one, at) =>
+          found[`Case${at}.same`] === "checked" && found[`Case${at}.other`] === "broken"
+            ? []
+            : [
+                `${one.effect}  →  the real model records ${want[at]}; the same ${found[`Case${at}.same`]}, another ${found[`Case${at}.other`]}`,
+              ],
+        ),
+      ).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   300_000,
 );

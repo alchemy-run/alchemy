@@ -555,7 +555,11 @@ impl Program {
             let effect = matches!(&**base, Lib::Effect(_))
                 || matches!(&**base, Lib::Member(of, void)
                     if self.names.text(*of) == "Effect" && self.names.text(*void) == "void");
-            if dual && effect && self.names.text(*module) == "Effect" {
+            // Called with the effect first there is something more with it, but for the ones
+            // that take nothing more: `Effect.andThen(effect)` alone is a step of a pipe that
+            // goes on to that effect.
+            let alone = matches!(self.names.text(*member), "asVoid" | "result" | "orDie" | "ignore");
+            if dual && effect && (alone || args.len() >= 2) && self.names.text(*module) == "Effect" {
                 let base = args.remove(0);
                 let op = match self.names.text(*member) {
                     "asVoid" | "result" | "orDie" | "ignore" => {
@@ -1046,7 +1050,7 @@ impl Program {
         if let (Value::Lib(inner), "pipe") = (receiver, name) {
             if let Lib::Stream(items) = &**inner {
                 let mut items = items.as_ref().clone();
-                for arg in &args {
+                for (at, arg) in args.iter().enumerate() {
                     let Value::Lib(step) = arg else {
                         return unread(line, "a step of a stream the engine has no model for");
                     };
@@ -1064,16 +1068,25 @@ impl Program {
                             items = out;
                         }
                         Lib::Member(_, run) => {
-                            return match self.names.text(*run) {
-                                "runHead" => Ok(lib(Lib::Effect(Effect::Succeed(match items.first() {
-                                    Some(value) => self.tagged("Some", "value", value.clone()),
+                            let ran = match self.names.text(*run) {
+                                "runHead" => lib(Lib::Effect(Effect::Succeed(match items.first() {
+                                    Some(value) => self.some(value.clone()),
                                     None => self.tagged("None", "value", Value::Undef),
-                                })))),
+                                }))),
                                 "runCollect" => {
-                                    Ok(lib(Lib::Effect(Effect::Succeed(Value::Arr(Arc::new(items))))))
+                                    lib(Lib::Effect(Effect::Succeed(Value::Arr(Arc::new(items)))))
                                 }
-                                "runDrain" => Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef)))),
-                                _ => unread(line, "a way to run a stream the engine has no model for"),
+                                "runDrain" => lib(Lib::Effect(Effect::Succeed(Value::Undef))),
+                                _ => {
+                                    return unread(line, "a way to run a stream the engine has no model for")
+                                }
+                            };
+                            // Run, a stream is an effect: the steps after it are steps of that.
+                            let after = args[at + 1..].to_vec();
+                            return if after.is_empty() {
+                                Ok(ran)
+                            } else {
+                                self.method(&ran, self.pipe, after, line, host)
                             };
                         }
                         _ => return unread(line, "a step of a stream the engine has no model for"),
