@@ -11,6 +11,7 @@ import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as containeranalysis from "@distilled.cloud/gcp/containeranalysis_v1";
 import * as dataproc from "@distilled.cloud/gcp/dataproc_v1";
 import * as iam from "@distilled.cloud/gcp/iam_v1";
+import * as iap from "@distilled.cloud/gcp/iap_v1";
 import * as ml from "@distilled.cloud/gcp/ml_v1";
 import * as privateca from "@distilled.cloud/gcp/privateca_v1";
 import type { GcpOpContext } from "@distilled.cloud/gcp/Protocol";
@@ -83,6 +84,8 @@ export type GcpIamResourceKind =
   | "containeranalysis.note"
   | "dataproc.cluster"
   | "iam.serviceAccount"
+  | "iap.web"
+  | "iap.webBackendService"
   | "kms.cryptoKey"
   | "ml.model"
   | "privateca.caPool"
@@ -141,6 +144,24 @@ const bodyStyle =
 
 const bucketName = (name: string) =>
   name.replace(/^projects\/_\/buckets\//, "").replace(/^buckets\//, "");
+
+const iapWebName = (name: string): string => {
+  if (name.includes("/iap_web")) return name;
+  return name.startsWith("projects/") ? `${name}/iap_web` : `projects/${name}/iap_web`;
+};
+
+const iapWebBackendServiceName = (name: string): string => {
+  if (name.includes("/iap_web/")) return name;
+  const globalMatch = /projects\/([^/]+)\/global\/backendServices\/([^/]+)/.exec(name);
+  if (globalMatch) {
+    return `projects/${globalMatch[1]}/iap_web/compute/services/${globalMatch[2]}`;
+  }
+  const regionalMatch = /projects\/([^/]+)\/regions\/([^/]+)\/backendServices\/([^/]+)/.exec(name);
+  if (regionalMatch) {
+    return `projects/${regionalMatch[1]}/iap_web/compute-${regionalMatch[2]}/services/${regionalMatch[3]}`;
+  }
+  return name;
+};
 
 const computeInstance = (name: string): IamPolicyTarget => {
   const match = /projects\/([^/]+)\/zones\/([^/]+)\/instances\/([^/]+)/.exec(name);
@@ -296,6 +317,9 @@ const TARGETS: Record<GcpIamResourceKind, (name: string) => IamPolicyTarget> = {
     iam.getIamPolicyProjectsServiceAccounts,
     iam.setIamPolicyProjectsServiceAccounts,
   ),
+  "iap.web": (name) => bodyStyle(iap.getIamPolicyV1, iap.setIamPolicyV1)(iapWebName(name)),
+  "iap.webBackendService": (name) =>
+    bodyStyle(iap.getIamPolicyV1, iap.setIamPolicyV1)(iapWebBackendServiceName(name)),
   "kms.cryptoKey": queryStyle(
     kms.getIamPolicyProjectsLocationsKeyRingsCryptoKeys,
     kms.setIamPolicyProjectsLocationsKeyRingsCryptoKeys,
@@ -455,6 +479,17 @@ const policyWriter = (kind: GcpIamResourceKind, name: string) => {
   }
   return writer;
 };
+
+/**
+ * Run `effect` as this process's only writer of one resource's IAM policy,
+ * in turn with every role grant {@link updateIamMembership} makes on it.
+ * For writers of other parts of the policy, such as a project's audit
+ * configs.
+ */
+export const withIamPolicyWriter =
+  (kind: GcpIamResourceKind, name: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    policyWriter(kind, targetName(kind, name)).withPermit(effect);
 
 /**
  * Read-modify-write one resource's IAM policy under its etag. Writes to one

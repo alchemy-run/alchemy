@@ -3,7 +3,9 @@ import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -121,6 +123,97 @@ test.provider(
         (afterDestroy.auditConfigs ?? []).find((entry) => entry.service === service),
       ).toBeUndefined();
       expect(yield* otherAuditConfigs(project)).toEqual(othersBefore);
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 180_000 },
+);
+
+/** An audit config for `foreignService` that this stack did not write. */
+const foreignService = "cloudkms.googleapis.com";
+
+const setForeignConfig = (project: string) =>
+  Effect.gen(function* () {
+    const policy = yield* projectPolicy(project);
+    const others = (policy.auditConfigs ?? []).filter((entry) => entry.service !== foreignService);
+    yield* resourcemanager.setIamPolicyProjects({
+      resource: `projects/${project}`,
+      policy: {
+        ...policy,
+        auditConfigs: [
+          ...others,
+          { service: foreignService, auditLogConfigs: [{ logType: "DATA_READ" }] },
+        ],
+      },
+      updateMask: "auditConfigs,etag",
+    });
+  }).pipe(
+    // Other suites write this project's policy at the same time.
+    Effect.retry({
+      while: (error) => error._tag === "Conflict",
+      times: 6,
+      schedule: Schedule.exponential("1 second"),
+    }),
+  );
+
+const foreign = (logTypes: GCP.IAM.AuditLogType[]) =>
+  GCP.IAM.ProjectAuditConfig("KmsAudit", {
+    service: foreignService,
+    auditLogConfigs: logTypes.map((logType) => ({ logType })),
+  });
+
+test.provider(
+  "refuses to take over an audit config it did not write unless adopted",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { project } = yield* GcpEnvironment.current;
+      yield* setForeignConfig(project);
+
+      const refused = yield* stack.deploy(foreign(["ADMIN_READ"])).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) =>
+          Effect.succeed(
+            cause.reasons
+              .map((reason) =>
+                Cause.isFailReason(reason)
+                  ? reason.error
+                  : Cause.isDieReason(reason)
+                    ? reason.defect
+                    : undefined,
+              )
+              .find(
+                (error): error is { _tag: "OwnedBySomeoneElse" } =>
+                  typeof error === "object" &&
+                  error !== null &&
+                  "_tag" in error &&
+                  error._tag === "OwnedBySomeoneElse",
+              ),
+          ),
+        ),
+      );
+      expect(refused?._tag).toBe("OwnedBySomeoneElse");
+      // The refused deploy left the foreign config as it was.
+      const untouched = (yield* projectPolicy(project)).auditConfigs?.find(
+        (entry) => entry.service === foreignService,
+      );
+      expect(untouched?.auditLogConfigs?.map((item) => item.logType)).toEqual(["DATA_READ"]);
+
+      const adopted = yield* stack.deploy(foreign(["ADMIN_READ"]).pipe(adopt(true)));
+      expect(adopted.auditLogConfigs).toEqual([{ logType: "ADMIN_READ" }]);
+
+      yield* stack.destroy();
+
+      const afterDestroy = yield* projectPolicy(project).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (policy) =>
+            (policy.auditConfigs ?? []).every((entry) => entry.service !== foreignService),
+          times: 10,
+        }),
+      );
+      expect(
+        (afterDestroy.auditConfigs ?? []).find((entry) => entry.service === foreignService),
+      ).toBeUndefined();
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 180_000 },
 );

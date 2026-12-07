@@ -1,8 +1,10 @@
 import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as iap from "@distilled.cloud/gcp/iap_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Output from "alchemy/Output";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
@@ -110,6 +112,73 @@ test.provider(
   { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
 );
 
+/** A bucket, an account, its grant, and optionally a second declaration of the same grant. */
+const duplicateProgram = (options: { duplicate: boolean }) =>
+  Effect.gen(function* () {
+    const bucket = yield* GCP.Storage.Bucket("Shared", {});
+    const account = yield* GCP.IAM.ServiceAccount("Reader", {});
+    const grant = {
+      kind: "storage.bucket" as const,
+      name: bucket.bucketName,
+      role: viewer,
+      member: Output.interpolate`serviceAccount:${account.email}`,
+    };
+    yield* GCP.IAM.Member("Original", grant);
+    if (options.duplicate) {
+      yield* GCP.IAM.Member("Duplicate", grant);
+    }
+    return {
+      bucket: bucket.bucketName,
+      member: Output.interpolate`serviceAccount:${account.email}`,
+    };
+  });
+
+test.provider(
+  "refuses to take over a grant it did not make, so removing it never revokes someone else's",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(duplicateProgram({ duplicate: false }));
+      const granted = bindingsOf(deployed).pipe(
+        Effect.map((bindings) => bindings.some((binding) => binding.role === viewer)),
+      );
+      expect(yield* granted).toBe(true);
+
+      // A second declaration of a grant that already exists finds it held
+      // by someone else. Adopting it would let its removal revoke the grant
+      // the first declaration still needs.
+      const duplicated = yield* stack.deploy(duplicateProgram({ duplicate: true })).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) =>
+          Effect.succeed(
+            cause.reasons
+              .map((reason) =>
+                Cause.isFailReason(reason)
+                  ? reason.error
+                  : Cause.isDieReason(reason)
+                    ? reason.defect
+                    : undefined,
+              )
+              .find(
+                (error): error is { _tag: "OwnedBySomeoneElse" } =>
+                  typeof error === "object" &&
+                  error !== null &&
+                  "_tag" in error &&
+                  error._tag === "OwnedBySomeoneElse",
+              ),
+          ),
+        ),
+      );
+      yield* stack.deploy(duplicateProgram({ duplicate: false }));
+      expect(yield* granted).toBe(true);
+      expect(duplicated?._tag).toBe("OwnedBySomeoneElse");
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
+);
+
 // Twelve grants on one bucket's policy. A deploy starts them together, so
 // every one reads the same etag and all but one write on a stale one.
 const ROLES = [
@@ -163,4 +232,76 @@ test.provider(
       yield* stack.destroy();
     }),
   { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 300_000 },
+);
+
+/** A backend service, an account, and (optionally) the account's IAP access to it and to the project's apps. */
+const iapProgram = (options: { grant: boolean }) =>
+  Effect.gen(function* () {
+    const backend = yield* GCP.Compute.BackendService("AdminBackend", {
+      protocol: "HTTPS",
+      loadBalancingScheme: "EXTERNAL_MANAGED",
+    });
+    const accessor = yield* GCP.IAM.ServiceAccount("IapAccessor", {
+      displayName: "IAP Accessor",
+    });
+    const member = Output.interpolate`serviceAccount:${accessor.email}`;
+    if (options.grant) {
+      yield* GCP.IAM.Member("AdminIapAccessor", {
+        kind: "iap.webBackendService",
+        // A BackendService self-link is translated to its IAP resource path.
+        name: Output.interpolate`${backend.selfLink}`,
+        role: "roles/iap.httpsResourceAccessor",
+        member,
+      });
+      yield* GCP.IAM.Member("ProjectIapAccessor", {
+        kind: "iap.web",
+        // A project id is expanded to `projects/{project}/iap_web`.
+        name: backend.project,
+        role: "roles/iap.httpsResourceAccessor",
+        member,
+      });
+    }
+    return { project: backend.project, backendName: backend.name, member };
+  });
+
+/** Members holding `roles/iap.httpsResourceAccessor` on an IAP resource. */
+const iapAccessorsOf = (resource: string) =>
+  iap
+    .getIamPolicyV1({
+      resource,
+      options: { requestedPolicyVersion: 3 },
+    })
+    .pipe(
+      Effect.map((policy) =>
+        (policy.bindings ?? [])
+          .filter((binding) => binding.role === "roles/iap.httpsResourceAccessor")
+          .flatMap((binding) => binding.members ?? []),
+      ),
+    );
+
+test.provider(
+  "grants and revokes IAP access on a backend service and on a project's apps",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(iapProgram({ grant: true }));
+      const service = `projects/${created.project}/iap_web/compute/services/${created.backendName}`;
+      const web = `projects/${created.project}/iap_web`;
+      expect(yield* iapAccessorsOf(service)).toContain(created.member);
+      expect(yield* iapAccessorsOf(web)).toContain(created.member);
+
+      // The grant reads back as present on an unchanged redeploy.
+      const plan = yield* stack.plan(iapProgram({ grant: true }));
+      expect(plan.resources.AdminIapAccessor?.action).toBe("noop");
+      expect(plan.resources.ProjectIapAccessor?.action).toBe("noop");
+
+      // Dropping the grants revokes them while the backend service stays.
+      yield* stack.deploy(iapProgram({ grant: false }));
+      expect(yield* iapAccessorsOf(service)).not.toContain(created.member);
+      expect(yield* iapAccessorsOf(web)).not.toContain(created.member);
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 240_000 },
 );
