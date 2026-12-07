@@ -611,6 +611,67 @@ describe("Rpc protocol", { tags: ["unit", "local"] }, () => {
     ),
   );
 
+  it.effect("CBOR carries a stream inside a value, in both directions", () =>
+    withRecordedRpc(shape, (stub, sent) =>
+      Effect.gen(function* () {
+        yield* stub.ping(); // learn the callee's encodings
+        const object = yield* stub.download(1000);
+        expect(object.ContentLength).toBe(1000);
+        const parts = yield* Stream.runCollect(object.Body as Stream.Stream<Uint8Array>);
+        expect(parts.map((part) => [part.length, part[0]])).toEqual([
+          [500, 7],
+          [500, 0],
+        ]);
+
+        const Body = Stream.fromIterable([new Uint8Array(300_000), new Uint8Array(700_000)]);
+        expect(yield* stub.upload({ Key: "big.bin", Body }, "tagged")).toEqual({
+          Key: "big.bin",
+          length: 1_000_000,
+          tag: "tagged",
+        });
+        expect(yield* stub.ingest(Stream.make({ n: 1 }, { n: 2 }))).toEqual([1, 2]);
+
+        const upload = sent.find((request) => request.url.endsWith("/upload"))!;
+        expect(upload.headers.get("content-type")).toBe("application/cbor-seq");
+        expect(upload.headers.get("x-alchemy-rpc-stream-member")).toBe("cbor");
+      }),
+    ),
+  );
+
+  it.effect("CBOR fails a value's stream after what came before it", () =>
+    withRecordedRpc(shape, (stub) =>
+      Effect.gen(function* () {
+        yield* stub.ping();
+        const object = yield* stub.brokenDownload();
+        const seen: Array<number> = [];
+        const error = yield* (object.Body as Stream.Stream<Uint8Array, unknown>).pipe(
+          Stream.runForEach((part) => Effect.sync(() => void seen.push(part.length))),
+          Effect.flip,
+        );
+        expect(seen).toEqual([2]);
+        expect((error as Rpc.RpcRemoteStreamError).error).toMatchObject({
+          _tag: "BoomError",
+          code: 9,
+        });
+      }),
+    ),
+  );
+
+  it.effect("CBOR carries a typed failure and undefined arguments", () =>
+    withRecordedRpc(shape, (stub, sent) =>
+      Effect.gen(function* () {
+        yield* stub.ping();
+        const error = (yield* stub.boomTagged().pipe(Effect.flip)) as {
+          _tag: string;
+          code: number;
+        };
+        expect(error).toMatchObject({ _tag: "BoomError", code: 42 });
+        expect(yield* stub.undefinedArgs("a", undefined, null)).toEqual(["a", "undefined", null]);
+        expect(sent.at(-1)!.headers.get("content-type")).toBe("application/cbor");
+      }),
+    ),
+  );
+
   it.effect("the callee runs the method as a child of the caller's span", () =>
     withRecordedRpc(methods, (stub, sent) =>
       Effect.gen(function* () {

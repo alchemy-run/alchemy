@@ -1327,7 +1327,9 @@ const encodeCborElements = (
 ): Stream.Stream<Uint8Array, never, any> =>
   stream.pipe(
     Stream.map((value) => Cbor.encodeUnsafe(value)),
-    Stream.catchCause((cause) => Stream.succeed(Cbor.encodeUnsafe(streamErrorMarker(cause)))),
+    Stream.catchCause((cause) =>
+      cause.pipe(streamErrorMarker, (marker) => Cbor.encodeUnsafe(marker), Stream.succeed),
+    ),
   );
 
 /** Encode a `Stream` as a lazy CBOR sequence for an HTTP response body. */
@@ -1376,7 +1378,7 @@ const decodeCborElements = <E>(
 export const decodeRpcResponseStreamCbor = <E>(
   bytes: Stream.Stream<Uint8Array, E>,
 ): Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError> =>
-  decodeCborElements(decodeCborSequence(bytes));
+  bytes.pipe(decodeCborSequence, decodeCborElements);
 
 /**
  * `value` as one CBOR item, and the one `Stream` it left out: a marker takes
