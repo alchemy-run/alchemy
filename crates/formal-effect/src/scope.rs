@@ -335,6 +335,7 @@ impl Plan {
         let bound = |key: &str| shape.get(key).and_then(Json::as_f64);
         let (min, max, xmin, xmax) = (bound("min"), bound("max"), bound("xmin"), bound("xmax"));
         let int = shape.get("int").and_then(Json::as_bool).unwrap_or(false);
+        let finite = int || shape.get("finite").and_then(Json::as_bool).unwrap_or(false);
         let allowed = |value: f64| {
             min.is_none_or(|bound| value >= bound)
                 && max.is_none_or(|bound| value <= bound)
@@ -358,7 +359,8 @@ impl Plan {
             max,
             xmax.map(|bound| bound - 1.0),
         ];
-        if let Some(value) = least.into_iter().flatten().find(|value| allowed(*value)) {
+        let least = least.into_iter().flatten().find(|value| allowed(*value));
+        if let Some(value) = least {
             add(value, &mut made);
         }
         for value in turned {
@@ -375,7 +377,30 @@ impl Plan {
                 }
             }
         }
+        // A number that need not be whole is tried between two whole ones too.
+        if !int {
+            let between = least.unwrap_or(0.0) + 0.5;
+            if allowed(between) && !made.contains(&between) {
+                made.push(between);
+            }
+        }
         made.sort_by(|a, b| a.total_cmp(b));
+        // What a schema lets through that is no number at all: `NaN` where nothing is held
+        // against it, and an infinity on a side it is not held on. Every comparison with
+        // `NaN` is false, so a guard written for numbers lets it by.
+        let unheld = |bounds: [Option<f64>; 2]| bounds.iter().all(Option::is_none);
+        let mut beyond = Vec::new();
+        if !finite {
+            if unheld([min, xmin]) && unheld([max, xmax]) {
+                beyond.push("NaN");
+            }
+            if unheld([max, xmax]) {
+                beyond.push("Infinity");
+            }
+            if unheld([min, xmin]) {
+                beyond.push("-Infinity");
+            }
+        }
         made.into_iter()
             .map(|value| {
                 if value.fract() == 0.0 && value.abs() < 9.0e15 {
@@ -384,6 +409,7 @@ impl Plan {
                     json!(value)
                 }
             })
+            .chain(beyond.into_iter().map(|name| json!({ "$number": name })))
             .collect()
     }
 

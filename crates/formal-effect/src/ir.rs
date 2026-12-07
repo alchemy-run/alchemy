@@ -407,9 +407,96 @@ impl Hash for Value {
     }
 }
 
+/// A number as JavaScript writes it into text: `1e+21`, `0.000001`, `1e-7`, `Infinity`, and
+/// `0` for negative zero. The digits are the fewest that read back as the same number.
+pub fn written(number: f64) -> String {
+    if number.is_nan() {
+        return "NaN".to_string();
+    }
+    if number == 0.0 {
+        return "0".to_string();
+    }
+    if number.is_infinite() {
+        return if number > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
+    }
+    // `1.2345e-7`: the fewest digits, and the place of the first of them.
+    let shortest = format!("{:e}", number.abs());
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let count = digits.len() as i32;
+    // The place of the point, counted from before the first digit.
+    let point = exponent.parse::<i32>().unwrap_or(0) + 1;
+    let body = if count <= point && point <= 21 {
+        format!("{digits}{}", "0".repeat((point - count) as usize))
+    } else if 0 < point && point <= 21 {
+        format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+    } else if -6 < point && point <= 0 {
+        format!("0.{}{digits}", "0".repeat((-point) as usize))
+    } else {
+        let power = point - 1;
+        let sign = if power < 0 { '-' } else { '+' };
+        if count == 1 {
+            format!("{digits}e{sign}{}", power.abs())
+        } else {
+            format!("{}.{}e{sign}{}", &digits[..1], &digits[1..], power.abs())
+        }
+    };
+    if number < 0.0 {
+        format!("-{body}")
+    } else {
+        body
+    }
+}
+
+/// Text as JavaScript orders it: by its halves of sixteen bits, not by its letters.
+pub fn before(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
+}
+
 impl Value {
+    /// As a step of a trace reads: JSON, with the numbers JSON cannot write as JavaScript
+    /// writes them.
+    pub fn shown(&self, names: &Names) -> String {
+        let mut shown = self.json(names).to_string();
+        for name in ["NaN", "Infinity", "-Infinity"] {
+            shown = shown.replace(&format!("{{\"$number\":\"{name}\"}}"), name);
+        }
+        shown
+    }
     pub fn str(text: &str) -> Value {
         Value::Str(Arc::from(text))
+    }
+    /// `left === right`. A number is the same as another where JavaScript says so: zero is
+    /// negative zero, and what is no number is not itself. Whether two things made are one
+    /// and the same is not followed: nothing is said of them.
+    pub fn same(&self, other: &Value) -> Option<bool> {
+        Some(match (self, other) {
+            (Value::Num(a), Value::Num(b)) => a == b,
+            (Value::Arr(_), Value::Arr(_)) | (Value::Obj(_), Value::Obj(_)) => return None,
+            (a, b) => a == b,
+        })
+    }
+    /// The number a value is where a number is asked for: nothing is zero, a truth is one or
+    /// zero, and what is not there is no number. A text or something made is not turned into one.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Value::Num(value) => Some(*value),
+            Value::Null => Some(0.0),
+            Value::Bool(value) => Some(f64::from(u8::from(*value))),
+            Value::Undef => Some(f64::NAN),
+            _ => None,
+        }
+    }
+    /// The text a value is where it is joined to text.
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Value::Str(value) => Some(value.to_string()),
+            Value::Num(value) => Some(written(*value)),
+            Value::Bool(value) => Some(if *value { "true" } else { "false" }.to_string()),
+            Value::Null => Some("null".to_string()),
+            Value::Undef => Some("undefined".to_string()),
+            _ => None,
+        }
     }
     pub fn truthy(&self) -> bool {
         match self {
@@ -428,8 +515,11 @@ impl Value {
             Value::Num(value) => {
                 if value.fract() == 0.0 && value.abs() < 9.0e15 {
                     serde_json::Value::from(*value as i64)
-                } else {
+                } else if value.is_finite() {
                     serde_json::Value::from(*value)
+                } else {
+                    // JSON has no way to write these: they are named, as JavaScript names them.
+                    serde_json::json!({ "$number": written(*value) })
                 }
             }
             Value::Str(value) => serde_json::Value::String(value.to_string()),

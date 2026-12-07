@@ -25,7 +25,7 @@ A proof holds of every value, and is had first. A search then looks only for wha
 
 A search runs commands that are known whole. Where the request names no values (`derive`), `scope.rs` makes them from the shape of each schema, which the request gives whole:
 
-- Every literal, both truths, the ends of a number's range, and a schema's own `examples` in place of all of it.
+- Every literal, both truths, the ends of a number's range, one between two whole numbers where it need not be whole, `NaN` and an infinity where its schema lets them through, and a schema's own `examples` in place of all of it.
 - The numbers a field is held against. `prove.rs` gives the guards of every way through each command's handler, and a short search run with a number of its own in every field notes what each is compared with in a policy or a saga.
 - Ids. The same short search runs with a text of its own in every field, and notes which instance each is sent to or read under and which are held against each other. Fields that name one aggregate share two ids, and the ids reactions make of them are added.
 
@@ -53,6 +53,8 @@ An engine that hands the model to another checker is one more of these: it write
 ## What it runs
 
 Aggregates, with `decide` written plainly or as an effect that yields its rejections, the caller's request context, the clock and optics. Decisions across several instances. Policies and sagas, with activities, compensation, finalizers, signals a saga waits for, and commands scheduled for later. Views, keyed by an aggregate's instances or by a value, with `keyOf` routes that send one event to several keys, what they emit, and the views, policies and projections that read them. A policy or a saga that reads a view. External systems, with every answer the request gave for each operation tried.
+
+A number is what it is to JavaScript: zero is negative zero and `NaN` is not itself, a number is written into text as `1e+21` and `1e-7`, a remainder keeps the sign of what is divided, `Math.round` rounds a half up, a place in a list is a whole number from zero, and a text is as long as its halves of sixteen bits. Whether two objects are one and the same is not followed, and `==` is read only against `null`: both are reported as code that was not run. `packages/domain/test/NativeNumbers.test.ts` holds the engine to what the real code makes of each, and of several hundred sums of numbers picked at random.
 
 A policy or a saga is stopped before each command it sends, so every order is reached. A rewrite, with each value it can be given, and a compaction are run on each instance as an operator would run them. Where a view or a projection is built from the events a rewrite changes, each is built again from what every instance recorded, in the order it was recorded: nothing that reacted to an event reacts again. A saga that nothing in the model starts and that takes nothing but its key is started by an operator, under each id, once. A saga reads an instance, loops over a list, and runs a rewrite as a step; what a step read it has read, however often the saga is picked up again. A scheduled command lands at any time from when it was scheduled. Time moves on to each of the request's `times`, at any point, in a model that reads it.
 

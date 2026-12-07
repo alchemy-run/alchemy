@@ -431,7 +431,13 @@ fn number(value: f64) -> Option<(String, bool)> {
     let written = if whole {
         format!("{}", value.abs() as i64)
     } else {
-        format!("{}", value.abs())
+        // Written in full, with a point: the solver reads a number with none as a whole one.
+        let full = format!("{}", value.abs());
+        if full.contains('.') {
+            full
+        } else {
+            format!("{full}.0")
+        }
     };
     Some((
         if value < 0.0 {
@@ -441,6 +447,24 @@ fn number(value: f64) -> Option<(String, bool)> {
         },
         whole,
     ))
+}
+
+/// Whether every number a schema lets through is finite: a whole one, one held to be
+/// finite, or one held between a least and a most.
+fn finite(ty: &Type) -> bool {
+    match ty {
+        Type::Num {
+            int,
+            finite,
+            min,
+            max,
+            xmin,
+            xmax,
+        } => *int || *finite || ((min.is_some() || xmin.is_some()) && (max.is_some() || xmax.is_some())),
+        Type::Struct { fields } => fields.values().all(finite),
+        Type::Union { of } => of.iter().all(finite),
+        _ => true,
+    }
 }
 
 fn real(term: &str, whole: bool) -> String {
@@ -473,6 +497,21 @@ impl<'m> Run<'m> {
     }
 
     /// A name for any value of a type. A union is one of its members, each in turn.
+    /// A value from outside the model: a command's input, who sends it, what an operator
+    /// gives a rewrite. Its schema is all that is known of it, and a number a schema lets
+    /// through is finite only where the schema says so. Any other can be `NaN` or an
+    /// infinity, which the solver has no number for: `NaN < 0` is false, and a rule that takes
+    /// it for true of the rest is not proved. A search tries them.
+    ///
+    /// What the model makes of finite numbers by adding, taking away and multiplying is
+    /// finite, so a state and an event are, wherever everything from outside is.
+    fn outside(&mut self, ty: &Type, hint: &str) -> P<S> {
+        if !finite(ty) {
+            return Err(No::Unproved);
+        }
+        self.any(ty, hint, true)
+    }
+
     /// `checked` says the value was held against its schema, so what the schema says of a
     /// number is known of it: a state is what `evolve` gave, which nothing held against one.
     fn any(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
@@ -498,11 +537,13 @@ impl<'m> Run<'m> {
             }),
             Type::Num {
                 int,
+                finite,
                 min,
                 max,
                 xmin,
                 xmax,
             } => {
+                let _ = finite;
                 let name = self.name(hint);
                 let whole = *int && checked;
                 self.declared.push(format!(
@@ -682,7 +723,7 @@ impl<'m> Run<'m> {
             return Ok(S::Bool(format!("(<= {a} {b})")));
         }
         if let (S::Val(a), S::Val(b)) = (&left, &right) {
-            return Ok(S::Val(binary(operator, a, b)));
+            return binary(operator, a, b).map(S::Val).ok_or(No::Unproved);
         }
         match operator {
             Binary::Eq => self.equal(&left, &right),
@@ -1117,7 +1158,7 @@ impl<'m> Run<'m> {
                         .find(|(of, _)| of == class)
                         .map(|(_, ty)| ty)
                         .ok_or(No::Unproved)?;
-                    let read = self.any(ty, "context", true)?;
+                    let read = self.outside(ty, "context")?;
                     self.contexts.push((*class, read.clone()));
                     Ok(read)
                 }
@@ -1966,6 +2007,7 @@ impl<'m> Run<'m> {
                 max,
                 xmin,
                 xmax,
+                ..
             } => {
                 let Some((term, whole)) = self.numeric(value) else {
                     return match value {
@@ -2050,7 +2092,7 @@ impl<'m> Run<'m> {
                 Truth::Term(term) => self.path.push(term),
             }
         }
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(given))?;
         let Some(decide) = aggregate.decide.get(command.tag) else {
             return Ok(());
@@ -2381,7 +2423,7 @@ fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, 
                 let was = run.any(ty, "event", true)?;
                 let was = run.construct(*class, Some(was))?;
                 let input = match &rewrite.input {
-                    Some(input) => run.any(input, "input", true)?,
+                    Some(input) => run.outside(input, "input")?,
                     None => S::Val(Value::Undef),
                 };
                 let is = run.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?;
@@ -3744,7 +3786,7 @@ impl Run<'_> {
         let model = self.model;
         let names = &program.names;
         let input = decision.command.input.as_ref().ok_or(No::Unproved)?;
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(decision.command.class, Some(given))?;
         let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
         let mut aggregates: Vec<&Aggregate> = Vec::new();
@@ -3951,7 +3993,7 @@ impl Run<'_> {
         } else {
             S::Val(aggregate.initial.clone())
         };
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(given))?;
         let Some(decide) = aggregate.decide.get(command.tag) else {
             return Ok(());
@@ -4248,7 +4290,7 @@ impl Run<'_> {
             if pick > 0 {
                 let other = others[pick - 1];
                 let input = other.input.as_ref().ok_or(No::Unproved)?;
-                let given = self.any(input, "other", true)?;
+                let given = self.outside(input, "other")?;
                 let sent = self.construct(other.class, Some(given))?;
                 if self.lands(aggregate, &state, &sent)?.is_ok() {
                     if let Some(chain) = self.chain.as_mut() {
@@ -4397,7 +4439,7 @@ impl Run<'_> {
         } else {
             start.clone()
         };
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(given))?;
         if aggregate.decide.get(command.tag).is_none() {
             return Ok(());
@@ -4707,7 +4749,7 @@ impl Run<'_> {
         } else {
             start.clone()
         };
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(given))?;
         if aggregate.decide.get(command.tag).is_none() {
             return Ok(());
@@ -5318,7 +5360,7 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                         let Some(input) = &command.input else {
                             return Err(No::Unproved);
                         };
-                        let sent = run.any(input, "command", true)?;
+                        let sent = run.outside(input, "command")?;
                         let sent = run.construct(command.class, Some(sent))?;
                         let Some((before, after, events)) = run.landing(aggregate, &sent, existed)? else {
                             return Ok(());
@@ -5641,7 +5683,7 @@ impl Run<'_> {
         queries: &mut Vec<Query>,
     ) -> P<()> {
         let input = command.input.as_ref().ok_or(No::Unproved)?;
-        let sent = self.any(input, "command", true)?;
+        let sent = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(sent))?;
         let Some((before, after, events)) = self.landing(aggregate, &sent, existed)? else {
             return Ok(());
@@ -6465,7 +6507,7 @@ impl Run<'_> {
         } else {
             S::Val(aggregate.initial.clone())
         };
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(given))?;
         let Some(decide) = aggregate.decide.get(command.tag) else {
             return Ok(());
@@ -7110,7 +7152,7 @@ impl Run<'_> {
                     return Err(No::Unproved);
                 }
                 let input = match &rewrite.input {
-                    Some(input) => self.any(input, "input", true)?,
+                    Some(input) => self.outside(input, "input")?,
                     None => S::Val(Value::Undef),
                 };
                 self.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?
@@ -7355,7 +7397,7 @@ impl Run<'_> {
         let model = self.model;
         let names = &program.names;
         let input = decision.command.input.as_ref().ok_or(No::Unproved)?;
-        let given = self.any(input, "command", true)?;
+        let given = self.outside(input, "command")?;
         let sent = self.construct(decision.command.class, Some(given))?;
         let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
         let mut aggregates: Vec<&Aggregate> = Vec::new();

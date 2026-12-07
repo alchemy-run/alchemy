@@ -514,10 +514,37 @@ impl Lowering<'_> {
                     _ => Expr::Coalesce(left, right),
                 }
             }
+            // `x == null` is true of nothing and of what is not there, and of nothing else:
+            // `(x ?? null) === null`. Any other `==` turns one kind of value into another.
+            Some("BinaryExpression") if matches!(node["operator"].as_str(), Some("==" | "!=")) => {
+                let nothing = |side: &Json| {
+                    (side["type"] == "Literal" && side["raw"] == "null")
+                        || (side["type"] == "Identifier" && side["name"] == "undefined")
+                };
+                let other = if nothing(&node["right"]) {
+                    &node["left"]
+                } else if nothing(&node["left"]) {
+                    &node["right"]
+                } else {
+                    return self.no(node, "== between two things that are not nothing: write ===");
+                };
+                Expr::Binary(
+                    if node["operator"] == "==" {
+                        Binary::Eq
+                    } else {
+                        Binary::Ne
+                    },
+                    Box::new(Expr::Coalesce(
+                        Box::new(self.expr(other)),
+                        Box::new(Expr::Lit(Value::Null)),
+                    )),
+                    Box::new(Expr::Lit(Value::Null)),
+                )
+            }
             Some("BinaryExpression") => {
                 let operator = match node["operator"].as_str() {
-                    Some("===" | "==") => Binary::Eq,
-                    Some("!==" | "!=") => Binary::Ne,
+                    Some("===") => Binary::Eq,
+                    Some("!==") => Binary::Ne,
                     Some("<") => Binary::Lt,
                     Some("<=") => Binary::Le,
                     Some(">") => Binary::Gt,
@@ -541,7 +568,8 @@ impl Lowering<'_> {
             Some("UnaryExpression") => match node["operator"].as_str() {
                 Some("!") => Expr::Not(Box::new(self.expr(&node["argument"]))),
                 Some("-") => Expr::Neg(Box::new(self.expr(&node["argument"]))),
-                Some("+") => self.expr(&node["argument"]),
+                // `+x` is the number `x` is: what negating it twice gives.
+                Some("+") => Expr::Neg(Box::new(Expr::Neg(Box::new(self.expr(&node["argument"]))))),
                 Some("void") => Expr::Lit(Value::Undef),
                 other => {
                     let what = format!("the operator {}", other.unwrap_or("?"));

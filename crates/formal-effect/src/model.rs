@@ -127,6 +127,9 @@ pub enum Type {
     Num {
         #[serde(default)]
         int: bool,
+        /// Held to be finite by its schema: neither `NaN` nor an infinity.
+        #[serde(default)]
+        finite: bool,
         min: Option<f64>,
         max: Option<f64>,
         xmin: Option<f64>,
@@ -741,6 +744,21 @@ fn timed(program: &Program, handler: &Value, from: usize) -> bool {
     }
 }
 
+/// A number JSON has no way to write, as a request and a report name it:
+/// `{"$number": "NaN"}`, and the same of `Infinity` and `-Infinity`.
+pub fn unwritable(json: &serde_json::Value) -> Option<f64> {
+    let fields = json.as_object()?;
+    if fields.len() != 1 {
+        return None;
+    }
+    match fields.get("$number")?.as_str()? {
+        "NaN" => Some(f64::NAN),
+        "Infinity" => Some(f64::INFINITY),
+        "-Infinity" => Some(f64::NEG_INFINITY),
+        _ => None,
+    }
+}
+
 fn value_of(json: &serde_json::Value, names: &Names) -> Value {
     match json {
         serde_json::Value::String(text) => Value::str(text),
@@ -748,6 +766,10 @@ fn value_of(json: &serde_json::Value, names: &Names) -> Value {
         serde_json::Value::Number(number) => Value::Num(number.as_f64().unwrap_or(f64::NAN)),
         serde_json::Value::Array(items) => {
             Value::Arr(Arc::new(items.iter().map(|item| value_of(item, names)).collect()))
+        }
+        serde_json::Value::Object(fields) if unwritable(json).is_some() => {
+            let _ = fields;
+            Value::Num(unwritable(json).unwrap_or(f64::NAN))
         }
         serde_json::Value::Object(fields) => {
             let mut fields: Vec<(Sym, Value)> = fields

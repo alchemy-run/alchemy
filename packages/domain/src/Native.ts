@@ -273,6 +273,8 @@ type Type =
   | {
       readonly t: "num";
       readonly int: boolean;
+      /** Held to be finite: neither `NaN` nor an infinity. A whole number is. */
+      readonly finite?: true;
       readonly min?: number;
       readonly max?: number;
       readonly xmin?: number;
@@ -333,6 +335,7 @@ const typeOf = (ast: unknown): Type => {
       for (const check of node.checks ?? []) {
         const { id, payload } = check.annotations?.representation ?? {};
         if (id === "effect/schema/isInt") type = { ...type, int: true };
+        if (id === "effect/schema/isFinite") type = { ...type, finite: true };
         const most = (a: number | undefined, b: number | undefined, pick: typeof Math.max) =>
           a === undefined ? b : b === undefined ? a : pick(a, b);
         if (
@@ -349,6 +352,7 @@ const typeOf = (ast: unknown): Type => {
           type = {
             t: "num",
             int: type.int,
+            ...(type.finite ? { finite: true as const } : {}),
             ...(min === undefined ? {} : { min }),
             ...(max === undefined ? {} : { max }),
             ...(xmin === undefined ? {} : { xmin }),
@@ -977,6 +981,11 @@ export const check = (model: Model.Any, options: Options): Effect.Effect<Report,
           : Effect.succeed(parsed.depth === ANY ? { ...parsed, depth: "any" as const } : parsed),
       );
     });
-    child.stdin.end(JSON.stringify(request(model, options)));
+    // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
+    child.stdin.end(
+      JSON.stringify(request(model, options), (_, value: unknown) =>
+        typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
+      ),
+    );
     return Effect.sync(() => void child.kill());
   });

@@ -355,6 +355,26 @@ A rule that reads a view is proved through the view's own `evolve`, and a projec
 
 A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps.
 
+A proof is of numbers that are finite. `Schema.Number` lets `NaN` and both infinities through, and every comparison with `NaN` is false, so a guard written for numbers lets it by:
+
+```typescript title="packages/domain/src/Gauge.aggregate.ts"
+SetGauge: (_, cmd) => (cmd.level < 0 ? new TooLow() : [new GaugeSet({ level: cmd.level })]),
+```
+
+```text
+  ✗ Gauge.IsNeverBelowZero: broken by
+      SetGauge {"_tag":"SetGauge","gaugeId":"gauge-1","level":NaN}
+```
+
+A rule a command with such a field can change is searched for and not proved. `Schema.Finite`, `Schema.Int`, or a least and a most, says the number is finite, and the rule is proved:
+
+```diff lang="typescript" title="packages/domain/src/Gauge.command.ts"
+ export class SetGauge extends Domain.Command("SetGauge", {
+-  input: { gaugeId: Schema.String, level: Schema.Number },
++  input: { gaugeId: Schema.String, level: Schema.Finite },
+ }) {}
+```
+
 `proofs: false` turns the proofs off, and every rule is then searched for.
 
 ## Keep a rule proved
@@ -523,6 +543,8 @@ A compaction of an aggregate a view is built from is not run, and the report say
 A proof needs no values. A search sends commands that are known whole, so each field is given a few, and the engine makes them.
 
 A field is tried with every literal its schema names, and a truth with both. A number is tried at the least its schema allows and each side of every number a handler holds it against: the bank's daily limit is in `decide`, so an amount is tried just under it and just over.
+
+A number that need not be whole is tried between two whole ones. One its schema does not hold to be finite is tried as `NaN` and as an infinity, on each side the schema leaves open.
 
 A text that names an instance is given two ids, and the ids reactions make of them. A short search with a text of its own in every field shows which fields name which aggregate. That is how a deposit is sent to `customer-1-main`, the account the bank's policy opens for `customer-1`.
 

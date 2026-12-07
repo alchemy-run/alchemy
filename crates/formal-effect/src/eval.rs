@@ -230,7 +230,7 @@ impl Program {
     fn key_of(&self, key: &Value, line: u32) -> Res<Sym> {
         match key {
             Value::Str(text) => Ok(self.names.met(text)),
-            Value::Num(number) => Ok(self.names.met(&Value::Num(*number).json(&self.names).to_string())),
+            Value::Num(number) => Ok(self.names.met(&written(*number))),
             _ => unread(line, "a computed key that is no text and no number"),
         }
     }
@@ -384,7 +384,11 @@ impl Program {
                     let mut from = None;
                     for (at, (test, _)) in cases.iter().enumerate() {
                         if let Some(test) = test {
-                            if self.eval(test, env, host)? == on {
+                            let test = self.eval(test, env, host)?;
+                            let Some(same) = test.same(&on) else {
+                                return unread(0, "a case that is something made: whether it is the one switched on is not followed");
+                            };
+                            if same {
                                 from = Some(at);
                                 break;
                             }
@@ -599,10 +603,20 @@ impl Program {
                             }
                         }
                         let largest = member == "max";
-                        Ok(Value::Num(numbers.into_iter().fold(
-                            if largest { f64::NEG_INFINITY } else { f64::INFINITY },
-                            |best, next| if largest { best.max(next) } else { best.min(next) },
-                        )))
+                        let mut best = if largest { f64::NEG_INFINITY } else { f64::INFINITY };
+                        for next in numbers {
+                            // What is no number makes the answer no number, and of the two
+                            // zeroes the negative one is the lesser.
+                            if next.is_nan() || best.is_nan() {
+                                best = f64::NAN;
+                            } else if (largest && next > best)
+                                || (!largest && next < best)
+                                || (next == 0.0 && best == 0.0 && next.is_sign_negative() != largest)
+                            {
+                                best = next;
+                            }
+                        }
+                        Ok(Value::Num(best))
                     }
                     ("Math", "abs" | "floor" | "ceil" | "round" | "trunc") => match first(&mut args) {
                         Value::Num(number) => Ok(Value::Num(match member {
@@ -610,8 +624,19 @@ impl Program {
                             "floor" => number.floor(),
                             "ceil" => number.ceil(),
                             "trunc" => number.trunc(),
-                            // JavaScript rounds a half up, towards positive infinity.
-                            _ => (number + 0.5).floor(),
+                            // JavaScript rounds a half up, towards positive infinity. Adding
+                            // the half first would round twice: what is left over the whole
+                            // number below is exact, and is what is held against a half.
+                            _ if !number.is_finite() => number,
+                            _ => {
+                                let below = number.floor();
+                                let rounded = if number - below >= 0.5 { below + 1.0 } else { below };
+                                if rounded == 0.0 && number < 0.0 {
+                                    -0.0
+                                } else {
+                                    rounded
+                                }
+                            }
                         })),
                         _ => unread(line, "Math of something that is no number"),
                     },
@@ -954,21 +979,22 @@ impl Program {
         } else {
             args.remove(0)
         };
-        let apply = |item: &Value, host: &mut Option<&mut dyn Host>| {
-            self.call(&function, vec![item.clone()], line, host)
+        // A function a list is given is handed each item and its place.
+        let apply = |at: usize, item: &Value, host: &mut Option<&mut dyn Host>| {
+            self.call(&function, vec![item.clone(), Value::Num(at as f64)], line, host)
         };
         match name {
             "map" => {
                 let mut out = Vec::with_capacity(items.len());
-                for item in items.iter() {
-                    out.push(apply(item, host)?);
+                for (at, item) in items.iter().enumerate() {
+                    out.push(apply(at, item, host)?);
                 }
                 Ok(Value::Arr(Arc::new(out)))
             }
             "filter" => {
                 let mut out = Vec::new();
-                for item in items.iter() {
-                    if apply(item, host)?.truthy() {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
                         out.push(item.clone());
                     }
                 }
@@ -976,8 +1002,8 @@ impl Program {
             }
             "flatMap" => {
                 let mut out = Vec::new();
-                for item in items.iter() {
-                    match apply(item, host)? {
+                for (at, item) in items.iter().enumerate() {
+                    match apply(at, item, host)? {
                         Value::Arr(inner) => out.extend(inner.iter().cloned()),
                         other => out.push(other),
                     }
@@ -985,41 +1011,69 @@ impl Program {
                 Ok(Value::Arr(Arc::new(out)))
             }
             "every" => {
-                for item in items.iter() {
-                    if !apply(item, host)?.truthy() {
+                for (at, item) in items.iter().enumerate() {
+                    if !apply(at, item, host)?.truthy() {
                         return Ok(Value::Bool(false));
                     }
                 }
                 Ok(Value::Bool(true))
             }
             "some" => {
-                for item in items.iter() {
-                    if apply(item, host)?.truthy() {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
                         return Ok(Value::Bool(true));
                     }
                 }
                 Ok(Value::Bool(false))
             }
             "find" => {
-                for item in items.iter() {
-                    if apply(item, host)?.truthy() {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
                         return Ok(item.clone());
                     }
                 }
                 Ok(Value::Undef)
             }
             "reduce" => {
-                let mut total = if args.is_empty() {
-                    Value::Undef
+                // With nothing to start from, the first item is where it starts.
+                let (mut total, from) = if args.is_empty() {
+                    match items.first() {
+                        Some(first) => (first.clone(), 1),
+                        None => return unread(line, ".reduce of an empty list with nothing to start from"),
+                    }
                 } else {
-                    args.remove(0)
+                    (args.remove(0), 0)
                 };
-                for item in items.iter() {
-                    total = self.call(&function, vec![total, item.clone()], line, host)?;
+                for (at, item) in items.iter().enumerate().skip(from) {
+                    total = self.call(
+                        &function,
+                        vec![total, item.clone(), Value::Num(at as f64)],
+                        line,
+                        host,
+                    )?;
                 }
                 Ok(total)
             }
-            "includes" => Ok(Value::Bool(items.contains(&function))),
+            // A list holds what is the same as one of its items, and there what is no number
+            // is itself.
+            "includes" => {
+                for item in items.iter() {
+                    let found = match (item, &function) {
+                        (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
+                        (a, b) => match a.same(b) {
+                            Some(same) => same,
+                            None => return unread(
+                                line,
+                                ".includes of something made: whether it is one of the items is not followed",
+                            ),
+                        },
+                    };
+                    if found {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                Ok(Value::Bool(false))
+            }
             "concat" => {
                 let mut out = items.as_ref().clone();
                 for other in std::iter::once(function).chain(args) {
@@ -1430,7 +1484,7 @@ impl Program {
                 Ok(match &object {
                     Value::Obj(obj) => obj.get(*key).cloned().unwrap_or(Value::Undef),
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
-                    Value::Str(text) if *key == self.length => Value::Num(text.chars().count() as f64),
+                    Value::Str(text) if *key == self.length => Value::Num(text.encode_utf16().count() as f64),
                     Value::Arr(_) => lib(Lib::Method(object.clone(), *key)),
                     Value::Lib(inner) => match &**inner {
                         Lib::Module(module) => lib(Lib::Member(*module, *key)),
@@ -1458,17 +1512,39 @@ impl Program {
             Expr::Index(object, index) => {
                 let object = self.eval(object, env, host)?;
                 let index = self.eval(index, env, host)?;
-                Ok(match (&object, &index) {
-                    (Value::Arr(items), Value::Num(at)) => {
-                        items.get(*at as usize).cloned().unwrap_or(Value::Undef)
+                // A place is a whole number from zero up: anything else names nothing there.
+                let place = |at: f64, most: usize| {
+                    (at >= 0.0 && at.fract() == 0.0 && at < most as f64).then_some(at as usize)
+                };
+                match (&object, &index) {
+                    (Value::Arr(items), Value::Num(at)) => Ok(place(*at, items.len())
+                        .and_then(|at| items.get(at).cloned())
+                        .unwrap_or(Value::Undef)),
+                    // A text is read by its halves of sixteen bits: one that is half a letter is
+                    // no text the engine holds.
+                    (Value::Str(text), Value::Num(at)) => {
+                        let halves: Vec<u16> = text.encode_utf16().collect();
+                        match place(*at, halves.len()) {
+                            None => Ok(Value::Undef),
+                            Some(at) => match String::from_utf16(&halves[at..=at]) {
+                                Ok(letter) => Ok(Value::str(&letter)),
+                                Err(_) => unread(0, "half a letter read out of a text"),
+                            },
+                        }
                     }
-                    (Value::Obj(obj), Value::Str(key)) => self
+                    (Value::Obj(obj), Value::Str(key)) => Ok(self
                         .names
                         .find(key)
                         .and_then(|key| obj.get(key).cloned())
-                        .unwrap_or(Value::Undef),
-                    _ => Value::Undef,
-                })
+                        .unwrap_or(Value::Undef)),
+                    (Value::Obj(obj), Value::Num(key)) => Ok(self
+                        .names
+                        .find(&written(*key))
+                        .and_then(|key| obj.get(key).cloned())
+                        .unwrap_or(Value::Undef)),
+                    (Value::Undef | Value::Null, _) => Ok(Value::Undef),
+                    _ => unread(0, "a place read with something that is no number and no name"),
+                }
             }
             Expr::Call(callee, args, line) => {
                 let callee = self.eval(callee, env, host)?;
@@ -1517,14 +1593,20 @@ impl Program {
                 value => Ok(value),
             },
             Expr::Not(inner) => Ok(Value::Bool(!self.eval(inner, env, host)?.truthy())),
-            Expr::Neg(inner) => match self.eval(inner, env, host)? {
-                Value::Num(value) => Ok(Value::Num(-value)),
-                _ => Ok(Value::Num(f64::NAN)),
+            Expr::Neg(inner) => match self.eval(inner, env, host)?.number() {
+                Some(value) => Ok(Value::Num(-value)),
+                None => unread(0, "a text or something made, turned into a number"),
             },
             Expr::Binary(operator, left, right) => {
                 let left = self.eval(left, env, host)?;
                 let right = self.eval(right, env, host)?;
-                Ok(binary(*operator, &left, &right))
+                match binary(*operator, &left, &right) {
+                    Some(value) => Ok(value),
+                    None => unread(
+                        0,
+                        "an operator between two things made, or one that turns a text into a number",
+                    ),
+                }
             }
             Expr::Yield(inner) => {
                 let effect = self.eval(inner, env, host)?;
@@ -1536,13 +1618,9 @@ impl Program {
                 for (at, text) in texts.iter().enumerate() {
                     out.push_str(text);
                     if let Some(value) = values.get(at) {
-                        match self.eval(value, env, host)? {
-                            Value::Str(text) => out.push_str(&text),
-                            Value::Num(number) => out.push_str(&number.to_string()),
-                            Value::Bool(value) => out.push_str(if value { "true" } else { "false" }),
-                            Value::Null => out.push_str("null"),
-                            Value::Undef => out.push_str("undefined"),
-                            _ => {
+                        match self.eval(value, env, host)?.text() {
+                            Some(text) => out.push_str(&text),
+                            None => {
                                 return unread(
                                     0,
                                     "a template that writes out something that is no text or number",
@@ -1557,50 +1635,52 @@ impl Program {
     }
 }
 
-pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Value {
-    match (operator, left, right) {
-        (Binary::Eq, a, b) => {
-            crate::scope::compared(a, b);
-            Value::Bool(a == b)
+/// What an operator makes of two values, as JavaScript does. `None` where it is not followed:
+/// whether two things made are one and the same, and a text turned into a number.
+pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Value> {
+    use std::cmp::Ordering;
+    match operator {
+        Binary::Eq | Binary::Ne => {
+            crate::scope::compared(left, right);
+            let same = left.same(right)?;
+            Some(Value::Bool(same == (operator == Binary::Eq)))
         }
-        (Binary::Ne, a, b) => {
-            crate::scope::compared(a, b);
-            Value::Bool(a != b)
-        }
-        (Binary::Add, Value::Str(a), Value::Str(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
-        (Binary::Add, Value::Str(a), Value::Num(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
-        (Binary::Add, Value::Num(a), Value::Str(b)) => Value::Str(Arc::from(format!("{a}{b}"))),
-        (operator, Value::Num(a), Value::Num(b)) => match operator {
-            Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge if crate::scope::weighing() => {
-                // `<` and `>=` turn just below the number a field is held against.
-                crate::scope::weighed(*a, *b, Some(matches!(operator, Binary::Gt | Binary::Le)));
-                match operator {
-                    Binary::Lt => Value::Bool(a < b),
-                    Binary::Le => Value::Bool(a <= b),
-                    Binary::Gt => Value::Bool(a > b),
-                    _ => Value::Bool(a >= b),
+        // `+` joins where either side is a text, and adds where neither is.
+        Binary::Add if matches!(left, Value::Str(_)) || matches!(right, Value::Str(_)) => Some(Value::Str(
+            Arc::from(format!("{}{}", left.text()?, right.text()?)),
+        )),
+        Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
+            let order = match (left, right) {
+                (Value::Str(a), Value::Str(b)) => Some(before(a, b)),
+                (Value::Str(_), _) | (_, Value::Str(_)) => return None,
+                (a, b) => {
+                    let (a, b) = (a.number()?, b.number()?);
+                    if crate::scope::weighing() {
+                        // `<` and `>=` turn just below the number a field is held against.
+                        crate::scope::weighed(a, b, Some(matches!(operator, Binary::Gt | Binary::Le)));
+                    }
+                    // What is no number is neither before nor after anything.
+                    a.partial_cmp(&b)
                 }
-            }
-            Binary::Add => Value::Num(a + b),
-            Binary::Sub => Value::Num(a - b),
-            Binary::Mul => Value::Num(a * b),
-            Binary::Div => Value::Num(a / b),
-            Binary::Rem => Value::Num(a % b),
-            Binary::Lt => Value::Bool(a < b),
-            Binary::Le => Value::Bool(a <= b),
-            Binary::Gt => Value::Bool(a > b),
-            Binary::Ge => Value::Bool(a >= b),
-            Binary::Eq | Binary::Ne => unreachable!(),
-        },
-        (operator, Value::Str(a), Value::Str(b)) => match operator {
-            Binary::Lt => Value::Bool(a < b),
-            Binary::Le => Value::Bool(a <= b),
-            Binary::Gt => Value::Bool(a > b),
-            Binary::Ge => Value::Bool(a >= b),
-            _ => Value::Num(f64::NAN),
-        },
-        (Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge, _, _) => Value::Bool(false),
-        _ => Value::Num(f64::NAN),
+            };
+            Some(Value::Bool(match (operator, order) {
+                (_, None) => false,
+                (Binary::Lt, Some(order)) => order == Ordering::Less,
+                (Binary::Le, Some(order)) => order != Ordering::Greater,
+                (Binary::Gt, Some(order)) => order == Ordering::Greater,
+                (_, Some(order)) => order != Ordering::Less,
+            }))
+        }
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => {
+            let (a, b) = (left.number()?, right.number()?);
+            Some(Value::Num(match operator {
+                Binary::Add => a + b,
+                Binary::Sub => a - b,
+                Binary::Mul => a * b,
+                Binary::Div => a / b,
+                _ => a % b,
+            }))
+        }
     }
 }
 

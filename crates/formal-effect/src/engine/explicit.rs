@@ -1271,7 +1271,7 @@ pub(super) fn callers(model: &Model) -> Vec<(Vec<(Sym, Value)>, String)> {
                 values.iter().map(move |value| {
                     let mut given = given.clone();
                     given.push((*context, value.clone()));
-                    (given, format!("{label} as {}", value.json(&model.program.names)))
+                    (given, format!("{label} as {}", value.shown(&model.program.names)))
                 })
             })
             .collect();
@@ -1314,7 +1314,7 @@ pub(super) fn commands(model: &Model) -> Vec<(To, Value, Arc<str>)> {
             let label = format!(
                 "{} {}",
                 program.names.text(command.tag),
-                value.json(&program.names)
+                value.shown(&program.names)
             );
             made.push((to, value, Arc::from(label)));
         }
@@ -2010,7 +2010,7 @@ impl Search<'_> {
                     let label = format!(
                         "  ⟲ {} {} on {}",
                         program.names.text(rewrite.name),
-                        input.json(&program.names),
+                        input.shown(&program.names),
                         instance.id
                     );
                     if rewrite.delete {
