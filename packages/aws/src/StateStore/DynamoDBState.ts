@@ -36,7 +36,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { bucketEncryptionMatches, syncBucketEncryption } from "../S3/Bucket.ts";
+import { bucketEncryptionMatches, objectEncryption, syncBucketEncryption } from "../S3/Bucket.ts";
 import { customerKeyArn, kmsKeyring, resolveStateKey, StateKmsKey } from "./Key.ts";
 import {
   fenceLegacyStage,
@@ -449,7 +449,12 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       Effect.all(
         [
           tableEncrypted ? Effect.void : encryptTable(table, observed, keyArn),
-          bucketEncrypted ? Effect.void : syncBucketEncryption(bucket, encryption),
+          bucketEncrypted
+            ? Effect.void
+            : // Overflow objects are written with this encryption themselves.
+              syncBucketEncryption(bucket, encryption).pipe(
+                Effect.catchTag("BucketEncryptionNotConverged", () => Effect.void),
+              ),
         ],
         { concurrency: 2, discard: true },
       ),
@@ -622,12 +627,18 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       // overwritten in place.
       const suffix = yield* random.uuidV4();
       const ref = `${blobPrefix(key.stack, key.stage)}${encodeURIComponent(key.SK)}-${suffix}.json`;
+      // Encrypted as the bucket's default would, whether or not S3 has
+      // applied a just-changed default yet.
+      const encryption = stateBucketEncryption(
+        yield* target.pipe(Effect.flatMap(({ keyArn }) => keyArn)),
+      );
       yield* use(({ bucket }) =>
         s3.putObject({
           Bucket: bucket,
           Key: ref,
           Body: text,
           ContentType: "application/json",
+          ...objectEncryption(encryption),
         }),
       );
       payload = { ref: S(ref) };

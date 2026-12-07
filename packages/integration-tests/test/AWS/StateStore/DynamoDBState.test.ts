@@ -1191,3 +1191,58 @@ describe(
     );
   },
 );
+
+// A store's overflow objects must be encrypted with its key even while the
+// bucket's default isn't: S3 can take over 30s to apply a changed default
+// under load, and in CI a store leaves an existing bucket's settings alone
+// (unless `--yes`). Here the bucket keeps S3's default, as a bucket from
+// before the store's key has.
+test.provider(
+  "overflow objects are encrypted with the store's key whatever the bucket's default",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const storage = yield* stack.deploy(
+        Effect.gen(function* () {
+          const key = yield* AWS.KMS.Key("StateKey", {
+            description: "DynamoDB state store test",
+            deletionWindow: "7 days",
+          });
+          const table = yield* AWS.DynamoDB.Table("StateTable", {
+            partitionKey: "PK",
+            sortKey: "SK",
+            attributes: { PK: "S", SK: "S" },
+            sseSpecification: { Enabled: true, SSEType: "KMS", KMSMasterKeyId: key.keyArn },
+          });
+          const bucket = yield* AWS.S3.Bucket("OverflowBucket", { forceDestroy: true });
+          return {
+            tableName: table.tableName,
+            overflowBucketName: bucket.bucketName,
+            kmsKeyId: key.keyArn,
+            migrateFrom: false as const,
+          };
+        }),
+      );
+      const large = resource("Large", { blob: "x".repeat(4096) });
+
+      yield* withCIConfig(true)(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const state = yield* makeStore({ ...storage, overflowThreshold: 1024 });
+            yield* state.set({ stack: STACK, stage: "encrypted", fqn: large.fqn, value: large });
+          }),
+        ),
+      );
+
+      const [key] = yield* objectKeys(storage.overflowBucketName);
+      const head = yield* s3.headObject({ Bucket: storage.overflowBucketName, Key: key! });
+      const keyId = head.SSEKMSKeyId;
+      expect({
+        encryption: head.ServerSideEncryption,
+        key: Redacted.isRedacted(keyId) ? Redacted.value(keyId) : keyId,
+      }).toEqual({ encryption: "aws:kms", key: storage.kmsKeyId });
+
+      yield* stack.destroy();
+    }),
+  { tags: [...tags, "provider:aws:s3", "provider:aws:kms"], timeout: 180_000 },
+);
