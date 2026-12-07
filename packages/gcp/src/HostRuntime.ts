@@ -367,10 +367,10 @@ export const mountBoundVolumes = <T extends MountTemplate>(
 };
 
 /**
- * When the live template still has what a binding that is now gone
- * attached (volumes, mounts, the egress an NFS mount added), make the
- * desired template state them explicitly (empty rather than "unmanaged"),
- * so the host sees the difference and removes them.
+ * When the live template still has volumes a binding that is now gone
+ * attached, make the desired template state its volumes and main-container
+ * mounts explicitly (an empty list rather than "unmanaged"), so the host
+ * sees the difference and removes them.
  */
 export const clearStaleBoundVolumes = <T extends MountTemplate>(
   template: T,
@@ -379,21 +379,26 @@ export const clearStaleBoundVolumes = <T extends MountTemplate>(
   const staleVolumes =
     (observed?.volumes ?? []).some(isBoundVolume) ||
     (observed?.containers?.[0]?.volumeMounts ?? []).some(isBoundVolume);
-  const staleNetwork = template.vpcAccess === undefined && hasBoundNetwork(observed);
-  if (!staleVolumes && !staleNetwork) return template;
+  if (!staleVolumes) return template;
   return {
     ...template,
-    ...(staleNetwork ? { vpcAccess: {} } : {}),
-    ...(staleVolumes
-      ? {
-          volumes: template.volumes ?? [],
-          containers: template.containers?.map((container, index) =>
-            index === 0 ? { ...container, volumeMounts: container.volumeMounts ?? [] } : container,
-          ),
-        }
-      : {}),
+    volumes: template.volumes ?? [],
+    containers: template.containers?.map((container, index) =>
+      index === 0 ? { ...container, volumeMounts: container.volumeMounts ?? [] } : container,
+    ),
   };
 };
+
+/**
+ * Whether the live template still has the VPC egress an NFS mount added
+ * though no mount needs it and the user declares none. Cloud Run rejects
+ * an empty `vpcAccess`, so the host removes it by sending its template
+ * without one.
+ */
+export const hasStaleBoundNetwork = (
+  template: { vpcAccess?: unknown },
+  observed: MountTemplate | undefined,
+) => template.vpcAccess === undefined && hasBoundNetwork(observed);
 
 /** Two mounted volumes need Direct VPC egress on different networks. */
 export class BoundNetworkConflict extends Data.TaggedError("GCP.BoundNetworkConflict")<{

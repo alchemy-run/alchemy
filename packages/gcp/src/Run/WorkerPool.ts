@@ -37,6 +37,7 @@ import {
   clearStaleBoundVolumes,
   connectBoundVolumes,
   hasBoundVolumes,
+  hasStaleBoundNetwork,
   isManagedServiceAccount,
   mergeContainerEnv,
   mountBoundVolumes,
@@ -1152,7 +1153,7 @@ const makeWorkerPoolProvider = () =>
       // keeps) is desired state too, so a new image or secret version rolls
       // out.
       const synced = clearStaleBoundVolumes(template, current.template);
-      const staleVolumes = synced !== template;
+      const staleVolumes = synced !== template || hasStaleBoundNetwork(template, current.template);
       Object.assign(template, synced);
       const templateChanged =
         (news.template !== undefined ||

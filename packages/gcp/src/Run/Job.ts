@@ -35,6 +35,7 @@ import {
   alchemyRuntimeEnv,
   clearStaleBoundVolumes,
   connectBoundVolumes,
+  hasStaleBoundNetwork,
   isManagedServiceAccount,
   mergeContainerEnv,
   mountBoundVolumes,
@@ -773,6 +774,13 @@ const desiredTemplate = (
   };
 };
 
+const withoutVpcAccess = (
+  template: cloudrun.GoogleCloudRunV2ExecutionTemplate,
+): cloudrun.GoogleCloudRunV2ExecutionTemplate => ({
+  ...template,
+  template: { ...template.template, vpcAccess: undefined },
+});
+
 /** Waits on a Cloud Run long-running operation (revisions roll out in minutes). */
 const waitForOperation = (
   operation: cloudrun.GoogleLongrunningOperation,
@@ -1052,13 +1060,13 @@ const makeJobProvider = () =>
         ),
         observedTask,
       );
-      const connected = clearStaleBoundVolumes(
-        yield* connectBoundVolumes(
-          { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
-          hostBindings,
-        ),
-        observedTask,
+      const connected = yield* connectBoundVolumes(
+        { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
+        hostBindings,
       );
+      // Egress a removed NFS mount added goes by sending the template
+      // without `vpcAccess` (Cloud Run rejects an empty one).
+      const staleNetwork = hasStaleBoundNetwork(connected, observedTask);
       const effectiveNews: JobProps = {
         ...news,
         containers: mounted.containers as JobContainer[] | undefined,
@@ -1137,8 +1145,9 @@ const makeJobProvider = () =>
         news.encryptionKey !== undefined &&
         (current.template?.template?.encryptionKey ?? "") !== news.encryptionKey;
       const vpcChanged =
-        effectiveNews.vpcAccess !== undefined &&
-        stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess ?? {});
+        staleNetwork ||
+        (effectiveNews.vpcAccess !== undefined &&
+          stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess));
       const volumesChanged =
         effectiveNews.volumes !== undefined &&
         stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);
@@ -1178,7 +1187,9 @@ const makeJobProvider = () =>
           annotations: news.annotations !== undefined ? desiredAnnotations : current.annotations,
           launchStage: news.launchStage ?? current.launchStage,
           binaryAuthorization: news.binaryAuthorization ?? current.binaryAuthorization,
-          template: desiredTemplate(effectiveNews, current),
+          template: staleNetwork
+            ? withoutVpcAccess(desiredTemplate(effectiveNews, current))
+            : desiredTemplate(effectiveNews, current),
           name,
         });
         yield* waitForOperation(operation);
