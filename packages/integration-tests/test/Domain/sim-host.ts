@@ -53,6 +53,8 @@ const makeStorage = (
     delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
       Effect.sync(() => {
         if (typeof keyOrKeys === "string") return data.delete(keyOrKeys);
+        // And at most 128 a delete.
+        if (keyOrKeys.length > 128) throw new Error("more than 128 keys");
         return keyOrKeys.filter((key) => data.delete(key)).length;
       })) as DurableObjects.ObjectStorage["delete"],
     list: <T>(options: DurableObjects.ListOptions = {}) =>
