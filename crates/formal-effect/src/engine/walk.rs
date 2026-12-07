@@ -134,7 +134,14 @@ impl Engine for Walk {
             // A walk reaches what it happens on: it is never all there is.
             complete: false,
             rules: search.reports(&broken, &strayed, &trace),
-            unread,
+            unread: {
+                for note in super::explicit::unran_notes() {
+                    if !unread.contains(&note) {
+                        unread.push(note);
+                    }
+                }
+                unread
+            },
         }
     }
 }

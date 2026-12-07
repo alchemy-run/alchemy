@@ -1171,10 +1171,10 @@ fn apply_decision(
                 } else {
                     held.clone()
                 };
-                if let Ok(Ok(kept)) = decided(model, &check.rule, vec![given], contexts) {
-                    if !kept.truthy() {
-                        BROKE.with(|broke| broke.borrow_mut().push(at));
-                    }
+                match decided(model, &check.rule, vec![given], contexts) {
+                    Ok(Ok(kept)) if !kept.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
+                    Err(stop) => unran(model, &check.name, &stop),
+                    _ => {}
                 }
             }
             after.push((*name, held));
@@ -1367,6 +1367,38 @@ thread_local! {
     static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The rules the engine could not run somewhere it looked at them, by name, with what stopped
+/// it. Such a rule was not checked: it stands `skipped`, never `checked`.
+static UNRAN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// A rule could not be run: it is code the engine has no model for.
+fn unran(model: &Model, rule: &str, stop: &Stop) {
+    let Stop::Unread(what) = stop else { return };
+    let mut unran = UNRAN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !unran.iter().any(|(name, _)| name == rule) {
+        unran.push((rule.to_string(), model.program.place(what)));
+    }
+}
+
+/// Whether a rule was one the engine could not run.
+fn was_unran(rule: &str) -> bool {
+    UNRAN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .any(|(name, _)| name == rule)
+}
+
+/// What to say of each rule the engine could not run.
+pub(super) fn unran_notes() -> Vec<String> {
+    UNRAN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .map(|(rule, what)| format!("{rule} is a rule the engine does not run: {what}"))
+        .collect()
+}
+
 /// Look at each rule an aggregate declares of itself, on what one of its instances just recorded.
 fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, contexts: &[(Sym, Value)]) {
     let names = &model.program.names;
@@ -1385,11 +1417,11 @@ fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, 
         } else {
             after.clone()
         };
-        // A rule the engine does not run is not passed off as broken.
-        if let Ok(Ok(held)) = decided(model, &check.rule, vec![given], contexts) {
-            if !held.truthy() {
-                BROKE.with(|broke| broke.borrow_mut().push(at));
-            }
+        // A rule the engine does not run is not passed off as broken, nor as checked.
+        match decided(model, &check.rule, vec![given], contexts) {
+            Ok(Ok(held)) if !held.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
+            Err(stop) => unran(model, &check.name, &stop),
+            _ => {}
         }
     }
 }
@@ -1754,8 +1786,10 @@ impl<'m> Search<'m> {
                 },
                 standing: match (kind, at.is_some()) {
                     (Rule::Sometimes, true) => "reached",
-                    (Rule::Sometimes, false) => "unreached",
                     (_, true) => "broken",
+                    // A rule that could not be run was not looked at.
+                    (_, false) if was_unran(name) => "skipped",
+                    (Rule::Sometimes, false) => "unreached",
                     (_, false) => "checked",
                 },
                 trace: at.map(trace).unwrap_or_default(),
@@ -1773,7 +1807,13 @@ impl<'m> Search<'m> {
                         } else {
                             "aggregate"
                         },
-                        standing: if at.is_some() { "broken" } else { "checked" },
+                        standing: if at.is_some() {
+                            "broken"
+                        } else if was_unran(&check.name) {
+                            "skipped"
+                        } else {
+                            "checked"
+                        },
                         trace: at.map(trace).unwrap_or_default(),
                     }),
             )
@@ -1825,7 +1865,7 @@ impl Search<'_> {
                 match program.call(rule, vec![given.clone()], 0, &mut None) {
                     Ok(held) if held.truthy() != found => {}
                     Ok(_) => out.broken.push(index),
-                    Err(stop) => note(stop, &mut out.unread),
+                    Err(stop) => unran(model, self.rules[index].0, &stop),
                 }
             }
         }
@@ -1837,7 +1877,7 @@ impl Search<'_> {
             match related(model, state, over, holds) {
                 Ok(true) => {}
                 Ok(false) => out.broken.push(index),
-                Err(stop) => note(stop, &mut out.unread),
+                Err(stop) => unran(model, self.rules[index].0, &stop),
             }
         }
         // Any reaction that can takes its next step, with each answer an external system can give.
@@ -2102,10 +2142,12 @@ impl Search<'_> {
                                 {
                                     continue;
                                 }
-                                if let Ok(Ok(kept)) = decided(model, &check.rule, vec![held.clone()], &[]) {
-                                    if !kept.truthy() {
-                                        BROKE.with(|broke| broke.borrow_mut().push(rule));
+                                match decided(model, &check.rule, vec![held.clone()], &[]) {
+                                    Ok(Ok(kept)) if !kept.truthy() => {
+                                        BROKE.with(|broke| broke.borrow_mut().push(rule))
                                     }
+                                    Err(stop) => unran(model, &check.name, &stop),
+                                    _ => {}
                                 }
                             }
                             next.instances[at].state = held;
@@ -2271,7 +2313,14 @@ impl Engine for Explicit {
             transitions,
             complete,
             rules: search.reports(&broken, &strayed, &trace),
-            unread,
+            unread: {
+                for note in unran_notes() {
+                    if !unread.contains(&note) {
+                        unread.push(note);
+                    }
+                }
+                unread
+            },
         }
     }
 }

@@ -170,8 +170,9 @@ it.effect(
         'OpenPurse {"_tag":"OpenPurse","amount":2,"id":"a"}',
       ]);
       // A rule that counts with `++` is not run, and the report says so: it is not passed off as kept.
+      expect(rules.CountedWithALoop).toMatchObject({ standing: "skipped" });
       expect(report.unread).toEqual([
-        "Split.model.ts:16: an expression the engine does not run: UpdateExpression",
+        "CountedWithALoop is a rule the engine does not run: Split.model.ts:16: an expression the engine does not run: UpdateExpression",
       ]);
     }),
   60_000,

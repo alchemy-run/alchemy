@@ -975,7 +975,9 @@ export const report = (
             ? [
                 `${rule.name} is not reached: the model says it can happen, and nothing the search sent makes it`,
               ]
-            : [],
+            : rule.standing === "skipped"
+              ? [`${rule.name} was not looked at: the engine does not run it, and says why above`]
+              : [],
         ),
         ...required(rules, require),
         ...unlocked.reasons,

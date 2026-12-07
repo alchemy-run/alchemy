@@ -315,7 +315,7 @@ Assumed
 
 **Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which.
 
-**It did not run** names code the engine left out, so the report says nothing of it. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
+**It did not run** names code the engine left out, so the report says nothing of it. A rule it could not run is named there with what stopped it, is marked as not looked at, and fails the verification: it is never reported as checked. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
 
 ### What a proof covers
 
