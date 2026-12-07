@@ -446,6 +446,9 @@
       "path": "./examples/cloudflare-turso-drizzle/tsconfig.json"
     },
     {
+      "path": "./examples/cloudflare-workers-for-platforms/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-convex-worker/tsconfig.json"
     },
     {

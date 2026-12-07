@@ -31,6 +31,12 @@ Examples create billable infrastructure. Follow each README's cleanup commands.
 
 These are separate database integrations. `aws-rds` uses plain `pg`, not Drizzle.
 
+## Multi-tenant platforms
+
+| Runtime | Per tenant | Runnable project |
+| --- | --- | --- |
+| Cloudflare Workers for Platforms | a user Worker, with its own Durable Objects, created at runtime | [cloudflare-workers-for-platforms](./cloudflare-workers-for-platforms) |
+
 ## Guides and lifecycle
 
 - [Choose a database](https://alchemy.run/sql/databases).
