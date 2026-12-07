@@ -62,6 +62,40 @@ test(
 );
 
 test(
+  "an Effect worker reaches a NAMED entrypoint through bindWorker(target, { entrypoint })",
+  Effect.gen(function* () {
+    const { effectCallerUrl } = yield* stack;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+
+    // The target's default export has no `greet`: the greeting proves the
+    // binding carried `entrypoint: "Api"`.
+    const res = yield* client.get(`${effectCallerUrl}/greet?name=carol`).pipe(coldStartRetry);
+    expect(yield* res.text).toBe("hello carol from Api");
+  }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 180_000,
+  },
+);
+
+test(
+  "an Effect worker binds a second NAMED entrypoint of the same target",
+  Effect.gen(function* () {
+    const { effectCallerUrl } = yield* stack;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+
+    // `Admin` beside `Api`: each entrypoint is its own binding, so neither
+    // replaces the other.
+    const res = yield* client.get(`${effectCallerUrl}/whoami`).pipe(coldStartRetry);
+    expect(yield* res.text).toBe("Admin");
+  }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 180_000,
+  },
+);
+
+test(
   "a worker reaches its own NAMED entrypoint through WorkerEntrypoint(name)",
   Effect.gen(function* () {
     const { targetUrl } = yield* stack;

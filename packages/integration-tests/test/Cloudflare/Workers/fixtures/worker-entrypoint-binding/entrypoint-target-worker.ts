@@ -21,6 +21,16 @@ export class Api extends WorkerEntrypoint<unknown, Record<string, unknown>> {
 }
 
 /**
+ * A second named entrypoint, so a caller can bind two entrypoints of this
+ * Worker side by side.
+ */
+export class Admin extends WorkerEntrypoint {
+  async whoami(): Promise<string> {
+    return "Admin";
+  }
+}
+
+/**
  * `SELF` is `Cloudflare.WorkerEntrypoint<Api>({ entrypoint: "Api", props })`:
  * this Worker's own `Api` entrypoint, bound by name.
  *
