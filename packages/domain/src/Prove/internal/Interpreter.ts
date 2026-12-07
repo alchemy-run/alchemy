@@ -2898,8 +2898,11 @@ export const make = (given: Loader, run: Run): Interpreter => {
     }
     // `+` joins text only where one side is text: otherwise it adds, as numbers.
     if (operator === "+" && (textual(a) || textual(b))) {
-      // A number in a string is its text. The solver knows the text of a
-      // number only as the real `String` gives it, one number at a time.
+      // A number in a string is its text. A whole number is written out
+      // exactly: Z3's `str.from_int` is its decimal text, with the sign in
+      // front, as `BigDecimal.format` already writes it
+      // (Models/Decimals.ts). Anything else the solver knows only as the
+      // real `String` gives it, one number at a time.
       const written = (v: V) =>
         textual(v) ??
         (v._tag === "Num" || v._tag === "Big" || v._tag === "Bool"
@@ -2908,16 +2911,22 @@ export const make = (given: Loader, run: Run): Interpreter => {
             ? Smt.string(v._tag === "Null" ? "null" : "undefined")
             : v._tag === "Term" && v.term.sort === "Bool"
               ? ({ sort: "String", text: `(ite ${v.term.text} "true" "false")` } as const)
-              : v._tag === "Term" && (v.term.sort === "Int" || v.term.sort === "Real")
-                ? current.run.apply(
-                    `String of ${v.term.sort}`,
-                    v.term,
-                    "String",
-                    String,
-                    undefined,
-                    true,
-                  )
-                : undefined);
+              : v._tag === "Term" && v.term.sort === "Int" && v.big !== true
+                ? ({
+                  sort: "String",
+                  text:
+                    `(str.++ (ite (< ${v.term.text} 0) "-" "") (str.from_int (abs ${v.term.text})))`,
+                } as const)
+                : v._tag === "Term" && (v.term.sort === "Int" || v.term.sort === "Real")
+                  ? current.run.apply(
+                      `String of ${v.term.sort}`,
+                      v.term,
+                      "String",
+                      String,
+                      undefined,
+                      true,
+                    )
+                  : undefined);
       const s = written(a);
       const t = written(b);
       if (s && t)
