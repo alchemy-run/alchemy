@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ensureDockerSwarm } from "../Docker/Runtime.ts";
 import { conformance, rebuild, waitForReady } from "../Domain/conformance/conformance.ts";
+import { throughput } from "../Domain/conformance/throughput.ts";
 import DomainWorkerV1 from "./fixtures/domain/worker-v1.ts";
 import DomainWorker from "./fixtures/domain/worker.ts";
 
@@ -68,7 +69,8 @@ describe.skipIf(!!process.env.FAST)(
       // https://github.com/cloudflare/workerd/issues/8275
       unsupported: ["backlog"],
     });
-    // No `latency` or `throughput` here: their steady load trips the same workerd error.
+    // No `latency` here: its steady load trips the same workerd error.
+    throughput({ kind: "local", test, label: "workerd (local Docker)", url: workerUrl });
 
     // After the cases that read the model as deployed: it redeploys the Worker.
     rebuild({

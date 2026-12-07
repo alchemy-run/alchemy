@@ -1,17 +1,23 @@
 /**
- * How fast a Domain platform carries an aggregate's events to its views. A
- * counter imports its events in one command, so the commit is one write and
- * what is timed is delivery: from the import's reply until `CounterTotal`
- * has every event. A counter's events also reach its other views and
- * projections (see `model.ts`), as an application's do.
+ * How fast a Domain platform delivers an aggregate's events, one case per
+ * shape of delivery, run on every platform like the conformance suite. A
+ * case imports each instance's events in one command, so the commit is one
+ * write and what is timed is delivery: from the last import's reply until
+ * every target has every event. The shapes are `latency-model.ts`'s:
  *
- * - `depth`: `DOMAIN_BENCH_DEPTH` (default 1000) events into one counter, the
- *   ordered path to one view key.
- * - `width`: `DOMAIN_BENCH_WIDTH` (default `20x50`, counters x events) imported
- *   at once, many view keys filling side by side.
+ * - `one`: a view keyed by its aggregate, from one instance, then from many at once;
+ * - `four`: four views of one aggregate;
+ * - `chain`: a view fed by a view;
+ * - `shared`: many instances into one key, keyed by a value (`keyOf`);
+ * - `spread`: one event routed to four keys (`keyOf` routes);
+ * - `logged`: a projection appending to a stream.
  *
- * Each cell prints a `BENCH` line of JSON; the run ends with a table.
+ * Each case fails below its floor (`floor`, events a second per key), and
+ * prints a `BENCH` line of JSON. `DOMAIN_BENCH_EVENTS` (default 500) sets the
+ * events per case, and `DOMAIN_BENCH_INSTANCES` (default 20) the instances
+ * of the cases that run many.
  */
+import { expect } from "@alchemy.run/test";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -23,6 +29,8 @@ type TestFn = (
   options?: { readonly timeout?: number; readonly tags?: ReadonlyArray<string> },
 ) => void;
 
+export type Shape = "one" | "four" | "chain" | "shared" | "spread" | "logged";
+
 export interface ThroughputOptions {
   readonly test: TestFn;
   /** Where the platform runs: on this machine, or in a cloud. */
@@ -31,16 +39,22 @@ export interface ThroughputOptions {
   readonly label: string;
   /** The front's base URL, once it is deployed. */
   readonly url: Effect.Effect<string, any, any>;
+  /**
+   * The fewest events a second each key must be delivered, below which a
+   * case fails: delivery has regressed. One number, or one per shape.
+   * @default 50
+   */
+  readonly floor?: number | Partial<Record<Shape | "many", number>>;
+  /** Cases the platform can't run, each named with its reason where it is listed. */
+  readonly unsupported?: ReadonlyArray<Shape | "many">;
 }
 
-const DEPTH = Number(process.env.DOMAIN_BENCH_DEPTH ?? "1000");
-const [WIDTH_COUNTERS, WIDTH_EVENTS] = (process.env.DOMAIN_BENCH_WIDTH ?? "20x50")
-  .split("x")
-  .map(Number) as [number, number];
-/** The longest a cell waits for its views, before it reports what it has. */
+const EVENTS = Number(process.env.DOMAIN_BENCH_EVENTS ?? "500");
+const INSTANCES = Number(process.env.DOMAIN_BENCH_INSTANCES ?? "20");
+/** How long a case waits for its targets before it fails with what they have. */
 const BUDGET_MS = 120_000;
-/** How often the views are read while they fill. */
-const POLL = "200 millis";
+/** How often the targets are read while they fill. */
+const POLL_MS = 200;
 
 const get = <T>(base: string, path: string) =>
   Effect.gen(function* () {
@@ -55,89 +69,138 @@ const get = <T>(base: string, path: string) =>
   }).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }));
 
 export interface Delivery {
-  /** Events imported across the counters. */
+  /** Events every key must end with, summed over the keys. */
   readonly events: number;
+  /** The keys read. */
+  readonly keys: number;
   /** How long the imports took to reply. */
   readonly importMs: number;
-  /** From the last import's reply until every view key had its events. */
+  /** From the last import's reply until every key had its events. */
   readonly deliveryMs: number;
-  /** Events delivered per second of `deliveryMs`. */
+  /** Events delivered a second, over every key. */
   readonly eventsPerSecond: number;
-  /** Events the views had when the cell stopped waiting. */
+  /** Events delivered a second, per key. */
+  readonly perKey: number;
+  /** Events the keys had when the case stopped waiting. */
   readonly delivered: number;
 }
 
 /**
- * Import `events` into each of `counters` new counters at once, then read
- * `CounterTotal` until each has them all, or `budget` runs out.
+ * Import `events` into each of `instances` new instances of `shape` at once,
+ * then read the shape's target until each key has them all, or `budget` runs
+ * out. A `shared` run's instances all feed one key, `run` itself.
  */
 export const delivery = (
   base: string,
+  shape: Shape,
   run: string,
-  counters: number,
+  instances: number,
   events: number,
   budget = BUDGET_MS,
 ) =>
   Effect.gen(function* () {
-    const ids = Array.from({ length: counters }, (_, index) => `${run}-${index}`);
+    const ids = Array.from({ length: instances }, (_, index) => `${run}-${index}`);
+    const keys = shape === "shared" ? [run] : ids;
+    const expected = shape === "shared" ? instances * events : events;
     const start = yield* Clock.currentTimeMillis;
     yield* Effect.forEach(
       ids,
       (id) =>
-        get<{ readonly version: number }>(base, `/import/${id}?n=${events}`).pipe(
+        get<{ readonly version: number }>(
+          base,
+          `/throughput/${id}?shape=${shape}&n=${events}&group=${run}`,
+        ).pipe(
           Effect.filterOrFail(
             (reply) => reply.version === events,
-            (reply) => new Error(`/import/${id} answered ${JSON.stringify(reply)}`),
+            (reply) => new Error(`/throughput/${id} answered ${JSON.stringify(reply)}`),
           ),
         ),
       { concurrency: 6 },
     );
     const imported = yield* Clock.currentTimeMillis;
     const have = new Map<string, number>();
-    const read = Effect.forEach(
-      ids.filter((id) => (have.get(id) ?? 0) < events),
-      (id) =>
-        Effect.map(get<{ readonly increments: number }>(base, `/total/${id}`), (view) =>
-          have.set(id, view.increments),
-        ),
-      { concurrency: 6, discard: true },
+    const read = Effect.suspend(() =>
+      Effect.forEach(
+        keys.filter((key) => (have.get(key) ?? 0) < expected),
+        (key) =>
+          Effect.map(get<{ readonly count: number }>(base, `/count/${key}?shape=${shape}`), (got) =>
+            have.set(key, got.count),
+          ),
+        { concurrency: 6, discard: true },
+      ),
     );
-    const delivered = () => ids.reduce((sum, id) => sum + (have.get(id) ?? 0), 0);
-    yield* Effect.suspend(() => read).pipe(
+    const delivered = () => keys.reduce((sum, key) => sum + (have.get(key) ?? 0), 0);
+    yield* read.pipe(
       Effect.repeat({
-        schedule: Schedule.spaced(POLL),
-        until: () => delivered() === counters * events,
-        times: Math.ceil(budget / 200),
+        schedule: Schedule.spaced(`${POLL_MS} millis`),
+        until: () => delivered() === keys.length * expected,
+        times: Math.ceil(budget / POLL_MS),
       }),
     );
-    const done = yield* Clock.currentTimeMillis;
-    const deliveryMs = done - imported;
+    const deliveryMs = Math.max((yield* Clock.currentTimeMillis) - imported, 1);
+    const eventsPerSecond = Math.round((delivered() / deliveryMs) * 1000);
     return {
-      events: counters * events,
+      events: keys.length * expected,
+      keys: keys.length,
       importMs: imported - start,
       deliveryMs,
-      eventsPerSecond: Math.round((delivered() / Math.max(deliveryMs, 1)) * 1000),
+      eventsPerSecond,
+      perKey: Math.round(eventsPerSecond / keys.length),
       delivered: delivered(),
     } satisfies Delivery;
   });
 
-export const throughput = ({ test, kind, label, url }: ThroughputOptions) =>
-  test(
-    `throughput: how fast an aggregate's events reach its views (${label})`,
-    Effect.gen(function* () {
-      const base = yield* url;
-      const run = `tp-${crypto.randomUUID().slice(0, 8)}`;
-      const rows: Array<Record<string, string | number>> = [];
-      const cell = (name: string, counters: number, events: number) =>
-        Effect.gen(function* () {
-          const result = yield* delivery(base, `${run}-${name}`, counters, events);
-          const row = { platform: label, cell: name, counters, ...result };
-          rows.push(row);
-          yield* Effect.sync(() => console.log(`BENCH ${JSON.stringify(row)}`));
-        });
-      yield* cell("depth", 1, DEPTH);
-      yield* cell("width", WIDTH_COUNTERS, WIDTH_EVENTS);
-      yield* Effect.sync(() => console.table(rows));
-    }),
-    { timeout: 2 * BUDGET_MS + 300_000, tags: [kind] },
-  );
+/** The cases: a shape, how many instances it imports into, and what the case says. */
+const CASES: ReadonlyArray<{
+  readonly name: Shape | "many";
+  readonly shape: Shape;
+  readonly instances: number;
+  readonly title: string;
+}> = [
+  { name: "one", shape: "one", instances: 1, title: "a view keyed by its aggregate" },
+  {
+    name: "many",
+    shape: "one",
+    instances: INSTANCES,
+    title: `${INSTANCES} instances' views at once`,
+  },
+  { name: "four", shape: "four", instances: 1, title: "four views of one aggregate" },
+  { name: "chain", shape: "chain", instances: 1, title: "a view fed by a view" },
+  {
+    name: "shared",
+    shape: "shared",
+    instances: INSTANCES,
+    title: `${INSTANCES} instances into one key`,
+  },
+  { name: "spread", shape: "spread", instances: 1, title: "one event routed to four keys" },
+  { name: "logged", shape: "logged", instances: 1, title: "a projection writing a stream" },
+];
+
+export const throughput = ({
+  test,
+  kind,
+  label,
+  url,
+  floor = 50,
+  unsupported = [],
+}: ThroughputOptions) => {
+  const run = crypto.randomUUID().slice(0, 8);
+  for (const { name, shape, instances, title } of CASES) {
+    if (unsupported.includes(name)) continue;
+    const least = typeof floor === "number" ? floor : (floor[name] ?? 50);
+    // A shared key takes every instance's events: split them so it gets `EVENTS`.
+    const events = shape === "shared" ? Math.ceil(EVENTS / instances) : EVENTS;
+    test(
+      `throughput: ${title}`,
+      Effect.gen(function* () {
+        const result = yield* delivery(yield* url, shape, `tp-${run}-${name}`, instances, events);
+        yield* Effect.sync(() =>
+          console.log(`BENCH ${JSON.stringify({ platform: label, case: name, ...result })}`),
+        );
+        expect(result.delivered).toBe(result.events);
+        expect(result.perKey).toBeGreaterThanOrEqual(least);
+      }),
+      { timeout: BUDGET_MS + 120_000, tags: [kind] },
+    );
+  }
+};

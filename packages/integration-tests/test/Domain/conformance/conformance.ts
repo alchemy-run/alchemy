@@ -17,7 +17,6 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import { caseNames } from "../vault/cases.ts";
 import { ConformanceApi, RECEIPT_RETENTION, SECRET } from "./model.ts";
-import { delivery } from "./throughput.ts";
 
 type TestFn = (
   name: string,
@@ -43,11 +42,6 @@ export interface ConformanceOptions {
    * minutes of work with nothing else arriving.
    */
   readonly unsupported?: ReadonlyArray<"backlog">;
-  /**
-   * The fewest events a second an aggregate's imported history may reach its
-   * view at: below it, delivery has regressed (see `throughput.ts`).
-   */
-  readonly deliveryRate?: number;
 }
 
 const fresh = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}`;
@@ -155,7 +149,6 @@ export const conformance = ({
   kind,
   within = 30_000,
   unsupported = [],
-  deliveryRate = 50,
 }: ConformanceOptions) => {
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
@@ -314,17 +307,6 @@ export const conformance = ({
         expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(10).fill("Hidden"));
       }
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
-    options,
-  );
-
-  test(
-    "an aggregate's history reaches its views in batches, not an event at a time",
-    Effect.gen(function* () {
-      // Each event also reaches the counter's other views and projections.
-      const result = yield* delivery(yield* url, fresh("delivery"), 1, 500, within);
-      expect(result.delivered).toBe(500);
-      expect(result.eventsPerSecond).toBeGreaterThanOrEqual(deliveryRate);
-    }),
     options,
   );
 
