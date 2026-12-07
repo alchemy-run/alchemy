@@ -1,4 +1,4 @@
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as Gateway from "alchemy/Gateway";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stage } from "alchemy/Stage";

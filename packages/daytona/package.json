@@ -1,7 +1,7 @@
 {
   "name": "@alchemy.run/daytona",
   "version": "2.0.0-beta.88",
-  "description": "Daytona sandboxes, snapshots, volumes, secrets and the in-sandbox toolbox for Alchemy.",
+  "description": "Daytona sandboxes, images, snapshots, volumes, secrets, projects and the in-sandbox toolbox for Alchemy, on the v0 API and the v2 API (`@alchemy.run/daytona/v2`).",
   "keywords": [
     "ai-agents",
     "alchemy",
@@ -29,6 +29,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./v2": "./src/v2/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -40,7 +41,14 @@
         "worker": "./src/index.ts",
         "default": "./lib/index.js"
       },
+      "./v2": {
+        "types": "./lib/v2/index.d.ts",
+        "bun": "./src/v2/index.ts",
+        "worker": "./src/v2/index.ts",
+        "default": "./lib/v2/index.js"
+      },
       "./internal/*": null,
+      "./v2/internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",
         "bun": "./src/*.ts",
@@ -81,7 +89,8 @@
   },
   "alchemy": {
     "contributes": [
-      "@alchemy.run/daytona/Contributions"
+      "@alchemy.run/daytona/Contributions",
+      "@alchemy.run/daytona/v2/Contributions"
     ]
   }
 }

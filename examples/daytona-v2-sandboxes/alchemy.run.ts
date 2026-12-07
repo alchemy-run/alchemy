@@ -1,6 +1,6 @@
 // alchemy.run.ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

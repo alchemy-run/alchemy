@@ -1,4 +1,4 @@
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as Effect from "effect/Effect";
 
 /** The documented async form: a plain `{ fetch }` module, served publicly. */

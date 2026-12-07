@@ -21,7 +21,6 @@
     "@alchemy.run/cloudflare-runtime": "workspace:*",
     "@alchemy.run/convex": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
-    "@alchemy.run/daytona-v2": "workspace:*",
     "@alchemy.run/digitalocean": "workspace:*",
     "@alchemy.run/docker": "workspace:*",
     "@alchemy.run/domain": "workspace:*",

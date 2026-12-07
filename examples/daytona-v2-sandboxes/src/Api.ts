@@ -1,6 +1,6 @@
 // src/Api.ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";

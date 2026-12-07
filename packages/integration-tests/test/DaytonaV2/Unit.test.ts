@@ -1,18 +1,18 @@
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import {
   DAYTONA_V2_AUTH_PROVIDER_NAME,
   DaytonaV2Auth,
   type DaytonaV2AuthConfig,
   type DaytonaV2ResolvedCredentials,
-} from "@alchemy.run/daytona-v2/AuthProvider";
-import { checkRuntimeDockerfile } from "@alchemy.run/daytona-v2/internal/Images";
+} from "@alchemy.run/daytona/v2/AuthProvider";
+import { checkRuntimeDockerfile } from "@alchemy.run/daytona/v2/internal/Images";
 import {
   definedLabels,
   toLabelKey,
   toLabels,
   userLabels,
-} from "@alchemy.run/daytona-v2/internal/Labels";
-import { tar } from "@alchemy.run/daytona-v2/internal/Tar";
+} from "@alchemy.run/daytona/v2/internal/Labels";
+import { tar } from "@alchemy.run/daytona/v2/internal/Tar";
 import { describe, expect, it } from "@alchemy.run/test";
 import { AuthProvidersLive, getAuthProvider } from "alchemy/Auth/AuthProvider";
 import { PlatformServices } from "alchemy/Util/PlatformServices";

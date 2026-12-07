@@ -57,7 +57,7 @@ const makeBootstrap =
   (handler: string) =>
   (importPath: string): string =>
     `
-import { bootstrap } from "@alchemy.run/daytona-v2/Bootstrap";
+import { bootstrap } from "@alchemy.run/daytona/v2/Bootstrap";
 import { ${handler} as entrypoint } from ${JSON.stringify(importPath)};
 
 await bootstrap(entrypoint);

@@ -1,5 +1,5 @@
 // src/Images.ts
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 
 /** Node 24 with git. */
 export const Base = DaytonaV2.Image("Base", { image: "node:24-bookworm" });

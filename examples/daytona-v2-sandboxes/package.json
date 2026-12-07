@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
-    "@alchemy.run/daytona-v2": "workspace:*",
+    "@alchemy.run/daytona": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },

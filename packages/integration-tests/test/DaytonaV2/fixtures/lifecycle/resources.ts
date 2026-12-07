@@ -1,4 +1,4 @@
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as Dockerfile from "@alchemy.run/docker/Dockerfile";
 
 /**

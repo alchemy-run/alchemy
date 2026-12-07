@@ -1,11 +1,11 @@
-# @alchemy.run/daytona-v2
+# @alchemy.run/daytona/v2
 
 [Daytona v2](https://www.daytona.io) for [Alchemy](https://alchemy.run): sandboxes, images, snapshots, volumes, secrets and projects on Daytona's project-scoped API (`https://api.daytona.com`), built on [`@distilled.cloud/daytona/v2`](https://github.com/alchemy-run/distilled).
 
 It installs beside `@alchemy.run/daytona` (v0), so v0 stacks keep working while new ones target v2. See [Moving from v0](#moving-from-v0).
 
 ```sh
-pnpm add alchemy @alchemy.run/daytona-v2 effect
+pnpm add alchemy @alchemy.run/daytona/v2 effect
 ```
 
 ## Sign in
@@ -27,7 +27,7 @@ There are two ways to get a sandbox:
 
 ```typescript
 // src/Images.ts — built at deploy
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 
 export const Base = DaytonaV2.Image("Base", { image: "node:22-bookworm" });
 
@@ -191,7 +191,7 @@ Delivery order isn't guaranteed, so order events by `occurred_at`. Drop repeats 
 
 ## Moving from v0
 
-| v0 (`@alchemy.run/daytona`) | v2 (`@alchemy.run/daytona-v2`) |
+| v0 (`@alchemy.run/daytona`) | v2 (`@alchemy.run/daytona/v2`) |
 | --- | --- |
 | `Snapshot` (an image to boot from) | `Image` |
 | none | `Snapshot` (memory + disk of a running sandbox) |

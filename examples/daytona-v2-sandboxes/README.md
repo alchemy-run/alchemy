@@ -13,4 +13,4 @@ alchemy profile edit --add DaytonaV2
 bun run deploy
 ```
 
-See [`@alchemy.run/daytona-v2`](../../packages/daytona-v2/README.md) for the docs.
+See [`@alchemy.run/daytona/v2`](../../packages/daytona/src/v2/README.md) for the docs.
