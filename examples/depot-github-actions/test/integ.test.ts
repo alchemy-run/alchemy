@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Projects from "@distilled.cloud/depot/projects";
 import * as Actions from "@distilled.cloud/github/actions";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -29,29 +30,36 @@ test.provider.skipIf(!(token && organizationId && githubToken && owner && reposi
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const { projectId } = yield* stack.deploy(Build(owner, repository, variableName));
-      const variable = yield* Actions.getRepoVariable({
-        owner,
-        repo: repository,
-        name: variableName,
-      });
-      expect(variable.value).toBe(projectId);
-      const { trustPolicies } = yield* Projects.listTrustPolicies({ projectId });
-      expect(
-        trustPolicies.some(
-          (policy) =>
-            policy.github?.repositoryOwner === owner && policy.github?.repository === repository,
-        ),
-      ).toBe(true);
-      yield* stack.destroy();
-      const deletedVariable = yield* Actions.getRepoVariable({
-        owner,
-        repo: repository,
-        name: variableName,
-      }).pipe(Effect.flip);
-      expect(deletedVariable._tag).toBe("NotFound");
-      const deleted = yield* Projects.getProject({ projectId }).pipe(Effect.flip);
-      expect(deleted._tag).toBe("DepotNotFound");
+      const location = { owner, repo: repository, name: variableName };
+      yield* Effect.acquireUseRelease(
+        Actions.createRepoVariable({ ...location, value: "existing" }),
+        () =>
+          Effect.gen(function* () {
+            const build = Build(owner, repository, variableName);
+            const refused = yield* stack.deploy(build).pipe(Effect.flip);
+            expect(refused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
+            yield* stack.destroy();
+            expect((yield* Actions.getRepoVariable(location)).value).toBe("existing");
+
+            const { projectId } = yield* stack.deploy(build.pipe(adopt(true)));
+            expect((yield* Actions.getRepoVariable(location)).value).toBe(projectId);
+            const { trustPolicies } = yield* Projects.listTrustPolicies({ projectId });
+            expect(
+              trustPolicies.some(
+                (policy) =>
+                  policy.github?.repositoryOwner === owner &&
+                  policy.github?.repository === repository,
+              ),
+            ).toBe(true);
+            yield* stack.destroy();
+            const deletedVariable = yield* Actions.getRepoVariable(location).pipe(Effect.flip);
+            expect(deletedVariable._tag).toBe("NotFound");
+            const deleted = yield* Projects.getProject({ projectId }).pipe(Effect.flip);
+            expect(deleted._tag).toBe("DepotNotFound");
+          }),
+        () =>
+          Actions.deleteRepoVariable(location).pipe(Effect.catchTag("NotFound", () => Effect.void)),
+      );
     }),
   { timeout: 90_000 },
 );

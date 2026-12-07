@@ -79,7 +79,6 @@ export const RulesetProvider = () =>
         );
       return {
         stables: ["repositoryId", "rulesetId"],
-        nuke: { dependsOn: ["Depot.Code.Repository"] },
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
           if (isResolved(news) && news.repositoryId !== olds.repositoryId)

@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/sandboxes";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -10,9 +11,11 @@ export interface ReadFile extends Binding.Service<
   ReadFile,
   "Depot.Sandboxes.ReadFile",
   (
-    sandboxId: string,
+    sandboxId: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
-    (request: ReadFileRequest) => Stream.Stream<Api.FileChunk, Api.ReadFileError, RuntimeContext>
+    (request: ReadFileRequest) => Stream.Stream<Api.FileChunk, Api.ReadFileError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

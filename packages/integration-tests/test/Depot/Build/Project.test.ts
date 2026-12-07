@@ -1,15 +1,27 @@
 import * as Depot from "@alchemy.run/depot";
 import { expect } from "@alchemy.run/test";
 import * as Api from "@distilled.cloud/depot/projects";
+import { createHostRuntimeContext } from "alchemy/Runtime/Process";
+import { RuntimeContext, unpackEnvValue } from "alchemy/RuntimeContext";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { enabled, runtime, test } from "../setup.ts";
+import { enabled, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
   "create, update, and delete a Depot build project and its project token",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
+      const host = createHostRuntimeContext("Test.Depot")("Depot");
+      let env: Record<string, string> = {};
+      const runtime = Layer.succeed(RuntimeContext, {
+        ...host,
+        get: <T>(key: string) => Effect.sync(() => unpackEnvValue<T>(env[key])),
+      });
+      const listBuilds =
+        yield* Deferred.make<Effect.Success<ReturnType<typeof Depot.Build.ListBuilds>>>();
       const deploy = (name: string, description: string) =>
         stack.deploy(
           Effect.gen(function* () {
@@ -18,7 +30,12 @@ test.provider.skipIf(!enabled)(
               projectId: project.projectId,
               description,
             });
-            return { projectId: project.projectId, tokenId: token.tokenId };
+            const client = yield* Depot.Build.ListBuilds(project.projectId).pipe(
+              Effect.provide(Depot.Build.ListBuildsHttp),
+              Effect.provide(runtime),
+            );
+            yield* Deferred.succeed(listBuilds, client);
+            return { projectId: project.projectId, tokenId: token.tokenId, env: host.env };
           }),
         );
       const ids = yield* deploy("alchemy-depot-project-test", "Initial test token");
@@ -32,10 +49,9 @@ test.provider.skipIf(!enabled)(
       expect(tokens.find(({ tokenId }) => tokenId === ids.tokenId)?.description).toContain(
         "Updated test token",
       );
-      const page = yield* Effect.gen(function* () {
-        const listBuilds = yield* Depot.Build.ListBuilds(ids.projectId);
-        return yield* listBuilds({ pageSize: 1 });
-      }).pipe(Effect.provide(Depot.Build.ListBuildsHttp), Effect.provide(runtime));
+      env = updated.env;
+      const client = yield* Deferred.await(listBuilds);
+      const page = yield* client({ pageSize: 1 }).pipe(Effect.provide(runtime));
       expect(page.builds).toEqual([]);
 
       yield* stack.destroy();

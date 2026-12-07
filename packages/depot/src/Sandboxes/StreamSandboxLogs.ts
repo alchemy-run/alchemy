@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/sandboxes";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -10,11 +11,13 @@ export interface StreamSandboxLogs extends Binding.Service<
   StreamSandboxLogs,
   "Depot.Sandboxes.StreamSandboxLogs",
   (
-    sandboxId: string,
+    sandboxId: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
     (
       request: StreamSandboxLogsRequest,
-    ) => Stream.Stream<Api.SandboxLogEntry, Api.StreamSandboxLogsError, RuntimeContext>
+    ) => Stream.Stream<Api.SandboxLogEntry, Api.StreamSandboxLogsError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

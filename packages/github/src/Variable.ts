@@ -1,5 +1,6 @@
 import * as Actions from "@distilled.cloud/github/actions";
 import * as Repos from "@distilled.cloud/github/repos";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -30,6 +31,9 @@ export interface VariableProps {
    * Variable value.
    */
   value: string;
+
+  /** Require explicit adoption if the variable already exists on the first deploy. */
+  requireAdoption?: boolean;
 
   /**
    * Optional environment. When set the variable is scoped to that GitHub
@@ -164,7 +168,13 @@ export const VariableProvider = () =>
       }
     }),
 
-    reconcile: Effect.fn(function* ({ news, olds }) {
+    read: Effect.fn(function* ({ olds, output }) {
+      if (output || !olds.requireAdoption) return output;
+      const observed = yield* getVariable(olds);
+      return observed && Unowned({ updatedAt: observed.updated_at });
+    }),
+
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       // A variable is keyed by its location (repo vs. environment). A
       // location change normally arrives as a replacement (see `diff`); this
       // guard is the safety net for the plan-time path where `news` contained
@@ -186,6 +196,14 @@ export const VariableProvider = () =>
       if (observed === undefined) {
         yield* createVariable(news);
         return { updatedAt: DateTime.formatIso(yield* DateTime.now) };
+      }
+
+      if (news.requireAdoption && olds === undefined && output === undefined) {
+        return yield* new OwnedBySomeoneElse({
+          message: `GitHub variable '${news.owner}/${news.repository}:${news.name}' already exists. Re-run with --adopt to take it over.`,
+          resourceType: Variable.Type,
+          logicalId: id,
+        });
       }
 
       // Sync — PATCH the value if it drifted; skip the call when the

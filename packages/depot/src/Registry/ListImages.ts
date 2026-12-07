@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/registry";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 
@@ -9,11 +10,13 @@ export interface ListImages extends Binding.Service<
   ListImages,
   "Depot.Registry.ListImages",
   (
-    repository: string,
+    repository: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
     (
       request: ListImagesRequest,
-    ) => Effect.Effect<Api.ListImagesResponse, Api.ListImagesError, RuntimeContext>
+    ) => Effect.Effect<Api.ListImagesResponse, Api.ListImagesError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

@@ -201,8 +201,11 @@ const testCommands: Readonly<Record<string, ReadonlyArray<string>>> = {
   "./examples/depot-github-actions": ["pnpm", "test"],
 };
 
-/** Examples the CLI lifecycle leaves out: see {@link testCommands}. */
-const withoutCliLifecycle: ReadonlySet<string> = new Set(["./examples/cloudflare-ai-issues"]);
+/** Examples excluded from the HTTP CLI lifecycle harness. */
+const withoutCliLifecycle: ReadonlySet<string> = new Set([
+  "./examples/cloudflare-ai-issues",
+  "./examples/depot-github-actions",
+]);
 
 const serialGroup = (example: string): string | undefined =>
   example.startsWith("./examples/aws-") ? "floci" : undefined;

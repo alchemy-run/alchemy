@@ -78,10 +78,7 @@ export const VariableProvider = () =>
         stables: ["id", "variableId"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (
-            isResolved(news) &&
-            (news.name !== olds.name || news.variantName !== olds.variantName)
-          ) {
+          if (isResolved(news) && news.name !== olds.name) {
             return { action: "replace" } as const;
           }
         }),

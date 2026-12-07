@@ -14,6 +14,7 @@ export const Build = (owner: string, repository: string, variableName = "DEPOT_P
       repository,
       name: variableName,
       value: project.projectId,
+      requireAdoption: true,
     });
     return { projectId: project.projectId };
   });

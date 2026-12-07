@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/sandboxes";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -13,11 +14,13 @@ export interface RunCommand extends Binding.Service<
   RunCommand,
   "Depot.Sandboxes.RunCommand",
   (
-    sandboxId: string,
+    sandboxId: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
     (
       request: RunCommandRequest,
-    ) => Stream.Stream<Api.SandboxCommandExecutionEvent, Api.RunCommandError, RuntimeContext>
+    ) => Stream.Stream<Api.SandboxCommandExecutionEvent, Api.RunCommandError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

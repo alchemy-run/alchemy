@@ -9,18 +9,19 @@ test.provider.skipIf(!enabled)(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (value: string) =>
+      const deploy = (variantName: string, value: string) =>
         stack.deploy(
           Depot.CI.Variable("Variable", {
             name: "ALCHEMY_DEPOT_TEST_VARIABLE",
-            variantName: "test",
+            variantName,
             value,
           }),
         );
-      const created = yield* deploy("initial");
-      const updated = yield* deploy("updated");
+      const created = yield* deploy("test", "initial");
+      const updated = yield* deploy("renamed", "updated");
       expect(updated.id).toBe(created.id);
       const { variant } = yield* Api.getVariableVariant({ id: created.id });
+      expect(variant?.name).toBe("renamed");
       expect(variant?.value).toBe("updated");
       yield* stack.destroy();
       const missing = yield* Api.getVariableVariant({ id: created.id }).pipe(Effect.flip);

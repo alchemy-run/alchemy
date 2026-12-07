@@ -104,8 +104,12 @@ export const RepositoryProvider = () =>
             (news.github?.toLowerCase() !== olds.github?.toLowerCase() ||
               news.name !== olds.name ||
               (news.defaultBranch ?? "main") !== (olds.defaultBranch ?? "main"))
-          )
-            return { action: "replace" } as const;
+          ) {
+            return {
+              action: "replace",
+              deleteFirst: olds.name !== undefined && olds.name === news.name,
+            } as const;
+          }
         }),
         read: Effect.fn(function* ({ id, olds, output, previous }) {
           if (output) return yield* find({ repositoryId: output.repositoryId });
