@@ -1027,14 +1027,8 @@ export const backfillRuntime = Effect.fn(function* (
   ): Effect.Effect<A, E> => Effect.provide(effect, context);
   const storage: Backfill.Storage = {
     get: <A>(key: string) => provide(state.storage.get<A>(key)),
-    put: (entries) =>
-      provide(
-        Object.keys(entries).length === 0
-          ? Effect.void
-          : state.storage.put(entries as Record<string, unknown>),
-      ),
-    delete: (keys) =>
-      provide(keys.length === 0 ? Effect.void : Effect.asVoid(state.storage.delete([...keys]))),
+    put: (entries) => provide(putRows(state.storage, Object.entries(entries))),
+    delete: (keys) => provide(deleteRows(state.storage, keys)),
     list: <A>(options: {
       readonly prefix: string;
       readonly startAfter?: string;
