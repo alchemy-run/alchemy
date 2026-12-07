@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Chores, ChoresApi, GiveUpLive, ReminderLive } from "./fixtures/Chore.model.ts";
+import { Book } from "./fixtures/Book.aggregate.ts";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
 import { Covered, Escrow } from "./fixtures/Escrow.aggregate.ts";
 import {
@@ -181,6 +182,24 @@ it.effect(
       expect(failed.message).toContain("✗ NeverGoesDown");
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+it.effect(
+  "a keyOf over a template with a whole number is read, not reported as failing",
+  () =>
+    Effect.gen(function* () {
+      // The month is a whole number in a template: before #4153 every
+      // command reaching `keyOf` was reported "not supported … keyOf fails"
+      // and the solver gave up on `|String of Int|`.
+      const report = yield* Verify.aggregate(Book, {
+        depth: 3,
+        budget: 5_000,
+        allow: { truncated: true },
+      });
+      expect(Verify.render(report)).not.toContain("keyOf fails");
+      expect(Verify.render(report)).not.toContain("String of Int");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );
 
 it.effect(
