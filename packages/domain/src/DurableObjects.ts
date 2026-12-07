@@ -261,13 +261,22 @@ export interface ModelLayout {
 
 const pad = (n: number) => n.toString().padStart(12, "0");
 
-/** Put rows in batches: Cloudflare's storage takes at most 128 keys a put. */
+/** The most keys Cloudflare's storage takes in one put or delete. */
+const STORAGE_KEYS = 128;
+
+/** Put rows in batches of {@link STORAGE_KEYS}. */
 const putRows = <T>(storage: ObjectStorage, rows: ReadonlyArray<readonly [string, T]>) =>
   Effect.forEach(
-    Arr.chunksOf(rows, 128),
+    Arr.chunksOf(rows, STORAGE_KEYS),
     (batch) => storage.put(Object.fromEntries(batch) as Record<string, T>),
     { discard: true },
   );
+
+/** Delete rows in batches of {@link STORAGE_KEYS}. */
+const deleteRows = (storage: ObjectStorage, keys: ReadonlyArray<string>) =>
+  Effect.forEach(Arr.chunksOf(keys, STORAGE_KEYS), (batch) => storage.delete([...batch]), {
+    discard: true,
+  });
 
 /** Every row under a prefix, in key order, read a page at a time. */
 const allRows = Effect.fn(function* <T>(storage: ObjectStorage, prefix: string) {
@@ -623,8 +632,18 @@ const drainLease = Effect.fn(function* (state: ObjectStateShape, lease: string) 
   } satisfies WorkLease;
 });
 
-/** The most rows one call of a drain hands on, and deletes in one write. */
-const CALL_ROWS = 128;
+/**
+ * The most rows one call of a drain hands on. Each call is a round trip
+ * that waits for both ends' writes to be durable, so a call carries as much
+ * as is staged.
+ */
+const CALL_ROWS = 4_000;
+
+/**
+ * The most a call of a drain carries, as JSON, unless one row alone is more:
+ * well inside what a call between objects may carry on every host.
+ */
+const CALL_BYTES = 4 * 1024 * 1024;
 
 /**
  * The calls a drain has in flight at once, one per lane: a Worker
@@ -701,7 +720,7 @@ const queue = Effect.fn(function* <Row>(
     }
     const started = yield* Clock.currentTimeMillis;
     // Rows listed and not yet handed on, by lane, in order.
-    const waiting = new Map<string, Array<readonly [string, Row]>>();
+    const waiting = new Map<string, Array<readonly [key: string, row: Row, bytes: number]>>();
     const busy = new Set<string>();
     const ended = yield* Queue.unbounded<void>();
     let listedThrough: string | undefined;
@@ -709,10 +728,23 @@ const queue = Effect.fn(function* <Row>(
     /** Hand a lane's waiting rows on, and delete them once their work succeeds. */
     const send = (lane: string) =>
       Effect.suspend(() => {
-        const rows = waiting.get(lane)!.splice(0, batch);
+        const listed = waiting.get(lane)!;
+        let take = 0;
+        let bytes = 0;
+        while (take < listed.length && take < batch) {
+          bytes += listed[take]![2];
+          if (take > 0 && bytes > CALL_BYTES) break;
+          take += 1;
+        }
+        const rows = listed.splice(0, take);
         busy.add(lane);
         return process(rows.map(([, row]) => row)).pipe(
-          Effect.andThen(state.storage.delete(rows.map(([key]) => key))),
+          Effect.andThen(
+            deleteRows(
+              state.storage,
+              rows.map(([key]) => key),
+            ),
+          ),
           Effect.exit,
           Effect.flatMap((exit) => {
             busy.delete(lane);
@@ -726,18 +758,24 @@ const queue = Effect.fn(function* <Row>(
       while (true) {
         const late = failure !== undefined || (yield* Clock.currentTimeMillis) - started >= PASS_MS;
         if (!late) {
-          // What was staged since the last look joins its lane.
-          const page = yield* state.storage.list<Row>({
-            prefix,
-            limit: CALL_ROWS,
-            ...(listedThrough === undefined ? {} : { startAfter: listedThrough }),
-          });
-          for (const [key, row] of page) {
-            listedThrough = key;
-            const lane = laneOf(row);
-            const rows = waiting.get(lane);
-            if (rows === undefined) waiting.set(lane, [[key, row]]);
-            else rows.push([key, row]);
+          let listed = 0;
+          for (const rows of waiting.values()) listed += rows.length;
+          // Listed ahead only so far: rows wait in memory until their lane frees.
+          if (listed < LANES * batch) {
+            // What was staged since the last look joins its lane.
+            const page = yield* state.storage.list<Row>({
+              prefix,
+              limit: CALL_ROWS,
+              ...(listedThrough === undefined ? {} : { startAfter: listedThrough }),
+            });
+            for (const [key, row] of page) {
+              listedThrough = key;
+              const lane = laneOf(row);
+              const entry = [key, row, JSON.stringify(row).length] as const;
+              const rows = waiting.get(lane);
+              if (rows === undefined) waiting.set(lane, [entry]);
+              else rows.push(entry);
+            }
           }
           for (const [lane, rows] of waiting) {
             if (busy.size >= LANES) break;
@@ -1807,7 +1845,10 @@ const aggregateObject = Effect.fn(function* (
         }
         const gone = changes.filter((change) => change.after === undefined);
         if (gone.length > 0) {
-          yield* state.storage.delete(gone.map((change) => `event:${pad(change.seq)}`));
+          yield* deleteRows(
+            state.storage,
+            gone.map((change) => `event:${pad(change.seq)}`),
+          );
         }
         yield* putRows(
           state.storage,
@@ -2639,10 +2680,10 @@ const viewObject = Effect.fn(function* (
       accepted.forEach((input, index) => {
         log[`in:${pad(inputs + index + 1)}`] = packRow(input, base);
       });
-      if (accepted.length > 0) yield* state.storage.put(log);
+      if (accepted.length > 0) yield* putRows(state.storage, Object.entries(log));
       yield* state.storage.put("in-seq", inputs + accepted.length);
       yield* state.storage.put("snapshot", result.snapshot);
-      if (result.entries.length > 0) yield* state.storage.put(rows);
+      if (result.entries.length > 0) yield* putRows(state.storage, Object.entries(rows));
       const live = yield* Backfill.routeCommit(
         sourceFor(key),
         kit.targets,
@@ -3258,7 +3299,7 @@ const projectionObject = Effect.fn(function* (
                   processed: Math.max(current.processed, run[run.length - 1]!.position),
                 } satisfies ProjectionMeta);
                 // A handled input is not kept: the store the handler wrote has it.
-                yield* state.storage.delete(rows.size === 0 ? [] : [...rows.keys()]);
+                yield* deleteRows(state.storage, [...rows.keys()]);
                 // Inputs handled on 2.0.0-beta.87 and earlier stayed: a batch of them goes each run.
                 if (!(yield* state.storage.get<boolean>("in-pruned"))) {
                   const handled = yield* state.storage.list({
@@ -3304,8 +3345,14 @@ const projectionObject = Effect.fn(function* (
       delivery,
       at: yield* Clock.currentTimeMillis,
     } satisfies Accepted);
-    // The drain, once the batch has waited: never later than one already
-    // armed, so a steady stream of inputs can't keep putting it off.
+    yield* armDrain;
+    return { ...meta, key, accepted: position } satisfies ProjectionMeta;
+  });
+  /**
+   * The drain, once the batch has waited: never later than one already
+   * armed, so a steady stream of inputs can't keep putting it off.
+   */
+  const armDrain = Effect.gen(function* () {
     const at = (yield* Clock.currentTimeMillis) + waitMillis;
     const armed = yield* callback.getStatus("drain");
     yield* callback.schedule("drain", {
@@ -3313,7 +3360,6 @@ const projectionObject = Effect.fn(function* (
       payload: {},
       progress: yield* advance,
     });
-    return { ...meta, key, accepted: position } satisfies ProjectionMeta;
   });
   /**
    * Take a rewrite's revision of an event. One the key has not been given
@@ -3430,6 +3476,51 @@ const projectionObject = Effect.fn(function* (
     yield* save(yield* append(key, meta, delivery));
     return true;
   });
+  /**
+   * Accept deliveries in order. A run of ordinary ones, while the key holds no
+   * revision, is written at once: each source's cursor is read once, and the
+   * log rows, the cursors and the drain are written once. Callers hold the
+   * exclusive section and its transaction.
+   */
+  const intakeAll = Effect.fn(function* (key: string, deliveries: ReadonlyArray<Delivery>) {
+    const ordinary = (delivery: Delivery) =>
+      delivery.revision === undefined && (delivery.target.generation ?? 0) === kit.generation;
+    let index = 0;
+    while (index < deliveries.length) {
+      const first = deliveries[index]!;
+      if (!ordinary(first)) {
+        yield* intake(key, first);
+        index += 1;
+        continue;
+      }
+      yield* reset;
+      let meta = yield* upgrade(yield* readMeta);
+      if ((meta.pending ?? 0) > 0) {
+        yield* intake(key, first);
+        index += 1;
+        continue;
+      }
+      const cursors = new Map<string, number>();
+      const rows: Array<readonly [string, Accepted]> = [];
+      const at = yield* Clock.currentTimeMillis;
+      for (; index < deliveries.length && ordinary(deliveries[index]!); index += 1) {
+        const delivery = deliveries[index]!;
+        const accepted = cursors.get(delivery.source) ?? (yield* cursor(INTAKE, delivery.source));
+        cursors.set(delivery.source, Math.max(accepted, delivery.seq));
+        if (accepted >= delivery.seq) continue;
+        const position = meta.accepted + 1;
+        rows.push([`in:${pad(position)}`, { position, delivery, at }]);
+        meta = { ...meta, key, accepted: position };
+      }
+      if (rows.length === 0) continue;
+      yield* putRows(state.storage, rows);
+      yield* armDrain;
+      yield* putRows<unknown>(state.storage, [
+        ["meta", meta],
+        ...[...cursors].map(([source, seq]) => [INTAKE + source, seq] as const),
+      ]);
+    }
+  });
   const target = targetId({
     kind: "projection",
     name: kit.name,
@@ -3479,10 +3570,7 @@ const projectionObject = Effect.fn(function* (
       singleSource: () => kit.singleSource,
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
-      apply: (deliveries) =>
-        runtime.provide(
-          Effect.orDie(Effect.forEach(deliveries, (d) => intake(key, d), { discard: true })),
-        ),
+      apply: (deliveries) => runtime.provide(Effect.orDie(intakeAll(key, deliveries))),
       after: runtime.provide(Effect.flatMap(Clock.currentTimeMillis, handOn)),
     }));
   // Listed before the backfill writes its first entry, or by its job after a live one.
@@ -3503,14 +3591,7 @@ const projectionObject = Effect.fn(function* (
           // write, and after the drain that write arms: due later, it runs after it.
           const list = listAfterCommit(runtime.jobs, key);
           yield* taken.length > 0
-            ? exclusively(
-                state.storage.transaction(
-                  Effect.andThen(
-                    Effect.forEach(taken, (delivery) => intake(key, delivery), { discard: true }),
-                    list,
-                  ),
-                ),
-              )
+            ? exclusively(state.storage.transaction(Effect.andThen(intakeAll(key, taken), list)))
             : list;
         }),
       ),
