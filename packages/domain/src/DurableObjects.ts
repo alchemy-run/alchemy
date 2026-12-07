@@ -680,13 +680,17 @@ const queue = Effect.fn(function* <Row>(
   // A callback ignores a schedule whose progress isn't past the pending
   // one's, so each staging and each hand-on counts one past both the last
   // and every row staged (schedules once carried the staged count).
-  const advance = Effect.gen(function* () {
-    const staged = (yield* state.storage.get<number>(`${name}-seq`)) ?? 0;
-    const progress =
-      Math.max((yield* state.storage.get<number>(`${name}-progress`)) ?? 0, staged) + 1;
-    yield* state.storage.put(`${name}-progress`, progress);
-    return progress;
-  });
+  const advance = (stagedOverride?: number) =>
+    Effect.gen(function* () {
+      const staged = stagedOverride ?? (yield* state.storage.get<number>(`${name}-seq`)) ?? 0;
+      const progress =
+        Math.max((yield* state.storage.get<number>(`${name}-progress`)) ?? 0, staged) + 1;
+      yield* state.storage.put(`${name}-progress`, progress);
+      return progress;
+    });
+  // Incremented on each stage() in this instance so drain() can skip redundant
+  // re-lists once a page returns fewer than CALL_ROWS rows and nothing new staged.
+  let stagedEpoch = 0;
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Durable Object provides its state and RuntimeContext on every event
   const drain: Effect.Effect<void> = Effect.gen(function* () {
     // Nothing staged: nothing to do, and no lease to take.
@@ -722,22 +726,28 @@ const queue = Effect.fn(function* <Row>(
           Effect.forkChild,
         );
       });
+    let exhausted = false;
+    let seenEpoch = stagedEpoch;
     const more = yield* Effect.gen(function* () {
       while (true) {
         const late = failure !== undefined || (yield* Clock.currentTimeMillis) - started >= PASS_MS;
         if (!late) {
-          // What was staged since the last look joins its lane.
-          const page = yield* state.storage.list<Row>({
-            prefix,
-            limit: CALL_ROWS,
-            ...(listedThrough === undefined ? {} : { startAfter: listedThrough }),
-          });
-          for (const [key, row] of page) {
-            listedThrough = key;
-            const lane = laneOf(row);
-            const rows = waiting.get(lane);
-            if (rows === undefined) waiting.set(lane, [[key, row]]);
-            else rows.push([key, row]);
+          if (!exhausted || seenEpoch !== stagedEpoch) {
+            seenEpoch = stagedEpoch;
+            // What was staged since the last look joins its lane.
+            const page = yield* state.storage.list<Row>({
+              prefix,
+              limit: CALL_ROWS,
+              ...(listedThrough === undefined ? {} : { startAfter: listedThrough }),
+            });
+            exhausted = page.size < CALL_ROWS;
+            for (const [key, row] of page) {
+              listedThrough = key;
+              const lane = laneOf(row);
+              const rows = waiting.get(lane);
+              if (rows === undefined) waiting.set(lane, [[key, row]]);
+              else rows.push([key, row]);
+            }
           }
           for (const [lane, rows] of waiting) {
             if (busy.size >= LANES) break;
@@ -756,7 +766,7 @@ const queue = Effect.fn(function* <Row>(
     // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
     if (more) {
       yield* callback
-        .schedule("drain", { after: 0, payload: {}, progress: yield* exclusively(advance) })
+        .schedule("drain", { after: 0, payload: {}, progress: yield* exclusively(advance()) })
         .pipe(Effect.orDie);
     }
   }) as Effect.Effect<void>;
@@ -770,13 +780,14 @@ const queue = Effect.fn(function* <Row>(
      */
     stage: Effect.fn(function* (rows: ReadonlyArray<Row>) {
       if (rows.length === 0) return;
+      stagedEpoch += 1;
       const last = ((yield* state.storage.get<number>(`${name}-seq`)) ?? 0) + rows.length;
       yield* putRows(
         state.storage,
         rows.map((row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row]),
       );
       yield* state.storage.put(`${name}-seq`, last);
-      yield* callback.schedule("drain", { after: 0, payload: {}, progress: yield* advance });
+      yield* callback.schedule("drain", { after: 0, payload: {}, progress: yield* advance(last) });
     }),
     /** Process staged rows now, and wait (unless another drain holds the lease). */
     flush: drain,
@@ -1208,15 +1219,23 @@ const REGISTER_JOB = "bf-register";
  */
 const REGISTER_AFTER_MS = 1;
 
+/** Active instances already durably registered in the directory (monotonic write-once flag). */
+const registeredInstances = new WeakSet<ObjectStateShape>();
+
 /**
  * List an instance in the directory, so every instance with an event can be
  * reached when a consumer is added later.
  */
 const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfill.SourceRef) {
   const state = yield* ObjectState;
-  if (yield* state.storage.get<boolean>("registered")) return;
+  if (registeredInstances.has(state)) return;
+  if (yield* state.storage.get<boolean>("registered")) {
+    registeredInstances.add(state);
+    return;
+  }
   yield* net.node.register(Backfill.leafOf(ref), ref);
   yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
+  registeredInstances.add(state);
 });
 
 /**
@@ -1231,7 +1250,11 @@ const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfi
  */
 const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
   const state = yield* ObjectState;
-  if (yield* state.storage.get<boolean>("registered")) return;
+  if (registeredInstances.has(state)) return;
+  if (yield* state.storage.get<boolean>("registered")) {
+    registeredInstances.add(state);
+    return;
+  }
   yield* state.storage.put({ [ID_KEY]: id });
   yield* jobs.schedule(REGISTER_JOB, REGISTER_AFTER_MS);
 });
@@ -1419,9 +1442,17 @@ const aggregateObject = Effect.fn(function* (
     .get<{ state: Json; version: number; held?: true }>("meta")
     .pipe(Effect.map((meta) => meta ?? { state: null, version: 0 }));
   const currentMeta = Effect.map(storedMeta, ({ state, version }) => ({ state, version }));
-  const eventsAfter = (after: number) =>
+  const eventsAfter = (
+    after: number,
+    options?: { readonly through?: number; readonly limit?: number },
+  ) =>
     state.storage
-      .list<StoredEvent>({ prefix: "event:", start: `event:${pad(after + 1)}` })
+      .list<StoredEvent>({
+        prefix: "event:",
+        start: `event:${pad(after + 1)}`,
+        ...(options?.through === undefined ? {} : { end: `event:${pad(options.through + 1)}` }),
+        ...(options?.limit === undefined ? {} : { limit: options.limit }),
+      })
       .pipe(Effect.map((rows) => [...rows.values()]));
   /** The stored events at these `seq`s: those that are still there. */
   const eventsAt = (seqs: ReadonlyArray<number>) =>
@@ -2424,7 +2455,8 @@ const aggregateObject = Effect.fn(function* (
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
     state: () => reportDefects(currentMeta),
-    after: (after: number) => reportDefects(eventsAfter(after)),
+    after: (after: number, options?: { readonly through?: number; readonly limit?: number }) =>
+      reportDefects(eventsAfter(after, options)),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
     rewriteStatus: (rewriteId: string) => reportDefects(rewriteStatus(rewriteId)),
@@ -2896,6 +2928,9 @@ const viewObject = Effect.fn(function* (
         ),
     }));
 
+  // Monotonic write-once flag: once `ID_KEY` is durably persisted on this view
+  // key instance, skip re-checking it on every incoming delivery.
+  let idSaved = false;
   /**
    * A key of a view keyed by its one aggregate reads its history from that
    * instance (if it hasn't yet) before it serves it.
@@ -2905,7 +2940,10 @@ const viewObject = Effect.fn(function* (
       const catchUp = kit.catchUp;
       if (catchUp === undefined) return Effect.void;
       return Effect.gen(function* () {
-        yield* state.storage.put(ID_KEY, key);
+        if (!idSaved) {
+          yield* state.storage.put(ID_KEY, key);
+          idSaved = true;
+        }
         yield* consumerFor(key)
           .start(target, { source: catchUp.source, id: key }, 20_000)
           .pipe(Effect.repeat({ until: (started) => started === "settled", times: 5 }));
@@ -2916,8 +2954,12 @@ const viewObject = Effect.fn(function* (
       reportDefects(
         Effect.gen(function* () {
           // Saved before anything else: the key's backfill jobs find it by this id.
-          if ((yield* state.storage.get<string>(ID_KEY)) === undefined)
-            yield* state.storage.put({ [ID_KEY]: key });
+          if (!idSaved) {
+            if ((yield* state.storage.get<string>(ID_KEY)) === undefined) {
+              yield* state.storage.put({ [ID_KEY]: key });
+            }
+            idSaved = true;
+          }
           // A rewrite's revisions are taken apart from the key's other inputs.
           const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
           if (revisions.length > 0) {
@@ -3046,10 +3088,13 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
                   // One mark per source: the last seq it delivered, as a source delivers in order.
                   const mark = `seen:${delivery.source}`;
                   const last = yield* state.storage.get<unknown>(mark);
-                  if (typeof last === "number" && delivery.seq <= last) continue;
-                  // Marked before marks were one per source.
-                  const id = `${delivery.source}:${delivery.seq}`;
-                  if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) continue;
+                  if (typeof last === "number") {
+                    if (delivery.seq <= last) continue;
+                  } else {
+                    // Marked before marks were one per source.
+                    const id = `${delivery.source}:${delivery.seq}`;
+                    if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) continue;
+                  }
                   yield* state.storage.put(mark, delivery.seq);
                   yield* aging.stamp("deliveries", mark);
                   fresh.push(delivery);
@@ -4143,6 +4188,10 @@ export const makePlatform = <R>(
                     ),
                   events: (id) =>
                     unwrapDefects<ReadonlyArray<StoredEvent>>(namespace.getByName(id).after(0)),
+                  eventsRange: (id, after, through) =>
+                    unwrapDefects<ReadonlyArray<StoredEvent>>(
+                      namespace.getByName(id).after(after, { through }),
+                    ),
                   rewrite: (id, input) =>
                     announce.pipe(
                       Effect.andThen(

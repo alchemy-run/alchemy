@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1259,27 +1260,69 @@ const build = <A, E, R>(
 
     // Queries run where the Api runs, reading your store and the model's members.
     const queryHosts = new Map<string, Query.Host>();
-    const progressOf = (projection: Projection.Any) =>
-      Context.getUnsafe(hosts, projection.Progress as Context.Key<unknown, Projection.Progress>);
-    const caughtUpOf = (read: Query.Waitable): Query.CaughtUp => {
-      if (read.kind === "Projection") return progressOf(read).caughtUp;
-      if (read.kind === "View") return viewCaughtUp(route, read);
-      // A stream is caught up once every projection that writes it is.
-      const writers = definitions.projections.filter((projection) =>
-        (projection.definition.writes ?? []).includes(read),
+    const streamWriters = new Map<string, ReadonlyArray<Projection.Any>>();
+    for (const stream of definitions.streams) {
+      streamWriters.set(
+        stream.streamName,
+        definitions.projections.filter((projection) =>
+          (projection.definition.writes ?? []).includes(stream),
+        ),
       );
-      return (receipt, options) =>
-        Effect.forEach(writers, (writer) => progressOf(writer).caughtUp(receipt, options), {
-          discard: true,
-        });
+    }
+    const caughtUpOn = (
+      chain: FollowChain,
+      read: Query.Waitable,
+      only?: string,
+    ): Effect.Effect<void, View.ConsistencyTimeout> => {
+      if (read.kind === "Projection") {
+        return projectionCaughtUpOn(chain, route, read, () =>
+          projectionStores.get(read.projectionName)!,
+        );
+      }
+      if (read.kind === "View") {
+        return Effect.flatMap(chain.upstream(read), (reached) =>
+          Effect.asVoid(chain.applied(read, reached, only)),
+        );
+      }
+      const writers = streamWriters.get(read.streamName) ?? [];
+      if (writers.length === 0) return Effect.void;
+      if (writers.length === 1) {
+        const writer = writers[0]!;
+        return projectionCaughtUpOn(chain, route, writer, () =>
+          projectionStores.get(writer.projectionName)!,
+        );
+      }
+      return Effect.forEach(
+        writers,
+        (writer) =>
+          projectionCaughtUpOn(chain, route, writer, () =>
+            projectionStores.get(writer.projectionName)!,
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
     };
+    const caughtUpOf =
+      (read: Query.Waitable): Query.CaughtUp =>
+      (receipt, options) =>
+        Effect.flatMap(follow(route, receipt, options?.timeout), (chain) =>
+          caughtUpOn(chain, read, options?.key),
+        );
+    const waitReads: Query.WaitReads = (receipt, reads, wrap) =>
+      Effect.flatMap(follow(route, receipt, undefined), (chain) =>
+        reads.length === 1
+          ? wrap(reads[0]!, caughtUpOn(chain, reads[0]!))
+          : Effect.forEach(reads, (read) => wrap(read, caughtUpOn(chain, read)), {
+              concurrency: "unbounded",
+              discard: true,
+            }),
+      );
     // The kernel has refused duplicate names and unknown projections.
     for (const query of queries) {
       const implementation = Context.getUnsafe(
         implementations as Context.Context<unknown>,
         query as Context.Key<unknown, Query.Implementation>,
       );
-      queryHosts.set(query.queryName, Query.host(query, implementation, hosts, caughtUpOf));
+      queryHosts.set(query.queryName, Query.host(query, implementation, hosts, waitReads));
     }
     const caughtUp = new Map<string, Query.CaughtUp>();
     for (const view of definitions.views) caughtUp.set(view.viewName, caughtUpOf(view));
@@ -1968,6 +2011,7 @@ const waitUntil = <A>(
   check: Effect.Effect<A, "stale">,
   timeout: Duration.Input | undefined,
   onTimeout: () => View.ConsistencyTimeout,
+  options?: { readonly pauseFirst?: boolean },
 ) =>
   Effect.gen(function* () {
     const wait = yield* RunWait;
@@ -1988,7 +2032,12 @@ const waitUntil = <A>(
               Effect.suspend(() => attempt(left - 1)),
             ),
       );
-    return yield* wait(attempt(tries));
+    const start = options?.pauseFirst
+      ? tries <= 0
+        ? Effect.fail("stale" as const)
+        : Effect.andThen(pause, attempt(tries - 1))
+      : attempt(tries);
+    return yield* wait(start);
   }).pipe(Effect.mapError(onTimeout));
 
 const streamHost = (
@@ -2139,10 +2188,13 @@ const commandEvents = (
     if (last <= 0) return [];
     for (let window = 8; ; window *= 4) {
       const from = Math.max(0, last - window);
-      const events = yield* store.tail(id, from).pipe(
-        Stream.takeUntil((stored) => stored.envelope.seq >= last),
-        Stream.runCollect,
-      );
+      const events = store.eventsRange
+        ? yield* store.eventsRange(id, from, last)
+        : yield* store.tail(id, from).pipe(
+            Stream.takeUntil((stored) => stored.envelope.seq >= last),
+            Stream.runCollect,
+          );
+      if (events.length === 0) return [];
       const commandId = events[events.length - 1]?.envelope.commandId;
       let start = events.length - 1;
       while (start > 0 && events[start - 1]!.envelope.commandId === commandId) start--;
@@ -2204,26 +2256,27 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
       (yield* Clock.currentTimeMillis) +
       Duration.toMillis(Duration.fromInputUnsafe(timeout ?? "10 seconds"));
     /** Retry `check` until it holds or the deadline passes. */
-    const until = <A>(check: Effect.Effect<A, "stale">, onTimeout: () => View.ConsistencyTimeout) =>
+    const until = <A>(
+      check: Effect.Effect<A, "stale">,
+      onTimeout: () => View.ConsistencyTimeout,
+      options?: { readonly pauseFirst?: boolean },
+    ) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        waitUntil(check, Duration.millis(Math.max(0, deadline - now)), onTimeout),
+        waitUntil(check, Duration.millis(Math.max(0, deadline - now)), onTimeout, options),
       );
 
-    let stored: ReadonlyArray<StoredEvent> | undefined;
-    /** The command's committed events, read once from its aggregate. */
-    const read: Effect.Effect<ReadonlyArray<StoredEvent>> = store
-      ? commandEvents(store, id, receipt.version)
-      : Effect.succeed([]);
-    const committed = Effect.suspend(() =>
-      stored !== undefined
-        ? Effect.succeed(stored)
-        : Effect.tap(read, (events) =>
-            Effect.sync(() => {
-              stored = events;
-            }),
-          ),
-    );
+    // Concurrency-safe single-flight memoization: parallel waitsFor reads share one
+    // aggregate.state + aggregate.tail lookup and one event decode per receipt.
+    let committedDeferred: Deferred.Deferred<ReadonlyArray<StoredEvent>> | undefined;
+    const committed: Effect.Effect<ReadonlyArray<StoredEvent>> = Effect.suspend(() => {
+      if (committedDeferred !== undefined) return Deferred.await(committedDeferred);
+      const deferred = Deferred.makeUnsafe<ReadonlyArray<StoredEvent>>();
+      committedDeferred = deferred;
+      const read = store ? commandEvents(store, id, receipt.version) : Effect.succeed([]);
+      return Effect.onExit(read, (exit) => Deferred.done(deferred, exit));
+    });
     // A receipt from a client carries no events: read them from the aggregate.
+    let aggregateDeferred: Deferred.Deferred<ReadonlyArray<Reached>> | undefined;
     const fromAggregate: Effect.Effect<ReadonlyArray<Reached>> =
       receipt.events !== undefined
         ? Effect.succeed(
@@ -2235,17 +2288,25 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
               event: event as { readonly _tag: string },
             })),
           )
-        : Effect.flatMap(committed, (events) =>
-            Effect.forEach(events, (event) =>
-              Effect.map(kernel.decodeEvent(event.event), (decoded) => ({
-                source: aggregate,
-                id,
-                stream: receipt.stream,
-                seq: event.envelope.seq,
-                event: decoded as { readonly _tag: string },
-              })),
-            ),
-          );
+        : Effect.suspend(() => {
+            if (aggregateDeferred !== undefined) return Deferred.await(aggregateDeferred);
+            const deferred = Deferred.makeUnsafe<ReadonlyArray<Reached>>();
+            aggregateDeferred = deferred;
+            const decode: Effect.Effect<ReadonlyArray<Reached>> = Effect.flatMap(
+              committed,
+              (events) =>
+                Effect.forEach(events, (event) =>
+                  Effect.map(kernel.decodeEvent(event.event), (decoded): Reached => ({
+                    source: aggregate,
+                    id,
+                    stream: receipt.stream,
+                    seq: event.envelope.seq,
+                    event: decoded as { readonly _tag: string },
+                  })),
+                ),
+            );
+            return Effect.onExit(decode, (exit) => Deferred.done(deferred, exit));
+          });
 
     /** The positions, per key, a consumer must reach on each stream. */
     const positions = (
@@ -2298,6 +2359,7 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
                     ),
                   ),
                 () => View.ConsistencyTimeout.make({ view: view.viewName, key, stream, version }),
+                { pauseFirst: true },
               );
               return { key, streams, snapshot, before: first.seq } satisfies AppliedKey;
             }),
@@ -2362,24 +2424,31 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
         }
       });
 
-    const reachedOf = new Map<string, ReadonlyArray<Reached>>();
+    const reachedOf = new Map<
+      string,
+      Deferred.Deferred<ReadonlyArray<Reached>, View.ConsistencyTimeout>
+    >();
     /** Every event of the command that reaches a consumer of `source`. */
     const reach = (
       source: View.Source,
     ): Effect.Effect<ReadonlyArray<Reached>, View.ConsistencyTimeout> =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         if (source.kind === "Aggregate") {
-          return (source as Aggregate.Any).aggregateName === aggregate ? yield* fromAggregate : [];
+          return (source as Aggregate.Any).aggregateName === aggregate
+            ? fromAggregate
+            : Effect.succeed([]);
         }
         const view = source as View.Any;
-        const known = reachedOf.get(view.viewName);
-        if (known) return known;
-        const keys = yield* applied(view, yield* upstream(view));
-        const out = (yield* Effect.forEach(keys, (key) => emitted(view, key), {
-          concurrency: "unbounded",
-        })).flat();
-        reachedOf.set(view.viewName, out);
-        return out;
+        const existing = reachedOf.get(view.viewName);
+        if (existing !== undefined) return Deferred.await(existing);
+        const deferred = Deferred.makeUnsafe<ReadonlyArray<Reached>, View.ConsistencyTimeout>();
+        reachedOf.set(view.viewName, deferred);
+        return Effect.gen(function* () {
+          const keys = yield* applied(view, yield* upstream(view));
+          return (yield* Effect.forEach(keys, (key) => emitted(view, key), {
+            concurrency: "unbounded",
+          })).flat();
+        }).pipe(Effect.onExit((exit) => Deferred.done(deferred, exit)));
       });
     /** Every event of the command that reaches a consumer of all of `sources`. */
     const upstream = (consumer: View.Any | Projection.Any) =>
@@ -2391,18 +2460,48 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
     return { until, positions, applied, upstream };
   });
 
-/**
- * Wait until a view has applied a command's events on every key they reach
- * (or on `key` alone, for a read of one key), through any views between it
- * and the command's aggregate, so a read sees the caller's write.
- */
-const viewCaughtUp =
-  (route: Route, view: View.Any): Query.CaughtUp =>
-  (receipt, options) =>
-    Effect.gen(function* () {
-      const chain = yield* follow(route, receipt, options?.timeout);
-      yield* chain.applied(view, yield* chain.upstream(view), options?.key);
-    });
+type FollowChain = Effect.Success<ReturnType<typeof follow>>;
+
+const projectionCaughtUpOn = (
+  chain: FollowChain,
+  route: Route,
+  projection: Projection.Any,
+  store: () => ProjectionStore,
+): Effect.Effect<void, View.ConsistencyTimeout> =>
+  Effect.gen(function* () {
+    const waits = chain.positions(yield* chain.upstream(projection), (r) =>
+      route.kernel.projectionKeys(projection, r.source, r.id, r.event, r.seq, r.state),
+    );
+    // One read of a key's checkpoints covers every stream it waits on.
+    yield* Effect.forEach(
+      waits,
+      ([key, streams]) => {
+        const entries = [...streams];
+        const streamNames = entries.map(([stream]) => stream);
+        let missing: readonly [string, number] = entries[0]!;
+        return chain.until(
+          store()
+            .checkpoints(key, streamNames)
+            .pipe(
+              Effect.flatMap((checkpoints) => {
+                const behind = entries.find(([stream, seq]) => (checkpoints[stream] ?? 0) < seq);
+                if (behind === undefined) return Effect.void;
+                missing = behind;
+                return Effect.fail("stale" as const);
+              }),
+            ),
+          () =>
+            View.ConsistencyTimeout.make({
+              view: projection.projectionName,
+              key,
+              stream: missing[0],
+              version: missing[1],
+            }),
+        );
+      },
+      { concurrency: "unbounded", discard: true },
+    );
+  });
 
 /**
  * Wait until every view has applied a command's events, on every key they
@@ -2473,42 +2572,7 @@ const projectionProgress = (
 ): Projection.Progress => ({
   history,
   caughtUp: (receipt, options) =>
-    Effect.gen(function* () {
-      const chain = yield* follow(route, receipt, options?.timeout);
-      const waits = chain.positions(yield* chain.upstream(projection), (r) =>
-        route.kernel.projectionKeys(projection, r.source, r.id, r.event, r.seq, r.state),
-      );
-      // One read of a key's checkpoints covers every stream it waits on.
-      yield* Effect.forEach(
-        waits,
-        ([key, streams]) => {
-          let missing: readonly [string, number] = [...streams][0]!;
-          return chain.until(
-            store()
-              .checkpoints(
-                key,
-                [...streams].map(([stream]) => stream),
-              )
-              .pipe(
-                Effect.flatMap((checkpoints) => {
-                  const behind = [...streams].find(
-                    ([stream, seq]) => (checkpoints[stream] ?? 0) < seq,
-                  );
-                  if (behind === undefined) return Effect.void;
-                  missing = behind;
-                  return Effect.fail("stale" as const);
-                }),
-              ),
-            () =>
-              View.ConsistencyTimeout.make({
-                view: projection.projectionName,
-                key,
-                stream: missing[0],
-                version: missing[1],
-              }),
-          );
-        },
-        { concurrency: "unbounded", discard: true },
-      );
-    }),
+    Effect.flatMap(follow(route, receipt, options?.timeout), (chain) =>
+      projectionCaughtUpOn(chain, route, projection, store),
+    ),
 });

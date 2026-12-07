@@ -506,6 +506,21 @@ export interface Host {
 }
 
 /**
+ * Wait until every read in `reads` has handled `receipt`, sharing one
+ * aggregate/view follow per receipt across all reads.
+ *
+ * @internal
+ */
+export type WaitReads = (
+  receipt: AtLeast,
+  reads: ReadonlyArray<Waitable>,
+  wrap: (
+    read: Waitable,
+    effect: Effect.Effect<void, View.ConsistencyTimeout>,
+  ) => Effect.Effect<void, View.ConsistencyTimeout>,
+) => Effect.Effect<void, View.ConsistencyTimeout>;
+
+/**
  * Host a query: wait for the caller's writes, run its handler, traced as
  * `Domain.query <Name>` and counted by outcome.
  *
@@ -515,7 +530,7 @@ export const host = (
   query: Any,
   implementation: Implementation,
   model: Context.Context<unknown>,
-  caughtUpOf: (read: Waitable) => CaughtUp,
+  waitReads: WaitReads,
 ): Host => {
   const def = query.definition;
   const name = query.queryName;
@@ -526,17 +541,23 @@ export const host = (
     run: (input, { after, take, atLeast }) =>
       Effect.gen(function* () {
         const receipts = receiptsOf(atLeast);
-        // Every receipt, through every projection: each command's events name its own keys.
-        for (const receipt of receipts) {
-          for (const read of def.waitsFor ?? []) {
-            yield* caughtUpOf(read)(receipt).pipe(
-              Effect.withSpan(`Domain.caughtUp ${nameOfWaitable(read)}`, {
+        const waitsFor = def.waitsFor;
+        // Every receipt, through every waitable: share one follow per receipt across waitsFor.
+        if (receipts.length > 0 && waitsFor !== undefined && waitsFor.length > 0) {
+          const waitOne = (receipt: AtLeast) =>
+            waitReads(receipt, waitsFor, (read, effect) =>
+              Effect.withSpan(effect, `Domain.caughtUp ${nameOfWaitable(read)}`, {
+                captureStackTrace: false,
                 attributes: {
                   "domain.stream": receipt.stream,
                   "domain.version": receipt.version,
                 },
               }),
             );
+          if (receipts.length === 1) {
+            yield* waitOne(receipts[0]!);
+          } else {
+            yield* Effect.forEach(receipts, waitOne, { concurrency: "unbounded", discard: true });
           }
         }
         if (!def.paged) return yield* implementation.handle(input, undefined);
@@ -570,7 +591,11 @@ export const host = (
             }),
           );
         }),
-        Effect.withSpan(`Domain.query ${name}`, { attributes: { "domain.query": name } }),
+        (effect) =>
+          Effect.withSpan(effect, `Domain.query ${name}`, {
+            captureStackTrace: false,
+            attributes: { "domain.query": name },
+          }),
       ) as Effect.Effect<unknown, unknown>,
   };
 };
