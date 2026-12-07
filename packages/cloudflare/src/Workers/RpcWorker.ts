@@ -13,8 +13,10 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import { type Rpc, RpcClient, type RpcGroup, RpcSerialization } from "effect/rpc";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
+import { declareServiceBinding } from "./internal/ServiceBinding.ts";
 import type { Worker, WorkerProps } from "./Worker.ts";
 import { Worker as WorkerCtor, WorkerEnvironment } from "./Worker.ts";
+import type { WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 
 /**
  * Props for {@link RpcWorker}. Same shape as {@link WorkerProps} with
@@ -141,9 +143,15 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
    * // PER-REQUEST: call methods directly
    * proxyGetTask: ({ id }) => tasks.getTask({ id }),
    * ```
+   *
+   * Pass `{ entrypoint }` to send the rpc to a named `WorkerEntrypoint`
+   * class of the target whose `fetch` serves the same group, instead of
+   * its default export. Each entrypoint is its own service binding, so a
+   * Worker can bind several entrypoints of one target.
    */
   readonly bind: <Self, Rpcs extends Rpc.Any>(
     workerEff: RpcWorkerYieldable<Self, Rpcs>,
+    options?: WorkerEntrypointOptions,
   ) => Effect.Effect<
     RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError> & RpcShape<Self>,
     never,
@@ -154,6 +162,7 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
 /** @internal helper — exposed as `RpcWorker.bind` below. */
 const bind = <Self, Rpcs extends Rpc.Any>(
   workerEff: RpcWorkerYieldable<Self, Rpcs>,
+  options?: WorkerEntrypointOptions,
 ): Effect.Effect<
   RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError> & RpcShape<Self>,
   never,
@@ -175,9 +184,7 @@ const bind = <Self, Rpcs extends Rpc.Any>(
     // enough; we need an explicit `self.bind\`${worker}\`(...)` so
     // workerd surfaces the stub on `env` at request time.
     const self = yield* WorkerCtor;
-    yield* self.bind`${worker}`({
-      bindings: [{ type: "service", name: worker.LogicalId, service: worker.workerName }],
-    });
+    const bindingName = yield* declareServiceBinding(self, worker, options);
 
     // Build a per-call factory that wraps the Cloudflare service-
     // binding stub (Promise-based fetch) into an Effect `HttpClient`,
@@ -186,7 +193,7 @@ const bind = <Self, Rpcs extends Rpc.Any>(
     // stub.fetch body) that were created on a previous request.
     const makeFreshClient = Effect.gen(function* () {
       const env = yield* WorkerEnvironment;
-      const stub = (env as Record<string, { fetch: typeof fetch }>)[worker.LogicalId];
+      const stub = (env as Record<string, { fetch: typeof fetch }>)[bindingName];
       const httpClient = HttpClient.make((req) =>
         Effect.promise((signal) =>
           stub.fetch(

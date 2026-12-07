@@ -2062,6 +2062,32 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * );
  * ```
  *
+ * **Example:** Binding a named entrypoint of another Worker
+ *
+ * `bindWorker` calls the target's default export. Pass `entrypoint` to call
+ * a `WorkerEntrypoint` class the target exports instead, and give the
+ * client's shape as the type argument. Each entrypoint is its own service
+ * binding, so one Worker can bind several entrypoints of the same target.
+ * ```typescript
+ * // target/src/worker.ts exports `class Admin extends WorkerEntrypoint`
+ * interface AdminShape {
+ *   rotateKeys(): Effect.Effect<void>;
+ * }
+ *
+ * // Construction
+ * const target = yield* Target;
+ * const admin = yield* Cloudflare.Workers.bindWorker<AdminShape>(target, {
+ *   entrypoint: "Admin",
+ * });
+ *
+ * return {
+ *   fetch: Effect.gen(function* () {
+ *     yield* admin.rotateKeys();
+ *     return HttpServerResponse.text("rotated");
+ *   }),
+ * };
+ * ```
+ *
  * ### Configuration
  * The props object controls compatibility flags, static assets, and
  * build options. These are evaluated at deploy time.
