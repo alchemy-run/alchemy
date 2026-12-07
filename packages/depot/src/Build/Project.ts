@@ -83,43 +83,49 @@ export const ProjectProvider = () =>
         lookup: (key) => ("projectId" in key ? byId(key.projectId) : byName(key.name)),
         read: Effect.fn(function* ({ id, olds, output }) {
           if (output) return yield* byId(output.projectId);
-          const name = olds?.name ?? (yield* physicalName(id));
-          const project = yield* byName(name);
-          return project && olds?.name !== undefined ? Unowned(project) : project;
+          const generated = yield* physicalName(id);
+          const project = yield* byName(generated);
+          if (project || !olds?.name || olds.name === generated) return project;
+          const existing = yield* byName(olds.name);
+          if (existing) return Unowned(existing);
         }),
-        reconcile: Effect.fn(function* ({ id, news, output }) {
-          const name = news.name ?? (yield* physicalName(id));
-          const current = output && (yield* byId(output.projectId));
-          // Depot can return an existing project from create. A missing
-          // managed ID is no evidence that the project now using its name is ours.
-          if (!current && (yield* byName(name)))
-            return yield* new ProviderConflict({ resource: "build project" });
-          const { organizationId } = yield* credentials;
-          const response = current
-            ? yield* update({
-                ...news,
-                name,
-                regionId: news.regionId ?? current.regionId,
-                projectId: current.projectId,
-                buildTimeoutMinutes: nullableNumber(
-                  news.buildTimeoutMinutes,
-                  current.buildTimeoutMinutes,
-                ),
-                maxConcurrentBuilds: nullableNumber(
-                  news.maxConcurrentBuilds,
-                  current.maxConcurrentBuilds,
-                ),
-              })
-            : yield* create({
-                ...news,
-                name,
-                organizationId,
-                regionId: news.regionId ?? "us-east-1",
-              }).pipe(none);
-          return yield* requireResource(
-            response.project,
-            current ? "UpdateProject" : "CreateProject",
-          );
+        reconcile: Effect.fn(function* ({ id, news, output, checkpointOutput }) {
+          const generated = yield* physicalName(id);
+          const name = news.name ?? generated;
+          let current = output && (yield* byId(output.projectId));
+          if (!current) {
+            // CreateProject deduplicates by name. Reserve this generation's name
+            // so concurrent deployments cannot acquire the same project ID.
+            if (name !== generated && (yield* byName(name)))
+              return yield* new ProviderConflict({ resource: "build project" });
+            const { organizationId } = yield* credentials;
+            const response = yield* create({
+              ...news,
+              name: generated,
+              organizationId,
+              regionId: news.regionId ?? "us-east-1",
+            }).pipe(none);
+            current = yield* requireResource(response.project, "CreateProject");
+            if (name === generated) return current;
+            // Keep the ID recoverable after the project leaves its generated name.
+            if (checkpointOutput) yield* checkpointOutput(current);
+          }
+
+          const response = yield* update({
+            ...news,
+            name,
+            regionId: news.regionId ?? current.regionId,
+            projectId: current.projectId,
+            buildTimeoutMinutes: nullableNumber(
+              news.buildTimeoutMinutes,
+              current.buildTimeoutMinutes,
+            ),
+            maxConcurrentBuilds: nullableNumber(
+              news.maxConcurrentBuilds,
+              current.maxConcurrentBuilds,
+            ),
+          });
+          return yield* requireResource(response.project, "UpdateProject");
         }),
         delete: ({ output }) =>
           remove({ projectId: output.projectId }).pipe(

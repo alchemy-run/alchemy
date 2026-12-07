@@ -414,6 +414,11 @@ export interface ProviderService<
     news: Props<Res>;
     olds: Props<Res> | undefined;
     output: Res["Attributes"] | undefined;
+    /**
+     * Persist an acquired resource before subsequent writes make it harder to
+     * recover. The lifecycle stays in progress and retries receive this output.
+     */
+    checkpointOutput?: (output: Res["Attributes"]) => Effect.Effect<void, ProviderError>;
     session: ScopedPlanStatusSession;
     bindings: BindingData<Res>;
     /**

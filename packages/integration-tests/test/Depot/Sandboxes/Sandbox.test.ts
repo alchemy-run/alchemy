@@ -1,10 +1,10 @@
 import * as Depot from "@alchemy.run/depot";
 import { expect } from "@alchemy.run/test";
 import * as Api from "@distilled.cloud/depot/sandboxes";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
 import { enabled, runtime, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
@@ -19,10 +19,13 @@ test.provider.skipIf(!enabled)(
       const sandbox = yield* stack.deploy(program);
       const { expiresAt } = sandbox;
       expect(expiresAt).toBeDefined();
-      const expiredPlan = yield* TestClock.setTime(Date.parse(expiresAt!) + 1).pipe(
-        Effect.andThen(stack.plan(program)),
-        Effect.provide(TestClock.layer()),
-      );
+      const clock = yield* Clock.Clock;
+      const expiredClock: Clock.Clock = Object.create(clock, {
+        currentTimeMillis: { value: Effect.succeed(Date.parse(expiresAt!) + 1) },
+      });
+      const expiredPlan = yield* stack
+        .plan(program)
+        .pipe(Effect.provideService(Clock.Clock, expiredClock));
       expect(Object.values(expiredPlan.resources)[0]?.action).toBe("replace");
       const events = yield* Api.runCommand
         .stream({

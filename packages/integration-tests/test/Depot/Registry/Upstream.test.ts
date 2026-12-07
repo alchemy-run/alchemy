@@ -9,8 +9,8 @@ test.provider.skipIf(!enabled)(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (upstreamUrl: string) =>
-        stack.deploy(Depot.Registry.Upstream("Upstream", { upstreamUrl }));
+      const deploy = (upstreamUrl: string, name?: string) =>
+        stack.deploy(Depot.Registry.Upstream("Upstream", { upstreamUrl, name }));
       const created = yield* deploy("https://ghcr.io");
       // Simulate an update that persisted credentials in Depot before its
       // response failed, leaving the stack's last applied props unchanged.
@@ -23,7 +23,7 @@ test.provider.skipIf(!enabled)(
         username: "alchemy-integration-test",
         hasPassword: true,
       });
-      const updated = yield* deploy("https://quay.io");
+      const updated = yield* deploy("https://quay.io", created.name);
       expect(updated.id).toBe(created.id);
       const { upstreamRegistries } = yield* Api.listUpstreamRegistries({});
       const current = upstreamRegistries.find(({ id }) => id === updated.id);

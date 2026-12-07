@@ -32,9 +32,10 @@ export const physicalName = (id: string) =>
 
 export class ProviderConflict extends Data.TaggedError("DepotProviderConflict")<{
   readonly resource: string;
+  readonly reason?: string;
 }> {
   override get message() {
-    return `A Depot ${this.resource} already exists at the requested identity.`;
+    return this.reason ?? `A Depot ${this.resource} already exists at the requested identity.`;
   }
 }
 

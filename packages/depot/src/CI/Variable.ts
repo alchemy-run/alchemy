@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { ProviderConflict, requireResource } from "../internal.ts";
+import { sameSelectors } from "../internal/ci-variants.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface VariableLookup {
@@ -66,26 +67,46 @@ export const VariableProvider = () =>
           Effect.map(({ variant }) => variant),
           Effect.catchTag("DepotNotFound", () => Effect.undefined),
         );
-      const find = ({ name, variantName }: VariableLookup) =>
+      const variantsByName = (name: string) =>
         get({ name }).pipe(
-          Effect.map((response) =>
-            response.variable?.variants.find((variant) => variant.name === variantName),
-          ),
-          Effect.catchTag("DepotNotFound", () => Effect.undefined),
+          Effect.map(({ variable }) => variable?.variants ?? []),
+          Effect.catchTag("DepotNotFound", () => Effect.succeed([])),
+        );
+      const find = ({ name, variantName }: VariableLookup) =>
+        variantsByName(name).pipe(
+          Effect.map((variants) => variants.find(({ name }) => name === variantName)),
         );
 
       return {
         stables: ["id", "variableId"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (!("name" in news) || !isResolved(news.name))
-            return { action: "replace", deleteFirst: true } as const;
-          if (news.name !== olds.name) return { action: "replace" } as const;
+          if (!("name" in news) || !isResolved(news.name) || news.name !== olds.name)
+            return { action: "replace" } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           if (output) return yield* byId(output.id);
-          const variant = yield* find(olds);
-          return variant && variant.id !== previous?.id ? Unowned(variant) : variant;
+          const variants = yield* variantsByName(olds.name);
+          const matching = variants.filter(
+            (variant) =>
+              variant.name === olds.variantName ||
+              sameSelectors(variant.attributes, olds.attributes),
+          );
+          if (matching.length > 1)
+            return yield* new ProviderConflict({
+              resource: "CI variable variant",
+              reason:
+                "The requested variant name and selectors identify different variants of the Depot CI variable.",
+            });
+          const variant = matching[0];
+          if (!variant) return;
+          if (variant.id === previous?.id)
+            return yield* new ProviderConflict({
+              resource: "CI variable variant",
+              reason:
+                "The replacement resolves to the current Depot CI variable variant. Deploy again once its name has resolved.",
+            });
+          return Unowned(variant);
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
           if (olds && olds.name !== news.name)

@@ -53,6 +53,7 @@ import { Stack } from "./Stack.ts";
 import { Stage } from "./Stage.ts";
 import {
   type ActionState,
+  type Attr,
   type CreatedResourceState,
   type CreatingResourceState,
   type DeletingResourceState,
@@ -64,8 +65,10 @@ import {
   type ReplacingResourceState,
   type ResourceState,
   type RunningActionState,
+  type StateService,
   type UpdatedResourceState,
   type UpdatingReourceState,
+  isActionState,
   isStoredInOldForm,
   State,
   StateStoreError,
@@ -460,14 +463,7 @@ const executePlan = Effect.fn(function* (
     }
   >,
   reportEvent: Reporter,
-  state: {
-    set: <V extends PersistedState>(req: {
-      stack: string;
-      stage: string;
-      fqn: string;
-      value: V;
-    }) => Effect.Effect<V, StateStoreError, never>;
-  },
+  state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
 ) {
@@ -581,6 +577,23 @@ interface LifecycleFailure {
   cause: Cause.Cause<unknown>;
 }
 
+const checkpointOutput =
+  (
+    state: Pick<StateService, "get" | "set">,
+    key: { stack: string; stage: string; fqn: string },
+    instanceId: string,
+  ) =>
+  (attr: Attr) =>
+    Effect.gen(function* () {
+      const current = yield* state.get(key);
+      if (!current || isActionState(current) || current.instanceId !== instanceId) {
+        return yield* new StateStoreError({
+          message: `Cannot checkpoint output for resource '${key.fqn}' without its current generation.`,
+        });
+      }
+      yield* state.set({ ...key, value: { ...current, attr } });
+    });
+
 const executeNode = (
   fqn: string,
   node: Apply,
@@ -599,14 +612,7 @@ const executeNode = (
     }
   >,
   reportEvent: Reporter,
-  state: {
-    set: <V extends ResourceState>(req: {
-      stack: string;
-      stage: string;
-      fqn: string;
-      value: V;
-    }) => Effect.Effect<V, StateStoreError, never>;
-  },
+  state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
   waitForDeps: (fqns: string[]) => Effect.Effect<void[], never, never>,
@@ -990,6 +996,7 @@ const executeNode = (
           fqn,
           news,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: bindingOutputs,
           session: scopedSession,
           olds: undefined,
@@ -1114,6 +1121,7 @@ const executeNode = (
           fqn,
           news,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: bindingOutputs,
           session: scopedSession,
           olds: previousProps,
@@ -1430,6 +1438,7 @@ const executeNode = (
           fqn,
           news,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: bindingOutputs,
           session: scopedSession,
           olds: undefined,
@@ -1736,14 +1745,7 @@ const converge = Effect.fn(function* (
     }
   >,
   reportEvent: Reporter,
-  state: {
-    set: <V extends PersistedState>(req: {
-      stack: string;
-      stage: string;
-      fqn: string;
-      value: V;
-    }) => Effect.Effect<V, StateStoreError, never>;
-  },
+  state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
 ) {
@@ -1806,6 +1808,7 @@ const converge = Effect.fn(function* (
           fqn,
           news: newProps,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: newBindings,
           session: scopedSession,
           olds: oldProps,

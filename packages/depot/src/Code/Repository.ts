@@ -56,6 +56,14 @@ export type Repository = Resource<
  */
 export const Repository = Resource<Repository>("Depot.Code.Repository");
 
+const identityChanged = (
+  news: Pick<RepositoryProps, "github" | "name">,
+  olds: RepositoryProps,
+  output?: Api.Repository,
+) =>
+  news.github?.toLowerCase() !== (output?.github?.repository ?? olds.github)?.toLowerCase() ||
+  (news.name === undefined ? olds.name !== undefined : news.name !== (output?.name ?? olds.name));
+
 export const RepositoryProvider = () =>
   Provider.effect(
     Repository,
@@ -97,13 +105,12 @@ export const RepositoryProvider = () =>
         stables: ["repositoryId"],
         list: () => Api.listRepositories.items({}).pipe(Stream.runCollect),
         lookup: find,
-        diff: Effect.fn(function* ({ news, olds }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
           if (
             !(isResolved(news) || "github" in news || "name" in news || "defaultBranch" in news) ||
             !isResolved(news.github) ||
             !isResolved(news.name) ||
-            news.github?.toLowerCase() !== olds.github?.toLowerCase() ||
-            news.name !== olds.name
+            identityChanged({ github: news.github, name: news.name }, olds, output)
           )
             return { action: "replace" } as const;
         }),
@@ -114,14 +121,15 @@ export const RepositoryProvider = () =>
           // An unresolved name or source may designate the original repository.
           // Refuse the replacement before cleanup can remove its Git history.
           if (repository.repositoryId === previous?.repositoryId)
-            return yield* new ProviderConflict({ resource: "Code repository" });
+            return yield* new ProviderConflict({
+              resource: "Code repository",
+              reason:
+                "The replacement resolves to the current Depot Code repository. Deploy again once its identity inputs have resolved.",
+            });
           return olds?.github || olds?.name ? Unowned(repository) : repository;
         }),
         reconcile: Effect.fn(function* ({ id, news, olds, output }) {
-          if (
-            olds &&
-            (news.github?.toLowerCase() !== olds.github?.toLowerCase() || news.name !== olds.name)
-          )
+          if (olds && identityChanged(news, olds, output))
             return yield* new ProviderConflict({ resource: "Code repository" });
           const current = output && (yield* find({ repositoryId: output.repositoryId }));
           if (current) return yield* ready(current);

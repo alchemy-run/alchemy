@@ -12374,3 +12374,57 @@ describe("incomplete interrupted-create checkpoints", { tags: ["unit", "local"] 
     }),
   );
 });
+
+describe("reconcile output checkpoints", { tags: ["unit", "local"] }, () => {
+  const Named =
+    Resource<Resource<"Test.CheckpointedName", { version: number }, { remoteId: string }>>(
+      "Test.CheckpointedName",
+    );
+  class Remote extends Context.Service<Remote, Set<string>>()("Test.CheckpointedName.Remote") {}
+  const providers = Provider.succeed(Named, {
+    diff: Effect.fn(function* ({ olds, news }) {
+      if ("version" in news && isResolved(news.version) && news.version !== olds.version)
+        return { action: "replace" };
+    }),
+    reconcile: Effect.fn(function* ({ output, checkpointOutput }) {
+      if (output) return output;
+      const remote = yield* Remote;
+      const remoteId = `remote-${remote.size + 1}`;
+      remote.add(remoteId);
+      expect(checkpointOutput).toBeDefined();
+      yield* checkpointOutput!({ remoteId });
+      return yield* new ResourceFailure();
+    }),
+    delete: Effect.fn(function* ({ output }) {
+      const remote = yield* Remote;
+      remote.delete(output.remoteId);
+    }),
+  }).pipe(Layer.provideMerge(Layer.sync(Remote, () => new Set<string>())));
+  const { test } = Test.make({ providers });
+
+  test.provider("resume an interrupted create or replacement with its acquired output", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const remote = yield* Remote;
+      const first = Named("Project", { version: 1 });
+      const second = Named("Project", { version: 2 });
+      expect((yield* stack.deploy(first).pipe(Effect.flip))._tag).toBe("ResourceFailure");
+      expect(yield* getState("Project")).toMatchObject({
+        status: "creating",
+        attr: { remoteId: "remote-1" },
+      });
+      expect((yield* stack.deploy(first)).remoteId).toBe("remote-1");
+
+      expect((yield* stack.deploy(second).pipe(Effect.flip))._tag).toBe("ResourceFailure");
+      expect(yield* getState("Project")).toMatchObject({
+        status: "replacing",
+        attr: { remoteId: "remote-2" },
+        old: { attr: { remoteId: "remote-1" } },
+      });
+      expect((yield* stack.deploy(second)).remoteId).toBe("remote-2");
+      expect([...remote]).toEqual(["remote-2"]);
+      yield* stack.destroy();
+      expect(remote.size).toBe(0);
+    }),
+  );
+});

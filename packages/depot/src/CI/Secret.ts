@@ -1,11 +1,12 @@
 import * as Api from "@distilled.cloud/depot/ci-secrets";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { ProviderConflict, requireResource } from "../internal.ts";
+import { sameSelectors } from "../internal/ci-variants.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface SecretLookup {
@@ -55,12 +56,6 @@ export type Secret = Resource<
  */
 export const Secret = Resource<Secret>("Depot.CI.Secret");
 
-const selectors = (attributes: Api.Attribute[] = []) =>
-  attributes.map(({ key, value }) => JSON.stringify([key, value])).sort();
-
-const sameSelectors = (left?: Api.Attribute[], right?: Api.Attribute[]) =>
-  deepEqual(selectors(left), selectors(right));
-
 export const SecretProvider = () =>
   Provider.effect(
     Secret,
@@ -89,11 +84,14 @@ export const SecretProvider = () =>
       return {
         stables: ["id", "secretId"],
         lookup: find,
-        diff: Effect.fn(function* ({ olds, news }) {
+        diff: Effect.fn(function* ({ olds, news, output }) {
           if (!("name" in news) || !isResolved(news.name))
             return { action: "replace", deleteFirst: true } as const;
           if (news.name !== olds.name) return { action: "replace" } as const;
-          if (!isResolved(news.attributes) || !sameSelectors(olds.attributes, news.attributes))
+          if (
+            !isResolved(news.attributes) ||
+            !sameSelectors(output?.attributes ?? olds.attributes, news.attributes)
+          )
             return { action: "replace", deleteFirst: true } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
@@ -104,8 +102,14 @@ export const SecretProvider = () =>
               variant.name === olds.variantName ||
               sameSelectors(variant.attributes, olds.attributes),
           );
-          const foreign = matching.find(({ id }) => id !== previous?.id);
-          return foreign ? Unowned(foreign) : matching[0];
+          if (matching.length > 1)
+            return yield* new ProviderConflict({
+              resource: "CI secret variant",
+              reason:
+                "The requested variant name and selectors identify different variants of the Depot CI secret.",
+            });
+          const variant = matching[0];
+          return variant && variant.id !== previous?.id ? Unowned(variant) : variant;
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
           if (olds && olds.name !== news.name)
@@ -127,7 +131,11 @@ export const SecretProvider = () =>
           // Publishing a new audience separately from the value could expose
           // either value to the wrong workflows. Selector changes replace the variant.
           if (!sameSelectors(current.attributes, news.attributes))
-            return yield* new ProviderConflict({ resource: "CI secret variant selectors" });
+            return yield* new ProviderConflict({
+              resource: "CI secret variant",
+              reason:
+                "The Depot CI secret selectors changed. Refresh its state before rotating the value.",
+            });
           // The value is write-only. Reapply it even when the last recorded
           // props match, since an interrupted write may have reached Depot.
           const updated = yield* updateValue({ variantId: current.id, value: news.value });

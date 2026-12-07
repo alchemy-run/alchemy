@@ -53,7 +53,10 @@ test.provider.skipIf(!enabled)(
             };
           }),
         );
-      const ids = yield* deploy(`alchemy-depot-project-${stack.stage}`, "Initial test token");
+      const name = `alchemy-depot-project-${stack.stage}`;
+      const ids = yield* deploy(name, "Initial test token");
+      const initial = yield* Api.getProject({ projectId: ids.projectId });
+      expect(initial.project?.name).toBe(name);
       // Simulate an interrupted update that set limits before its response was lost.
       const seeded = yield* Api.updateProject({
         projectId: ids.projectId,

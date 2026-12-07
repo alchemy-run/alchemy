@@ -11,9 +11,11 @@ test.provider.skipIf(!enabled)(
     Effect.gen(function* () {
       yield* stack.destroy();
       const stage = stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-      const deploy = (name: string, defaultBranch = "main") =>
+      const deploy = (name?: string, defaultBranch = "main") =>
         stack.deploy(Depot.Code.Repository("App", { name, defaultBranch }));
-      const first = yield* deploy(`alchemy-depot-code-${stage}`);
+      const first = yield* deploy();
+      const pinned = yield* deploy(first.name);
+      expect(pinned.repositoryId).toBe(first.repositoryId);
       const replacementName = `alchemy-depot-replacement-${stage}`;
       const second = yield* deploy(replacementName);
       expect(second.repositoryId).not.toBe(first.repositoryId);
