@@ -331,10 +331,15 @@ export const ConsumerProviderLive = () =>
     }),
     diff: Effect.fn(function* ({ olds, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      // `queueId` is a stable attribute of the Queue, so it stays unresolved
-      // only when the queue is replaced in this deploy. A consumer can't move
-      // to another queue, so replace it (#3960).
-      if (isLiveId(output?.queueId) && (!("queueId" in news) || !isResolved(news.queueId))) {
+      // A consumer is bound to its queue and the API has no "move consumer"
+      // verb, so a different queue means a replace. `queueId` is a stable
+      // attribute of the Queue, so it normally stays unresolved only when the
+      // queue is replaced in this deploy (#3960). Check it before the
+      // whole-props bailout below, which other unresolved props would hit.
+      if (
+        isLiveId(output?.queueId) &&
+        (!("queueId" in news) || !isResolved(news.queueId) || news.queueId !== output.queueId)
+      ) {
         return { action: "replace", deleteFirst: true } as const;
       }
       if (!isResolved(news)) return undefined;
@@ -345,11 +350,6 @@ export const ConsumerProviderLive = () =>
       }
       if ((output?.accountId ?? accountId) !== accountId) {
         return { action: "replace" } as const;
-      }
-      // Queue change requires replacement — consumerId is bound
-      // to a queue and the API has no "move consumer" verb.
-      if (output?.queueId && news.queueId !== output.queueId) {
-        return { action: "replace", deleteFirst: true } as const;
       }
       // Settings / DLQ / script drift is an update. We DON'T
       // escalate scriptName changes to `replace` because the
