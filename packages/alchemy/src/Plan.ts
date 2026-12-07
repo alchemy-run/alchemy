@@ -1347,9 +1347,10 @@ const makePlan = <A>(
           const upstream = yield* resolveOutput(expr.expr, peers);
           // Source still unresolved -> keep the flatMap intact for a later pass.
           // Otherwise run `f` to produce the next Output and resolve into it.
-          return Output.hasOutputs(upstream)
-            ? expr
-            : yield* resolveOutput(Output.asOutput(expr.f(upstream)) as Output.Expr<any>, peers);
+          if (Output.hasOutputs(upstream)) return expr;
+          const expansion = Output.asOutput(expr.f(upstream)) as Output.Expr<any>;
+          Output.expandFlatMap(expr, expansion);
+          return yield* resolveOutput(expansion, peers);
         } else if (Output.isAllExpr(expr)) {
           return yield* Effect.forEach(expr.outs, (out) => resolveOutput(out, peers), {
             concurrency: "unbounded",
@@ -2268,6 +2269,25 @@ const makePlan = <A>(
     const resourceGraph = Object.fromEntries(
       diffExits.filter(Exit.isSuccess).map((exit) => [exit.value.resource.FQN, exit.value]),
     ) as Plan["resources"];
+
+    // What a `flatMap` reads is known only once its source resolves, which
+    // planning each resource has now done. Those resources come before it
+    // too: drift recreates them first, and destroy deletes it first.
+    for (const [fqn, node] of Object.entries(resourceGraph)) {
+      const sources = Output.flatMapsIn([node.resource.Props, stack.bindings[fqn] ?? []]).flatMap(
+        (expr) => {
+          const expansion = Output.flatMapExpansion(expr);
+          return expansion === undefined ? [] : Object.keys(Output.upstreamAny(expansion));
+        },
+      );
+      for (const source of new Set(sources)) {
+        const upstream = resourceGraph[source];
+        if (source === fqn || upstream === undefined || upstream.downstream.includes(fqn)) {
+          continue;
+        }
+        resourceGraph[source] = { ...upstream, downstream: [...upstream.downstream, fqn] };
+      }
+    }
 
     if (selected) {
       const downstream = new Map<string, Set<string>>();

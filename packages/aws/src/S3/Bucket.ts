@@ -2454,6 +2454,22 @@ const desiredEncryptionRule = (encryption?: BucketEncryption): s3.ServerSideEncr
   };
 };
 
+/**
+ * The headers that write an object encrypted as `encryption` encrypts it by
+ * default. Sent on each write, they hold whether or not S3 has applied a
+ * just-changed default yet.
+ */
+export const objectEncryption = (
+  encryption: BucketEncryption,
+): Pick<s3.PutObjectRequest, "ServerSideEncryption" | "SSEKMSKeyId" | "BucketKeyEnabled"> =>
+  encryption.sseAlgorithm === "AES256"
+    ? { ServerSideEncryption: "AES256" }
+    : {
+        ServerSideEncryption: encryption.sseAlgorithm,
+        SSEKMSKeyId: encryption.kmsMasterKeyId,
+        BucketKeyEnabled: encryption.bucketKeyEnabled ?? false,
+      };
+
 /** The default-encryption settings `alchemy drift` compares. */
 const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   const key = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
@@ -2486,7 +2502,12 @@ export const bucketEncryptionMatches = (bucket: string, encryption?: BucketEncry
     ),
   );
 
-export const syncBucketEncryption = Effect.fn(function* (
+/**
+ * Write `encryption` as the bucket's default unless S3 already reports it.
+ * Returns whether it wrote. S3 can go on reporting the old default for a
+ * while after a write; {@link syncBucketEncryption} waits for the new one.
+ */
+export const writeBucketEncryption = Effect.fn(function* (
   bucket: string,
   encryption?: BucketEncryption,
   /**
@@ -2496,11 +2517,9 @@ export const syncBucketEncryption = Effect.fn(function* (
   previous?: Bucket["Attributes"]["encryption"],
 ) {
   const desired = desiredEncryptionRule(encryption);
-  const matches = (rule: s3.ServerSideEncryptionRule | undefined) =>
-    encryptionFingerprint(rule) === encryptionFingerprint(desired);
   const current = yield* readBucketEncryption(bucket);
   if (
-    matches(current) &&
+    encryptionFingerprint(current) === encryptionFingerprint(desired) &&
     (previous === undefined || deepEqual(previous, projectEncryption(current)))
   ) {
     return false;
@@ -2509,17 +2528,20 @@ export const syncBucketEncryption = Effect.fn(function* (
     Bucket: bucket,
     ServerSideEncryptionConfiguration: { Rules: [desired] },
   });
+  return true;
+});
+
+/** {@link writeBucketEncryption}, then wait until S3 reports the new default. */
+export const syncBucketEncryption = Effect.fn(function* (
+  bucket: string,
+  encryption?: BucketEncryption,
+  previous?: Bucket["Attributes"]["encryption"],
+) {
+  if (!(yield* writeBucketEncryption(bucket, encryption, previous))) return false;
   // Encryption reads stay stale for well over 8s after a write, notably on a
   // re-created bucket name or right after a bucket-policy change.
-  const observed = yield* readBucketEncryption(bucket).pipe(
-    Effect.repeat({
-      until: matches,
-      schedule: Schedule.spaced("2 seconds"),
-      times: 15,
-    }),
+  const converged = yield* bucketEncryptionMatches(bucket, encryption).pipe(
+    Effect.repeat({ until: Boolean, schedule: Schedule.spaced("2 seconds"), times: 15 }),
   );
-  if (!matches(observed)) {
-    return yield* new BucketEncryptionNotConverged({ bucket });
-  }
-  return true;
+  return converged || (yield* new BucketEncryptionNotConverged({ bucket }));
 });

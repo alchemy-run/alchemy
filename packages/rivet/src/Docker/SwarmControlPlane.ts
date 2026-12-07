@@ -10,7 +10,7 @@ import type { Providers as RivetProviders } from "../Providers.ts";
 import { Network } from "./Network.ts";
 
 /** The engine release `RivetDocker.SwarmControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 export interface SwarmControlPlaneProps {
   /**
@@ -22,7 +22,7 @@ export interface SwarmControlPlaneProps {
   port?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**

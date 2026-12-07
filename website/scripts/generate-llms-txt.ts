@@ -191,6 +191,7 @@ const SECTIONS: Section[] = [
         "cloudflare/accounts-and-tokens",
         "cloudflare/setup",
         "cloudflare/local-development",
+        "cloudflare/migrating-from-wrangler",
       ],
     },
   },

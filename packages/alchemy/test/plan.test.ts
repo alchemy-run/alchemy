@@ -6800,4 +6800,59 @@ describe("references", { tags: ["unit", "local"] }, () => {
       expect(plan.resources.A!.refs).toEqual({ props: [], bindings: {} });
     }),
   );
+
+  // A `flatMap` reads what its function returns, once its source resolves:
+  // drift recreates that resource first, and destroy deletes this one first.
+  test(
+    "a flatMap's references and edges include what its function returned",
+    Effect.gen(function* () {
+      yield* seed({
+        A: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "A",
+          fqn: "A",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "a" },
+          attr: { string: "a" },
+          downstream: [],
+          bindings: [],
+        },
+        Q: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "Q",
+          fqn: "Q",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "q" },
+          attr: { string: "q" },
+          downstream: [],
+          bindings: [],
+        },
+      });
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a" });
+        const Q = yield* TestResource("Q", { string: "q" });
+        yield* TestResource("B", {
+          string: A.string.pipe(Output.flatMap(() => Q.string)),
+        });
+      }).pipe(makePlan);
+
+      expect(plan.resources.B).toMatchObject({
+        props: { string: "q" },
+        refs: {
+          props: [
+            { path: ["string"], fqn: "A", attr: ["string"], computed: true },
+            { path: ["string"], fqn: "Q", attr: ["string"] },
+          ],
+        },
+      });
+      expect(plan.resources.A!.downstream).toEqual(["B"]);
+      expect(plan.resources.Q!.downstream).toEqual(["B"]);
+    }),
+  );
 });
