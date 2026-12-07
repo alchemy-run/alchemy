@@ -10,6 +10,8 @@ import {
   Drafts,
   DraftsApi,
   EditDraft,
+  Folios,
+  FoliosApi,
   Language,
   LanguageApi,
   Page,
@@ -193,6 +195,23 @@ it.effect(
       expect(stubs.unread![0]).toContain(
         ".commandId of what a handler is given, which the engine does not give one",
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a state is what its schema keeps of what evolve gives: a field it does not declare is gone",
+  () =>
+    Effect.gen(function* () {
+      // `evolve` gives the whole event, tag and all. A platform writes that down through the
+      // state's schema, so a folio read back holds `signed` and `by`, in that order.
+      for (const proofs of [true, false]) {
+        const report = yield* Native.check(Folios, { source, apis: [FoliosApi], proofs });
+        expect(report.unread ?? []).toEqual([]);
+        expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+          ["Folio.HoldsOnlyWhatItsSchemaSays", "checked"],
+        ]);
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

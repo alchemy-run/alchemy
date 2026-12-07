@@ -682,6 +682,10 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
             )?;
         }
     }
+    // A platform writes the state down through its schema and reads it back.
+    if let Some(ty) = &defined.state {
+        next = crate::model::kept(ty, &next, names);
+    }
     let instance = &mut state.instances[at];
     instance.state = next;
     if model.versioned {

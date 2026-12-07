@@ -365,3 +365,36 @@ export class StubsApi extends Domain.Api("StubsApi", {
   streams: [],
   queries: [],
 }) {}
+
+export class FolioSigned extends Domain.Event("FolioSigned", { by: Schema.String }) {}
+export class SignFolio extends Domain.Command("SignFolio", {
+  input: { folioId: Schema.String, by: Schema.String },
+  events: [FolioSigned],
+}) {}
+
+/**
+ * Its state is made of the whole event, tag and all. A platform writes a state down through
+ * its schema, so what the schema does not declare is gone when it is read back: a folio
+ * holds its two fields and no `_tag`.
+ */
+export class Folio extends Domain.Aggregate("Folio", {
+  id: Schema.String,
+  state: Schema.Struct({ signed: Schema.Boolean, by: Schema.String }),
+  initial: { signed: false, by: "" },
+  commands: [SignFolio],
+  keyOf: (cmd) => cmd.folioId,
+  decide: { SignFolio: (_, cmd) => [new FolioSigned({ by: cmd.by })] },
+  evolve: { FolioSigned: (_, event) => ({ ...event, signed: true }) },
+  invariants: {
+    HoldsOnlyWhatItsSchemaSays: (folio) => `${Object.keys(folio)}` === "signed,by",
+  },
+}) {}
+
+export class Folios extends Domain.Model("Folios", { aggregates: [Folio] }) {}
+export class FoliosApi extends Domain.Api("FoliosApi", {
+  model: Folios,
+  commands: ["SignFolio"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}

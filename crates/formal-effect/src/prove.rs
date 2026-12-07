@@ -449,6 +449,41 @@ fn number(value: f64) -> Option<(String, bool)> {
     ))
 }
 
+/// A state as a platform keeps it, where it is a name for a value: see `model::kept`.
+fn kept(ty: Option<&Type>, value: S, program: &Program) -> S {
+    let Some(ty) = ty else { return value };
+    let names = &program.names;
+    match (ty, value) {
+        (ty, S::Val(held)) => S::Val(crate::model::kept(ty, &held, names)),
+        (Type::Struct { fields }, S::Obj(obj)) => S::Obj(Arc::new(SObj {
+            class: None,
+            fields: fields
+                .iter()
+                .filter_map(|(name, inner)| {
+                    let name = names.find(name)?;
+                    obj.get(name)
+                        .map(|held| (name, kept(Some(inner), held.clone(), program)))
+                })
+                .collect(),
+        })),
+        (Type::Union { of }, S::Obj(obj)) => {
+            let tag = names.find("_tag").and_then(|tag| obj.get(tag).cloned());
+            let kind = of.iter().find(|kind| match (kind, &tag) {
+                (Type::Struct { fields }, Some(S::Val(Value::Str(tag)))) => matches!(
+                    fields.get("_tag"),
+                    Some(Type::Lit { value: serde_json::Value::String(named) }) if **named == **tag
+                ),
+                _ => false,
+            });
+            match kind {
+                Some(kind) => kept(Some(kind), S::Obj(obj), program),
+                None => S::Obj(obj),
+            }
+        }
+        (_, value) => value,
+    }
+}
+
 /// Whether every number a schema lets through is finite: a whole one, one held to be
 /// finite, or one held between a least and a most.
 fn finite(ty: &Type) -> bool {
@@ -1682,11 +1717,13 @@ impl<'m> Run<'m> {
                 _ => return Err(No::Unproved),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
-                after = self.call(
-                    &S::Val(evolve.clone()),
-                    vec![after, event.clone(), clock("at")],
-                    0,
-                )?;
+                after = self
+                    .call(
+                        &S::Val(evolve.clone()),
+                        vec![after, event.clone(), clock("at")],
+                        0,
+                    )
+                    .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
         Ok(Some((before, after, events)))
@@ -2175,11 +2212,13 @@ impl<'m> Run<'m> {
                 _ => return Err(No::Unproved),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
-                after = self.call(
-                    &S::Val(evolve.clone()),
-                    vec![after, event.clone(), clock("at")],
-                    0,
-                )?;
+                after = self
+                    .call(
+                        &S::Val(evolve.clone()),
+                        vec![after, event.clone(), clock("at")],
+                        0,
+                    )
+                    .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
         // The state it leaves is one the schema allows: every proof here starts from one.
@@ -3803,7 +3842,9 @@ impl Run<'_> {
                             class: Some(program.given),
                             fields: vec![(names.met("at"), S::Num(now.clone(), true))],
                         }));
-                        after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
+                        after = self
+                            .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
+                            .map(|after| kept(aggregate.state.as_ref(), after, program))?;
                     }
                 }
                 self.rebuilt = Some(aggregate.name);
@@ -3947,8 +3988,9 @@ impl Run<'_> {
             };
             if let Some(evolve) = defined.evolve.get(tag) {
                 let held = after[slot].clone();
-                after[slot] =
-                    self.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+                after[slot] = self
+                    .call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)
+                    .map(|after| kept(defined.state.as_ref(), after, program))?;
             }
             added[slot].push(event.clone());
         }
@@ -4087,11 +4129,13 @@ impl Run<'_> {
                 _ => return Err(No::Unproved),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
-                after = self.call(
-                    &S::Val(evolve.clone()),
-                    vec![after, event.clone(), clock("at")],
-                    0,
-                )?;
+                after = self
+                    .call(
+                        &S::Val(evolve.clone()),
+                        vec![after, event.clone(), clock("at")],
+                        0,
+                    )
+                    .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
         let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
@@ -4247,11 +4291,13 @@ impl Run<'_> {
                 _ => return Err(No::Unproved),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
-                after = self.call(
-                    &S::Val(evolve.clone()),
-                    vec![after, event.clone(), clock("at")],
-                    0,
-                )?;
+                after = self
+                    .call(
+                        &S::Val(evolve.clone()),
+                        vec![after, event.clone(), clock("at")],
+                        0,
+                    )
+                    .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
         Ok(Ok((after, events)))
@@ -6607,11 +6653,13 @@ impl Run<'_> {
                 _ => return Err(No::Unproved),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
-                after = self.call(
-                    &S::Val(evolve.clone()),
-                    vec![after, event.clone(), clock("at")],
-                    0,
-                )?;
+                after = self
+                    .call(
+                        &S::Val(evolve.clone()),
+                        vec![after, event.clone(), clock("at")],
+                        0,
+                    )
+                    .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
         let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
@@ -7013,11 +7061,7 @@ fn field_of(at: usize) -> usize {
 
 /// The fields a state of this kind has, where its schema says: for a union, the member the
 /// state's tag names.
-fn shape<'a>(
-    program: &Program,
-    ty: &'a Type,
-    state: &S,
-) -> Option<&'a std::collections::BTreeMap<String, Type>> {
+fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap::IndexMap<String, Type>> {
     match ty {
         Type::Struct { fields } => Some(fields),
         Type::Union { of } => {
@@ -7221,7 +7265,9 @@ impl Run<'_> {
                 _ => return Err(No::Unproved),
             };
             match aggregate.evolve.get(tag) {
-                Some(evolve) => run.call(&S::Val(evolve.clone()), vec![state, event.clone(), clock()], 0),
+                Some(evolve) => run
+                    .call(&S::Val(evolve.clone()), vec![state, event.clone(), clock()], 0)
+                    .map(|after| kept(aggregate.state.as_ref(), after, program)),
                 None => Ok(state),
             }
         };
@@ -7291,7 +7337,9 @@ impl Run<'_> {
                     class: Some(program.given),
                     fields: vec![(names.met("at"), S::Num(now.clone(), true))],
                 }));
-                after = self.call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)?;
+                after = self
+                    .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
+                    .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
         let fitted = match self.fits(&after, state_type)? {
@@ -7382,7 +7430,7 @@ fn changed(
 ) -> P<Vec<Sym>> {
     let names = &model.program.names;
     let mut all: Vec<Sym> = Vec::new();
-    let mut add = |fields: &std::collections::BTreeMap<String, Type>| {
+    let mut add = |fields: &indexmap::IndexMap<String, Type>| {
         for key in fields.keys().filter(|key| *key != "_tag") {
             let sym = names.met(key);
             if !all.contains(&sym) {
@@ -7558,8 +7606,9 @@ impl Run<'_> {
             };
             if let Some(evolve) = defined.evolve.get(tag) {
                 let held = after[slot].1.clone();
-                after[slot].1 =
-                    self.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+                after[slot].1 = self
+                    .call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)
+                    .map(|after| kept(defined.state.as_ref(), after, program))?;
             }
         }
         if let Some((provable, assumed)) = writer {
@@ -8267,11 +8316,7 @@ impl Run<'_> {
 
     /// The same, over a name of the caller's: one for each of several instances.
     fn stated_as(&mut self, ty: &Type, st: &str) -> P<(S, Vec<String>)> {
-        fn fields_of(
-            run: &Run,
-            fields: &std::collections::BTreeMap<String, Type>,
-            at: &str,
-        ) -> P<Vec<(Sym, S)>> {
+        fn fields_of(run: &Run, fields: &indexmap::IndexMap<String, Type>, at: &str) -> P<Vec<(Sym, S)>> {
             let mut made = Vec::with_capacity(fields.len());
             for (key, ty) in fields {
                 let atom = format!("{at}.{}", if key == "_tag" { "tagOf" } else { key });
@@ -8457,11 +8502,13 @@ pub fn moves(
                     _ => return Err(No::Unproved),
                 };
                 if let Some(evolve) = aggregate.evolve.get(tag) {
-                    after = run.call(
-                        &S::Val(evolve.clone()),
-                        vec![after, event.clone(), clock("at")],
-                        0,
-                    )?;
+                    after = run
+                        .call(
+                            &S::Val(evolve.clone()),
+                            vec![after, event.clone(), clock("at")],
+                            0,
+                        )
+                        .map(|after| kept(aggregate.state.as_ref(), after, program))?;
                 }
             }
             let mut kept = Vec::new();
@@ -8662,8 +8709,9 @@ pub fn joint(
                 };
                 if let Some(evolve) = aggregate.evolve.get(tag) {
                     let held = after[slot].1.clone();
-                    after[slot].1 =
-                        run.call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)?;
+                    after[slot].1 = run
+                        .call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)
+                        .map(|after| kept(aggregate.state.as_ref(), after, program))?;
                 }
             }
             let record = |fields: &[(Sym, S)]| {

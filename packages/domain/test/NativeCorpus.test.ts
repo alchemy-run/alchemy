@@ -3,7 +3,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { walks } from "./support/real.ts";
+import { replay, walks } from "./support/real.ts";
 
 // Every model among the fixtures, checked by the engine and then run for real: in memory,
 // many times over, sending the commands the engine says it sent. What the engine says of a
@@ -38,11 +38,24 @@ const notRun: Record<string, string> = {
     "Cause([Die(DefinitionError: DropDeposits changes events Slips is given, and Slip",
 };
 
+/**
+ * What the engine says breaks a rule, or reaches what a model says can happen, that the
+ * real model does not when it is sent the same: each has to be here, with why.
+ */
+const notConfirmed: ReadonlyArray<string> = [
+  // Two policies react to one event, and the rule breaks where the bonus is given before the
+  // award. The engine runs what reacts at the same time in every order, as a platform can;
+  // the platform in memory runs them in the one order they are declared in.
+  'Tally.Tally AnOpenRoundScoresTwo: the engine says broken and the real model Held by OpenRound {"_tag":"OpenRound","id":"round-1"} ; ↳ Bonus ; ↳ Award',
+];
+
 interface Judged {
   readonly model: string;
   readonly notRun?: string;
   readonly wrong: ReadonlyArray<string>;
   readonly judged: number;
+  /** The sequences the engine reported that the real model was sent, and how each ended. */
+  readonly replayed: ReadonlyArray<string>;
 }
 
 it.effect(
@@ -84,7 +97,7 @@ it.effect(
             ),
           );
           if ("failed" in report) {
-            out.push({ model: id, notRun: report.failed, wrong: [], judged: 0 });
+            out.push({ model: id, notRun: report.failed, wrong: [], judged: 0, replayed: [] });
             continue;
           }
           const real = yield* Effect.promise(() =>
@@ -102,6 +115,7 @@ it.effect(
                   : why.slice(0, 80),
               wrong: [],
               judged: 0,
+              replayed: [],
             });
             continue;
           }
@@ -119,7 +133,31 @@ it.effect(
             }
             return [];
           });
-          out.push({ model: id, wrong, judged: real.judged.size });
+          // And what it says breaks a rule, or reaches something, the real model does too when
+          // it is sent the same.
+          const replayed: Array<string> = [];
+          for (const rule of report.rules) {
+            if (rule.standing !== "broken" && rule.standing !== "reached") continue;
+            const wanted = rule.standing === "broken" ? "Broken" : "Reached";
+            const sent = (apart: boolean) =>
+              Effect.promise(() =>
+                replay(
+                  module,
+                  model,
+                  rule,
+                  rule.trace ?? [],
+                  Object.keys(report.tried!.contexts),
+                  apart,
+                ),
+              );
+            const whole = yield* sent(false);
+            const ended =
+              whole._tag === wanted || whole._tag === "NotReplayed" ? whole : yield* sent(true);
+            replayed.push(
+              `${id} ${rule.name}: ${ended._tag === wanted ? "confirmed" : ended._tag === "NotReplayed" ? `not replayed, ${ended.why}` : `the engine says ${rule.standing} and the real model ${ended._tag} by ${(rule.trace ?? []).map((step) => step.trim()).join(" ; ")}`}`,
+            );
+          }
+          out.push({ model: id, wrong, judged: real.judged.size, replayed });
         }
       }
       expect(
@@ -129,6 +167,12 @@ it.effect(
       expect(
         Object.fromEntries(out.flatMap((one) => (one.notRun ? [[one.model, one.notRun]] : []))),
       ).toEqual(notRun);
+      const replayed = out.flatMap((one) => one.replayed);
+      expect(
+        replayed.filter((one) => !one.endsWith(": confirmed") && !one.includes(": not replayed, ")),
+        "the engine reports a sequence the real model does not follow",
+      ).toEqual(notConfirmed);
+      expect(replayed.filter((one) => one.endsWith(": confirmed")).length).toBeGreaterThan(40);
       // Most of them are run for real, and their rules called.
       expect(out.filter((one) => !one.notRun).length).toBeGreaterThan(50);
       expect(out.reduce((sum, one) => sum + one.judged, 0)).toBeGreaterThan(200);

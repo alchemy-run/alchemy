@@ -136,7 +136,7 @@ pub enum Type {
         xmax: Option<f64>,
     },
     Struct {
-        fields: BTreeMap<String, Type>,
+        fields: indexmap::IndexMap<String, Type>,
     },
     Union {
         of: Vec<Type>,
@@ -752,6 +752,40 @@ fn timed(program: &Program, handler: &Value, from: usize) -> bool {
         Value::Obj(routes) => routes.fields.iter().any(|(_, route)| timed(program, route, from)),
         Value::Undef | Value::Null => false,
         _ => true,
+    }
+}
+
+/// A state as a platform keeps it. What `evolve` gives is written down through the state's
+/// schema and read back: a field the schema does not declare is gone, and the rest are in
+/// the order the schema declares them. A shape the schema does not say is left as it is.
+pub fn kept(ty: &Type, value: &Value, names: &Names) -> Value {
+    match (ty, value) {
+        (Type::Struct { fields }, Value::Obj(obj)) => Value::Obj(Arc::new(Obj {
+            class: None,
+            fields: fields
+                .iter()
+                .filter_map(|(name, inner)| {
+                    let name = names.find(name)?;
+                    obj.get(name).map(|held| (name, kept(inner, held, names)))
+                })
+                .collect(),
+        })),
+        (Type::Union { of }, Value::Obj(obj)) => {
+            // The kind it is of is the one whose tag it carries.
+            let tag = names.find("_tag").and_then(|tag| obj.get(tag));
+            let kind = of.iter().find(|kind| match (kind, tag) {
+                (Type::Struct { fields }, Some(Value::Str(tag))) => matches!(
+                    fields.get("_tag"),
+                    Some(Type::Lit { value: serde_json::Value::String(named) }) if **named == **tag
+                ),
+                _ => false,
+            });
+            match kind {
+                Some(kind) => kept(kind, value, names),
+                None => value.clone(),
+            }
+        }
+        _ => value.clone(),
     }
 }
 
@@ -1443,7 +1477,7 @@ impl Model {
             let Some(Type::Union { of }) = &aggregate.state else {
                 continue;
             };
-            let kinds: Vec<(&str, &BTreeMap<String, Type>)> = of
+            let kinds: Vec<(&str, &indexmap::IndexMap<String, Type>)> = of
                 .iter()
                 .filter_map(|kind| match kind {
                     Type::Struct { fields } => match fields.get("_tag") {
