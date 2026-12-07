@@ -1997,41 +1997,46 @@ export const make = (
               }).pipe(Effect.tap((created) => Effect.sync(() => keys.set(key, created))));
             });
           return {
-            append: (key, write) =>
-              lock.withPermits(1)(
-                Effect.gen(function* () {
-                  const current = yield* get(key);
-                  const before = yield* SubscriptionRef.get(current.meta);
-                  const { meta, appends } = admitStreamWrite(before, write);
-                  if (!appends) {
-                    // A rebuilt writer's first write still starts its generation.
-                    if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
-                    return;
-                  }
-                  const added: Array<StreamEntry> = write.events.map((event, index) => {
-                    const seq = meta.seq + index + 1;
-                    return {
-                      seq,
-                      event,
-                      envelope: {
-                        id: key,
-                        stream: `${kit.name}/${key}`,
-                        seq,
-                        at: write.at,
-                        commandId: write.commandId,
-                      },
-                      from: { source: write.source, seq: write.sourceSeq },
-                    };
-                  });
-                  yield* SubscriptionRef.update(current.entries, (entries) => [
-                    ...entries,
-                    ...added,
-                  ]);
-                  yield* SubscriptionRef.set(current.meta, {
-                    ...meta,
-                    seq: meta.seq + added.length,
-                  });
-                }),
+            append: (key, writes) =>
+              Effect.forEach(
+                writes,
+                (write) =>
+                  lock.withPermits(1)(
+                    Effect.gen(function* () {
+                      const current = yield* get(key);
+                      const before = yield* SubscriptionRef.get(current.meta);
+                      const { meta, appends } = admitStreamWrite(before, write);
+                      if (!appends) {
+                        // A rebuilt writer's first write still starts its generation.
+                        if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
+                        return;
+                      }
+                      const added: Array<StreamEntry> = write.events.map((event, index) => {
+                        const seq = meta.seq + index + 1;
+                        return {
+                          seq,
+                          event,
+                          envelope: {
+                            id: key,
+                            stream: `${kit.name}/${key}`,
+                            seq,
+                            at: write.at,
+                            commandId: write.commandId,
+                          },
+                          from: { source: write.source, seq: write.sourceSeq },
+                        };
+                      });
+                      yield* SubscriptionRef.update(current.entries, (entries) => [
+                        ...entries,
+                        ...added,
+                      ]);
+                      yield* SubscriptionRef.set(current.meta, {
+                        ...meta,
+                        seq: meta.seq + added.length,
+                      });
+                    }),
+                  ),
+                { discard: true },
               ),
             revise: (key, revision) =>
               lock.withPermits(1)(

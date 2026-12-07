@@ -1639,11 +1639,12 @@ export interface StreamKit {
  */
 export interface StreamStore {
   /**
-   * Append a write to one key (single writer per key), as the platform's
-   * stream rules decide: a repeat, a write from an older generation, or a rebuilt
-   * writer's replay of a root an earlier generation handled is dropped.
+   * Append writes to one key (single writer per key), in order and at once, as
+   * the platform's stream rules decide for each: a repeat, a write from an older
+   * generation, or a rebuilt writer's replay of a root an earlier generation
+   * handled is dropped.
    */
-  readonly append: (key: string, write: StreamWrite) => Effect.Effect<void>;
+  readonly append: (key: string, writes: ReadonlyArray<StreamWrite>) => Effect.Effect<void>;
   /** Record that the writer handled source events without appending. */
   readonly advance: (key: string, handled: StreamHandled) => Effect.Effect<void>;
   /**

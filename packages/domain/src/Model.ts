@@ -53,6 +53,7 @@ import {
   type StreamEntry,
   type StreamMeta,
   type StreamStore,
+  type StreamWrite,
   type ViewEntry,
   type StoredViewSnapshot,
   type ViewStore,
@@ -783,6 +784,40 @@ export const make = <
 };
 
 /**
+ * A projection run's appends, held until its handler returns and then written
+ * to each stream key in one call, not one call per append.
+ */
+class HeldAppends extends Context.Service<
+  HeldAppends,
+  { readonly hold: (store: StreamStore, key: string, write: StreamWrite) => void }
+>()("alchemy/Domain/HeldAppends") {}
+
+/** Hold appends for a projection run; `flush` writes what is held, in order per key. */
+const holdAppends = () => {
+  const held = new Map<StreamStore, Map<string, Array<StreamWrite>>>();
+  const service = HeldAppends.of({
+    hold: (store, key, write) => {
+      let byKey = held.get(store);
+      if (byKey === undefined) held.set(store, (byKey = new Map()));
+      const writes = byKey.get(key);
+      if (writes === undefined) byKey.set(key, [write]);
+      else writes.push(write);
+    },
+  });
+  const flush = Effect.suspend(() => {
+    const writes = [...held].flatMap(([store, byKey]) =>
+      [...byKey].map(([key, list]) => ({ store, key, list })),
+    );
+    held.clear();
+    return Effect.forEach(writes, ({ store, key, list }) => store.append(key, list), {
+      concurrency: 6,
+      discard: true,
+    });
+  });
+  return { service, flush };
+};
+
+/**
  * Trace one projection batch. A batch merges events from many commits, so it
  * starts its own trace and links to each event's.
  */
@@ -1153,21 +1188,28 @@ const build = <A, E, R>(
           history: kernel.history,
           run: (key, batch) =>
             Effect.gen(function* () {
+              // The handler's appends are written once it returns, a call per stream key.
+              const appends = holdAppends();
               // Platforms run handlers inside their runtime (a Durable Object, or this process).
               // A rewrite's revisions go to `rewrite`, in order with the key's other inputs.
               for (const run of projectionRuns(batch)) {
                 if (run.kind === "apply") {
                   const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
                   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                  yield* implementation.handle(inputs) as Effect.Effect<void>;
+                  yield* (implementation.handle(inputs) as Effect.Effect<void>).pipe(
+                    Effect.provideService(HeldAppends, appends.service),
+                  );
                   continue;
                 }
                 const rewrite = implementation.rewrite;
                 if (rewrite === undefined) continue;
+                // A rewrite replaces what was appended: what is held is written first.
+                yield* appends.flush;
                 const inputs = yield* kernel.projectionRewrites(projection, key, run.rows);
                 // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
                 yield* rewrite(inputs as ReadonlyArray<never>) as Effect.Effect<void>;
               }
+              yield* appends.flush;
               // What this run handled, so stream reads `atLeast` a receipt see it.
               if (writes.length === 0) return;
               const checkpoints: Record<string, number> = {};
@@ -2014,21 +2056,28 @@ const streamHost = (
           );
         }
         meta.appends += 1;
+        const position: readonly [number, number] = [meta.position, meta.appends];
         return Effect.forEach(events, (event) =>
           kernel.encodeEvent(event as { readonly _tag: string }),
         ).pipe(
-          Effect.flatMap((encoded) =>
-            store.append(meta.key, {
+          Effect.flatMap((encoded) => {
+            const write: StreamWrite = {
               generation: meta.generation,
-              origin: [meta.position, meta.appends],
+              origin: position,
               root: meta.root,
               source: meta.source,
               sourceSeq: meta.sourceSeq,
               at: meta.at,
               commandId: meta.commandId,
               events: encoded,
-            }),
-          ),
+            };
+            // In a projection run, held until its handler returns; otherwise written now.
+            return Effect.flatMap(Effect.serviceOption(HeldAppends), (held) =>
+              Option.isSome(held)
+                ? Effect.sync(() => held.value.hold(store, meta.key, write))
+                : store.append(meta.key, [write]),
+            );
+          }),
         );
       }),
     rewrite: (origin, ...events) =>

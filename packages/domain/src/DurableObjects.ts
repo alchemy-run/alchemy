@@ -3565,42 +3565,47 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
   const latest = (meta: StreamMeta) =>
     meta.seq === 0 ? Effect.undefined : state.storage.get<StreamEntry>(`entry:${pad(meta.seq)}`);
   return {
-    append: (key: string, write: StreamWrite) =>
+    append: (key: string, writes: ReadonlyArray<StreamWrite>) =>
       Effect.gen(function* () {
         const before = yield* readMeta;
-        const { meta, appends } = admitStreamWrite(before, write);
+        // Each write is admitted as if it came alone, after the ones before it.
+        let meta = before;
+        const added: Array<StreamEntry> = [];
+        // Where each entry is found again by the source event it was appended for.
+        const indexed: Array<readonly [string, number]> = [];
+        for (const write of writes) {
+          const admitted = admitStreamWrite(meta, write);
+          meta = admitted.meta;
+          if (!admitted.appends) continue;
+          for (const [index, event] of write.events.entries()) {
+            const seq = meta.seq + index + 1;
+            added.push({
+              seq,
+              event,
+              envelope: {
+                id: key,
+                stream: `${kit.name}/${key}`,
+                seq,
+                at: write.at,
+                commandId: write.commandId,
+              },
+              from: { source: write.source, seq: write.sourceSeq },
+            });
+            indexed.push([`${fromPrefix(write.source, write.sourceSeq)}${pad(seq)}`, seq]);
+          }
+          meta = { ...meta, seq: meta.seq + write.events.length };
+        }
+        const next = meta;
         // Listed in the directory after the call returns, not before its first write.
         const list = listAfterCommit(runtime.jobs, key);
-        if (!appends) {
-          // A rebuilt writer's first write still starts its generation.
-          if (meta !== before)
-            yield* state.storage.transaction(Effect.andThen(state.storage.put("meta", meta), list));
-          return;
-        }
-        const added: Array<StreamEntry> = write.events.map((event, index) => {
-          const seq = meta.seq + index + 1;
-          return {
-            seq,
-            event,
-            envelope: {
-              id: key,
-              stream: `${kit.name}/${key}`,
-              seq,
-              at: write.at,
-              commandId: write.commandId,
-            },
-            from: { source: write.source, seq: write.sourceSeq },
-          };
-        });
-        const next: StreamMeta = { ...meta, seq: meta.seq + added.length };
+        // Nothing to append: a rebuilt writer's first write still starts its generation.
+        if (added.length === 0 && next === before) return;
         yield* state.storage.transaction(
           Effect.gen(function* () {
             const rows: Record<string, StreamEntry | number> = {};
-            for (const entry of added) {
-              rows[`entry:${pad(entry.seq)}`] = entry;
-              // Found again by the source event it was appended for, should that be rewritten.
-              rows[`${fromPrefix(write.source, write.sourceSeq)}${pad(entry.seq)}`] = entry.seq;
-            }
+            for (const entry of added) rows[`entry:${pad(entry.seq)}`] = entry;
+            // Found again by the source event it was appended for, should that be rewritten.
+            for (const [row, seq] of indexed) rows[row] = seq;
             if (added.length > 0) yield* putRows(state.storage, Object.entries(rows));
             yield* state.storage.put("meta", next);
             yield* list;
@@ -4384,8 +4389,8 @@ export const makePlatform = <R>(
                   unwrapDefects<ReadonlyArray<StreamEntry>>(namespace.getByName(key).after(cursor));
                 const connect = host.connect;
                 return {
-                  append: (key, write) =>
-                    unwrapDefects(namespace.getByName(key).append(key, write)),
+                  append: (key, writes) =>
+                    unwrapDefects(namespace.getByName(key).append(key, writes)),
                   advance: (key, handled) =>
                     unwrapDefects(namespace.getByName(key).advance(handled)),
                   revise: (key, revision) =>
