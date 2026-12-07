@@ -4,9 +4,8 @@ description: Declare named WorkerEntrypoint classes as class tags, add them to a
 ---
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-A Worker's default export answers the requests sent to its URL. A Worker can
-also export named classes, each with its own methods, called **entrypoints**.
-An entrypoint has no URL: another Worker reaches it through a service binding
+An **entrypoint** is a named class a Worker exports beside its default
+export, with its own methods. It has no URL: another Worker reaches it through a service binding
 that names the class, and calls its methods over
 [RPC](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/).
 A Container can send its outbound requests to one too.
