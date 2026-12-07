@@ -41,6 +41,22 @@ test.provider.skipIf(!(token && organizationId && githubToken && owner && reposi
             yield* stack.destroy();
             expect((yield* Actions.getRepoVariable(location)).value).toBe("existing");
 
+            const original = { ...location, name: `${variableName}_ORIGINAL` };
+            yield* stack.deploy(
+              GitHub.Variable("ProjectId", {
+                owner,
+                repository,
+                name: original.name,
+                value: "managed",
+                requireAdoption: true,
+              }),
+            );
+            const moveRefused = yield* stack.deploy(build).pipe(Effect.flip);
+            expect(moveRefused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
+            expect((yield* Actions.getRepoVariable(original)).value).toBe("managed");
+            yield* stack.destroy();
+            expect((yield* Actions.getRepoVariable(location)).value).toBe("existing");
+
             const { projectId } = yield* stack.deploy(build.pipe(adopt(true)));
             expect((yield* Actions.getRepoVariable(location)).value).toBe(projectId);
             const { trustPolicies } = yield* Projects.listTrustPolicies({ projectId });

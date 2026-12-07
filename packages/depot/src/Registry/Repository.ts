@@ -61,6 +61,11 @@ const sameRepository = (current: RepositoryAttrs, known: RepositoryAttrs | undef
   (known.createdAt === undefined || current.createdAt === known.createdAt) &&
   (known.scope === undefined || current.scope === known.scope);
 
+const checkUpstream = (olds: RepositoryProps, news: RepositoryProps) =>
+  deepEqual(olds.upstream, news.upstream)
+    ? Effect.void
+    : Effect.fail(new ProviderConflict({ resource: "repository with an immutable upstream" }));
+
 export const RepositoryProvider = () =>
   Provider.effect(
     Repository,
@@ -85,13 +90,14 @@ export const RepositoryProvider = () =>
         stables: ["repository"],
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (!isResolved(news)) return;
-          if (olds.repository !== news.repository) return { action: "replace" } as const;
-          if (!deepEqual(olds.upstream, news.upstream)) {
-            return yield* Effect.fail(
-              new ProviderConflict({ resource: "repository with an immutable upstream" }),
-            );
+          if (
+            "repository" in news &&
+            isResolved(news.repository) &&
+            olds.repository !== news.repository
+          ) {
+            return { action: "replace" } as const;
           }
+          if (isResolved(news)) yield* checkUpstream(olds, news);
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {
           const current = yield* find(olds);
@@ -100,10 +106,11 @@ export const RepositoryProvider = () =>
             : current;
         }),
         reconcile: Effect.fn(function* ({ news, olds, output }) {
+          if (olds) yield* checkUpstream(olds, news);
           const current = yield* find(news);
           if (current) {
             if (sameRepository(current, output) && (olds || !news.upstream)) return current;
-            return yield* Effect.fail(new ProviderConflict({ resource: "registry repository" }));
+            return yield* new ProviderConflict({ resource: "registry repository" });
           }
           const response = yield* create(news).pipe(none);
           if (news.upstream)
@@ -120,7 +127,7 @@ export const RepositoryProvider = () =>
           const current = yield* find(output);
           if (!current) return;
           if (!sameRepository(current, output)) {
-            return yield* Effect.fail(new ProviderConflict({ resource: "registry repository" }));
+            return yield* new ProviderConflict({ resource: "registry repository" });
           }
           yield* remove({ repository: output.repository }).pipe(
             none,

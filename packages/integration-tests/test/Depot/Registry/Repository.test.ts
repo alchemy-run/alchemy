@@ -38,22 +38,28 @@ test.provider.skipIf(!enabled)(
 
 // Depot must enable registry access-token creation through the organization API.
 test.provider.skipIf(!enabled || process.env.DEPOT_TEST_REGISTRY_TOKENS !== "1")(
-  "replace a registry access token when its permission changes",
+  "replace a registry access token when its permission and repository change",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const repositoryScopes = ["alchemy-depot-test/token-scope"] as const;
-      const deploy = (permission: "pull" | "push") =>
+      const deploy = (permission: "pull" | "push", repository: string) =>
         stack.deploy(
-          Depot.Registry.AccessToken("RegistryClient", { permission, repositoryScopes }),
+          Effect.gen(function* () {
+            const images = yield* Depot.Registry.Repository("Images", { repository });
+            return yield* Depot.Registry.AccessToken("RegistryClient", {
+              permission,
+              repositoryScopes: [images.repository],
+            });
+          }),
         );
-      const initial = yield* deploy("pull");
-      const updated = yield* deploy("push");
+      const initial = yield* deploy("push", "alchemy-depot-test/token-push");
+      const pullRepository = "alchemy-depot-test/token-pull";
+      const updated = yield* deploy("pull", pullRepository);
       expect(updated.tokenId).not.toBe(initial.tokenId);
       const tokens = yield* Api.listTokens.items({}).pipe(Stream.runCollect);
       const token = tokens.find(({ id }) => id === updated.tokenId);
-      expect(token?.repositoryScopes).toEqual(repositoryScopes);
-      expect(token?.permission).toBe("REGISTRY_ACCESS_TOKEN_PERMISSION_PUSH");
+      expect(token?.repositoryScopes).toEqual([pullRepository]);
+      expect(token?.permission).toBe("REGISTRY_ACCESS_TOKEN_PERMISSION_PULL");
       expect(tokens.some(({ id, revokedAt }) => id === initial.tokenId && !revokedAt)).toBe(false);
 
       yield* stack.destroy();

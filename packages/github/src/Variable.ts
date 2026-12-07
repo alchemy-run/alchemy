@@ -4,6 +4,7 @@ import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -146,6 +147,12 @@ export interface Variable extends Resource<
  */
 export const Variable = Resource<Variable>("GitHub.Variable");
 
+type VariableLocation = Omit<VariableProps, "value" | "requireAdoption">;
+
+class VariableLocationUnresolved extends Data.TaggedError("VariableLocationUnresolved")<{
+  message: string;
+}> {}
+
 export const VariableProvider = () =>
   Provider.succeed(Variable, {
     // A variable's entire identity is (host, owner, repository, environment,
@@ -154,15 +161,24 @@ export const VariableProvider = () =>
     // first, then `delete` removes the old one from its old location.
     // Replacement is safe here — a variable is declarative config that is
     // fully re-creatable from props.
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news)) return;
-      if (olds === undefined) return;
+    diff: Effect.fn(function* ({ id, news, olds }) {
+      if (olds === undefined || !("owner" in news)) return;
+      const { owner, repository, name, environment, baseUrl } = news;
+      const location = { owner, repository, name, environment, baseUrl };
+      if (!isResolved<VariableLocation>(location)) {
+        if (news.requireAdoption !== undefined && news.requireAdoption !== false) {
+          return yield* new VariableLocationUnresolved({
+            message: `GitHub variable '${id}' needs a location known at plan time to check adoption before replacing it.`,
+          });
+        }
+        return;
+      }
       if (
-        news.owner !== olds.owner ||
-        news.repository !== olds.repository ||
-        news.name !== olds.name ||
-        resolveEnvironmentName(news.environment) !== resolveEnvironmentName(olds.environment) ||
-        (yield* gitHubBaseUrlChanged(olds, news))
+        location.owner !== olds.owner ||
+        location.repository !== olds.repository ||
+        location.name !== olds.name ||
+        resolveEnvironmentName(location.environment) !== resolveEnvironmentName(olds.environment) ||
+        (yield* gitHubBaseUrlChanged(olds, location))
       ) {
         return { action: "replace" };
       }

@@ -1,5 +1,6 @@
 import type * as Api from "@distilled.cloud/depot/code";
 import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 
@@ -9,11 +10,13 @@ export interface GetBlob extends Binding.Service<
   GetBlob,
   "Depot.Code.GetBlob",
   (
-    repositoryId: string,
+    repositoryId: string | Output<string, RuntimeContext>,
   ) => Effect.Effect<
     (
       request: GetBlobRequest,
-    ) => Effect.Effect<Api.GetBlobResponse, Api.GetBlobError, RuntimeContext>
+    ) => Effect.Effect<Api.GetBlobResponse, Api.GetBlobError, RuntimeContext>,
+    never,
+    RuntimeContext
   >
 > {}
 

@@ -5,14 +5,14 @@ import * as Effect from "effect/Effect";
 import { enabled, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
-  "update a repository ruleset in place",
+  "update a ruleset in place and replace it with its repository",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (name: string) =>
+      const deploy = (name: string, repositoryName = "alchemy-depot-ruleset-test") =>
         stack.deploy(
           Effect.gen(function* () {
-            const repository = yield* Depot.Code.Repository("Repository", {});
+            const repository = yield* Depot.Code.Repository("Repository", { name: repositoryName });
             return yield* Depot.Code.Ruleset("Main", {
               repositoryId: repository.repositoryId,
               name,
@@ -25,8 +25,18 @@ test.provider.skipIf(!enabled)(
       const key = { repositoryId: updated.repositoryId, rulesetId: updated.rulesetId };
       const { ruleset } = yield* Api.getRepositoryRuleset(key);
       expect(ruleset?.name).toBe("Updated");
+      const replaced = yield* deploy("Updated", "alchemy-depot-ruleset-replacement");
+      const replacementKey = {
+        repositoryId: replaced.repositoryId,
+        rulesetId: replaced.rulesetId,
+      };
+      expect(replaced.repositoryId).not.toBe(updated.repositoryId);
+      expect(replaced.rulesetId).not.toBe(updated.rulesetId);
+      expect((yield* Api.getRepositoryRuleset(replacementKey)).ruleset?.name).toBe("Updated");
+      expect((yield* Api.getRepositoryRuleset(key).pipe(Effect.flip))._tag).toBe("DepotNotFound");
+
       yield* stack.destroy();
-      const missing = yield* Api.getRepositoryRuleset(key).pipe(Effect.flip);
+      const missing = yield* Api.getRepositoryRuleset(replacementKey).pipe(Effect.flip);
       expect(missing._tag).toBe("DepotNotFound");
     }),
   { timeout: 90_000 },

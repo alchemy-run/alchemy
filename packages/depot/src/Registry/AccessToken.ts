@@ -87,7 +87,7 @@ export const AccessTokenProvider = () =>
         nuke: { skip: true },
         diff: ({ olds, news }) =>
           Effect.succeed(
-            isResolved(news) && !deepEqual(olds, news)
+            !isResolved(news) || !deepEqual(olds, news)
               ? ({ action: "replace" } as const)
               : undefined,
           ),
