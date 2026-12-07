@@ -20,7 +20,6 @@ import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Types from "effect/Types";
@@ -1008,13 +1007,14 @@ export const FunctionProvider = () =>
                   legacy: instance?.region,
                 })
               : undefined;
-          const ipv6Egress = Option.getOrUndefined(
-            yield* readServiceIpv6Egress({
-              environmentId: resolvedEnvId,
-              projectId: resolvedProjectId,
-              serviceId: found.id,
-            }),
-          );
+          const ipv6Egress =
+            resolvedEnvId.length > 0
+              ? yield* readServiceIpv6Egress({
+                  environmentId: resolvedEnvId,
+                  projectId: resolvedProjectId,
+                  serviceId: found.id,
+                })
+              : undefined;
           const attrs = toAttrs({
             service: found,
             instance,
@@ -1235,7 +1235,7 @@ export const FunctionProvider = () =>
               projectId,
               serviceId,
               enabled: props.ipv6Egress,
-            }).pipe(Effect.map(Option.getOrUndefined));
+            });
           let ipv6Egress = yield* placeIpv6Egress();
 
           const envChanged = yield* syncEnv({

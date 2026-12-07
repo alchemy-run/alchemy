@@ -20,28 +20,37 @@ export class ServiceIpv6EgressNotApplied extends Data.TaggedError(
   }
 }
 
-/** The slice of an environment config that holds `deploy.ipv6EgressEnabled`. */
-const Ipv6EgressConfig = Schema.Struct({
-  services: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      deploy: Schema.Struct({
-        ipv6EgressEnabled: Schema.Boolean.pipe(Schema.NullOr, Schema.optional),
-      }).pipe(Schema.NullOr, Schema.optional),
-    }).pipe(Schema.NullOr),
-  ).pipe(Schema.NullOr, Schema.optional),
-});
+/**
+ * Outer environment config envelope. Sibling services stay `Unknown` so an
+ * unrelated service in the environment cannot fail a single-service read.
+ */
+const EnvironmentServicesConfig = Schema.NullishOr(
+  Schema.Struct({
+    services: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.NullOr, Schema.optional),
+  }),
+);
+
+/** The slice of one service's config that holds `deploy.ipv6EgressEnabled`. */
+const ServiceIpv6EgressConfig = Schema.NullishOr(
+  Schema.Struct({
+    deploy: Schema.Struct({
+      ipv6EgressEnabled: Schema.Boolean.pipe(Schema.NullOr, Schema.optional),
+    }).pipe(Schema.NullOr, Schema.optional),
+  }),
+);
 
 /**
  * `deploy.ipv6EgressEnabled` for `serviceId` inside an environment config.
  * `None` when Railway has not stored a value (the platform default). Fails
- * with a `SchemaError` when the config does not have the expected shape.
+ * with a `SchemaError` when the config envelope or this service's slice does
+ * not have the expected shape; unrelated sibling services are ignored.
  */
 export const serviceIpv6Egress = (config: unknown, serviceId: string) =>
-  Schema.decodeUnknownEffect(Ipv6EgressConfig)(config).pipe(
-    Effect.map((decoded) =>
-      Option.fromNullishOr(decoded.services?.[serviceId]?.deploy?.ipv6EgressEnabled),
+  Schema.decodeUnknownEffect(EnvironmentServicesConfig)(config).pipe(
+    Effect.flatMap((decoded) =>
+      Schema.decodeUnknownEffect(ServiceIpv6EgressConfig)(decoded?.services?.[serviceId]),
     ),
+    Effect.map((service) => Option.fromNullishOr(service?.deploy?.ipv6EgressEnabled)),
   );
 
 /**
@@ -67,10 +76,11 @@ const readObserved = (target: ServiceTarget) =>
   );
 
 /** IPv6 egress reported by the environment config, without writing. */
-export const readServiceIpv6Egress = (target: ServiceTarget) =>
-  target.environmentId.length === 0 || target.serviceId.length === 0
-    ? Effect.succeedNone
-    : readObserved(target);
+export const readServiceIpv6Egress = Effect.fn(function* (target: ServiceTarget) {
+  if (target.environmentId.length === 0 || target.serviceId.length === 0) return undefined;
+  const observed = yield* readObserved(target);
+  return Option.getOrUndefined(observed);
+});
 
 /**
  * Set `deploy.ipv6EgressEnabled` to `enabled`, or read the current value
@@ -100,9 +110,9 @@ export const syncServiceIpv6Egress = Effect.fn(function* (
       ),
     ),
   );
-  if (!committed) return Option.some(desired);
+  if (!committed) return desired;
 
-  return yield* readObserved(input).pipe(
+  const applied = yield* readObserved(input).pipe(
     Effect.repeat({
       until: Option.contains(desired),
       schedule: Schedule.spaced("1 second"),
@@ -119,4 +129,5 @@ export const syncServiceIpv6Egress = Effect.fn(function* (
         }),
     ),
   );
+  return Option.getOrUndefined(applied);
 });

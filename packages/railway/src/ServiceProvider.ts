@@ -21,7 +21,6 @@ import { Stack } from "alchemy/Stack";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -983,13 +982,14 @@ export const ServiceProvider = () =>
                   serviceId: found.id,
                 })
               : undefined;
-          const ipv6Egress = Option.getOrUndefined(
-            yield* readServiceIpv6Egress({
-              environmentId: resolvedEnvId,
-              projectId: resolvedProjectId,
-              serviceId: found.id,
-            }),
-          );
+          const ipv6Egress =
+            resolvedEnvId.length > 0
+              ? yield* readServiceIpv6Egress({
+                  environmentId: resolvedEnvId,
+                  projectId: resolvedProjectId,
+                  serviceId: found.id,
+                })
+              : undefined;
           const attrs = toAttrs({
             service: found,
             instance,
@@ -1321,7 +1321,7 @@ export const ServiceProvider = () =>
               projectId,
               serviceId,
               enabled: props.ipv6Egress,
-            }).pipe(Effect.map(Option.getOrUndefined));
+            });
           let ipv6Egress = yield* placeIpv6Egress();
 
           if (sourceRepo !== undefined) {

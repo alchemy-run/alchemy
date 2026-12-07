@@ -389,36 +389,38 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deploy = (ipv6Egress: boolean | undefined) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
-            const ping = yield* Railway.Function("FnIpv6Egress", {
-              project,
-              environment,
-              source: `console.log("tick");`,
-              http: false,
-              ipv6Egress,
-            });
-            return { ping };
-          }),
-        );
+      const program = (ipv6Egress: boolean | undefined) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const ping = yield* Railway.Function("FnIpv6Egress", {
+            project,
+            environment,
+            source: `console.log("tick");`,
+            http: false,
+            ipv6Egress,
+          });
+          return { ping };
+        });
       const observed = (fn: { environmentId: string; projectId: string; serviceId: string }) =>
         readEnvironmentConfig(fn.environmentId, fn.projectId).pipe(
           Effect.flatMap((environment) => serviceIpv6Egress(environment.config, fn.serviceId)),
         );
 
-      const created = yield* deploy(true);
+      const enabled = program(true);
+      const created = yield* stack.deploy(enabled);
       expect(created.ping.ipv6Egress).toEqual(true);
       expect(yield* observed(created.ping)).toEqual(Option.some(true));
 
+      // Deploying the same setting again changes nothing.
+      expect((yield* stack.plan(enabled)).resources.FnIpv6Egress?.action).toEqual("noop");
+
       // Omitted right after `true`, so resetting to the default would show.
-      const left = yield* deploy(undefined);
+      const left = yield* stack.deploy(program(undefined));
       expect(left.ping.serviceId).toEqual(created.ping.serviceId);
       expect(left.ping.ipv6Egress).toEqual(true);
       expect(yield* observed(left.ping)).toEqual(Option.some(true));
 
-      const disabled = yield* deploy(false);
+      const disabled = yield* stack.deploy(program(false));
       expect(disabled.ping.serviceId).toEqual(created.ping.serviceId);
       expect(disabled.ping.ipv6Egress).toEqual(false);
       expect(yield* observed(disabled.ping)).toEqual(Option.some(false));

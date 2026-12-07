@@ -24,6 +24,8 @@ describe(
     it.effect("reports none when Railway has not stored a value", () =>
       Effect.gen(function* () {
         for (const config of [
+          null,
+          undefined,
           {},
           { services: null },
           { services: {} },
@@ -35,6 +37,18 @@ describe(
         ]) {
           expect(yield* serviceIpv6Egress(config, "api")).toEqual(Option.none());
         }
+      }),
+    );
+
+    it.effect("ignores malformed sibling services in the same environment", () =>
+      Effect.gen(function* () {
+        const config = {
+          services: {
+            api: { deploy: { ipv6EgressEnabled: true } },
+            other: { deploy: { ipv6EgressEnabled: "unexpected" } },
+          },
+        };
+        expect(yield* serviceIpv6Egress(config, "api")).toEqual(Option.some(true));
       }),
     );
 

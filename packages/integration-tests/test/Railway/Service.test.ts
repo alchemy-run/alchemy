@@ -894,37 +894,39 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deploy = (ipv6Egress: boolean | undefined) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
-            const api = yield* Railway.Service("Ipv6Egress", {
-              project,
-              environment,
-              image: "hashicorp/http-echo",
-              port: 5678,
-              publicDomain: false,
-              ipv6Egress,
-            });
-            return { api };
-          }),
-        );
+      const program = (ipv6Egress: boolean | undefined) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Ipv6Egress", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            ipv6Egress,
+          });
+          return { api };
+        });
       const observed = (api: { environmentId: string; projectId: string; serviceId: string }) =>
         readEnvironmentConfig(api.environmentId, api.projectId).pipe(
           Effect.flatMap((environment) => serviceIpv6Egress(environment.config, api.serviceId)),
         );
 
-      const created = yield* deploy(true);
+      const enabled = program(true);
+      const created = yield* stack.deploy(enabled);
       expect(created.api.ipv6Egress).toEqual(true);
       expect(yield* observed(created.api)).toEqual(Option.some(true));
 
+      // Deploying the same setting again changes nothing.
+      expect((yield* stack.plan(enabled)).resources.Ipv6Egress?.action).toEqual("noop");
+
       // Omitted right after `true`, so resetting to the default would show.
-      const left = yield* deploy(undefined);
+      const left = yield* stack.deploy(program(undefined));
       expect(left.api.serviceId).toEqual(created.api.serviceId);
       expect(left.api.ipv6Egress).toEqual(true);
       expect(yield* observed(left.api)).toEqual(Option.some(true));
 
-      const disabled = yield* deploy(false);
+      const disabled = yield* stack.deploy(program(false));
       expect(disabled.api.serviceId).toEqual(created.api.serviceId);
       expect(disabled.api.ipv6Egress).toEqual(false);
       expect(yield* observed(disabled.api)).toEqual(Option.some(false));
